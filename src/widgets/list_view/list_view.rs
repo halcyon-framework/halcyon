@@ -2562,7 +2562,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         self.text_padding = cx.theme.geometry.text_field.padding_x;
         // Geometry uses the engine's current allocation scale before body
         // layout and edge preparation, never a previous Paint's cached DPR.
-        if let Some(scale) = cx.tree.current_geometry_scale() {
+        if let Some(scale) = cx.current_node().and_then(|node| cx.tree.geometry_scale_for(node)) {
             self.core.borrow_mut().scale_factor = scale;
         }
 

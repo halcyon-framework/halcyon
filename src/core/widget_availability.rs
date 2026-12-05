@@ -172,8 +172,35 @@ pub(crate) fn apply_pending_widget_availability(
     _bindings: &mut crate::runtime::binding_registry::BindingRegistry,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
 ) -> AvailabilitySettlement {
+    apply_pending_widget_availability_scoped(tree, router, fusion, state, text_engine, None, true)
+}
+
+pub(crate) fn apply_pending_widget_availability_in_root(
+    tree: &mut crate::core::widget_tree::WidgetTree,
+    router: &mut crate::core::event_router::EventRouter,
+    fusion: &mut crate::core::input_fusion::InputFusion,
+    state: &mut crate::core::event::InteractionDomainState,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    root: crate::core::widget_tree::NodeId,
+    active: bool,
+) -> AvailabilitySettlement {
+    apply_pending_widget_availability_scoped(tree, router, fusion, state, text_engine, Some(root), active)
+}
+
+fn apply_pending_widget_availability_scoped(
+    tree: &mut crate::core::widget_tree::WidgetTree,
+    router: &mut crate::core::event_router::EventRouter,
+    fusion: &mut crate::core::input_fusion::InputFusion,
+    state: &mut crate::core::event::InteractionDomainState,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    root: Option<crate::core::widget_tree::NodeId>,
+    reconcile_ingress: bool,
+) -> AvailabilitySettlement {
     use crate::core::event::KeyboardAuthorityMode;
-    let requests = tree.take_pending_widget_availability();
+    let requests = match root {
+        Some(root) => tree.take_pending_widget_availability_in_root(root),
+        None => tree.take_pending_widget_availability(),
+    };
     let mut result = AvailabilitySettlement::default();
     let mut prepared = Vec::new();
     for request in requests {
@@ -245,7 +272,7 @@ pub(crate) fn apply_pending_widget_availability(
         result.changed.push(request.owner);
     }
     if loses_focus {
-        let next_focus = tree.root.and_then(|root| {
+        let next_focus = root.or(tree.root).and_then(|root| {
             state
                 .focus_manager
                 .next_after_availability_change(tree, root, old_focus.unwrap())
@@ -256,11 +283,11 @@ pub(crate) fn apply_pending_widget_availability(
             router.clear_focus_with_text_engine(tree, state, Some(text_engine));
             state.focus_manager.retain_availability_focus_clear();
         }
-        if let Some(root) = tree.root {
+        if let Some(root) = root.or(tree.root) {
             state.focus_manager.rebuild_focus_chain(tree, root);
         }
     }
     let gate = crate::core::event_router::EventRouter::relative_ingress_gate(state);
-    fusion.reconcile_relative_ingress(gate.as_ref());
+    if reconcile_ingress { fusion.reconcile_relative_ingress(gate.as_ref()); }
     result
 }

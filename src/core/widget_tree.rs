@@ -601,7 +601,9 @@ struct PendingTextHandoff {
 /// }
 /// ```
 pub struct WidgetTree {
-    modal_composition: Option<crate::core::app::ModalCompositionDeclaration>,
+    modal_composition: HashMap<NodeId, crate::core::app::ModalCompositionDeclaration>,
+    /// HAL-411: admitted host-local geometry inputs, not window ownership.
+    host_allocations: Vec<(WidgetMountToken, Constraints, f32)>,
     tree_lifetime: WidgetTreeLifetimeToken,
     next_concrete_mount_generation: u64,
     pending_widget_availability: Option<Vec<PendingWidgetAvailability>>,
@@ -631,6 +633,7 @@ pub struct WidgetTree {
     free_list: Vec<usize>,
     /// SPEC-HAL-032: Optional hit-test acceleration grid
     hit_test_grid: Option<HitTestGrid>,
+    host_hit_test_grids: HashMap<TreeWidgetId, (WidgetMountToken, HitTestGrid)>,
     /// SPEC-HAL-032: Flattened list of hit-testable nodes for the current frame
     hit_test_nodes: Vec<(NodeId, RectF)>,
     control_subtree_orders: HashMap<NodeId, ControlSubtreeOrder>,
@@ -644,6 +647,7 @@ pub struct WidgetTree {
     /// SPEC-HAL-128 Stage 5 INV-WL1: Pending widget removals for EventRouter notification.
     /// Widgets removed via remove_node are collected here for later cleanup.
     pending_widget_removals: Vec<TreeWidgetId>,
+    pending_removal_hosts: HashMap<TreeWidgetId, WidgetMountToken>,
     /// Non-structural owner requests consumed after lifecycle cleanup in the same frame.
     pending_relative_pointer_semantic_cancels: Vec<(TreeWidgetId, PointerId)>,
     /// SPEC-HAL-031: Pending node removals for signal subscription cleanup.
@@ -767,8 +771,26 @@ impl WidgetTree {
             .is_some_and(|pending| !pending.is_empty())
     }
 
+    pub(crate) fn has_pending_widget_availability_in_root(&self, root: NodeId) -> bool {
+        self.pending_widget_availability.as_ref().is_some_and(|pending| pending.iter().any(|change| {
+            self.find_by_id(change.owner).is_some_and(|node| self.is_descendant_or_same(node, root))
+        }))
+    }
+
     pub(crate) fn take_pending_widget_availability(&mut self) -> Vec<PendingWidgetAvailability> {
         self.pending_widget_availability.take().unwrap_or_default()
+    }
+
+    pub(crate) fn take_pending_widget_availability_in_root(&mut self, root: NodeId) -> Vec<PendingWidgetAvailability> {
+        let mut selected = Vec::new();
+        let mut retained = Vec::new();
+        for request in self.take_pending_widget_availability() {
+            if self.find_by_id(request.owner).is_none_or(|node| self.is_descendant_or_same(node, root)) {
+                selected.push(request);
+            } else { retained.push(request); }
+        }
+        self.pending_widget_availability = (!retained.is_empty()).then_some(retained);
+        selected
     }
 
     fn index_pending_text_handoff(&mut self, node: NodeId) {
@@ -817,6 +839,13 @@ impl WidgetTree {
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
         theme: &crate::core::theme::Theme,
     ) {
+        self.process_text_field_handoffs_in_root(text_engine, theme, None);
+    }
+
+    pub(crate) fn process_text_field_handoffs_in_root(
+        &mut self, text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        theme: &crate::core::theme::Theme, root: Option<NodeId>,
+    ) {
         let Some(pending) = self.pending_text_handoffs.take() else {
             return;
         };
@@ -827,6 +856,10 @@ impl WidgetTree {
             let Some(node_id) = self.find_by_id(mount.owner()) else {
                 continue;
             };
+            if root.is_some_and(|root| !self.is_descendant_or_same(node_id, root)) {
+                self.pending_text_handoffs.get_or_insert_with(Vec::new).push(PendingTextHandoff { mount, kind });
+                continue;
+            }
             let applied = self.nodes[node_id.0]
                 .as_mut()
                 .map(|node| match kind {
@@ -1398,6 +1431,12 @@ impl WidgetTree {
         constraints: Constraints,
         scale: f32,
     ) {
+        if self.node(root).is_some_and(|node| node.parent.is_some())
+            && self.host_allocations.iter().any(|(mount, _, _)| self.node(root).is_some_and(|node| node.id == mount.owner()))
+        {
+            self.observe_host_allocation(root, constraints, scale);
+            return;
+        }
         let next = (root, constraints, scale);
         if self.geometry_root_allocation.is_some_and(|old| old != next) {
             self.record_geometry_origin(root);
@@ -1415,6 +1454,41 @@ impl WidgetTree {
     pub(crate) fn current_geometry_scale(&self) -> Option<f32> {
         self.geometry_root_allocation.map(|(_, _, scale)| scale)
             .filter(|scale| scale.is_finite() && *scale > 0.0)
+    }
+
+    pub(crate) fn observe_host_allocation(&mut self, host: NodeId, constraints: Constraints, scale: f32) {
+        let mount = self.node(host).and_then(|node| self.concrete_mount(node.id))
+            .expect("INV-411-ALLOCATION: live host mount");
+        if let Some(index) = self.host_allocations.iter().position(|(existing, _, _)| *existing == mount) {
+            if self.host_allocations[index].1 != constraints || self.host_allocations[index].2 != scale {
+                let scale_changed = self.host_allocations[index].2 != scale;
+                self.record_geometry_origin(host);
+                if scale_changed { self.mark_subtree_dirty(host); }
+                else { self.mark_layout_dirty(host); }
+                self.host_allocations[index] = (mount, constraints, scale);
+            }
+        } else {
+            self.host_allocations.push((mount, constraints, scale));
+        }
+    }
+
+    pub(crate) fn allocated_host(&self, node: NodeId) -> Option<NodeId> {
+        let mut current = Some(node);
+        while let Some(id) = current {
+            let stored = self.node(id)?;
+            if self.host_allocations.iter().any(|(mount, _, _)| mount.owner() == stored.id
+                && self.concrete_mount(stored.id).as_ref() == Some(mount)) { return Some(id); }
+            current = stored.parent;
+        }
+        None
+    }
+
+    pub(crate) fn geometry_scale_for(&self, node: NodeId) -> Option<f32> {
+        if let Some(host) = self.allocated_host(node) {
+            let owner = self.node(host)?.id;
+            return self.host_allocations.iter().find(|(mount, _, _)| mount.owner() == owner).map(|(_, _, scale)| *scale);
+        }
+        self.current_geometry_scale()
     }
 
     pub(crate) fn complete_geometry_allocation(&mut self) {
@@ -1437,6 +1511,7 @@ impl WidgetTree {
                 .node(id)
                 .expect("INV-ABSOLUTE-GEOMETRY-ADMISSION: broken ancestry");
             path.push((id, node.id));
+            if self.host_allocations.iter().any(|(host, _, _)| host.owner() == node.id) { break; }
             current = node.parent;
         }
         let viewport_index = path
@@ -1550,7 +1625,8 @@ impl WidgetTree {
 
     pub fn new() -> Self {
         Self {
-            modal_composition: None,
+            modal_composition: HashMap::new(),
+            host_allocations: Vec::new(),
             tree_lifetime: WidgetTreeLifetimeToken(Arc::new(())),
             next_concrete_mount_generation: 0,
             pending_widget_availability: None,
@@ -1575,12 +1651,14 @@ impl WidgetTree {
             next_node_id: 0,
             free_list: Vec::new(),
             hit_test_grid: None,
+            host_hit_test_grids: HashMap::new(),
             hit_test_nodes: Vec::new(),
             control_subtree_orders: HashMap::new(),
             control_subtree_affordances: HashMap::new(),
             overlay_hit_regions: Vec::new(),
             root_creation_count: 0,
             pending_widget_removals: Vec::new(),
+            pending_removal_hosts: HashMap::new(),
             pending_relative_pointer_semantic_cancels: Vec::new(),
             pending_node_removals: Vec::new(),
             scroll_anchor_nodes: Vec::new(),
@@ -1654,6 +1732,17 @@ impl WidgetTree {
         let mut requests: Vec<NodeId> = self.deferred_focus.take().into_iter().collect();
         requests.append(&mut self.deferred_focus_sequence);
         requests
+    }
+
+    pub(crate) fn take_deferred_focus_requests_in_root(&mut self, root: NodeId) -> Vec<NodeId> {
+        let all = self.take_deferred_focus_requests();
+        let mut current = Vec::new();
+        for node in all {
+            if self.node(node).is_none() { continue; }
+            if self.is_descendant_or_same(node, root) { current.push(node); }
+            else { self.deferred_focus_sequence.push(node); }
+        }
+        current
     }
 
     fn alloc_widget_id(&mut self) -> TreeWidgetId {
@@ -1851,6 +1940,9 @@ impl WidgetTree {
     /// for EventRouter to clean up gesture/capture state. Call drain_pending_removals()
     /// after tree modifications to get the list and notify EventRouter.
     pub fn remove_node(&mut self, node_id: NodeId) {
+        self.invalidate_hit_test_grid_for(node_id);
+        let removal_host = self.allocated_host(node_id)
+            .and_then(|host| self.node(host)).and_then(|host| self.concrete_mount(host.id));
         // HAL-154: Check the requested node before mutation. The subtree loop
         // below retires a removed host and its content together.
         if let Some(parent_id) = self.node(node_id).and_then(|node| node.parent)
@@ -1918,6 +2010,13 @@ impl WidgetTree {
         let mut to_remove = vec![node_id];
 
         while let Some(current_id) = to_remove.pop() {
+            if self.deferred_focus == Some(current_id) { self.deferred_focus = None; }
+            self.deferred_focus_sequence.retain(|node| *node != current_id);
+            self.modal_composition.remove(&current_id);
+            if let Some(owner) = self.node(current_id).map(|node| node.id) {
+                self.host_allocations.retain(|(mount, _, _)| mount.owner() != owner);
+                self.host_hit_test_grids.remove(&owner);
+            }
             self.retire_composite_editor(current_id);
             self.retire_control_subtree_affordances(current_id);
             self.control_subtree_orders.remove(&current_id);
@@ -1948,6 +2047,9 @@ impl WidgetTree {
 
                 // SPEC-HAL-128 Stage 5 INV-WL1: Track removed widget for EventRouter cleanup
                 self.pending_widget_removals.push(node.id);
+                if let Some(host) = removal_host.as_ref() {
+                    self.pending_removal_hosts.insert(node.id, host.clone());
+                }
                 self.geometry_origins.remove(&node.id);
                 self.geometry_subtree_origins.remove(&node.id);
                 self.geometry_protected_owners.remove(&node.id);
@@ -2038,9 +2140,19 @@ impl WidgetTree {
         target: CustomRenderTargetSnapshot,
         presentation_bindings: &mut CustomRenderPresentationBindings,
     ) -> Result<CustomRenderPreparationOutcome, CustomRenderPreparationError> {
+        self.prepare_custom_render_participants_in_root(self.root, target, presentation_bindings)
+    }
+
+    pub(crate) fn prepare_custom_render_participants_in_root(
+        &mut self,
+        root: Option<NodeId>,
+        target: CustomRenderTargetSnapshot,
+        presentation_bindings: &mut CustomRenderPresentationBindings,
+    ) -> Result<CustomRenderPreparationOutcome, CustomRenderPreparationError> {
         let mut aggregate = CustomRenderPreparationOutcome::default();
         for index in 0..self.custom_render_participant_nodes.len() {
             let node_id = self.custom_render_participant_nodes[index];
+            if root.is_some_and(|root| !self.is_descendant_or_same(node_id, root)) { continue; }
             let (final_logical_rect, final_logical_viewport, presentation_id, plot_owner) = {
                 let node = self
                     .nodes
@@ -2139,8 +2251,15 @@ impl WidgetTree {
     /// Borrow state/props in place. This does not authorize swapping or replacing
     /// the owning node or its concrete widget; use the tree replacement operation.
     pub fn node_mut(&mut self, node_id: NodeId) -> Option<&mut WidgetNode> {
-        self.hit_test_grid = None;
+        self.invalidate_hit_test_grid_for(node_id);
         self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut())
+    }
+
+    fn invalidate_hit_test_grid_for(&mut self, source: NodeId) {
+        self.hit_test_grid = None;
+        if let Some(owner) = self.allocated_host(source).and_then(|host| self.node(host)).map(|host| host.id) {
+            self.host_hit_test_grids.remove(&owner);
+        }
     }
 
     pub(crate) fn animation_mount(&self, owner: TreeWidgetId) -> Option<WidgetAnimationMount<'_>> {
@@ -2157,7 +2276,7 @@ impl WidgetTree {
         &mut self,
         node_id: NodeId,
     ) -> Option<(&mut dyn Widget, WidgetAnimationMount<'_>)> {
-        self.hit_test_grid = None;
+        self.invalidate_hit_test_grid_for(node_id);
         let node = self.nodes.get_mut(node_id.0)?.as_mut()?;
         if node.concrete_mount.generation == 0
             || node.concrete_mount.tree_lifetime.as_ref() != Some(&self.tree_lifetime)
@@ -2194,7 +2313,8 @@ impl WidgetTree {
                 && r.width >= 0.0
                 && r.height >= 0.0
         };
-        let root_viewport = self.get_rect(self.root?)?;
+        let host = self.allocated_host(node_id).or(self.root)?;
+        let root_viewport = self.get_rect(host)?;
         let rect = node.absolute_paint_rect;
         let viewport = node.viewport;
         let cumulative_scroll = self.cumulative_scroll_offset(node_id);
@@ -2207,7 +2327,7 @@ impl WidgetTree {
             return None;
         }
         let mut clip = root_viewport;
-        let mut ancestor = node.parent;
+        let mut ancestor = (node_id != host).then_some(node.parent).flatten();
         while let Some(id) = ancestor {
             let parent = self.node(id)?;
             let scroll = self.cumulative_scroll_offset(id);
@@ -2241,7 +2361,7 @@ impl WidgetTree {
                     bounds.height,
                 ))?;
             }
-            ancestor = parent.parent;
+            ancestor = (id != host).then_some(parent.parent).flatten();
         }
         Some(OwnedWidgetPresentationGeometry {
             rect,
@@ -2291,7 +2411,7 @@ impl WidgetTree {
         read: NodeId,
         write: NodeId,
     ) -> Option<(&WidgetNode, &mut WidgetNode)> {
-        self.hit_test_grid = None;
+        self.invalidate_hit_test_grid_for(write);
         debug_assert!(
             read != write,
             "node_and_node_mut: read and write must be distinct"
@@ -2557,7 +2677,7 @@ impl WidgetTree {
     }
 
     fn invalidate_control_subtree_composition(&mut self, host: NodeId) {
-        self.hit_test_grid = None;
+        self.invalidate_hit_test_grid_for(host);
         self.invalidate_composition_path(host);
     }
 
@@ -2706,7 +2826,21 @@ impl WidgetTree {
     /// Call this after tree modifications and pass to EventRouter::on_widgets_destroyed()
     /// to clean up gesture/capture state for destroyed widgets.
     pub fn drain_pending_removals(&mut self) -> Vec<TreeWidgetId> {
+        self.pending_removal_hosts.clear();
         std::mem::take(&mut self.pending_widget_removals)
+    }
+
+    pub(crate) fn drain_pending_removals_for_host(&mut self, host: &WidgetMountToken, primary: bool) -> Vec<TreeWidgetId> {
+        let pending = std::mem::take(&mut self.pending_widget_removals);
+        let mut removed = Vec::new();
+        for owner in pending {
+            let belongs = self.pending_removal_hosts.get(&owner).map_or(primary, |old| old == host);
+            if belongs {
+                self.pending_removal_hosts.remove(&owner);
+                removed.push(owner);
+            } else { self.pending_widget_removals.push(owner); }
+        }
+        removed
     }
 
     /// Request cancellation of this owner's active relative-pointer gesture.
@@ -3077,6 +3211,15 @@ impl WidgetTree {
         self.action_activations.pop_front()
     }
 
+    pub(crate) fn pop_action_activation_in_root(
+        &mut self, root: NodeId,
+    ) -> Option<(WidgetMountToken, crate::runtime::actions::ActionActivationToken, Option<u64>, u64)> {
+        let index = self.action_activations.iter().position(|(mount, _, _, _)| {
+            self.find_by_id(mount.owner()).is_none_or(|node| self.is_descendant_or_same(node, root))
+        })?;
+        self.action_activations.remove(index)
+    }
+
     fn stage_action_provider_mount(&mut self, node: NodeId) -> bool {
         let Some(widget) = self.node(node) else {
             return false;
@@ -3142,6 +3285,18 @@ impl WidgetTree {
 
     pub(crate) fn pop_component_action_request(&mut self) -> Option<crate::runtime::actions::ActionExposure> {
         self.component_action_requests.pop_front()
+    }
+
+    pub(crate) fn pop_component_action_request_in_root(&mut self, root: NodeId) -> Option<crate::runtime::actions::ActionExposure> {
+        use crate::runtime::actions::ActionOwner;
+        let index = self.component_action_requests.iter().position(|exposure| {
+            match exposure.target.0.as_ref().map(|(provider, _)| &provider.0) {
+                Some(ActionOwner::Widget(mount)) => self.find_by_id(mount.owner())
+                    .is_none_or(|node| self.is_descendant_or_same(node, root)),
+                _ => false,
+            }
+        })?;
+        self.component_action_requests.remove(index)
     }
 
     pub(crate) fn pending_component_action_count(&self) -> usize {
@@ -3693,8 +3848,9 @@ impl WidgetTree {
     /// so retained traversal can reach it. Layout and sibling fragments remain
     /// valid.
     pub(crate) fn set_modal_composition(&mut self, declaration: Option<crate::core::app::ModalCompositionDeclaration>, host: NodeId) {
-        if self.modal_composition != declaration {
-            self.modal_composition = declaration;
+        if self.modal_composition.get(&host) != declaration.as_ref() {
+            if let Some(declaration) = declaration { self.modal_composition.insert(host, declaration); }
+            else { self.modal_composition.remove(&host); }
             let mut current = Some(host);
             while let Some(id) = current {
                 let Some(node) = self.node_mut(id) else { break; };
@@ -3704,18 +3860,22 @@ impl WidgetTree {
         }
     }
 
-    pub(crate) fn has_modal_composition(&self) -> bool { self.modal_composition.is_some() }
+    pub(crate) fn has_modal_composition(&self) -> bool { !self.modal_composition.is_empty() }
+
+    pub(crate) fn has_modal_composition_for(&self, root: NodeId) -> bool {
+        self.modal_composition.contains_key(&self.allocated_host(root).unwrap_or(root))
+    }
 
     pub(crate) fn assert_modal_composition_current(&self) {
-        if let Some(declaration) = &self.modal_composition { declaration.assert_current(self); }
+        for declaration in self.modal_composition.values() { declaration.assert_current(self); }
     }
 
     pub(crate) fn modal_band(&self, owner: TreeWidgetId) -> Option<crate::core::paint::ModalPaintBand> {
-        self.modal_composition.as_ref().and_then(|declaration| declaration.band(self, owner))
+        self.modal_composition.values().find_map(|declaration| declaration.band(self, owner))
     }
 
     pub(crate) fn modal_root_band(&self, owner: TreeWidgetId) -> Option<crate::core::paint::ModalPaintBand> {
-        self.modal_composition.as_ref().and_then(|declaration| declaration.direct_band(owner))
+        self.modal_composition.values().find_map(|declaration| declaration.direct_band(owner))
     }
 
     pub fn mark_paint_dirty(&mut self, node_id: NodeId) {
@@ -3919,6 +4079,27 @@ impl WidgetTree {
     /// hit-testing falls back to the naive DFS path.
     pub fn rebuild_hit_test_grid(&mut self, viewport: RectF) {
         self.assert_control_subtree_orders_current();
+        if !self.host_allocations.is_empty() {
+            // Each existing grid uses its actual local host allocation. There
+            // is no union viewport and no implicit choice of the primary host.
+            self.hit_test_grid = None;
+            let hosts: Vec<_> = self.host_allocations.iter().map(|(mount, _, _)| mount.clone()).collect();
+            for mount in hosts {
+                if self.concrete_mount(mount.owner()).as_ref() != Some(&mount) { continue; }
+                let Some(host) = self.find_by_id(mount.owner()) else { continue; };
+                let Some(bounds) = self.get_absolute_paint_rect(host) else { continue; };
+                if self.node_count() < HIT_TEST_ACCEL_THRESHOLD || bounds.width <= 0.0 || bounds.height <= 0.0 {
+                    self.host_hit_test_grids.remove(&mount.owner());
+                    continue;
+                }
+                let mut nodes = Vec::new();
+                self.collect_hit_test_nodes_recursive_static(host, (0.0, 0.0), Some(bounds), &mut nodes);
+                let entry = self.host_hit_test_grids.entry(mount.owner())
+                    .or_insert_with(|| (mount, HitTestGrid::new(bounds, HIT_TEST_CELL_WIDTH, HIT_TEST_CELL_HEIGHT)));
+                entry.1.rebuild(bounds, &nodes);
+            }
+            return;
+        }
         let count = self.node_count();
 
         // Below threshold, disable grid and use DFS
@@ -3977,6 +4158,15 @@ impl WidgetTree {
         }
     }
 
+    pub(crate) fn publish_overlay_hit_entries_for_root(&mut self, root: NodeId, mut regions: Vec<OverlayHitEntry>) {
+        let previous = std::mem::take(&mut self.overlay_hit_regions);
+        self.overlay_hit_regions = previous.into_iter().filter(|entry| {
+            self.find_by_id(entry.region.widget_id)
+                .is_some_and(|node| !self.is_descendant_or_same(node, root))
+        }).collect();
+        self.overlay_hit_regions.append(&mut regions);
+    }
+
     pub(crate) fn combo_popup_hit_entry(
         &self,
         region: OverlayHitRegion,
@@ -4016,13 +4206,11 @@ impl WidgetTree {
         if self.tree_lifetime != popup.tree_lifetime
             || node.concrete_mount.generation != popup.mount_generation
             || combo.popup_input_revision() != Some(popup.popup_revision)
-            || self
-                .geometry_root_allocation
-                .is_some_and(|(_, _, scale)| scale != popup.scale)
+            || self.geometry_scale_for(id).is_some_and(|scale| scale != popup.scale)
         {
             return None;
         }
-        let viewport = self.root.and_then(|root| self.get_rect(root));
+        let viewport = self.allocated_host(id).or(self.root).and_then(|root| self.get_rect(root));
         let viewport = viewport.map_or((0.0, 0.0), |rect| (rect.width, rect.height));
         let scroll = self.cumulative_scroll_offset(id);
         (viewport == popup.viewport
@@ -4080,9 +4268,20 @@ impl WidgetTree {
         scale_factor: f32,
         interpolated_rects: &crate::core::layout_transition::InterpolatedVisualRects,
     ) {
+        self.invalidate_changed_popup_hits_in_root(self.root, scale_factor, interpolated_rects);
+    }
+
+    pub(crate) fn invalidate_changed_popup_hits_in_root(
+        &mut self,
+        root: Option<NodeId>,
+        scale_factor: f32,
+        interpolated_rects: &crate::core::layout_transition::InterpolatedVisualRects,
+    ) {
         for index in 0..self.overlay_hit_regions.len() {
             let entry = &self.overlay_hit_regions[index];
             let owner = entry.region.widget_id;
+            if root.is_some_and(|root| self.find_by_id(owner)
+                .is_none_or(|node| !self.is_descendant_or_same(node, root))) { continue; }
             let combo_changed =
                 entry.combo_popup.is_some() && self.qualified_combo_popup(entry).is_none();
             let date_time_changed = self.find_by_id(owner).is_some_and(|node| {
@@ -4111,6 +4310,13 @@ impl WidgetTree {
             .iter()
             .map(|entry| entry.region)
             .any(|region| region.abs_rect.width >= 100_000.0 || region.abs_rect.height >= 100_000.0)
+    }
+
+    pub(crate) fn has_blocking_overlay_in_root(&self, root: NodeId) -> bool {
+        self.overlay_hit_regions.iter().any(|entry| {
+            self.find_by_id(entry.region.widget_id).is_some_and(|node| self.is_descendant_or_same(node, root))
+                && (entry.region.abs_rect.width >= 100_000.0 || entry.region.abs_rect.height >= 100_000.0)
+        })
     }
 
     /// The host picker uses the same front-to-back hit rectangles as input.
@@ -4188,9 +4394,17 @@ impl WidgetTree {
         point: Point,
         target: Option<TreeWidgetId>,
     ) {
+        self.dismiss_nonmodal_popup_for_press_in_root(point, target, None);
+    }
+
+    pub(crate) fn dismiss_nonmodal_popup_for_press_in_root(
+        &mut self, point: Point, target: Option<TreeWidgetId>, root: Option<NodeId>,
+    ) {
         // Follow the same order as overlay hit testing. A covering region
         // already owns this point, including an existing modal backdrop.
         for index in (0..self.overlay_hit_regions.len()).rev() {
+            if root.is_some_and(|root| self.find_by_id(self.overlay_hit_regions[index].region.widget_id)
+                .is_none_or(|node| !self.is_descendant_or_same(node, root))) { continue; }
             let Some(region) = self.current_overlay_hit_region(&self.overlay_hit_regions[index], point)
             else {
                 continue;
@@ -4228,7 +4442,16 @@ impl WidgetTree {
     pub(crate) fn touch_dismissible_popup(
         &self, point: Point, target: Option<TreeWidgetId>,
     ) -> Option<NodeId> {
+        let root = target.and_then(|owner| self.find_by_id(owner)).and_then(|node| self.allocated_host(node));
+        self.touch_dismissible_popup_in_root(point, target, root)
+    }
+
+    pub(crate) fn touch_dismissible_popup_in_root(
+        &self, point: Point, target: Option<TreeWidgetId>, root: Option<NodeId>,
+    ) -> Option<NodeId> {
         for entry in self.overlay_hit_regions.iter().rev() {
+            if root.is_some_and(|root| self.find_by_id(entry.region.widget_id)
+                .is_none_or(|node| !self.is_descendant_or_same(node, root))) { continue; }
             let Some(region) = self.current_overlay_hit_region(entry, point) else { continue; };
             if region.abs_rect.contains(point) {
                 return None;
@@ -4359,7 +4582,7 @@ impl WidgetTree {
         &mut self,
         node_id: NodeId,
     ) -> Option<(Box<dyn Widget>, Vec<NodeId>, RectF)> {
-        self.hit_test_grid = None;
+        self.invalidate_hit_test_grid_for(node_id);
         // Collect children BEFORE taking mutable borrow of node
         let children = self.children(node_id);
 
@@ -4558,6 +4781,13 @@ impl WidgetTree {
         self.input_projections.clear();
     }
 
+    pub(crate) fn clear_input_projections_in_roots(&mut self, roots: &[NodeId]) {
+        let removed: Vec<_> = self.input_projections.keys().copied()
+            .filter(|node| roots.iter().any(|root| self.is_descendant_or_same(*node, *root)))
+            .collect();
+        for node in removed { self.input_projections.remove(&node); }
+    }
+
     /// SPEC-HAL-131C: Register or update an input projection for a container.
     ///
     /// INV-PROJECTION-SNAPSHOT-1: Called during layout_tree() only.
@@ -4583,8 +4813,12 @@ impl WidgetTree {
     ///
     /// Returns None if no hit, or a ProjectedHitResult with logical identity.
     pub fn hit_test_projected(&self, x: f32, y: f32) -> Option<ProjectedHitResult> {
+        self.hit_test_projected_in_root(x, y, None)
+    }
+
+    pub(crate) fn hit_test_projected_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<ProjectedHitResult> {
         // First, do a normal hit-test to find the container
-        let hit = self.hit_test(x, y)?;
+        let hit = self.hit_test_for_routing_in_root(x, y, root)?.0;
 
         // Find the node for this widget
         let node_id = self.find_node_by_widget_id(hit.widget_id)?;
@@ -4667,16 +4901,26 @@ impl WidgetTree {
         x: f32,
         y: f32,
     ) -> Option<(HitTestResult, PointerRouteOrigin)> {
+        self.hit_test_for_routing_in_root(x, y, None)
+    }
+
+    pub(crate) fn hit_test_for_routing_in_root(
+        &self, x: f32, y: f32, root: Option<NodeId>,
+    ) -> Option<(HitTestResult, PointerRouteOrigin)> {
         self.assert_control_subtree_orders_current();
-        if let Some(hit) = self.hit_test_overlay(x, y) {
+        if let Some(hit) = self.hit_test_overlay_in_root(x, y, root) {
             return Some((hit, PointerRouteOrigin::Overlay));
         }
 
-        self.hit_test_regular(x, y)
+        self.hit_test_regular_in_root(x, y, root)
             .map(|hit| (hit, PointerRouteOrigin::Regular))
     }
 
     fn hit_test_overlay(&self, x: f32, y: f32) -> Option<HitTestResult> {
+        self.hit_test_overlay_in_root(x, y, None)
+    }
+
+    fn hit_test_overlay_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<HitTestResult> {
         // SPEC-HAL-086 Stage 8: Check overlay hit regions FIRST (scrollbars)
         // Overlays are rendered on top and should intercept hits before content
         let point = Point::new(x, y);
@@ -4684,6 +4928,8 @@ impl WidgetTree {
             .overlay_hit_regions
             .iter()
             .rev()
+            .filter(|entry| root.is_none_or(|root| self.find_by_id(entry.region.widget_id)
+                .is_some_and(|node| self.is_descendant_or_same(node, root))))
             .filter_map(|entry| self.current_overlay_hit_region(entry, point))
         {
             if overlay.abs_rect.contains(point) {
@@ -4708,11 +4954,20 @@ impl WidgetTree {
     }
 
     fn hit_test_regular(&self, x: f32, y: f32) -> Option<HitTestResult> {
+        self.hit_test_regular_in_root(x, y, None)
+    }
+
+    fn hit_test_regular_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<HitTestResult> {
         self.assert_control_subtree_orders_current();
-        let root_id = self.root?;
+        let root_id = root.or(self.root)?;
 
         // SPEC-HAL-032: If we have a grid AND node count is above threshold, use accelerated path
-        if let Some(ref grid) = self.hit_test_grid {
+        let grid = if let Some(host) = self.allocated_host(root_id) {
+            let owner = self.node(host)?.id;
+            self.host_hit_test_grids.get(&owner).and_then(|(mount, grid)|
+                (self.concrete_mount(owner).as_ref() == Some(mount)).then_some(grid))
+        } else { self.hit_test_grid.as_ref() };
+        if let Some(grid) = grid {
             let point = Point::new(x, y);
             let bucket = grid.query(point);
 
@@ -4722,6 +4977,7 @@ impl WidgetTree {
             }
 
             for candidate in bucket.iter().rev() {
+                if !self.is_descendant_or_same(candidate.node_id, root_id) { continue; }
                 if let Some(hit) = self.hit_test_candidate(candidate.node_id, point) {
                     return Some(hit);
                 }
@@ -4753,6 +5009,9 @@ impl WidgetTree {
             current = node.parent;
         }
         path.reverse();
+        if let Some(host) = self.allocated_host(target)
+            && let Some(start) = path.iter().position(|node| *node == host)
+        { path.drain(..start); }
         let mut scroll = (0.0, 0.0);
         let mut clip = None;
         for id in path {
@@ -4782,7 +5041,7 @@ impl WidgetTree {
 
     #[cfg(test)]
     pub(crate) fn has_current_hit_test_grid(&self) -> bool {
-        self.hit_test_grid.is_some()
+        self.hit_test_grid.is_some() || !self.host_hit_test_grids.is_empty()
     }
 
     #[cfg(test)]
@@ -5070,8 +5329,13 @@ impl WidgetTree {
     /// Widgets that expose a scroll container via `scroll_container_mut()` will
     /// have their visual offsets updated. Other widgets are skipped.
     pub fn update_scroll_animations(&mut self, dt_secs: f32) {
+        self.update_scroll_animations_in_roots(dt_secs, None);
+    }
+
+    pub(crate) fn update_scroll_animations_in_roots(&mut self, dt_secs: f32, roots: Option<&[NodeId]>) {
         let mut changed_scroll_nodes = Vec::new();
         for idx in 0..self.nodes.len() {
+            if !self.node_is_in_frame_roots(NodeId(idx), roots) { continue; }
             if let Some(node) = self.nodes.get_mut(idx).and_then(|n| n.as_mut()) {
                 if let Some(scroll) = node.widget.scroll_container_mut() {
                     let previous = scroll.visual_offset();
@@ -5095,6 +5359,10 @@ impl WidgetTree {
     /// Finish the frame's scroll update after current input has had its
     /// opportunity to interrupt post-release motion.
     pub fn advance_kinetic_scroll_for_frame(&mut self, frame: &crate::core::app::FrameTime) -> bool {
+        self.advance_kinetic_scroll_in_roots(frame, None)
+    }
+
+    pub(crate) fn advance_kinetic_scroll_in_roots(&mut self, frame: &crate::core::app::FrameTime, roots: Option<&[NodeId]>) -> bool {
         let Some(mount) = self.scroll_intent_admission.kinetic_scroll_mount() else {
             return false;
         };
@@ -5103,6 +5371,7 @@ impl WidgetTree {
         if self.concrete_mount(owner).as_ref() != Some(&mount) {
             return false;
         }
+        if !self.node_is_in_frame_roots(node_id, roots) { return false; }
         if let Some(node) = self.nodes[node_id.0].as_mut()
             && let Some(area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>()
             && let Some(axis) = area.advance_kinetic_scroll(frame.now)
@@ -5122,8 +5391,13 @@ impl WidgetTree {
     /// subtree owns body paint. A changed presented coordinate therefore
     /// invalidates that bounded composite subtree without invalidating layout.
     pub(crate) fn sync_linked_horizontal_scroll_projections(&mut self) {
+        self.sync_linked_horizontal_scroll_projections_in_roots(None);
+    }
+
+    pub(crate) fn sync_linked_horizontal_scroll_projections_in_roots(&mut self, roots: Option<&[NodeId]>) {
         let mut changed_composites = Vec::new();
         for idx in 0..self.nodes.len() {
+            if roots.is_some_and(|roots| !roots.iter().any(|root| self.is_descendant_or_same(NodeId(idx), *root))) { continue; }
             let Some(node) = self.nodes.get_mut(idx).and_then(|n| n.as_mut()) else {
                 continue;
             };
@@ -5145,10 +5419,22 @@ impl WidgetTree {
     /// SPEC-HAL-086 Stage 12: Check if any scroll container needs continuous frame updates.
     /// Returns true if any scroll is in Drag mode or has active inertia.
     pub fn any_scroll_needs_animation(&self) -> bool {
-        if self.scroll_intent_admission.has_kinetic_scroll() {
+        self.any_scroll_needs_animation_in_roots(None)
+    }
+
+    pub(crate) fn node_is_in_frame_roots(&self, node: NodeId, roots: Option<&[NodeId]>) -> bool {
+        roots.is_none_or(|roots| roots.iter().any(|root| self.is_descendant_or_same(node, *root)))
+    }
+
+    pub(crate) fn any_scroll_needs_animation_in_roots(&self, roots: Option<&[NodeId]>) -> bool {
+        if self.scroll_intent_admission.has_kinetic_scroll()
+            && roots.is_none_or(|_| self.scroll_intent_admission.kinetic_scroll_mount()
+                .and_then(|mount| self.find_by_id(mount.owner()))
+                .is_some_and(|node| self.node_is_in_frame_roots(node, roots))) {
             return true;
         }
         for idx in 0..self.nodes.len() {
+            if !self.node_is_in_frame_roots(NodeId(idx), roots) { continue; }
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
                 if let Some(scroll) = node.widget.scroll_container() {
                     if scroll.needs_animation() {
@@ -5164,7 +5450,12 @@ impl WidgetTree {
     /// Returns true if any widget's needs_animation() returns true.
     /// Used for caret blinking in focused TextFields.
     pub fn any_widget_needs_animation(&self) -> bool {
+        self.any_widget_needs_animation_in_roots(None)
+    }
+
+    pub(crate) fn any_widget_needs_animation_in_roots(&self, roots: Option<&[NodeId]>) -> bool {
         for idx in 0..self.nodes.len() {
+            if !self.node_is_in_frame_roots(NodeId(idx), roots) { continue; }
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
                 if node.widget.needs_animation() {
                     return true;
@@ -5179,10 +5470,16 @@ impl WidgetTree {
     /// Animation also implies update work, but update-only widgets do not
     /// imply per-frame paint invalidation.
     pub fn any_widget_needs_update(&self) -> bool {
-        if self.has_pending_widget_availability() {
+        self.any_widget_needs_update_in_roots(None)
+    }
+
+    pub(crate) fn any_widget_needs_update_in_roots(&self, roots: Option<&[NodeId]>) -> bool {
+        if roots.map_or_else(|| self.has_pending_widget_availability(), |roots|
+            roots.iter().any(|root| self.has_pending_widget_availability_in_root(*root))) {
             return true;
         }
         for idx in 0..self.nodes.len() {
+            if !self.node_is_in_frame_roots(NodeId(idx), roots) { continue; }
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
                 if node.widget.needs_update() || node.widget.needs_animation() {
                     return true;
@@ -5322,6 +5619,36 @@ impl WidgetTree {
             self.layout_transition_store
                 .record_complete_traversal(mount, self.structure_generation);
         }
+    }
+
+    fn layout_allocation_mounts(&self, roots: &[NodeId]) -> Option<Vec<WidgetMountToken>> {
+        roots.iter().map(|root| self.node(*root).and_then(|node| self.concrete_mount(node.id))).collect()
+    }
+
+    pub(crate) fn reusable_layout_transition_allocations(&self, topology: NodeId, roots: &[NodeId]) -> bool {
+        self.node(topology).and_then(|node| self.concrete_mount(node.id))
+            .zip(self.layout_allocation_mounts(roots)).is_some_and(|(root, allocations)|
+                self.layout_transition_store.has_reusable_allocations(&root, &allocations, self.structure_generation))
+    }
+
+    /// Certifies only the actual admitted forest walked by the common geometry
+    /// operation. It does not claim that linked Closing hosts were traversed.
+    pub(crate) fn record_layout_transition_allocations(&mut self, topology: NodeId, roots: &[NodeId]) {
+        if let Some((root, allocations)) = self.node(topology).and_then(|node| self.concrete_mount(node.id))
+            .zip(self.layout_allocation_mounts(roots)) {
+            self.layout_transition_store.record_complete_allocations(root, allocations, self.structure_generation);
+        }
+    }
+
+    pub(crate) fn complete_layout_transition_allocations(&mut self, topology: NodeId, roots: &[NodeId]) -> bool {
+        self.layout_transition_store.invalidate_layout_completion();
+        if self.node(topology).is_none_or(|node| node.dirty_layout)
+            || roots.iter().any(|root| self.node(*root).is_none_or(|node| node.dirty_layout)
+                || self.get_absolute_paint_rect(*root).is_none_or(|rect|
+                    ![rect.x, rect.y, rect.width, rect.height].iter().all(|value| value.is_finite()))) { return false; }
+        let Some((root, allocations)) = self.node(topology).and_then(|node| self.concrete_mount(node.id))
+            .zip(self.layout_allocation_mounts(roots)) else { return false; };
+        self.layout_transition_store.complete_layout_allocations(root, allocations, self.structure_generation)
     }
 
     /// The App calls this only after final Layout and nondeferred scroll sync.

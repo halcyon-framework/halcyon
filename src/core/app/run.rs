@@ -191,22 +191,7 @@ impl App {
         use winit::keyboard::{Key, NamedKey};
         use winit::window::WindowId as WinitWindowId;
 
-        struct RuntimeChildWindow {
-            window: Arc<winit::window::Window>,
-            window_id: WindowId,
-            parent_window_id: WindowId,
-            surface_id: crate::compositor::SurfaceId,
-            title: String,
-            platform_density: f32,
-            scale_factor: f32,
-            physical_size: winit::dpi::PhysicalSize<u32>,
-            edit_buffer: String,
-            action_regions: Vec<ChildWindowActionRegion>,
-            last_cursor_pos: Point,
-            physical_cursor_pos: Option<(f64, f64)>,
-            hovered_action: Option<ChildWindowAction>,
-            armed_action: Option<ChildWindowAction>,
-        }
+        use super::window_views::RuntimeChildWindow;
 
         fn child_text_key(key: &Key) -> Option<char> {
             match key {
@@ -226,19 +211,21 @@ impl App {
             window: &winit::window::Window,
             router: &mut EventRouter,
             tree: &mut WidgetTree,
-            state: &mut crate::core::event::InteractionDomainState,
+            state: Option<&mut crate::core::event::InteractionDomainState>,
             fusion: &mut InputFusion,
             #[cfg(all(target_os = "macos", debug_assertions))]
             recorder: Option<&crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
             _reason: &str,
         ) {
             if elwt.exiting() { return; }
-            router.cancel_active_relative_with_tree(
-                tree, state, RelativePointerCancellationReason::ApplicationShutdown, None,
-            );
+            if let Some(state) = state {
+                router.cancel_active_relative_with_tree(
+                    tree, state, RelativePointerCancellationReason::ApplicationShutdown, None,
+                );
+                #[cfg(all(target_os = "macos", debug_assertions))]
+                if let Some(recorder) = recorder { recorder.record_state(_reason, state); }
+            }
             fusion.discard_pending_relative_pointer();
-            #[cfg(all(target_os = "macos", debug_assertions))]
-            if let Some(recorder) = recorder { recorder.record_state(_reason, state); }
             window.set_cursor_visible(true);
             router.cursor_hidden_sticky = false;
             elwt.exit();
@@ -295,13 +282,28 @@ impl App {
 
         let mut theme = self.config.theme.clone();
 
-        // Create widget tree with ScreenHost as root
+        // HAL-411: install the persistent nonspatial root before any content.
         let mut widget_tree = WidgetTree::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        let topology_root = widget_tree.create_root(
+            Box::new(super::window_views::WindowTopologyRoot::new()), None, 0,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let screen_host = widget_tree.add_child(
+            topology_root, Box::new(crate::widgets::screen_host::ScreenHost::new()), None, 0,
+        );
+        #[cfg(target_arch = "wasm32")]
         let screen_host = widget_tree.create_root(
             Box::new(crate::widgets::screen_host::ScreenHost::new()),
             None,
             0,
         );
+
+        #[cfg(not(target_arch = "wasm32"))]
+        widget_tree.observe_host_allocation(screen_host, Constraints::loose(Size::new(
+            window.inner_size().width as f32 / scale_factor,
+            window.inner_size().height as f32 / scale_factor,
+        )), scale_factor);
 
         // Set up AppRoot with proper Screen infrastructure
         let mut gpu = renderer.gpu_resources();
@@ -318,6 +320,10 @@ impl App {
             app_context.observe_system_color_scheme(scheme.into());
         }
         app_context.ui_waker = Some(ui_waker);
+        #[cfg(not(target_arch = "wasm32"))]
+        app_context.window_views.bind_native_primary();
+        #[cfg(not(target_arch = "wasm32"))]
+        let window = super::window_views::NativePrimaryWindow::new(window, &app_context.window_views);
         app_context.ui_scale = UiScaleState::initial(self.config.ui_scale);
         app_context.ui_scale_runtime = true;
         app_context.set_gpu_resources(gpu);
@@ -332,41 +338,7 @@ impl App {
         let mut required_text_faults = RequiredTextFaultGuard::default();
         let mut app_root = AppRoot::new(app_context, screen_host);
 
-        // SPEC-HAL-333 Rev 4 Class G (INV-G1/G2): macOS projects to the native
-        // main menu; other platforms keep the in-window bar host.
-        match crate::platform::menu_host::resolve_menu_host_kind() {
-            crate::platform::menu_host::MenuHostKind::MacOsNative => {
-                #[cfg(target_os = "macos")]
-                {
-                    app_root.set_menu_host(
-                        Box::new(crate::platform::native_menu_macos::MacOsMenuHost::new()),
-                        None,
-                    );
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    unreachable!("macOS native menu host selected on a non-macOS target");
-                }
-            }
-            crate::platform::menu_host::MenuHostKind::InWindow => {
-                use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
-                let mailbox = std::rc::Rc::new(std::cell::RefCell::new(MenuBarMailbox::default()));
-                let bar = MenuBar::new(std::rc::Rc::clone(&mailbox));
-                // z_order 100: above base content in sibling ordering,
-                // below the toast overlay (200).
-                let node = widget_tree.add_child(screen_host, Box::new(bar), None, 100);
-                if let Some(n) = widget_tree.node_mut(screen_host) {
-                    if let Some(sh) = n
-                        .widget
-                        .as_any_mut()
-                        .downcast_mut::<crate::widgets::screen_host::ScreenHost>()
-                    {
-                        sh.set_menu_bar_child(Some(node));
-                    }
-                }
-                app_root.set_menu_host(Box::new(InWindowMenuHost::new(mailbox)), Some(node));
-            }
-        }
+        app_root.attach_ordinary_menu_host(&mut widget_tree);
 
         let mut initial_screen = Some(screen);
         #[cfg(target_arch = "wasm32")]
@@ -378,6 +350,8 @@ impl App {
         if !bind_web_navigation {
             app_root.push_screen(Box::new(initial_screen.take().expect("initial Screen")));
             app_root.rebuild_active_view(&mut widget_tree);
+            #[cfg(not(target_arch = "wasm32"))]
+            app_root.context.publish_window_status(WindowId::PRIMARY, WindowViewStatus::Mounted);
         }
 
         let mut event_router = EventRouter::new();
@@ -434,11 +408,15 @@ impl App {
             }
         }
         // SPEC-HAL-162: Primary window/domain are alive for signal delivery in single-window mode.
-        let mut lifecycle = crate::core::lifecycle::LifecycleRegistry::new();
-        lifecycle.register_window(WindowId::PRIMARY);
-        lifecycle.activate_window(WindowId::PRIMARY);
-        lifecycle.register_domain(InteractionDomainId::PRIMARY);
-        lifecycle.activate_domain(InteractionDomainId::PRIMARY);
+        let lifecycle = app_root.context.window_views.lifecycle.clone();
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut life = lifecycle.borrow_mut();
+            life.register_window(WindowId::PRIMARY);
+            life.activate_window(WindowId::PRIMARY);
+            life.register_domain(InteractionDomainId::PRIMARY);
+            life.activate_domain(InteractionDomainId::PRIMARY);
+        }
         let mut input_fusion = crate::core::input_fusion::InputFusion::new();
         let mut ticker = EngineTicker::new(Instant::now());
         let mut frame_number: u64 = 0;
@@ -490,6 +468,13 @@ impl App {
                 crate::core::event::InteractionDomainId::PRIMARY,
             )
             .expect("primary interaction domain must admit frame projection");
+        #[cfg(not(target_arch = "wasm32"))]
+        let navigation_coordinator = crate::core::navigation_application::NavigationApplicationCoordinator::new(overlay_domains.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut navigation_roots = crate::core::navigation_orchestrator::NavigationRootRegistry::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        navigation_coordinator.navigation_domains().register_domain(&interaction_domains, InteractionDomainId::PRIMARY)
+            .expect("primary explicit navigation-domain record");
         let focus_resolver = FocusResolver::new();
         let mut projection_bindings = FrameProjectionBindingRegistry::new(&overlay_domains);
         let screen_host_key = ScreenHostProjectionKey::new(WindowId::PRIMARY, screen_host);
@@ -504,12 +489,8 @@ impl App {
                         &overlay_domains,
                         &focus_resolver,
                     ),
-                    FrameProjectionWindowAccess::new(
-                        WindowId::PRIMARY,
-                        crate::core::event::InteractionDomainId::PRIMARY,
-                        &compositor,
-                        &mut widget_tree,
-                    ),
+                    app_root.projection_window_access(WindowId::PRIMARY, &compositor, &mut widget_tree)
+                        .expect("qualified primary attachment"),
                     screen_host_key,
                     FrameProjectionBinding::new(
                         crate::core::event::InteractionDomainId::PRIMARY,
@@ -523,6 +504,13 @@ impl App {
                 .expect("primary ScreenHost frame binding must install");
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut native_navigation_source = Some(nav_orchestrator);
+        #[cfg(not(target_arch = "wasm32"))]
+        let native_primary_mount = widget_tree.node(screen_host).and_then(|node| widget_tree.concrete_mount(node.id))
+            .expect("primary attachment concrete mount");
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut native_shutdown = None;
         #[cfg(target_arch = "wasm32")]
         let mut web_navigation = web_navigation_config.map(|config| {
             let coordinator = crate::core::navigation_application::NavigationApplicationCoordinator::new(
@@ -904,14 +892,24 @@ impl App {
                 // can precede the unit wake. Settle the published lifecycle role
                 // at native ingress, including UserEvent, before any frame or
                 // Screen flush. This is a bounded event drain, not a poll/clock.
-                if app_root.take_standard_quit_request() {
+                if app_root.take_standard_quit_request() { app_root.context.request_exit(); }
+                if app_root.context.exit_requested() {
+                    cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
                     tracing::info!(target: "halcyon::native_quit", "HAL333_QUIT native_ingress_exit");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if !super::window_views::shutdown_native_window_views(
+                        &mut app_root, &mut widget_tree, &mut runtime_child_windows,
+                        &mut interaction_domains, &mut renderer, &mut compositor,
+                        &navigation_coordinator, &mut navigation_roots, &projection_bindings,
+                        &mut transition_layer, &mut event_router, &native_primary_mount,
+                        base_surface_id, &mut native_navigation_source, &mut native_shutdown, &window,
+                    ) { return; }
                     exit_primary_native_app(
                         elwt,
                         window.as_ref(),
                         &mut event_router,
                         &mut widget_tree,
-                        interaction_domains.primary_state_mut(),
+                        interaction_domains.state_mut(InteractionDomainId::PRIMARY),
                         &mut input_fusion,
                         #[cfg(all(target_os = "macos", debug_assertions))]
                         engine_conformance.as_ref(),
@@ -953,6 +951,7 @@ impl App {
                                     &mut required_text_faults,
                                     &mut retained_scene_cache,
                                     &mut app_root.context,
+                                    &mut runtime_child_windows,
                                 );
                                 if waiting.attempt.should_present && completed {
                                     ticker.mark_rendered(waiting.attempt.render_time);
@@ -1249,9 +1248,13 @@ impl App {
                         // SPEC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
                         // SPEC-HAL-146: Must hold Update authority for visual state mutations.
                         let dt_secs = frame_time.dt.as_secs_f32();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let early_frame_roots = Some(super::window_views::admitted_window_roots(&app_root, &widget_tree));
+                        #[cfg(target_arch = "wasm32")]
+                        let early_frame_roots: Option<Vec<NodeId>> = None;
                         {
                             let _update_authority = UpdateAuthorityGuard::enter();
-                            widget_tree.update_scroll_animations(dt_secs);
+                            widget_tree.update_scroll_animations_in_roots(dt_secs, early_frame_roots.as_deref());
                         }
                         geometry_effect_checkpoint(
                             &mut widget_tree,
@@ -1282,19 +1285,19 @@ impl App {
                         }
 
                         // SPEC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
-                        if widget_tree.any_scroll_needs_animation() {
+                        if widget_tree.any_scroll_needs_animation_in_roots(early_frame_roots.as_deref()) {
                             ticker.notify_reason(FrameReason::Animation);
                         }
 
                         // SPEC-HAL-354: Signal update ticks for animation
                         // and update-only widgets.
-                        if widget_tree.any_widget_needs_update() {
+                        if widget_tree.any_widget_needs_update_in_roots(early_frame_roots.as_deref()) {
                             ticker.notify_reason(FrameReason::Animation);
                         }
 
                         // Latch: any widget needs continuous update ticks.
-                        animation_needed = widget_tree.any_scroll_needs_animation()
-                            || widget_tree.any_widget_needs_update()
+                        animation_needed = widget_tree.any_scroll_needs_animation_in_roots(early_frame_roots.as_deref())
+                            || widget_tree.any_widget_needs_update_in_roots(early_frame_roots.as_deref())
                             || transition_layer.has_active_animations();
 
                         // SPEC-HAL-241: Update drag ghost smoothing
@@ -1310,6 +1313,20 @@ impl App {
                                 &mut deferred_scale_input, &mut fused_events, &mut input_fusion,
                                 &widget_tree, &mut interaction_domains,
                             );
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let mut ordered: Vec<_> = runtime_child_windows.values_mut().collect();
+                            ordered.sort_by_key(|child| child.window_id.0);
+                            for child in ordered {
+                                if let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) {
+                                    view.router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
+                                    if !view.geometry_pending {
+                                        fuse_deferred_raw_prefix(&mut view.deferred_input, &mut fused_events,
+                                            &mut input_fusion, &widget_tree, &mut interaction_domains);
+                                    }
+                                }
+                            }
                         }
                         input_fusion.process_frame_with_gesture_sessions(
                             &frame_time,
@@ -1339,6 +1356,17 @@ impl App {
                         let had_deferred_browser_input =
                             !deferred_scale_input.is_empty() || browser.pending_paste.is_some();
                         let mut default_cursor_event = false;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        super::window_views::drain_native_window_input(
+                            &mut app_root, &mut widget_tree, &mut runtime_child_windows,
+                            window.as_ref(), scale_factor, compositor.viewport(),
+                            &mut event_router, &mut tooltip_manager, &mut last_pointer_pos,
+                            &mut interaction_domains, &mut input_fusion, &mut renderer,
+                            &mut transition_layer, &active_layout_transitions, &mut fused_events, &mut default_cursor_event,
+                            #[cfg(target_os = "ios")] &mut ios_choice,
+                            #[cfg(all(target_os = "macos", debug_assertions))] engine_conformance.as_ref(),
+                        );
+                        #[cfg(target_arch = "wasm32")]
                         {
                             let mut delivery = AppInputDelivery {
                                 app_root: &mut app_root,
@@ -1386,7 +1414,11 @@ impl App {
 
                         {
                             let _update = UpdateAuthorityGuard::enter();
-                            if widget_tree.advance_kinetic_scroll_for_frame(&frame_time) {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let roots = Some(super::window_views::admitted_window_roots(&app_root, &widget_tree));
+                            #[cfg(target_arch = "wasm32")]
+                            let roots: Option<Vec<NodeId>> = None;
+                            if widget_tree.advance_kinetic_scroll_in_roots(&frame_time, roots.as_deref()) {
                                 ticker.notify_reason(FrameReason::Animation);
                                 animation_needed = true;
                             }
@@ -1495,6 +1527,7 @@ impl App {
                                     .find(|child| child.surface_id == *surface)
                                 {
                                     child.scale_factor = effective;
+                                    if let Some(view) = child.retained.as_mut() { view.geometry_pending = true; }
                                     if let Some((x, y)) = child.physical_cursor_pos {
                                         child.last_cursor_pos = crate::utils::coords::physical_xy_to_logical_point(
                                             x, y, effective.into(),
@@ -1590,8 +1623,8 @@ impl App {
                                         (child_size.width, child_size.height), child_scale_factor,
                                         UiScaleTargetOutput::Pending,
                                     );
-                                    lifecycle.register_window(request.id);
-                                    lifecycle.activate_window(request.id);
+                                    lifecycle.borrow_mut().register_window(request.id);
+                                    lifecycle.borrow_mut().activate_window(request.id);
                                     runtime_child_windows.insert(
                                         child_winit_id,
                                         RuntimeChildWindow {
@@ -1609,6 +1642,7 @@ impl App {
                                             physical_cursor_pos: None,
                                             hovered_action: None,
                                             armed_action: None,
+                                            retained: None,
                                         },
                                     );
                                     app_root.context.signal_bus.enqueue(
@@ -1641,19 +1675,47 @@ impl App {
                         app_root.context.toast_manager.borrow_mut().flush_dismissed();
                         app_root.sync_toast_widget(&mut widget_tree);
 
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            super::window_views::settle_retained_window_commands(
+                                &mut app_root, &mut widget_tree, &mut runtime_child_windows,
+                                &mut interaction_domains, &mut renderer,
+                            );
+                            super::window_views::retire_native_windows(
+                                &mut app_root, &mut widget_tree, &mut runtime_child_windows,
+                                &mut interaction_domains, &mut renderer, &mut compositor,
+                                &navigation_coordinator, &mut navigation_roots, &projection_bindings,
+                                &mut transition_layer,
+                            );
+                        }
+
                         // SPEC-HAL-161: Signal Delivery Phase.
                         // Must run after input routing and before layout/scene/paint.
                         let mut delivered_signals = Vec::new();
                         deliver_signals(
                             &mut app_root.context.signal_bus,
-                            &lifecycle,
+                            &lifecycle.borrow(),
                             |envelope| delivered_signals.push(envelope),
                         );
 
                         let mut handled_signal = false;
                         for envelope in delivered_signals {
-                            handled_signal |=
-                                app_root.deliver_signal_modal_first(&envelope, &mut widget_tree);
+                            let mut recipients = vec![WindowId::PRIMARY];
+                            recipients.extend(runtime_child_windows.values().filter(|child| child.retained.is_some())
+                                .map(|child| child.window_id));
+                            recipients.sort_by_key(|id| id.0);
+                            for target in recipients {
+                                use crate::core::signal_bus::SignalTarget;
+                                let eligible = match envelope.target {
+                                    SignalTarget::Window(id) => target == id,
+                                    SignalTarget::Domain(id) => interaction_domains.domain_for_window(target) == Some(id),
+                                    SignalTarget::BroadcastWindows | SignalTarget::BroadcastDomains => true,
+                                } && lifecycle.borrow().is_window_alive(target);
+                                if eligible {
+                                    handled_signal |= app_root.with_window_composition(target, &mut widget_tree,
+                                        |root, tree| root.deliver_signal_modal_first(&envelope, tree)).unwrap_or(false);
+                                }
+                            }
                         }
                         if handled_signal {
                             ticker.notify_reason(FrameReason::Forced);
@@ -1689,6 +1751,7 @@ impl App {
                         );
 
                         // Process navigation commands
+                        app_root.observe_action_window(interaction_domains.active_window());
                         app_root.process_nav_queue_with_actions(
                             &mut widget_tree, &mut event_router,
                             interaction_domains.primary_state_mut(), renderer.text_engine_mut(),
@@ -1732,12 +1795,20 @@ impl App {
 
                         // Check for exit request
                         if app_root.context.exit_requested() {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if !super::window_views::shutdown_native_window_views(
+                                &mut app_root, &mut widget_tree, &mut runtime_child_windows,
+                                &mut interaction_domains, &mut renderer, &mut compositor,
+                                &navigation_coordinator, &mut navigation_roots, &projection_bindings,
+                                &mut transition_layer, &mut event_router, &native_primary_mount,
+                                base_surface_id, &mut native_navigation_source, &mut native_shutdown, &window,
+                            ) { return; }
                             exit_primary_native_app(
                                 elwt,
                                 window.as_ref(),
                                 &mut event_router,
                                 &mut widget_tree,
-                                interaction_domains.primary_state_mut(),
+                                interaction_domains.state_mut(InteractionDomainId::PRIMARY),
                                 &mut input_fusion,
                                 #[cfg(all(target_os = "macos", debug_assertions))]
                                 engine_conformance.as_ref(),
@@ -1747,10 +1818,10 @@ impl App {
                         }
 
                         // SPEC-HAL-248: Pull navigation projection into ScreenHost.
-                        debug_assert_eq!(
-                            nav_orchestrator.compositor_identity(),
-                            compositor.identity()
-                        );
+                        #[cfg(not(target_arch = "wasm32"))]
+                        debug_assert_eq!(native_navigation_source.as_ref().expect("live primary source").compositor_identity(), compositor.identity());
+                        #[cfg(target_arch = "wasm32")]
+                        debug_assert_eq!(nav_orchestrator.compositor_identity(), compositor.identity());
                         let _ = pull_navigation_frame_projection(
                             FrameProjectionRuntimeAccess::new(
                                 &mut projection_bindings,
@@ -1760,14 +1831,18 @@ impl App {
                                     &focus_resolver,
                                 ),
                                 &compositor,
-                                FrameProjectionWindowAccess::new(
-                                    WindowId::PRIMARY,
-                                    crate::core::event::InteractionDomainId::PRIMARY,
-                                    &compositor,
-                                    &mut widget_tree,
-                                ),
+                                app_root.projection_window_access(WindowId::PRIMARY, &compositor, &mut widget_tree)
+                                    .expect("qualified primary attachment"),
                             ),
                             screen_host_key,
+                        );
+
+                        #[cfg(not(target_arch = "wasm32"))]
+                        super::window_views::admit_retained_windows(
+                            &mut app_root, &mut widget_tree, topology_root, elwt,
+                            &mut renderer, &mut compositor, &shared_scene_key_allocator,
+                            &mut interaction_domains, &navigation_coordinator, &projection_bindings,
+                            &mut runtime_child_windows, retained_scene_cache.image_wake.clone(),
                         );
 
                         // Rebuild active view
@@ -1775,14 +1850,9 @@ impl App {
 
                         // SPEC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
                         //
-                        // SPEC-HAL-151: Single widget tree belongs to PRIMARY window.
-                        // Multi-window requires per-window widget trees (not yet implemented).
-                        debug_assert!(
-                            interaction_domains.active_window() == Some(WindowId::PRIMARY)
-                                || interaction_domains.active_window().is_none(),
-                            "INV-151-PRIMARY-ONLY: Lifecycle cleanup uses primary domain; multi-window requires per-window trees"
-                        );
-                        let removed_widget_ids = widget_tree.drain_pending_removals();
+                        let primary_mount = widget_tree.node(screen_host)
+                            .and_then(|node| widget_tree.concrete_mount(node.id)).expect("primary host mount");
+                        let removed_widget_ids = widget_tree.drain_pending_removals_for_host(&primary_mount, true);
                         if !removed_widget_ids.is_empty() {
                             for widget_id in &removed_widget_ids {
                                 transition_layer.cancel_animation_owner(
@@ -1857,12 +1927,6 @@ impl App {
 
                         // Sync focus scopes with modal state
                         //
-                        // SPEC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
-                        debug_assert!(
-                            interaction_domains.active_window() == Some(WindowId::PRIMARY)
-                                || interaction_domains.active_window().is_none(),
-                            "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
-                        );
                         let modal_nodes = app_root.modal_mounted_nodes();
                         {
                             let domain_state = interaction_domains.primary_state_mut();
@@ -1876,6 +1940,12 @@ impl App {
                                 domain_state,
                             );
                         }
+
+                        #[cfg(not(target_arch = "wasm32"))]
+                        super::window_views::rebuild_retained_window_views(
+                            &mut app_root, &mut widget_tree, &mut runtime_child_windows,
+                            &mut interaction_domains, &mut renderer, &mut transition_layer,
+                        );
 
                         // SPEC-HAL-356: Rebuild lifecycle can destroy the active cursor
                         // owner after the routed-event cursor pass. Apply that restoration
@@ -1902,7 +1972,11 @@ impl App {
                         // SPEC-HAL-021 / SPEC-HAL-354: Keep engine active during animations
                         // and update-only polling.
                         // Must run BEFORE should_throttle — mirrors run_ui_loop lines 2806-2814.
-                        if widget_tree.any_widget_needs_update() {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let current_frame_roots = Some(super::window_views::admitted_window_roots(&app_root, &widget_tree));
+                        #[cfg(target_arch = "wasm32")]
+                        let current_frame_roots: Option<Vec<NodeId>> = None;
+                        if widget_tree.any_widget_needs_update_in_roots(current_frame_roots.as_deref()) {
                             ticker.notify_reason(FrameReason::Animation);
                             animation_needed = true;
                         }
@@ -1929,7 +2003,7 @@ impl App {
                         // Runtime theme switch: sync local theme from AppContext if changed
                         if app_root.context.take_theme_changed() {
                             theme = app_root.context.theme.clone();
-                            widget_tree.mark_subtree_dirty(active_root);
+                            widget_tree.mark_subtree_dirty(widget_tree.root.unwrap_or(active_root));
                         }
 
                         // SPEC-HAL-031: Apply signal-driven dirty marks before layout
@@ -1942,31 +2016,37 @@ impl App {
                         // Process intents emitted during event routing before layout runs.
                         // This allows authority owners to mutate their state in response to
                         // child widget intents, with changes reflected in the upcoming layout.
-                        run_deferred_mutation_phase(&mut widget_tree);
+                        run_deferred_mutation_phase_in_roots(&mut widget_tree, current_frame_roots.as_deref());
 
                         let composite_frame_time = event_router.frame_time_ms();
-                        widget_tree.process_composite_choice_work(
+                        widget_tree.process_composite_choice_work_in_root(
                             &mut event_router, interaction_domains.primary_state_mut(),
-                            renderer.text_engine_mut(), composite_frame_time,
+                            renderer.text_engine_mut(), composite_frame_time, Some(screen_host),
                         );
 
                         app_root.observe_action_route(&widget_tree, interaction_domains.primary_state());
                         app_root.publish_action_exposures(&mut widget_tree);
                         app_root.publish_menu_host(&mut widget_tree);
-                        if widget_tree.has_pending_widget_availability() {
-                            debug_assert!(interaction_domains.active_window() == Some(WindowId::PRIMARY)
-                                || interaction_domains.active_window().is_none());
-                            crate::core::widget_availability::apply_pending_widget_availability(
+                        if widget_tree.has_pending_widget_availability_in_root(screen_host) {
+                            let active = interaction_domains.active_window() == Some(WindowId::PRIMARY);
+                            crate::core::widget_availability::apply_pending_widget_availability_in_root(
                                 &mut widget_tree,
                                 &mut event_router,
                                 &mut input_fusion,
                                 interaction_domains.primary_state_mut(),
-                                &mut app_root.context.registry.binding_registry,
                                 renderer.text_engine_mut(),
+                                screen_host, active,
                             );
                         }
 
+                        #[cfg(not(target_arch = "wasm32"))]
+                        super::window_views::settle_retained_window_roles(
+                            &mut app_root, &mut widget_tree, &mut runtime_child_windows,
+                            &mut interaction_domains, &mut renderer, &mut input_fusion,
+                        );
+
                         // HAL383: all installation/deferred work is settled; Layout sees applied text.
+                        #[cfg(target_arch = "wasm32")]
                         widget_tree.process_text_field_handoffs(renderer.text_engine_mut(), &theme);
 
                         // Build and render scene
@@ -1992,12 +2072,14 @@ impl App {
                         widget_tree.begin_layout_transition_frame();
 
                         let build_scene_start = Instant::now();
-                        let active_drag = None;
+                        #[cfg(target_arch = "wasm32")]
+                        let active_drag: Option<&crate::core::drag_drop::DragSession> = None;
                         let active_drag_present = interaction_domains
                             .primary_state()
                             .drag_drop
                             .session()
                             .is_some();
+                        #[cfg(target_arch = "wasm32")]
                         let focused_widget = interaction_domains.primary_state().focus_manager.focused();
                         let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
                         let any_pointer_captured = interaction_domains
@@ -2073,6 +2155,19 @@ impl App {
                         let native_layout_trace_prebuild = tracing::enabled!(
                             target: "halcyon::native_layout_transition_pacer", tracing::Level::TRACE
                         ).then(|| (transition_layer.has_active_animations(), animation_needed));
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let (scene_outcome, mut retained_window_scenes) = super::window_views::build_native_window_scenes(
+                            &mut app_root, &mut widget_tree, topology_root, active_root,
+                            constraints, &theme, &mut renderer, &icon_registry, frame_time_ms, frame_dt,
+                            &mut active_layout_transitions, &mut transition_layer, &mut interaction_domains,
+                            &mut input_fusion, presentation_frame.preparation(), custom_render_target, base_surface_id,
+                            scene_scale_factor, &mut event_router, pending_focus_reveal,
+                            &mut tooltip_triggers, tooltip_render, &mut recycled_primary_scene,
+                            &mut retained_scene_cache, &mut runtime_child_windows, attempt_id,
+                        );
+                        #[cfg(target_arch = "wasm32")]
+                        let mut retained_window_scenes: HashMap<SurfaceId, SceneBuildOutcome> = HashMap::new();
+                        #[cfg(target_arch = "wasm32")]
                         let scene_outcome = build_canonical_scene_reusing(
                             &mut widget_tree,
                             active_root,
@@ -2167,9 +2262,9 @@ impl App {
                             (physical_size.width, physical_size.height), scale_factor,
                             app_root.context.ui_scale.status(Some(base_surface_id)).target.unwrap().output,
                         );
-                        apply_deferred_focus_requests(
+                        apply_deferred_focus_requests_in_root(
                             &mut widget_tree, &mut event_router,
-                            interaction_domains.primary_state_mut(), renderer.text_engine_mut(),
+                            interaction_domains.primary_state_mut(), renderer.text_engine_mut(), screen_host,
                         );
                         }
                         #[cfg(target_arch = "wasm32")]
@@ -2274,19 +2369,42 @@ impl App {
                             }
                         }
 
-                        let should_present = (primary_output_ready && scene_outcome.visual_changed)
-                            || !runtime_child_windows.is_empty();
+                        for child in runtime_child_windows.values_mut() {
+                            if let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) {
+                                if view.cache.admit_sdf_materials_after_paint(&mut renderer, &widget_tree) {
+                                    pending_render = true;
+                                    window.request_redraw();
+                                }
+                                if view.tooltip.needs_tick() || view.router.continuous_frames_requested()
+                                    || view.cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation()) {
+                                    ticker.notify_reason(FrameReason::Animation);
+                                    animation_needed = true;
+                                }
+                            }
+                        }
+                        if retained_window_scenes.values().any(|outcome| outcome.material_pending || outcome.needs_next_frame) {
+                            pending_render = true;
+                            window.request_redraw();
+                        }
+
+                        let should_present = (primary_output_ready && scene_outcome.scene.is_some())
+                            || retained_window_scenes.values().any(|outcome| outcome.scene.is_some())
+                            || runtime_child_windows.values().any(|child| child.retained.is_none());
                         let mut completed_frame = should_present;
-                        let should_compile = should_present || scene_outcome.material_pending;
+                        let should_compile = should_present || scene_outcome.material_pending
+                            || retained_window_scenes.values().any(|outcome| outcome.material_pending);
                         if !should_compile {
                             drain_requested_images_for_reused_scene(&mut renderer);
                         }
                         if should_compile {
-                            if primary_output_ready && renderer.target_has_active_extent(base_surface_id) {
+                            if primary_output_ready && scene_outcome.scene.is_some()
+                                && renderer.target_has_active_extent(base_surface_id) {
                                 app_root.context.ui_scale.set_output(base_surface_id,
                                     UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::OutputNotProduced));
                             }
                             for child in runtime_child_windows.values() {
+                                if child.retained.is_some() && retained_window_scenes.get(&child.surface_id)
+                                    .is_none_or(|outcome| outcome.scene.is_none()) { continue; }
                                 let size = child.physical_size;
                                 if size.width > 0 && size.height > 0
                                     && renderer.target_has_active_extent(child.surface_id)
@@ -2295,9 +2413,9 @@ impl App {
                                         UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::OutputNotProduced));
                                 }
                             }
-                            let scene = if primary_output_ready { Some(scene_outcome
-                                .scene
-                                .expect("presented frame must produce a scene")) } else { None };
+                            // A quiet target retains its actual prior publication.
+                            // A changed peer does not require or fabricate its scene.
+                            let scene = if primary_output_ready { scene_outcome.scene } else { None };
                         // ============================================================
                         // SPEC-HAL-083 Phase-4/16: Scene Diff + SceneCache at UI→Render Handoff
                         // Compute identity-based diff, then update the CPU-only scene cache.
@@ -2356,7 +2474,17 @@ impl App {
                         let mut surface_scenes = std::collections::HashMap::new();
                         let mut scene_slot = scene;
                         for surface_desc in surface_stack.iter() {
+                            if surface_desc.id == base_surface_id && scene_slot.is_none() { continue; }
                             if plot_pending && surface_desc.id == base_surface_id {
+                                continue;
+                            }
+                            if runtime_child_windows.values().any(|child| child.surface_id == surface_desc.id && child.retained.is_some()) {
+                                if let Some(mut outcome) = retained_window_scenes.remove(&surface_desc.id) {
+                                    if !outcome.needs_next_frame && !outcome.material_pending
+                                        && !outcome.plot_evidence.iter().any(|plot| plot.pending_surface() == Some(surface_desc.id)) {
+                                        if let Some(scene) = outcome.scene.take() { surface_scenes.insert(surface_desc.id, scene); }
+                                    }
+                                }
                                 continue;
                             }
                             let surface_scene = if surface_desc.id == base_surface_id {
@@ -2442,6 +2570,8 @@ impl App {
                         // lifecycle. Drain before compile so the renderer knows about new textures.
                         renderer.drain_pending_image_registrations();
 
+                        let admitted_surfaces: HashSet<_> = surface_scenes.keys().copied()
+                            .filter(|surface| *surface != base_surface_id || primary_output_ready).collect();
                         let draw_plan_start = Instant::now();
                         let fc = renderer.frame_counter();
                         let mut image_occurrences = presentation_frame.begin_materialization(fc, Some(attempt_id));
@@ -2484,22 +2614,19 @@ impl App {
 
                         // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
                         let compile_start = Instant::now();
-                        let guarded_plan = SdfFramePlan::new(
-                            draw_plan,
-                            retained_scene_cache.sdf_scene_custody.clone(),
+                        let mut frame_custody = retained_scene_cache.sdf_scene_custody.clone();
+                        for child in runtime_child_windows.values_mut() {
+                            if let Some(view) = child.retained.as_mut() {
+                                frame_custody.retain_scene(&view.cache.sdf_scene_custody);
+                                if let Some(scene) = surface_scenes.remove(&child.surface_id) {
+                                    view.recycled_scene = Some(scene.into_recycled_storage());
+                                }
+                            }
+                        }
+                        let guarded_plan = SdfFramePlan::new(draw_plan, frame_custody);
+                        let compiled = renderer.compile_sdf_frame_with_presentation_bindings(
+                            guarded_plan, Some(&admitted_surfaces), image_occurrences.freeze(),
                         );
-                        let compiled = if primary_output_ready {
-                            renderer.compile_sdf_frame_with_presentation_bindings(
-                                guarded_plan, None, image_occurrences.freeze(),
-                            )
-                        } else {
-                            let surfaces = compositor.snapshot_multi().iter()
-                                .filter(|surface| surface.id != base_surface_id)
-                                .map(|surface| surface.id).collect();
-                            renderer.compile_sdf_frame_with_presentation_bindings(
-                                guarded_plan, Some(&surfaces), image_occurrences.freeze(),
-                            )
-                        };
                         let mut compiled_frame = None;
                         let mut compile_attempt = CompiledAppAttempt {
                             id: attempt_id, plots: scene_outcome.plot_evidence,
@@ -2546,7 +2673,7 @@ impl App {
                                 #[cfg(target_os = "macos")]
                                 &mut startup_presentation,
                                 base_surface_id, &mut primary_startup_complete, &mut required_text_faults,
-                                &mut retained_scene_cache, &mut app_root.context,
+                                &mut retained_scene_cache, &mut app_root.context, &mut runtime_child_windows,
                             );
                         }
                         frame_recorder = compile_attempt.recorder.take();
@@ -2614,6 +2741,18 @@ impl App {
                             }
                         }
                         if runtime_child_windows.contains_key(&window_id) {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if runtime_child_windows.get(&window_id).is_some_and(|child| child.retained.is_some()) {
+                                cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
+                                let child = runtime_child_windows.get_mut(&window_id).expect("owned native window");
+                                super::window_views::receive_retained_window_event(child, &win_event,
+                                    &mut app_root, &widget_tree, &mut interaction_domains, &mut input_fusion,
+                                    &mut renderer, &mut compositor, &mut fused_events);
+                                pending_render = true;
+                                ticker.notify_reason(FrameReason::Input);
+                                window.request_redraw();
+                                return;
+                            }
                             pending_render = true;
                             ticker.notify_reason(FrameReason::Input);
                             let mut response =
@@ -2857,8 +2996,8 @@ impl App {
                                             payload,
                                         ),
                                     );
-                                    lifecycle.begin_window_teardown(child.window_id);
-                                    lifecycle.finalize_window_teardown(child.window_id);
+                                    lifecycle.borrow_mut().begin_window_teardown(child.window_id);
+                                    lifecycle.borrow_mut().finalize_window_teardown(child.window_id);
                                     compositor.destroy_surface(child.surface_id);
                                     required_text_faults.retire(child.surface_id);
                                     let _ = renderer.unregister_render_target(child.surface_id);
@@ -2869,6 +3008,7 @@ impl App {
                             return;
                         }
 
+                        if window_id != window.id() { return; }
                         if let WinitWindowEvent::ThemeChanged(scheme) = &win_event {
                             if window_id == window.id()
                                 && app_root.context.observe_system_color_scheme((*scheme).into())
@@ -3081,12 +3221,18 @@ impl App {
                                         serde_json::json!({"trigger": "window_close"}),
                                     );
                                 }
+                                #[cfg(not(target_arch = "wasm32"))]
+                                {
+                                    app_root.context.request_exit();
+                                    window.request_redraw();
+                                }
+                                #[cfg(target_arch = "wasm32")]
                                 exit_primary_native_app(
                                     elwt,
                                     window.as_ref(),
                                     &mut event_router,
                                     &mut widget_tree,
-                                    interaction_domains.primary_state_mut(),
+                                    interaction_domains.state_mut(InteractionDomainId::PRIMARY),
                                     &mut input_fusion,
                                     #[cfg(all(target_os = "macos", debug_assertions))]
                                     engine_conformance.as_ref(),
@@ -3138,47 +3284,32 @@ impl App {
                         event: winit::event::DeviceEvent::MouseMotion { delta },
                         ..
                     } => {
-                        if !primary_startup_complete {
-                            return;
-                        }
-                        let gate =
-                            EventRouter::relative_ingress_gate(interaction_domains.primary_state());
-                        #[cfg(debug_assertions)]
-                        if let (Some(recorder), Some(gate)) =
-                            (engine_conformance.as_ref(), gate)
-                        {
-                            recorder.record(
-                                "engine_device",
-                                serde_json::json!({
-                                    "delta": [delta.0, delta.1],
-                                    "lease_id": gate.lease_id().get(),
-                                    "focused": primary_os_focused,
-                                    "window_scale": window.scale_factor(),
-                                }),
-                            );
-                        }
-                        let focused_window_id = if primary_os_focused {
-                            interaction_domains.active_window()
+                        let Some(active_window) = interaction_domains.active_window() else { return; };
+                        let focused = if active_window == WindowId::PRIMARY {
+                            primary_startup_complete && primary_os_focused
                         } else {
-                            None
+                            runtime_child_windows.values().find(|child| child.window_id == active_window)
+                                .and_then(|child| child.retained.as_ref())
+                                .is_some_and(|view| view.startup_complete && view.os_focused && view.closing.is_none())
                         };
-                        if let Some(raw) =
-                            crate::platform::relative_pointer_macos::relative_motion_from_device_event(
-                                gate,
-                                focused_window_id,
-                                WindowId::PRIMARY,
-                                delta,
-                                Instant::now(),
-                            )
-                        {
-                            input_fusion.process_raw_with_gesture_sessions(
-                                raw,
-                                crate::core::event::InteractionDomainId::PRIMARY,
-                                &mut interaction_domains.primary_state_mut().gesture_registry,
-                                &widget_tree,
-                                gate.as_ref(),
-                                &mut fused_events,
-                            );
+                        if !focused { return; }
+                        let Some(domain) = interaction_domains.domain_for_window(active_window) else { return; };
+                        let gate = interaction_domains.state(domain).and_then(EventRouter::relative_ingress_gate);
+                        #[cfg(debug_assertions)]
+                        if active_window == WindowId::PRIMARY {
+                            if let (Some(recorder), Some(gate)) = (engine_conformance.as_ref(), gate) {
+                                recorder.record("engine_device", serde_json::json!({
+                                    "delta": [delta.0, delta.1], "lease_id": gate.lease_id().get(),
+                                    "focused": primary_os_focused, "window_scale": window.scale_factor(),
+                                }));
+                            }
+                        }
+                        if let Some(raw) = crate::platform::relative_pointer_macos::relative_motion_from_device_event(
+                            gate, Some(active_window), active_window, delta, Instant::now(),
+                        ) {
+                            input_fusion.process_raw_with_gesture_sessions(raw, domain,
+                                &mut interaction_domains.state_mut(domain).expect("active physical domain").gesture_registry,
+                                &widget_tree, gate.as_ref(), &mut fused_events);
                             ticker.notify_reason(FrameReason::Input);
                             pending_render = true;
                         }

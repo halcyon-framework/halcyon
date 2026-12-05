@@ -60,6 +60,16 @@ pub(crate) struct SdfSceneCustody {
 }
 
 impl SdfSceneCustody {
+    /// Combine resource-issued custody from disjoint retained surface owners
+    /// for the one multi-target frame plan. This does not copy scene content.
+    pub(crate) fn retain_scene(&mut self, other: &Self) {
+        if let Some(surfaces) = &other.surfaces {
+            for references in surfaces.values() {
+                for reference in references { self.retain_reference(reference.clone()); }
+            }
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.surfaces
             .as_ref()

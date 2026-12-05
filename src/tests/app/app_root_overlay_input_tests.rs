@@ -4203,6 +4203,21 @@
             &input,
             &mut text,
         ));
+        // HAL-328's adopted residual law consumes this distinct Navigation
+        // Escape to dismiss the cue, preserving the actual focused editor.
+        assert!(events.borrow().is_empty());
+        assert_eq!(global_count.get(), 0);
+        assert_eq!(state.focus_manager.focused(), Some(field_id));
+
+        let input = qualified_escape_input(&tree, &mut state, Modifiers::default(), false);
+        assert!(dispatch_session_input_to_app_root(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &input,
+            &mut text,
+        ));
         assert_eq!(events.borrow().len(), 1);
         assert_eq!(global_count.get(), 1);
         assert_eq!(state.focus_manager.focused(), Some(field_id));

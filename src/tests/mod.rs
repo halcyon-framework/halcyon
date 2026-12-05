@@ -213,6 +213,7 @@ mod three_d_math;
 mod three_d_raster;
 mod three_d_snapshot;
 mod three_d_viewport;
+pub(crate) use three_d_viewport::retained_window_transfer_inputs;
 mod time_model;
 mod timeline_canvas_geometry;
 mod timeline_canvas_hit;

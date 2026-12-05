@@ -1,0 +1,3052 @@
+//! HAL-411: App-owned retained-window requests and composition lifetimes.
+//!
+//! Receipts describe progress; the existing LifecycleRegistry decides whether
+//! an operation is admitted. No OS, Widget or renderer resource lives in a handle.
+
+use super::*;
+use crate::core::event::InteractionDomainId;
+use crate::core::event::Modifiers;
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::fmt;
+use std::hash::{Hash, Hasher};
+
+/// Initial native client size in OS-logical units (HAL-024).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowOptions {
+    pub(super) title: String,
+    pub(super) width: u32,
+    pub(super) height: u32,
+}
+
+impl WindowOptions {
+    /// Configure an initial OS-logical client size. Zero dimensions are refused
+    /// by `open_window` before identity allocation or ownership transfer.
+    pub fn new(title: impl Into<String>, width: u32, height: u32) -> Self {
+        Self {
+            title: title.into(),
+            width,
+            height,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Immediate request-admission refusal; no native resource was acquired.
+pub enum WindowOpenErrorKind {
+    UnsupportedRuntime,
+    UnboundContext,
+    ParentUnavailable,
+    InvalidSize,
+    IdentityExhausted,
+}
+
+/// An immediate refusal preserves the supplied Screen, including a boxed
+/// Screen's exact object identity. Formatting does not require `S: Debug`.
+pub struct WindowOpenError<S> {
+    kind: WindowOpenErrorKind,
+    options: WindowOptions,
+    screen: S,
+}
+
+impl<S> WindowOpenError<S> {
+    /// The immediate refusal category.
+    pub fn kind(&self) -> WindowOpenErrorKind {
+        self.kind
+    }
+    /// Recover the supplied options and the exact owned Screen value.
+    pub fn into_parts(self) -> (WindowOptions, S) {
+        (self.options, self.screen)
+    }
+}
+
+impl<S> fmt::Debug for WindowOpenError<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WindowOpenError")
+            .field("kind", &self.kind)
+            .field("options", &self.options)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S> fmt::Display for WindowOpenError<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "cannot open retained window: {:?}", self.kind)
+    }
+}
+
+impl<S> std::error::Error for WindowOpenError<S> {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Refusal of a checked asynchronous secondary-window close request.
+pub enum WindowAccessError {
+    WrongApp,
+    Retired,
+    PrimaryWindow,
+}
+
+impl fmt::Display for WindowAccessError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "window access: {self:?}")
+    }
+}
+impl std::error::Error for WindowAccessError {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+/// Owned progress, separate from actual lifecycle authority and presentation.
+pub enum WindowViewStatus {
+    /// Accepted request; no mount or output is certified.
+    Queued,
+    /// Host, Screen and lifecycle admitted; target startup may still be pending.
+    Mounted,
+    /// Cleanup is incomplete; its resources and stage remain owned.
+    Closing { failure: Option<WindowViewFailure> },
+    /// Normal retirement, including physical resource release, completed.
+    Closed,
+    /// A failed request/attachment whose required cleanup completed.
+    Failed(WindowViewFailure),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+/// Typed asynchronous failure and its concrete owner diagnostic.
+pub struct WindowViewFailure {
+    pub kind: WindowViewFailureKind,
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The existing owner that refused creation, startup or retirement.
+pub enum WindowViewFailureKind {
+    ParentRetired,
+    PlatformCreation,
+    RenderTargetCreation,
+    AttachmentAdmission,
+    ContentStartup,
+    Teardown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The active secondary base Screen's ordinary native-close decision.
+pub enum WindowCloseDecision {
+    Close,
+    KeepOpen,
+}
+
+/// Opaque App-qualified identity and owned progress receipt. Dropping this
+/// value does not close a window; status is not presentation evidence.
+#[derive(Clone)]
+pub struct WindowViewHandle {
+    app: Rc<()>,
+    id: WindowId,
+    receipt: Rc<RefCell<WindowViewStatus>>,
+}
+
+impl WindowViewHandle {
+    /// The nonreused runtime WindowId of this App-qualified view.
+    pub fn window_id(&self) -> WindowId {
+        self.id
+    }
+    /// Read an owned receipt. Mounted does not imply a rendered frame; dropping
+    /// the handle does not close the view or transfer its native resources.
+    pub fn status(&self) -> WindowViewStatus {
+        self.receipt.borrow().clone()
+    }
+}
+
+impl fmt::Debug for WindowViewHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WindowViewHandle")
+            .field("window", &self.id)
+            .field("status", &self.status())
+            .finish_non_exhaustive()
+    }
+}
+impl PartialEq for WindowViewHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.app, &other.app) && self.id == other.id
+    }
+}
+impl Eq for WindowViewHandle {}
+impl Hash for WindowViewHandle {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Rc::as_ptr(&self.app).hash(state);
+        self.id.hash(state);
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct WindowContextBinding {
+    handle: WindowViewHandle,
+    entry: crate::runtime::actions::ActionLifetime,
+    modal: bool,
+}
+
+impl WindowContextBinding {
+    pub fn is_modal(&self) -> bool {
+        self.modal
+    }
+    pub fn for_entry(&self, entry: &crate::runtime::actions::ActionLifetime, modal: bool) -> Self {
+        Self {
+            handle: self.handle.clone(),
+            entry: entry.clone(),
+            modal,
+        }
+    }
+}
+
+pub(super) struct WindowOpenRequest {
+    pub handle: WindowViewHandle,
+    pub options: WindowOptions,
+    pub screen: Box<dyn Screen>,
+    pub origin: WindowContextBinding,
+}
+
+pub(super) enum WindowLocalCommand {
+    Navigate(WindowContextBinding, NavCommand),
+    Rebuild(WindowContextBinding, bool),
+}
+
+/// Request storage is App-local. The lifecycle cell below is the same registry
+/// used by native delivery and retirement, not a second validity table.
+pub(super) struct WindowViews {
+    app: Rc<()>,
+    pub native: bool,
+    pub lifecycle: Rc<RefCell<crate::core::lifecycle::LifecycleRegistry>>,
+    receipts: BTreeMap<u64, WindowViewHandle>,
+    pub opens: VecDeque<WindowOpenRequest>,
+    pub closes: HashSet<WindowId>,
+    pub commands: VecDeque<WindowLocalCommand>,
+    pub revision: u64,
+}
+
+impl WindowViews {
+    pub fn new() -> Self {
+        Self {
+            app: Rc::new(()),
+            native: false,
+            lifecycle: Rc::new(RefCell::new(
+                crate::core::lifecycle::LifecycleRegistry::new(),
+            )),
+            receipts: BTreeMap::new(),
+            opens: VecDeque::new(),
+            closes: HashSet::new(),
+            commands: VecDeque::new(),
+            revision: 0,
+        }
+    }
+
+    pub fn handle(&self, window: WindowId) -> Option<WindowViewHandle> {
+        self.receipts.get(&window.0).cloned()
+    }
+
+    fn receipt(&mut self, id: WindowId, status: WindowViewStatus) -> WindowViewHandle {
+        let handle = WindowViewHandle {
+            app: self.app.clone(),
+            id,
+            receipt: Rc::new(RefCell::new(status)),
+        };
+        assert!(
+            self.receipts.insert(id.0, handle.clone()).is_none(),
+            "INV-411-ID: reused WindowId"
+        );
+        handle
+    }
+
+    pub fn bind_native_primary(&mut self) {
+        assert!(!self.native, "INV-411-RUNTIME: App attached twice");
+        self.native = true;
+        let mut life = self.lifecycle.borrow_mut();
+        assert!(life.register_window(WindowId::PRIMARY));
+        assert!(life.activate_window(WindowId::PRIMARY));
+        assert!(life.register_domain(InteractionDomainId::PRIMARY));
+        assert!(life.activate_domain(InteractionDomainId::PRIMARY));
+        drop(life);
+        self.receipt(WindowId::PRIMARY, WindowViewStatus::Queued);
+    }
+
+    pub fn publish(&mut self, window: WindowId, status: WindowViewStatus) -> bool {
+        let Some(handle) = self.receipts.get(&window.0) else {
+            return false;
+        };
+        if *handle.receipt.borrow() == status {
+            return false;
+        }
+        *handle.receipt.borrow_mut() = status;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .expect("window receipt revision exhausted");
+        true
+    }
+}
+
+impl ScreenContext<'_> {
+    /// Queue a retained native Screen. Refusal returns the original value;
+    /// success acknowledges a request, not OS creation or presentation.
+    pub fn open_window<S: Screen + 'static>(
+        &mut self,
+        options: WindowOptions,
+        screen: S,
+    ) -> Result<WindowViewHandle, WindowOpenError<S>> {
+        let id = match self.validate_window_request(&options) {
+            Ok(id) => id,
+            Err(kind) => {
+                return Err(WindowOpenError {
+                    kind,
+                    options,
+                    screen,
+                });
+            }
+        };
+        Ok(self.enqueue_window(id, options, Box::new(screen)))
+    }
+
+    /// Type-erased counterpart of `open_window`, using the same admission path.
+    /// The original box is returned unchanged on immediate refusal.
+    ///
+    /// This current-source API is not in published `0.274.0-beta`. Call it from
+    /// a bound native Screen callback; WASM/UI-worker contexts refuse explicitly.
+    ///
+    /// ```no_run
+    /// use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext,
+    ///     WindowOpenError, WindowOptions, WindowViewHandle};
+    /// use halcyon::core::composition::widget;
+    /// use halcyon::widgets::label::Label;
+    ///
+    /// struct Secondary;
+    /// impl Screen for Secondary {
+    ///     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+    ///         cx.mount(widget(Label::new("Retained secondary"))).unwrap();
+    ///     }
+    ///     fn take_rebuild_flag(&mut self) -> bool { false }
+    /// }
+    /// fn open(cx: &mut ScreenContext<'_>)
+    ///     -> Result<WindowViewHandle, WindowOpenError<Box<dyn Screen>>>
+    /// {
+    ///     let screen: Box<dyn Screen> = Box::new(Secondary);
+    ///     cx.open_boxed_window(WindowOptions::new("Secondary", 640, 480), screen)
+    /// }
+    /// # fn main() {}
+    /// ```
+    pub fn open_boxed_window(
+        &mut self,
+        options: WindowOptions,
+        screen: Box<dyn Screen>,
+    ) -> Result<WindowViewHandle, WindowOpenError<Box<dyn Screen>>> {
+        let id = match self.validate_window_request(&options) {
+            Ok(id) => id,
+            Err(kind) => {
+                return Err(WindowOpenError {
+                    kind,
+                    options,
+                    screen,
+                });
+            }
+        };
+        Ok(self.enqueue_window(id, options, screen))
+    }
+
+    fn validate_window_request(
+        &mut self,
+        options: &WindowOptions,
+    ) -> Result<WindowId, WindowOpenErrorKind> {
+        let views = &self.app.window_views;
+        if !views.native {
+            return Err(WindowOpenErrorKind::UnsupportedRuntime);
+        }
+        let binding = self
+            .window_binding
+            .as_ref()
+            .ok_or(WindowOpenErrorKind::UnboundContext)?;
+        if !Rc::ptr_eq(&binding.handle.app, &views.app)
+            || !views.lifecycle.borrow().is_window_alive(binding.handle.id)
+        {
+            return Err(WindowOpenErrorKind::ParentUnavailable);
+        }
+        if options.width == 0 || options.height == 0 {
+            return Err(WindowOpenErrorKind::InvalidSize);
+        }
+        let next = self
+            .app
+            .next_runtime_window_id
+            .checked_add(1)
+            .ok_or(WindowOpenErrorKind::IdentityExhausted)?;
+        let id = WindowId(self.app.next_runtime_window_id);
+        self.app.next_runtime_window_id = next;
+        Ok(id)
+    }
+
+    fn enqueue_window(
+        &mut self,
+        id: WindowId,
+        options: WindowOptions,
+        screen: Box<dyn Screen>,
+    ) -> WindowViewHandle {
+        let origin = self
+            .window_binding
+            .clone()
+            .expect("validated window origin");
+        let handle = self.app.window_views.receipt(id, WindowViewStatus::Queued);
+        self.app.window_views.opens.push_back(WindowOpenRequest {
+            handle: handle.clone(),
+            options,
+            screen,
+            origin,
+        });
+        self.app.wake_window_work();
+        handle
+    }
+
+    /// The explicitly bound runtime attachment; never inferred from OS focus.
+    pub fn window(&self) -> Option<WindowViewHandle> {
+        self.window_binding
+            .as_ref()
+            .map(|binding| binding.handle.clone())
+    }
+
+    /// Request a secondary's own close policy and ordered retirement. Repeats
+    /// coalesce; this does not synchronously close or bypass a dirty-draft veto.
+    pub fn request_window_close(
+        &mut self,
+        window: &WindowViewHandle,
+    ) -> Result<(), WindowAccessError> {
+        let views = &mut self.app.window_views;
+        if !Rc::ptr_eq(&window.app, &views.app) {
+            return Err(WindowAccessError::WrongApp);
+        }
+        if window.id == WindowId::PRIMARY {
+            return Err(WindowAccessError::PrimaryWindow);
+        }
+        let state = views.lifecycle.borrow().window_state(window.id);
+        if state == Some(crate::core::lifecycle::LifecycleState::Closing) {
+            return Ok(());
+        }
+        if !matches!(state, Some(crate::core::lifecycle::LifecycleState::Alive))
+            && !views.opens.iter().any(|request| request.handle == *window)
+        {
+            return Err(WindowAccessError::Retired);
+        }
+        if views.closes.insert(window.id) {
+            self.app.wake_window_work();
+        }
+        Ok(())
+    }
+
+    pub(super) fn queue_local_navigation(&mut self, command: NavCommand) {
+        if let Some(binding) = self.window_binding.clone() {
+            self.queue_window_command(WindowLocalCommand::Navigate(binding, command));
+        } else {
+            self.app.queue_nav(command);
+        }
+    }
+
+    pub(super) fn queue_window_command(&mut self, command: WindowLocalCommand) {
+        let binding = match &command {
+            WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => {
+                binding
+            }
+        };
+        if Rc::ptr_eq(&binding.handle.app, &self.app.window_views.app)
+            && self
+                .app
+                .window_views
+                .lifecycle
+                .borrow()
+                .is_window_alive(binding.handle.id)
+        {
+            self.app.window_views.commands.push_back(command);
+        }
+        // A cleanup callback still runs, but cannot publish fresh owned work
+        // after its attachment has entered Closing. Refusal drops its payload.
+    }
+}
+
+impl AppContext {
+    pub(super) fn wake_window_work(&self) {
+        if let Some(waker) = &self.ui_waker {
+            if let Err(error) = waker.wake() {
+                tracing::debug!(?error, "window work wake unavailable");
+            }
+        }
+    }
+    pub(super) fn publish_window_status(&mut self, window: WindowId, status: WindowViewStatus) {
+        if self.window_views.publish(window, status) {
+            self.wake_window_work();
+        }
+    }
+}
+
+/// Existing Screen/modal/action composition payload for one actual attachment.
+/// AppContext, ActionRegistry and WidgetTree remain singular.
+pub(super) struct WindowComposition {
+    pub host: crate::core::widget_tree::WidgetMountToken,
+    pub domain: InteractionDomainId,
+    screens: ScreenStack,
+    modals: ModalStack,
+    shortcuts: GlobalShortcuts,
+    overlays: OverlayRoot,
+    root: NodeId,
+    base: Option<NodeId>,
+    teardowns: Vec<NodeId>,
+    dismiss_pointer: bool,
+    dismiss_touches: HashSet<(WindowId, crate::core::event::PointerId)>,
+    toast: Option<NodeId>,
+    menu_host: Option<Box<dyn crate::platform::menu_host::MenuHost>>,
+    menu_bar: Option<NodeId>,
+    menu: Option<crate::model::menu_model::MenuModel>,
+    menu_installed: bool,
+    actions: semantic_actions::SemanticActions,
+    palette: Vec<crate::runtime::actions::ActionProjection>,
+}
+
+pub(super) struct RuntimeChildWindow {
+    pub window: Arc<winit::window::Window>,
+    pub window_id: WindowId,
+    pub parent_window_id: WindowId,
+    pub surface_id: crate::compositor::SurfaceId,
+    pub title: String,
+    pub platform_density: f32,
+    pub scale_factor: f32,
+    pub physical_size: winit::dpi::PhysicalSize<u32>,
+    pub edit_buffer: String,
+    pub action_regions: Vec<ChildWindowActionRegion>,
+    pub last_cursor_pos: Point,
+    pub physical_cursor_pos: Option<(f64, f64)>,
+    pub hovered_action: Option<ChildWindowAction>,
+    pub armed_action: Option<ChildWindowAction>,
+    pub retained: Option<NativeWindowView>,
+}
+
+/// Own the primary native resource until the ordinary event-loop closure is
+/// dropped. Its terminal receipt follows the actual last window release.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct NativePrimaryWindow {
+    window: Option<Arc<winit::window::Window>>,
+    handle: WindowViewHandle,
+    lifecycle: Rc<RefCell<crate::core::lifecycle::LifecycleRegistry>>,
+    terminal: RefCell<Option<WindowViewStatus>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl NativePrimaryWindow {
+    pub fn new(window: Arc<winit::window::Window>, views: &WindowViews) -> Self {
+        Self {
+            window: Some(window),
+            handle: views
+                .handle(WindowId::PRIMARY)
+                .expect("bound primary receipt"),
+            lifecycle: views.lifecycle.clone(),
+            terminal: RefCell::new(None),
+        }
+    }
+    fn finish_when_released(&self, status: WindowViewStatus) {
+        *self.terminal.borrow_mut() = Some(status);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::ops::Deref for NativePrimaryWindow {
+    type Target = Arc<winit::window::Window>;
+    fn deref(&self) -> &Self::Target {
+        self.window.as_ref().expect("live primary physical owner")
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for NativePrimaryWindow {
+    fn drop(&mut self) {
+        let remaining = self.window.as_ref().map_or(0, Arc::strong_count);
+        drop(self.window.take());
+        if let Some(terminal) = self.terminal.get_mut().take() {
+            if remaining > 1 {
+                *self.handle.receipt.borrow_mut() = WindowViewStatus::Closing {
+                    failure: Some(WindowViewFailure {
+                        kind: WindowViewFailureKind::Teardown,
+                        message: format!(
+                            "primary physical resource still has {} other owners at App exit",
+                            remaining - 1
+                        ),
+                    }),
+                };
+                return;
+            }
+            let mut life = self.lifecycle.borrow_mut();
+            life.finalize_domain_teardown(InteractionDomainId::PRIMARY);
+            life.finalize_window_teardown(WindowId::PRIMARY);
+            *self.handle.receipt.borrow_mut() = terminal;
+        }
+    }
+}
+
+pub(super) struct NativeWindowView {
+    pub router: EventRouter,
+    pub cache: RetainedSceneCache,
+    pub recycled_scene: Option<RecycledSceneStorage>,
+    pub tooltip: crate::model::tooltip::TooltipManager,
+    pub deferred_input: VecDeque<DeferredAppInput>,
+    pub geometry_pending: bool,
+    pub startup_complete: bool,
+    pub modifiers: Modifiers,
+    pub modifier_keys: crate::platform::window::ModifierKeyTracker,
+    pub closing: Option<WindowCloseProgress>,
+    pub acquired_domain: Option<InteractionDomainId>,
+    pub acquired_host: Option<NodeId>,
+    pub acquired_target: bool,
+    pub acquired_overlay_domain: bool,
+    pub acquired_navigation_domain: bool,
+    pub os_focused: bool,
+    #[cfg(target_os = "macos")]
+    pub startup_presentation:
+        Option<crate::platform::native_startup_macos::NativeStartupPresentation>,
+}
+
+impl NativeWindowView {
+    pub fn new(theme: &Theme) -> Self {
+        Self {
+            router: EventRouter::new(),
+            cache: RetainedSceneCache::default(),
+            recycled_scene: None,
+            tooltip: crate::model::tooltip::TooltipManager::new(
+                crate::model::tooltip::TooltipTiming {
+                    show_delay_ms: theme.tooltip.show_delay_ms,
+                    hide_delay_ms: theme.tooltip.hide_delay_ms,
+                    reshow_window_ms: theme.tooltip.reshow_window_ms,
+                },
+            ),
+            deferred_input: VecDeque::new(),
+            geometry_pending: true,
+            startup_complete: false,
+            modifiers: Modifiers::default(),
+            modifier_keys: crate::platform::window::ModifierKeyTracker::default(),
+            closing: None,
+            acquired_domain: None,
+            acquired_host: None,
+            acquired_target: false,
+            acquired_overlay_domain: false,
+            acquired_navigation_domain: false,
+            os_focused: false,
+            #[cfg(target_os = "macos")]
+            startup_presentation: None,
+        }
+    }
+}
+
+pub(super) struct WindowCloseProgress {
+    pub stage: WindowRetirementStage,
+    pub failure: Option<WindowViewFailure>,
+}
+
+pub(super) fn with_attachment_text_scale<R>(
+    renderer: &mut WgpuRenderer,
+    scale: f32,
+    apply: impl FnOnce(&mut WgpuRenderer) -> R,
+) -> R {
+    let previous = renderer.text_engine_mut().scale();
+    renderer.text_engine_mut().set_scale(scale);
+    let result = apply(renderer);
+    renderer.text_engine_mut().set_scale(previous);
+    result
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum WindowRetirementStage {
+    Projection,
+    Input,
+    Overlay,
+    Content,
+    RemovedOwners,
+    Domain,
+    Physical,
+}
+
+impl WindowComposition {
+    fn exchange(&mut self, root: &mut AppRoot) {
+        use std::mem::swap;
+        swap(&mut self.screens, &mut root.screens);
+        swap(&mut self.modals, &mut root.modals);
+        swap(&mut self.shortcuts, &mut root.shortcuts);
+        swap(&mut self.overlays, &mut root.overlay_root);
+        swap(&mut self.root, &mut root.root_node);
+        swap(&mut self.base, &mut root.base_screen_node);
+        swap(&mut self.teardowns, &mut root.pending_widget_teardowns);
+        swap(
+            &mut self.dismiss_pointer,
+            &mut root.modal_dismiss_pointer_sequence_active,
+        );
+        swap(
+            &mut self.dismiss_touches,
+            &mut root.modal_dismiss_touch_sequences,
+        );
+        swap(&mut self.toast, &mut root.toast_widget_node);
+        swap(&mut self.menu_host, &mut root.menu_host);
+        swap(&mut self.menu_bar, &mut root.menu_bar_node);
+        swap(&mut self.menu, &mut root.context.menu_model);
+        swap(
+            &mut self.menu_installed,
+            &mut root.context.menu_model_installed,
+        );
+        swap(&mut self.actions, &mut root.context.semantic_actions);
+        swap(
+            &mut self.palette,
+            &mut root.context.action_palette_projection,
+        );
+    }
+}
+
+impl AppRoot {
+    pub(super) fn window_origin_is_live(&self, origin: &WindowContextBinding) -> bool {
+        if !Rc::ptr_eq(&origin.handle.app, &self.context.window_views.app)
+            || !self
+                .context
+                .window_views
+                .lifecycle
+                .borrow()
+                .is_window_alive(origin.handle.id)
+        {
+            return false;
+        }
+        let matches = |screens: &ScreenStack, modals: &ModalStack| {
+            if origin.modal {
+                modals
+                    .stack
+                    .iter()
+                    .any(|entry| entry.action_lifetime == origin.entry)
+            } else {
+                screens
+                    .stack
+                    .iter()
+                    .any(|entry| entry.action_lifetime == origin.entry)
+            }
+        };
+        if origin.handle.id == WindowId::PRIMARY {
+            matches(&self.screens, &self.modals)
+        } else {
+            self.window_compositions
+                .get(&origin.handle.id.0)
+                .is_some_and(|view| matches(&view.screens, &view.modals))
+        }
+    }
+
+    pub(super) fn projection_window_access<'a>(
+        &self,
+        window: WindowId,
+        compositor: &crate::compositor::Compositor,
+        tree: &'a mut WidgetTree,
+    ) -> Option<crate::core::frame_projection_binding_registry::FrameProjectionWindowAccess<'a>>
+    {
+        use crate::core::frame_projection_binding_registry::FrameProjectionWindowAccess;
+        let (host, domain) = if window == WindowId::PRIMARY {
+            let host = tree
+                .node(self.root_node)
+                .and_then(|node| tree.concrete_mount(node.id))?;
+            (host, InteractionDomainId::PRIMARY)
+        } else {
+            let composition = self.window_compositions.get(&window.0)?;
+            (composition.host.clone(), composition.domain)
+        };
+        Some(FrameProjectionWindowAccess::for_retained_host(
+            window, domain, compositor, tree, host,
+        ))
+    }
+
+    pub(super) fn window_context_binding(
+        &self,
+        entry: &crate::runtime::actions::ActionLifetime,
+        modal: bool,
+    ) -> Option<WindowContextBinding> {
+        self.context
+            .window_views
+            .handle(self.composition_window)
+            .map(|handle| WindowContextBinding {
+                handle,
+                entry: entry.clone(),
+                modal,
+            })
+    }
+
+    /// All borrows end before changing the explicit attachment scope. The
+    /// primary public AppRoot fields retain their legacy meaning outside it.
+    pub(super) fn with_window_composition<R>(
+        &mut self,
+        window: WindowId,
+        tree: &mut WidgetTree,
+        apply: impl FnOnce(&mut Self, &mut WidgetTree) -> R,
+    ) -> Option<R> {
+        assert_eq!(
+            self.composition_window,
+            WindowId::PRIMARY,
+            "INV-411-COMPOSITION-NESTING"
+        );
+        if window == WindowId::PRIMARY {
+            return Some(apply(self, tree));
+        }
+        let mut composition = self.window_compositions.remove(&window.0)?;
+        if tree.concrete_mount(composition.host.owner()).as_ref() != Some(&composition.host) {
+            self.window_compositions.insert(window.0, composition);
+            return None;
+        }
+        composition.exchange(self);
+        self.composition_window = window;
+        let result = apply(self, tree);
+        self.composition_window = WindowId::PRIMARY;
+        composition.exchange(self);
+        self.window_compositions.insert(window.0, composition);
+        Some(result)
+    }
+
+    pub(super) fn add_window_composition(
+        &mut self,
+        window: WindowId,
+        domain: InteractionDomainId,
+        host: NodeId,
+        tree: &WidgetTree,
+    ) {
+        assert_ne!(window, WindowId::PRIMARY);
+        let host_mount = tree
+            .node(host)
+            .and_then(|node| tree.concrete_mount(node.id))
+            .expect("INV-411-HOST: admitted concrete ScreenHost");
+        assert!(
+            self.window_compositions
+                .insert(
+                    window.0,
+                    WindowComposition {
+                        host: host_mount,
+                        domain,
+                        screens: ScreenStack::new(),
+                        modals: ModalStack::new(),
+                        shortcuts: GlobalShortcuts::new(),
+                        overlays: OverlayRoot::new(),
+                        root: host,
+                        base: None,
+                        teardowns: Vec::new(),
+                        dismiss_pointer: false,
+                        dismiss_touches: HashSet::new(),
+                        toast: None,
+                        menu_host: None,
+                        menu_bar: None,
+                        menu: None,
+                        menu_installed: false,
+                        actions: self.context.semantic_actions.new_window_route(),
+                        palette: Vec::new(),
+                    }
+                )
+                .is_none(),
+            "INV-411-HOST: attachment already admitted"
+        );
+    }
+
+    fn binding_is_current(&self, binding: &WindowContextBinding) -> bool {
+        if binding.handle.id != self.composition_window {
+            return false;
+        }
+        if !self
+            .context
+            .window_views
+            .lifecycle
+            .borrow()
+            .is_window_alive(self.composition_window)
+        {
+            return false;
+        }
+        if binding.modal {
+            self.modals
+                .stack
+                .last()
+                .is_some_and(|entry| entry.action_lifetime == binding.entry)
+        } else {
+            self.screens
+                .stack
+                .last()
+                .is_some_and(|entry| entry.action_lifetime == binding.entry)
+        }
+    }
+
+    pub(super) fn take_local_commands(&mut self) -> Vec<WindowLocalCommand> {
+        let mut commands = Vec::new();
+        let pending = std::mem::take(&mut self.context.window_views.commands);
+        for command in pending {
+            let binding = match &command {
+                WindowLocalCommand::Navigate(binding, _)
+                | WindowLocalCommand::Rebuild(binding, _) => binding,
+            };
+            if !self
+                .context
+                .window_views
+                .lifecycle
+                .borrow()
+                .is_window_alive(binding.handle.id)
+            {
+                continue;
+            }
+            if binding.handle.id != self.composition_window {
+                self.context.window_views.commands.push_back(command);
+                continue;
+            }
+            commands.push(command);
+        }
+        commands
+    }
+
+    pub(super) fn settle_local_command(
+        &mut self,
+        command: WindowLocalCommand,
+    ) -> Option<NavCommand> {
+        let binding = match &command {
+            WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => {
+                binding
+            }
+        };
+        // Earlier commands in this very batch may have retired the entry.
+        if !self.binding_is_current(binding) {
+            return None;
+        }
+        match command {
+            WindowLocalCommand::Navigate(_, nav) => Some(nav),
+            WindowLocalCommand::Rebuild(binding, modal) => {
+                let entry = if modal {
+                    self.modals.stack.last_mut()
+                } else {
+                    self.screens.stack.last_mut()
+                };
+                if let Some(entry) = entry.filter(|entry| entry.action_lifetime == binding.entry) {
+                    entry.needs_rebuild = true;
+                    entry.screen.mark_rebuild();
+                }
+                None
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn take_window_open_request(root: &mut AppRoot) -> Option<WindowOpenRequest> {
+    while let Some(request) = root.context.window_views.opens.pop_front() {
+        let window = request.handle.id;
+        if root.context.window_views.closes.remove(&window) {
+            drop(request);
+            root.context
+                .publish_window_status(window, WindowViewStatus::Closed);
+        } else if !root.window_origin_is_live(&request.origin) {
+            drop(request);
+            root.context.publish_window_status(
+                window,
+                WindowViewStatus::Failed(WindowViewFailure {
+                    kind: WindowViewFailureKind::ParentRetired,
+                    message: "origin Screen attachment retired before admission".into(),
+                }),
+            );
+        } else {
+            return Some(request);
+        }
+    }
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn admit_retained_windows(
+    root: &mut AppRoot,
+    tree: &mut WidgetTree,
+    topology: NodeId,
+    elwt: &winit::event_loop::ActiveEventLoop,
+    renderer: &mut WgpuRenderer,
+    compositor: &mut crate::compositor::Compositor,
+    allocator: &super::SharedSceneKeyAllocator,
+    domains: &mut InteractionDomains,
+    coordinator: &crate::core::navigation_application::NavigationApplicationCoordinator,
+    bindings: &crate::core::frame_projection_binding_registry::FrameProjectionBindingRegistry,
+    children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
+    image_wake: Option<winit::event_loop::EventLoopProxy<()>>,
+) {
+    use crate::core::frame_projection_binding_registry::{
+        FrameProjectionAuthorityAccess, FrameProjectionBinding, ScreenHostProjectionKey,
+    };
+    while let Some(request) = take_window_open_request(root) {
+        let window_id = request.handle.id;
+        let fail = |root: &mut AppRoot, kind, message: String| {
+            root.context.publish_window_status(
+                window_id,
+                WindowViewStatus::Failed(WindowViewFailure { kind, message }),
+            );
+        };
+        let attrs = winit::window::Window::default_attributes()
+            .with_title(request.options.title.clone())
+            .with_inner_size(winit::dpi::LogicalSize::new(
+                request.options.width as f64,
+                request.options.height as f64,
+            ))
+            .with_resizable(true)
+            .with_visible(false);
+        let window = match elwt.create_window(attrs) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                drop(request);
+                fail(
+                    root,
+                    WindowViewFailureKind::PlatformCreation,
+                    format!("{error:?}"),
+                );
+                continue;
+            }
+        };
+        let density = window.scale_factor() as f32;
+        let scale = match crate::utils::coords::effective_scale_factor(
+            density,
+            root.context.ui_scale.admitted().get(),
+        ) {
+            Ok(scale) => scale,
+            Err(error) => {
+                drop(window);
+                drop(request);
+                fail(
+                    root,
+                    WindowViewFailureKind::RenderTargetCreation,
+                    format!("target metrics: {error:?}"),
+                );
+                continue;
+            }
+        };
+        let size = window.inner_size();
+        let viewport = RectF::new(
+            0.0,
+            0.0,
+            size.width as f32 / scale,
+            size.height as f32 / scale,
+        );
+        let surface = match renderer.try_create_surface_for_window(window.clone()) {
+            Ok(surface) => surface,
+            Err(error) => {
+                drop(window);
+                drop(request);
+                fail(
+                    root,
+                    WindowViewFailureKind::RenderTargetCreation,
+                    format!("{error:?}"),
+                );
+                continue;
+            }
+        };
+        let surface_id = compositor.create_surface(1, viewport, allocator.allocate_key());
+        if let Err(error) =
+            renderer.register_render_target(surface_id, surface, (size.width, size.height), scale)
+        {
+            compositor.destroy_surface(surface_id);
+            drop(window);
+            drop(request);
+            fail(
+                root,
+                WindowViewFailureKind::RenderTargetCreation,
+                format!("{error:?}"),
+            );
+            continue;
+        }
+        let mut state = NativeWindowView::new(&root.context.theme);
+        #[cfg(target_os = "macos")]
+        {
+            state.startup_presentation = Some(
+                crate::platform::native_startup_macos::NativeStartupPresentation::install(
+                    &window,
+                    &root.context.theme,
+                ),
+            );
+            window.set_visible(true);
+        }
+        state.acquired_target = true;
+        state.cache.image_wake = image_wake.clone();
+        let domain = domains.register_window(window_id);
+        state.acquired_domain = Some(domain);
+        {
+            let mut life = root.context.window_views.lifecycle.borrow_mut();
+            assert!(
+                life.register_window(window_id),
+                "INV-411-ID: duplicate window lifecycle"
+            );
+            assert!(
+                life.register_domain(domain),
+                "INV-411-ID: duplicate domain lifecycle"
+            );
+        }
+        let host = tree.add_child(
+            topology,
+            Box::new(crate::widgets::screen_host::ScreenHost::new()),
+            None,
+            0,
+        );
+        state.acquired_host = Some(host);
+        tree.observe_host_allocation(
+            host,
+            Constraints::loose(Size::new(viewport.width, viewport.height)),
+            scale,
+        );
+        root.add_window_composition(window_id, domain, host, tree);
+        root.context.ui_scale.set_target(
+            surface_id,
+            density,
+            (size.width, size.height),
+            scale,
+            UiScaleTargetOutput::Pending,
+        );
+        let admission = (|| -> Result<(), String> {
+            coordinator
+                .overlay_domains()
+                .register_domain(domains, domain)
+                .map_err(|error| format!("{error:?}"))?;
+            state.acquired_overlay_domain = true;
+            coordinator
+                .navigation_domains()
+                .register_domain(domains, domain)
+                .map_err(|error| format!("{error:?}"))?;
+            state.acquired_navigation_domain = true;
+            let guard = coordinator
+                .overlay_domains()
+                .begin_domain_transition(domain)
+                .map_err(|error| format!("{error:?}"))?;
+            bindings
+                .install_or_replace(
+                    FrameProjectionAuthorityAccess::new(
+                        domains,
+                        coordinator.overlay_domains(),
+                        &crate::core::focus_authority::FocusResolver::new(),
+                    ),
+                    root.projection_window_access(window_id, compositor, tree)
+                        .ok_or("attachment host unavailable")?,
+                    ScreenHostProjectionKey::new(window_id, host),
+                    FrameProjectionBinding::new(domain, Vec::new()),
+                    &guard,
+                )
+                .map_err(|error| format!("{error:?}"))?;
+            Ok(())
+        })();
+        if let Err(message) = admission {
+            let failure = WindowViewFailure {
+                kind: WindowViewFailureKind::AttachmentAdmission,
+                message,
+            };
+            begin_window_retirement(&mut root.context, window_id, &mut state, Some(failure));
+        } else {
+            {
+                let mut life = root.context.window_views.lifecycle.borrow_mut();
+                assert!(life.activate_window(window_id));
+                assert!(life.activate_domain(domain));
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(domain_state) = domains.state_mut(domain) {
+                let platform =
+                    crate::platform::relative_pointer_macos::MacOsRelativePointerPlatform::new(
+                        window_id,
+                        window.clone(),
+                    );
+                domain_state.relative_pointer_authority = Some(Box::new(
+                    crate::core::relative_pointer_authority::RelativePointerLeaseAuthority::new(
+                        window_id, domain, platform,
+                    ),
+                ));
+            }
+            root.with_window_composition(window_id, tree, |root, tree| {
+                root.attach_ordinary_menu_host(tree);
+                root.push_screen(request.screen);
+                root.rebuild_active_view(tree);
+                root.index_screen_actions();
+            })
+            .expect("admitted attachment composition");
+            root.context
+                .publish_window_status(window_id, WindowViewStatus::Mounted);
+        }
+        children.insert(
+            window.id(),
+            RuntimeChildWindow {
+                window,
+                window_id,
+                parent_window_id: request.origin.handle.id,
+                surface_id,
+                title: request.options.title,
+                platform_density: density,
+                scale_factor: scale,
+                physical_size: size,
+                edit_buffer: String::new(),
+                action_regions: Vec::new(),
+                last_cursor_pos: Point::zero(),
+                physical_cursor_pos: None,
+                hovered_action: None,
+                armed_action: None,
+                retained: Some(state),
+            },
+        );
+    }
+}
+
+/// Input/action settlement precedes close admission. A veto leaves the actual
+/// lifecycle Alive and permits the close hook's ordinary local modal request.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn settle_retained_window_commands(
+    root: &mut AppRoot,
+    tree: &mut WidgetTree,
+    children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
+    domains: &mut InteractionDomains,
+    renderer: &mut WgpuRenderer,
+) {
+    let original_scale = renderer.text_engine_mut().scale();
+    let mut order: Vec<_> = children
+        .iter()
+        .filter(|(_, child)| child.retained.is_some())
+        .map(|(key, child)| (child.window_id, *key))
+        .collect();
+    order.sort_by_key(|(id, _)| id.0);
+    for (window, key) in order {
+        let child = children.get_mut(&key).expect("owned native view");
+        let view = child.retained.as_mut().expect("retained native view");
+        if view.closing.is_some() {
+            continue;
+        }
+        let active_window = domains.active_window();
+        let Some(state) = domains.resolve_window_mut(window) else {
+            continue;
+        };
+        renderer.text_engine_mut().set_scale(child.scale_factor);
+        root.with_window_composition(window, tree, |root, tree| {
+            root.observe_action_window(active_window);
+            // The same ordinary post-route reducer cutoff as Primary. Owned
+            // form values must settle before this Screen's retained update,
+            // even when no semantic command was emitted by the field edit.
+            root.flush_pending_actions_with_composite_editors(
+                tree,
+                &mut view.router,
+                state,
+                renderer.text_engine_mut(),
+            );
+            root.process_nav_queue_with_actions(
+                tree,
+                &mut view.router,
+                state,
+                renderer.text_engine_mut(),
+            );
+            if root.context.window_views.closes.remove(&window) {
+                // The active base, not an incidental top modal, owns veto.
+                let decision = if let Some(mut entry) = root.screens.pop_entry() {
+                    let mut cx = ScreenContext {
+                        window_binding: root.window_context_binding(&entry.action_lifetime, false),
+                        app: &mut root.context,
+                        screens: &mut root.screens,
+                        modals: &mut root.modals,
+                        tree: Some(tree),
+                        composite_editors: None,
+                    };
+                    let decision = entry.screen.window_close_requested(&mut cx);
+                    root.screens.push_entry(entry);
+                    decision
+                } else {
+                    WindowCloseDecision::Close
+                };
+                if decision == WindowCloseDecision::Close {
+                    begin_window_retirement(&mut root.context, window, view, None);
+                } else {
+                    root.process_nav_queue_with_actions(
+                        tree,
+                        &mut view.router,
+                        state,
+                        renderer.text_engine_mut(),
+                    );
+                }
+            }
+        });
+    }
+    renderer.text_engine_mut().set_scale(original_scale);
+}
+
+/// Retire the complete projection consumer set under one guard, while every
+/// concrete host is still live. The guard is gone before cancellation callbacks.
+fn retire_window_projections(
+    root: &AppRoot,
+    tree: &mut WidgetTree,
+    compositor: &crate::compositor::Compositor,
+    domains: &InteractionDomains,
+    coordinator: &crate::core::navigation_application::NavigationApplicationCoordinator,
+    bindings: &crate::core::frame_projection_binding_registry::FrameProjectionBindingRegistry,
+    domain: InteractionDomainId,
+) -> Result<(), String> {
+    use crate::core::frame_projection_binding_registry::FrameProjectionAuthorityAccess;
+    let overlay = coordinator.overlay_domains();
+    let guard = overlay
+        .begin_domain_transition(domain)
+        .map_err(|error| format!("{error:?}"))?;
+    let mut keys: Vec<_> = bindings
+        .domain_consumers(&guard, domain)
+        .map_err(|error| format!("{error:?}"))?
+        .into_iter()
+        .collect();
+    keys.sort_by_key(|key| (key.window_id.0, key.node_id.0));
+    let resolver = crate::core::focus_authority::FocusResolver::new();
+    let mut prepared = Vec::with_capacity(keys.len());
+    for key in keys {
+        let window = root
+            .projection_window_access(key.window_id, compositor, tree)
+            .ok_or("projection host retired")?;
+        let (_, epoch) = bindings
+            .guard_identity(key)
+            .ok_or("projection binding retired")?;
+        let mutation = bindings
+            .prepare_remove_or_replace_guarded(
+                FrameProjectionAuthorityAccess::new(domains, overlay, &resolver),
+                &window,
+                key,
+                epoch,
+                None,
+                &guard,
+            )
+            .map_err(|error| format!("{error:?}"))?;
+        prepared.push((key.window_id, mutation));
+    }
+    for (id, mutation) in prepared {
+        let mut window = root
+            .projection_window_access(id, compositor, tree)
+            .expect("prepared host stays live");
+        bindings.commit_remove_or_replace_guarded(&mut window, &guard, mutation);
+    }
+    Ok(())
+}
+
+/// Advance the actual attachment owners to their physical-resource cutoff.
+/// No renderer or OS resource is fabricated for this boundary; native teardown
+/// below invokes the same function before releasing its acquired target.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn retire_attachment_owners(
+    root: &mut AppRoot,
+    tree: &mut WidgetTree,
+    window: WindowId,
+    view: &mut NativeWindowView,
+    domains: &mut InteractionDomains,
+    text_engine: &mut dyn TextEngine,
+    compositor: &mut crate::compositor::Compositor,
+    coordinator: &crate::core::navigation_application::NavigationApplicationCoordinator,
+    registry: &mut crate::core::navigation_orchestrator::NavigationRootRegistry,
+    bindings: &crate::core::frame_projection_binding_registry::FrameProjectionBindingRegistry,
+    transitions: &mut TransitionLayer,
+) -> Result<(), String> {
+    loop {
+        let stage = view.closing.as_ref().expect("closing progress").stage;
+        let domain = view.acquired_domain;
+        match stage {
+            WindowRetirementStage::Projection => {
+                if let Some(domain) = domain.filter(|_| view.acquired_overlay_domain) {
+                    retire_window_projections(
+                        root,
+                        tree,
+                        compositor,
+                        domains,
+                        coordinator,
+                        bindings,
+                        domain,
+                    )?;
+                }
+                view.closing.as_mut().unwrap().stage = WindowRetirementStage::Input;
+            }
+            WindowRetirementStage::Input => {
+                if let Some(state) = domain.and_then(|domain| domains.state_mut(domain)) {
+                    view.router.cancel_all_pointer_sessions_with_tree(
+                        tree,
+                        crate::core::event::CancellationReason::SystemCancel,
+                        state,
+                    );
+                    view.router.interrupt_physical_keyboard_capture(
+                        tree,
+                        state,
+                        crate::core::event::KeyboardCaptureInterruption {
+                            reason:
+                                crate::core::event::KeyboardCaptureInterruptionReason::FocusLost,
+                            key: None,
+                        },
+                        &mut *text_engine,
+                    );
+                    view.router
+                        .clear_focus_with_text_engine(tree, state, Some(&mut *text_engine));
+                }
+                view.deferred_input.clear();
+                view.closing.as_mut().unwrap().stage = WindowRetirementStage::Overlay;
+            }
+            WindowRetirementStage::Overlay => {
+                if let Some(domain) = domain.filter(|_| view.acquired_overlay_domain) {
+                    quiesce_window_overlay(domains, coordinator, domain)?;
+                }
+                view.closing.as_mut().unwrap().stage = WindowRetirementStage::Content;
+            }
+            WindowRetirementStage::Content => {
+                root.with_window_composition(window, tree, leave_composition_entries);
+                if let Some(host) = view.acquired_host {
+                    tree.remove_node(host);
+                }
+                view.closing.as_mut().unwrap().stage = WindowRetirementStage::RemovedOwners;
+            }
+            WindowRetirementStage::RemovedOwners => {
+                if let Some(composition) = root.window_compositions.get(&window.0) {
+                    let removed = tree.drain_pending_removals_for_host(&composition.host, false);
+                    for owner in &removed {
+                        transitions.cancel_animation_owner(
+                            crate::core::animation::AnimationOwnerId::new(owner.0),
+                        );
+                    }
+                    if let Some(state) = domain.and_then(|domain| domains.state_mut(domain)) {
+                        view.router.on_widgets_destroyed(&removed, state);
+                    }
+                }
+                view.closing.as_mut().unwrap().stage = WindowRetirementStage::Domain;
+            }
+            WindowRetirementStage::Domain => {
+                if let Some(domain) = domain {
+                    if view.acquired_navigation_domain {
+                        coordinator
+                            .prepare_domain_retirement(
+                                domains,
+                                registry,
+                                compositor,
+                                bindings,
+                                Vec::new(),
+                                domain,
+                            )
+                            .map_err(|error| format!("{error:?}"))?
+                            .commit();
+                    } else {
+                        if view.acquired_overlay_domain {
+                            let overlay = coordinator.overlay_domains();
+                            let guard = overlay
+                                .begin_domain_transition(domain)
+                                .map_err(|error| format!("{error:?}"))?;
+                            let prepared = overlay
+                                .prepare_domain_unregistration_after_owner_reservations(
+                                    &guard,
+                                    &[],
+                                    None,
+                                )
+                                .map_err(|error| format!("{error:?}"))?;
+                            overlay.commit_domain_unregistration(&guard, prepared);
+                        }
+                        let prepared = domains
+                            .prepare_domain_unregistration(domain)
+                            .ok_or("partial domain retirement refused")?;
+                        domains.commit_domain_unregistration(prepared);
+                    }
+                }
+                root.window_compositions.remove(&window.0);
+                root.context.window_views.commands.retain(|command| {
+                    let binding = match command {
+                        WindowLocalCommand::Navigate(binding, _)
+                        | WindowLocalCommand::Rebuild(binding, _) => binding,
+                    };
+                    binding.handle.id != window
+                });
+                root.context.window_views.closes.remove(&window);
+                view.closing.as_mut().unwrap().stage = WindowRetirementStage::Physical;
+            }
+            WindowRetirementStage::Physical => return Ok(()),
+        }
+    }
+}
+
+/// Ordered, resumable physical attachment teardown. Completed stages are never
+/// replayed; a refused capability retains the Closing resources and diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn retire_native_windows(
+    root: &mut AppRoot,
+    tree: &mut WidgetTree,
+    children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
+    domains: &mut InteractionDomains,
+    renderer: &mut WgpuRenderer,
+    compositor: &mut crate::compositor::Compositor,
+    coordinator: &crate::core::navigation_application::NavigationApplicationCoordinator,
+    registry: &mut crate::core::navigation_orchestrator::NavigationRootRegistry,
+    bindings: &crate::core::frame_projection_binding_registry::FrameProjectionBindingRegistry,
+    transitions: &mut TransitionLayer,
+) {
+    let mut order: Vec<_> = children
+        .iter()
+        .filter(|(_, child)| {
+            child
+                .retained
+                .as_ref()
+                .is_some_and(|view| view.closing.is_some())
+        })
+        .map(|(key, child)| (child.window_id, *key))
+        .collect();
+    order.sort_by_key(|(id, _)| id.0);
+    for (window, key) in order {
+        let child = children.get_mut(&key).expect("closing native view");
+        let view = child.retained.as_mut().expect("closing retained view");
+        let result = (|| -> Result<bool, String> {
+            with_attachment_text_scale(renderer, child.scale_factor, |renderer| {
+                retire_attachment_owners(
+                    root,
+                    tree,
+                    window,
+                    view,
+                    domains,
+                    renderer.text_engine_mut(),
+                    compositor,
+                    coordinator,
+                    registry,
+                    bindings,
+                    transitions,
+                )
+            })?;
+            if view.acquired_target {
+                if let Some(mut staging) = view.cache.sdf_material_staging.take() {
+                    drop(std::mem::take(&mut view.cache));
+                    staging.retire_at_native_exit(renderer);
+                }
+                renderer
+                    .unregister_render_target(child.surface_id)
+                    .map_err(|error| format!("{error:?}"))?;
+                compositor.destroy_surface(child.surface_id);
+                root.context.ui_scale.remove_target(child.surface_id);
+                view.acquired_target = false;
+            }
+            return Ok(true);
+        })();
+        match result {
+            Ok(true) => {
+                root.context.window_views.closes.remove(&window);
+                let mut child = children.remove(&key).expect("completed native attachment");
+                let view = child.retained.as_mut().expect("retained attachment");
+                let failure = view.closing.as_ref().unwrap().failure.clone();
+                let domain = view.acquired_domain;
+                #[cfg(target_os = "macos")]
+                drop(view.startup_presentation.take());
+                // Release the OS window after its target and authority owners,
+                // and only then publish the terminal lifecycle/receipt.
+                drop(child);
+                let mut life = root.context.window_views.lifecycle.borrow_mut();
+                if let Some(domain) = domain {
+                    life.finalize_domain_teardown(domain);
+                }
+                life.finalize_window_teardown(window);
+                drop(life);
+                root.context.publish_window_status(
+                    window,
+                    failure.map_or(WindowViewStatus::Closed, WindowViewStatus::Failed),
+                );
+            }
+            Ok(false) => {}
+            Err(message) => {
+                let progress = view.closing.as_mut().unwrap();
+                if progress.failure.is_none() {
+                    progress.failure = Some(WindowViewFailure {
+                        kind: WindowViewFailureKind::Teardown,
+                        message,
+                    });
+                    root.context.publish_window_status(
+                        window,
+                        WindowViewStatus::Closing {
+                            failure: progress.failure.clone(),
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn leave_composition_entries(root: &mut AppRoot, tree: &mut WidgetTree) {
+    let mut entries = Vec::new();
+    while let Some(entry) = root.modals.stack.pop() {
+        entries.push((true, entry));
+    }
+    while let Some(entry) = root.screens.stack.pop() {
+        entries.push((false, entry));
+    }
+    for (modal, mut entry) in entries {
+        if entry.entered {
+            let mut cx = ScreenContext {
+                window_binding: root.window_context_binding(&entry.action_lifetime, modal),
+                app: &mut root.context,
+                screens: &mut root.screens,
+                modals: &mut root.modals,
+                tree: Some(tree),
+                composite_editors: None,
+            };
+            entry.screen.on_leave(&mut cx);
+            entry.entered = false;
+        }
+        if modal {
+            root.modals.stack.insert(0, entry);
+        } else {
+            root.screens.stack.insert(0, entry);
+        }
+    }
+}
+
+fn quiesce_window_overlay(
+    domains: &mut InteractionDomains,
+    coordinator: &crate::core::navigation_application::NavigationApplicationCoordinator,
+    domain: InteractionDomainId,
+) -> Result<(), String> {
+    let overlay = coordinator.overlay_domains();
+    let guard = overlay
+        .begin_domain_transition(domain)
+        .map_err(|error| format!("{error:?}"))?;
+    if let Some(active) = overlay
+        .active_binding_guarded(&guard)
+        .map_err(|error| format!("{error:?}"))?
+    {
+        if overlay
+            .owner_admission_guarded(&guard, active.owner_id)
+            .map_err(|error| format!("{error:?}"))?
+            == crate::core::overlay_domain_coordinator::OverlayActivationAdmission::DomainLocal
+        {
+            let prepared = overlay
+                .prepare_deactivation(
+                    &guard,
+                    domains,
+                    active.owner_id,
+                    crate::core::overlay_domain_coordinator::OverlayDisposition::Dismiss,
+                )
+                .map_err(|error| format!("{error:?}"))?;
+            overlay.commit_deactivation(&guard, prepared);
+        }
+    }
+    Ok(())
+}
+
+/// Global Quit keeps its existing primary policy. It does not consult the
+/// example's secondary dirty-draft veto. Every accepted request still obtains
+/// an honest terminal receipt through the actual owners before native exit.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn shutdown_native_window_views(
+    root: &mut AppRoot,
+    tree: &mut WidgetTree,
+    children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
+    domains: &mut InteractionDomains,
+    renderer: &mut WgpuRenderer,
+    compositor: &mut crate::compositor::Compositor,
+    coordinator: &crate::core::navigation_application::NavigationApplicationCoordinator,
+    registry: &mut crate::core::navigation_orchestrator::NavigationRootRegistry,
+    bindings: &crate::core::frame_projection_binding_registry::FrameProjectionBindingRegistry,
+    transitions: &mut TransitionLayer,
+    primary_router: &mut EventRouter,
+    primary_mount: &crate::core::widget_tree::WidgetMountToken,
+    primary_surface: crate::compositor::SurfaceId,
+    primary_source: &mut Option<
+        crate::core::navigation_orchestrator::NavigationSurfaceOrchestrator,
+    >,
+    progress: &mut Option<WindowCloseProgress>,
+    physical_primary: &NativePrimaryWindow,
+) -> bool {
+    if progress.is_none() {
+        {
+            let mut life = root.context.window_views.lifecycle.borrow_mut();
+            life.begin_window_teardown(WindowId::PRIMARY);
+            life.begin_domain_teardown(InteractionDomainId::PRIMARY);
+        }
+        *progress = Some(WindowCloseProgress {
+            stage: WindowRetirementStage::Projection,
+            failure: None,
+        });
+        root.context.publish_window_status(
+            WindowId::PRIMARY,
+            WindowViewStatus::Closing { failure: None },
+        );
+    }
+    while let Some(request) = root.context.window_views.opens.pop_front() {
+        let window = request.handle.id;
+        drop(request);
+        root.context
+            .publish_window_status(window, WindowViewStatus::Closed);
+    }
+    let mut scene_only = Vec::new();
+    for (key, child) in children.iter_mut() {
+        if let Some(view) = child.retained.as_mut() {
+            begin_window_retirement(&mut root.context, child.window_id, view, None);
+        } else {
+            scene_only.push(*key);
+        }
+    }
+    for key in scene_only {
+        if let Some(child) = children.remove(&key) {
+            let life = &root.context.window_views.lifecycle;
+            life.borrow_mut().begin_window_teardown(child.window_id);
+            if let Err(error) = renderer.unregister_render_target(child.surface_id) {
+                tracing::error!(?error, "scene-only target shutdown refused");
+                children.insert(key, child);
+                return false;
+            }
+            compositor.destroy_surface(child.surface_id);
+            root.context.ui_scale.remove_target(child.surface_id);
+            life.borrow_mut().finalize_window_teardown(child.window_id);
+        }
+    }
+    retire_native_windows(
+        root,
+        tree,
+        children,
+        domains,
+        renderer,
+        compositor,
+        coordinator,
+        registry,
+        bindings,
+        transitions,
+    );
+    if !children.is_empty() {
+        return false;
+    }
+    let result = (|| -> Result<(), String> {
+        loop {
+            match progress.as_ref().unwrap().stage {
+                WindowRetirementStage::Projection => {
+                    retire_window_projections(
+                        root,
+                        tree,
+                        compositor,
+                        domains,
+                        coordinator,
+                        bindings,
+                        InteractionDomainId::PRIMARY,
+                    )?;
+                    progress.as_mut().unwrap().stage = WindowRetirementStage::Input;
+                }
+                WindowRetirementStage::Input => {
+                    let state = domains.primary_state_mut();
+                    primary_router.cancel_all_pointer_sessions_with_tree(
+                        tree,
+                        crate::core::event::CancellationReason::SystemCancel,
+                        state,
+                    );
+                    primary_router.interrupt_physical_keyboard_capture(
+                        tree,
+                        state,
+                        crate::core::event::KeyboardCaptureInterruption {
+                            reason:
+                                crate::core::event::KeyboardCaptureInterruptionReason::FocusLost,
+                            key: None,
+                        },
+                        renderer.text_engine_mut(),
+                    );
+                    primary_router.clear_focus_with_text_engine(
+                        tree,
+                        state,
+                        Some(renderer.text_engine_mut()),
+                    );
+                    progress.as_mut().unwrap().stage = WindowRetirementStage::Overlay;
+                }
+                WindowRetirementStage::Overlay => {
+                    quiesce_window_overlay(domains, coordinator, InteractionDomainId::PRIMARY)?;
+                    progress.as_mut().unwrap().stage = WindowRetirementStage::Content;
+                }
+                WindowRetirementStage::Content => {
+                    leave_composition_entries(root, tree);
+                    tree.remove_node(root.root_node);
+                    progress.as_mut().unwrap().stage = WindowRetirementStage::RemovedOwners;
+                }
+                WindowRetirementStage::RemovedOwners => {
+                    let removed = tree.drain_pending_removals_for_host(primary_mount, true);
+                    for owner in &removed {
+                        transitions.cancel_animation_owner(
+                            crate::core::animation::AnimationOwnerId::new(owner.0),
+                        );
+                    }
+                    primary_router.on_widgets_destroyed(&removed, domains.primary_state_mut());
+                    let nodes = tree.drain_pending_node_removals();
+                    root.context.signals.remove_subscribers(&nodes);
+                    progress.as_mut().unwrap().stage = WindowRetirementStage::Domain;
+                }
+                WindowRetirementStage::Domain => {
+                    crate::core::navigation_orchestrator::NavigationSurfaceOrchestrator::retire_standalone(primary_source, compositor)
+                        .map_err(|error| format!("{error:?}"))?;
+                    coordinator
+                        .prepare_domain_retirement(
+                            domains,
+                            registry,
+                            compositor,
+                            bindings,
+                            Vec::new(),
+                            InteractionDomainId::PRIMARY,
+                        )
+                        .map_err(|error| format!("{error:?}"))?
+                        .commit();
+                    root.screens.stack.clear();
+                    root.modals.stack.clear();
+                    progress.as_mut().unwrap().stage = WindowRetirementStage::Physical;
+                }
+                WindowRetirementStage::Physical => {
+                    renderer
+                        .unregister_render_target(primary_surface)
+                        .map_err(|error| format!("{error:?}"))?;
+                    // The standalone source has retired its actual navigation
+                    // surface. It is not destroyed again as a physical target.
+                    root.context.ui_scale.remove_target(primary_surface);
+                    let failure = progress.as_ref().unwrap().failure.clone();
+                    physical_primary.finish_when_released(
+                        failure.map_or(WindowViewStatus::Closed, WindowViewStatus::Failed),
+                    );
+                    return Ok(());
+                }
+            }
+        }
+    })();
+    match result {
+        Ok(()) => true,
+        Err(message) => {
+            let state = progress.as_mut().unwrap();
+            if state.failure.is_none() {
+                state.failure = Some(WindowViewFailure {
+                    kind: WindowViewFailureKind::Teardown,
+                    message,
+                });
+                root.context.publish_window_status(
+                    WindowId::PRIMARY,
+                    WindowViewStatus::Closing {
+                        failure: state.failure.clone(),
+                    },
+                );
+            }
+            false
+        }
+    }
+}
+
+pub(super) fn begin_window_retirement(
+    app: &mut AppContext,
+    window: WindowId,
+    view: &mut NativeWindowView,
+    failure: Option<WindowViewFailure>,
+) {
+    if view.closing.is_some() {
+        return;
+    }
+    {
+        let mut life = app.window_views.lifecycle.borrow_mut();
+        life.begin_window_teardown(window);
+        if let Some(domain) = view.acquired_domain {
+            life.begin_domain_teardown(domain);
+        }
+    }
+    view.closing = Some(WindowCloseProgress {
+        stage: WindowRetirementStage::Projection,
+        failure: failure.clone(),
+    });
+    app.publish_window_status(window, WindowViewStatus::Closing { failure });
+}
+
+/// A spatially empty persistent root. Its children are ordinary ScreenHosts;
+/// the engine's one Layout dispatch supplies their target-local allocations.
+pub(super) struct WindowTopologyRoot(crate::utils::id::WidgetInternalId);
+
+impl WindowTopologyRoot {
+    pub fn new() -> Self {
+        Self(crate::utils::id::WidgetInternalId::new())
+    }
+}
+impl crate::core::widget::WidgetDowncast for WindowTopologyRoot {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+impl crate::core::widget::Widget for WindowTopologyRoot {
+    fn id(&self) -> crate::utils::id::WidgetInternalId {
+        self.0
+    }
+    fn hit_testable(&self) -> bool {
+        false
+    }
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> crate::core::layout::LayoutResult {
+        panic!("INV-411-ALLOCATION: topology requires the common target allocation dispatch")
+    }
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+    fn debug_type_name(&self) -> &'static str {
+        "WindowTopologyRoot"
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct WindowAllocation {
+    pub window: WindowId,
+    pub host: crate::core::widget_tree::WidgetMountToken,
+    pub root: NodeId,
+    pub constraints: Constraints,
+    pub scale: f32,
+    pub target: Option<CustomRenderTargetSnapshot>,
+}
+
+/// One global Layout entry; each host uses the existing LayoutContext child
+/// dispatcher, final geometry and viewport owners. No union viewport exists.
+pub(super) fn layout_window_topology(
+    tree: &mut WidgetTree,
+    topology: NodeId,
+    allocations: &[WindowAllocation],
+    theme: &Theme,
+    renderer: &mut WgpuRenderer,
+    signals: &mut SignalStore,
+) {
+    let roots: Vec<_> = allocations
+        .iter()
+        .map(|allocation| allocation.root)
+        .collect();
+    if tree.node(topology).is_some_and(|node| !node.dirty_layout)
+        && tree.reusable_layout_transition_allocations(topology, &roots)
+    {
+        return;
+    }
+    let count = layout_tree_call_enter();
+    assert_eq!(count, 1, "INV-411-FRAME: more than one global Layout");
+    resize_profiler::inc_layout_pass();
+    #[cfg(any(debug_assertions, test))]
+    increment_layout_epoch();
+    for allocation in allocations {
+        assert_eq!(
+            tree.concrete_mount(allocation.host.owner()).as_ref(),
+            Some(&allocation.host),
+            "INV-411-ALLOCATION-MOUNT"
+        );
+        let dirty = tree.node(allocation.root).is_some_and(|node| {
+            node.dirty_layout || node.last_constraints != Some(allocation.constraints)
+        });
+        if !dirty {
+            continue;
+        }
+        renderer.text_engine_mut().set_scale(allocation.scale);
+        {
+            let mut cx =
+                LayoutContext::new_with_signals(tree, renderer.text_engine_mut(), theme, signals);
+            let size = cx.layout_child(allocation.root, allocation.constraints);
+            cx.set_child_rect(
+                allocation.root,
+                RectF::new(0.0, 0.0, size.width, size.height),
+            );
+        }
+    }
+    let zero = Constraints::tight(Size::zero());
+    tree.set_rect(topology, RectF::zero());
+    tree.set_cached_size(topology, Size::zero());
+    if let Some(node) = tree.node_mut(topology) {
+        node.last_constraints = Some(zero);
+        node.dirty_layout = false;
+    }
+    // The topology is nonspatial. Walk only the admitted forest, retaining the
+    // exact forest as completion evidence rather than certifying linked Closing
+    // subtrees that were deliberately excluded from this common frame.
+    tree.set_absolute_xy(topology, Point::zero());
+    tree.set_absolute_paint_rect(topology, RectF::zero());
+    for root in &roots {
+        compute_absolute_positions(tree, *root, Point::zero());
+        compute_absolute_paint_rects_recursive(tree, *root, Point::zero());
+    }
+    tree.record_layout_transition_allocations(topology, &roots);
+    for allocation in allocations {
+        tree.compute_viewports(allocation.root);
+    }
+    if let Some(primary) = allocations
+        .iter()
+        .find(|allocation| allocation.window == WindowId::PRIMARY)
+    {
+        renderer.text_engine_mut().set_scale(primary.scale);
+    }
+}
+
+pub(super) struct WindowFrameTarget<'a> {
+    pub allocation: WindowAllocation,
+    pub cache: &'a mut RetainedSceneCache,
+    pub router: &'a mut EventRouter,
+    pub pending_focus_reveal: Option<TreeWidgetId>,
+    pub content_ready: bool,
+    pub requires_output: bool,
+}
+
+/// Native target preparation shares one timed Update/G1/Layout boundary. Each
+/// continuation then lowers its own retained fragments into its own SceneGraph.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_native_window_scenes(
+    root: &mut AppRoot,
+    tree: &mut WidgetTree,
+    topology: NodeId,
+    primary: NodeId,
+    constraints: Constraints,
+    theme: &Theme,
+    renderer: &mut WgpuRenderer,
+    icons: &crate::core::icon::IconRegistry,
+    time: u64,
+    dt: f32,
+    transitions: &mut ActiveLayoutTransitions,
+    layer: &mut TransitionLayer,
+    domains: &mut InteractionDomains,
+    fusion: &mut InputFusion,
+    bindings: &mut CustomRenderPresentationBindings,
+    primary_target: Option<CustomRenderTargetSnapshot>,
+    primary_surface: SurfaceId,
+    primary_scale: f32,
+    primary_router: &mut EventRouter,
+    primary_focus: Option<TreeWidgetId>,
+    primary_tooltips: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    primary_tooltip: TooltipSceneInput<'_>,
+    primary_recycled: &mut Option<RecycledSceneStorage>,
+    primary_cache: &mut RetainedSceneCache,
+    children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
+    attempt: crate::core::frame_realization::AppFrameAttemptId,
+) -> (
+    SceneBuildOutcome,
+    HashMap<crate::compositor::SurfaceId, SceneBuildOutcome>,
+) {
+    let mut order: Vec<_> = children
+        .iter()
+        .filter(|(_, child)| {
+            child
+                .retained
+                .as_ref()
+                .is_some_and(|view| view.closing.is_none())
+        })
+        .map(|(key, child)| (child.window_id, *key))
+        .collect();
+    order.sort_by_key(|(id, _)| id.0);
+    let mut ready = HashMap::new();
+    for (window, key) in &order {
+        let view = children.get_mut(key).unwrap().retained.as_mut().unwrap();
+        let content_ready = if view.startup_complete {
+            Ok(true)
+        } else {
+            root.with_window_composition(*window, tree, |root, _| root.startup_ready())
+                .unwrap_or(Ok(false))
+        };
+        match content_ready {
+            Ok(value) => {
+                ready.insert(*window, value);
+            }
+            Err(message) => begin_window_retirement(
+                &mut root.context,
+                *window,
+                view,
+                Some(WindowViewFailure {
+                    kind: WindowViewFailureKind::ContentStartup,
+                    message,
+                }),
+            ),
+        }
+    }
+    let primary_mount = tree
+        .node(primary)
+        .and_then(|node| tree.concrete_mount(node.id))
+        .expect("live primary host");
+    let mut secondary: Vec<_> = children
+        .values_mut()
+        .filter(|child| {
+            child
+                .retained
+                .as_ref()
+                .is_some_and(|view| view.closing.is_none())
+        })
+        .collect();
+    secondary.sort_by_key(|child| child.window_id.0);
+    let mut targets = Vec::with_capacity(1 + secondary.len());
+    targets.push(WindowFrameTarget {
+        allocation: WindowAllocation {
+            window: WindowId::PRIMARY,
+            host: primary_mount,
+            root: primary,
+            constraints,
+            scale: primary_scale,
+            target: primary_target,
+        },
+        cache: primary_cache,
+        router: primary_router,
+        pending_focus_reveal: primary_focus,
+        content_ready: true,
+        requires_output: root
+            .context
+            .ui_scale
+            .status(Some(primary_surface))
+            .target
+            .is_some_and(|target| target.output != UiScaleTargetOutput::Submitted),
+    });
+    for child in &mut secondary {
+        let composition = root
+            .window_compositions
+            .get(&child.window_id.0)
+            .expect("admitted attachment");
+        let view = child.retained.as_mut().unwrap();
+        let target = renderer
+            .target_has_active_extent(child.surface_id)
+            .then(|| {
+                renderer
+                    .custom_render_target_snapshot(child.surface_id)
+                    .expect("registered retained target")
+                    .with_app_frame_attempt(attempt)
+            });
+        let allocation = WindowAllocation {
+            window: child.window_id,
+            host: composition.host.clone(),
+            root: composition.root,
+            constraints: Constraints::loose(Size::new(
+                child.physical_size.width as f32 / child.scale_factor,
+                child.physical_size.height as f32 / child.scale_factor,
+            )),
+            scale: child.scale_factor,
+            target,
+        };
+        let pending_focus_reveal = view.router.geometry_pending_focus_reveal();
+        targets.push(WindowFrameTarget {
+            allocation,
+            cache: &mut view.cache,
+            router: &mut view.router,
+            pending_focus_reveal,
+            content_ready: ready[&child.window_id],
+            requires_output: root
+                .context
+                .ui_scale
+                .status(Some(child.surface_id))
+                .target
+                .is_some_and(|target| target.output != UiScaleTargetOutput::Submitted),
+        });
+    }
+    let continuations = prepare_window_frames(
+        tree,
+        topology,
+        &mut targets,
+        theme,
+        renderer,
+        time,
+        dt,
+        layer,
+        transitions,
+        domains,
+        fusion,
+        &mut root.context.signals,
+        bindings,
+        root.context
+            .flat_viewport3d_transfers
+            .as_deref_mut()
+            .map(|owner| (owner, Some(attempt))),
+    );
+    let geometry: Vec<_> = targets
+        .iter()
+        .map(|target| target.allocation.clone())
+        .collect();
+    drop(targets);
+    let mut continuations = continuations.into_iter();
+    renderer.text_engine_mut().set_scale(primary_scale);
+    let primary_outcome = finish_canonical_scene(
+        continuations.next().unwrap(),
+        tree,
+        theme,
+        renderer,
+        icons,
+        layer,
+        primary_tooltips,
+        primary_tooltip,
+        primary_recycled,
+        primary_cache,
+        Some(prepare_canonical_sdf_materials),
+    );
+    let mut output = HashMap::new();
+    for ((child, continuation), allocation) in secondary
+        .into_iter()
+        .zip(continuations)
+        .zip(geometry.into_iter().skip(1))
+    {
+        let view = child.retained.as_mut().unwrap();
+        let suppressed = domains
+            .domain_for_window(child.window_id)
+            .and_then(|domain| domains.state(domain))
+            .is_none_or(|state| {
+                state.pointer_capture_manager.is_any_captured()
+                    || state.keyboard_mode == KeyboardAuthorityMode::Capture
+            });
+        let visible = advance_tooltip_manager(
+            &mut view.tooltip,
+            child.last_cursor_pos,
+            dt,
+            time,
+            suppressed,
+        );
+        let tooltip = TooltipSceneInput::Managed {
+            visible_target: visible.as_ref(),
+            pointer: child.last_cursor_pos,
+            viewport: RectF::new(
+                0.0,
+                0.0,
+                child.physical_size.width as f32 / child.scale_factor,
+                child.physical_size.height as f32 / child.scale_factor,
+            ),
+        };
+        renderer.text_engine_mut().set_scale(child.scale_factor);
+        let mut triggers = Vec::new();
+        let outcome = finish_canonical_scene(
+            continuation,
+            tree,
+            theme,
+            renderer,
+            icons,
+            layer,
+            &mut triggers,
+            tooltip,
+            &mut view.recycled_scene,
+            &mut view.cache,
+            Some(prepare_canonical_sdf_materials),
+        );
+        publish_tooltip_triggers(&mut view.tooltip, triggers, child.last_cursor_pos);
+        settle_retained_window_geometry(view, tree, domains, renderer, &allocation);
+        root.context.ui_scale.set_output(
+            child.surface_id,
+            if outcome.material_pending || outcome.needs_next_frame {
+                UiScaleTargetOutput::Pending
+            } else {
+                root.context
+                    .ui_scale
+                    .status(Some(child.surface_id))
+                    .target
+                    .unwrap()
+                    .output
+            },
+        );
+        output.insert(child.surface_id, outcome);
+    }
+    if let Some(node) = tree.node_mut(topology) {
+        node.dirty_paint = false;
+        node.dirty_composition = false;
+        node.dirty_flags = crate::core::widget_tree::WidgetDirty::Unchanged;
+    }
+    renderer.text_engine_mut().set_scale(primary_scale);
+    (primary_outcome, output)
+}
+
+fn composition_root(root: &AppRoot, window: WindowId) -> NodeId {
+    root.window_compositions
+        .get(&window.0)
+        .expect("live native composition")
+        .root
+}
+
+/// Existing attachment/lifecycle owners supply the admission set at each
+/// ordinary cutoff. Retained Closing mounts are deliberately still in the tree.
+pub(super) fn admitted_window_roots(root: &AppRoot, tree: &WidgetTree) -> Vec<NodeId> {
+    let life = root.context.window_views.lifecycle.borrow();
+    let mut roots = Vec::with_capacity(root.window_compositions.len() + 1);
+    if life.is_window_alive(WindowId::PRIMARY) && tree.node(root.root_node).is_some() {
+        roots.push(root.root_node);
+    }
+    for (window, composition) in &root.window_compositions {
+        if life.is_window_alive(WindowId(*window))
+            && tree.concrete_mount(composition.host.owner()).as_ref() == Some(&composition.host)
+        {
+            roots.push(composition.root);
+        }
+    }
+    roots
+}
+
+pub(super) fn attachment_geometry_ready(tree: &WidgetTree, allocation: &WindowAllocation) -> bool {
+    tree.concrete_mount(allocation.host.owner()).as_ref() == Some(&allocation.host)
+        && tree.geometry_scale_for(allocation.root) == Some(allocation.scale)
+        && tree.node(allocation.root).is_some_and(|node| {
+            !node.dirty_layout && node.last_constraints == Some(allocation.constraints)
+        })
+        && tree
+            .get_absolute_paint_rect(allocation.root)
+            .is_some_and(|rect| {
+                [rect.x, rect.y, rect.width, rect.height]
+                    .iter()
+                    .all(|value| value.is_finite())
+            })
+        && !tree.has_pending_widget_availability_in_root(allocation.root)
+}
+
+pub(super) fn settle_retained_window_geometry(
+    view: &mut NativeWindowView,
+    tree: &mut WidgetTree,
+    domains: &mut InteractionDomains,
+    renderer: &mut WgpuRenderer,
+    allocation: &WindowAllocation,
+) -> bool {
+    if view.closing.is_some() || !attachment_geometry_ready(tree, allocation) {
+        return false;
+    }
+    let Some(state) = domains.resolve_window_mut(allocation.window) else {
+        return false;
+    };
+    // Input/focus admission depends on actual completed allocation/geometry,
+    // independently of GPU availability, startup pixels or frame scheduling.
+    view.geometry_pending = false;
+    with_attachment_text_scale(renderer, allocation.scale, |renderer| {
+        apply_deferred_focus_requests_in_root(
+            tree,
+            &mut view.router,
+            state,
+            renderer.text_engine_mut(),
+            allocation.root,
+        );
+    });
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn rebuild_retained_window_views(
+    root: &mut AppRoot,
+    tree: &mut WidgetTree,
+    children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
+    domains: &mut InteractionDomains,
+    renderer: &mut WgpuRenderer,
+    transitions: &mut TransitionLayer,
+) {
+    let mut order: Vec<_> = children
+        .iter()
+        .filter(|(_, child)| {
+            child
+                .retained
+                .as_ref()
+                .is_some_and(|view| view.closing.is_none())
+        })
+        .map(|(key, child)| (child.window_id, *key))
+        .collect();
+    order.sort_by_key(|(id, _)| id.0);
+    for (window, key) in order {
+        let child = children.get_mut(&key).unwrap();
+        let view = child.retained.as_mut().unwrap();
+        let Some(state) = domains.resolve_window_mut(window) else {
+            continue;
+        };
+        with_attachment_text_scale(renderer, child.scale_factor, |renderer| {
+            root.with_window_composition(window, tree, |root, tree| {
+                // Signal callbacks may have enqueued local navigation. Reconcile
+                // before this attachment's one retained Screen update.
+                root.process_nav_queue_with_actions(
+                    tree,
+                    &mut view.router,
+                    state,
+                    renderer.text_engine_mut(),
+                );
+                root.rebuild_active_view(tree);
+                let mount = tree
+                    .node(root.root_node)
+                    .and_then(|node| tree.concrete_mount(node.id))
+                    .expect("live attachment host");
+                let removed = tree.drain_pending_removals_for_host(&mount, false);
+                if !removed.is_empty() {
+                    for owner in &removed {
+                        transitions.cancel_animation_owner(
+                            crate::core::animation::AnimationOwnerId::new(owner.0),
+                        );
+                    }
+                    view.router.on_widgets_destroyed(&removed, state);
+                    if state
+                        .focus_manager
+                        .focused()
+                        .is_some_and(|owner| removed.contains(&owner))
+                    {
+                        let old_index = state
+                            .focus_manager
+                            .focused()
+                            .and_then(|owner| state.focus_manager.focus_chain_index(owner));
+                        view.router.clear_focus_with_text_engine(
+                            tree,
+                            state,
+                            Some(renderer.text_engine_mut()),
+                        );
+                        state
+                            .focus_manager
+                            .rebuild_focus_chain(tree, root.root_node);
+                        if let Some(owner) = old_index
+                            .and_then(|index| state.focus_manager.focus_chain_at(index))
+                            .or_else(|| state.focus_manager.focus_chain_at(0))
+                        {
+                            view.router.request_focus_for_widget(tree, owner, state);
+                        }
+                    }
+                }
+                view.router
+                    .sync_focus_scopes(tree, &root.modal_mounted_nodes(), state);
+                view.router.ensure_focus_within_active_scope(tree, state);
+            });
+        });
+        apply_window_cursor(
+            child.window.as_ref(),
+            &mut view.router,
+            false,
+            EventRouter::relative_ingress_gate(state).is_some(),
+        );
+    }
+    let removed = tree.drain_pending_node_removals();
+    if !removed.is_empty() {
+        root.context.signals.remove_subscribers(&removed);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn settle_retained_window_roles(
+    root: &mut AppRoot,
+    tree: &mut WidgetTree,
+    children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
+    domains: &mut InteractionDomains,
+    renderer: &mut WgpuRenderer,
+    fusion: &mut InputFusion,
+) {
+    let active = domains.active_window();
+    let mut order: Vec<_> = children
+        .iter()
+        .filter(|(_, child)| {
+            child
+                .retained
+                .as_ref()
+                .is_some_and(|view| view.closing.is_none())
+        })
+        .map(|(key, child)| (child.window_id, *key))
+        .collect();
+    order.sort_by_key(|(id, _)| id.0);
+    for (window, key) in order {
+        let child = children.get_mut(&key).unwrap();
+        let view = child.retained.as_mut().unwrap();
+        let Some(state) = domains.resolve_window_mut(window) else {
+            continue;
+        };
+        with_attachment_text_scale(renderer, child.scale_factor, |renderer| {
+            root.with_window_composition(window, tree, |root, tree| {
+                let frame_time = view.router.frame_time_ms();
+                tree.process_composite_choice_work_in_root(
+                    &mut view.router,
+                    state,
+                    renderer.text_engine_mut(),
+                    frame_time,
+                    Some(root.root_node),
+                );
+                root.observe_action_window(active);
+                root.observe_action_route(tree, state);
+                root.publish_action_exposures(tree);
+                root.publish_menu_host(tree);
+                if tree.has_pending_widget_availability_in_root(root.root_node) {
+                    crate::core::widget_availability::apply_pending_widget_availability_in_root(
+                        tree,
+                        &mut view.router,
+                        fusion,
+                        state,
+                        renderer.text_engine_mut(),
+                        root.root_node,
+                        active == Some(window),
+                    );
+                }
+            });
+        });
+    }
+}
+
+/// The real common frame boundary. Timed Update/G1 and global Layout each run
+/// once. Only preparation/paint continues separately for the qualified targets.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_window_frames(
+    tree: &mut WidgetTree,
+    topology: NodeId,
+    targets: &mut [WindowFrameTarget<'_>],
+    theme: &Theme,
+    renderer: &mut WgpuRenderer,
+    frame_time_ms: u64,
+    frame_dt: f32,
+    transition_layer: &mut TransitionLayer,
+    transitions: &mut ActiveLayoutTransitions,
+    domains: &mut InteractionDomains,
+    fusion: &mut InputFusion,
+    signals: &mut SignalStore,
+    bindings: &mut CustomRenderPresentationBindings,
+    transfers: FlatViewport3DFrameTransfer<'_>,
+) -> Vec<SceneBuildContinuation> {
+    assert!(
+        targets
+            .windows(2)
+            .all(|pair| pair[0].allocation.window.0 < pair[1].allocation.window.0),
+        "INV-411-ALLOCATION-ORDER"
+    );
+    for target in targets.iter_mut() {
+        let allocation = &target.allocation;
+        renderer.text_engine_mut().set_scale(allocation.scale);
+        tree.process_text_field_handoffs_in_root(
+            renderer.text_engine_mut(),
+            theme,
+            Some(allocation.root),
+        );
+        tree.observe_host_allocation(allocation.root, allocation.constraints, allocation.scale);
+        if let Some(state) = domains.resolve_window_mut(allocation.window) {
+            geometry_effect_checkpoint(
+                tree,
+                target.router,
+                state,
+                Some((&*transitions, &*transition_layer)),
+                target.pending_focus_reveal,
+            );
+        }
+    }
+    let mut appearances: Vec<_> = targets
+        .iter()
+        .map(|target| {
+            let allocation = &target.allocation;
+            (
+                allocation.root,
+                FrameworkAppearanceSnapshot::capture_for_root(
+                    domains,
+                    allocation.window,
+                    tree,
+                    allocation.root,
+                ),
+                allocation.scale,
+            )
+        })
+        .collect();
+    for (target, (_, appearance, _)) in targets.iter_mut().zip(&appearances) {
+        publish_framework_appearance(tree, target.cache, appearance.as_ref());
+    }
+    let admitted_roots: Vec<_> = targets
+        .iter()
+        .map(|target| target.allocation.root)
+        .collect();
+    pre_layout_sync_scroll_to_lists_in_roots(tree, Some(&admitted_roots));
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        if let Err(error) = transitions.retire_stale_mounted(tree, topology, transition_layer) {
+            tracing::debug!(
+                ?error,
+                "HAL078 mounted retirement refused unqualified evidence"
+            );
+        }
+        pre_layout_update_widgets_for_allocations(
+            tree,
+            topology,
+            frame_dt,
+            transition_layer,
+            theme,
+            None,
+            transfers,
+            Some(transitions),
+            1.0,
+            &appearances,
+        );
+        for (target, (_, appearance, _)) in targets.iter_mut().zip(&mut appearances) {
+            let allocation = &target.allocation;
+            if let Some(state) = domains.resolve_window_mut(allocation.window) {
+                geometry_effect_checkpoint(
+                    tree,
+                    target.router,
+                    state,
+                    Some((&*transitions, &*transition_layer)),
+                    target.pending_focus_reveal,
+                );
+            }
+            *appearance = FrameworkAppearanceSnapshot::capture_for_root(
+                domains,
+                allocation.window,
+                tree,
+                allocation.root,
+            );
+            for owner in target.router.take_geometry_capture_changes(tree) {
+                if let (Some(snapshot), Some(node)) = (appearance.as_ref(), tree.find_by_id(owner))
+                {
+                    if tree.is_descendant_or_same(node, allocation.root) {
+                        if let Some(node) = tree.node_mut(node) {
+                            if node.widget.absolute_drag_geometry_dependency().is_some() {
+                                node.widget.settle_absolute_drag_geometry_appearance(
+                                    snapshot.for_owner(owner),
+                                );
+                            }
+                        }
+                        tree.mark_paint_dirty(node);
+                    }
+                }
+            }
+            publish_framework_appearance(tree, target.cache, appearance.as_ref());
+            // There is one existing inbox, consumed only by its actual host's
+            // cache. A second target neither copies nor drains its requests.
+            let owns_inbox = tree.presentation_inbox.as_ref().is_some_and(|inbox| {
+                tree.find_by_id(inbox.configuration.owner)
+                    .is_some_and(|node| tree.is_descendant_or_same(node, allocation.root))
+            });
+            if owns_inbox {
+                let mut presentation = target.cache.presentation.take().unwrap_or_default();
+                let active = tree.presentation_inbox.as_ref().is_some_and(|inbox| {
+                    appearance.as_ref().is_some_and(|snapshot| {
+                        let facts = snapshot.for_owner(inbox.configuration.owner);
+                        facts.window_active && facts.interaction_domain_active
+                    })
+                });
+                let captured = domains
+                    .resolve_window_mut(allocation.window)
+                    .is_some_and(|state| state.pointer_capture_manager.is_any_captured());
+                presentation.update(
+                    tree,
+                    transition_layer,
+                    transitions,
+                    frame_time_ms,
+                    active && !captured && !tree.has_blocking_overlay_in_root(allocation.root),
+                );
+                target.cache.presentation = Some(presentation);
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
+    crate::core::animation::debug_mark_layout_started();
+    {
+        let _layout = LayoutAuthorityGuard::enter();
+        let allocations: Vec<_> = targets
+            .iter()
+            .map(|target| target.allocation.clone())
+            .collect();
+        layout_window_topology(tree, topology, &allocations, theme, renderer, signals);
+        tree.complete_geometry_allocation();
+        tree.sync_linked_horizontal_scroll_projections_in_roots(Some(&admitted_roots));
+        post_layout_populate_input_projections_in_roots(tree, Some(&admitted_roots));
+        post_layout_resolve_scroll_anchors_in_roots(tree, Some(&admitted_roots));
+        for target in targets.iter() {
+            if let Some(owner) = target.pending_focus_reveal.filter(|owner| {
+                tree.find_by_id(*owner)
+                    .is_some_and(|node| tree.is_descendant_or_same(node, target.allocation.root))
+            }) {
+                post_layout_reveal_focused_widget(tree, owner);
+            }
+        }
+        post_layout_sync_scroll_to_lists_in_roots(tree, Some(&admitted_roots));
+    }
+    #[cfg(debug_assertions)]
+    crate::core::animation::debug_mark_layout_ended();
+    let captured: Vec<_> = targets
+        .iter()
+        .filter(|target| {
+            domains
+                .state(
+                    domains
+                        .domain_for_window(target.allocation.window)
+                        .expect("admitted frame domain"),
+                )
+                .is_some_and(|state| state.pointer_capture_manager.is_any_captured())
+        })
+        .map(|target| target.allocation.root)
+        .collect();
+    let presentation = targets
+        .iter()
+        .find_map(|target| target.cache.presentation.as_deref());
+    let interpolated = prepare_layout_transition_projection_scoped(
+        tree,
+        topology,
+        transitions,
+        transition_layer,
+        false,
+        presentation,
+        &captured,
+        Some(&admitted_roots),
+    );
+    let mut output = Vec::with_capacity(targets.len());
+    for (target, (_, appearance, _)) in targets.iter_mut().zip(appearances) {
+        let allocation = &target.allocation;
+        if allocation.target.is_none() || !target.content_ready {
+            output.push(SceneBuildContinuation::Deferred(SceneBuildOutcome {
+                scene: None,
+                visual_changed: false,
+                needs_next_frame: false,
+                material_pending: false,
+                plot_evidence: Vec::new(),
+            }));
+            continue;
+        }
+        if tree.has_pending_widget_availability_in_root(allocation.root)
+            || tree
+                .node(allocation.root)
+                .is_some_and(|node| node.dirty_layout)
+        {
+            output.push(SceneBuildContinuation::Deferred(SceneBuildOutcome {
+                scene: None,
+                visual_changed: false,
+                needs_next_frame: true,
+                material_pending: false,
+                plot_evidence: Vec::new(),
+            }));
+            continue;
+        }
+        let scoped_rects = interpolated
+            .iter()
+            .filter(|(owner, _)| {
+                tree.find_by_id(**owner)
+                    .is_some_and(|node| tree.is_descendant_or_same(node, allocation.root))
+            })
+            .map(|(owner, rect)| (*owner, *rect))
+            .collect();
+        let state = domains
+            .state(
+                domains
+                    .domain_for_window(allocation.window)
+                    .expect("admitted frame domain"),
+            )
+            .expect("admitted frame domain state");
+        let active_drag = state.drag_drop.session().map(RetainedDragState::capture);
+        let focus = appearance
+            .as_ref()
+            .and_then(FrameworkAppearanceSnapshot::active_focused_owner);
+        let keyboard = appearance.as_ref().map_or(
+            KeyboardAuthorityMode::Navigation,
+            FrameworkAppearanceSnapshot::keyboard_mode,
+        );
+        renderer.text_engine_mut().set_scale(allocation.scale);
+        output.push(finish_scene_preparation(
+            tree,
+            allocation.root,
+            theme,
+            renderer.text_engine_mut(),
+            frame_time_ms,
+            allocation.scale,
+            allocation.target,
+            bindings,
+            target.cache,
+            appearance,
+            focus,
+            keyboard,
+            active_drag,
+            scoped_rects,
+            // A prepared scene is not an output. If native acquisition was
+            // occluded, the existing target wake must retry retained assembly
+            // until that target really submits; a quiet submitted peer reuses.
+            target.requires_output,
+        ));
+    }
+    if let Some(primary) = targets
+        .first()
+        .filter(|target| target.allocation.window == WindowId::PRIMARY)
+    {
+        renderer
+            .text_engine_mut()
+            .set_scale(primary.allocation.scale);
+    }
+    // The global ingress capability is reconciled only after all domain work.
+    let gate = domains
+        .active_window()
+        .and_then(|window| domains.domain_for_window(window))
+        .and_then(|domain| domains.state(domain))
+        .and_then(EventRouter::relative_ingress_gate);
+    fusion.reconcile_relative_ingress(gate.as_ref());
+    output
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drain_native_window_input(
+    root: &mut AppRoot,
+    tree: &mut WidgetTree,
+    children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
+    primary_window: &winit::window::Window,
+    primary_scale: f32,
+    primary_viewport: RectF,
+    primary_router: &mut EventRouter,
+    primary_tooltip: &mut crate::model::tooltip::TooltipManager,
+    primary_pointer: &mut Point,
+    domains: &mut InteractionDomains,
+    fusion: &mut InputFusion,
+    renderer: &mut WgpuRenderer,
+    transitions: &mut TransitionLayer,
+    layout_transitions: &ActiveLayoutTransitions,
+    fused: &mut Vec<SessionQualifiedInput>,
+    default_cursor: &mut bool,
+    #[cfg(target_os = "ios")] ios_choice: &mut crate::platform::native_choice_ios::NativeChoiceHost,
+    #[cfg(all(target_os = "macos", debug_assertions))] recorder: Option<
+        &crate::platform::relative_pointer_macos_conformance::EngineRecorder,
+    >,
+) {
+    let mut pending = std::mem::take(fused).into_iter().peekable();
+    let mut blocked = HashSet::new();
+    while let Some(first) = pending.next() {
+        let window = first.event().window_id();
+        let mut group = vec![first];
+        while pending
+            .peek()
+            .is_some_and(|input| input.event().window_id() == window)
+        {
+            group.push(pending.next().expect("peeked input"));
+        }
+        if blocked.contains(&window) {
+            fused.append(&mut group);
+            continue;
+        }
+        #[cfg(test)]
+        let mut browser = AppBrowserEditor::default();
+        let status = if window == WindowId::PRIMARY {
+            renderer.text_engine_mut().set_scale(primary_scale);
+            AppInputDelivery {
+                app_root: root,
+                widget_tree: tree,
+                event_router: primary_router,
+                interaction_domains: domains,
+                input_fusion: fusion,
+                text_engine: renderer.text_engine_mut(),
+                transition_layer: transitions,
+                active_layout_transitions: layout_transitions,
+                tooltip_manager: primary_tooltip,
+                last_pointer_pos: primary_pointer,
+                window: Some(primary_window),
+                viewport: primary_viewport,
+                #[cfg(test)]
+                browser: &mut browser,
+                #[cfg(target_os = "ios")]
+                ios_choice,
+                #[cfg(all(target_os = "macos", debug_assertions))]
+                engine_conformance: recorder,
+            }
+            .drain_ready(&mut group, default_cursor)
+        } else if let Some(child) = children
+            .values_mut()
+            .find(|child| child.window_id == window)
+        {
+            if let Some(view) = child
+                .retained
+                .as_mut()
+                .filter(|view| view.closing.is_none())
+            {
+                renderer.text_engine_mut().set_scale(child.scale_factor);
+                let viewport = RectF::new(
+                    0.0,
+                    0.0,
+                    child.physical_size.width as f32 / child.scale_factor,
+                    child.physical_size.height as f32 / child.scale_factor,
+                );
+                let mut cursor = false;
+                root.with_window_composition(window, tree, |root, tree| {
+                    AppInputDelivery {
+                        app_root: root,
+                        widget_tree: tree,
+                        event_router: &mut view.router,
+                        interaction_domains: domains,
+                        input_fusion: fusion,
+                        text_engine: renderer.text_engine_mut(),
+                        transition_layer: transitions,
+                        active_layout_transitions: layout_transitions,
+                        tooltip_manager: &mut view.tooltip,
+                        last_pointer_pos: &mut child.last_cursor_pos,
+                        window: Some(&child.window),
+                        viewport,
+                        #[cfg(test)]
+                        browser: &mut browser,
+                        #[cfg(target_os = "ios")]
+                        ios_choice,
+                        #[cfg(all(target_os = "macos", debug_assertions))]
+                        engine_conformance: None,
+                    }
+                    .drain_ready(&mut group, &mut cursor)
+                })
+                .unwrap_or(AppInputDrain::Drained)
+            } else {
+                for input in group.drain(..) {
+                    input.finish_delivery(false);
+                }
+                AppInputDrain::Drained
+            }
+        } else {
+            for input in group.drain(..) {
+                input.finish_delivery(false);
+            }
+            AppInputDrain::Drained
+        };
+        if status != AppInputDrain::Drained {
+            fused.append(&mut group);
+            if root.context.ui_scale.pending().is_some() {
+                fused.extend(pending);
+                break;
+            }
+            blocked.insert(window);
+        }
+    }
+    renderer.text_engine_mut().set_scale(primary_scale);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn receive_retained_window_event(
+    child: &mut RuntimeChildWindow,
+    event: &winit::event::WindowEvent,
+    root: &mut AppRoot,
+    tree: &WidgetTree,
+    domains: &mut InteractionDomains,
+    fusion: &mut InputFusion,
+    renderer: &mut WgpuRenderer,
+    compositor: &mut crate::compositor::Compositor,
+    fused: &mut Vec<SessionQualifiedInput>,
+) {
+    use winit::event::WindowEvent;
+    let Some(view) = child.retained.as_mut() else {
+        return;
+    };
+    if view.closing.is_some() {
+        return;
+    }
+    if matches!(event, WindowEvent::CloseRequested) {
+        if root.context.window_views.closes.insert(child.window_id) {
+            root.context.wake_window_work();
+        }
+        return;
+    }
+    if matches!(event, WindowEvent::Destroyed) {
+        begin_window_retirement(
+            &mut root.context,
+            child.window_id,
+            view,
+            Some(WindowViewFailure {
+                kind: WindowViewFailureKind::Teardown,
+                message: "native window destroyed before retained retirement".into(),
+            }),
+        );
+        return;
+    }
+    if let WindowEvent::ModifiersChanged(mods) = event {
+        view.modifiers = crate::platform::window::convert_modifiers(&mods.state());
+        view.modifier_keys.observe_snapshot(view.modifiers);
+    }
+    if let WindowEvent::KeyboardInput { event, .. } = event {
+        view.modifiers = view.modifier_keys.update_key(
+            crate::platform::window::convert_physical_key(event.physical_key),
+            event.state == winit::event::ElementState::Pressed,
+        );
+    }
+    if matches!(event, WindowEvent::Focused(false)) {
+        view.modifier_keys.clear();
+        view.modifiers = Modifiers::default();
+    }
+    if let WindowEvent::Focused(focused) = event {
+        view.os_focused = *focused;
+    }
+    if let WindowEvent::CursorMoved { position, .. } = event {
+        child.physical_cursor_pos = Some((position.x, position.y));
+    }
+    if matches!(
+        event,
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+    ) {
+        let density = match event {
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => *scale_factor as f32,
+            _ => child.platform_density,
+        };
+        let scale = match crate::utils::coords::effective_scale_factor(
+            density,
+            root.context.ui_scale.admitted().get(),
+        ) {
+            Ok(scale) => scale,
+            Err(error) => {
+                begin_window_retirement(
+                    &mut root.context,
+                    child.window_id,
+                    view,
+                    Some(WindowViewFailure {
+                        kind: WindowViewFailureKind::RenderTargetCreation,
+                        message: format!("target metrics: {error:?}"),
+                    }),
+                );
+                return;
+            }
+        };
+        let size = match event {
+            WindowEvent::Resized(size) => *size,
+            _ => child.window.inner_size(),
+        };
+        child.platform_density = density;
+        child.scale_factor = scale;
+        child.physical_size = size;
+        view.geometry_pending = true;
+        renderer.set_target_scale_factor(child.surface_id, scale, false);
+        if let Err(error) =
+            renderer.resize_render_target(child.surface_id, (size.width, size.height))
+        {
+            begin_window_retirement(
+                &mut root.context,
+                child.window_id,
+                view,
+                Some(WindowViewFailure {
+                    kind: WindowViewFailureKind::RenderTargetCreation,
+                    message: format!("{error:?}"),
+                }),
+            );
+            return;
+        }
+        let bounds = RectF::new(
+            0.0,
+            0.0,
+            size.width as f32 / scale,
+            size.height as f32 / scale,
+        );
+        compositor.set_surface_bounds(child.surface_id, bounds);
+        root.context.ui_scale.set_target(
+            child.surface_id,
+            density,
+            (size.width, size.height),
+            scale,
+            if size.width == 0 || size.height == 0 {
+                UiScaleTargetOutput::Inactive
+            } else {
+                UiScaleTargetOutput::Pending
+            },
+        );
+    }
+    if !view.startup_complete
+        && !matches!(
+            event,
+            WindowEvent::Focused(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Moved(_)
+                | WindowEvent::Occluded(_)
+                | WindowEvent::RedrawRequested
+                | WindowEvent::ThemeChanged(_)
+        )
+    {
+        return;
+    }
+    let domain_id = view.acquired_domain.expect("mounted native domain");
+    for event in crate::platform::window::convert_window_event_at(
+        event,
+        child.window_id,
+        child.scale_factor,
+        (child.last_cursor_pos.x, child.last_cursor_pos.y),
+        view.modifiers,
+        Instant::now(),
+    ) {
+        if let crate::platform::window::HalcyonEvent::RawInput(mut raw) = event {
+            if let RawInputEvent::Key {
+                key_code,
+                modifiers,
+                state,
+                repeat,
+                reservation,
+                ..
+            } = &mut raw
+            {
+                if let Some(observed) =
+                    crate::core::event::KeyboardKeyReservation::from_observed_key(
+                        *key_code,
+                        *modifiers,
+                        *state == crate::core::event::KeyState::Down,
+                        *repeat,
+                    )
+                {
+                    *reservation = Some(observed);
+                }
+            }
+            if view.geometry_pending
+                && !matches!(
+                    &raw,
+                    RawInputEvent::FocusChanged { .. }
+                        | RawInputEvent::Resize { .. }
+                        | RawInputEvent::ScaleFactorChanged { .. }
+                )
+            {
+                view.deferred_input.push_back(DeferredAppInput::Raw(raw));
+                continue;
+            }
+            if let Some(state) = domains.state_mut(domain_id) {
+                let gate = EventRouter::relative_ingress_gate(state);
+                fusion.process_raw_with_gesture_sessions(
+                    raw,
+                    domain_id,
+                    &mut state.gesture_registry,
+                    tree,
+                    gate.as_ref(),
+                    fused,
+                );
+            }
+        }
+    }
+    if let Some((x, y)) = child.physical_cursor_pos {
+        child.last_cursor_pos =
+            crate::utils::coords::physical_xy_to_logical_point(x, y, child.scale_factor.into());
+    }
+}

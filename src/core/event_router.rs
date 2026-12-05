@@ -2762,7 +2762,7 @@ impl EventRouter {
     fn touch_dismissal_at(
         tree: &WidgetTree, position: Point, target: Option<TreeWidgetId>, root: Option<NodeId>,
     ) -> Option<PendingTouchTap> {
-        let node_id = tree.touch_dismissible_popup(position, target)?;
+        let node_id = tree.touch_dismissible_popup_in_root(position, target, root)?;
         let node = tree.node(node_id)?;
         if root.is_some_and(|root| !tree.is_descendant_of_node(node.id, root)) {
             return None;
@@ -6090,7 +6090,7 @@ impl EventRouter {
         ) = (&event.press, event.event())
         {
             let captured = self.validate_capture_target(tree, press.pointer, domain_state);
-            let protected_hit = tree.hit_test(pos.x, pos.y).is_some_and(|hit| {
+            let protected_hit = tree.hit_test_for_routing_in_root(pos.x, pos.y, root).is_some_and(|(hit, _)| {
                 self.build_event_path(tree, hit.widget_id)
                     .iter()
                     .any(|owner| {
@@ -6531,7 +6531,7 @@ impl EventRouter {
                     .current_capture(input_pointer_id);
                 // Hit-test only if not captured
                 let hit_result = if captured_id.is_none() {
-                    tree.hit_test_for_routing(pos.x, pos.y)
+                    tree.hit_test_for_routing_in_root(pos.x, pos.y, root)
                 } else {
                     None
                 };
@@ -6724,7 +6724,7 @@ impl EventRouter {
                     .is_captured(input_pointer_id);
 
                 // Hit-test for routing
-                let hit_result = tree.hit_test_for_routing(pos.x, pos.y);
+                let hit_result = tree.hit_test_for_routing_in_root(pos.x, pos.y, root);
 
                 // Hit-test for focus assignment (primary button, not captured)
                 let popup_inert_press = input_pointer_type != PointerType::Touch
@@ -6753,7 +6753,7 @@ impl EventRouter {
                     && button == PointerButton::Primary
                     && !overlay_hit
                 {
-                    tree.hit_test_projected(pos.x, pos.y)
+                    tree.hit_test_projected_in_root(pos.x, pos.y, root)
                 } else {
                     None
                 };
@@ -6775,7 +6775,7 @@ impl EventRouter {
                     && !is_captured
                 {
                     let target = hit_result.as_ref().map(|(hit, _)| hit.widget_id);
-                    tree.dismiss_nonmodal_popup_for_press(pos, target);
+                    tree.dismiss_nonmodal_popup_for_press_in_root(pos, target, root);
                     if !popup_inert_press {
                         self.clear_focused_read_only_selection_on_outside_down(
                             tree,
@@ -7069,7 +7069,7 @@ impl EventRouter {
                     .pointer_capture_manager
                     .current_capture(input_pointer_id);
                 let hit_result = if captured_id.is_none() {
-                    tree.hit_test_for_routing(pos.x, pos.y)
+                    tree.hit_test_for_routing_in_root(pos.x, pos.y, root)
                 } else {
                     None
                 };
@@ -7322,7 +7322,7 @@ impl EventRouter {
                         }
                     }
                 } else if let Some((hit_result, route_origin)) =
-                    tree.hit_test_for_routing(origin.x, origin.y)
+                    tree.hit_test_for_routing_in_root(origin.x, origin.y, root)
                 {
                     let target_id = hit_result.widget_id;
                     let event_path = self.build_event_path(tree, target_id);
@@ -7403,7 +7403,7 @@ impl EventRouter {
                     let old_target = domain_state.drag_drop.session().unwrap().current_target;
 
                     // Hit test at current position to find widget under cursor
-                    let new_target = tree.hit_test(current.x, current.y).and_then(|hit| {
+                    let new_target = tree.hit_test_for_routing_in_root(current.x, current.y, root).and_then(|(hit, _)| {
                         // Walk up from hit widget to find first eligible drop target
                         Self::find_eligible_drop_target(tree, hit.widget_id, payload_type)
                     });
@@ -7605,7 +7605,7 @@ impl EventRouter {
                 let hit_result = if pan_active {
                     None
                 } else {
-                    tree.hit_test_for_routing(pos.x, pos.y)
+                    tree.hit_test_for_routing_in_root(pos.x, pos.y, root)
                 };
                 self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
 

@@ -65,6 +65,9 @@ architecture and never silently resolves contradictions.
 - **Organize an application:** [Application structure](application-structure.md)
   covers the canonical TODO example, state and data-provider
   ownership, and shared native and Web entry points.
+- **Edit shared data in two native windows:** [Experiment Editors](multi-window-editors.md)
+  connects the complete current-source example to independent drafts, owned
+  form transfer, local commands/modals, conflict handling and close/reopen.
 - **Understand why Halcyon is designed this way:** [Design philosophy and
   architectural rationale](design-rationale.md) explains its original goals,
   constitutional invariants, ownership, extension model, and trade-offs.
@@ -112,6 +115,7 @@ reverification before supporting current implementation claims.
 | `design-rationale.md` | first-class | rationale verified against governing sources; no full implementation requalification | `51beb5c3e5a1c86b3cc7b75e1c94cb4b4c9f6c71` | 2026-11-24 | SPEC-HAL-000/001/002/002A/010/018/266A/295/295A/309/354, SPEC-PM-000/001/027 | Original goals, design rationale, Constitution, extension boundaries, engineering lessons, and trade-offs |
 | `getting-started.md` | first-class | current-source native recipe; historical source and registry qualifications retained separately | `d89987d5e6547d90bd27696e40a4e2678e0f9112` (current source); `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` (historical runtime); `85202ba1d138eca028c3ecdb363799c27cdceaeb` (registry scope) | 2026-12-04 (current source); 2026-11-22, 2026-11-24 and 2026-11-29 (historical scopes) | SPEC-HAL-002/011/018/309/398/400/406/407/408/410 | Complete native counter using current source, with the published native/Web starter preserved |
 | `application-structure.md` | first-class | Canonical TODO organization and separately scoped historical registry evidence | `85202ba1d138eca028c3ecdb363799c27cdceaeb` (historical registry scope) | 2026-11-29 | SPEC-HAL-002/018/260A/309/353/354 | Provider order, drafts, shared native/Web source and parent mounting; Starter Kits deferred |
+| `multi-window-editors.md` | first-class | current unreleased working source; contract base and qualification scope distinguished in the document | `5f0c51ec7e4f1b13c97dfc5b46e67687e9cac0b7` plus the retained-window implementation unit | 2026-12-05 | SPEC-HAL-002/020/087/148/151/154/161/162/163/207/248/309/328/354/406/407/408/409/410/411 | Complete native Experiment Editors, shared committed data and local retained drafts/lifecycle |
 | `faq.md` | first-class | source pin retained with updated registry guidance | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22, 2026-11-24 and 2026-11-29 (registry guidance) | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309; additional topic sources cited in FAQ | Common questions, project history, design rationale, founder and AI workflow, participation, sponsorship, licensing, security reporting, limitations and verification boundaries |
 | `runtime-and-frame-lifecycle.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
 | `rendering-and-compositor.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |

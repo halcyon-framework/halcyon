@@ -685,12 +685,23 @@ impl FrameworkAppearanceSnapshot {
         window: WindowId,
         tree: &WidgetTree,
     ) -> Option<Self> {
+        Self::capture_for_root(domains, window, tree, tree.root()?)
+    }
+
+    pub(crate) fn capture_for_root(
+        domains: &InteractionDomains,
+        window: WindowId,
+        tree: &WidgetTree,
+        root: crate::core::widget_tree::NodeId,
+    ) -> Option<Self> {
+        tree.node(root)?;
         let interaction_domain = domains.domain_for_window(window)?;
         let state = domains.state(interaction_domain)?;
         let active_window = domains.active_window();
         // Defensive read-side filtering only. Production removal cleanup and
         // focus recovery own teardown; this projection cannot repair authority.
-        let live_owner = |owner| tree.find_by_id(owner).is_some();
+        let live_owner = |owner| tree.find_by_id(owner)
+            .is_some_and(|node| tree.is_descendant_or_same(node, root));
         let mut pointer_capture_owners: Vec<_> = state
             .pointer_capture_manager
             .active_pointers()

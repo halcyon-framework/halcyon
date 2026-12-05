@@ -529,6 +529,39 @@ fn allocate_surface_transition_identity() -> Option<u64> {
 }
 
 impl NavigationSurfaceOrchestrator {
+    /// App shutdown of its legacy standalone source. Projection participants
+    /// must already have been removed. Refusal preserves the owning source;
+    /// success commits its surface batch before dropping its liveness owner.
+    pub(crate) fn retire_standalone(
+        owner: &mut Option<Self>, compositor: &mut Compositor,
+    ) -> Result<(), NavigationRootPreparationError> {
+        let Some(source) = owner.as_ref() else { return Ok(()); };
+        if source.compositor_identity != compositor.identity() { return Err(NavigationRootPreparationError::WrongCompositor); }
+        validate_frame_projection_publication_guard(&source.nav_host.commit_participation_gate(), None)
+            .map_err(|error| match error {
+                FrameProjectionPublicationGuardError::Required => NavigationRootPreparationError::FrameProjectionGuardRequired,
+                FrameProjectionPublicationGuardError::Mismatch => NavigationRootPreparationError::FrameProjectionGuardMismatch,
+            })?;
+        let mechanics = source.mechanics.try_borrow().map_err(|_| NavigationRootPreparationError::Busy)?;
+        if mechanics.live_preparation.is_some() { return Err(NavigationRootPreparationError::Busy); }
+        let mut batch = SurfaceMutationBatch::new();
+        let mut scheduled = HashSet::new();
+        for surface in mechanics.overlay_stack.iter().rev().map(|record| record.surface)
+            .chain(mechanics.projection_path.iter().rev().filter_map(|entry| mechanics.entry_surface_map.get(entry).map(|record| record.surface))) {
+            if !scheduled.insert(surface) { return Err(NavigationRootPreparationError::OverlayExitOwnershipConflict(surface)); }
+            batch.destroy(surface);
+        }
+        for surface in &scheduled {
+            if let Some(overlay) = compositor.overlays_of(*surface).into_iter().find(|overlay| !scheduled.contains(overlay)) {
+                return Err(NavigationRootPreparationError::ExternalOverlayAttached { surface: *surface, overlay });
+            }
+        }
+        drop(mechanics);
+        compositor.prepare_surface_batch(batch)?.commit();
+        drop(owner.take());
+        Ok(())
+    }
+
     pub fn projection_handle(&self) -> NavigationSurfaceOrchestratorHandle {
         NavigationSurfaceOrchestratorHandle {
             mechanics: Rc::clone(&self.mechanics),

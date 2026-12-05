@@ -101,6 +101,21 @@ navigation, app events/signals, modal-as-child behavior or retained multi-window
 attachment. Plain composition remains appropriate for subviews without their
 own Screen lifecycle. These are current-source APIs, not published `0.274.0-beta`.
 
+## Retained native windows in current source
+
+The complete [Experiment Editors guide](multi-window-editors.md) and
+[runnable example](../../examples/window_editors/README.md) demonstrate two
+instances of one Screen in separate native windows. Each owns its retained
+controls, draft, FormBinder, actions and local modals. Only committed experiment
+values are shared. One App still owns the context, tree, common frame and renderer.
+
+`ScreenContext::open_window` transfers a supplied Screen into a deferred request;
+its opaque handle reports progress. This is separate from the bounded one-child
+Hosted TODO recipe above and from the legacy scene-only child-window hook.
+Closing one view retires its own capabilities. Reopening constructs a new view
+while the explicitly shared experiment data survives. This is an unreleased
+native source API; WASM and the dedicated headless UI worker refuse it explicitly.
+
 ## Current-source Screen construction and update
 
 **Availability: unreleased source API, absent from published `0.274.0-beta`.**

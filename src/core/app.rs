@@ -1134,6 +1134,14 @@ pub(crate) fn process_linked_scroll_intents(
 /// - Matches concrete ScrollArea type via downcast
 /// - Calls ScrollArea::post_layout_resolve_anchors directly
 pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
+    post_layout_resolve_scroll_anchors_in_roots(tree, None);
+}
+
+fn frame_node_admitted(tree: &WidgetTree, node: NodeId, roots: Option<&[NodeId]>) -> bool {
+    roots.is_none_or(|roots| roots.iter().any(|root| tree.is_descendant_or_same(node, *root)))
+}
+
+fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) {
     use crate::widgets::list::List;
     use crate::widgets::scroll_area::LayoutScrollAnchorResolution;
 
@@ -1146,6 +1154,7 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     let mut work = Vec::new();
 
     for &scroll_id in tree.scroll_anchor_nodes() {
+        if !frame_node_admitted(tree, scroll_id, roots) { continue; }
         let scroll = tree
             .node(scroll_id)
             .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
@@ -1230,6 +1239,7 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     // the sole mutation owner.
     let mut layout_anchor_work: Vec<(NodeId, Option<LayoutScrollAnchorResolution>)> = Vec::new();
     for &scroll_id in tree.scroll_anchor_nodes() {
+        if !frame_node_admitted(tree, scroll_id, roots) { continue; }
         let Some(transaction) = tree
             .node(scroll_id)
             .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
@@ -1297,10 +1307,15 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
 /// INV-PRE-SYNC-2: Lists must be in ScrollCompute phase (default state between frames).
 /// INV-PRE-SYNC-3: TabularSubstrate follows same sync pattern as List.
 pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
+    pre_layout_sync_scroll_to_lists_in_roots(tree, None);
+}
+
+fn pre_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) {
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
 
     for &node_id in tree.scroll_anchor_nodes() {
+        if !frame_node_admitted(tree, node_id, roots) { continue; }
         if let Some(node) = tree.node(node_id) {
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
                 // INV-LIST-VISUAL-SYNC-1: Use visual_scroll_y (NOT target_scroll_y).
@@ -1355,6 +1370,10 @@ pub struct PostLayoutScrollSyncResult {
 }
 
 pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) -> PostLayoutScrollSyncResult {
+    post_layout_sync_scroll_to_lists_in_roots(tree, None)
+}
+
+fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) -> PostLayoutScrollSyncResult {
     let mut result = PostLayoutScrollSyncResult::default();
 
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
@@ -1362,6 +1381,7 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) -> PostLayoutScro
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
 
     for &node_id in tree.scroll_anchor_nodes() {
+        if !frame_node_admitted(tree, node_id, roots) { continue; }
         if let Some(node) = tree.node(node_id) {
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
                 // INV-LIST-VISUAL-SYNC-1: Use visual_scroll_y (NOT target_scroll_y).
@@ -1476,7 +1496,30 @@ fn pre_layout_update_widgets_with_geometry(
     layout_transitions: Option<&ActiveLayoutTransitions>,
     scale_factor: f32,
 ) {
-    tree.sync_linked_horizontal_scroll_projections();
+    pre_layout_update_widgets_for_allocations(
+        tree, root, dt, transition_layer, theme, appearance, flat_viewport3d,
+        layout_transitions, scale_factor, &[],
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pre_layout_update_widgets_for_allocations(
+    tree: &mut WidgetTree,
+    root: NodeId,
+    dt: f32,
+    transition_layer: &mut TransitionLayer,
+    theme: &Theme,
+    appearance: Option<&FrameworkAppearanceSnapshot>,
+    flat_viewport3d: FlatViewport3DFrameTransfer<'_>,
+    layout_transitions: Option<&ActiveLayoutTransitions>,
+    scale_factor: f32,
+    allocations: &[(NodeId, Option<FrameworkAppearanceSnapshot>, f32)],
+) {
+    if allocations.is_empty() { tree.sync_linked_horizontal_scroll_projections(); }
+    else {
+        let roots: Vec<_> = allocations.iter().map(|(root, _, _)| *root).collect();
+        tree.sync_linked_horizontal_scroll_projections_in_roots(Some(&roots));
+    }
     let (mut transfers, cutoff_frame) = match flat_viewport3d {
         Some((transfers, frame)) => (Some(transfers), frame),
         None => (None, None),
@@ -1496,6 +1539,7 @@ fn pre_layout_update_widgets_with_geometry(
         appearance,
         layout_transitions,
         scale_factor,
+        allocations,
     );
     // INV-354-G1-CUTOFF: the entire timed traversal and all producer borrows end
     // before the sole owner transfer, still inside the caller's Update authority.
@@ -1515,7 +1559,14 @@ fn update_widget_recursive(
     appearance: Option<&FrameworkAppearanceSnapshot>,
     layout_transitions: Option<&ActiveLayoutTransitions>,
     scale_factor: f32,
+    allocations: &[(NodeId, Option<FrameworkAppearanceSnapshot>, f32)],
 ) {
+    let allocation = allocations.iter().find(|(host, _, _)| *host == node_id);
+    if !allocations.is_empty() && tree.allocated_host(node_id) == Some(node_id) && allocation.is_none() {
+        return;
+    }
+    let appearance = allocation.map_or(appearance, |(_, snapshot, _)| snapshot.as_ref());
+    let scale_factor = allocation.map_or(scale_factor, |(_, _, scale)| *scale);
     let children: Vec<NodeId> = tree.children(node_id);
     let owner = tree.node(node_id).map(|node| node.id);
     let mut invalidations = (false, false, false);
@@ -1574,6 +1625,7 @@ fn update_widget_recursive(
             appearance,
             layout_transitions,
             scale_factor,
+            allocations,
         );
     }
 }
@@ -1601,6 +1653,10 @@ fn update_widget_recursive(
 /// 4. POST-LAYOUT SYNC (scroll anchors resolved)
 /// 5. PAINT (scene rendered)
 fn run_deferred_mutation_phase(tree: &mut WidgetTree) {
+    run_deferred_mutation_phase_in_roots(tree, None);
+}
+
+fn run_deferred_mutation_phase_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) {
     // Drain all intent buffers. Each (owner_id, intents) pair represents
     // a set of intents targeting a specific authority owner.
     let pending_intents = tree.drain_intent_buffers();
@@ -1609,6 +1665,9 @@ fn run_deferred_mutation_phase(tree: &mut WidgetTree) {
     for (owner_id, intents) in pending_intents {
         // Look up the node by TreeWidgetId
         if let Some(node_id) = tree.find_by_id(owner_id) {
+            // Closing retains widgets for ordered cleanup, not execution of
+            // queued ordinary mutations. Drain and discard ineligible work.
+            if !tree.node_is_in_frame_roots(node_id, roots) { continue; }
             // Get mutable access to the widget
             if let Some(node) = tree.node_mut(node_id) {
                 // INV-AUTH-OWNER-MECHANICAL: Only call process_intents on AuthorityOwner.
@@ -1633,8 +1692,17 @@ pub(crate) fn next_qualified_widget_input(
     intake: &mut std::vec::IntoIter<crate::core::event::SessionQualifiedInput>,
     deferred: &mut Vec<crate::core::event::SessionQualifiedInput>,
 ) -> Option<crate::core::event::SessionQualifiedInput> {
+    next_qualified_widget_input_in_root(tree, intake, deferred, None)
+}
+
+fn next_qualified_widget_input_in_root(
+    tree: &WidgetTree,
+    intake: &mut std::vec::IntoIter<crate::core::event::SessionQualifiedInput>,
+    deferred: &mut Vec<crate::core::event::SessionQualifiedInput>,
+    root: Option<NodeId>,
+) -> Option<crate::core::event::SessionQualifiedInput> {
     let next = intake.next()?;
-    if tree.has_pending_widget_availability() {
+    if root.map_or_else(|| tree.has_pending_widget_availability(), |root| tree.has_pending_widget_availability_in_root(root)) {
         deferred.push(next);
         deferred.extend(intake.by_ref());
         None
@@ -1652,10 +1720,15 @@ pub(crate) fn next_qualified_widget_input(
 /// This iterates through the widget tree looking for widgets that implement
 /// InputProjectionProvider and builds their projections for hit-testing.
 pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
+    post_layout_populate_input_projections_in_roots(tree, None);
+}
+
+fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) {
     use crate::core::input_projection::{InputProjection, InputProjectionEntry};
 
     // Clear existing projections
-    tree.clear_input_projections();
+    if let Some(roots) = roots { tree.clear_input_projections_in_roots(roots); }
+    else { tree.clear_input_projections(); }
 
     // Collect all nodes first (avoid borrow conflicts)
     let mut all_nodes = Vec::new();
@@ -1665,6 +1738,7 @@ pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
 
     // Find widgets that provide input projections
     for node_id in all_nodes {
+        if !frame_node_admitted(tree, node_id, roots) { continue; }
         let Some(node) = tree.node(node_id) else {
             continue;
         };
@@ -2388,21 +2462,25 @@ impl AppInputDelivery<'_> {
             engine_conformance,
         } = self;
         let text_engine = &mut **text_engine;
+        let target_window = app_root.composition_window;
+        let Some(target_domain) = interaction_domains.domain_for_window(target_window) else {
+            return AppInputDrain::Drained;
+        };
         let mut availability_intake = std::mem::take(fused_events).into_iter();
         loop {
             app_root.observe_action_window(interaction_domains.active_window());
             if app_root.has_pending_semantic_actions(widget_tree) {
                 app_root.flush_pending_actions_with_composite_editors(
-                    widget_tree, event_router, interaction_domains.primary_state_mut(), text_engine,
+                    widget_tree, event_router, interaction_domains.state_mut(target_domain).expect("admitted input domain"), text_engine,
                 );
                 app_root.process_nav_queue_with_actions(
-                    widget_tree, event_router, interaction_domains.primary_state_mut(), text_engine,
+                    widget_tree, event_router, interaction_domains.state_mut(target_domain).expect("admitted input domain"), text_engine,
                 );
             }
-            app_root.observe_action_route(widget_tree, interaction_domains.primary_state());
+            app_root.observe_action_route(widget_tree, interaction_domains.state(target_domain).expect("admitted input domain"));
             app_root.publish_action_exposures(widget_tree);
             let Some(qualified) =
-                next_qualified_widget_input(widget_tree, &mut availability_intake, fused_events)
+                next_qualified_widget_input_in_root(widget_tree, &mut availability_intake, fused_events, Some(app_root.active_root_node()))
             else { break; };
             #[cfg(any(target_arch = "wasm32", test))]
             if browser.pending_paste.as_ref().is_some_and(|paste| {
@@ -2419,7 +2497,7 @@ impl AppInputDelivery<'_> {
                     window,
                     event_router,
                     *default_cursor_event,
-                    EventRouter::relative_ingress_gate(interaction_domains.primary_state())
+                    EventRouter::relative_ingress_gate(interaction_domains.state(target_domain).expect("admitted input domain"))
                         .is_some(),
                 );
             }
@@ -2488,6 +2566,11 @@ impl AppInputDelivery<'_> {
             }
 
             let event_window_id = event.window_id();
+            if matches!(&event, FusedInputEvent::FocusChanged { focused: true, .. }) {
+                // Native App menus are installed by the selected composition's
+                // existing host, rather than whichever window was created last.
+                app_root.context.menu_model_installed = false;
+            }
             let relative_facts = interaction_domains.domain_for_window(event_window_id).map(
                 |interaction_domain_id| RelativePointerWindowFacts {
                     window_id: event_window_id,
@@ -2767,7 +2850,7 @@ impl AppInputDelivery<'_> {
                 recorder.record_state("route", domain_state);
             }
         }
-        if widget_tree.has_pending_widget_availability() {
+        if widget_tree.has_pending_widget_availability_in_root(app_root.active_root_node()) {
             AppInputDrain::AvailabilityPending
         } else {
             AppInputDrain::Drained
@@ -3870,6 +3953,26 @@ fn build_canonical_scene_reusing(
         gesture_source,
         flat_viewport3d,
     );
+    finish_canonical_scene(
+        continuation, widget_tree, theme, renderer, icon_registry, transition_layer,
+        tooltip_triggers, tooltip_render, recycled_scene, retained_cache, pre_paint,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_canonical_scene(
+    continuation: SceneBuildContinuation,
+    widget_tree: &mut WidgetTree,
+    theme: &Theme,
+    renderer: &mut WgpuRenderer,
+    icon_registry: &crate::core::icon::IconRegistry,
+    transition_layer: &TransitionLayer,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: TooltipSceneInput<'_>,
+    recycled_scene: &mut Option<RecycledSceneStorage>,
+    retained_cache: &mut RetainedSceneCache,
+    pre_paint: Option<CanonicalPrePaintHook>,
+) -> SceneBuildOutcome {
     match continuation {
         SceneBuildContinuation::Deferred(outcome) => outcome,
         SceneBuildContinuation::Paint(continuation) => {
@@ -4223,7 +4326,45 @@ fn prepare_scene_paint(
         });
     }
 
-    if !widget_tree.complete_layout_transition_layout(root) {
+    let interpolated_rects = prepare_layout_transition_projection(
+        widget_tree, root, active_layout_transitions, transition_layer,
+        any_pointer_captured, presentation.as_deref(),
+    );
+    retained_cache.presentation = presentation;
+    finish_scene_preparation(
+        widget_tree, root, theme, text_engine, frame_time_ms, scale_factor,
+        custom_render_target, custom_render_presentation_bindings, retained_cache,
+        appearance, focused_widget, keyboard_mode, active_drag, interpolated_rects, force_scene,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_layout_transition_projection(
+    widget_tree: &mut WidgetTree,
+    root: NodeId,
+    active_layout_transitions: &mut ActiveLayoutTransitions,
+    transition_layer: &mut TransitionLayer,
+    any_pointer_captured: bool,
+    presentation: Option<&PresentationRuntime>,
+) -> InterpolatedVisualRects {
+    prepare_layout_transition_projection_scoped(widget_tree, root, active_layout_transitions,
+        transition_layer, any_pointer_captured, presentation, &[], None)
+}
+
+fn prepare_layout_transition_projection_scoped(
+    widget_tree: &mut WidgetTree,
+    root: NodeId,
+    active_layout_transitions: &mut ActiveLayoutTransitions,
+    transition_layer: &mut TransitionLayer,
+    any_pointer_captured: bool,
+    presentation: Option<&PresentationRuntime>,
+    captured_hosts: &[NodeId],
+    admitted_roots: Option<&[NodeId]>,
+) -> InterpolatedVisualRects {
+    let completed = if let Some(roots) = admitted_roots {
+        widget_tree.complete_layout_transition_allocations(root, roots)
+    } else { widget_tree.complete_layout_transition_layout(root) };
+    if !completed {
         tracing::debug!("HAL078 final layout could not authenticate complete geometry history");
     }
 
@@ -4282,12 +4423,14 @@ fn prepare_scene_paint(
             .iter()
             .filter(|c| {
                 if presentation
-                    .as_ref()
                     .is_some_and(|runtime| runtime.claimed.contains(&c.id))
                 {
                     return false;
                 }
                 if let Some(node_id) = widget_tree.find_by_id(c.id) {
+                    if captured_hosts.iter().any(|host| widget_tree.is_descendant_or_same(node_id, *host)) {
+                        return false;
+                    }
                     if let Some(node) = widget_tree.node(node_id) {
                         // Only bind if dirty_layout is false (widget was properly laid out)
                         return !node.dirty_layout;
@@ -4323,13 +4466,33 @@ fn prepare_scene_paint(
     // INV-TRANSITION-NO-RECT-ASSIGN: Transition MUST NOT call set_rect.
     // INV-TRANSITION-INTERPOLATE-ONLY: Transition may only lerp between snapshots.
     // =========================================================================
-    let interpolated_rects = {
+    {
         let _transition_authority = TransitionAuthorityGuard::enter();
         compute_current_layout_interpolated_visual_rects(
             active_layout_transitions, transition_layer.timeline(), widget_tree,
         )
         // TransitionAuthorityGuard drops here - before paint begins
-    };
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_scene_preparation(
+    widget_tree: &mut WidgetTree,
+    root: NodeId,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    frame_time_ms: u64,
+    scale_factor: f32,
+    custom_render_target: Option<CustomRenderTargetSnapshot>,
+    custom_render_presentation_bindings: &mut CustomRenderPresentationBindings,
+    retained_cache: &mut RetainedSceneCache,
+    appearance: Option<FrameworkAppearanceSnapshot>,
+    focused_widget: Option<TreeWidgetId>,
+    keyboard_mode: KeyboardAuthorityMode,
+    active_drag: Option<RetainedDragState>,
+    interpolated_rects: InterpolatedVisualRects,
+    force_scene: bool,
+) -> SceneBuildContinuation {
     retained_cache.qualify_sdf_requests_after_layout(widget_tree, root, custom_render_target);
     widget_tree.prepare_menu_surface_projections(root, theme, text_engine, &interpolated_rects);
     widget_tree.prepare_cell_edges(root, appearance.as_ref());
@@ -4338,12 +4501,10 @@ fn prepare_scene_paint(
             || Ok(Default::default()),
             |target| {
                 widget_tree
-                    .prepare_custom_render_participants(target, custom_render_presentation_bindings)
+                    .prepare_custom_render_participants_in_root(Some(root), target, custom_render_presentation_bindings)
             },
         )
         .unwrap_or_else(|error| panic!("SPEC-HAL-266A: custom render preparation failed: {error}"));
-    // Keep presentation cache-owned across the yield, including cancellation.
-    retained_cache.presentation = presentation;
     SceneBuildContinuation::Paint(ScenePaintContinuation {
         tree_lifetime: widget_tree.snapshot_tree_lifetime(),
         root,
@@ -4446,7 +4607,7 @@ fn resume_scene_paint(
     retained_cache.finish_sdf_scene_paint(paint_outcome.scene.as_ref());
 
     // SPEC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
-    widget_tree.publish_overlay_hit_entries(paint_outcome.overlay_hit_regions);
+    widget_tree.publish_overlay_hit_entries_for_root(root, paint_outcome.overlay_hit_regions);
     let presentation_changed = presentation.as_ref().is_some_and(|runtime| runtime.changed);
     retained_cache.presentation = presentation;
 
@@ -5453,7 +5614,7 @@ pub fn paint_tree(
     let mut overlay_hit_regions = Vec::new();
 
     let retained_composition =
-        tree.has_control_subtree_main_affordances() || subtree_has_date_time_popup(tree, root) || tree.has_modal_composition();
+        tree.has_control_subtree_main_affordances() || subtree_has_date_time_popup(tree, root) || tree.has_modal_composition_for(root);
     tree.assert_modal_composition_current();
     if retained_composition {
         tree.assert_control_subtree_orders_current();
@@ -5517,7 +5678,7 @@ pub fn paint_tree(
     let mut transient_hits = Vec::new();
     for transient in active_drag.map(RetainedDragState::capture).as_ref().map(RootTransient::Drag)
         .into_iter().chain(tooltip_render.map(|tooltip| RootTransient::Tooltip(tooltip, None))) {
-        append_root_transient(&mut scene_builder, tree, theme, text_engine, icon_registry,
+        append_root_transient(&mut scene_builder, tree, root, theme, text_engine, icon_registry,
             frame_time_ms, timeline, interpolated_rects, scale_factor, focused_widget, keyboard_mode,
             &mut transient_hits, tooltip_triggers, transient);
     }
@@ -5702,6 +5863,7 @@ struct SdfOutputMaterialBasis {
 #[derive(Default)]
 struct RetainedSceneCache {
     entries: HashMap<TreeWidgetId, RetainedWidgetScene>,
+    paint_root: Option<crate::core::widget_tree::WidgetMountToken>,
     context_key: Option<RetainedPaintContextKey>,
     structure_generation: u64,
     transient_state: Option<RetainedTransientState>,
@@ -6494,6 +6656,7 @@ fn finish_compiled_app_attempt(
     required_text_faults: &mut RequiredTextFaultGuard,
     retained_scene_cache: &mut RetainedSceneCache,
     context: &mut AppContext,
+    child_windows: &mut HashMap<winit::window::WindowId, window_views::RuntimeChildWindow>,
 ) -> bool {
     let startup = attempt.native_startup_output(*primary_startup_complete, base_surface_id);
     let compile_us = attempt.compile_started.elapsed().as_micros();
@@ -6595,6 +6758,31 @@ fn finish_compiled_app_attempt(
                 drop(startup_presentation.take());
             }
             *primary_startup_complete = true;
+        } else if let Some(child) = child_windows.values_mut().find(|child| child.surface_id == surface_id && child.retained.is_some()) {
+            let view = child.retained.as_mut().expect("retained output owner");
+            if view.closing.is_some() { continue; }
+            let result = if !view.startup_complete {
+                crate::platform::window::prepare_startup_visibility(child.window.as_ref());
+                renderer.submit_sdf_output_startup(output, || {
+                    #[cfg(not(target_os = "macos"))]
+                    child.window.set_visible(true);
+                })
+            } else { renderer.submit_sdf_output(output) };
+            if let Err(error) = result {
+                window_views::begin_window_retirement(context, child.window_id, view,
+                    Some(WindowViewFailure { kind: WindowViewFailureKind::ContentStartup, message: format!("output submission: {error:?}") }));
+                continue;
+            }
+            if !view.startup_complete {
+                crate::platform::window::finish_startup_visibility(child.window.as_ref());
+                #[cfg(target_os = "macos")]
+                drop(view.startup_presentation.take());
+                view.startup_complete = true;
+            }
+            view.cache.note_sdf_target_output(surface_id);
+            if let Some(runtime) = &mut view.cache.presentation {
+                runtime.submitted(attempt.id, surface_id, renderer.frame_epoch());
+            }
         } else if let Err(error) = renderer.submit_sdf_output(output) {
             tracing::error!(
                 ?error,
@@ -6612,7 +6800,7 @@ fn finish_compiled_app_attempt(
                 }
             }
         }
-        retained_scene_cache.note_sdf_target_output(surface_id);
+        if surface_id == base_surface_id { retained_scene_cache.note_sdf_target_output(surface_id); }
         context
             .ui_scale
             .set_output(surface_id, UiScaleTargetOutput::Submitted);
@@ -6692,7 +6880,7 @@ enum RootTransient<'a> {
 
 #[allow(clippy::too_many_arguments)]
 fn append_root_transient(
-    builder: &mut SceneBuilder, tree: &WidgetTree, theme: &Theme,
+    builder: &mut SceneBuilder, tree: &WidgetTree, root: NodeId, theme: &Theme,
     text_engine: &mut dyn TextEngine, icon_registry: &crate::core::icon::IconRegistry,
     frame_time_ms: u64, timeline: &crate::core::animation::Timeline,
     interpolated_rects: &InterpolatedVisualRects, scale_factor: f32,
@@ -6702,7 +6890,7 @@ fn append_root_transient(
 ) {
     let owner = match transient { RootTransient::Drag(drag) => Some(drag.source_widget), RootTransient::Tooltip(_, owner) => owner };
     if owner.is_some_and(|owner| tree.find_by_id(owner).is_none())
-        || tree.has_modal_composition() && owner.is_none() { return; }
+        || tree.has_modal_composition_for(root) && owner.is_none() { return; }
     let mut local = SceneBuilder::with_scale_factor(scale_factor);
     {
         let mut cx = PaintContext::new_with_overlay_output(tree, &mut local, theme, text_engine,
@@ -7142,10 +7330,23 @@ fn paint_tree_reusing(
 ) -> RetainedPaintOutcome {
     tree.assert_control_subtree_orders_current();
     tree.assert_modal_composition_current();
-    let structure_generation = tree.structure_generation();
-    if retained_cache.structure_generation != structure_generation {
+    let paint_root = tree.node(root).and_then(|node| tree.concrete_mount(node.id));
+    if retained_cache.paint_root != paint_root {
         retained_cache.entries.clear();
         retained_cache.image_dependencies = None;
+        retained_cache.paint_root = paint_root;
+    }
+    let structure_generation = tree.structure_generation();
+    if retained_cache.structure_generation != structure_generation {
+        // A common tree revision validates this cache's own concrete host; a
+        // foreign attachment does not invalidate its unchanged fragments.
+        let mut removed = Vec::new();
+        retained_cache.entries.retain(|owner, _| {
+            let live = tree.find_by_id(*owner).is_some_and(|node| tree.is_descendant_or_same(node, root));
+            if !live { removed.push(*owner); }
+            live
+        });
+        for owner in removed { retained_cache.replace_image_dependencies(owner, Vec::new()); }
         retained_cache.structure_generation = structure_generation;
     }
     if let Some(dependencies) = &retained_cache.image_dependencies {
@@ -7185,7 +7386,7 @@ fn paint_tree_reusing(
     retained_cache
         .interpolated_rects
         .clone_from(interpolated_rects);
-    tree.invalidate_changed_popup_hits(scale_factor, interpolated_rects);
+    tree.invalidate_changed_popup_hits_in_root(Some(root), scale_factor, interpolated_rects);
 
     let drag_state = active_drag.cloned();
 
@@ -7198,7 +7399,7 @@ fn paint_tree_reusing(
             let transient_state = RetainedTransientState {
                 drag: drag_state,
                 tooltip: tooltip_render.resolve(&root_scene.tooltip_triggers, theme, text_engine)
-                    .filter(|_| !tree.has_modal_composition() || tooltip_render.owner().is_some()),
+                    .filter(|_| !tree.has_modal_composition_for(root) || tooltip_render.owner().is_some()),
                 tooltip_owner: tooltip_render.owner(),
             };
             if retained_cache.transient_state.as_ref() == Some(&transient_state) {
@@ -7266,7 +7467,7 @@ fn paint_tree_reusing(
     tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
     let tooltip_owner = tooltip_render.owner();
     let tooltip_render = tooltip_render.resolve(tooltip_triggers, theme, text_engine)
-        .filter(|_| !tree.has_modal_composition() || tooltip_owner.is_some());
+        .filter(|_| !tree.has_modal_composition_for(root) || tooltip_owner.is_some());
     let transient_state = RetainedTransientState {
         drag: drag_state,
         tooltip: tooltip_render.clone(),
@@ -7287,7 +7488,7 @@ fn paint_tree_reusing(
 
     for transient in active_drag.map(RootTransient::Drag).into_iter()
         .chain(tooltip_render.as_ref().map(|tooltip| RootTransient::Tooltip(tooltip, tooltip_owner))) {
-        append_root_transient(&mut scene_builder, tree, theme, text_engine, icon_registry,
+        append_root_transient(&mut scene_builder, tree, root, theme, text_engine, icon_registry,
             frame_time_ms, timeline, interpolated_rects, scale_factor, focused_widget, keyboard_mode,
             &mut overlay_hit_regions, tooltip_triggers, transient);
     }
@@ -7657,7 +7858,20 @@ pub(crate) fn apply_deferred_focus_requests(
     domain_state: &mut crate::core::event::InteractionDomainState,
     text_engine: &mut dyn TextEngine,
 ) {
-    for focus_node in widget_tree.take_deferred_focus_requests() {
+    let root = widget_tree.root();
+    if let Some(root) = root {
+        apply_deferred_focus_requests_in_root(widget_tree, event_router, domain_state, text_engine, root);
+    }
+}
+
+fn apply_deferred_focus_requests_in_root(
+    widget_tree: &mut WidgetTree,
+    event_router: &mut EventRouter,
+    domain_state: &mut crate::core::event::InteractionDomainState,
+    text_engine: &mut dyn TextEngine,
+    root: NodeId,
+) {
+    for focus_node in widget_tree.take_deferred_focus_requests_in_root(root) {
         let Some(widget_id) = widget_tree.widget_id_for_node(focus_node) else {
             continue;
         };
@@ -8103,6 +8317,7 @@ pub struct AppContext {
     pending_child_windows: Vec<ChildWindowRequest>,
     /// Monotonic runtime window ID allocator. WindowId::PRIMARY remains 0.
     next_runtime_window_id: u64,
+    window_views: window_views::WindowViews,
     /// SPEC-HAL-295: GPU resources for widgets that perform custom rendering.
     /// None until the renderer is created (populated by App::run).
     gpu_resources: Option<crate::renderer::wgpu_renderer::GpuResources>,
@@ -8147,6 +8362,7 @@ impl AppContext {
             screen_invalidate_requested: false,
             pending_child_windows: Vec::new(),
             next_runtime_window_id: 1,
+            window_views: window_views::WindowViews::new(),
             gpu_resources: None,
             frame_realization_observer: None,
             flat_viewport3d_transfers: None,
@@ -8354,7 +8570,8 @@ impl AppContext {
         initial_value: impl Into<String>,
     ) -> WindowId {
         let id = WindowId(self.next_runtime_window_id);
-        self.next_runtime_window_id += 1;
+        self.next_runtime_window_id = self.next_runtime_window_id.checked_add(1)
+            .expect("INV-411-ID: native window identity exhausted");
         self.pending_child_windows.push(ChildWindowRequest {
             id,
             parent,
@@ -8523,6 +8740,7 @@ pub struct ScreenContext<'a> {
     /// Only available in handle_input (None during lifecycle methods).
     pub tree: Option<&'a mut WidgetTree>,
     composite_editors: Option<CompositeEditorScreenResources<'a>>,
+    window_binding: Option<window_views::WindowContextBinding>,
 }
 
 impl ScreenContext<'_> {
@@ -8590,6 +8808,7 @@ impl<'a> ScreenContext<'a> {
             modals,
             tree,
             composite_editors: None,
+            window_binding: None,
         }
     }
     /// Queue a push_screen navigation command.
@@ -8598,49 +8817,49 @@ impl<'a> ScreenContext<'a> {
     /// after input handling completes. Lifecycle (on_leave/on_enter) is handled
     /// by AppRoot, not by the caller.
     pub fn nav_push_screen(&mut self, screen: Box<dyn Screen>) {
-        self.app.queue_nav(NavCommand::PushScreen(screen));
+        self.queue_local_navigation(NavCommand::PushScreen(screen));
     }
 
     /// Queue a pop_screen navigation command.
     ///
     /// The top screen will be popped by AppRoot::process_nav_queue().
     pub fn nav_pop_screen(&mut self) {
-        self.app.queue_nav(NavCommand::PopScreen);
+        self.queue_local_navigation(NavCommand::PopScreen);
     }
 
     /// Queue a replace_screen navigation command.
     ///
     /// The top screen will be replaced by AppRoot::process_nav_queue().
     pub fn nav_replace_screen(&mut self, screen: Box<dyn Screen>) {
-        self.app.queue_nav(NavCommand::ReplaceScreen(screen));
+        self.queue_local_navigation(NavCommand::ReplaceScreen(screen));
     }
 
     /// Queue a clear_screens navigation command.
     ///
     /// All screens will be cleared by AppRoot::process_nav_queue().
     pub fn nav_clear_screens(&mut self) {
-        self.app.queue_nav(NavCommand::ClearScreens);
+        self.queue_local_navigation(NavCommand::ClearScreens);
     }
 
     /// Queue an open_modal navigation command.
     ///
     /// The modal will be opened by AppRoot::process_nav_queue().
     pub fn nav_open_modal(&mut self, modal: Box<dyn Screen>) {
-        self.app.queue_nav(NavCommand::OpenModal(modal));
+        self.queue_local_navigation(NavCommand::OpenModal(modal));
     }
 
     /// Queue a close_modal navigation command.
     ///
     /// The top modal will be closed by AppRoot::process_nav_queue().
     pub fn nav_close_modal(&mut self) {
-        self.app.queue_nav(NavCommand::CloseModal);
+        self.queue_local_navigation(NavCommand::CloseModal);
     }
 
     /// Queue a close_all_modals navigation command.
     ///
     /// All modals will be closed by AppRoot::process_nav_queue().
     pub fn nav_close_all_modals(&mut self) {
-        self.app.queue_nav(NavCommand::CloseAllModals);
+        self.queue_local_navigation(NavCommand::CloseAllModals);
     }
 
     /// SPEC-HAL-018 Stage 12: Request a rebuild of the current screen.
@@ -8648,6 +8867,15 @@ impl<'a> ScreenContext<'a> {
     /// Call this from handle_input when screen state changes require a rebuild.
     /// The rebuild will happen on the next frame in rebuild_active_view.
     pub fn request_screen_rebuild(&mut self) {
+        if let Some(binding) = self.window_binding.clone() {
+            let target = if binding.is_modal() {
+                self.screens.stack.last().map(|entry| binding.for_entry(&entry.action_lifetime, false))
+            } else { Some(binding) };
+            if let Some(target) = target {
+                self.queue_window_command(window_views::WindowLocalCommand::Rebuild(target, false));
+            }
+            return;
+        }
         self.app.request_invalidate();
         self.screens.mark_top_rebuild();
     }
@@ -8665,6 +8893,15 @@ impl<'a> ScreenContext<'a> {
     /// Call this from handle_input when modal state changes require a rebuild.
     /// The rebuild will happen on the next frame in rebuild_active_view.
     pub fn request_modal_rebuild(&mut self) {
+        if let Some(binding) = self.window_binding.clone() {
+            let target = if binding.is_modal() { Some(binding) } else {
+                self.modals.stack.last().map(|entry| binding.for_entry(&entry.action_lifetime, true))
+            };
+            if let Some(target) = target {
+                self.queue_window_command(window_views::WindowLocalCommand::Rebuild(target, true));
+            }
+            return;
+        }
         self.modals.mark_top_rebuild();
     }
 
@@ -8683,8 +8920,8 @@ impl<'a> ScreenContext<'a> {
         height: u32,
         initial_value: impl Into<String>,
     ) -> WindowId {
-        self.app
-            .request_child_window(WindowId::PRIMARY, title, width, height, initial_value)
+        let parent = self.window().map_or(WindowId::PRIMARY, |window| window.window_id());
+        self.app.request_child_window(parent, title, width, height, initial_value)
     }
 
     /// Switch to a different theme at runtime.
@@ -8805,6 +9042,11 @@ impl<'a> ScreenFrameContext<'a> {
 /// structural changes require the existing construction/deferred boundary.
 /// The repository's `hello_world` example shows the complete counter pattern.
 pub trait Screen {
+    /// HAL-411: secondary-window close policy after ordinary form/action
+    /// settlement. Primary App exit retains its existing policy.
+    fn window_close_requested(&mut self, _cx: &mut ScreenContext<'_>) -> WindowCloseDecision {
+        WindowCloseDecision::Close
+    }
     /// Definitions implemented by this screen's ordinary operation owner.
     fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] { &[] }
 
@@ -8933,9 +9175,9 @@ pub trait Screen {
 
     /// Paint a runtime child OS window scene without creating a second widget tree.
     ///
-    /// SPEC-HAL-151 still constrains the retained widget tree to the primary
-    /// window. This hook gives screens a bounded, surface-scoped render path for
-    /// child windows while keeping layout, focus, and input authority unchanged.
+    /// This legacy hook paints a bounded scene-only child surface without
+    /// retained controls. For a retained Screen in a native window, use
+    /// [`ScreenContext::open_window`] instead.
     fn paint_child_window_scene(
         &self,
         _window: &ChildWindowSceneState,
@@ -9037,6 +9279,7 @@ pub(crate) struct ScreenEntry {
     /// Used for per-screen conditional rebuild: we remove only this node
     /// when rebuilding, not all children of ScreenHost.
     mounted_node: Option<NodeId>,
+    entered: bool,
 }
 
 impl ScreenEntry {
@@ -9048,6 +9291,7 @@ impl ScreenEntry {
             needs_rebuild: true,
             // No mounted widget yet
             mounted_node: None,
+            entered: false,
         }
     }
 
@@ -9412,9 +9656,19 @@ pub struct AppRoot {
     menu_host: Option<Box<dyn crate::platform::menu_host::MenuHost>>,
     /// SPEC-HAL-333 Rev 4 INV-G2: the mounted in-window bar node.
     menu_bar_node: Option<NodeId>,
+    /// Explicit callback scope selected by the native attachment owner. It is
+    /// never inferred from the OS-active window.
+    composition_window: WindowId,
+    window_compositions: std::collections::BTreeMap<u64, window_views::WindowComposition>,
 }
 
 mod app_root;
+mod window_views;
+pub use window_views::{
+    WindowOptions, WindowViewHandle, WindowOpenError, WindowOpenErrorKind,
+    WindowAccessError, WindowViewStatus, WindowViewFailure, WindowViewFailureKind,
+    WindowCloseDecision,
+};
 mod modal_composition;
 pub(crate) use modal_composition::ModalCompositionDeclaration;
 
@@ -9437,6 +9691,10 @@ mod app_signal_tests;
 #[cfg(test)]
 #[path = "../tests/app/screen_mount_tests.rs"]
 mod screen_mount_tests;
+
+#[cfg(test)]
+#[path = "../tests/app/window_attachment_tests.rs"]
+mod window_attachment_tests;
 
 // ============================================================================
 // SPEC-HAL-018 Stage 16: App Facade for Simplified Example Setup

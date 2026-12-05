@@ -166,6 +166,7 @@ pub struct FrameProjectionWindowAccess<'a> {
     pub interaction_domain_id: InteractionDomainId,
     compositor_identity: CompositorIdentity,
     pub widget_tree: &'a mut WidgetTree,
+    retained_host: Option<crate::core::widget_tree::WidgetMountToken>,
 }
 
 impl<'a> FrameProjectionWindowAccess<'a> {
@@ -180,7 +181,18 @@ impl<'a> FrameProjectionWindowAccess<'a> {
             interaction_domain_id,
             compositor_identity: compositor.identity(),
             widget_tree,
+            retained_host: None,
         }
+    }
+
+    pub(crate) fn for_retained_host(
+        window_id: WindowId,
+        interaction_domain_id: InteractionDomainId,
+        compositor: &Compositor,
+        widget_tree: &'a mut WidgetTree,
+        host: crate::core::widget_tree::WidgetMountToken,
+    ) -> Self {
+        Self { window_id, interaction_domain_id, compositor_identity: compositor.identity(), widget_tree, retained_host: Some(host) }
     }
 }
 
@@ -1118,6 +1130,12 @@ impl FrameProjectionBindingRegistry {
             .ok_or(FrameProjectionBindingError::MissingScreenHost(key))?;
         if node.widget.as_any().downcast_ref::<ScreenHost>().is_none() {
             return Err(FrameProjectionBindingError::WrongScreenHost(key));
+        }
+        if window.widget_tree.allocated_host(key.node_id).is_some() {
+            let actual = window.widget_tree.concrete_mount(node.id);
+            if actual.as_ref() != window.retained_host.as_ref() {
+                return Err(FrameProjectionBindingError::WrongScreenHost(key));
+            }
         }
         Ok(())
     }

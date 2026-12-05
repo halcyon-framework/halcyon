@@ -1,6 +1,44 @@
 use super::*;
 
 impl AppRoot {
+    pub(super) fn attach_ordinary_menu_host(&mut self, tree: &mut WidgetTree) {
+        let screen_host = self.root_node;
+    match crate::platform::menu_host::resolve_menu_host_kind() {
+        crate::platform::menu_host::MenuHostKind::MacOsNative => {
+            #[cfg(target_os = "macos")]
+            {
+                self.set_menu_host(
+                    Box::new(crate::platform::native_menu_macos::MacOsMenuHost::new()),
+                    None,
+                );
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                unreachable!("macOS native menu host selected on a non-macOS target");
+            }
+        }
+        crate::platform::menu_host::MenuHostKind::InWindow => {
+            use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
+            let mailbox = std::rc::Rc::new(std::cell::RefCell::new(MenuBarMailbox::default()));
+            let bar = MenuBar::new(std::rc::Rc::clone(&mailbox));
+            // z_order 100: above base content in sibling ordering,
+            // below the toast overlay (200).
+            let node = tree.add_child(screen_host, Box::new(bar), None, 100);
+            if let Some(n) = tree.node_mut(screen_host) {
+                if let Some(sh) = n
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::widgets::screen_host::ScreenHost>()
+                {
+                    sh.set_menu_bar_child(Some(node));
+                }
+            }
+            self.set_menu_host(Box::new(InWindowMenuHost::new(mailbox)), Some(node));
+        }
+    }
+
+    }
+
     /// Create a new AppRoot with the given context and initial root node.
     ///
     /// SPEC-HAL-020 Stage 3: Automatically registers built-in actions.
@@ -22,6 +60,8 @@ impl AppRoot {
             toast_widget_node: None,
             menu_host: None,
             menu_bar_node: None,
+            composition_window: WindowId::PRIMARY,
+            window_compositions: std::collections::BTreeMap::new(),
         }
     }
 
@@ -80,6 +120,7 @@ impl AppRoot {
         if let Some(mut old_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&old_top.action_lifetime, false),
                     composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
@@ -87,6 +128,7 @@ impl AppRoot {
                     tree: None,
                 };
                 old_top.screen.on_leave(&mut cx);
+                old_top.entered = false;
             }
             // Put it back
             self.screens.push_entry(old_top);
@@ -99,6 +141,7 @@ impl AppRoot {
         if let Some(mut new_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&new_top.action_lifetime, false),
                     composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
@@ -106,6 +149,7 @@ impl AppRoot {
                     tree: None,
                 };
                 new_top.screen.on_enter(&mut cx);
+                new_top.entered = true;
             }
             // Put it back
             self.screens.push_entry(new_top);
@@ -118,22 +162,25 @@ impl AppRoot {
     /// Stage 12: Marks the new top for rebuild (so it will mount its widget).
     pub fn pop_screen(&mut self) -> Option<Box<dyn Screen>> {
         // 1. Pop and call on_leave
-        let mut popped = self.screens.pop()?;
+        let mut popped = self.screens.pop_entry()?;
         {
             let mut cx = ScreenContext {
+                window_binding: self.window_context_binding(&popped.action_lifetime, false),
                 composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
                 tree: None,
             };
-            popped.on_leave(&mut cx);
+            popped.screen.on_leave(&mut cx);
+            popped.entered = false;
         }
 
         // 2. Pop new top temporarily to call on_enter (if any)
         if let Some(mut new_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&new_top.action_lifetime, false),
                     composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
@@ -141,6 +188,7 @@ impl AppRoot {
                     tree: None,
                 };
                 new_top.screen.on_enter(&mut cx);
+                new_top.entered = true;
             }
             // Put it back
             self.screens.push_entry(new_top);
@@ -150,7 +198,7 @@ impl AppRoot {
         // When a screen is popped, the screen underneath needs to rebuild its widget
         self.screens.mark_top_rebuild();
 
-        Some(popped)
+        Some(popped.screen)
     }
 
     /// Replace the top screen with a new one.
@@ -158,18 +206,20 @@ impl AppRoot {
     /// Stage 6: Calls on_leave on old screen, then on_enter on new screen.
     pub fn replace_screen(&mut self, screen: Box<dyn Screen>) -> Option<Box<dyn Screen>> {
         // 1. Pop old and call on_leave
-        let old = if let Some(mut old_screen) = self.screens.pop() {
+        let old = if let Some(mut old_screen) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&old_screen.action_lifetime, false),
                     composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                     tree: None,
                 };
-                old_screen.on_leave(&mut cx);
+                old_screen.screen.on_leave(&mut cx);
+                old_screen.entered = false;
             }
-            Some(old_screen)
+            Some(old_screen.screen)
         } else {
             None
         };
@@ -181,6 +231,7 @@ impl AppRoot {
         if let Some(mut new_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&new_top.action_lifetime, false),
                     composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
@@ -188,6 +239,7 @@ impl AppRoot {
                     tree: None,
                 };
                 new_top.screen.on_enter(&mut cx);
+                new_top.entered = true;
             }
             // Put it back
             self.screens.push_entry(new_top);
@@ -200,15 +252,17 @@ impl AppRoot {
     ///
     /// Stage 6: Calls on_leave on each screen in reverse order (top-to-bottom).
     pub fn clear_screens(&mut self) {
-        for mut screen in self.screens.drain_reverse() {
+        for mut entry in std::mem::take(&mut self.screens.stack).into_iter().rev() {
             let mut cx = ScreenContext {
+                window_binding: self.window_context_binding(&entry.action_lifetime, false),
                 composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
                 tree: None,
             };
-            screen.on_leave(&mut cx);
+            entry.screen.on_leave(&mut cx);
+            entry.entered = false;
         }
     }
 
@@ -220,24 +274,27 @@ impl AppRoot {
     ///
     /// Stage 6: Calls on_enter on the new modal.
     /// S4.INV1: Captures dismiss_policy from modal before adding to OverlayRoot.
-    pub fn open_modal(&mut self, mut modal: Box<dyn Screen>) {
+    pub fn open_modal(&mut self, modal: Box<dyn Screen>) {
         // S4.INV1: Capture dismiss_policy before giving up ownership
         let dismiss_policy = modal.dismiss_policy();
+        let mut entry = ScreenEntry::new(modal);
 
         // 1. Call on_enter before adding to stack
         {
             let mut cx = ScreenContext {
+                window_binding: self.window_context_binding(&entry.action_lifetime, true),
                 composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
                 tree: None,
             };
-            modal.on_enter(&mut cx);
+            entry.screen.on_enter(&mut cx);
+            entry.entered = true;
         }
 
         // 2. Add to stack
-        self.modals.open(modal);
+        self.modals.open_entry(entry);
 
         // 3. S2.INV1: Mirror to OverlayRoot (mounted_node is None until rebuild)
         // S4.INV1: Pass dismiss_policy captured from the modal
@@ -263,6 +320,7 @@ impl AppRoot {
             self.overlay_root.pop_top_modal();
 
             let mut cx = ScreenContext {
+                window_binding: self.window_context_binding(&entry.action_lifetime, true),
                 composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
@@ -270,6 +328,7 @@ impl AppRoot {
                 tree: None,
             };
             entry.screen.on_leave(&mut cx);
+            entry.entered = false;
 
             // S2.INV1: Assert parity after lifecycle operation
             self.overlay_root.assert_in_sync(self.modals.len());
@@ -298,6 +357,7 @@ impl AppRoot {
             self.overlay_root.pop_top_modal();
 
             let mut cx = ScreenContext {
+                window_binding: self.window_context_binding(&entry.action_lifetime, true),
                 composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
@@ -305,6 +365,7 @@ impl AppRoot {
                 tree: None,
             };
             entry.screen.on_leave(&mut cx);
+            entry.entered = false;
         }
 
         // S2.INV1: Both stacks should now be empty
@@ -336,6 +397,7 @@ impl AppRoot {
         if let Some(mut screen) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&screen.action_lifetime, false),
                     composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
@@ -343,6 +405,7 @@ impl AppRoot {
                     tree: None,
                 };
                 screen.screen.on_enter(&mut cx);
+                screen.entered = true;
             }
             // Put it back
             self.screens.push_entry(screen);
@@ -784,6 +847,7 @@ impl AppRoot {
         {
             // 1. Global shortcuts get first crack
             let mut cx = ScreenContext {
+                window_binding: self.screens.stack.last().and_then(|entry| self.window_context_binding(&entry.action_lifetime, false)),
                 composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
@@ -937,6 +1001,7 @@ impl AppRoot {
         if let Some(mut entry) = self.modals.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&entry.action_lifetime, true),
                     composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
@@ -949,7 +1014,7 @@ impl AppRoot {
             self.modals.open_entry(entry);
 
             // Apply deferred invalidate (entry is now back on stack)
-            if self.context.take_invalidate_requested() {
+            if self.composition_window == WindowId::PRIMARY && self.context.take_invalidate_requested() {
                 self.screens.mark_top_rebuild();
             }
 
@@ -974,6 +1039,7 @@ impl AppRoot {
         if let Some(mut entry) = self.screens.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&entry.action_lifetime, false),
                     composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
@@ -986,7 +1052,7 @@ impl AppRoot {
             self.screens.push_entry(entry);
 
             // Apply deferred invalidate (entry is now back on stack)
-            if self.context.take_invalidate_requested() {
+            if self.composition_window == WindowId::PRIMARY && self.context.take_invalidate_requested() {
                 self.screens.mark_top_rebuild();
             }
 
@@ -1104,6 +1170,7 @@ impl AppRoot {
         if let Some(mut entry) = self.modals.pop_entry() {
             {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&entry.action_lifetime, true),
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -1115,7 +1182,7 @@ impl AppRoot {
             self.modals.open_entry(entry);
 
             // Apply deferred invalidate (entry is now back on stack)
-            if self.context.take_invalidate_requested() {
+            if self.composition_window == WindowId::PRIMARY && self.context.take_invalidate_requested() {
                 self.screens.mark_top_rebuild();
             }
         }
@@ -1126,6 +1193,7 @@ impl AppRoot {
         if let Some(mut entry) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&entry.action_lifetime, false),
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -1137,7 +1205,7 @@ impl AppRoot {
             self.screens.push_entry(entry);
 
             // Apply deferred invalidate (entry is now back on stack)
-            if self.context.take_invalidate_requested() {
+            if self.composition_window == WindowId::PRIMARY && self.context.take_invalidate_requested() {
                 self.screens.mark_top_rebuild();
             }
         }
@@ -1154,6 +1222,7 @@ impl AppRoot {
             let mut entry = self.modals.stack.remove(index);
             {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&entry.action_lifetime, true),
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -1163,7 +1232,7 @@ impl AppRoot {
                 entry.screen.flush_pending_actions(&mut cx);
             }
             self.modals.stack.insert(index, entry);
-            if self.context.take_invalidate_requested() {
+            if self.composition_window == WindowId::PRIMARY && self.context.take_invalidate_requested() {
                 self.screens.mark_top_rebuild();
             }
         }
@@ -1192,6 +1261,7 @@ impl AppRoot {
         if let Some(mut entry) = self.modals.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&entry.action_lifetime, true),
                     composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
@@ -1202,7 +1272,7 @@ impl AppRoot {
             };
             self.modals.open_entry(entry);
 
-            if self.context.take_invalidate_requested() {
+            if self.composition_window == WindowId::PRIMARY && self.context.take_invalidate_requested() {
                 self.screens.mark_top_rebuild();
             }
 
@@ -1214,6 +1284,7 @@ impl AppRoot {
         if let Some(mut entry) = self.screens.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&entry.action_lifetime, false),
                     composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
@@ -1224,7 +1295,7 @@ impl AppRoot {
             };
             self.screens.push_entry(entry);
 
-            if self.context.take_invalidate_requested() {
+            if self.composition_window == WindowId::PRIMARY && self.context.take_invalidate_requested() {
                 self.screens.mark_top_rebuild();
             }
 
@@ -1312,9 +1383,20 @@ impl AppRoot {
 
     pub(super) fn process_nav_queue_inner(&mut self, tree: Option<&WidgetTree>) {
         // Take queued commands from AppContext
-        let cmds = self.context.take_nav_queue();
-
+        let cmds = if self.composition_window == WindowId::PRIMARY {
+            self.context.take_nav_queue()
+        } else { Vec::new() };
         for cmd in cmds {
+            self.process_navigation_command(cmd, tree);
+        }
+        for command in self.take_local_commands() {
+            if let Some(cmd) = self.settle_local_command(command) {
+                self.process_navigation_command(cmd, tree);
+            }
+        }
+    }
+
+    fn process_navigation_command(&mut self, cmd: NavCommand, tree: Option<&WidgetTree>) {
             #[cfg(target_arch = "wasm32")]
             if self.context.web_navigation.is_some()
                 && matches!(
@@ -1326,7 +1408,7 @@ impl AppRoot {
                 )
             {
                 tracing::warn!("a Web route Screen must submit typed navigation intents");
-                continue;
+                return;
             }
             match cmd {
                 NavCommand::PushScreen(screen) => {
@@ -1355,7 +1437,6 @@ impl AppRoot {
                     self.close_all_modals();
                 }
             }
-        }
     }
 
     // ========================================================================

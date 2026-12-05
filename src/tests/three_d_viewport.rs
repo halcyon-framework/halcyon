@@ -8339,6 +8339,17 @@ fn viewport_retained_cpu_staging_fails_before_gpu_dynamic_resources() {
     );
 }
 
+/// Shared real 3D inputs for the attachment owner's aggregate-G1 witness.
+/// This reuses the established snapshot/model fixture and the caller's device.
+pub(crate) fn retained_window_transfer_inputs(renderer: &WgpuRenderer)
+    -> (Arc<Context3D>, RenderSnapshot, ModelState, ViewDescriptor3)
+{
+    let context = Arc::new(Context3D::new(renderer.gpu_resources()).unwrap());
+    let snapshot = snapshot(&context, 1, [0.3, 0.7, 1.0], RasterMode::SingleSided, false);
+    let model = model_at(&context, &snapshot, 1, 0.0);
+    (context, snapshot, model, view_at(0.0))
+}
+
 mod flat_viewport3d_transfer_tests {
     use super::*;
     use std::num::NonZeroUsize;

@@ -2322,6 +2322,17 @@ impl OverlayDomainCoordinator {
             .active_binding)
     }
 
+    pub(crate) fn owner_admission_guarded(
+        &self, guard: &DomainTransitionGuardToken, owner_id: OverlayOwnerId,
+    ) -> Result<OverlayActivationAdmission, OverlayDomainError> {
+        let state = self.validated_state(guard)?;
+        let owner = state.owners.get(&owner_id).ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+        if owner.port.interaction_domain_id != guard.domain_id {
+            return Err(OverlayDomainError::ActiveBindingMismatch(guard.domain_id));
+        }
+        Ok(owner.admission)
+    }
+
     pub(crate) fn domain_owner_ids_guarded(
         &self,
         guard: &DomainTransitionGuardToken,

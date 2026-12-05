@@ -101,13 +101,14 @@ impl LifecycleRegistry {
         false
     }
 
-    /// Begin teardown for a window (Alive → Closing).
+    /// Begin teardown for a window (Created or Alive → Closing).
     ///
     /// INV-LIFE-005: From this point, the window's SignalEndpoint is invalid.
-    /// Returns false if window is not in Alive state.
+    /// Created also permits cleanup of a partially admitted native attachment.
+    /// Returns false if the window is neither Created nor Alive.
     pub fn begin_window_teardown(&mut self, id: WindowId) -> bool {
         if let Some(state) = self.windows.get_mut(&id) {
-            if *state == LifecycleState::Alive {
+            if matches!(*state, LifecycleState::Created | LifecycleState::Alive) {
                 *state = LifecycleState::Closing;
                 return true;
             }
@@ -169,10 +170,10 @@ impl LifecycleRegistry {
         false
     }
 
-    /// Begin teardown for a domain (Alive → Closing).
+    /// Begin teardown for a domain (Created or Alive → Closing).
     pub fn begin_domain_teardown(&mut self, id: InteractionDomainId) -> bool {
         if let Some(state) = self.domains.get_mut(&id) {
-            if *state == LifecycleState::Alive {
+            if matches!(*state, LifecycleState::Created | LifecycleState::Alive) {
                 *state = LifecycleState::Closing;
                 return true;
             }

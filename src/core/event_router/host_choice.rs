@@ -294,10 +294,10 @@ impl EventRouter {
                 !options.popup_open && options.revision == active.lease.target.revision
             })
             && tree
-                .touch_dismissible_popup(active.at, Some(owner))
+                .touch_dismissible_popup_in_root(active.at, Some(owner), Some(root))
                 .is_none()
             && tree
-                .hit_test_for_routing(active.at.x, active.at.y)
+                .hit_test_for_routing_in_root(active.at.x, active.at.y, Some(root))
                 .and_then(|(hit, origin)| {
                     Self::touch_tap_at(tree, &hit, origin, active.at, Some(root))
                 })

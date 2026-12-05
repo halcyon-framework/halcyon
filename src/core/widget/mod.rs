@@ -1714,7 +1714,9 @@ impl<'a> PaintContext<'a> {
     /// Root viewport size (window content area, in logical pixels).
     /// Falls back to (0.0, 0.0) if the tree has no root rect yet.
     pub fn viewport_size(&self) -> (f32, f32) {
-        if let Some(root_id) = self.tree.root {
+        if let Some(root_id) = self.current_node
+            .and_then(|node| self.tree.allocated_host(node))
+            .or(self.tree.root) {
             if let Some(rect) = self.tree.get_rect(root_id) {
                 return (rect.width, rect.height);
             }
@@ -2608,7 +2610,8 @@ impl<'a> EventContext<'a> {
         // Safety: tree pointer is valid for duration of event dispatch.
         unsafe {
             if let Some(tree) = self.tree.as_ref() {
-                if let Some(root_id) = tree.root {
+                if let Some(root_id) = tree.find_by_id(self.widget_id)
+                    .and_then(|node| tree.allocated_host(node)).or(tree.root) {
                     if let Some(rect) = tree.get_rect(root_id) {
                         return (rect.width, rect.height);
                     }

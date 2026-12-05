@@ -1767,7 +1767,7 @@ pub struct LayoutTransitionStore {
     /// Stage 1: IDs recorded more than once this frame (excluded from eligibility)
     duplicate_current: HashSet<TreeWidgetId>,
     // Evidence, never another geometry history or a nonempty-map heuristic.
-    coverage: Option<(WidgetMountToken, u64)>,
+    coverage: Option<(WidgetMountToken, Option<Vec<WidgetMountToken>>, u64)>,
     current_complete: Option<CompletedLayout>,
     previous_complete: Option<CompletedLayout>,
     completed_generation: u64,
@@ -1776,6 +1776,7 @@ pub struct LayoutTransitionStore {
 #[derive(Clone)]
 struct CompletedLayout {
     root: WidgetMountToken,
+    allocations: Option<Vec<WidgetMountToken>>,
     structure: u64,
     generation: u64,
 }
@@ -1855,7 +1856,19 @@ impl LayoutTransitionStore {
     }
 
     pub(crate) fn record_complete_traversal(&mut self, root: WidgetMountToken, structure: u64) {
-        self.coverage = Some((root, structure));
+        self.coverage = Some((root, None, structure));
+    }
+
+    pub(crate) fn record_complete_allocations(&mut self, root: WidgetMountToken,
+        allocations: Vec<WidgetMountToken>, structure: u64) {
+        self.coverage = Some((root, Some(allocations), structure));
+    }
+
+    pub(crate) fn has_reusable_allocations(&self, root: &WidgetMountToken,
+        allocations: &[WidgetMountToken], structure: u64) -> bool {
+        self.current_complete.as_ref().into_iter().chain(self.previous_complete.as_ref())
+            .any(|completed| completed.root == *root && completed.structure == structure
+                && completed.allocations.as_deref() == Some(allocations))
     }
 
     pub(crate) fn invalidate_layout_completion(&mut self) {
@@ -1864,10 +1877,20 @@ impl LayoutTransitionStore {
 
     /// Only the successful App final-layout gate may publish this witness.
     pub(crate) fn complete_layout(&mut self, root: WidgetMountToken, structure: u64) -> bool {
-        let traversed = self.coverage.as_ref().is_some_and(|(r, s)| *r == root && *s == structure);
+        self.complete_layout_scope(root, None, structure)
+    }
+
+    pub(crate) fn complete_layout_allocations(&mut self, root: WidgetMountToken,
+        allocations: Vec<WidgetMountToken>, structure: u64) -> bool {
+        self.complete_layout_scope(root, Some(allocations), structure)
+    }
+
+    fn complete_layout_scope(&mut self, root: WidgetMountToken,
+        allocations: Option<Vec<WidgetMountToken>>, structure: u64) -> bool {
+        let traversed = self.coverage.as_ref().is_some_and(|(r, a, s)| *r == root && *a == allocations && *s == structure);
         if !traversed {
             let reusable = self.current.is_empty() && self.previous_complete.as_ref()
-                .is_some_and(|p| p.root == root && p.structure == structure);
+                .is_some_and(|p| p.root == root && p.allocations == allocations && p.structure == structure);
             if !reusable {
                 return false;
             }
@@ -1879,7 +1902,7 @@ impl LayoutTransitionStore {
         self.completed_generation = self.completed_generation.checked_add(1)
             .expect("HAL078 completed layout generation exhausted");
         self.current_complete = Some(CompletedLayout {
-            root, structure, generation: self.completed_generation,
+            root, allocations, structure, generation: self.completed_generation,
         });
         true
     }
@@ -2157,6 +2180,11 @@ impl ActiveLayoutTransitions {
                 return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::ForeignTree));
             }
             if !tree.find_by_id(candidate.id).is_some_and(|node| tree.is_descendant_or_same(node, root)) {
+                return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::ForeignTree));
+            }
+            if completed.allocations.as_ref().is_some_and(|allocations| !allocations.iter().any(|host|
+                tree.find_by_id(host.owner()).zip(tree.find_by_id(candidate.id))
+                    .is_some_and(|(root, node)| host.is_live() && tree.is_descendant_or_same(node, root)))) {
                 return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::ForeignTree));
             }
             if self.active.get(&candidate.id).and_then(|e| e.origin.as_ref())

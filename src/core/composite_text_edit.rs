@@ -959,6 +959,15 @@ impl WidgetTree {
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
         frame_time_ms: u64,
     ) {
+        self.process_composite_choice_work_in_root(router, domain, text_engine, frame_time_ms, None);
+    }
+
+    pub(crate) fn process_composite_choice_work_in_root(
+        &mut self, router: &mut crate::core::event_router::EventRouter,
+        domain: &mut crate::core::event::InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        frame_time_ms: u64, root: Option<NodeId>,
+    ) {
         use crate::engines::cell_mechanics::{
             CompositeChoiceMountFacts, CompositeChoiceSettlement as Settlement,
             CompositeChoiceWork as Work, ResidentCellFamily, ResidentCellSpec, ResidentCellTarget,
@@ -987,6 +996,7 @@ impl WidgetTree {
             let Some(owner_node) = self.find_by_id(owner) else {
                 continue;
             };
+            if root.is_some_and(|root| !self.is_descendant_or_same(owner_node, root)) { continue; }
             let manifest = self
                 .composite_editors
                 .as_mut()

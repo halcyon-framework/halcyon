@@ -435,6 +435,7 @@
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
         let binding_cx = ScreenContext {
+            window_binding: None,
             composite_editors: None,
             app: &mut app,
             screens: &mut screens,

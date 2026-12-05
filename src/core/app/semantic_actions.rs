@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use super::{AppContext, AppRoot, CompositeEditorScreenResources, ScreenContext, ScreenFrameContext};
 use crate::core::event::{InteractionDomainState, KeyboardAuthorityMode, UiInteractionPolicy, WindowId};
@@ -110,11 +111,13 @@ pub(super) struct SemanticActions {
     route: RouteSnapshot,
     dirty: bool,
     publishing: Cell<bool>,
-    facts: RefCell<Vec<PublishedClaim>>,
+    facts: Rc<RefCell<Vec<PublishedClaim>>>,
+    facts_revision: Rc<Cell<u64>>,
+    observed_facts_revision: u64,
     observed_menu: Option<(u64, u64)>,
     observed_registry: usize,
     publication: u64,
-    next_activation: u64,
+    next_activation: Rc<Cell<u64>>,
     buttons: Vec<ButtonExposure>,
     dropdowns: Vec<DropdownExposure>,
     menu: HashMap<crate::model::menu_item::MenuItemId, LiveProjection>,
@@ -137,10 +140,11 @@ impl SemanticActions {
     pub(super) fn new() -> Self {
         Self {
             app: ActionLifetime::new(), route: RouteSnapshot::default(), dirty: true,
-            publishing: Cell::new(false), facts: RefCell::new(Vec::new()),
+            publishing: Cell::new(false), facts: Rc::new(RefCell::new(Vec::new())),
+            facts_revision: Rc::new(Cell::new(0)), observed_facts_revision: 0,
             observed_menu: None, observed_registry: 0,
             publication: 0,
-            next_activation: 0, buttons: Vec::new(), dropdowns: Vec::new(), menu: HashMap::new(),
+            next_activation: Rc::new(Cell::new(0)), buttons: Vec::new(), dropdowns: Vec::new(), menu: HashMap::new(),
             palette: HashMap::new(), chooser_rows: Vec::new(), palette_overlay: None, pending: VecDeque::new(),
             deferred_chooser: None, opening_chooser: false, active_provider: None,
             active_window: None, native_bindings: None,
@@ -150,8 +154,18 @@ impl SemanticActions {
     }
 
     fn activation(&mut self) -> ActionActivationToken {
-        self.next_activation = self.next_activation.checked_add(1).expect("action identity exhausted");
-        ActionActivationToken(self.next_activation)
+        let next = self.next_activation.get().checked_add(1).expect("action identity exhausted");
+        self.next_activation.set(next);
+        ActionActivationToken(next)
+    }
+
+    pub(super) fn new_window_route(&self) -> Self {
+        let mut route = Self::new();
+        route.app = self.app.clone();
+        route.facts = self.facts.clone();
+        route.facts_revision = self.facts_revision.clone();
+        route.next_activation = self.next_activation.clone();
+        route
     }
 }
 
@@ -162,13 +176,15 @@ impl AppContext {
             self.invalidate_action_provider(&provider);
             return;
         }
-        self.semantic_actions.facts.get_mut().clear();
+        self.semantic_actions.facts.borrow_mut().clear();
+        self.semantic_actions.facts_revision.set(self.semantic_actions.facts_revision.get().checked_add(1).expect("action fact revision exhausted"));
         self.semantic_actions.dirty = true;
     }
 
     /// Publish changed facts from one real owner, including off-focus subscriptions.
     pub fn invalidate_action_provider(&mut self, provider: &ActionProviderId) {
-        self.semantic_actions.facts.get_mut().retain(|claim| &claim.owner != provider);
+        self.semantic_actions.facts.borrow_mut().retain(|claim| &claim.owner != provider);
+        self.semantic_actions.facts_revision.set(self.semantic_actions.facts_revision.get().checked_add(1).expect("action fact revision exhausted"));
         self.semantic_actions.dirty = true;
     }
 
@@ -369,7 +385,10 @@ impl AppRoot {
     }
 
     pub(super) fn action_window_is_admitted(&self) -> bool {
-        self.context.semantic_actions.active_window.is_none_or(|window| window == WindowId::PRIMARY)
+        if self.context.window_views.native && self.context.semantic_actions.publishing.get() {
+            return self.context.window_views.lifecycle.borrow().is_window_alive(self.composition_window);
+        }
+        self.context.semantic_actions.active_window.is_none_or(|window| window == self.composition_window)
     }
 
     pub(super) fn native_action_bindings_view(&mut self) -> (bool, bool) {
@@ -682,6 +701,11 @@ impl AppRoot {
         }) {
             self.context.semantic_actions.dirty = true;
         }
+        let facts_revision = self.context.semantic_actions.facts_revision.get();
+        if self.context.semantic_actions.observed_facts_revision != facts_revision {
+            self.context.semantic_actions.observed_facts_revision = facts_revision;
+            self.context.semantic_actions.dirty = true;
+        }
         if !std::mem::take(&mut self.context.semantic_actions.dirty) { return; }
         self.context.semantic_actions.publication += 1;
         self.context.semantic_actions.publishing.set(true);
@@ -758,7 +782,9 @@ impl AppRoot {
         self.context.semantic_actions.dropdowns = dropdowns;
         self.refresh_action_chooser(tree);
         let publication = self.context.semantic_actions.publication;
-        self.context.semantic_actions.facts.get_mut().retain(|claim| claim.used.get() == publication);
+        let scope = self.action_scope();
+        self.context.semantic_actions.facts.borrow_mut()
+            .retain(|claim| claim.scope != scope || claim.used.get() == publication);
         self.context.semantic_actions.publishing.set(false);
     }
 
@@ -1031,11 +1057,13 @@ impl AppRoot {
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
         exposure: ActionExposure,
     ) -> ActionOutcome {
-        if domains.active_window().is_some_and(|window| window != WindowId::PRIMARY) {
+        if domains.active_window().is_some_and(|window| window != self.composition_window) {
             return ActionOutcome::Rejected(ActionRefusal::BlockedContext);
         }
         self.observe_action_window(domains.active_window());
-        let domain = domains.primary_state_mut();
+        let Some(domain) = domains.resolve_window_mut(self.composition_window) else {
+            return ActionOutcome::Rejected(ActionRefusal::BlockedContext);
+        };
         self.index_component_actions(tree);
         self.observe_action_route(tree, domain);
         let action = self.resolve_action(tree, &exposure, true).and_then(Candidate::admit);
@@ -1094,6 +1122,7 @@ impl AppRoot {
                 let overlay = matches!(&action.owner.0, ActionOwner::Overlay(..));
                 let mut entry = if overlay { self.modals.pop_entry() } else { self.screens.pop_entry() }.unwrap();
                 let mut cx = ScreenContext {
+                    window_binding: self.window_context_binding(&entry.action_lifetime, overlay),
                     app: &mut self.context, screens: &mut self.screens, modals: &mut self.modals,
                     tree: Some(tree), composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
@@ -1130,7 +1159,7 @@ impl AppRoot {
         &mut self, tree: &mut WidgetTree, mut resources: Option<CompositeEditorScreenResources<'_>>,
     ) {
         self.index_component_actions(tree);
-        while let Some((mount, token, session, revision)) = tree.pop_action_activation() {
+        while let Some((mount, token, session, revision)) = tree.pop_action_activation_in_root(self.root_node) {
             self.context.semantic_actions.pending.push_back(PendingAction::Widget(mount, token, session, revision));
         }
         let pending_count = self.context.semantic_actions.pending.len();
@@ -1201,7 +1230,7 @@ impl AppRoot {
         self.index_component_actions(tree);
         let count = tree.pending_component_action_count();
         for _ in 0..count {
-            let Some(exposure) = tree.pop_component_action_request() else { break; };
+            let Some(exposure) = tree.pop_component_action_request_in_root(self.root_node) else { break; };
             if let Ok(action) = self.resolve_action(tree, &exposure, true).and_then(Candidate::admit) {
                 self.execute_qualified_action(tree, action, resources.as_mut().map(|r| r.reborrow()));
                 self.settle_action_owner(tree, resources.as_mut().map(|r| r.reborrow()));
