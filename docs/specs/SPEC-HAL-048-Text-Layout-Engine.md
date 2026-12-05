@@ -769,3 +769,16 @@ Use the same immutable font catalog, bound-text shaping, fallback and
 canonical measurement owners as Light. Preserve explicit typography,
 ordinary Medium meaning, existing Regular and all other font resolution.
 This supersedes only the previous exclusion of Dark for these captions.
+
+## App-owned refusal for application font admission (2026-12-05)
+
+**Status: Accepted / Binding for this scoped addition.**
+[HAL-018 section 22](SPEC-HAL-018-App-Framework.md) defines delivery and cleanup
+when ordinary App startup receives a refusal from the existing immutable
+application-font admission. FontManager, actual face/backing identity,
+backend admission and the all-or-refuse catalog installation remain the
+original owners. That App extension does not alter typography validation,
+resolution, shaping, fallback, missing-cluster containment or any later
+Layout/Paint/Compile failure. No rejected font may be silently dropped or
+replaced to make startup appear successful. Implementation and platform
+qualification remain separate from this contract's adoption.

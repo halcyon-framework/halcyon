@@ -857,3 +857,150 @@ construction semantics. It does not adopt unrelated Draft provisions, replace
 navigation authorities, provide transactional rebuild rollback or declare
 full retained child-window composition implemented. HAL-410 records the actual
 MWA boundary and the unresolved retained-attachment design obligations.
+
+# 22. Application font admission failure — Binding addition (2026-12-05)
+
+**Status: Accepted / Binding for this scoped addition.** This section extends
+section 18's App-owned failure delivery and cleanup to returned application-font
+admission failures under [HAL-048](SPEC-HAL-048-Text-Layout-Engine.md). It preserves
+the existing GPU error type, callback compatibility and successful startup.
+Unrelated Draft provisions remain Draft. Adoption establishes the contract;
+implementation and native/Web qualification are separate requirements.
+
+## 22.1 Responsibility and existing contracts
+
+The immutable application font assets accepted by HAL-048 are application
+input. A returned refusal from the existing renderer's pre-Screen
+`admit_font_assets` operation must not become an invariant panic on
+ordinary App startup. FontManager and the original backend catalog owner
+remain responsible for parsing, face admission, actual font identity and
+transactional installation. App owns delivery of the returned startup
+failure and disposition of its partially created runtime resources.
+
+This addition qualifies section 16.1's preservation of other startup
+failure semantics only for this exact returned application-font refusal.
+It does not redefine framework bootstrap assertions, system-font discovery
+failure, invalid widget typography, missing source clusters, arbitrary
+window/event-loop failure, device loss or later runtime errors.
+
+Section 18's `RendererInitError` remains the GPU initialization error with
+its exact existing variants and original typed causes. A font error must
+not be reclassified as GPU failure or added to that renderer-owned enum.
+The existing successful startup, native loading presentation and Web
+asynchronous scheduling remain unchanged.
+
+## 22.2 App-owned typed delivery
+
+Add the following public type in `halcyon::core::app`:
+
+```rust
+#[derive(Debug)]
+pub enum AppStartupError {
+    GpuInitialization(RendererInitError),
+    FontAdmission(TextInputError),
+}
+```
+
+Here `RendererInitError` is the existing type in
+`halcyon::renderer::wgpu_renderer`; `TextInputError` is the existing public
+type in `halcyon::core::text_engine`. Both variants preserve the original
+returned value. Implement `Display` with a concise description identifying
+GPU initialization or application-font admission, and implement
+`std::error::Error::source` by exposing the contained original error.
+Do not reconstruct an error from a formatted string or include font bytes
+in diagnostics. This enum covers these two admitted startup boundaries;
+its existence does not convert other failures into recoverable outcomes.
+
+Add this App method:
+
+```rust
+pub fn run_with_startup_error_handler<S: Screen + 'static>(
+    self,
+    screen: S,
+    on_startup_error: impl FnOnce(AppStartupError) + 'static,
+)
+```
+
+It uses the same canonical startup path as `App::run`. The owned callback
+is called exactly once on the first actually returned failure from one of
+the two admitted boundaries and never on successful startup. Native
+platforms preserve the existing blocking semantics. Web preserves the
+existing asynchronous startup scheduling and invokes the callback from
+that owned continuation. No `Send` requirement, new task, global callback,
+static error slot, AppContext mutation or alternate startup loop is added.
+
+Keep startup operation order. A GPU refusal occurring before application
+font admission is a GPU refusal even if the supplied assets are also
+invalid. Do not pre-parse assets at another owner, retry admission, ignore
+a rejected asset or substitute another face to obtain a successful App.
+
+## 22.3 Existing entries and default reporting
+
+`App::run` retains its existing signature. It delegates through the same
+startup owner with default diagnostics for both admitted error variants.
+GPU diagnostics retain the existing default presentation. A font refusal
+is identified as application-font admission failure and includes the
+existing typed cause, once: use the enabled error-tracing subscriber, or
+native stderr / browser console when no such subscriber is enabled.
+
+`run_with_gpu_init_error_handler` retains its exact public signature and
+GPU-only callback semantics. A GPU refusal delivers the original
+`RendererInitError` to that callback once. An application-font refusal
+uses the default application-font diagnostic and does not invoke the GPU
+callback. Both entries share the same startup implementation and failure
+cleanup; neither duplicates font admission or retains a second error
+authority. Successful startup invokes neither failure callback.
+
+Callers that need to present both failure categories use the new App-owned
+handler. The renderer does not choose application UI, DOM policy, retry
+behavior or recovery. No automatic restart is admitted.
+
+## 22.4 Refusal and owned resource disposition
+
+Application font admission remains after ordinary renderer construction
+and before any Screen lifecycle, mount/build, update or input callback.
+The Rust `screen` value has already been supplied by the caller; refusal
+drops it exactly once without entering or mounting it. No widget tree,
+Screen root, action delivery or normal App runtime is installed as the
+result of the rejected startup.
+
+Reuse section 18's existing failed-startup cleanup. Release partial
+renderer resources and owned startup-window/presentation resources. On
+macOS request exit on the current active event loop without installing
+the runtime handler and tolerate the remaining exit callbacks. Other
+native targets release their unstarted loop/window. Web terminates the
+existing failed bootstrap and removes only that App's canvas and sibling
+overlay; an already closed bootstrap needs no second exit request. Deliver
+the original failure once even when the bootstrap has already closed.
+
+Preserve the current all-or-refuse catalog admission: a failure after one
+candidate asset succeeds must not publish that partial catalog. This does
+not require rollback of an activated App because no App has been activated.
+Keep resource destruction with its existing owner. Do not retain a loading
+presentation, replay input, fabricate a successful frame or install a
+background frame loop after refusal.
+
+## 22.5 Qualification
+
+Qualification must include a real malformed or empty `FontAsset` through
+ordinary App startup, observing the typed font refusal once, no panic,
+no Screen lifecycle/mount/input callbacks, exactly-once destruction of the
+unentered Screen, and completion of the platform's owned cleanup. A
+preconstructed enum or isolated mapping test does not establish that path.
+
+Use the existing transactional font owner to cover a valid candidate asset
+followed by a refused one, proving no partial catalog publication. Preserve
+ordinary startup with omitted and valid application assets and the exact
+default font binding. Preserve the existing GPU-only callback with an
+actual existing GPU refusal boundary; deterministic environmental/owner
+fixtures must be identified as such and must preserve the original cause.
+No new general fault-injection system or alternate renderer is required.
+
+The complete public usage must compile with explicit imports. Qualify the
+actual native startup path and ordinary headed Web startup/cleanup on the
+platforms exercised, including the default-reporting and callback adapters
+at their actual common owner. Do not claim other OS runtime results,
+physical input, scanout or human comprehension from those observations.
+The connected typography guide must state the implemented boundary and
+source revision after acceptance, rather than describing every possible
+startup or font failure as recoverable.
