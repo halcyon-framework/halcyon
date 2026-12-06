@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Screen source organization** - Isolate the Screen contract and screen/modal stack bookkeeping in a focused internal module, preserving public imports, lifecycle and rebuild behavior.
+
 - **TODO task colors** - Show each task's committed RGB color before its title, preserving Apply/Cancel behavior and selected/completed presentation in Light and Dark.
 
 - **Child-window scene callbacks** - Discard scene and action-region output from declining callbacks and publish only the first accepted result, preserving modal-first dispatch.
