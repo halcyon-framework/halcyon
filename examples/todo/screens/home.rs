@@ -211,8 +211,7 @@ impl Mounted {
 
         if self.selection_available != selection_available {
             self.selection_available = selection_available;
-            let actions = tree.resolve_widget(&self.toolbar.actions).expect("current task menu");
-            tree.request_widget_enabled(actions, selection_available)
+            tree.request_widget_enabled_handle(&self.toolbar.actions, selection_available)
                 .expect("mounted DropdownMenu supports ordinary availability");
         }
 

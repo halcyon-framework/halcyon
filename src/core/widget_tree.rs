@@ -28,7 +28,7 @@ use std::{
 };
 
 use crate::core::widget_availability::PendingWidgetAvailability;
-pub use crate::core::widget_availability::WidgetAvailabilityError;
+pub use crate::core::widget_availability::{WidgetAvailabilityError, WidgetAvailabilityRequestError};
 
 mod typed_access;
 use typed_access::PendingSplitPanePlacement;
@@ -688,6 +688,15 @@ impl WidgetTree {
         self.enqueue_widget_availability(node, Some(enabled), None)
     }
 
+    /// Enqueue enabled policy for an ordinary mounted widget at the HAL-108 cutoff.
+    ///
+    /// The HAL-407 phase and access checks run first under the same tree borrow.
+    /// The current concrete mount receives the request. A retired handle cannot target a replacement.
+    pub fn request_widget_enabled_handle<W: Widget>(&mut self, handle: &WidgetHandle<W>, enabled: bool) -> Result<(), WidgetAvailabilityRequestError> {
+        let node = self.resolve_widget_for_mutation(handle).map_err(WidgetAvailabilityRequestError::Access)?;
+        self.request_widget_enabled(node, enabled).map_err(WidgetAvailabilityRequestError::Refused)
+    }
+
     pub fn request_widget_read_only(&mut self, node: NodeId, read_only: bool) -> Result<(), WidgetAvailabilityError> {
         self.enqueue_widget_availability(node, None, Some(read_only))
     }
@@ -710,9 +719,9 @@ impl WidgetTree {
         if read_only.is_some() && !supports_read_only {
             return Err(WidgetAvailabilityError::ReadOnlyUnsupported);
         }
-        let lifetime = self.snapshot_tree_lifetime();
+        let mount = self.concrete_mount(owner).ok_or(WidgetAvailabilityError::ObsoleteMount)?;
         let pending = self.pending_widget_availability.get_or_insert_with(Vec::new);
-        if let Some(entry) = pending.iter_mut().find(|entry| entry.owner == owner) {
+        if let Some(entry) = pending.iter_mut().find(|entry| entry.mount == mount) {
             if enabled.is_some() {
                 entry.enabled = enabled;
             }
@@ -720,12 +729,7 @@ impl WidgetTree {
                 entry.read_only = read_only;
             }
         } else {
-            pending.push(PendingWidgetAvailability {
-                tree_lifetime: lifetime,
-                owner,
-                enabled,
-                read_only,
-            });
+            pending.push(PendingWidgetAvailability { mount, enabled, read_only });
         }
         Ok(())
     }
@@ -738,7 +742,7 @@ impl WidgetTree {
         let belongs = |owner| self.find_by_id(owner).is_some_and(|node| self.is_descendant_or_same(node, root));
         self.pending_widget_availability
             .as_ref()
-            .is_some_and(|pending| pending.iter().any(|change| belongs(change.owner)))
+            .is_some_and(|pending| pending.iter().any(|change| belongs(change.owner())))
             || self.pending_split_pane_placements.iter().any(|change| belongs(change.owner()))
     }
 
@@ -750,7 +754,7 @@ impl WidgetTree {
         let mut selected = Vec::new();
         let mut retained = Vec::new();
         for request in self.take_pending_widget_availability() {
-            if self.find_by_id(request.owner).is_none_or(|node| self.is_descendant_or_same(node, root)) {
+            if self.find_by_id(request.owner()).is_none_or(|node| self.is_descendant_or_same(node, root)) {
                 selected.push(request);
             } else {
                 retained.push(request);
@@ -2181,7 +2185,7 @@ impl WidgetTree {
                 self.id_to_node.remove(&node.id);
                 self.availability_targets.remove(&node.id);
                 if let Some(pending) = self.pending_widget_availability.as_mut() {
-                    pending.retain(|entry| entry.owner != node.id);
+                    pending.retain(|entry| entry.owner() != node.id);
                 }
                 self.pending_split_pane_placements.retain(|entry| entry.owner() != node.id);
                 self.remove_button_sdf_request(node.id);

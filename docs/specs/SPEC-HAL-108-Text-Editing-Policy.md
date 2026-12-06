@@ -423,16 +423,34 @@ effective policy in App, appearance, renderer or a global registry.
 `WidgetTree::request_widget_enabled(NodeId, bool)` and
 `request_widget_read_only(NodeId, bool)` enqueue only. ScreenContext and
 ScreenFrameContext delegate to that same lane when a tree exists; EventContext
-requests are self-only. Resolve a live mount at enqueue and qualify the lazy
-tree-owned lane by its dedicated tree-lifetime token and TreeWidgetId. Revalidate
-at execution. Dead, foreign, unavailable or unsupported targets, including
-read-only Button requests, are typed rejections without state changes. One
-coalesced record per owner retains final authored fields before the cutoff;
-equivalent effective policy is a no-op. Removal evicts pending work. A replacement
-tree cannot accept a prior tree's numeric identity. Construction builders may
+requests are self-only. Resolve the live concrete mount at enqueue and qualify
+the lazy tree-owned lane by its existing WidgetMountToken, including the tree
+lifetime, TreeWidgetId and concrete mount generation. Root partition, ordering
+and interaction ownership still use the existing logical tree identities. They
+are not proof of concrete membership. Revalidate exact membership at settlement
+and after any existing lifecycle callback before a subsequent owner operation.
+A same-slot replacement retires the queued old-mount request as ObsoleteMount,
+even when the NodeId, TreeWidgetId and Rust widget type are unchanged. Dead,
+foreign, unavailable or unsupported targets, including read-only Button
+requests, are typed rejections. An obsolete request does not change the
+successor's policy, focus, capture or invalidation state.
+
+One coalesced record per exact mount retains final authored fields before the
+cutoff. Requests for distinct concrete mounts never combine. Equivalent
+effective policy is a no-op. Removal evicts pending work. A replacement tree
+cannot accept a prior tree's numeric identity. Construction builders may
 select initial policy before mounting; getters return effective policy, never
 queued intent. Production code SHALL NOT use harness setters or an immediate
 writable effective-policy bypass.
+
+Ordinary application code can enqueue enabled policy with its HAL-407 concrete
+WidgetHandle through WidgetTree::request_widget_enabled_handle. Check the
+mutation phase and exact typed access first under the same tree borrow, then
+delegate once to the existing enabled request. WidgetAvailabilityRequestError
+preserves the original WidgetAccessError in Access or the existing
+WidgetAvailabilityError in Refused. NodeId and self-only compatibility
+operations remain unchanged. The typed entry does not publish early or select
+another cutoff.
 
 Complete the current dispatch before applying policy. If it enqueues availability,
 end semantic intake at the normal between-event boundary and retain every

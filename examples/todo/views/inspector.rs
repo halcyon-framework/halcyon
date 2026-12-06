@@ -8,6 +8,7 @@ use halcyon::{
         layout::{Alignment, EdgeInsets, FlexParams},
         paint::Color,
         popup::{PopupInteractionPolicy, PopupWidthPolicy},
+        widget::Widget,
         widget_tree::{NodeId, WidgetHandle, WidgetTree},
     },
     engines::cell_source::ComboBoxCellEditorSpec,
@@ -333,8 +334,8 @@ impl Fields {
 
         if task.completed {
             for handle in [&project, &priority] {
-                let node = tree.resolve_widget(handle).expect("new inspector Choice");
-                tree.request_widget_enabled(node, false).expect("mounted inspector Choice availability");
+                tree.request_widget_enabled_handle(handle, false)
+                    .expect("mounted inspector Choice availability");
             }
         }
 
@@ -450,25 +451,24 @@ impl Fields {
         }
 
         if old.completed != task.completed {
-            let nodes = [
-                tree.resolve_widget(&self.name).expect("current name availability target"),
-                tree.resolve_widget(&self.project).expect("current project availability target"),
-                tree.resolve_widget(&self.priority).expect("current priority availability target"),
-                tree.resolve_widget(&self.color).expect("current color availability target"),
-                tree.resolve_widget(&self.date).expect("current due availability target"),
-                tree.resolve_widget(&self.estimate).expect("current estimate availability target"),
-                tree.resolve_widget(&self.tags).expect("current tags availability target"),
-                tree.resolve_widget(&self.notes).expect("current notes availability target"),
-            ];
-
-            for node in nodes {
-                tree.request_widget_enabled(node, !task.completed)
-                    .expect("mounted inspector field availability");
-            }
+            let enabled = !task.completed;
+            request_field_enabled(tree, &self.name, enabled);
+            request_field_enabled(tree, &self.project, enabled);
+            request_field_enabled(tree, &self.priority, enabled);
+            request_field_enabled(tree, &self.color, enabled);
+            request_field_enabled(tree, &self.date, enabled);
+            request_field_enabled(tree, &self.estimate, enabled);
+            request_field_enabled(tree, &self.tags, enabled);
+            request_field_enabled(tree, &self.notes, enabled);
         }
 
         self.projected = task;
     }
+}
+
+fn request_field_enabled<W: Widget>(tree: &mut WidgetTree, handle: &WidgetHandle<W>, enabled: bool) {
+    tree.request_widget_enabled_handle(handle, enabled)
+        .expect("mounted inspector field availability");
 }
 
 pub(crate) struct TaskForm {

@@ -1,8 +1,11 @@
-use crate::core::{paint::TrackDisplayStyle, widget::Widget};
+use crate::core::{
+    paint::TrackDisplayStyle,
+    widget::Widget,
+    widget_tree::{NodeId, WidgetAccessError, WidgetMountToken, WidgetTree},
+};
 #[cfg(test)]
 mod compact_readout_tests;
 use crate::{
-    core::widget_tree::WidgetTreeLifetimeToken,
     utils::id::TreeWidgetId,
     widgets::{
         button::Button,
@@ -37,12 +40,57 @@ impl std::fmt::Display for WidgetAvailabilityError {
 
 impl std::error::Error for WidgetAvailabilityError {}
 
+/// Failure to enqueue an enabled policy through a concrete widget handle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WidgetAvailabilityRequestError {
+    /// Ordered mutation access failed before the availability request.
+    Access(WidgetAccessError),
+    /// The existing availability owner refused the request.
+    Refused(WidgetAvailabilityError),
+}
+
+impl std::fmt::Display for WidgetAvailabilityRequestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Access(error) => write!(f, "cannot access the widget for an availability request ({error})"),
+            Self::Refused(error) => std::fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl std::error::Error for WidgetAvailabilityRequestError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Access(error) => Some(error),
+            Self::Refused(error) => Some(error),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct PendingWidgetAvailability {
-    pub tree_lifetime: WidgetTreeLifetimeToken,
-    pub owner:         TreeWidgetId,
-    pub enabled:       Option<bool>,
-    pub read_only:     Option<bool>,
+    pub mount:     WidgetMountToken,
+    pub enabled:   Option<bool>,
+    pub read_only: Option<bool>,
+}
+
+impl PendingWidgetAvailability {
+    pub(crate) fn owner(&self) -> TreeWidgetId {
+        self.mount.owner()
+    }
+
+    fn resolve_for_settlement(&self, tree: &WidgetTree, result: &mut AvailabilitySettlement) -> Option<NodeId> {
+        let owner = self.owner();
+        if tree.owns_mount_tree(&self.mount)
+            && self.mount.is_live()
+            && let Some(node) = tree.find_node_by_widget_id(owner)
+            && tree.concrete_mount(owner).as_ref() == Some(&self.mount)
+        {
+            return Some(node);
+        }
+        result.rejected.push((owner, WidgetAvailabilityError::ObsoleteMount));
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,17 +282,15 @@ fn apply_pending_widget_availability_scoped(
     let mut result = AvailabilitySettlement::default();
     let mut prepared = Vec::new();
     for request in requests {
-        if !tree.is_live_mount(&request.tree_lifetime, request.owner) {
-            result.rejected.push((request.owner, WidgetAvailabilityError::ObsoleteMount));
+        let Some(node) = request.resolve_for_settlement(tree, &mut result) else {
             continue;
-        }
-        let node = tree.find_node_by_widget_id(request.owner).unwrap();
+        };
         let Some(old) = effective(tree.node(node).unwrap().widget.as_ref()) else {
-            result.rejected.push((request.owner, WidgetAvailabilityError::UnsupportedWidget));
+            result.rejected.push((request.owner(), WidgetAvailabilityError::UnsupportedWidget));
             continue;
         };
         if request.read_only.is_some() && old.read_only.is_none() {
-            result.rejected.push((request.owner, WidgetAvailabilityError::ReadOnlyUnsupported));
+            result.rejected.push((request.owner(), WidgetAvailabilityError::ReadOnlyUnsupported));
             continue;
         }
         let next = EffectiveWidgetAvailability {
@@ -252,23 +298,30 @@ fn apply_pending_widget_availability_scoped(
             read_only: request.read_only.or(old.read_only),
         };
         if next != old {
-            prepared.push((request, node, old, next));
+            prepared.push((request, old, next));
         }
     }
     let old_focus = state.focus_manager.focused();
-    let loses_focus = prepared
-        .iter()
-        .any(|(request, _, old, next)| Some(request.owner) == old_focus && old.enabled && !next.enabled);
-    for (request, node, old, next) in prepared {
-        if !tree.is_live_mount(&request.tree_lifetime, request.owner) {
-            result.rejected.push((request.owner, WidgetAvailabilityError::ObsoleteMount));
+    let mut disabled_focus = None;
+    for (request, old, next) in prepared {
+        let owner = request.owner();
+        let Some(mut node) = request.resolve_for_settlement(tree, &mut result) else {
             continue;
-        }
-        if old.enabled && !next.enabled {
-            router.cancel_widget_interaction_for_availability(tree, request.owner, state);
-            if state.focus_manager.focused() == Some(request.owner) && state.keyboard_mode == KeyboardAuthorityMode::Capture {
+        };
+        let disabling = old.enabled && !next.enabled;
+        if disabling {
+            router.cancel_widget_interaction_for_availability(tree, owner, state);
+            let Some(current) = request.resolve_for_settlement(tree, &mut result) else {
+                continue;
+            };
+            node = current;
+            if state.focus_manager.focused() == Some(owner) && state.keyboard_mode == KeyboardAuthorityMode::Capture {
                 state.keyboard_mode = KeyboardAuthorityMode::Navigation;
                 router.notify_capture_leave_with_availability(tree, state, text_engine, true);
+                let Some(current) = request.resolve_for_settlement(tree, &mut result) else {
+                    continue;
+                };
+                node = current;
             }
         }
         publish(tree.node_mut(node).unwrap().widget.as_mut(), next);
@@ -289,12 +342,18 @@ fn apply_pending_widget_availability_scoped(
             }
         }
         tree.mark_paint_dirty(node);
-        result.changed.push(request.owner);
+        result.changed.push(owner);
+        if disabling && old_focus == Some(owner) {
+            disabled_focus = Some(request.mount);
+        }
     }
-    if loses_focus {
+    if let Some(mount) = disabled_focus
+        && tree.concrete_mount(mount.owner()).as_ref() == Some(&mount)
+    {
+        let owner = mount.owner();
         let next_focus = root
             .or(tree.root)
-            .and_then(|root| state.focus_manager.next_after_availability_change(tree, root, old_focus.unwrap()));
+            .and_then(|root| state.focus_manager.next_after_availability_change(tree, root, owner));
         if let Some(next) = next_focus {
             router.request_focus_with_text_engine(tree, next, state, Some(text_engine));
         } else {

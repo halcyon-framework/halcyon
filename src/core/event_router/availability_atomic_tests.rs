@@ -260,6 +260,78 @@ impl Fixture {
 }
 
 #[test]
+fn atomic_availability_stale_request_does_not_follow_replacement() {
+    use crate::core::widget_tree::WidgetAvailabilityError;
+
+    let settled = [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven].map(|policy| {
+        let mut f = Fixture::new(policy, false);
+        let field = f.controls[1];
+        let owner = f.owner(field);
+        let old_mount = f.tree.concrete_mount(owner).unwrap();
+        f.tree.request_widget_enabled(field, false).unwrap();
+
+        f.tree.replace_widget_only(field, Box::new(TextField::new().with_text("replacement")));
+        assert_eq!(f.tree.find_node_by_widget_id(owner), Some(field));
+        assert_eq!(f.owner(field), owner);
+        let new_mount = f.tree.concrete_mount(owner).unwrap();
+        assert_ne!(old_mount, new_mount);
+        assert!(!old_mount.is_live());
+
+        f.tree.request_widget_read_only(field, true).unwrap();
+        let before = effective(f.tree.node(field).unwrap().widget.as_ref()).unwrap();
+        assert_eq!((before.enabled, before.read_only), (true, Some(false)));
+        let result = apply_pending_widget_availability(&mut f.tree, &mut f.router, &mut f.fusion, f.domains.primary_state_mut(), &mut f.bindings, &mut f.text);
+        let after = effective(f.tree.node(field).unwrap().widget.as_ref()).unwrap();
+        (owner, after, result)
+    });
+
+    assert_eq!(
+        settled.each_ref().map(|(_, after, _)| (after.enabled, after.read_only)),
+        [(true, Some(true)), (true, Some(true))],
+        "both replacement fields must remain enabled and become read-only"
+    );
+    for (owner, _, result) in settled {
+        assert_eq!(result.changed, [owner]);
+        assert_eq!(result.rejected, [(owner, WidgetAvailabilityError::ObsoleteMount)]);
+    }
+}
+
+#[test]
+fn atomic_availability_typed_request_checks_phase_and_concrete_mount() {
+    use crate::core::{
+        rect_authority::PaintAuthorityGuard,
+        widget_tree::{WidgetAccessError, WidgetAvailabilityError, WidgetAvailabilityRequestError},
+    };
+
+    let mut f = Fixture::new(UiInteractionPolicy::NavigationAndCapture, false);
+    let field = f.controls[1];
+    let owner = f.owner(field);
+    let foreign = Fixture::new(UiInteractionPolicy::NavigationAndCapture, false);
+    assert_eq!(foreign.controls[1], field);
+    let foreign_handle = foreign.tree.widget_handle::<TextField>(field).unwrap();
+    {
+        let _paint = PaintAuthorityGuard::enter();
+        assert_eq!(f.tree.request_widget_enabled_handle(&foreign_handle, false), Err(WidgetAvailabilityRequestError::Access(WidgetAccessError::WrongPhase)));
+    }
+    assert_eq!(f.tree.request_widget_enabled_handle(&foreign_handle, false), Err(WidgetAvailabilityRequestError::Access(WidgetAccessError::WrongTree)));
+
+    let label = f.tree.widget_handle::<Label>(f.peer).unwrap();
+    assert_eq!(f.tree.request_widget_enabled_handle(&label, false), Err(WidgetAvailabilityRequestError::Refused(WidgetAvailabilityError::UnsupportedWidget)));
+
+    let retired = f.tree.widget_handle::<TextField>(field).unwrap();
+    f.tree.replace_widget_only(field, Box::new(TextField::new().with_text("replacement")));
+    assert_eq!(f.tree.request_widget_enabled_handle(&retired, false), Err(WidgetAvailabilityRequestError::Access(WidgetAccessError::RetiredMount)));
+    assert!(!f.tree.has_pending_widget_availability());
+
+    let current = f.tree.widget_handle::<TextField>(field).unwrap();
+    f.tree.request_widget_enabled_handle(&current, false).unwrap();
+    assert!(f.tree.read_widget(&current, TextField::is_enabled).unwrap());
+    assert_eq!(f.settle(), [owner]);
+    assert!(!f.tree.read_widget(&current, TextField::is_enabled).unwrap());
+    assert!(!f.tree.has_pending_widget_availability());
+}
+
+#[test]
 fn atomic_availability_readonly_keyboard_requires_capture() {
     for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
         let mut f = Fixture::new(policy, true);
