@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Synchronize TODO Project and Priority choices directly through their typed mounted handles.
+
 - Keep deferred widget availability bound to its original mount and use typed availability requests in TODO.
 
 - Allow managed Button and DropdownMenu actions to bind directly to typed mounted handles, as used by TODO.

@@ -4,8 +4,10 @@
 //! transaction carries owned values between separate host and child scopes.
 
 use crate::{
-    core::widget_tree::{NodeId, WidgetMountToken, WidgetNode, WidgetTree},
+    core::widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetMountToken, WidgetNode, WidgetTree},
+    engines::cell_source::ComboBoxCellEditorSpec,
     utils::id::TreeWidgetId,
+    widgets::combo_box::ComboBox,
 };
 
 /// Exact tree/host/child concrete-instance association. A replacement never
@@ -230,6 +232,22 @@ impl CompositeEditorOwnerContext<'_> {
         crate::widgets::composite_edit_host::committed_integer(self.tree.node(host).unwrap().widget.as_ref()).ok_or(CompositeEditOutcome::Unavailable)
     }
 
+    /// Synchronize a mounted ComboBox through its HAL-407 handle (HAL-101 §2.5.5).
+    ///
+    /// The outer Result reports ordered mutation access failure. Once access succeeds,
+    /// relation and property outcomes remain in the synchronous reply. A retired handle
+    /// never targets a replacement. This operation uses the existing scoped owner context.
+    pub fn sync_combo_box_handle(&mut self, handle: &WidgetHandle<ComboBox>, spec: ComboBoxCellEditorSpec) -> Result<CompositeEditReply, WidgetAccessError> {
+        let node = self.tree.resolve_widget_for_mutation(handle)?;
+        let host = self.tree.node(node).expect("validated ComboBox node").id();
+        let id = match self.resolve(host) {
+            Ok(id) => id,
+            Err(outcome) => return Ok(CompositeEditReply::failure(outcome)),
+        };
+
+        Ok(self.sync_combo_box(&id, spec))
+    }
+
     pub fn sync_combo_box(&mut self, id: &CompositeEditorId, spec: crate::engines::cell_source::ComboBoxCellEditorSpec) -> CompositeEditReply {
         if let Err(error) = self.tree.validate_composite_editor(id) {
             return CompositeEditReply::failure_for(id, error);
@@ -374,6 +392,108 @@ mod tests {
         tree.remove_node(root);
         assert_eq!(tree.validate_composite_editor(&successor), Err(CompositeEditOutcome::Retired));
         assert!(tree.composite_editors.as_ref().unwrap().relations.is_empty());
+    }
+
+    #[test]
+    fn composite_combo_box_handle_sync_preserves_relation_and_refuses_retired_mounts() {
+        use crate::{
+            core::{
+                event::{InteractionDomainState, KeyboardAuthorityMode},
+                event_router::EventRouter,
+                rect_authority::PaintAuthorityGuard,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+        };
+        use std::{cell::Cell, rc::Rc};
+
+        let callbacks = Rc::new(Cell::new(0));
+        let observed = callbacks.clone();
+        let mut combo = ComboBox::simple(vec!["original".into()]);
+        combo.set_input_text("original".into()).unwrap();
+        combo.set_on_committed(move |_| observed.set(observed.get() + 1));
+        let mut tree = WidgetTree::new();
+        let host = tree.create_root(Box::new(combo), None, 0);
+        let handle = tree.widget_handle::<ComboBox>(host).unwrap();
+        let original = tree.composite_editor_id(tree.node(host).unwrap().id()).unwrap();
+
+        let mut foreign_tree = WidgetTree::new();
+        let foreign_host = foreign_tree.create_root(Box::new(ComboBox::simple(vec![])), None, 0);
+        assert_eq!(foreign_host, host);
+        let foreign_handle = foreign_tree.widget_handle::<ComboBox>(foreign_host).unwrap();
+        let spec = ComboBoxCellEditorSpec {
+            current_value: "updated".into(),
+            options:       vec![("Updated choice".into(), "updated".into()), ("Other choice".into(), "other".into())],
+        };
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        {
+            let mut owner = CompositeEditorOwnerContext {
+                tree:          &mut tree,
+                router:        &mut router,
+                domain:        &mut domain,
+                text_engine:   &mut text,
+                frame_time_ms: 0,
+            };
+            let reply = owner.sync_combo_box_handle(&handle, spec.clone()).unwrap();
+            assert_eq!(reply.outcome, CompositeEditOutcome::Applied);
+            assert_eq!(reply.id.as_ref(), Some(&original));
+            assert_eq!(reply.snapshot.as_ref().unwrap().text, "updated");
+            let snapshot = owner.snapshot(&original).unwrap();
+            assert_eq!(snapshot.text, "updated");
+            assert_eq!(owner.tree.read_widget(&handle, |combo| combo.input_text().to_owned()).unwrap(), "updated");
+
+            let reply = owner.sync_combo_box_handle(&handle, spec.clone()).unwrap();
+            assert_eq!(reply.outcome, CompositeEditOutcome::Unchanged);
+            assert_eq!(reply.id.as_ref(), Some(&original));
+            assert_eq!(owner.snapshot(&original).unwrap(), snapshot);
+            assert_eq!(callbacks.get(), 0);
+
+            assert_eq!(owner.sync_combo_box_handle(&foreign_handle, spec.clone()).unwrap_err(), WidgetAccessError::WrongTree);
+            {
+                let _paint = PaintAuthorityGuard::enter();
+                assert_eq!(owner.sync_combo_box_handle(&foreign_handle, spec.clone()).unwrap_err(), WidgetAccessError::WrongPhase);
+            }
+            assert_eq!(owner.resolve(original.host()).unwrap(), original);
+            assert_eq!(owner.snapshot(&original).unwrap(), snapshot);
+            assert_eq!(owner.tree.read_widget(&handle, |combo| combo.input_text().to_owned()).unwrap(), "updated");
+            assert_eq!(owner.domain.focus_manager.focused(), None);
+            assert_eq!(owner.domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        }
+
+        let observed = callbacks.clone();
+        let mut replacement = ComboBox::simple(vec!["replacement".into()]);
+        replacement.set_input_text("replacement".into()).unwrap();
+        replacement.set_on_committed(move |_| observed.set(observed.get() + 1));
+        tree.replace_widget_only(host, Box::new(replacement));
+        {
+            let mut owner = CompositeEditorOwnerContext {
+                tree:          &mut tree,
+                router:        &mut router,
+                domain:        &mut domain,
+                text_engine:   &mut text,
+                frame_time_ms: 0,
+            };
+            assert_eq!(owner.sync_combo_box_handle(&handle, spec.clone()).unwrap_err(), WidgetAccessError::RetiredMount);
+            assert_eq!(owner.snapshot(&original), Err(CompositeEditOutcome::Retired));
+
+            let fresh = owner.tree.widget_handle::<ComboBox>(host).unwrap();
+            let successor = owner.resolve(original.host()).unwrap();
+            assert_ne!(successor, original);
+            assert_eq!(owner.snapshot(&successor).unwrap().text, "replacement");
+            assert_eq!(owner.tree.read_widget(&fresh, |combo| combo.input_text().to_owned()).unwrap(), "replacement");
+
+            let reply = owner.sync_combo_box_handle(&fresh, spec).unwrap();
+            assert_eq!(reply.outcome, CompositeEditOutcome::Applied);
+            assert_eq!(reply.id.as_ref(), Some(&successor));
+            assert_eq!(reply.snapshot.as_ref().unwrap().text, "updated");
+            assert_eq!(owner.snapshot(&successor).unwrap().text, "updated");
+            assert_eq!(owner.tree.read_widget(&fresh, |combo| combo.input_text().to_owned()).unwrap(), "updated");
+            assert_eq!(owner.snapshot(&original), Err(CompositeEditOutcome::Retired));
+            assert_eq!(owner.domain.focus_manager.focused(), None);
+            assert_eq!(owner.domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        }
+        assert_eq!(callbacks.get(), 0, "programmatic synchronization emits no semantic value callback");
     }
 }
 

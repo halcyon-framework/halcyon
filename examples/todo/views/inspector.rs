@@ -499,10 +499,8 @@ impl TaskForm {
                 continue;
             }
 
-            let node = tree.resolve_widget(&handle).map_err(|_| CompositeEditOutcome::Retired)?;
-            let host = tree.widget_id_for_node(node).ok_or(CompositeEditOutcome::Retired)?;
             requests.push((
-                host,
+                handle,
                 ComboBoxCellEditorSpec {
                     current_value: caption.into(),
                     options:       labels.into_iter().map(|label| (label.into(), label.into())).collect(),
@@ -516,9 +514,9 @@ impl TaskForm {
         }
 
         cx.with_composite_editors(|owner| {
-            for (host, spec) in requests {
-                let id = owner.resolve(host)?;
-                let reply = owner.sync_combo_box(&id, spec);
+            for (handle, spec) in requests {
+                let reply = owner.sync_combo_box_handle(&handle, spec).expect("current inspector Choice at settlement");
+
                 if !reply.applied() {
                     return Err(reply.outcome);
                 }

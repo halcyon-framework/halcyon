@@ -345,6 +345,28 @@ Readiness is STRICTLY ROLE-LOCAL. Until the exact structural delta for a newly d
 
 At adoption, LayoutResult had no manifest result and a complete role-local input/publication gate had not been established. Whole-scene SceneBuildContinuation::Deferred MUST NOT implement this role-local gate. The pure manifest output and localized readiness qualification are required parts of this adopted contract and need their own implementation evidence. Proof of the event kernel alone does not establish the factory/pool connection or permit a broader gate. Ordinary PropertyEditor/TreeView text/integer/float motion needs no update; their separate Layout-structural discrepancy is not silently repaired or used as permission.
 
+#### 2.5.5 Typed ComboBox property synchronization
+
+Within the existing scoped CompositeEditorOwnerContext, sync_combo_box_handle
+accepts the ordinary host's WidgetHandle<ComboBox> and a complete owned
+ComboBoxCellEditorSpec. The caller retains the host handle instead of resolving
+NodeId, TreeWidgetId or CompositeEditorId for this operation. This is the same
+synchronous owner-property transaction as sync_combo_box, with the same
+availability, callback, readiness, session, invalidation and no-op rules.
+
+The outer Result reports the exact HAL-407 WidgetAccessError. Validate the
+mutation phase, tree, concrete mount, temporary lease, host role and type under
+the context's existing tree borrow before resolving the registered composite
+relation. Access failure changes neither host nor child and never targets a
+successor. Once access succeeds, a relation refusal remains a failed
+CompositeEditReply with its actual outcome. Resolve the current relation and
+delegate to sync_combo_box once, without an intervening application callback,
+asynchronous boundary, retry or synthetic input.
+
+The operation is available only through the existing owner context. It grants
+no mutable widget reference and adds no owner-context construction route.
+Existing CompositeEditorId operations and callers remain supported.
+
 ---
 
 ## 3. Geometry & Hit-Testing
