@@ -88,7 +88,7 @@ use crate::{
         text_edit_policy::{PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy},
         theme::ControlChromeState,
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
-        widget_tree::{NodeId, WidgetTree},
+        widget_tree::{NodeId, WidgetInvalidation, WidgetTree},
     },
     utils::id::{TreeWidgetId, WidgetInternalId},
     widgets::{
@@ -559,14 +559,58 @@ impl TextArea {
     pub fn set_text(&mut self, text: impl Into<String>, tree: &mut WidgetTree, node_id: NodeId) {
         self.snap_smooth_caret();
         self.state.document.set_text(text);
-        let len = self.state.document.len();
-        if self.state.cursor.pos > len {
-            self.state.cursor.pos = len;
-        }
+        self.repair_document_anchors();
         // K3.INV1: Reset auto-height origin when text is replaced wholesale
         self.visual_content_origin_y.set(0.0);
         // SPEC-HAL-158B: Propagate dirty to tree
         tree.mark_layout_dirty(node_id);
+    }
+
+    /// Project a complete document through the typed mutation context (HAL-109 §19).
+    /// Equal bytes preserve all editing state and dirtiness. A changed value is
+    /// non-emitting, repairs byte anchors, retires old history/IME, and reports
+    /// local layout work; the normal layout owner retains scroll clamping.
+    pub fn replace_text(&mut self, text: &str, invalidation: &mut WidgetInvalidation) -> bool {
+        if self.state.document.text() == text {
+            return false;
+        }
+
+        self.snap_smooth_caret();
+        self.state.document.set_text(text);
+        self.repair_document_anchors();
+        self.state.cursor.preferred_x = None;
+        self.state.undo_history.clear();
+        self.state.clear_composition();
+        self.state.layout_cache.invalidate();
+        self.layout_dirty.set(true);
+        self.visual_content_origin_y.set(0.0);
+        self.needs_focus_visibility_update.set(true);
+        invalidation.invalidate_layout();
+        true
+    }
+
+    fn repair_document_anchors(&mut self) {
+        let text = self.state.document.text();
+        let bound = |anchor: usize| {
+            let mut anchor = anchor.min(text.len());
+            while !text.is_char_boundary(anchor) {
+                anchor -= 1;
+            }
+            anchor
+        };
+        self.state.cursor.pos = bound(self.state.cursor.pos);
+        self.state.selection.anchor = bound(self.state.selection.anchor);
+        self.state.selection.head = bound(self.state.selection.head);
+        self.state.drag_mode = match self.state.drag_mode {
+            TextAreaDragMode::None => TextAreaDragMode::None,
+            TextAreaDragMode::Character { anchor } => TextAreaDragMode::Character { anchor: bound(anchor) },
+            TextAreaDragMode::Word { initial } => TextAreaDragMode::Word {
+                initial: WordBoundary {
+                    start: bound(initial.start),
+                    end:   bound(initial.end),
+                },
+            },
+        };
     }
 
     // =========================================================================
@@ -4367,6 +4411,265 @@ mod motion_tests {
         time:    Instant,
         now:     f64,
         width:   f32,
+    }
+
+    #[test]
+    fn retained_property_projection_text_area_preserves_mount_and_editing_boundaries() {
+        use std::{cell::RefCell, rc::Rc};
+
+        fn set_legacy(f: &mut Fixture, text: &str) {
+            // The existing engine lease permits the legacy tree borrow without aliasing or replacing the mount.
+            let (mut widget, _, rect) = f.tree.take_widget(f.node).unwrap();
+            widget.as_any_mut().downcast_mut::<TextArea>().unwrap().set_text(text, &mut f.tree, f.node);
+            let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+            f.tree.restore_widget(f.node, widget, rect);
+        }
+
+        let command = Modifiers {
+            meta: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            ..Modifiers::default()
+        };
+        for word in [false, true] {
+            let mut f = Fixture::new(true);
+            let handle = f.tree.widget_handle::<TextArea>(f.node).unwrap();
+            let identity = f.area().id;
+            let changes = Rc::new(RefCell::new(Vec::new()));
+            let observed = changes.clone();
+            f.tree
+                .update_widget(&handle, |area, _| area.set_on_change(move |text| observed.borrow_mut().push(text.to_owned())))
+                .unwrap();
+            f.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time:      f.time,
+                text:      "line contents\n".repeat(16),
+                modifiers: Modifiers::default(),
+            });
+            if word {
+                f.key(KeyCode::Backspace, false, Modifiers::default());
+                f.route(FusedInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time:      f.time,
+                    text:      "z".into(),
+                    modifiers: command,
+                });
+                assert!(f.area().state.undo_history.can_redo());
+            }
+            assert!(f.area().state.undo_history.can_undo());
+            f.tick(0.010);
+            assert!(f.area().debug_scroll_state_for_test().2.1 > 0.0, "ordinary editing reveals the long document's caret");
+            f.tree
+                .update_widget(&handle, |area, effects| {
+                    // Legal old-document byte anchors exercise contraction without inventing router authority.
+                    area.state.cursor.pos = 8;
+                    area.state.cursor.preferred_x = Some(42.0);
+                    area.state.selection = Selection { anchor: 2, head: 8 };
+                    area.state.drag_mode = if word {
+                        TextAreaDragMode::Word {
+                            initial: WordBoundary { start: 5, end: 13 },
+                        }
+                    } else {
+                        TextAreaDragMode::Character { anchor: 2 }
+                    };
+                    area.state.ime_pre_composition_snapshot = Some(EditSnapshot {
+                        text:             area.text().to_owned(),
+                        cursor_pos:       8,
+                        selection_anchor: 2,
+                        selection_head:   8,
+                    });
+                    area.visual_content_origin_y.set(7.0);
+                    effects.invalidate_layout();
+                })
+                .unwrap();
+            let scroll = f.area().debug_scroll_state_for_test();
+            let scroll_owner = &f.area().state.scroll as *const _ as usize;
+            let rect = f.area().layout_rect;
+            let focus = f.domains.primary_state().focus_manager.focused();
+            let mode = f.domains.primary_state().keyboard_mode;
+            let callbacks = changes.borrow().len();
+            let peer_node = f.tree.find_by_id(f.peer).unwrap();
+            let peer_handle = f.tree.widget_handle::<Label>(peer_node).unwrap();
+            let peer_rect = f.tree.get_absolute_paint_rect(peer_node);
+            assert!(!f.tree.node(peer_node).unwrap().dirty_layout);
+            assert!(!f.tree.node(peer_node).unwrap().dirty_paint);
+
+            assert!(f.tree.update_widget(&handle, |area, effects| area.replace_text("aλ\nβ", effects)).unwrap());
+            assert_eq!(f.area().text(), "aλ\nβ");
+            assert_eq!((f.area().state.cursor.pos, f.area().state.selection.anchor, f.area().state.selection.head), (6, 1, 6));
+            assert_eq!(f.area().state.cursor.preferred_x, None);
+            assert_eq!(
+                f.area().state.drag_mode,
+                if word {
+                    TextAreaDragMode::Word {
+                        initial: WordBoundary { start: 4, end: 6 },
+                    }
+                } else {
+                    TextAreaDragMode::Character { anchor: 1 }
+                }
+            );
+            assert!(!f.area().state.undo_history.can_undo());
+            assert!(!f.area().state.undo_history.can_redo());
+            assert!(!f.area().state.is_composing());
+            assert_eq!(f.area().visual_content_origin_y.get(), 0.0);
+            assert!(f.area().layout_dirty.get());
+            assert!(f.area().needs_focus_visibility_update.get());
+            assert!(f.area().smooth_caret.snap);
+            assert!(f.tree.node(f.node).unwrap().dirty_layout);
+            assert_eq!(f.area().debug_scroll_state_for_test(), scroll, "projection leaves the scroll owner to normal layout");
+            assert_eq!(&f.area().state.scroll as *const _ as usize, scroll_owner);
+            assert_eq!(f.area().layout_rect, rect);
+            assert_eq!(f.area().config.fixed_height, Some(90.0));
+            assert_eq!(f.area().id, identity);
+            assert_eq!(f.tree.resolve_widget(&handle), Ok(f.node));
+            assert_eq!(f.domains.primary_state().focus_manager.focused(), focus);
+            assert_eq!(f.domains.primary_state().keyboard_mode, mode);
+            assert_eq!(changes.borrow().len(), callbacks);
+            assert!(!f.tree.node(peer_node).unwrap().dirty_layout);
+            assert!(!f.tree.node(peer_node).unwrap().dirty_paint);
+            f.tick(0.020);
+            assert!(!f.tree.node(f.node).unwrap().dirty_layout);
+            assert!(!f.area().layout_dirty.get());
+            assert_eq!(f.tree.resolve_widget(&peer_handle), Ok(peer_node));
+            assert_eq!(f.tree.get_absolute_paint_rect(peer_node), peer_rect);
+            assert_eq!(f.tree.read_widget(&peer_handle, |label| label.text.clone()).unwrap(), "Unchanged peer");
+
+            f.insert();
+            assert_eq!(f.area().text(), "a5");
+            assert_eq!(changes.borrow().len(), callbacks + 1, "the installed callback still emits exactly once for an ordinary edit");
+            assert_eq!(changes.borrow().last().unwrap(), "a5");
+            f.tick(0.030);
+            f.tree
+                .update_widget(&handle, |area, _| {
+                    area.state.ime_pre_composition_snapshot = Some(EditSnapshot {
+                        text:             area.text().to_owned(),
+                        cursor_pos:       area.state.cursor.pos,
+                        selection_anchor: area.state.selection.anchor,
+                        selection_head:   area.state.selection.head,
+                    });
+                    area.state.cursor.preferred_x = Some(19.0);
+                })
+                .unwrap();
+            let version = f.area().state.document.version();
+            let anchors = (f.area().state.cursor.pos, f.area().state.selection.anchor, f.area().state.selection.head, f.area().state.drag_mode);
+            let snap = f.area().smooth_caret.snap;
+            assert!(!f.tree.node(f.node).unwrap().dirty_layout);
+            assert!(!f.tree.update_widget(&handle, |area, effects| area.replace_text("a5", effects)).unwrap());
+            assert!(!f.tree.node(f.node).unwrap().dirty_layout);
+            assert!(!f.area().layout_dirty.get());
+            assert_eq!(f.area().state.document.version(), version);
+            assert_eq!((f.area().state.cursor.pos, f.area().state.selection.anchor, f.area().state.selection.head, f.area().state.drag_mode), anchors);
+            assert_eq!(f.area().state.cursor.preferred_x, Some(19.0));
+            assert_eq!(f.area().state.ime_pre_composition_snapshot.as_ref().unwrap().text, "a5");
+            assert!(f.area().state.undo_history.can_undo());
+            assert_eq!(f.area().smooth_caret.snap, snap);
+            assert_eq!(changes.borrow().len(), callbacks + 1);
+        }
+
+        for legacy in [false, true] {
+            for word in [false, true] {
+                let mut f = Fixture::new(true);
+                let handle = f.tree.widget_handle::<TextArea>(f.node).unwrap();
+                let identity = f.area().id;
+                let changes = Rc::new(Cell::new(0));
+                let observed = changes.clone();
+                f.tree
+                    .update_widget(&handle, |area, _| area.set_on_change(move |_| observed.set(observed.get() + 1)))
+                    .unwrap();
+                f.insert();
+                set_legacy(&mut f, "ab");
+                f.tree
+                    .update_widget(&handle, |area, effects| {
+                        area.state.cursor.pos = 1;
+                        area.state.cursor.preferred_x = Some(27.0);
+                        area.state.selection = Selection { anchor: 1, head: 1 };
+                        area.state.drag_mode = if word {
+                            TextAreaDragMode::Word {
+                                initial: WordBoundary { start: 1, end: 2 },
+                            }
+                        } else {
+                            TextAreaDragMode::Character { anchor: 1 }
+                        };
+                        area.state.ime_pre_composition_snapshot = Some(EditSnapshot {
+                            text:             "ab".into(),
+                            cursor_pos:       1,
+                            selection_anchor: 1,
+                            selection_head:   1,
+                        });
+                        effects.invalidate_layout();
+                    })
+                    .unwrap();
+                f.tick(0.010);
+                assert_eq!(f.area().text(), "ab");
+                let history = (f.area().state.undo_history.can_undo(), f.area().state.undo_history.can_redo());
+                assert!(history.0);
+                let revision = f.area().state.document.version();
+                let callbacks = changes.get();
+                let focus = (f.domains.primary_state().focus_manager.focused(), f.domains.primary_state().keyboard_mode);
+                assert!(!f.tree.node(f.node).unwrap().dirty_layout);
+
+                if legacy {
+                    set_legacy(&mut f, "λx");
+                } else {
+                    assert!(f.tree.update_widget(&handle, |area, effects| area.replace_text("λx", effects)).unwrap());
+                }
+
+                assert_eq!(f.area().text(), "λx");
+                assert_eq!(f.area().state.document.version(), revision + 1);
+                assert_eq!((f.area().state.cursor.pos, f.area().state.selection.anchor, f.area().state.selection.head), (0, 0, 0));
+                assert_eq!(
+                    f.area().state.drag_mode,
+                    if word {
+                        TextAreaDragMode::Word {
+                            initial: WordBoundary { start: 0, end: 2 },
+                        }
+                    } else {
+                        TextAreaDragMode::Character { anchor: 0 }
+                    }
+                );
+                assert_eq!(f.area().state.cursor.preferred_x, if legacy { Some(27.0) } else { None });
+                assert_eq!((f.area().state.undo_history.can_undo(), f.area().state.undo_history.can_redo()), if legacy { history } else { (false, false) });
+                assert_eq!(f.area().state.ime_pre_composition_snapshot.as_ref().map(|snapshot| snapshot.text.as_str()), if legacy { Some("ab") } else { None });
+                assert!(f.tree.node(f.node).unwrap().dirty_layout);
+                assert_eq!(f.tree.resolve_widget(&handle), Ok(f.node));
+                assert_eq!(f.area().id, identity);
+                assert_eq!((f.domains.primary_state().focus_manager.focused(), f.domains.primary_state().keyboard_mode), focus);
+                assert_eq!(changes.get(), callbacks);
+                f.tick(0.020);
+                f.tree
+                    .update_widget(&handle, |area, effects| {
+                        area.state.cursor.pos = 2;
+                        area.state.selection = Selection { anchor: 2, head: 3 };
+                        area.state.drag_mode = if word {
+                            TextAreaDragMode::Word {
+                                initial: WordBoundary { start: 2, end: 3 },
+                            }
+                        } else {
+                            TextAreaDragMode::Character { anchor: 2 }
+                        };
+                        effects.invalidate_layout();
+                    })
+                    .unwrap();
+                f.tick(0.030);
+                let revision = f.area().state.document.version();
+                let anchors = (f.area().state.cursor.pos, f.area().state.selection.anchor, f.area().state.selection.head, f.area().state.drag_mode);
+                assert!(!f.tree.node(f.node).unwrap().dirty_layout);
+
+                if legacy {
+                    set_legacy(&mut f, "λx");
+                } else {
+                    assert!(!f.tree.update_widget(&handle, |area, effects| area.replace_text("λx", effects)).unwrap());
+                }
+
+                assert_eq!(f.area().state.document.version(), revision + u64::from(legacy));
+                assert_eq!(f.tree.node(f.node).unwrap().dirty_layout, legacy);
+                assert_eq!((f.area().state.cursor.pos, f.area().state.selection.anchor, f.area().state.selection.head, f.area().state.drag_mode), anchors);
+                assert_eq!((f.area().state.undo_history.can_undo(), f.area().state.undo_history.can_redo()), if legacy { history } else { (false, false) });
+                assert_eq!(f.area().state.ime_pre_composition_snapshot.as_ref().map(|snapshot| snapshot.text.as_str()), if legacy { Some("ab") } else { None });
+                assert_eq!(f.tree.resolve_widget(&handle), Ok(f.node));
+                assert_eq!(f.area().id, identity);
+                assert_eq!(changes.get(), callbacks);
+            }
+        }
     }
 
     #[test]

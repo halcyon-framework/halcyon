@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Project TODO Notes and Tags through retained typed widget properties.
+
 - Mount TODO's project tree through the standard consumed TreeView construction recipe.
 
 - Synchronize TODO Project and Priority choices directly through their typed mounted handles.

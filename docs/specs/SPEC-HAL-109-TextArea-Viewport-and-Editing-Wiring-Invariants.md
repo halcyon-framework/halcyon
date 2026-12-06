@@ -1456,3 +1456,31 @@ programmatic projection. The real form consumer must demonstrate Notes
 reaching its draft and Apply/Cancel through normal settlement without widget
 polling. Existing text, viewport, capture and caret behavior stays qualified
 at its existing owner.
+
+## 19. Retained programmatic text projection
+
+**Status: Binding, additive source API.**
+
+TextArea::replace_text accepts a borrowed complete &str value and the borrow-scoped
+HAL-407 WidgetInvalidation supplied by update_widget, returning bool for actual
+content change. This is an equivalent required invalidation context under
+HAL-158B. Equal bytes return false without changing document revision, editing
+state or dirtiness. A changed value is installed completely and synchronously,
+reports local layout invalidation and returns true. The installed widget,
+configuration, callback and concrete mount remain the same. The older set_text preserves its signature, revision/invalidation and history policy; all full-text runtime replacement paths enforce the same HAL-107 legal-anchor invariant. Construction APIs retain their existing contracts.
+
+This whole-document projection is not a user edit and emits no on_change.
+Retain existing cursor/selection and active selection-drag byte anchors where
+valid; clamp an invalid anchor to the new length and then the preceding UTF-8
+character boundary. Clear preferred horizontal caret position. Clear undo/redo
+history and any IME pre-composition snapshot from the previous document.
+Invalidate the owned text-layout cache, snap the visual caret, reset the
+existing wholesale-replacement visual origin, and request normal focus
+visibility recomputation. Retain the scroll object and current offset for the
+existing layout owner's normal clamp. Do not assign authoritative geometry,
+replace the widget, alter focus/Capture, manufacture input or create a second
+scroll owner. Equal text preserves all of this state, including history/IME.
+
+TODO uses this property through its retained typed Notes handle for same-task
+model publication and Cancel. A real different-task retarget still retires the
+old inner field session through its existing owner.

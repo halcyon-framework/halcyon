@@ -644,3 +644,26 @@ extend to stock Dark through HAL-012's corresponding palette.
 Preserve actual geometry, value/transaction ownership, filtering,
 availability, close/removal and custom/disabled/flash fallbacks.
 No new input or selection owner.
+
+# 24. Retained programmatic selection projection
+
+**Status: Binding, additive source API.**
+
+TagInput::set_selection accepts an item-ID slice and the borrow-scoped HAL-407
+WidgetInvalidation supplied by update_widget, returning bool for actual
+selection change. Normalize with the existing with_selection rules: include
+only known items, retain first-occurrence order, remove duplicates and permit
+disabled known IDs. Do not add a max-selection clamp or custom entries.
+The complete normalized ordered selection replaces committed and working
+sets/order together. Equal ordered selection returns false and leaves all
+state and dirtiness unchanged. Change marks existing inline layout dirty,
+reports local layout invalidation and returns true without on_change.
+
+This is pure host value state under HAL-101 §2.5.3, not an inline editor
+operation. Preserve the actual composite relation, child mount, query,
+cursor/selection, undo/IME, popup/highlight/scroll, callbacks and configuration.
+Do not mutate or borrow a child Widget, refilter the query, close/reopen the
+popup, acquire or release focus/Capture, route input, or add an owner context.
+User selection policy and its existing immediate callback/commit remain
+unchanged. TODO publishes same-task Tags through its retained typed handle;
+different-task retargeting retains its existing field-session retirement.

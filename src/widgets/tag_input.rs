@@ -18,7 +18,7 @@ use crate::{
         paragraph::TextAlign,
         theme::{ControlChromeCategory, ControlChromeState},
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
-        widget_tree::{NodeId, OverlayHitRegion},
+        widget_tree::{NodeId, OverlayHitRegion, WidgetInvalidation},
     },
     renderer::path::{Path, StrokeParams},
     utils::id::{TreeWidgetId, WidgetInternalId},
@@ -522,17 +522,41 @@ impl TagInput {
     }
 
     pub fn with_selection(mut self, ids: &[u64]) -> Self {
-        self.committed_set.clear();
-        self.committed_order.clear();
-        for &id in ids {
-            let entry = TagEntry::Item(id);
-            if self.items.iter().any(|it| it.id == id) && self.committed_set.insert(entry.clone()) {
-                self.committed_order.push(entry);
-            }
-        }
+        (self.committed_set, self.committed_order) = self.normalized_selection(ids);
         self.working_set = self.committed_set.clone();
         self.working_order = self.committed_order.clone();
         self
+    }
+
+    fn normalized_selection(&self, ids: &[u64]) -> (HashSet<TagEntry>, Vec<TagEntry>) {
+        let mut selected = HashSet::new();
+        let mut order = Vec::new();
+        for &id in ids {
+            let entry = TagEntry::Item(id);
+            if self.items.iter().any(|it| it.id == id) && selected.insert(entry.clone()) {
+                order.push(entry);
+            }
+        }
+        (selected, order)
+    }
+
+    /// Project known item IDs without an edit or callback (HAL-276 §24).
+    /// Uses construction normalization, including disabled IDs and first-occurrence
+    /// order. Equal order has no effects. This pure-host property preserves the
+    /// registered inline editor, query, popup and all interaction authority.
+    pub fn set_selection(&mut self, ids: &[u64], invalidation: &mut WidgetInvalidation) -> bool {
+        let (selected, order) = self.normalized_selection(ids);
+        if order == self.committed_order {
+            return false;
+        }
+
+        self.committed_set = selected;
+        self.committed_order = order;
+        self.working_set = self.committed_set.clone();
+        self.working_order = self.committed_order.clone();
+        self.inline_layout_dirty = true;
+        invalidation.invalidate_layout();
+        true
     }
 
     pub fn with_policy(mut self, policy: TagInputPolicy) -> Self {
@@ -2588,6 +2612,175 @@ mod pointer_hit_tests {
             assert!(self.frame().visual_changed);
             assert!(self.retained.overlay_fragment(self.owner(self.tags)).is_none_or(|fragment| fragment.is_empty()), "retained output must remove the popup");
         }
+    }
+
+    #[test]
+    fn retained_property_projection_tag_input_preserves_inline_owner() {
+        use crate::core::event::UiInteractionPolicy;
+
+        let mut f = OutsidePressFixture::new(TagCreationMode::Hybrid, UiInteractionPolicy::NavigationAndCapture);
+        let handle = f.tree.widget_handle::<TagInput>(f.tags).unwrap();
+        let relation = f.tree.composite_editor_id(f.owner(f.tags)).unwrap();
+        let child = f.tree.children(f.tags)[0];
+        let child_handle = f.tree.widget_handle::<crate::widgets::text_field::TextField>(child).unwrap();
+        f.tree
+            .update_widget(&handle, |tags, effects| {
+                tags.items.push(TagItem {
+                    id:      3,
+                    label:   "Gamma".into(),
+                    group:   None,
+                    enabled: false,
+                });
+                tags.max_selections = Some(1);
+                effects.invalidate_layout();
+            })
+            .unwrap();
+        f.frame();
+        let snapshot = f.tree.composite_editor_snapshot(&relation).unwrap();
+        assert!(!f.tree.node(f.tags).unwrap().dirty_layout);
+        assert!(
+            f.tree
+                .update_widget(&handle, |tags, effects| tags.set_selection(&[3, 2, 3, 999, 1], effects))
+                .unwrap()
+        );
+        assert_eq!(f.tag().committed_entries(), &[TagEntry::Item(3), TagEntry::Item(2), TagEntry::Item(1)]);
+        assert_eq!(f.tag().committed_order, f.tag().working_order);
+        assert_eq!(f.tag().committed_set, f.tag().working_set);
+        assert!(!f.tag().popup_open);
+        assert!(f.tree.node(f.tags).unwrap().dirty_layout);
+        assert_eq!(f.tree.composite_editor_snapshot(&relation).unwrap(), snapshot);
+        assert_eq!(f.changes.get(), 0);
+        f.frame();
+        assert!(!f.tree.node(f.tags).unwrap().dirty_layout);
+        let inline_dirty = f.tag().inline_layout_dirty;
+        assert!(
+            !f.tree
+                .update_widget(&handle, |tags, effects| tags.set_selection(&[3, 2, 1, 2, 999], effects))
+                .unwrap()
+        );
+        assert!(!f.tree.node(f.tags).unwrap().dirty_layout);
+        assert_eq!(f.tag().inline_layout_dirty, inline_dirty);
+        assert!(f.tree.update_widget(&handle, |tags, effects| tags.set_selection(&[], effects)).unwrap());
+        assert!(f.tag().committed_entries().is_empty());
+        f.frame();
+
+        f.click(f.tags, f.root);
+        f.frame();
+        assert!(f.tag().popup_open);
+        f.type_text("a");
+        f.send(
+            FusedInputEvent::KeyDown {
+                window_id:    WindowId::PRIMARY,
+                time:         Instant::now(),
+                key_code:     KeyCode::Left,
+                physical_key: PhysicalKeyCode::ArrowLeft,
+                reservation:  None,
+                modifiers:    Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                },
+                repeat:       false,
+            },
+            f.root,
+        );
+        let snapshot = f.tree.composite_editor_snapshot(&relation).unwrap();
+        assert_eq!(snapshot.text, "a");
+        assert_ne!(snapshot.selection_anchor, snapshot.selection_focus);
+        let popup = (f.tag().popup_open, f.tag().highlighted_index, f.tag().popup_scroll_row);
+        let filtered = f.tag().filtered_ids.clone();
+        let keyboard = (f.domains.primary_state().focus_manager.focused(), f.domains.primary_state().keyboard_mode);
+        assert!(
+            f.tree
+                .update_widget(&handle, |tags, effects| tags.set_selection(&[3, 1, 3, 999], effects))
+                .unwrap()
+        );
+        assert_eq!(f.tag().committed_entries(), &[TagEntry::Item(3), TagEntry::Item(1)]);
+        assert_eq!(f.tree.composite_editor_snapshot(&relation).unwrap(), snapshot);
+        assert_eq!((f.tag().popup_open, f.tag().highlighted_index, f.tag().popup_scroll_row), popup);
+        assert_eq!(f.tag().filtered_ids, filtered);
+        assert_eq!((f.domains.primary_state().focus_manager.focused(), f.domains.primary_state().keyboard_mode), keyboard);
+        f.frame();
+        assert_eq!(f.tree.composite_editor_snapshot(&relation).unwrap(), snapshot);
+        assert!(!f.tree.node(f.tags).unwrap().dirty_layout);
+        assert!(!f.tree.update_widget(&handle, |tags, effects| tags.set_selection(&[3, 1], effects)).unwrap());
+        assert!(!f.tree.node(f.tags).unwrap().dirty_layout);
+        assert_eq!(f.tree.composite_editor_id(f.owner(f.tags)).unwrap(), relation);
+        assert_eq!(f.tree.resolve_widget(&child_handle), Ok(child));
+        assert_eq!(f.changes.get(), 0);
+        let command = Modifiers {
+            meta: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            ..Modifiers::default()
+        };
+        f.send(
+            FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time:      Instant::now(),
+                text:      "z".into(),
+                modifiers: command,
+            },
+            f.root,
+        );
+        assert_eq!(f.tree.composite_editor_snapshot(&relation).unwrap().text, "", "programmatic selection must retain inline undo history");
+        assert_eq!(f.changes.get(), 0);
+
+        assert!(f.tree.update_widget(&handle, |tags, effects| tags.set_selection(&[], effects)).unwrap());
+        assert!(f.tag().committed_entries().is_empty());
+        f.frame();
+        assert!(!f.tree.node(f.tags).unwrap().dirty_layout);
+        assert!(!f.tree.update_widget(&handle, |tags, effects| tags.set_selection(&[], effects)).unwrap());
+        assert!(!f.tree.node(f.tags).unwrap().dirty_layout);
+        assert_eq!(f.tree.composite_editor_id(f.owner(f.tags)).unwrap(), relation);
+        assert_eq!(f.tree.resolve_widget(&child_handle), Ok(child));
+        assert_eq!(f.changes.get(), 0);
+        assert!(f.tag().enabled);
+        let popup = f.tag().popup_geometry(f.tree.get_absolute_paint_rect(f.tags).unwrap()).unwrap().popup;
+        f.click_point(Point::new(popup.x + 20.0, popup.y + ROW_HEIGHT * 0.5), f.root);
+        assert_eq!(f.tag().committed_entries(), &[TagEntry::Item(1)]);
+        assert_eq!(f.changes.get(), 1, "ordinary selection still uses the installed callback once");
+        assert_eq!(f.tree.resolve_widget(&handle), Ok(f.tags));
+        assert_eq!(f.tree.resolve_widget(&child_handle), Ok(child));
+
+        let changes = std::rc::Rc::new(Cell::new(0));
+        let observed = changes.clone();
+        let items = f.tag().items.clone();
+        let disabled = f.tree.add_child(
+            f.root,
+            Box::new(
+                TagInput::new()
+                    .with_items(items)
+                    .with_selection(&[1])
+                    .with_enabled(false)
+                    .on_change(move |_| observed.set(observed.get() + 1)),
+            ),
+            None,
+            0,
+        );
+        let disabled_handle = f.tree.widget_handle::<TagInput>(disabled).unwrap();
+        let disabled_relation = f.tree.composite_editor_id(f.owner(disabled)).unwrap();
+        let disabled_child = f.tree.children(disabled)[0];
+        let disabled_child_handle = f.tree.widget_handle::<crate::widgets::text_field::TextField>(disabled_child).unwrap();
+        f.frame();
+        let disabled_snapshot = f.tree.composite_editor_snapshot(&disabled_relation).unwrap();
+        assert!(
+            f.tree
+                .update_widget(&disabled_handle, |tags, effects| tags.set_selection(&[3, 2, 1, 3, 999], effects))
+                .unwrap()
+        );
+        assert_eq!(f.tree.read_widget(&disabled_handle, TagInput::committed_ids).unwrap(), [3, 2, 1]);
+        assert!(!f.tree.read_widget(&disabled_handle, |tags| tags.enabled).unwrap());
+        assert_eq!(f.tree.composite_editor_snapshot(&disabled_relation).unwrap(), disabled_snapshot);
+        f.frame();
+        assert!(!f.tree.node(disabled).unwrap().dirty_layout);
+        assert!(
+            !f.tree
+                .update_widget(&disabled_handle, |tags, effects| tags.set_selection(&[3, 2, 1], effects))
+                .unwrap()
+        );
+        assert!(!f.tree.node(disabled).unwrap().dirty_layout);
+        assert_eq!(f.tree.composite_editor_id(f.owner(disabled)).unwrap(), disabled_relation);
+        assert_eq!(f.tree.resolve_widget(&disabled_child_handle), Ok(disabled_child));
+        assert_eq!(changes.get(), 0);
     }
 
     #[test]

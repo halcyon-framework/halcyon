@@ -429,25 +429,15 @@ impl Fields {
             .expect("current inspector estimate");
         }
 
-        // WARNING: Widget replacement preserves the node but retires its handle; recapture it before the next access.
-        if old.tags != task.tags
-            && !tree
-                .read_widget(&self.tags, |tags| tags.committed_ids().into_iter().eq(task.tags.iter().map(|id| *id as u64)))
-                .expect("current inspector tags")
-        {
-            let node = tree.resolve_widget(&self.tags).expect("current tags replacement target");
-            tree.replace_widget_only(node, Box::new(tags(self.values.tags.writer(), &task)));
-            self.tags = tree.widget_handle(node).expect("replacement tags mount");
+        if old.tags != task.tags {
+            let ids = task.tags.iter().map(|id| *id as u64).collect::<Vec<_>>();
+            tree.update_widget(&self.tags, |tags, invalidation| tags.set_selection(&ids, invalidation))
+                .expect("current inspector tags");
         }
 
-        if old.notes != task.notes
-            && tree
-                .read_widget(&self.notes, |notes| notes.text() != task.notes)
-                .expect("current inspector notes")
-        {
-            let node = tree.resolve_widget(&self.notes).expect("current notes replacement target");
-            tree.replace_widget_only(node, Box::new(notes(self.values.notes.writer(), &task)));
-            self.notes = tree.widget_handle(node).expect("replacement notes mount");
+        if old.notes != task.notes {
+            tree.update_widget(&self.notes, |notes, invalidation| notes.replace_text(&task.notes, invalidation))
+                .expect("current inspector notes");
         }
 
         if old.completed != task.completed {
@@ -708,7 +698,9 @@ mod tests {
     }
 
     #[test]
-    fn typed_inspector_replacements_retire_original_handles_without_replacing_the_form() {
+    fn typed_inspector_projection_keeps_notes_and_tags_mounts() {
+        use halcyon::core::app::{AppContext, ModalStack, ScreenStack};
+
         let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 12, 4).unwrap())));
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
@@ -721,29 +713,63 @@ mod tests {
         let old_tags = form.fields.tags.clone();
         let notes_node = tree.resolve_widget(&old_notes).unwrap();
         let tags_node = tree.resolve_widget(&old_tags).unwrap();
+        let notes_parent = tree.parent(notes_node);
+        let tags_parent = tree.parent(tags_node);
+        let children = tree.children(tags_node);
+        assert_eq!(children.len(), 1, "the ordinary mounted TagInput has its real inline child");
+        let child = children[0];
+        let inline = tree.widget_handle::<halcyon::widgets::text_field::TextField>(child).unwrap();
+        let child_identity = tree.widget_id_for_node(child).unwrap();
+        let original = model.borrow().draft(id).unwrap().clone();
         let replacement_tags = vec![TagId::Finance, TagId::Design];
 
         {
             let mut planner = model.borrow_mut();
-            assert!(planner.edit(id, Edit::Notes("Projected notes\nremain editable".into())));
+            assert!(planner.edit(id, Edit::Notes("Projected notes\nremain editable λ 日本語".into())));
             assert!(planner.edit(id, Edit::Tags(replacement_tags.clone())));
         }
 
         form.project(&mut tree, &model, id);
 
-        assert!(tree.resolve_widget(&old_notes).is_err());
-        assert!(tree.resolve_widget(&old_tags).is_err());
+        assert_eq!(tree.resolve_widget(&old_notes), Ok(notes_node), "same-task Notes projection retains its concrete mount");
+        assert_eq!(tree.resolve_widget(&old_tags), Ok(tags_node), "same-task Tags projection retains its concrete mount");
+        assert_eq!(form.fields.notes, old_notes);
+        assert_eq!(form.fields.tags, old_tags);
         assert_eq!(tree.resolve_widget(&form.fields.notes), Ok(notes_node));
         assert_eq!(tree.resolve_widget(&form.fields.tags), Ok(tags_node));
-        assert_eq!(tree.read_widget(&form.fields.notes, |notes| notes.text().to_owned()).unwrap(), "Projected notes\nremain editable");
+        assert_eq!(tree.read_widget(&form.fields.notes, |notes| notes.text().to_owned()).unwrap(), "Projected notes\nremain editable λ 日本語");
         assert_eq!(tree.read_widget(&form.fields.tags, TagInput::committed_ids).unwrap(), replacement_tags.iter().map(|id| *id as u64).collect::<Vec<_>>());
         assert_eq!(form.root, outer);
         assert_eq!(form.fields.root, fields);
         assert_eq!(form.fields.name, name);
+        assert_eq!(tree.parent(notes_node), notes_parent);
+        assert_eq!(tree.parent(tags_node), tags_parent);
+        assert_eq!(tree.children(tags_node), children);
+        assert_eq!(tree.resolve_widget(&inline), Ok(child));
+        assert_eq!(tree.widget_id_for_node(child), Some(child_identity));
+        let mut app = AppContext::new(super::super::super::todo_theme(false));
+        let (mut screens, mut modals) = (ScreenStack::new(), ModalStack::new());
+        let cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
+        let revision = model.borrow().editor_revision();
+        assert!(form.drain(&cx).edits.is_empty(), "projection cannot feed model edits back through installed sinks");
+        assert_eq!(model.borrow().editor_revision(), revision);
 
         let current = (form.fields.notes.clone(), form.fields.tags.clone());
         form.project(&mut tree, &model, id);
         assert_eq!((form.fields.notes.clone(), form.fields.tags.clone()), current);
+        assert_eq!(tree.resolve_widget(&inline), Ok(child));
+        assert!(form.drain(&cx).edits.is_empty());
+
+        model.borrow_mut().cancel(id);
+        form.project(&mut tree, &model, id);
+        assert_eq!((form.fields.notes.clone(), form.fields.tags.clone()), current);
+        assert_eq!(tree.read_widget(&old_notes, |notes| notes.text().to_owned()).unwrap(), original.notes);
+        assert_eq!(tree.read_widget(&old_tags, TagInput::committed_ids).unwrap(), original.tags.iter().map(|id| *id as u64).collect::<Vec<_>>());
+        assert_eq!(tree.resolve_widget(&inline), Ok(child));
+        assert_eq!(tree.widget_id_for_node(child), Some(child_identity));
+        assert_eq!(form.root, outer);
+        assert_eq!(form.fields.name, name);
+        assert!(form.drain(&cx).edits.is_empty());
     }
 
     #[test]
