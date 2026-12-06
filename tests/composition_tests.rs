@@ -2,7 +2,7 @@
 
 use halcyon::{
     core::{
-        composition::{Mount, MountError, build, flex, list_view, modal_frame, mount, widget},
+        composition::{Mount, MountError, build, flex, list_view, modal_frame, mount, tree_view, widget},
         layout::{Constraints, FlexParams, LayoutResult},
         math::RectF,
         rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
@@ -16,17 +16,188 @@ use std::{any::Any, cell::Cell, rc::Rc};
 
 use halcyon::{
     core::scroll_link::ScrollAxis,
+    engines::hierarchical::NodeMeta,
     widgets::{
         list_view::{ListView, ListViewBody, ListViewFooter},
         scroll_area::ScrollArea,
         tabular_view::{
-            column::ColumnId,
+            column::{Column, ColumnId, ColumnModel},
             data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
             row::RowId,
             view_config::{ViewConfigKey, ViewConfigStore},
         },
+        tree_view::{TreeView, TreeViewBody, TreeViewFooter},
     },
 };
+
+fn configured_tree() -> TreeView {
+    let mut view = TreeView::new();
+    view.set_tree_data(vec![
+        NodeMeta {
+            node_id:      1,
+            parent_index: None,
+            depth:        0,
+            has_children: true,
+            label:        "Root".into(),
+        },
+        NodeMeta {
+            node_id:      2,
+            parent_index: Some(0),
+            depth:        1,
+            has_children: false,
+            label:        "First".into(),
+        },
+        NodeMeta {
+            node_id:      3,
+            parent_index: Some(0),
+            depth:        1,
+            has_children: false,
+            label:        "Second".into(),
+        },
+    ]);
+    let name = ColumnId::from_raw(1);
+    let mut columns = ColumnModel::new();
+    columns.push(Column::with_id(name, 240.0).with_min_width(120.0));
+    view.set_columns(columns);
+    view.set_tree_column(name);
+    view.set_column_title(name, "Name");
+    view.set_row_height(27.0);
+    view.set_footer_height(17.0);
+    view.expand(0);
+    view
+}
+
+fn tree_topology(tree: &WidgetTree, host: NodeId, axis: ScrollAxis) {
+    let children = tree.children(host);
+    assert_eq!(children.len(), 2);
+    let scroll = tree.node(children[0]).unwrap().widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+    assert_eq!(scroll.supported_scroll_axis(), axis);
+    assert!(tree.node(children[1]).unwrap().widget().as_any().is::<TreeViewFooter>());
+    let body = tree.children(children[0]);
+    assert_eq!(body.len(), 1);
+    assert_eq!(scroll.content(), body[0]);
+    assert!(tree.node(body[0]).unwrap().widget().as_any().is::<TreeViewBody>());
+    for internal in [children[0], body[0], children[1]] {
+        assert_eq!(tree.node(internal).unwrap().z_order, 0);
+        assert_eq!(tree.node(internal).unwrap().flex, FlexParams::default());
+    }
+}
+
+#[test]
+fn tree_view_recipe_installs_closed_roles_with_default_and_explicit_placement() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let missing = NodeId(usize::MAX);
+    {
+        let _phase = PaintAuthorityGuard::enter();
+        assert!(matches!(mount(&mut tree, missing, tree_view(configured_tree()).capture()), Err(MountError::WrongPhase)));
+    }
+    assert!(matches!(mount(&mut tree, missing, tree_view(configured_tree())), Err(MountError::ParentMissing { .. })));
+    assert_eq!(tree.node_count(), 1);
+
+    let (layout, ((), captured)) = mount(
+        &mut tree,
+        root,
+        flex(
+            Flex::column(),
+            (
+                tree_view(configured_tree()),
+                tree_view(configured_tree())
+                    .with_horizontal_scrollbar(false)
+                    .with_z_order(-1)
+                    .with_flex(FlexParams::fixed(60.0))
+                    .capture()
+                    .with_horizontal_scrollbar(true)
+                    .with_z_order(7)
+                    .with_flex(FlexParams::flexible(1.0)),
+            ),
+        )
+        .capture(),
+    )
+    .unwrap();
+    let hosts = tree.children(tree.resolve_widget(&layout).unwrap());
+    assert_eq!(tree.node_count(), 10, "only the two closed assemblies and their ordinary parents");
+    tree_topology(&tree, hosts[0], ScrollAxis::Vertical);
+    tree_topology(&tree, hosts[1], ScrollAxis::Both);
+    assert_eq!(tree.resolve_widget(&captured), Ok(hosts[1]));
+    assert_eq!(tree.node(hosts[0]).unwrap().flex, FlexParams::default());
+    assert_eq!(tree.node(hosts[0]).unwrap().z_order, 0);
+    assert_eq!(tree.node(hosts[1]).unwrap().flex, FlexParams::flexible(1.0));
+    assert_eq!(tree.node(hosts[1]).unwrap().z_order, 7);
+
+    let last = mount(
+        &mut tree,
+        root,
+        tree_view(configured_tree())
+            .with_horizontal_scrollbar(true)
+            .with_horizontal_scrollbar(false)
+            .with_z_order(9)
+            .with_z_order(2)
+            .with_flex(FlexParams::fixed(31.0))
+            .capture(),
+    )
+    .unwrap();
+    let host = tree.resolve_widget(&last).unwrap();
+    tree_topology(&tree, host, ScrollAxis::Vertical);
+    assert_eq!(tree.node_count(), 14);
+    assert_eq!(tree.node(host).unwrap().z_order, 2);
+    assert_eq!(tree.node(host).unwrap().flex, FlexParams::fixed(31.0));
+    drop(last);
+    assert!(tree.node(host).is_some(), "dropping identity does not remove the assembly");
+}
+
+#[test]
+fn tree_view_recipe_preserves_configured_views_shared_substrate_and_retirement() {
+    let left = configured_tree();
+    left.hts_mut().set_viewport_height(160.0);
+    left.selection_state_mut().selected_keys.insert(2);
+    left.selection_state_mut().focus_key = Some(2);
+    let shared = left.hts_handle();
+    let left_id = left.id();
+    let link = left.horizontal_scroll_link();
+    link.set(37.0);
+    let freeze = left.horizontal_scroll_freeze();
+    freeze.set(true);
+    let mut right = TreeView::with_hts(shared.clone());
+    right.set_header_visible(false);
+    right.set_tree_column(ColumnId::from_raw(1));
+    right.set_column_title(ColumnId::from_raw(1), "Shared hierarchy");
+    right.selection_state_mut().selected_keys.insert(3);
+    right.selection_state_mut().focus_key = Some(3);
+    let right_id = right.id();
+    let rows = shared.borrow_mut().visible_rows().into_iter().map(|row| row.node_id).collect::<Vec<_>>();
+    assert_eq!(rows, [1, 2, 3], "the authored root is expanded before installation");
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::row()), None, 0);
+    let (left, right) = mount(&mut tree, root, flex(Flex::row(), (tree_view(left).capture(), tree_view(right).capture()))).unwrap();
+    let left_node = tree.resolve_widget(&left).unwrap();
+    let right_node = tree.resolve_widget(&right).unwrap();
+    assert_ne!(left_node, right_node);
+    assert_ne!(left_id, right_id);
+    assert_eq!(tree.read_widget(&left, Widget::id), Ok(left_id));
+    assert_eq!(tree.read_widget(&right, Widget::id), Ok(right_id));
+    for handle in [&left, &right] {
+        assert!(tree.read_widget(handle, |view| Rc::ptr_eq(&view.hts_handle(), &shared)).unwrap());
+        assert_eq!(tree.read_widget(handle, |view| view.hts().row_height()), Ok(27.0));
+        assert_eq!(tree.read_widget(handle, |view| view.hts_mut().visible_rows().into_iter().map(|row| row.node_id).collect::<Vec<_>>()), Ok(rows.clone()));
+    }
+    assert!(tree.read_widget(&left, TreeView::header_visible).unwrap());
+    assert!(!tree.read_widget(&right, TreeView::header_visible).unwrap());
+    assert_eq!(tree.read_widget(&left, |view| view.horizontal_scroll_link().get()), Ok(37.0));
+    assert_eq!(tree.read_widget(&right, |view| view.horizontal_scroll_link().get()), Ok(0.0));
+    assert!(tree.read_widget(&left, |view| Rc::ptr_eq(&view.horizontal_scroll_freeze(), &freeze)).unwrap());
+    assert_eq!(tree.read_widget(&left, |view| (view.selection_state().focus_key, view.selection_state().selected_keys.clone())), Ok((Some(2), [2].into())));
+    assert_eq!(tree.read_widget(&right, |view| (view.selection_state().focus_key, view.selection_state().selected_keys.clone())), Ok((Some(3), [3].into())));
+
+    tree.remove_node(left_node);
+    assert_eq!(tree.resolve_widget(&left), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&right), Ok(right_node));
+    assert_eq!(tree.read_widget(&right, Widget::id), Ok(right_id));
+    assert!(tree.read_widget(&right, |view| Rc::ptr_eq(&view.hts_handle(), &shared)).unwrap());
+    assert_eq!(tree.read_widget(&right, |view| view.selection_state().focus_key), Ok(Some(3)));
+    tree_topology(&tree, right_node, ScrollAxis::Vertical);
+}
 
 struct ListSource(Vec<RowId>);
 impl DataSource for ListSource {

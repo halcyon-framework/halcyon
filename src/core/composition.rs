@@ -1,4 +1,4 @@
-//! Consumed construction recipes for retained Widget/Flex/ListView subtrees and modal frames.
+//! Consumed construction recipes for retained Widget/Flex/ListView/TreeView subtrees and modal frames.
 //!
 //! This unreleased source API uses the existing tree installation and layout
 //! owners. Recipes own configuration until [`mount`] consumes it. Only an
@@ -40,6 +40,7 @@ use crate::{
         modal_frame::ModalFrame,
         scroll_area::ScrollArea,
         tabular_view::data_adapter::DataSource,
+        tree_view::TreeView,
     },
 };
 use std::{cell::Cell, fmt, marker::PhantomData, rc::Rc};
@@ -235,6 +236,83 @@ impl<S: DataSource + 'static> CapturedListViewRecipe<S> {
         self.recipe.params = Some(params);
         self
     }
+    /// Forward existing sibling z_order unchanged, preserving capture.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.recipe.z_order = z_order;
+        self
+    }
+}
+
+/// A configured, unassembled TreeView and its ordinary closed assembly.
+pub struct TreeViewRecipe {
+    tree:                 TreeView,
+    horizontal_scrollbar: bool,
+    params:               Option<FlexParams>,
+    z_order:              i16,
+}
+
+/// A closed TreeView recipe returning only the actual host's typed identity.
+pub struct CapturedTreeViewRecipe {
+    recipe: TreeViewRecipe,
+}
+
+/// Prepare a configured TreeView's existing ScrollArea/body/footer assembly
+/// (HAL-408 §15). Supply an unassembled view before taking its body or footer.
+/// Hierarchy, columns, expansion, selection and substrate configuration remain
+/// unchanged, including an explicitly shared substrate and the existing scroll
+/// link/freeze. The horizontal scrollbar defaults to false.
+///
+/// Only `capture()` requests a host handle; dropping that handle does not remove
+/// widgets. Returned capture errors remove the whole new candidate subtree.
+/// Existing construction-invariant panics retain their contracts; the recipe
+/// does not catch them or roll back arbitrary mounting effects.
+pub fn tree_view(tree: TreeView) -> TreeViewRecipe {
+    TreeViewRecipe {
+        tree,
+        horizontal_scrollbar: false,
+        params: None,
+        z_order: 0,
+    }
+}
+
+impl TreeViewRecipe {
+    /// Configure the real body ScrollArea's existing horizontal scrollbar.
+    pub fn with_horizontal_scrollbar(mut self, enabled: bool) -> Self {
+        self.horizontal_scrollbar = enabled;
+        self
+    }
+
+    /// Apply ordinary root placement after installation; the last value wins.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    /// Forward existing sibling z_order unchanged; the last value wins.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+
+    /// Capture only the actual host after complete assembly and wiring.
+    pub fn capture(self) -> CapturedTreeViewRecipe {
+        CapturedTreeViewRecipe { recipe: self }
+    }
+}
+
+impl CapturedTreeViewRecipe {
+    /// Configure the real body ScrollArea, preserving capture and placement.
+    pub fn with_horizontal_scrollbar(mut self, enabled: bool) -> Self {
+        self.recipe.horizontal_scrollbar = enabled;
+        self
+    }
+
+    /// Apply ordinary root placement, preserving capture and scroll settings.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.recipe.params = Some(params);
+        self
+    }
+
     /// Forward existing sibling z_order unchanged, preserving capture.
     pub fn with_z_order(mut self, z_order: i16) -> Self {
         self.recipe.z_order = z_order;
@@ -526,6 +604,38 @@ mod private {
             .wire_content(body);
         Installed { node: root, output: body }
     }
+
+    pub(super) fn install_tree_view(cx: &mut Install<'_>, recipe: TreeViewRecipe) -> Installed<()> {
+        let mut tree_view = recipe.tree;
+        let scroll = ScrollArea::new_unwired()
+            .enable_horizontal_scrollbar(recipe.horizontal_scrollbar)
+            .with_horizontal_scroll_link(tree_view.horizontal_scroll_link())
+            .with_horizontal_freeze(tree_view.horizontal_scroll_freeze())
+            .with_content_owned_vertical_translation();
+        let body = tree_view.create_body_widget();
+        let footer = tree_view.create_footer_widget();
+        let root = insert(cx, tree_view, recipe.params, recipe.z_order);
+        let scroll = insert(&mut Install { tree: cx.tree, parent: root }, scroll, None, 0);
+        let body = insert(
+            &mut Install {
+                tree:   cx.tree,
+                parent: scroll,
+            },
+            body,
+            None,
+            0,
+        );
+        insert(&mut Install { tree: cx.tree, parent: root }, footer, None, 0);
+        cx.tree
+            .node_mut(scroll)
+            .expect("new TreeView ScrollArea")
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .expect("TreeView ScrollArea type")
+            .wire_content(body);
+        Installed { node: root, output: () }
+    }
 }
 
 impl<W: Widget> Mount for WidgetRecipe<W> {
@@ -573,6 +683,30 @@ impl<S: DataSource + 'static> private::Sealed for CapturedListViewRecipe<S> {
                 Err(MountError::Access(error))
             }
         }
+    }
+}
+
+impl Mount for TreeViewRecipe {
+    type Output = ();
+}
+
+impl Mount for CapturedTreeViewRecipe {
+    type Output = WidgetHandle<TreeView>;
+}
+
+impl private::Sealed for TreeViewRecipe {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        Ok(private::install_tree_view(&mut cx, self))
+    }
+}
+
+impl private::Sealed for CapturedTreeViewRecipe {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let installed = private::install_tree_view(&mut cx, self.recipe);
+        private::capture::<TreeView, _>(&mut cx, installed).map(|installed| private::Installed {
+            node:   installed.node,
+            output: installed.output.0,
+        })
     }
 }
 

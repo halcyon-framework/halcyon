@@ -1001,3 +1001,43 @@ Wrong phase and missing-parent admission and MountError remain as section 11. If
 Removing the installed frame through the existing structural owner retires all body handles normally. Dropping outputs does not unmount the frame. The frame does not itself open/close a modal, trap or restore focus, handle Escape/outside dismissal, own actions, or acquire input capture. An ordinary caller still opens a Screen using the existing modal owner.
 
 The required consumer is TODO NewTask: preserve its typed Name/Project binder, validation, real input controls, initial Name focus, Cancel/Create actions and modal lifetime while replacing its old spacer/placeholder Panel appearance with this recipe. Required tests cover nested output identity, real child placement/order, candidate cleanup and retirement, with same-unit tests after production declarations.
+
+## 15. Closed TreeView construction
+
+**Status: Binding, additive construction adapter.**
+
+The ordinary TODO project view supplies a configured TreeView but currently
+manages its required ScrollArea, body, footer, shared scroll link and content
+wiring. The consumed construction API owns this fixed assembly through
+tree_view(TreeView), alongside the existing list_view recipe. The supplied
+TreeView retains all hierarchy, column, expansion, selection and substrate
+configuration. This section adopts only construction of that actual widget,
+not deferred designs in HAL-259 or HAL-337.
+
+The existing composition module exposes TreeViewRecipe and
+CapturedTreeViewRecipe with private fields. tree_view returns the uncaptured
+recipe. Both support consuming with_horizontal_scrollbar(bool),
+with_flex(FlexParams) and with_z_order(i16); capture on the uncaptured recipe
+selects the captured recipe. They use the existing sealed Mount contract,
+returning () and WidgetHandle<TreeView> respectively. Horizontal scrollbar
+defaults to false. Other placement and last-call rules match existing recipes.
+The caller supplies an unassembled TreeView before taking its body/footer.
+
+At the existing structural mounting boundary, after shared phase and parent
+validation, use the supplied TreeView's current horizontal link and freeze.
+Create one ordinary unwired ScrollArea with those same values, the authored
+horizontal scrollbar setting and content-owned vertical translation. Obtain
+the ordinary body and footer once. Insert the supplied TreeView, then its
+ScrollArea as first direct child, the body as sole ScrollArea content, and
+the footer as second direct child. Internal placement retains default
+FlexParams and zero z-order. Wire the body exactly once before first Layout.
+Do not clone or reconstruct the configured TreeView, mint another substrate,
+replay configuration, add a node or create another scroll authority.
+
+Capture only the actual root after complete assembly when requested. A
+returned capture error retires the new root and its entire candidate subtree
+through the existing removal owner; propagate MountError::Access and preserve
+existing siblings. Construction invariant panics keep their current contracts.
+The output retains identity only; dropping it does not remove any widget.
+Legacy direct construction remains supported and the body/footer acquire no
+new public extension capability.

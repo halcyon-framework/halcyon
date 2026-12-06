@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Mount TODO's project tree through the standard consumed TreeView construction recipe.
+
 - Synchronize TODO Project and Priority choices directly through their typed mounted handles.
 
 - Keep deferred widget availability bound to its original mount and use typed availability requests in TODO.
