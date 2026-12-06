@@ -38,10 +38,11 @@ struct RouteSnapshot {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct QualifiedAction {
-    scope:   ActionScopeSnapshot,
-    owner:   ActionProviderId,
-    subject: ActionSubject,
-    request: ActionRequest,
+    scope:         ActionScopeSnapshot,
+    owner:         ActionProviderId,
+    subject:       ActionSubject,
+    request:       ActionRequest,
+    participation: u64,
 }
 
 enum PendingAction {
@@ -53,13 +54,14 @@ enum PendingAction {
 
 #[derive(Clone)]
 struct PublishedClaim {
-    owner:    ActionProviderId,
-    scope:    ActionScopeSnapshot,
-    request:  ActionRequest,
-    subject:  Option<ActionSubject>,
-    result:   Result<Option<Candidate>, ActionRefusal>,
-    revision: u64,
-    used:     Cell<u64>,
+    owner:         ActionProviderId,
+    scope:         ActionScopeSnapshot,
+    request:       ActionRequest,
+    subject:       Option<ActionSubject>,
+    result:        Result<Option<Candidate>, ActionRefusal>,
+    revision:      u64,
+    participation: u64,
+    used:          Cell<u64>,
 }
 
 #[derive(Clone)]
@@ -80,8 +82,9 @@ impl Candidate {
 
 #[derive(Clone, Default)]
 struct LiveProjection {
-    presentation:  Option<ActionProjection>,
-    qualification: Option<QualifiedAction>,
+    presentation:         Option<ActionProjection>,
+    qualification:        Option<QualifiedAction>,
+    source_participation: u64,
 }
 
 struct ButtonExposure {
@@ -406,6 +409,7 @@ fn claim(
     request: &ActionRequest,
     scope: &ActionScopeSnapshot,
     exact_subject: Option<&ActionSubject>,
+    participation: u64,
 ) -> Result<Option<Candidate>, ActionRefusal> {
     match claim {
         ActionClaim::Absent => Ok(None),
@@ -420,6 +424,7 @@ fn claim(
                     owner,
                     subject,
                     request: request.clone(),
+                    participation,
                 },
                 facts,
             }))
@@ -517,7 +522,11 @@ impl AppRoot {
     }
 
     pub(super) fn observe_action_route(&mut self, tree: &WidgetTree, domain: &InteractionDomainState) {
-        let focus = domain.focus_manager.focused().and_then(|owner| tree.concrete_mount(owner));
+        let focus = domain
+            .focus_manager
+            .focused()
+            .filter(|owner| tree.find_node_by_widget_id(*owner).is_some_and(|node| tree.participates_in_frame(node)))
+            .and_then(|owner| tree.concrete_mount(owner));
         let component_revision = focus
             .as_ref()
             .and_then(|mount| tree.find_node_by_widget_id(mount.owner()))
@@ -565,6 +574,18 @@ impl AppRoot {
         if !self.context.semantic_actions.publishing.get() {
             return self.evaluate_action_owner_at(tree, owner, scope, request, subject, false);
         }
+        let participation = match &owner.0 {
+            ActionOwner::Widget(mount) => {
+                let Some(node) = tree
+                    .find_node_by_widget_id(mount.owner())
+                    .filter(|_| tree.concrete_mount(mount.owner()).as_ref() == Some(mount))
+                else {
+                    return Err(ActionRefusal::ObsoleteLifetime);
+                };
+                tree.split_pane_participation_revision(node).ok_or(ActionRefusal::BlockedContext)?
+            }
+            _ => 0,
+        };
         let cached = || {
             self.context
                 .semantic_actions
@@ -573,6 +594,7 @@ impl AppRoot {
                 .iter()
                 .find(|entry| {
                     entry.owner == *owner
+                        && entry.participation == participation
                         && entry.scope == *scope
                         && entry.request == *request
                         && (entry.subject.as_ref() == subject
@@ -604,13 +626,14 @@ impl AppRoot {
         }
         let result = self.evaluate_action_owner_at(tree, owner, scope, request, subject, false);
         self.context.semantic_actions.facts.borrow_mut().push(PublishedClaim {
-            owner:    owner.clone(),
-            scope:    scope.clone(),
-            request:  request.clone(),
-            subject:  subject.cloned(),
-            result:   result.clone(),
+            owner: owner.clone(),
+            scope: scope.clone(),
+            request: request.clone(),
+            subject: subject.cloned(),
+            result: result.clone(),
             revision: self.provider_revision(tree, owner),
-            used:     Cell::new(self.context.semantic_actions.publication),
+            participation,
+            used: Cell::new(self.context.semantic_actions.publication),
         });
         result
     }
@@ -632,6 +655,7 @@ impl AppRoot {
         if !definition.accepts(request) {
             return Err(ActionRefusal::InvalidRequest);
         }
+        let mut participation = 0;
         let found = match &owner.0 {
             ActionOwner::App(lifetime) => {
                 if *lifetime != self.context.semantic_actions.app {
@@ -706,6 +730,7 @@ impl AppRoot {
                 if !tree.is_descendant_or_same(node, root) {
                     return Err(ActionRefusal::BlockedContext);
                 }
+                participation = tree.split_pane_participation_revision(node).ok_or(ActionRefusal::BlockedContext)?;
                 let widget = &tree.node(node).unwrap().widget;
                 if !matches_provider_definition(widget.action_definitions(), definition)? {
                     return Ok(None);
@@ -713,7 +738,7 @@ impl AppRoot {
                 widget.evaluate_action(request, subject)
             }
         };
-        claim(found, owner.clone(), request, scope, subject)
+        claim(found, owner.clone(), request, scope, subject, participation)
     }
 
     fn resolve_action(&self, tree: &WidgetTree, exposure: &ActionExposure, component_path: bool) -> Result<Candidate, ActionRefusal> {
@@ -774,7 +799,14 @@ impl AppRoot {
         evaluate(ActionProviderId(ActionOwner::App(self.context.semantic_actions.app.clone())), None)?.ok_or(ActionRefusal::Absent)
     }
 
-    fn projection(&mut self, tree: &WidgetTree, candidate: Option<Candidate>, previous: &LiveProjection, gate: bool) -> LiveProjection {
+    fn projection(
+        &mut self,
+        tree: &WidgetTree,
+        candidate: Option<Candidate>,
+        previous: &LiveProjection,
+        gate: bool,
+        source_participation: u64,
+    ) -> LiveProjection {
         let Some(mut candidate) = candidate else {
             return LiveProjection::default();
         };
@@ -787,7 +819,8 @@ impl AppRoot {
         let id = candidate.action.request.id();
         let definition = *self.context.registry.definition(id).unwrap();
         let is_enabled = candidate.facts.availability == ActionAvailability::Enabled;
-        let activation = if previous.qualification.as_ref() == Some(&candidate.action)
+        let activation = if previous.source_participation == source_participation
+            && previous.qualification.as_ref() == Some(&candidate.action)
             && let Some(presentation) = &previous.presentation
             && (presentation.facts.availability == ActionAvailability::Enabled) == is_enabled
         {
@@ -835,8 +868,9 @@ impl AppRoot {
             facts: candidate.facts,
         };
         LiveProjection {
-            presentation:  Some(presentation),
+            presentation: Some(presentation),
             qualification: Some(candidate.action),
+            source_participation,
         }
     }
 
@@ -848,7 +882,11 @@ impl AppRoot {
                 None => self.context.invalidate_actions(),
             }
         }
-        self.context.semantic_actions.route.tree_revision = tree.action_revision();
+        let tree_revision = tree.action_revision();
+        if self.context.semantic_actions.route.tree_revision != tree_revision {
+            self.context.semantic_actions.route.tree_revision = tree_revision;
+            self.context.semantic_actions.dirty = true;
+        }
         let revision = self.context.registry.definition_revision();
         if self.context.semantic_actions.observed_registry != revision {
             self.context.semantic_actions.observed_registry = revision;
@@ -900,10 +938,13 @@ impl AppRoot {
             let Some(node) = tree.find_node_by_widget_id(entry.mount.owner()) else {
                 continue;
             };
-            let candidate = self.resolve_action(tree, &entry.exposure, true).ok();
-            let live = self.projection(tree, candidate, &entry.live, entry.gate);
+            let participation = tree.split_pane_participation_revision(node);
+            let live = participation.map_or_else(LiveProjection::default, |participation| {
+                let candidate = self.resolve_action(tree, &entry.exposure, true).ok();
+                self.projection(tree, candidate, &entry.live, entry.gate, participation)
+            });
             let enabled = live.presentation.as_ref().is_some_and(|p| p.facts.availability == ActionAvailability::Enabled);
-            if entry.enabled != Some(enabled) && tree.request_widget_enabled(node, enabled).is_ok() {
+            if participation.is_some() && entry.enabled != Some(enabled) && tree.request_widget_enabled(node, enabled).is_ok() {
                 entry.enabled = Some(enabled);
             }
             if live.presentation != entry.live.presentation
@@ -928,7 +969,7 @@ impl AppRoot {
         for (id, exposure) in bindings {
             let candidate = self.resolve_action(tree, &exposure, true).ok();
             let previous = menu.remove(&id).unwrap_or_default();
-            let live = self.projection(tree, candidate, &previous, true);
+            let live = self.projection(tree, candidate, &previous, true, 0);
             if self.context.menu_model.as_ref().unwrap().managed_projection(id) != live.presentation.as_ref() {
                 self.context.menu_model.as_mut().unwrap().publish_action(id, live.presentation.clone());
             }
@@ -948,10 +989,13 @@ impl AppRoot {
             let open = widget.action_menu_open();
             let gate = !widget.is_disabled();
             let gate_revision = widget.action_gate_revision();
+            let participation = tree.split_pane_participation_revision(node);
             let mut rows = Vec::with_capacity(entry.bindings.len());
             for (id, exposure) in &entry.bindings {
                 let previous = entry.rows.iter().find(|row| row.0 == *id).map(|row| &row.1);
-                let candidate = if open && session == entry.session {
+                let candidate = if participation.is_none() {
+                    None
+                } else if open && session == entry.session {
                     previous.and_then(|live| live.qualification.as_ref()).and_then(|action| {
                         if action.scope != self.action_scope() {
                             return None;
@@ -968,7 +1012,7 @@ impl AppRoot {
                 } else {
                     LiveProjection::default()
                 };
-                rows.push((*id, self.projection(tree, candidate, &previous, gate)));
+                rows.push((*id, self.projection(tree, candidate, &previous, gate, participation.unwrap_or_default())));
             }
             let projections = rows.iter().map(|(id, live)| (*id, live.presentation.clone())).collect();
             if tree
@@ -1140,7 +1184,7 @@ impl AppRoot {
                 continue;
             }
             let candidate = self.resolve_default_action(tree, id, true, &scope).ok();
-            let live = self.projection(tree, candidate, &LiveProjection::default(), true);
+            let live = self.projection(tree, candidate, &LiveProjection::default(), true, 0);
             if let (Some(projection), Some(qualification)) = (&live.presentation, &live.qualification) {
                 self.context.semantic_actions.palette.insert(projection.activation, qualification.clone());
                 self.context.action_palette_projection.push(projection.clone());
@@ -1174,7 +1218,7 @@ impl AppRoot {
         self.context.semantic_actions.chooser_rows.clear();
         for (id, exposure) in bindings {
             let candidate = self.resolve_action(tree, &exposure, true).ok();
-            let live = self.projection(tree, candidate, &LiveProjection::default(), true);
+            let live = self.projection(tree, candidate, &LiveProjection::default(), true, 0);
             if let (Some(projection), Some(qualification)) = (&live.presentation, &live.qualification) {
                 self.context.semantic_actions.palette.insert(projection.activation, qualification.clone());
                 self.context.semantic_actions.chooser_rows.push(ChooserRow {
@@ -1223,7 +1267,7 @@ impl AppRoot {
                         .flatten()
                 })
                 .flatten();
-            row.live = self.projection(tree, candidate, &row.live, true);
+            row.live = self.projection(tree, candidate, &row.live, true, 0);
             if let Some(projection) = &row.live.presentation
                 && projection.facts.availability == ActionAvailability::Enabled
             {
@@ -1372,8 +1416,10 @@ impl AppRoot {
             .evaluate_action_owner_at(tree, &action.owner, &action.scope, &action.request, Some(&action.subject), confirming)
             .and_then(|candidate| candidate.ok_or(ActionRefusal::ObsoleteLifetime))
             .and_then(Candidate::admit);
-        if let Err(reason) = admitted {
-            return ActionOutcome::Rejected(reason);
+        match admitted {
+            Err(reason) => return ActionOutcome::Rejected(reason),
+            Ok(current) if current.participation != action.participation => return ActionOutcome::Rejected(ActionRefusal::BlockedContext),
+            Ok(_) => {}
         }
         self.context.semantic_actions.active_provider = Some(action.owner.clone());
         self.context.semantic_actions.executing = !confirming;
@@ -1500,7 +1546,7 @@ impl AppRoot {
                 PendingAction::Widget(mount, token, session, revision) => {
                     let widget = tree
                         .find_node_by_widget_id(mount.owner())
-                        .filter(|_| tree.concrete_mount(mount.owner()).as_ref() == Some(&mount))
+                        .filter(|node| tree.concrete_mount(mount.owner()).as_ref() == Some(&mount) && tree.participates_in_frame(*node))
                         .and_then(|node| tree.node(node));
                     if let Some(session) = session {
                         widget

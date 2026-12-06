@@ -2561,8 +2561,15 @@ impl Widget for ScrollArea {
     }
 
     fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, _pointer: crate::core::event::PointerId, _reason: crate::core::event::CancellationReason) {
-        if self.auto_hides_scrollbars() && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
+        let thumb_dragging = self.scrollbar_v.dragging || self.scrollbar_h.dragging;
+        let proximity_active = self.proximity.active;
+        if thumb_dragging {
             self.finish_scrollbar_drag();
+        }
+        if proximity_active {
+            self.deactivate_proximity_scroll();
+        }
+        if thumb_dragging || proximity_active {
             cx.invalidate_paint();
         }
     }

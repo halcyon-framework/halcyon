@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Retained SplitPane placement** - Move an auxiliary pane left, bottom or right and resize, collapse or restore it without recreating either pane.
+
 - **Retained modal actions** - Activate a revealed modal's own commands when its covering modal closes, without rebuilding the retained view.
 
 - **Screen action diagnostics** - Report rejected action definitions from base Screens and modals through tracing, preserving the existing registry and dispatch behavior.

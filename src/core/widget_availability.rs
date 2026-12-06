@@ -230,6 +230,7 @@ fn apply_pending_widget_availability_scoped(
         Some(root) => tree.take_pending_widget_availability_in_root(root),
         None => tree.take_pending_widget_availability(),
     };
+    let placements = tree.take_pending_split_pane_placements(root);
     let mut result = AvailabilitySettlement::default();
     let mut prepared = Vec::new();
     for request in requests {
@@ -304,6 +305,7 @@ fn apply_pending_widget_availability_scoped(
             state.focus_manager.rebuild_focus_chain(tree, root);
         }
     }
+    tree.settle_split_pane_placements(root, placements, router, state, text_engine);
     let gate = crate::core::event_router::EventRouter::relative_ingress_gate(state);
     if reconcile_ingress {
         fusion.reconcile_relative_ingress(gate.as_ref());

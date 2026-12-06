@@ -31,6 +31,7 @@ use crate::core::widget_availability::PendingWidgetAvailability;
 pub use crate::core::widget_availability::WidgetAvailabilityError;
 
 mod typed_access;
+use typed_access::PendingSplitPanePlacement;
 pub use typed_access::{WidgetAccessError, WidgetHandle, WidgetInvalidation};
 
 #[cfg(test)]
@@ -325,6 +326,13 @@ pub(crate) enum ResidentCellHost {
     },
 }
 
+// A direct auxiliary child's projection of its installed SplitPane. The
+// revision also retires action exposures across a hide/show in one batch.
+struct SplitPaneParticipation {
+    collapsed: bool,
+    revision:  u64,
+}
+
 pub struct WidgetNode {
     pub(crate) id:                       TreeWidgetId,
     pub key:                             Option<WidgetKey>,
@@ -333,6 +341,7 @@ pub struct WidgetNode {
     pub(crate) first_child:              Option<NodeId>,
     pub(crate) next_sibling:             Option<NodeId>,
     concrete_mount:                      ConcreteWidgetMount,
+    split_pane_participation:            Option<Box<SplitPaneParticipation>>,
     /// HAL-101 internal role: mutable access requires its qualified engine owner.
     pub(crate) composite_editor_child:   bool,
     /// Closed resident family, installed by the existing Phase-2 cell owner.
@@ -454,6 +463,7 @@ impl WidgetNode {
             first_child: None,
             next_sibling: None,
             concrete_mount: ConcreteWidgetMount::unattached(),
+            split_pane_participation: None,
             composite_editor_child: false,
             resident_cell_host: ResidentCellHost::None,
             cell_editor_presentation: Default::default(),
@@ -583,6 +593,7 @@ pub struct WidgetTree {
     tree_lifetime:                             WidgetTreeLifetimeToken,
     next_concrete_mount_generation:            u64,
     pending_widget_availability:               Option<Vec<PendingWidgetAvailability>>,
+    pending_split_pane_placements:             Vec<PendingSplitPanePlacement>,
     // HAL383 §11: only staged concrete mounts, with an explicit text owner.
     // Empty ordinary trees allocate nothing; there is no idle tree scan.
     pending_text_handoffs:                     Option<Vec<PendingTextHandoff>>,
@@ -720,15 +731,15 @@ impl WidgetTree {
     }
 
     pub(crate) fn has_pending_widget_availability(&self) -> bool {
-        self.pending_widget_availability.as_ref().is_some_and(|pending| !pending.is_empty())
+        self.pending_widget_availability.as_ref().is_some_and(|pending| !pending.is_empty()) || !self.pending_split_pane_placements.is_empty()
     }
 
     pub(crate) fn has_pending_widget_availability_in_root(&self, root: NodeId) -> bool {
-        self.pending_widget_availability.as_ref().is_some_and(|pending| {
-            pending
-                .iter()
-                .any(|change| self.find_by_id(change.owner).is_some_and(|node| self.is_descendant_or_same(node, root)))
-        })
+        let belongs = |owner| self.find_by_id(owner).is_some_and(|node| self.is_descendant_or_same(node, root));
+        self.pending_widget_availability
+            .as_ref()
+            .is_some_and(|pending| pending.iter().any(|change| belongs(change.owner)))
+            || self.pending_split_pane_placements.iter().any(|change| belongs(change.owner()))
     }
 
     pub(crate) fn take_pending_widget_availability(&mut self) -> Vec<PendingWidgetAvailability> {
@@ -747,6 +758,131 @@ impl WidgetTree {
         }
         self.pending_widget_availability = (!retained.is_empty()).then_some(retained);
         selected
+    }
+
+    pub(crate) fn settle_split_pane_placements(
+        &mut self,
+        root: Option<NodeId>,
+        requests: Vec<PendingSplitPanePlacement>,
+        router: &mut crate::core::event_router::EventRouter,
+        state: &mut crate::core::event::InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) {
+        for request in requests {
+            let Some((split, auxiliary, current)) = request.resolve(self, root) else {
+                continue;
+            };
+            if request.placement == current {
+                continue;
+            }
+            if !current.collapsed {
+                router.cancel_split_pane_pointer_interaction(self, request.owner(), state);
+                if request.placement.collapsed {
+                    router.retire_split_pane_interaction(self, split, auxiliary, state, text_engine);
+                }
+            }
+            // Lifecycle work above can retire an installation. Only the exact
+            // captured split and children are authorized to publish.
+            let Some((_, auxiliary, current)) = request.resolve(self, root) else {
+                continue;
+            };
+            let collapsed = request.placement.collapsed;
+            if self
+                .update_widget(&request.split, |pane, effects| {
+                    pane.settle_placement(request.placement);
+                    if !current.collapsed || !collapsed {
+                        effects.invalidate_layout();
+                    }
+                })
+                .is_ok()
+                && current.collapsed != collapsed
+            {
+                self.publish_split_pane_participation(auxiliary, collapsed);
+            }
+        }
+    }
+
+    /// Freeze both kinds of availability work before any owner callbacks.
+    pub(crate) fn take_pending_split_pane_placements(&mut self, root: Option<NodeId>) -> Vec<PendingSplitPanePlacement> {
+        let pending = std::mem::take(&mut self.pending_split_pane_placements);
+        let (selected, retained) = pending
+            .into_iter()
+            .partition(|request| root.is_none_or(|root| self.find_by_id(request.owner()).is_none_or(|node| self.is_descendant_or_same(node, root))));
+        self.pending_split_pane_placements = retained;
+        selected
+    }
+
+    fn publish_split_pane_participation(&mut self, auxiliary: NodeId, collapsed: bool) {
+        self.invalidate_actions();
+        let revision = self.action_revision;
+        let node = self.node_mut(auxiliary).expect("qualified SplitPane auxiliary");
+        let participation = node
+            .split_pane_participation
+            .get_or_insert_with(|| Box::new(SplitPaneParticipation { collapsed, revision }));
+        **participation = SplitPaneParticipation { collapsed, revision };
+    }
+
+    /// Recursive traversals can prune at the direct child and skip its branch.
+    pub(crate) fn is_collapsed_split_child(&self, node: NodeId) -> bool {
+        self.node(node)
+            .and_then(|node| node.split_pane_participation.as_deref())
+            .is_some_and(|state| state.collapsed)
+    }
+
+    /// Qualify a direct route and its current participation in one ancestry walk.
+    pub(crate) fn split_pane_participation_revision(&self, node: NodeId) -> Option<u64> {
+        let mut current = Some(node);
+        let mut revision = 0;
+        while let Some(node) = current {
+            let node = self.node(node)?;
+            if let Some(state) = &node.split_pane_participation {
+                if state.collapsed {
+                    return None;
+                }
+                revision = revision.max(state.revision);
+            }
+            current = node.parent;
+        }
+        Some(revision)
+    }
+
+    pub(crate) fn participates_in_frame(&self, node: NodeId) -> bool {
+        self.split_pane_participation_revision(node).is_some()
+    }
+
+    pub(crate) fn retire_split_pane_child_exposures(&mut self, auxiliary: NodeId) {
+        use crate::runtime::actions::ActionOwner;
+
+        let is_excluded = |tree: &Self, owner| tree.find_by_id(owner).is_some_and(|node| tree.is_descendant_or_same(node, auxiliary));
+        let mut activations = std::mem::take(&mut self.action_activations);
+        activations.retain(|(mount, _, _, _)| !is_excluded(self, mount.owner()));
+        self.action_activations = activations;
+
+        let mut requests = std::mem::take(&mut self.component_action_requests);
+        requests.retain(|exposure| {
+            !matches!(exposure.target.0.as_ref(), Some((provider, _)) if
+                matches!(&provider.0, ActionOwner::Widget(mount) if is_excluded(self, mount.owner())))
+        });
+        self.component_action_requests = requests;
+
+        let mut regions = std::mem::take(&mut self.overlay_hit_regions);
+        regions.retain(|entry| {
+            let owner = entry.region.widget_id;
+            if is_excluded(self, owner) {
+                self.mark_paint_dirty_by_widget_id(owner);
+                false
+            } else {
+                true
+            }
+        });
+        self.overlay_hit_regions = regions;
+
+        if self.deferred_focus.is_some_and(|node| self.is_descendant_or_same(node, auxiliary)) {
+            self.deferred_focus = None;
+        }
+        let mut deferred = std::mem::take(&mut self.deferred_focus_sequence);
+        deferred.retain(|node| !self.is_descendant_or_same(*node, auxiliary));
+        self.deferred_focus_sequence = deferred;
     }
 
     fn index_pending_text_handoff(&mut self, node: NodeId) {
@@ -1655,6 +1791,7 @@ impl WidgetTree {
             tree_lifetime:                             WidgetTreeLifetimeToken(Arc::new(())),
             next_concrete_mount_generation:            0,
             pending_widget_availability:               None,
+            pending_split_pane_placements:             Vec::new(),
             pending_text_handoffs:                     None,
             cell_editor_members:                       Vec::new(),
             cell_edges:                                HashMap::new(),
@@ -2046,6 +2183,7 @@ impl WidgetTree {
                 if let Some(pending) = self.pending_widget_availability.as_mut() {
                     pending.retain(|entry| entry.owner != node.id);
                 }
+                self.pending_split_pane_placements.retain(|entry| entry.owner() != node.id);
                 self.remove_button_sdf_request(node.id);
                 self.remove_pending_text_handoff(node.id);
 
@@ -2151,7 +2289,7 @@ impl WidgetTree {
         let mut aggregate = CustomRenderPreparationOutcome::default();
         for index in 0..self.custom_render_participant_nodes.len() {
             let node_id = self.custom_render_participant_nodes[index];
-            if root.is_some_and(|root| !self.is_descendant_or_same(node_id, root)) {
+            if root.is_some_and(|root| !self.is_descendant_or_same(node_id, root)) || !self.participates_in_frame(node_id) {
                 continue;
             }
             let (final_logical_rect, final_logical_viewport, presentation_id, plot_owner) = {
@@ -2630,6 +2768,7 @@ impl WidgetTree {
                 .members
                 .iter()
                 .enumerate()
+                .filter(|(_, (id, _))| !self.is_collapsed_split_child(*id))
                 .map(|(member_index, &(id, _))| {
                     (
                         id,
@@ -2646,6 +2785,7 @@ impl WidgetTree {
             self.children(host)
                 .into_iter()
                 .enumerate()
+                .filter(|(_, id)| !self.is_collapsed_split_child(*id))
                 .map(|(member_index, id)| (id, split_scope.map(|(scope, z_index)| ControlSubtreeMember { scope, z_index, member_index })))
                 .collect()
         }
@@ -2789,17 +2929,20 @@ impl WidgetTree {
     /// A terminal can follow a keyboard or content request in the same input batch.
     pub(crate) fn discard_pending_scroll_intents(&mut self) {
         for index in 0..self.scroll_anchor_nodes.len() {
-            let area = self.scroll_anchor_nodes[index];
-            let content = self
-                .node(area)
-                .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
-                .and_then(ScrollArea::sealed_wired_content);
-            if let Some(content) = content.and_then(|id| self.node_mut(id)) {
-                if let Some(list) = content.widget.as_any_mut().downcast_mut::<crate::widgets::list::List>() {
-                    list.take_requested_scroll_y();
-                } else {
-                    content.widget.take_requested_scroll_y();
-                }
+            self.discard_scroll_area_intent(self.scroll_anchor_nodes[index]);
+        }
+    }
+
+    pub(crate) fn discard_scroll_area_intent(&mut self, area: NodeId) {
+        let content = self
+            .node(area)
+            .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
+            .and_then(ScrollArea::sealed_wired_content);
+        if let Some(content) = content.and_then(|id| self.node_mut(id)) {
+            if let Some(list) = content.widget.as_any_mut().downcast_mut::<crate::widgets::list::List>() {
+                list.take_requested_scroll_y();
+            } else {
+                content.widget.take_requested_scroll_y();
             }
         }
     }
@@ -4009,6 +4152,10 @@ impl WidgetTree {
 
     fn current_overlay_hit_region(&self, entry: &OverlayHitEntry, point: Point) -> Option<OverlayHitRegion> {
         let mut region = entry.region;
+        let owner = self.find_node_by_widget_id(region.widget_id)?;
+        if !self.participates_in_frame(owner) {
+            return None;
+        }
         if entry.combo_popup.is_some() {
             let popup = self.qualified_combo_popup(entry)?;
             return (popup.visible_rows > 0).then_some(region);
@@ -4251,7 +4398,7 @@ impl WidgetTree {
     /// Canonical presented containment shared by DFS and conservative grid collection.
     fn hit_test_regions(&self, node_id: NodeId, scroll: (f32, f32), inherited_clip: Option<RectF>) -> Option<(RectF, RectF)> {
         let node = self.node(node_id)?;
-        if !self.composite_choice_input_ready(node) {
+        if self.is_collapsed_split_child(node_id) || !self.composite_choice_input_ready(node) {
             return None;
         }
         let abs = node.absolute_paint_rect;
@@ -4368,6 +4515,15 @@ impl WidgetTree {
             return;
         };
         let retired_action_provider = !old.widget.action_definitions().is_empty();
+        let collapsed_auxiliary = old
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::split_pane::SplitPane>()
+            .filter(|pane| pane.placement().collapsed && self.parent(pane.trailing) == Some(node_id))
+            .map(|pane| pane.trailing);
+        if let Some(auxiliary) = collapsed_auxiliary {
+            self.publish_split_pane_participation(auxiliary, false);
+        }
         if retired_action_provider {
             self.invalidate_action_provider(node_id);
         }
@@ -4665,6 +4821,9 @@ impl WidgetTree {
     fn hit_test_regular_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<HitTestResult> {
         self.assert_control_subtree_orders_current();
         let root_id = root.or(self.root)?;
+        if !self.participates_in_frame(root_id) {
+            return None;
+        }
 
         // SPEC-HAL-032: If we have a grid AND node count is above threshold, use accelerated path
         let grid = if let Some(host) = self.allocated_host(root_id) {
@@ -4711,6 +4870,9 @@ impl WidgetTree {
     }
 
     pub(crate) fn hit_test_candidate(&self, target: NodeId, point: Point) -> Option<HitTestResult> {
+        if !self.participates_in_frame(target) {
+            return None;
+        }
         let mut path = Vec::new();
         let mut current = Some(target);
         while let Some(id) = current {
@@ -4778,6 +4940,9 @@ impl WidgetTree {
     /// Called from event routing when a modal is active. The subtree_root is
     /// typically the modal's root node (last child of ScreenHost).
     pub fn hit_test_in_subtree(&self, x: f32, y: f32, subtree_root: NodeId) -> Option<HitTestResult> {
+        if !self.participates_in_frame(subtree_root) {
+            return None;
+        }
         // Use the DFS path starting from subtree_root instead of tree root
         // SPEC-HAL-086 Stage 7: Start with (0,0) scroll offset
         // Note: If subtree is inside a scroll container, caller should compute cumulative offset
@@ -5042,7 +5207,7 @@ impl WidgetTree {
         if self.concrete_mount(owner).as_ref() != Some(&mount) {
             return false;
         }
-        if !self.node_is_in_frame_roots(node_id, roots) {
+        if !self.node_is_in_frame_roots(node_id, roots) || !self.participates_in_frame(node_id) {
             return false;
         }
         if let Some(node) = self.nodes[node_id.0].as_mut()
@@ -5107,7 +5272,7 @@ impl WidgetTree {
                 self.scroll_intent_admission
                     .kinetic_scroll_mount()
                     .and_then(|mount| self.find_by_id(mount.owner()))
-                    .is_some_and(|node| self.node_is_in_frame_roots(node, roots))
+                    .is_some_and(|node| self.node_is_in_frame_roots(node, roots) && self.participates_in_frame(node))
             })
         {
             return true;
@@ -5118,7 +5283,7 @@ impl WidgetTree {
             }
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
                 if let Some(scroll) = node.widget.scroll_container() {
-                    if scroll.needs_animation() {
+                    if scroll.needs_animation() && self.participates_in_frame(NodeId(idx)) {
                         return true;
                     }
                 }
@@ -5140,7 +5305,7 @@ impl WidgetTree {
                 continue;
             }
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
-                if node.widget.needs_animation() {
+                if node.widget.needs_animation() && self.participates_in_frame(NodeId(idx)) {
                     return true;
                 }
             }
@@ -5165,7 +5330,7 @@ impl WidgetTree {
                 continue;
             }
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
-                if node.widget.needs_update() || node.widget.needs_animation() {
+                if node.widget.needs_update() || (node.widget.needs_animation() && self.participates_in_frame(NodeId(idx))) {
                     return true;
                 }
             }
@@ -5209,6 +5374,9 @@ impl WidgetTree {
     /// - For Visible nodes: passes incoming_clip unchanged to children
     /// - Stage 4: Scroll containers use scrollport (their own rect) as clip boundary for children
     fn compute_viewports_dfs(&mut self, node_id: NodeId, incoming_clip: RectF, inside_scrollport: bool) {
+        if self.is_collapsed_split_child(node_id) {
+            return;
+        }
         // First, compute this node's viewport and determine clip for children
         let (viewport, child_clip, child_inside_scrollport) = {
             let node = match self.node(node_id) {

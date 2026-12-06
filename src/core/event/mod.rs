@@ -1243,6 +1243,21 @@ impl FocusManager {
         self.focus_scope_stack.last().copied()
     }
 
+    pub(crate) fn retire_split_pane_focus_paths(&mut self, tree: &crate::core::widget_tree::WidgetTree, split: NodeId, auxiliary: NodeId) {
+        let excluded = |owner| {
+            tree.find_node_by_widget_id(owner)
+                .is_some_and(|node| node == split || tree.is_descendant_or_same(node, auxiliary))
+        };
+        self.focus_scope_stack.retain(|node| !tree.is_descendant_or_same(*node, auxiliary));
+        self.focus_chain.retain(|owner| !excluded(*owner));
+        if self.last_focused_before_deactivate.is_some_and(excluded) {
+            self.last_focused_before_deactivate = None;
+        }
+        if self.last_user_focused.is_some_and(excluded) {
+            self.last_user_focused = None;
+        }
+    }
+
     /// SPEC-HAL-038 Stage 4: Get the number of active focus scopes.
     ///
     /// Returns 0 when no scopes are active (global Tab navigation).
@@ -1284,7 +1299,9 @@ impl FocusManager {
         let effective_root = self.active_scope().unwrap_or(root);
 
         self.focus_chain.clear();
-        Self::collect_focusables_dfs(tree, effective_root, None, &mut self.focus_chain);
+        if tree.participates_in_frame(effective_root) {
+            Self::collect_focusables_dfs(tree, effective_root, None, &mut self.focus_chain);
+        }
 
         // If current focused widget is no longer in chain, clear focus
         if let Some(focused_id) = self.focused {
@@ -1308,6 +1325,9 @@ impl FocusManager {
 
     /// DFS helper to collect focusable widgets
     fn collect_focusables_dfs(tree: &crate::core::widget_tree::WidgetTree, node_id: NodeId, previous: Option<TreeWidgetId>, chain: &mut Vec<TreeWidgetId>) {
+        if tree.is_collapsed_split_child(node_id) {
+            return;
+        }
         if let Some(node) = tree.node(node_id) {
             // Check if this widget is focusable
             if node.widget.focusable() || previous == Some(node.id) {
@@ -1468,6 +1488,9 @@ impl FocusManager {
         viewport: RectF,
         result: &mut Vec<(TreeWidgetId, RectF, NodeId)>,
     ) {
+        if tree.is_collapsed_split_child(node_id) {
+            return;
+        }
         if let Some(node) = tree.node(node_id) {
             // Get content-space rect (SPEC-HAL-141: use getter for private geometry field)
             let content_rect = tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());

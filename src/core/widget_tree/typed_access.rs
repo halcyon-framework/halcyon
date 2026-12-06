@@ -2,7 +2,10 @@
 //! Handles retain identity metadata only; WidgetTree still owns every Widget.
 
 use super::{NodeId, WidgetMountToken, WidgetNode, WidgetTree};
-use crate::core::widget::Widget;
+use crate::{
+    core::widget::Widget,
+    widgets::split_pane::{SplitPane, SplitPanePlacement, SplitPanePlacementError},
+};
 use std::{
     any::{TypeId, type_name},
     fmt,
@@ -281,7 +284,58 @@ impl Drop for WidgetUpdate<'_> {
     }
 }
 
+pub(crate) struct PendingSplitPanePlacement {
+    pub(super) split:     WidgetHandle<SplitPane>,
+    primary:              WidgetHandle<dyn Widget>,
+    auxiliary:            WidgetHandle<dyn Widget>,
+    pub(super) placement: SplitPanePlacement,
+}
+
+impl PendingSplitPanePlacement {
+    pub(super) fn owner(&self) -> crate::utils::id::TreeWidgetId {
+        self.split.mount.owner()
+    }
+
+    pub(super) fn resolve(&self, tree: &WidgetTree, root: Option<NodeId>) -> Option<(NodeId, NodeId, SplitPanePlacement)> {
+        let split = tree.resolve_widget(&self.split).ok()?;
+        if root.is_some_and(|root| !tree.is_descendant_or_same(split, root)) {
+            return None;
+        }
+        let (primary, auxiliary, placement) = tree.read_widget(&self.split, |pane| (pane.leading, pane.trailing, pane.placement())).ok()?;
+        if tree.resolve_widget(&self.primary).ok()? != primary || tree.resolve_widget(&self.auxiliary).ok()? != auxiliary {
+            return None;
+        }
+        (tree.parent(primary) == Some(split) && tree.parent(auxiliary) == Some(split)).then_some((split, auxiliary, placement))
+    }
+}
+
 impl WidgetTree {
+    /// Request a new placement for the same two mounted panes (HAL-267 §18).
+    ///
+    /// The scoped widget availability phase applies valid requests in order.
+    /// Submission does not change the current layout, input or placement. A
+    /// request cannot follow a child or the SplitPane to a replacement mount.
+    pub fn request_split_pane_placement(&mut self, handle: &WidgetHandle<SplitPane>, placement: SplitPanePlacement) -> Result<(), SplitPanePlacementError> {
+        use SplitPanePlacementError::{Access, InvalidChildren};
+        if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
+            return Err(Access(WidgetAccessError::WrongPhase));
+        }
+        let split = self.resolve_widget(handle).map_err(Access)?;
+        let (primary, auxiliary) = self.read_widget(handle, |pane| (pane.leading, pane.trailing)).map_err(Access)?;
+        if primary == auxiliary || self.parent(primary) != Some(split) || self.parent(auxiliary) != Some(split) {
+            return Err(InvalidChildren);
+        }
+        let primary = self.any_widget_handle(primary).map_err(Access)?;
+        let auxiliary = self.any_widget_handle(auxiliary).map_err(Access)?;
+        self.pending_split_pane_placements.push(PendingSplitPanePlacement {
+            split: handle.clone(),
+            primary,
+            auxiliary,
+            placement,
+        });
+        Ok(())
+    }
+
     /// Capture the concrete widget currently installed at `node` (HAL-407).
     ///
     /// Call immediately after ordinary tree installation. A stale NodeId would

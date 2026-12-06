@@ -1415,6 +1415,9 @@ impl EventRouter {
         let Some(node_id) = tree.find_node_by_widget_id(widget_id) else {
             return false;
         };
+        if !tree.participates_in_frame(node_id) {
+            return false;
+        }
         if !matches!(event, Some(Event::Focus(_) | Event::Window(_) | Event::Ime(crate::core::event::ImeEvent::Cancel)))
             && tree.node(node_id).is_some_and(|node| !tree.composite_choice_input_ready(node))
         {
@@ -1600,6 +1603,9 @@ impl EventRouter {
         };
         if tree.concrete_mount(owner).as_ref() != Some(mount) {
             return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
+        }
+        if !tree.participates_in_frame(node) {
+            return ActionOutcome::Rejected(ActionRefusal::BlockedContext);
         }
         let tree_ptr = tree as *mut WidgetTree;
         let text_ptr = text_engine as *mut dyn crate::core::text_engine::TextEngine;
@@ -2205,6 +2211,7 @@ impl EventRouter {
 
     fn gesture_owner_available(tree: &WidgetTree, owner: TreeWidgetId) -> bool {
         tree.find_node_by_widget_id(owner)
+            .filter(|node| tree.participates_in_frame(*node))
             .and_then(|id| tree.node(id))
             .is_some_and(|node| crate::core::widget_availability::effective(node.widget.as_ref()).is_none_or(|state| state.enabled))
     }
@@ -2842,6 +2849,17 @@ impl EventRouter {
         reason: CancellationReason,
         domain_state: &mut InteractionDomainState,
     ) {
+        self.cancel_pointer_session_in_tree(tree, pointer_id, reason, domain_state, false);
+    }
+
+    fn cancel_pointer_session_in_tree(
+        &mut self,
+        tree: &mut WidgetTree,
+        pointer_id: PointerId,
+        reason: CancellationReason,
+        domain_state: &mut InteractionDomainState,
+        scoped_scroll_retirement: bool,
+    ) {
         if domain_state
             .relative_pointer_authority
             .as_ref()
@@ -2878,8 +2896,14 @@ impl EventRouter {
                 .touch_scroll_mounts(pointer_id)
                 .first()
                 .is_some_and(|(_, mount)| mount.is_live());
-        if touch_scroll_owner.is_some() && callbacks_live {
-            tree.discard_pending_scroll_intents();
+        if let Some(owner) = touch_scroll_owner.filter(|_| callbacks_live) {
+            if scoped_scroll_retirement {
+                if let Some(area) = tree.find_node_by_widget_id(owner) {
+                    tree.discard_scroll_area_intent(area);
+                }
+            } else {
+                tree.discard_pending_scroll_intents();
+            }
         }
         if callbacks_live
             && domain_state
@@ -2993,7 +3017,83 @@ impl EventRouter {
         }
     }
 
+    pub(crate) fn retire_split_pane_interaction(
+        &mut self,
+        tree: &mut WidgetTree,
+        split: NodeId,
+        auxiliary: NodeId,
+        state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) {
+        let inside = |tree: &WidgetTree, owner| {
+            tree.find_node_by_widget_id(owner)
+                .is_some_and(|node| tree.is_descendant_or_same(node, auxiliary))
+        };
+        let target = if state.drag_drop.session().is_some_and(|session| inside(tree, session.source_widget)) {
+            state.drag_drop.cancel()
+        } else {
+            state.drag_drop.session_mut().and_then(|session| {
+                session
+                    .current_target
+                    .filter(|owner| inside(tree, *owner))
+                    .and_then(|_| session.current_target.take())
+            })
+        };
+        if let Some(target) = target.and_then(|owner| tree.find_node_by_widget_id(owner)) {
+            tree.node_mut(target).unwrap().widget.on_drag_leave();
+            tree.mark_paint_dirty(target);
+        }
+        if state.kinetic_scroll_mount().is_some_and(|mount| inside(tree, mount.owner())) {
+            state.interrupt_kinetic_scroll();
+        }
+        if self.last_projected_hit.as_ref().is_some_and(|hit| inside(tree, hit.container_id)) {
+            self.last_projected_hit = None;
+        }
+
+        let mut branch = vec![auxiliary];
+        let mut owners = Vec::new();
+        while let Some(node) = branch.pop() {
+            if tree.is_collapsed_split_child(node) {
+                continue;
+            }
+            if let Some(owner) = tree.widget_id_for_node(node) {
+                self.cancel_split_pane_pointer_interaction(tree, owner, state);
+                owners.push(owner);
+                branch.extend(tree.children(node).into_iter().rev());
+            }
+        }
+
+        state.focus_manager.retire_split_pane_focus_paths(tree, split, auxiliary);
+        if state
+            .focus_manager
+            .focused()
+            .is_some_and(|owner| Some(owner) == tree.widget_id_for_node(split) || inside(tree, owner))
+        {
+            if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
+                state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
+                self.notify_capture_leave_with_availability(tree, state, text_engine, true);
+            }
+            self.clear_focus_with_text_engine(tree, state, Some(text_engine));
+            state.focus_manager.retain_availability_focus_clear();
+        }
+
+        // Include open popups that have yet to publish their first hit region.
+        // Capture leave already closed any popup that it owns.
+        for owner in owners {
+            tree.dismiss_nonmodal_popup(owner);
+        }
+        tree.retire_split_pane_child_exposures(auxiliary);
+    }
+
     pub(crate) fn cancel_widget_interaction_for_availability(&mut self, tree: &mut WidgetTree, owner: TreeWidgetId, state: &mut InteractionDomainState) {
+        self.cancel_widget_interaction(tree, owner, state, false);
+    }
+
+    pub(crate) fn cancel_split_pane_pointer_interaction(&mut self, tree: &mut WidgetTree, owner: TreeWidgetId, state: &mut InteractionDomainState) {
+        self.cancel_widget_interaction(tree, owner, state, true);
+    }
+
+    fn cancel_widget_interaction(&mut self, tree: &mut WidgetTree, owner: TreeWidgetId, state: &mut InteractionDomainState, scoped_scroll_retirement: bool) {
         let mut pointers = state.gesture_registry.pointers_for_widget(owner);
         pointers.extend(
             state
@@ -3012,7 +3112,7 @@ impl EventRouter {
                     .committed_candidate(pointer)
                     .is_some_and(|candidate| candidate.widget_id == owner);
             if owns_session {
-                self.cancel_pointer_session_with_tree(tree, pointer, CancellationReason::SystemCancel, state);
+                self.cancel_pointer_session_in_tree(tree, pointer, CancellationReason::SystemCancel, state, scoped_scroll_retirement);
             } else {
                 candidate_only.extend(
                     state
@@ -3299,6 +3399,16 @@ impl EventRouter {
     ) -> bool {
         use crate::core::{input_projection::ProjectedAction, widget::EventContext};
 
+        if !tree
+            .find_node_by_widget_id(hit.container_id)
+            .is_some_and(|node| tree.participates_in_frame(node))
+            || hit
+                .realized_widget_id
+                .and_then(|owner| tree.find_node_by_widget_id(owner))
+                .is_some_and(|node| !tree.participates_in_frame(node))
+        {
+            return false;
+        }
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
 
@@ -3436,12 +3546,17 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         mut text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
-        if tree
-            .find_node_by_widget_id(widget_id)
-            .and_then(|node| tree.node(node))
-            .and_then(|node| crate::core::widget_availability::effective(node.widget.as_ref()))
-            .is_some_and(|policy| !policy.enabled)
-        {
+        if tree.find_node_by_widget_id(widget_id).is_some_and(|node| {
+            if !tree.participates_in_frame(node) {
+                return true;
+            }
+            let widget = tree.node(node).unwrap().widget.as_ref();
+            widget
+                .as_any()
+                .downcast_ref::<crate::widgets::split_pane::SplitPane>()
+                .is_some_and(|pane| pane.placement().collapsed)
+                || crate::core::widget_availability::effective(widget).is_some_and(|policy| !policy.enabled)
+        }) {
             return;
         }
 
@@ -3592,9 +3707,10 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         mut text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
-        if !tree
-            .node(node_id)
-            .is_some_and(|node| node.id == widget_id && node.widget.capture_eligible() && tree.composite_choice_input_ready(node))
+        if !tree.participates_in_frame(node_id)
+            || !tree
+                .node(node_id)
+                .is_some_and(|node| node.id == widget_id && node.widget.capture_eligible() && tree.composite_choice_input_ready(node))
         {
             return;
         }
@@ -3739,7 +3855,11 @@ impl EventRouter {
             return None;
         }
         let owner = state.focus_manager.focused()?;
-        let node = tree.node(tree.find_node_by_widget_id(owner)?)?;
+        let node_id = tree.find_node_by_widget_id(owner)?;
+        if !tree.participates_in_frame(node_id) {
+            return None;
+        }
+        let node = tree.node(node_id)?;
         (node.widget.capture_eligible() && node.widget.physical_keyboard_capture()).then_some(owner)
     }
 
@@ -3777,7 +3897,7 @@ impl EventRouter {
 
     /// SPEC-HAL-038: Check if a widget is focusable.
     fn is_widget_focusable(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> bool {
-        if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+        if let Some(node_id) = tree.find_node_by_widget_id(widget_id).filter(|node| tree.participates_in_frame(*node)) {
             if let Some(node) = tree.node(node_id) {
                 return node.widget.focusable();
             }
@@ -4327,7 +4447,7 @@ impl EventRouter {
         };
 
         // Check if widget accepts keyboard activation (immutable borrow first)
-        let accepts = tree.node(node_id).map(|n| n.widget.accepts_keyboard_activation()).unwrap_or(false);
+        let accepts = tree.participates_in_frame(node_id) && tree.node(node_id).is_some_and(|n| n.widget.accepts_keyboard_activation());
 
         if !accepts {
             return false;
@@ -4778,6 +4898,9 @@ fn first_focusable_in_subtree(
     root_id: NodeId,
     first: bool, // true = first (DFS forward), false = last (DFS reverse)
 ) -> Option<TreeWidgetId> {
+    if tree.is_collapsed_split_child(root_id) {
+        return None;
+    }
     let node = tree.node(root_id)?;
 
     // Check if this node itself is focusable
@@ -4846,6 +4969,9 @@ fn nearest_focusable_in_subtree_by_spatial_proximity(tree: &WidgetTree, root_id:
 /// Collect every focusable descendant of `node_id` with its absolute
 /// paint rect. Used by spatial scoring in `nearest_focusable_in_subtree_by_spatial_proximity`.
 fn collect_focusable_descendants_with_rect(tree: &WidgetTree, node_id: NodeId, out: &mut Vec<(TreeWidgetId, RectF)>) {
+    if tree.is_collapsed_split_child(node_id) {
+        return;
+    }
     let Some(node) = tree.node(node_id) else {
         return;
     };

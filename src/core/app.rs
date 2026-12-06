@@ -1078,7 +1078,7 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
     let mut work = Vec::new();
 
     for &scroll_id in tree.scroll_anchor_nodes() {
-        if !frame_node_admitted(tree, scroll_id, roots) {
+        if !frame_node_admitted(tree, scroll_id, roots) || !tree.participates_in_frame(scroll_id) {
             continue;
         }
         let scroll = tree
@@ -1157,7 +1157,7 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
     // the sole mutation owner.
     let mut layout_anchor_work: Vec<(NodeId, Option<LayoutScrollAnchorResolution>)> = Vec::new();
     for &scroll_id in tree.scroll_anchor_nodes() {
-        if !frame_node_admitted(tree, scroll_id, roots) {
+        if !frame_node_admitted(tree, scroll_id, roots) || !tree.participates_in_frame(scroll_id) {
             continue;
         }
         let Some(transaction) = tree
@@ -1232,7 +1232,7 @@ fn pre_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
 
     for &node_id in tree.scroll_anchor_nodes() {
-        if !frame_node_admitted(tree, node_id, roots) {
+        if !frame_node_admitted(tree, node_id, roots) || !tree.participates_in_frame(node_id) {
             continue;
         }
         if let Some(node) = tree.node(node_id) {
@@ -1254,6 +1254,9 @@ fn pre_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option
     for (_scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];
         while let Some(current_id) = to_visit.pop() {
+            if tree.is_collapsed_split_child(current_id) {
+                continue;
+            }
             let invalidation = if let Some(node) = tree.node_mut(current_id) {
                 // Skip ScrollAreas (they own their own sync)
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
@@ -1296,7 +1299,7 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
 
     for &node_id in tree.scroll_anchor_nodes() {
-        if !frame_node_admitted(tree, node_id, roots) {
+        if !frame_node_admitted(tree, node_id, roots) || !tree.participates_in_frame(node_id) {
             continue;
         }
         if let Some(node) = tree.node(node_id) {
@@ -1316,6 +1319,9 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
     for (scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];
         while let Some(current_id) = to_visit.pop() {
+            if tree.is_collapsed_split_child(current_id) {
+                continue;
+            }
             let invalidation = if let Some(node) = tree.node_mut(current_id) {
                 // Skip ScrollAreas (they own their own sync)
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
@@ -4139,7 +4145,9 @@ fn resume_scene_paint(
 }
 
 #[cfg(test)]
-pub(crate) use crate::core::widget_availability::apply_pending_widget_availability as settle_test_widget_availability;
+pub(crate) use crate::core::widget_availability::{
+    apply_pending_widget_availability as settle_test_widget_availability, apply_pending_widget_availability_in_root as settle_test_widget_availability_in_root,
+};
 
 #[cfg(test)]
 pub(crate) struct RetainedSceneTestHarness {
@@ -4907,6 +4915,9 @@ fn layout_node(
 /// Note: layout_scroll_offset is still stored for use in hit-testing,
 /// but is not applied during position computation.
 pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
+    if tree.is_collapsed_split_child(node_id) {
+        return;
+    }
     // Get the node's relative rect and compute its absolute position
     let (abs_xy, children) = {
         let rect = match tree.get_rect(node_id) {
@@ -4946,6 +4957,9 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
 }
 
 fn compute_absolute_paint_rects_recursive(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
+    if tree.is_collapsed_split_child(node_id) {
+        return;
+    }
     // Get this node's rect, widget_id, and children in a single immutable borrow.
     let (rect, widget_id, children) = {
         let node = match tree.node(node_id) {
@@ -5145,7 +5159,8 @@ fn subtree_has_date_time_popup(tree: &WidgetTree, node_id: NodeId) -> bool {
     let Some(node) = tree.node(node_id) else {
         return false;
     };
-    tree.composite_presentation_visible(node_id)
+    !tree.is_collapsed_split_child(node_id)
+        && tree.composite_presentation_visible(node_id)
         && (date_time_window_popup_open(node.widget.as_ref()) || tree.children(node_id).into_iter().any(|child| subtree_has_date_time_popup(tree, child)))
 }
 
@@ -5305,7 +5320,7 @@ fn button_sdf_composition_placement(tree: &WidgetTree, root: NodeId, owner: Node
     let mut id = owner;
     loop {
         let node = tree.node(id)?;
-        if !tree.composite_presentation_visible(id) {
+        if tree.is_collapsed_split_child(id) || !tree.composite_presentation_visible(id) {
             return None;
         }
         if id == root {
@@ -6264,7 +6279,7 @@ struct RetainedPaintEnvironment<'a> {
 impl RetainedPaintEnvironment<'_> {
     fn build_fragment(&mut self, node_id: NodeId) -> Option<RetainedWidgetScene> {
         let node = self.tree.node(node_id)?;
-        if !self.tree.composite_presentation_visible(node_id) {
+        if self.tree.is_collapsed_split_child(node_id) || !self.tree.composite_presentation_visible(node_id) {
             return None;
         }
 
@@ -6764,7 +6779,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         None => return,
     };
 
-    if !cx.tree.composite_presentation_visible(node_id) {
+    if cx.tree.is_collapsed_split_child(node_id) || !cx.tree.composite_presentation_visible(node_id) {
         return;
     }
 

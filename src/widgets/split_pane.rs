@@ -5,12 +5,12 @@ use std::cell::Cell;
 use crate::{
     core::{
         animation::{Animation, Easing, TransitionHandle},
-        event::{CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind},
+        event::{CancellationReason, CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind, PointerId},
         layout::{Axis, Constraints, LayoutResult},
         math::{RectF, Size, snap_to_physical},
         style::{DecorationStack, DecorationState, FocusStyle},
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
-        widget_tree::NodeId,
+        widget_tree::{NodeId, WidgetAccessError},
     },
     utils::id::{TreeWidgetId, WidgetInternalId},
 };
@@ -42,22 +42,62 @@ pub struct SplitPaneInteractionPolicy {
     pub divider_visibility: SplitPaneDividerVisibility,
 }
 
+/// Physical side of the second installed pane, relative to the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitPaneSide {
+    Left,
+    Bottom,
+    Right,
+}
+
+/// Placement of a retained SplitPane's second child.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitPanePlacement {
+    pub side:      SplitPaneSide,
+    pub collapsed: bool,
+}
+
+/// A mounted placement request that could not be admitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SplitPanePlacementError {
+    Access(WidgetAccessError),
+    InvalidChildren,
+}
+
+impl std::fmt::Display for SplitPanePlacementError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Access(error) => error.fmt(f),
+            Self::InvalidChildren => f.write_str("SplitPane requires two distinct installed direct children"),
+        }
+    }
+}
+
+impl std::error::Error for SplitPanePlacementError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Access(error) => Some(error),
+            Self::InvalidChildren => None,
+        }
+    }
+}
+
 /// A two-panel resizable container with a draggable handle.
 ///
 /// Horizontal = side-by-side panels, Vertical = stacked panels.
 /// The handle is an internal interactive affordance — not a child widget.
 pub struct SplitPane {
     id:                   WidgetInternalId,
-    /// First child (left or top)
+    /// First installed child, the primary area.
     pub leading:          NodeId,
-    /// Second child (right or bottom)
+    /// Second installed child, the auxiliary pane.
     pub trailing:         NodeId,
-    /// Horizontal = side-by-side, Vertical = stacked
-    orientation:          Axis,
+    placement:            SplitPanePlacement,
     interaction_policy:   SplitPaneInteractionPolicy,
     compact_gutter:       bool,
-    /// Current split ratio [0.0, 1.0] — fraction of available space to leading panel
-    split_ratio:          f32,
+    /// Expanded ratios on X and Y, each measured for the first installed child.
+    horizontal_ratio:     f32,
+    vertical_ratio:       f32,
     /// Ratio to restore on double-click reset
     initial_ratio:        f32,
     /// Min size for leading panel (logical px along split axis)
@@ -89,14 +129,23 @@ struct DragState {
 
 impl SplitPane {
     pub fn horizontal(leading: NodeId, trailing: NodeId) -> Self {
+        Self::new(leading, trailing, SplitPaneSide::Right)
+    }
+
+    pub fn vertical(leading: NodeId, trailing: NodeId) -> Self {
+        Self::new(leading, trailing, SplitPaneSide::Bottom)
+    }
+
+    fn new(leading: NodeId, trailing: NodeId, side: SplitPaneSide) -> Self {
         Self {
             id: WidgetInternalId::new(),
             leading,
             trailing,
-            orientation: Axis::Horizontal,
+            placement: SplitPanePlacement { side, collapsed: false },
             interaction_policy: SplitPaneInteractionPolicy::default(),
             compact_gutter: false,
-            split_ratio: 0.5,
+            horizontal_ratio: 0.5,
+            vertical_ratio: 0.5,
             initial_ratio: 0.5,
             leading_min: 0.0,
             trailing_min: 0.0,
@@ -110,26 +159,16 @@ impl SplitPane {
         }
     }
 
-    pub fn vertical(leading: NodeId, trailing: NodeId) -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-            leading,
-            trailing,
-            orientation: Axis::Vertical,
-            interaction_policy: SplitPaneInteractionPolicy::default(),
-            compact_gutter: false,
-            split_ratio: 0.5,
-            initial_ratio: 0.5,
-            leading_min: 0.0,
-            trailing_min: 0.0,
-            drag_state: None,
-            focused: false,
-            handle_hovered: false,
-            layout_bounds: Size::new(0.0, 0.0),
-            on_ratio_changed: None,
-            focus_t: Cell::new(0.0),
-            focus_anim: Cell::new(None),
-        }
+    /// The committed placement. Mounted requests publish at the next scoped
+    /// widget availability settlement.
+    pub fn placement(&self) -> SplitPanePlacement {
+        self.placement
+    }
+
+    pub(crate) fn settle_placement(&mut self, placement: SplitPanePlacement) {
+        self.cancel_resize();
+        self.clear_handle_hover();
+        self.placement = placement;
     }
 
     pub fn with_interaction_policy(mut self, policy: SplitPaneInteractionPolicy) -> Self {
@@ -156,7 +195,8 @@ impl SplitPane {
 
     pub fn initial_ratio(mut self, ratio: f32) -> Self {
         let r = ratio.clamp(0.0, 1.0);
-        self.split_ratio = r;
+        self.horizontal_ratio = r;
+        self.vertical_ratio = r;
         self.initial_ratio = r;
         self
     }
@@ -176,9 +216,27 @@ impl SplitPane {
         self
     }
 
+    fn orientation(&self) -> Axis {
+        match self.placement.side {
+            SplitPaneSide::Left | SplitPaneSide::Right => Axis::Horizontal,
+            SplitPaneSide::Bottom => Axis::Vertical,
+        }
+    }
+
+    fn auxiliary_first(&self) -> bool {
+        self.placement.side == SplitPaneSide::Left
+    }
+
+    fn split_ratio(&self) -> f32 {
+        match self.orientation() {
+            Axis::Horizontal => self.horizontal_ratio,
+            Axis::Vertical => self.vertical_ratio,
+        }
+    }
+
     /// Total space along the split axis from cached layout bounds.
     fn axis_total(&self) -> f32 {
-        match self.orientation {
+        match self.orientation() {
             Axis::Horizontal => self.layout_bounds.width,
             Axis::Vertical => self.layout_bounds.height,
         }
@@ -221,7 +279,7 @@ impl SplitPane {
 
     fn ratio_bounds_for_available(&self, available: f32) -> (f32, f32) {
         if !available.is_finite() || available <= 0.0 {
-            let ratio = self.split_ratio.max(0.0).min(1.0);
+            let ratio = self.split_ratio().max(0.0).min(1.0);
             return (ratio, ratio);
         }
 
@@ -236,21 +294,22 @@ impl SplitPane {
             return 0.0;
         }
 
-        let ratio = if ratio.is_finite() { ratio.max(0.0).min(1.0) } else { self.split_ratio.max(0.0).min(1.0) };
+        let ratio = if ratio.is_finite() { ratio.max(0.0).min(1.0) } else { self.split_ratio().max(0.0).min(1.0) };
         let raw = (available * ratio).round();
         let (min_size, max_size) = self.leading_size_bounds_for_available(available);
         raw.max(min_size).min(max_size)
     }
 
-    /// Leading panel size from current ratio and available space.
-    fn leading_size(&self) -> f32 {
+    /// Extent before the physical seam, which can belong to either pane.
+    fn extent_before_divider(&self) -> f32 {
         let available = self.available();
-        self.leading_size_for_available(available, self.split_ratio)
+        let primary = self.leading_size_for_available(available, self.split_ratio());
+        if self.auxiliary_first() { available - primary } else { primary }
     }
 
     /// Resize cursor for current orientation.
     fn resize_cursor(&self) -> CursorIcon {
-        match self.orientation {
+        match self.orientation() {
             Axis::Horizontal => CursorIcon::ColResize,
             Axis::Vertical => CursorIcon::RowResize,
         }
@@ -258,14 +317,14 @@ impl SplitPane {
 
     /// Extract pointer position along split axis (widget-local).
     fn axis_pos(&self, pe: &PointerEvent) -> f32 {
-        match self.orientation {
+        match self.orientation() {
             Axis::Horizontal => pe.local_pos.0,
             Axis::Vertical => pe.local_pos.1,
         }
     }
 
     fn handle_hit_bounds(&self) -> (f32, f32) {
-        let leading = self.leading_size();
+        let leading = self.extent_before_divider();
         let gutter = self.gutter_thickness();
         let expansion = ((HANDLE_HIT_THICKNESS - gutter) / 2.0).max(0.0);
         let start = (leading - expansion).max(0.0);
@@ -283,16 +342,28 @@ impl SplitPane {
     fn clamp_ratio(&self, ratio: f32) -> f32 {
         let available = self.available();
         let (min_ratio, max_ratio) = self.ratio_bounds_for_available(available);
-        let ratio = if ratio.is_finite() { ratio } else { self.split_ratio };
+        let ratio = if ratio.is_finite() { ratio } else { self.split_ratio() };
         ratio.max(min_ratio).min(max_ratio)
     }
 
     /// Set ratio, clamp, and fire callback.
     fn set_ratio(&mut self, ratio: f32) {
-        self.split_ratio = self.clamp_ratio(ratio);
-        if let Some(cb) = &mut self.on_ratio_changed {
-            cb(self.split_ratio);
+        let ratio = self.clamp_ratio(ratio);
+        match self.orientation() {
+            Axis::Horizontal => self.horizontal_ratio = ratio,
+            Axis::Vertical => self.vertical_ratio = ratio,
         }
+        if let Some(cb) = &mut self.on_ratio_changed {
+            cb(ratio);
+        }
+    }
+
+    fn cancel_resize(&mut self) -> bool {
+        let Some(drag) = self.drag_state.take() else {
+            return false;
+        };
+        self.set_ratio(drag.start_ratio);
+        true
     }
 
     fn handle_pointer(&mut self, cx: &mut EventContext, pe: &PointerEvent) -> bool {
@@ -303,7 +374,7 @@ impl SplitPane {
                 if self.in_handle_hit_zone(pos) {
                     let available = self.available();
                     self.drag_state = Some(DragState {
-                        start_ratio: self.split_ratio,
+                        start_ratio: self.split_ratio(),
                         start_pos: pos,
                         available,
                     });
@@ -317,7 +388,7 @@ impl SplitPane {
             PointerEventKind::Move if self.drag_state.is_some() => {
                 let drag = self.drag_state.as_ref().unwrap();
                 if drag.available > 0.0 {
-                    let delta = pos - drag.start_pos;
+                    let delta = if self.auxiliary_first() { drag.start_pos - pos } else { pos - drag.start_pos };
                     let proposed = drag.start_ratio + delta / drag.available;
                     self.set_ratio(proposed);
                 }
@@ -365,10 +436,7 @@ impl SplitPane {
         }
 
         // Escape during drag: cancel
-        if ke.key_code == KeyCode::Escape && self.drag_state.is_some() {
-            let start = self.drag_state.as_ref().unwrap().start_ratio;
-            self.set_ratio(start);
-            self.drag_state = None;
+        if ke.key_code == KeyCode::Escape && self.cancel_resize() {
             cx.invalidate_layout();
             return true;
         }
@@ -378,57 +446,35 @@ impl SplitPane {
             return false;
         }
 
-        let step_ratio = KB_STEP / available;
-
-        match (&self.orientation, &ke.key_code) {
-            // Horizontal: Right grows leading, Left shrinks
-            (Axis::Horizontal, KeyCode::Right) => {
-                self.set_ratio(self.split_ratio + step_ratio);
-                cx.invalidate_layout();
-                true
+        let step = KB_STEP / available;
+        let step_ratio = if self.auxiliary_first() { -step } else { step };
+        let ratio = self.split_ratio();
+        let next = match (self.orientation(), ke.key_code) {
+            (Axis::Horizontal, KeyCode::Right) | (Axis::Vertical, KeyCode::Down) => ratio + step_ratio,
+            (Axis::Horizontal, KeyCode::Left) | (Axis::Vertical, KeyCode::Up) => ratio - step_ratio,
+            (_, KeyCode::Home | KeyCode::End) => {
+                let (min, max) = self.ratio_bounds_for_available(available);
+                if (ke.key_code == KeyCode::Home) != self.auxiliary_first() { min } else { max }
             }
-            (Axis::Horizontal, KeyCode::Left) => {
-                self.set_ratio(self.split_ratio - step_ratio);
-                cx.invalidate_layout();
-                true
-            }
-            // Vertical: Down grows leading, Up shrinks
-            (Axis::Vertical, KeyCode::Down) => {
-                self.set_ratio(self.split_ratio + step_ratio);
-                cx.invalidate_layout();
-                true
-            }
-            (Axis::Vertical, KeyCode::Up) => {
-                self.set_ratio(self.split_ratio - step_ratio);
-                cx.invalidate_layout();
-                true
-            }
-            // Home/End for any orientation
-            (_, KeyCode::Home) => {
-                let (min_ratio, _) = self.ratio_bounds_for_available(available);
-                self.set_ratio(min_ratio);
-                cx.invalidate_layout();
-                true
-            }
-            (_, KeyCode::End) => {
-                let (_, max_ratio) = self.ratio_bounds_for_available(available);
-                self.set_ratio(max_ratio);
-                cx.invalidate_layout();
-                true
-            }
-            _ => false,
-        }
+            _ => return false,
+        };
+        self.set_ratio(next);
+        cx.invalidate_layout();
+        true
     }
 
     fn paint_divider(&self, cx: &mut PaintContext, rect: RectF) {
-        let leading = self.leading_size();
+        if self.placement.collapsed {
+            return;
+        }
+        let leading = self.extent_before_divider();
 
         let visual_offset = if self.compact_gutter {
             -HANDLE_VISUAL_THICKNESS * 0.5
         } else {
             ((self.gutter_thickness() - HANDLE_VISUAL_THICKNESS) / 2.0).floor()
         };
-        let handle_rect = match self.orientation {
+        let handle_rect = match self.orientation() {
             Axis::Horizontal => RectF::new(rect.x + leading + visual_offset, rect.y, HANDLE_VISUAL_THICKNESS, rect.height),
             Axis::Vertical => RectF::new(rect.x, rect.y + leading + visual_offset, rect.width, HANDLE_VISUAL_THICKNESS),
         };
@@ -505,6 +551,21 @@ impl WidgetDowncast for SplitPane {
 
 impl Widget for SplitPane {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        if self.placement.collapsed {
+            // The primary takes the available allocation. An unbounded axis
+            // still measures naturally, and the retained auxiliary is skipped.
+            let primary = Constraints::new(
+                if constraints.max_width.is_finite() { constraints.max_width } else { constraints.min_width },
+                constraints.max_width,
+                if constraints.max_height.is_finite() { constraints.max_height } else { constraints.min_height },
+                constraints.max_height,
+            );
+            let size = primary.constrain(cx.layout_child(self.leading, primary));
+            cx.set_child_rect(self.leading, RectF::new(0.0, 0.0, size.width, size.height));
+            self.layout_bounds = size;
+            return LayoutResult::fit(size);
+        }
+        let orientation = self.orientation();
         // INV-SPLITPANE-UNBOUNDED-MAIN: SplitPane cannot perform a ratio split
         // when the main axis is unbounded (inf × ratio has no allocation
         // semantics). The prior fall-through to `constraints.min_*` produced
@@ -521,17 +582,17 @@ impl Widget for SplitPane {
         //
         // Matches Flex's INV-FLEX-MEASURE-UNBOUNDED pattern: children always
         // receive a real constraint, never arithmetic-derived garbage.
-        let main_unbounded = match self.orientation {
+        let main_unbounded = match orientation {
             Axis::Horizontal => !constraints.max_width.is_finite(),
             Axis::Vertical => !constraints.max_height.is_finite(),
         };
 
         if main_unbounded {
-            let cross_min = match self.orientation {
+            let cross_min = match orientation {
                 Axis::Horizontal => constraints.min_height,
                 Axis::Vertical => constraints.min_width,
             };
-            let cross_max = match self.orientation {
+            let cross_max = match orientation {
                 Axis::Horizontal => constraints.max_height,
                 Axis::Vertical => constraints.max_width,
             };
@@ -539,7 +600,7 @@ impl Widget for SplitPane {
             // Propagate unbounded main axis to both children. Cross stays as
             // received from the parent. No ratio-derived values touch the
             // child constraints; pure pass-through.
-            let child_c = match self.orientation {
+            let child_c = match orientation {
                 Axis::Horizontal => Constraints::new(0.0, f32::INFINITY, cross_min, cross_max),
                 Axis::Vertical => Constraints::new(cross_min, cross_max, 0.0, f32::INFINITY),
             };
@@ -558,17 +619,17 @@ impl Widget for SplitPane {
             let cross = if cross_max.is_finite() {
                 cross_max
             } else {
-                let lead_cross = match self.orientation {
+                let lead_cross = match orientation {
                     Axis::Horizontal => leading_result.height,
                     Axis::Vertical => leading_result.width,
                 };
-                let trail_cross = match self.orientation {
+                let trail_cross = match orientation {
                     Axis::Horizontal => trailing_result.height,
                     Axis::Vertical => trailing_result.width,
                 };
                 lead_cross.max(trail_cross).max(cross_min)
             };
-            let size = match self.orientation {
+            let size = match orientation {
                 Axis::Horizontal => Size::new(preferred_main, cross),
                 Axis::Vertical => Size::new(cross, preferred_main),
             };
@@ -578,28 +639,28 @@ impl Widget for SplitPane {
 
         // Bounded main axis: ratio split. The unbounded case has returned
         // above, so `max_{width,height}` on the main axis is guaranteed finite.
-        let total = match self.orientation {
+        let total = match orientation {
             Axis::Horizontal => constraints.max_width,
             Axis::Vertical => constraints.max_height,
         };
         debug_assert!(total.is_finite(), "INV-SPLITPANE-UNBOUNDED-MAIN: bounded path entered with non-finite total");
 
-        let cross_max = match self.orientation {
+        let cross_max = match orientation {
             Axis::Horizontal => constraints.max_height,
             Axis::Vertical => constraints.max_width,
         };
-        let cross_min = match self.orientation {
+        let cross_min = match orientation {
             Axis::Horizontal => constraints.min_height,
             Axis::Vertical => constraints.min_width,
         };
 
         let gutter = self.gutter_thickness();
         let available = (total - gutter).max(0.0);
-        let leading_size = self.leading_size_for_available(available, self.split_ratio);
+        let leading_size = self.leading_size_for_available(available, self.split_ratio());
         let trailing_size = (available - leading_size).max(0.0);
 
         // Build child constraints
-        let (leading_c, trailing_c) = match self.orientation {
+        let (leading_c, trailing_c) = match orientation {
             Axis::Horizontal => {
                 (Constraints::new(leading_size, leading_size, cross_min, cross_max), Constraints::new(trailing_size, trailing_size, cross_min, cross_max))
             }
@@ -610,11 +671,13 @@ impl Widget for SplitPane {
 
         // Layout leading child
         let leading_result_size = cx.layout_child(self.leading, leading_c);
-        cx.set_child_rect(self.leading, RectF::new(0.0, 0.0, leading_result_size.width, leading_result_size.height));
+        let leading_x = if self.auxiliary_first() { trailing_size + gutter } else { 0.0 };
+        cx.set_child_rect(self.leading, RectF::new(leading_x, 0.0, leading_result_size.width, leading_result_size.height));
 
         // Layout trailing child
         let trailing_result_size = cx.layout_child(self.trailing, trailing_c);
-        let trailing_rect = match self.orientation {
+        let trailing_rect = match orientation {
+            Axis::Horizontal if self.auxiliary_first() => RectF::new(0.0, 0.0, trailing_result_size.width, trailing_result_size.height),
             Axis::Horizontal => RectF::new(leading_size + gutter, 0.0, trailing_result_size.width, trailing_result_size.height),
             Axis::Vertical => RectF::new(0.0, leading_size + gutter, trailing_result_size.width, trailing_result_size.height),
         };
@@ -624,17 +687,17 @@ impl Widget for SplitPane {
         let cross = if cross_max.is_finite() {
             cross_max
         } else {
-            let leading_cross = match self.orientation {
+            let leading_cross = match orientation {
                 Axis::Horizontal => leading_result_size.height,
                 Axis::Vertical => leading_result_size.width,
             };
-            let trailing_cross = match self.orientation {
+            let trailing_cross = match orientation {
                 Axis::Horizontal => trailing_result_size.height,
                 Axis::Vertical => trailing_result_size.width,
             };
             leading_cross.max(trailing_cross).max(cross_min)
         };
-        let final_size = match self.orientation {
+        let final_size = match orientation {
             Axis::Horizontal => Size::new(total, cross),
             Axis::Vertical => Size::new(cross, total),
         };
@@ -657,6 +720,9 @@ impl Widget for SplitPane {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if self.placement.collapsed {
+            return false;
+        }
         match event {
             Event::Pointer(pe) if phase == EventPhase::Capture || phase == EventPhase::Target => self.handle_pointer(cx, pe),
             Event::Key(ke) if phase == EventPhase::Target => self.handle_key(cx, ke),
@@ -669,7 +735,7 @@ impl Widget for SplitPane {
     }
 
     fn hit_testable(&self) -> bool {
-        true
+        !self.placement.collapsed
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -751,6 +817,12 @@ impl Widget for SplitPane {
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
         self.clear_handle_hover();
+    }
+
+    fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, _pointer: PointerId, _reason: CancellationReason) {
+        if self.cancel_resize() {
+            cx.invalidate_layout();
+        }
     }
 
     fn on_mount(&mut self) {

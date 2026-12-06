@@ -26,6 +26,548 @@ use crate::{
 };
 use std::{collections::HashMap, time::Instant};
 
+mod retained_placement {
+    use super::*;
+    use crate::{
+        core::{
+            app::{RetainedSceneTestFrame, RetainedSceneTestHarness, settle_test_widget_availability_in_root},
+            event::{InteractionDomains, KeyCode, PhysicalKeyCode, ScrollSource},
+            input_fusion::InputFusion,
+            widget_tree::{WidgetAccessError, WidgetHandle},
+        },
+        model::{
+            default_selection_resolver::DefaultSelectionResolver,
+            selection_resolver::{OptionId, ResolverHandle},
+        },
+        widgets::{
+            ComboBox,
+            button::Button,
+            fixed_spacer::FixedSpacer,
+            flex::Flex,
+            label::Label,
+            split_pane::{SplitPanePlacement, SplitPanePlacementError, SplitPaneSide},
+            text_field::TextField,
+        },
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    const SIZE: Size = Size::new(640.0, 480.0);
+    const CAPTION: &str = "Mounted inspector";
+
+    fn find_scene<T>(nodes: &[SceneNode], find: &impl Fn(&SceneNode) -> Option<T>) -> Option<T> {
+        nodes.iter().find_map(|node| {
+            find(node).or_else(|| {
+                let children = match node {
+                    SceneNode::Clip(clip) => &clip.children[..],
+                    SceneNode::Scroll(scroll) => &scroll.children[..],
+                    SceneNode::Layer(layer) => &layer.children[..],
+                    SceneNode::RetainedFragment(fragment) => &fragment.children[..],
+                    _ => return None,
+                };
+                find_scene(children, find)
+            })
+        })
+    }
+
+    fn contains_caption(nodes: &[SceneNode]) -> bool {
+        find_scene(nodes, &|node| matches!(node, SceneNode::Text(text) if text.text == CAPTION).then_some(())).is_some()
+    }
+
+    struct MountedSplit {
+        tree:      WidgetTree,
+        root:      NodeId,
+        main:      NodeId,
+        auxiliary: NodeId,
+        editor:    NodeId,
+        combo:     NodeId,
+        button:    NodeId,
+        clicks:    Rc<Cell<usize>>,
+        split:     WidgetHandle<SplitPane>,
+        router:    EventRouter,
+        domains:   InteractionDomains,
+        fusion:    InputFusion,
+        bindings:  BindingRegistry,
+        text:      FontManagerTextEngine,
+        retained:  RetainedSceneTestHarness,
+    }
+
+    impl MountedSplit {
+        fn new() -> Self {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(
+                    SplitPane::horizontal(NodeId(0), NodeId(0))
+                        .initial_ratio(0.6)
+                        .leading_min(120.0)
+                        .trailing_min(180.0),
+                ),
+                None,
+                0,
+            );
+            let main = tree.add_child(root, Box::new(HitTargetPane::new()), None, 0);
+            let auxiliary = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+            let body = tree.add_child(auxiliary, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+            let area = tree.widget_handle::<ScrollArea>(auxiliary).unwrap();
+            tree.update_widget(&area, |area, _| area.wire_content(body)).unwrap();
+
+            tree.add_child(body, Box::new(Label::new(CAPTION)), None, 0);
+            let editor = tree.add_child(body, Box::new(TextField::new().with_text("draft")), None, 0);
+            let mut selector = ComboBox::new(ResolverHandle::new(DefaultSelectionResolver::strict()));
+            selector.set_text_input_enabled(false);
+            selector.set_options(&[(OptionId::from_raw(1), "First"), (OptionId::from_raw(2), "Second")]);
+            let combo = tree.add_child(body, Box::new(selector), None, 0);
+            let clicks = Rc::new(Cell::new(0));
+            let observed = Rc::clone(&clicks);
+            let button = tree.add_child(body, Box::new(Button::with_text("Apply").on_click(move || observed.set(observed.get() + 1))), None, 0);
+            tree.add_child(body, Box::new(FixedSpacer::vertical(900.0)), None, 0);
+            let split = tree.widget_handle(root).unwrap();
+            tree.update_widget(&split, |pane: &mut SplitPane, _| {
+                pane.leading = main;
+                pane.trailing = auxiliary;
+            })
+            .unwrap();
+            Self {
+                tree,
+                root,
+                main,
+                auxiliary,
+                editor,
+                combo,
+                button,
+                clicks,
+                split,
+                router: EventRouter::new(),
+                domains: InteractionDomains::new(),
+                fusion: InputFusion::new(),
+                bindings: BindingRegistry::new(),
+                text: FontManagerTextEngine::new(),
+                retained: RetainedSceneTestHarness::new(),
+            }
+        }
+
+        fn frame(&mut self) -> RetainedSceneTestFrame {
+            self.retained.frame_with_appearance(
+                &mut self.tree,
+                self.root,
+                Constraints::tight(SIZE),
+                &Theme::light(),
+                &mut self.text,
+                &builtin_registry(),
+                &self.domains,
+                WindowId::PRIMARY,
+            )
+        }
+
+        fn route(&mut self, event: FusedInputEvent) {
+            self.router
+                .route_input_event(&mut self.tree, event, Some(self.root), &mut self.text, None, self.domains.primary_state_mut(), &mut self.bindings);
+        }
+
+        fn pointer(&mut self, pos: Point, down: bool) {
+            self.pointer_button(pos, PointerButton::Primary, down);
+        }
+
+        fn pointer_button(&mut self, pos: Point, button: PointerButton, down: bool) {
+            self.route(if down {
+                FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button,
+                    click_count: 1,
+                }
+            } else {
+                FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button,
+                }
+            });
+        }
+
+        fn key(&mut self, key_code: KeyCode, modifiers: Modifiers) {
+            self.route(FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                modifiers,
+                repeat: false,
+            });
+            self.route(FusedInputEvent::KeyUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                modifiers: Modifiers::default(),
+            });
+        }
+
+        fn text(&mut self, text: &str) {
+            self.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time:      Instant::now(),
+                text:      text.into(),
+                modifiers: Modifiers::default(),
+            });
+        }
+
+        fn center(&self, node: NodeId) -> Point {
+            let r = self.tree.get_absolute_paint_rect(node).unwrap();
+            let (x, y) = self.tree.cumulative_scroll_offset(node);
+            Point::new(r.x + r.width * 0.5 - x, r.y + r.height * 0.5 - y)
+        }
+
+        fn click(&mut self, node: NodeId) {
+            let p = self.center(node);
+            self.pointer(p, true);
+            self.pointer(p, false);
+        }
+
+        fn current(&self) -> SplitPanePlacement {
+            self.tree.read_widget(&self.split, SplitPane::placement).unwrap()
+        }
+
+        fn settle(&mut self, root: NodeId, active: bool) {
+            settle_test_widget_availability_in_root(
+                &mut self.tree,
+                &mut self.router,
+                &mut self.fusion,
+                self.domains.primary_state_mut(),
+                &mut self.text,
+                root,
+                active,
+            );
+        }
+
+        fn place(&mut self, side: SplitPaneSide, collapsed: bool) -> RetainedSceneTestFrame {
+            let before = self.current();
+            self.tree
+                .request_split_pane_placement(&self.split, SplitPanePlacement { side, collapsed })
+                .unwrap();
+            assert_eq!(self.current(), before, "submission is not publication");
+            self.settle(self.root, true);
+            assert_eq!(self.current(), SplitPanePlacement { side, collapsed });
+            self.frame()
+        }
+
+        fn rects(&self) -> (RectF, RectF) {
+            (self.tree.get_rect(self.main).unwrap(), self.tree.get_rect(self.auxiliary).unwrap())
+        }
+
+        fn drag(&mut self, origin: Point, delta: (f32, f32), release: bool) -> Point {
+            let current = Point::new(origin.x + delta.0, origin.y + delta.1);
+            self.pointer(origin, true);
+            assert_eq!(self.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), self.tree.widget_id_for_node(self.root));
+            self.route(FusedInputEvent::DragUpdate {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                origin,
+                current,
+                delta,
+                button: PointerButton::Primary,
+            });
+            if release {
+                self.pointer(current, false);
+            }
+            self.frame();
+            current
+        }
+    }
+
+    #[test]
+    fn split_pane_moves_resizes_and_collapses_the_same_live_editor_and_scroll_area() {
+        use SplitPaneSide::{Bottom, Left, Right};
+
+        let mut f = MountedSplit::new();
+        let initial = f.frame();
+        assert!(contains_caption(&initial.scene_root));
+        let (original_primary, original_auxiliary) = f.rects();
+        assert_eq!(original_primary.width, 382.0);
+        assert_eq!(original_auxiliary.x, original_primary.right() + HANDLE_THICKNESS);
+        let children = f.tree.children(f.root);
+        let main = f.tree.widget_handle::<HitTargetPane>(f.main).unwrap();
+        let scroll = f.tree.widget_handle::<ScrollArea>(f.auxiliary).unwrap();
+        let editor = f.tree.widget_handle::<TextField>(f.editor).unwrap();
+        let combo = f.tree.widget_handle::<ComboBox>(f.combo).unwrap();
+
+        f.click(f.editor);
+        assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        f.key(KeyCode::Home, Modifiers::default());
+        f.key(KeyCode::End, shift);
+        f.text("kept text");
+        f.key(KeyCode::Home, shift);
+        let draft = |tree: &WidgetTree| {
+            tree.read_widget(&editor, |editor| {
+                let selection = editor.selection();
+                (editor.text().to_owned(), (selection.start(), selection.end()))
+            })
+            .unwrap()
+        };
+        assert_eq!(draft(&f.tree), (String::from("kept text"), (0, 9)));
+        let scroll_input = FusedInputEvent::Scroll {
+            window_id: WindowId::PRIMARY,
+            time:      Instant::now(),
+            pos:       Point::new(original_auxiliary.x + 80.0, 170.0),
+            delta:     (0.0, -12.0),
+            source:    ScrollSource::Wheel,
+        };
+        f.route(scroll_input);
+        f.frame();
+        let offset = f.tree.read_widget(&scroll, ScrollArea::logical_offset).unwrap();
+        assert!(offset.y > 0.0);
+
+        f.place(Left, false);
+        let (primary, auxiliary) = f.rects();
+        assert_eq!((primary.width, auxiliary.width), (original_primary.width, original_auxiliary.width));
+        assert_eq!((auxiliary.x, primary.x, primary.right()), (0.0, auxiliary.right() + HANDLE_THICKNESS, SIZE.width));
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), f.tree.widget_id_for_node(f.editor));
+        f.drag(Point::new(auxiliary.right() + 1.0, 160.0), (32.0, 0.0), true);
+        assert_eq!(f.rects().0.width, original_primary.width - 32.0);
+
+        f.place(Bottom, false);
+        let (primary, auxiliary) = f.rects();
+        assert_eq!((primary.height, auxiliary.y, auxiliary.bottom()), (286.0, primary.bottom() + HANDLE_THICKNESS, SIZE.height));
+        f.drag(Point::new(500.0, primary.bottom() + 1.0), (0.0, -28.0), true);
+        assert_eq!(f.rects().0.height, 258.0);
+
+        f.place(Right, false);
+        assert_eq!(f.rects().0.width, 350.0);
+        let before_drag = f.rects();
+        let release = f.drag(Point::new(before_drag.0.right() + 1.0, 160.0), (40.0, 0.0), false);
+        f.place(Bottom, false);
+        assert_eq!(f.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), None);
+        f.pointer(release, false);
+        assert_eq!(f.rects().0.height, 258.0);
+        f.place(Right, false);
+        assert_eq!(f.rects(), before_drag, "the cancelled drag restored X without touching Y");
+
+        f.click(f.combo);
+        f.frame();
+        let combo_owner = f.tree.widget_id_for_node(f.combo).unwrap();
+        assert!(f.tree.read_widget(&combo, |combo| combo.popup_input_revision().is_some()).unwrap());
+        assert!(f.tree.combo_popup_input_geometry(combo_owner).is_some());
+        let old_aux_rect = f.rects().1;
+        let old_aux_epoch = f.tree.node(f.auxiliary).unwrap().layout_epoch;
+        let hidden = f.place(Right, true);
+        assert!(!contains_caption(&hidden.scene_root));
+        let (fresh, hits) = crate::core::app::paint_tree(
+            &f.tree,
+            f.root,
+            &Theme::light(),
+            &mut f.text,
+            &builtin_registry(),
+            0,
+            &crate::core::animation::Timeline::new(),
+            &InterpolatedVisualRects::default(),
+            1.0,
+            None,
+            &mut Vec::new(),
+            None,
+            None,
+            KeyboardAuthorityMode::Navigation,
+        );
+        assert!(!contains_caption(&fresh.root));
+        assert!(hits.is_empty());
+        assert_eq!(f.rects(), (RectF::new(0.0, 0.0, SIZE.width, SIZE.height), old_aux_rect));
+        assert_eq!(f.tree.node(f.auxiliary).unwrap().layout_epoch, old_aux_epoch);
+        let old_field_point = f.center(f.editor);
+        assert!(f.tree.hit_test_candidate(f.editor, old_field_point).is_none());
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), None);
+        assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert!(f.tree.read_widget(&combo, |combo| combo.popup_input_revision().is_none()).unwrap());
+        assert!(f.tree.combo_popup_input_geometry(combo_owner).is_none());
+        f.domains.primary_state_mut().focus_manager.rebuild_focus_chain(&f.tree, f.root);
+        assert!(f.domains.primary_state().focus_manager.focus_chain().is_empty());
+        f.router.request_focus_for_widget(&mut f.tree, combo_owner, f.domains.primary_state_mut());
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), None);
+        f.text("discarded input");
+        assert_eq!(draft(&f.tree), (String::from("kept text"), (0, 9)));
+
+        f.place(Left, true);
+        assert_eq!(f.rects().1, old_aux_rect);
+        assert_eq!(f.tree.read_widget(&scroll, ScrollArea::logical_offset).unwrap(), offset);
+        assert!(contains_caption(&f.place(Left, false).scene_root));
+        assert_eq!(f.rects().0.width, 350.0);
+        assert_eq!(f.tree.read_widget(&scroll, ScrollArea::logical_offset).unwrap(), offset);
+        assert_eq!(f.tree.children(f.root), children);
+        assert_eq!(f.tree.widget_handle(f.main).unwrap(), main);
+        assert_eq!(f.tree.widget_handle(f.auxiliary).unwrap(), scroll);
+        assert_eq!(f.tree.widget_handle(f.editor).unwrap(), editor);
+        assert_eq!(f.tree.widget_handle(f.combo).unwrap(), combo);
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), None);
+
+        // A release from the old presentation must not become a fresh click.
+        let old_press = f.center(f.button);
+        f.pointer(old_press, true);
+        assert_eq!(f.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), f.tree.widget_id_for_node(f.button));
+        for collapsed in [true, false] {
+            f.tree
+                .request_split_pane_placement(&f.split, SplitPanePlacement { side: Left, collapsed })
+                .unwrap();
+        }
+        f.settle(f.root, true);
+        f.frame();
+        f.pointer(old_press, false);
+        assert_eq!(f.clicks.get(), 0);
+        f.click(f.button);
+        assert_eq!(f.clicks.get(), 1);
+
+        let seam = f.rects().1.right() + 1.0;
+        f.pointer(Point::new(seam, 160.0), true);
+        f.pointer(Point::new(seam, 160.0), false);
+        f.key(KeyCode::Home, Modifiers::default());
+        f.frame();
+        assert_eq!((f.rects().0.width, f.rects().1.width), (457.0, 180.0));
+        f.key(KeyCode::End, Modifiers::default());
+        f.frame();
+        assert_eq!((f.rects().0.width, f.rects().1.width), (120.0, 517.0));
+    }
+
+    #[test]
+    fn split_pane_collapse_retires_scrollbar_and_proximity_capture() {
+        use SplitPaneSide::Right;
+        let mut f = MountedSplit::new();
+        let scroll = f.tree.widget_handle::<ScrollArea>(f.auxiliary).unwrap();
+        let offset = |f: &MountedSplit| f.tree.read_widget(&scroll, ScrollArea::logical_offset).unwrap();
+        let owner = f.tree.widget_id_for_node(f.auxiliary);
+        let capture = |f: &MountedSplit| f.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE);
+
+        let thumb_center = |frame: &RetainedSceneTestFrame| {
+            let thumb = find_scene(&frame.scene_root, &|node| match node {
+                SceneNode::Rect(rect) if rect.z_index == crate::core::scene::LAYER_SCROLLBAR && rect.rect.height > 2.0 => Some(rect.rect),
+                _ => None,
+            })
+            .expect("actual scrollbar thumb");
+            Point::new(thumb.x + thumb.width / 2.0, thumb.y + thumb.height / 2.0)
+        };
+        let down = thumb_center(&f.frame());
+        assert_eq!(f.tree.hit_test(down.x, down.y).map(|hit| hit.widget_id), owner);
+        f.pointer(down, true);
+        assert_eq!(capture(&f), owner);
+        let moved = Point::new(down.x, down.y + 32.0);
+        f.route(pointer_move_input(moved.x, moved.y));
+        let after_drag = offset(&f);
+        assert!(after_drag.y > 0.0);
+        f.place(Right, true);
+        assert_eq!(capture(&f), None);
+        let reopened = f.place(Right, false);
+        f.route(pointer_move_input(moved.x, moved.y + 40.0));
+        assert_eq!(offset(&f), after_drag);
+        f.pointer(moved, false);
+        assert_eq!(offset(&f), after_drag);
+
+        let down = thumb_center(&reopened);
+        f.pointer(down, true);
+        assert_eq!(capture(&f), owner);
+        f.route(pointer_move_input(down.x, down.y + 24.0));
+        assert!(offset(&f).y > after_drag.y);
+        f.pointer(Point::new(down.x, down.y + 24.0), false);
+        assert_eq!(capture(&f), None);
+
+        // Put a real descendant under the pointer. The ScrollArea admits the
+        // middle-button scroll in Capture while the editor owns hover.
+        let r = f.rects().1;
+        for delta_y in [1000.0, -12.0] {
+            f.route(FusedInputEvent::Scroll {
+                window_id: WindowId::PRIMARY,
+                time:      Instant::now(),
+                pos:       Point::new(r.x + 40.0, r.y + r.height / 2.0),
+                delta:     (0.0, delta_y),
+                source:    ScrollSource::Wheel,
+            });
+        }
+        f.frame();
+        let point = f.center(f.editor);
+        f.route(pointer_move_input(point.x, point.y));
+        assert_eq!(f.router.hovered(f.domains.primary_state()), f.tree.widget_id_for_node(f.editor));
+        f.pointer_button(point, PointerButton::Auxiliary, true);
+        assert_eq!(capture(&f), owner);
+        assert_eq!(f.router.hovered(f.domains.primary_state()), f.tree.widget_id_for_node(f.editor));
+        let during_scroll = offset(&f);
+        assert!(during_scroll.y > 0.0);
+        let animating = |f: &MountedSplit| f.tree.read_widget(&scroll, |area| area.scroll_container().unwrap().needs_animation()).unwrap();
+        assert!(animating(&f));
+        f.place(Right, true);
+        f.place(Right, false);
+        f.route(pointer_move_input(point.x, point.y + 28.0));
+        assert_eq!(capture(&f), None);
+        assert_eq!(offset(&f), during_scroll);
+        assert!(!animating(&f));
+        f.pointer_button(point, PointerButton::Auxiliary, false);
+
+        f.pointer_button(point, PointerButton::Auxiliary, true);
+        assert_eq!(capture(&f), owner);
+        f.pointer_button(point, PointerButton::Auxiliary, false);
+        assert_eq!(capture(&f), None);
+    }
+
+    #[test]
+    fn split_pane_placement_stays_with_its_root_and_exact_installed_roles() {
+        use SplitPaneSide::{Bottom, Left, Right};
+        let mut f = MountedSplit::new();
+        f.frame();
+        let request = SplitPanePlacement {
+            side:      Left,
+            collapsed: true,
+        };
+        let mut foreign = WidgetTree::new();
+        assert_eq!(foreign.request_split_pane_placement(&f.split, request), Err(SplitPanePlacementError::Access(WidgetAccessError::WrongTree)));
+        {
+            let _paint = PaintAuthorityGuard::enter();
+            assert_eq!(f.tree.request_split_pane_placement(&f.split, request), Err(SplitPanePlacementError::Access(WidgetAccessError::WrongPhase)));
+        }
+        f.tree.request_split_pane_placement(&f.split, request).unwrap();
+        f.settle(f.main, false);
+        assert_eq!(
+            f.current(),
+            SplitPanePlacement {
+                side:      Right,
+                collapsed: false,
+            }
+        );
+        assert!(f.tree.has_pending_widget_availability_in_root(f.root));
+        f.settle(f.root, false);
+        assert_eq!(f.current(), request);
+        assert!(!f.tree.has_pending_widget_availability());
+
+        f.tree
+            .request_split_pane_placement(
+                &f.split,
+                SplitPanePlacement {
+                    side:      Bottom,
+                    collapsed: false,
+                },
+            )
+            .unwrap();
+        f.tree.replace_widget_only(f.main, Box::new(HitTargetPane::new()));
+        f.settle(f.root, false);
+        assert_eq!(f.current(), request, "the original request must not follow a replaced child");
+        f.tree.replace_widget_only(f.root, Box::new(SplitPane::horizontal(f.main, f.auxiliary)));
+        assert_eq!(f.tree.request_split_pane_placement(&f.split, request), Err(SplitPanePlacementError::Access(WidgetAccessError::RetiredMount)));
+        let replacement = f.tree.widget_handle::<SplitPane>(f.root).unwrap();
+        assert_eq!(
+            f.tree.read_widget(&replacement, SplitPane::placement).unwrap(),
+            SplitPanePlacement {
+                side:      Right,
+                collapsed: false,
+            }
+        );
+        f.tree.update_widget(&replacement, |pane, _| pane.trailing = f.main).unwrap();
+        assert_eq!(f.tree.request_split_pane_placement(&replacement, request), Err(SplitPanePlacementError::InvalidChildren));
+        assert!(!f.tree.has_pending_widget_availability());
+    }
+}
+
 const HANDLE_THICKNESS: f32 = 3.0;
 const HANDLE_HIT_THICKNESS: f32 = 9.0;
 const WORKBENCH_REPRO_WIDTH: f32 = 591.0;
