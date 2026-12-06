@@ -232,6 +232,9 @@ pub trait Screen {
 
     /// SPEC-HAL-018 Stage 12: Check and consume the rebuild flag.
     ///
+    /// App calls this once per considered entry in a rebuild traversal,
+    /// even when the entry already requests a rebuild.
+    ///
     /// Default returns true (always rebuild). Screens that want incremental
     /// behavior should override to track and return their internal needs_rebuild state.
     fn take_rebuild_flag(&mut self) -> bool {

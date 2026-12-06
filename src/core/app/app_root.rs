@@ -438,15 +438,8 @@ impl AppRoot {
             self.index_screen_actions();
         }
         if let Some(mut entry) = self.screens.pop_entry() {
-            let mut needs = entry.needs_rebuild;
-            if !needs {
-                needs = entry.screen.take_rebuild_flag();
-            }
-
-            if needs {
-                // INV-REBUILD-1: Consume screen rebuild flag to prevent spurious next-frame rebuild
-                let _ = entry.screen.take_rebuild_flag();
-
+            let requested_by_screen = entry.screen.take_rebuild_flag();
+            if entry.needs_rebuild || requested_by_screen {
                 #[cfg(debug_assertions)]
                 tracing::debug!(target: "halcyon::core::app", "rebuild_active_view: base screen REBUILDING");
 
@@ -508,15 +501,8 @@ impl AppRoot {
             // Build each modal in bottom-to-top order (only if needs_rebuild)
             // Stage 15: OR entry.needs_rebuild with screen.take_rebuild_flag()
             for (idx, entry) in temp_entries.iter_mut().enumerate() {
-                let mut needs = entry.needs_rebuild;
-                if !needs {
-                    needs = entry.screen.take_rebuild_flag();
-                }
-
-                if needs {
-                    // INV-REBUILD-1: Consume screen rebuild flag to prevent spurious next-frame rebuild
-                    let _ = entry.screen.take_rebuild_flag();
-
+                let requested_by_screen = entry.screen.take_rebuild_flag();
+                if entry.needs_rebuild || requested_by_screen {
                     #[cfg(debug_assertions)]
                     tracing::debug!(target: "halcyon::core::app", "rebuild_active_view: modal[{}] REBUILDING", idx);
 

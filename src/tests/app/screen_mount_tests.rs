@@ -14,13 +14,14 @@ type Log = Rc<RefCell<Vec<String>>>;
 
 #[derive(Clone)]
 struct Probe {
-    name:      &'static str,
-    log:       Log,
-    rebuild:   Rc<Cell<bool>>,
-    value:     Rc<Cell<u32>>,
-    pending:   Rc<Cell<u32>>,
-    displayed: Rc<Cell<Option<u32>>>,
-    mounts:    Rc<RefCell<Option<(WidgetHandle<Flex>, WidgetHandle<Label>, WidgetHandle<Button>)>>>,
+    name:          &'static str,
+    log:           Log,
+    rebuild:       Rc<Cell<bool>>,
+    rebuild_calls: Rc<Cell<u32>>,
+    value:         Rc<Cell<u32>>,
+    pending:       Rc<Cell<u32>>,
+    displayed:     Rc<Cell<Option<u32>>>,
+    mounts:        Rc<RefCell<Option<(WidgetHandle<Flex>, WidgetHandle<Label>, WidgetHandle<Button>)>>>,
 }
 
 impl Probe {
@@ -29,6 +30,7 @@ impl Probe {
             name,
             log: log.clone(),
             rebuild: Rc::new(Cell::new(false)),
+            rebuild_calls: Rc::new(Cell::new(0)),
             value: Rc::new(Cell::new(0)),
             pending: Rc::new(Cell::new(0)),
             displayed: Rc::new(Cell::new(None)),
@@ -97,6 +99,7 @@ impl Screen for MountOnly {
         self.0.flush();
     }
     fn take_rebuild_flag(&mut self) -> bool {
+        self.0.rebuild_calls.set(self.0.rebuild_calls.get() + 1);
         self.0.rebuild.replace(false)
     }
     fn mark_rebuild(&mut self) {
@@ -262,6 +265,7 @@ fn retained_base_and_two_modals_update_in_order_without_granting_covered_actions
     app.open_modal(Box::new(MountOnly(top.clone())));
     app.rebuild_active_view(&mut tree);
     assert_eq!(&*log.borrow(), &["base:mount", "base:update", "lower:mount", "lower:update", "top:mount", "top:update"]);
+    assert_eq!((base.rebuild_calls.get(), lower.rebuild_calls.get(), top.rebuild_calls.get()), (1, 1, 1));
     let original = [base.label(), lower.label(), top.label()];
     assert_eq!(app.active_input_root_node(), top.root(&tree));
     let mut text = FontManagerTextEngine::new_with_system_ui();
@@ -314,6 +318,7 @@ fn retained_base_and_two_modals_update_in_order_without_granting_covered_actions
     log.borrow_mut().clear();
     app.rebuild_active_view(&mut tree);
     assert_eq!(&*log.borrow(), &["base:update", "lower:update", "top:update"]);
+    assert_eq!((base.rebuild_calls.get(), lower.rebuild_calls.get(), top.rebuild_calls.get()), (2, 2, 2));
     for (old, probe) in original.iter().zip([&base, &lower, &top]) {
         assert_eq!(tree.resolve_widget(old), tree.resolve_widget(&probe.label()));
     }
@@ -327,6 +332,8 @@ fn retained_base_and_two_modals_update_in_order_without_granting_covered_actions
     log.borrow_mut().clear();
     app.rebuild_active_view(&mut tree);
     assert_eq!(&*log.borrow(), &["base:update", "lower:mount", "lower:update", "top:update"]);
+    assert_eq!((base.rebuild_calls.get(), lower.rebuild_calls.get(), top.rebuild_calls.get()), (3, 3, 3));
+    assert!(!lower.rebuild.get());
     assert!(tree.resolve_widget(&original[1]).is_err());
     assert!(tree.resolve_widget(&original[0]).is_ok());
     assert!(tree.resolve_widget(&original[2]).is_ok());
@@ -335,6 +342,7 @@ fn retained_base_and_two_modals_update_in_order_without_granting_covered_actions
     log.borrow_mut().clear();
     app.rebuild_active_view(&mut tree);
     assert_eq!(&*log.borrow(), &["base:update", "lower:update"]);
+    assert_eq!((base.rebuild_calls.get(), lower.rebuild_calls.get(), top.rebuild_calls.get()), (4, 4, 3));
     assert!(tree.resolve_widget(&closed).is_err());
     assert_eq!(app.active_input_root_node(), lower.root(&tree));
 }
@@ -404,20 +412,26 @@ fn explicit_nested_mount_forwards_update_and_rebuild_once() {
     let (mut app, mut tree, _) = app();
     let log = Rc::new(RefCell::new(Vec::new()));
     let child = Probe::new("child", &log);
+    child.rebuild.set(true);
     app.push_screen(Box::new(Nested {
         child: MountOnly(child.clone()),
     }));
     app.rebuild_active_view(&mut tree);
     let original = child.label();
+    assert_eq!(child.rebuild_calls.get(), 1);
+    assert!(!child.rebuild.get());
     assert!(tree.node(child.root(&tree)).unwrap().parent == app.base_screen_node);
     log.borrow_mut().clear();
     child.rebuild.set(true);
     app.rebuild_active_view(&mut tree);
     assert_eq!(&*log.borrow(), &["child:mount", "child:update"]);
+    assert_eq!(child.rebuild_calls.get(), 2);
+    assert!(!child.rebuild.get());
     assert!(tree.resolve_widget(&original).is_err());
     log.borrow_mut().clear();
     app.rebuild_active_view(&mut tree);
     assert_eq!(&*log.borrow(), &["child:update"]);
+    assert_eq!(child.rebuild_calls.get(), 3);
     assert_eq!(app.screens.len(), 1);
     assert!(app.modals.is_empty());
 }

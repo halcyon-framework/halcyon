@@ -163,6 +163,12 @@ Preserve the existing mark_rebuild/take_rebuild_flag contracts, including the
 legacy default of always requesting rebuild. Changing that default would
 silently change existing Screens and is not authorized here.
 
+Each `AppRoot::rebuild_active_view` traversal calls
+`Screen::take_rebuild_flag` once for each active base or modal entry it
+considers, before the mount decision. It does so even when the entry
+already requests a rebuild. Either request is sufficient. A returned
+request is not consumed by a second call.
+
 A retained consumer implements the existing flag pattern and requests a
 rebuild only when its chosen construction actually needs one. Ordinary text,
 selection projection or progress updates use retained mutation and narrow
