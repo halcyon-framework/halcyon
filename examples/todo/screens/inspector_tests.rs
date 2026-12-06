@@ -1414,7 +1414,7 @@ fn mounted_todo_completion_column_reorder_lock() {
         assert_eq!(send(blocked, release).headers, reordered.headers);
     }
 
-    let task_up = move_point(54.0);
+    let task_up = Point::new(up.x + 4.0, up.y + 6.0);
     send(task_up, press);
     let menu_reordered = send(task_up, release);
     assert!(menu_reordered.headers[0].x < menu_reordered.headers[1].x);

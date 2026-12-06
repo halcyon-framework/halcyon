@@ -6,6 +6,7 @@ use halcyon::{
         icon::{IconId, IconSize},
         layout::FlexParams,
         math::{Point, RectF},
+        paint::Color,
         text_engine::GlyphRun,
         widget::PaintContext,
         widget_tree::{NodeId, WidgetTree},
@@ -34,7 +35,8 @@ const DONE: ColumnId = ColumnId::from_raw(1);
 const TITLE: ColumnId = ColumnId::from_raw(2);
 const PRIORITY: ColumnId = ColumnId::from_raw(3);
 const DUE: ColumnId = ColumnId::from_raw(4);
-const COLUMNS: [ColumnId; 4] = [DONE, TITLE, PRIORITY, DUE];
+const COLOR: ColumnId = ColumnId::from_raw(5);
+const COLUMNS: [ColumnId; 5] = [DONE, COLOR, TITLE, PRIORITY, DUE];
 const OPEN_TASK_EDITORS: [ColumnId; 2] = [PRIORITY, DUE];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +49,7 @@ enum DueUrgency {
 #[derive(Clone, Debug, PartialEq)]
 struct TaskPresentation {
     completed:   bool,
+    color:       [u8; 3],
     due:         DueUrgency,
     due_caption: String,
     row:         Option<ListViewRowPresentation>,
@@ -106,6 +109,19 @@ impl CellPainter for TaskCellPainter {
         let Some(facts) = snapshot.rows.get(&TaskId(row.raw())) else {
             return;
         };
+        if column == COLOR {
+            let snap = |value: f32| (value * cx.scale_factor).round() / cx.scale_factor;
+            let left = snap(rect.x + (rect.width - 10.0) * 0.5);
+            let top = snap(rect.y + (rect.height - 10.0) * 0.5);
+            let right = snap(rect.x + (rect.width + 10.0) * 0.5);
+            let bottom = snap(rect.y + (rect.height + 10.0) * 0.5);
+            let marker = RectF::new(left, top, right - left, bottom - top);
+            let [r, g, b] = facts.color.map(|value| f32::from(value) / 255.0);
+            let border_width = cx.one_px();
+            cx.scene.push_rect(marker, Color::from_srgb(r, g, b, 1.0), 3, None);
+            cx.scene.push_border_rect(marker, cx.theme.colors.borders.default, border_width, 4, None);
+            return;
+        }
         if column == PRIORITY && !facts.completed {
             return; // An open task uses the resident Choice for this value.
         }
@@ -194,7 +210,7 @@ pub(crate) struct TaskSource {
     projected_input:    u64,
     applied:            AppliedSortSnapshot,
     order:              Vec<RowId>,
-    cells:              BTreeMap<TaskId, [CellValue; 4]>,
+    cells:              BTreeMap<TaskId, [CellValue; 5]>,
     completion_by_task: BTreeMap<TaskId, bool>,
     presentation:       Rc<RefCell<Rc<TaskPresentationSnapshot>>>,
     invalidations:      Vec<DataInvalidationEvent>,
@@ -298,6 +314,7 @@ impl TaskSource {
                 id,
                 TaskPresentation {
                     completed: task.completed,
+                    color: task.color,
                     due,
                     due_caption: date,
                     row: if task.completed {
@@ -327,6 +344,7 @@ impl TaskSource {
                 id,
                 [
                     CellValue::Bool(task.completed),
+                    CellValue::String(String::new()),
                     CellValue::String(task.title.clone()),
                     CellValue::String(task.priority.name().into()),
                     CellValue::DateTime(DateTimeSelection::Date(
@@ -363,6 +381,7 @@ impl TaskSource {
                     .zip(previous.iter().zip(values))
                     .filter_map(|(column, (a, b))| {
                         let appearance_changed = match column {
+                            COLOR => old.is_none_or(|old| old.color != facts.color),
                             TITLE => completion_changed,
                             PRIORITY => completion_changed,
                             DUE => completion_changed || urgency_changed,
@@ -686,6 +705,15 @@ pub(crate) fn mount_task_list(
             .with_reorderable(false)
             .with_sortable(false),
     );
+    list.add_column_raw(
+        "",
+        Column::with_id(COLOR, 18.0)
+            .with_min_width(18.0)
+            .with_max_width(18.0)
+            .with_resizable(false)
+            .with_reorderable(false)
+            .with_sortable(false),
+    );
     list.add_column_raw("Task", Column::with_id(TITLE, 210.0).with_min_width(128.0).with_flex(1.0));
     list.add_column_raw("Priority", Column::with_id(PRIORITY, 96.0));
     list.set_column_combo_options(PRIORITY, Priority::ALL.into_iter().map(|p| (p.name().into(), p.name().into())).collect());
@@ -820,7 +848,7 @@ mod tests {
             [
                 DataInvalidationEvent::CellsInvalidated {
                     rows:    vec![row],
-                    columns: ColumnInvalidationScope::Specific(vec![DONE, TITLE, PRIORITY, DUE]),
+                    columns: ColumnInvalidationScope::Specific(COLUMNS.to_vec()),
                 },
                 DataInvalidationEvent::PolicyInvalidated {
                     scope: PolicyInvalidationScope::Cells(vec![(row, PRIORITY), (row, DUE)]),
@@ -906,6 +934,137 @@ mod tests {
         }
 
         assert!(!snapshot.rows.contains_key(&TaskId(11)));
+    }
+
+    #[test]
+    fn task_color_publishes_only_on_apply_with_marker_only_invalidation() {
+        let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
+        let mut source = TaskSource::new(model.clone(), |_, _| {});
+        let id = TaskId(11);
+        let row = RowId::from_raw(id.0);
+        let original = model.borrow().task(id).unwrap().clone();
+        let neighbor = model.borrow().task(TaskId(1)).unwrap().clone();
+        let initial = Rc::clone(&source.presentation.borrow());
+        let order = source.order.clone();
+        let revision = source.order_revision();
+        let values = COLUMNS.map(|column| source.read_cell(row, column));
+        let changed = original.color.map(|value| value ^ 0x7f);
+
+        assert_eq!(initial.rows[&id].color, original.color);
+        assert_eq!(source.read_cell(row, COLOR), ValueState::Ready(CellValue::String(String::new())));
+        let capabilities = source.capabilities(row, COLOR);
+        assert!(capabilities.visible && capabilities.readable);
+        assert!(!capabilities.editable && !capabilities.committable);
+        assert!(!source.commit_cell(row, COLOR, CellValue::String("not an editor".into())));
+        assert_eq!(source.sort_key_for_column(COLOR), None);
+        assert!(matches!(source.sort_capability(&SortKey::Column(COLOR)), SortCapability::Unsupported));
+
+        assert!(model.borrow_mut().edit(id, Edit::Color(changed)));
+        assert!(source.drain_invalidation_events().is_empty());
+        assert!(Rc::ptr_eq(&initial, &source.presentation.borrow()));
+        assert_eq!(model.borrow().task(id).unwrap(), &original);
+        assert!(model.borrow_mut().cancel(id));
+        assert!(source.drain_invalidation_events().is_empty());
+        assert!(Rc::ptr_eq(&initial, &source.presentation.borrow()));
+
+        assert!(model.borrow_mut().edit(id, Edit::Color(changed)));
+        assert!(model.borrow_mut().apply(id).unwrap());
+        assert_eq!(
+            source.drain_invalidation_events(),
+            [DataInvalidationEvent::CellsInvalidated {
+                rows:    vec![row],
+                columns: ColumnInvalidationScope::Specific(vec![COLOR]),
+            }]
+        );
+        assert_eq!(source.order_revision(), revision);
+        assert_eq!(source.order, order);
+        assert_eq!(COLUMNS.map(|column| source.read_cell(row, column)), values);
+        assert_eq!(initial.rows[&id].color, original.color, "older published snapshot stays immutable");
+        assert_eq!(source.presentation.borrow().rows[&id].color, changed);
+        assert_eq!(model.borrow().task(TaskId(1)).unwrap(), &neighbor);
+        let mut expected = original;
+        expected.color = changed;
+        assert_eq!(model.borrow().task(id).unwrap(), &expected);
+        assert!(source.drain_invalidation_events().is_empty());
+    }
+
+    #[test]
+    fn task_marker_painter_keeps_committed_rgb_for_selected_completed_and_themes() {
+        use halcyon::{
+            core::{
+                animation::Timeline,
+                event::KeyboardAuthorityMode,
+                layout_transition::InterpolatedVisualRects,
+                scene::{SceneBuilder, SceneNode},
+                theme::Theme,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+        };
+
+        for (theme, rgb, scale) in [(Theme::light(), [250, 251, 252], 1.0), (Theme::dark(), [3, 5, 7], 2.0)] {
+            for (completed, selected) in [(false, false), (true, true)] {
+                let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
+                let id = TaskId(11);
+                assert!(model.borrow_mut().edit(id, Edit::Color(rgb)));
+                assert!(model.borrow_mut().apply(id).unwrap());
+                if completed {
+                    assert!(model.borrow_mut().complete(id, true));
+                }
+                let source = TaskSource::new(model.clone(), |_, _| {});
+                let painter = TaskCellPainter {
+                    presentation: Rc::clone(&source.presentation),
+                };
+                let row = RowId::from_raw(id.0);
+                let rect = RectF::new(11.25, 21.25, 18.0, 24.0);
+                let tree = WidgetTree::new();
+                let mut scene = SceneBuilder::with_scale_factor(scale);
+                let mut text = FontManagerTextEngine::new_with_system_ui();
+                let icons = halcyon::core::icons::builtin_registry();
+                let timeline = Timeline::new();
+                let interpolated = InterpolatedVisualRects::default();
+                let mut overlays = Vec::new();
+                let mut tooltips = Vec::new();
+                let mut cx = PaintContext::new(
+                    &tree,
+                    &mut scene,
+                    &theme,
+                    &mut text,
+                    &icons,
+                    0,
+                    &timeline,
+                    &interpolated,
+                    &mut overlays,
+                    &mut tooltips,
+                    scale,
+                    None,
+                    KeyboardAuthorityMode::Navigation,
+                );
+                let _model_guard = model.borrow_mut();
+                painter.paint_cell(&mut cx, rect, row, COLOR, source.read_cell(row, COLOR), None, selected, 14.0, 6.0);
+                drop(cx);
+                let output = scene.build();
+                assert_eq!(output.root.len(), 2);
+                let SceneNode::Rect(fill) = &output.root[0] else {
+                    panic!("marker fill missing")
+                };
+                let SceneNode::BorderRect(border) = &output.root[1] else {
+                    panic!("marker border missing")
+                };
+                let [r, g, b] = rgb.map(|value| f32::from(value) / 255.0);
+                let expected: halcyon::core::scene::Color = Color::from_srgb(r, g, b, 1.0).into();
+                assert_eq!(fill.color, expected);
+                assert_eq!(fill.color.a, 1.0);
+                assert_eq!((fill.rect.width, fill.rect.height), (10.0, 10.0));
+                assert_eq!((fill.rect.x * scale).fract(), 0.0);
+                assert_eq!((fill.rect.y * scale).fract(), 0.0);
+                assert!((fill.rect.x + 5.0 - (rect.x + rect.width * 0.5)).abs() <= 0.5 / scale);
+                assert!((fill.rect.y + 5.0 - (rect.y + rect.height * 0.5)).abs() <= 0.5 / scale);
+                assert_eq!(border.rect, fill.rect);
+                assert_eq!(border.border_width * scale, 1.0);
+                let expected_border: halcyon::core::scene::Color = theme.colors.borders.default.into();
+                assert_eq!(border.border_color, expected_border);
+            }
+        }
     }
 
     #[test]
@@ -1000,7 +1159,7 @@ mod tests {
             [
                 DataInvalidationEvent::CellsInvalidated {
                     rows:    vec![row],
-                    columns: ColumnInvalidationScope::Specific(vec![DONE, TITLE, PRIORITY, DUE]),
+                    columns: ColumnInvalidationScope::Specific(COLUMNS.to_vec()),
                 },
                 DataInvalidationEvent::PolicyInvalidated {
                     scope: PolicyInvalidationScope::Cells(vec![(row, PRIORITY), (row, DUE)]),
