@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Screen action diagnostics** - Report rejected action definitions from base Screens and modals through tracing, preserving the existing registry and dispatch behavior.
+
 - **Screen rebuild requests** - App consumes each considered Screen's rebuild request once per traversal, preserving mounting, retained updates and the legacy default.
 
 - **Screen source organization** - Isolate the Screen contract and screen/modal stack bookkeeping in a focused internal module, preserving public imports, lifecycle and rebuild behavior.

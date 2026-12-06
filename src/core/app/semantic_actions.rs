@@ -475,14 +475,19 @@ impl AppRoot {
     }
 
     pub(super) fn index_screen_actions(&mut self) {
+        let mut register = |definition: &ActionDefinition, provider: &'static str| {
+            if let Err(reason) = self.context.registry.register(*definition) {
+                tracing::warn!(id = definition.id.0, name = definition.name, provider, ?reason, "action definition rejected at Screen registration");
+            }
+        };
         if let Some(entry) = self.screens.stack.last() {
             for definition in entry.screen.action_definitions() {
-                let _ = self.context.registry.register(*definition);
+                register(definition, "base");
             }
         }
         if let Some(entry) = self.modals.top_entry() {
             for definition in entry.screen.action_definitions() {
-                let _ = self.context.registry.register(*definition);
+                register(definition, "modal");
             }
         }
         self.context.invalidate_actions();

@@ -413,3 +413,128 @@ fn action_confirmation_retires_with_its_actual_dialog_on_the_same_screen() {
     app.process_nav_queue_with_actions(&mut tree, &mut router, &mut domain, &mut text);
     assert!(app.context.semantic_actions.confirmations.is_empty(), "dialog destruction retires its confirmation without replacing the screen");
 }
+
+#[test]
+fn screen_action_registration_diagnoses_refusals() {
+    use std::{
+        fmt,
+        sync::{Arc, Mutex},
+    };
+    use tracing::{
+        Event, Subscriber,
+        field::{Field, Visit},
+    };
+    use tracing_subscriber::{Layer, layer::Context, prelude::*};
+
+    #[derive(Default)]
+    struct Fields {
+        id:       Option<u64>,
+        name:     Option<String>,
+        provider: Option<String>,
+        reason:   Option<String>,
+        message:  Option<String>,
+    }
+    impl Visit for Fields {
+        fn record_u64(&mut self, field: &Field, value: u64) {
+            if field.name() == "id" {
+                self.id = Some(value);
+            }
+        }
+        fn record_str(&mut self, field: &Field, value: &str) {
+            match field.name() {
+                "name" => self.name = Some(value.into()),
+                "provider" => self.provider = Some(value.into()),
+                "message" => self.message = Some(value.into()),
+                _ => {}
+            }
+        }
+        fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+            match field.name() {
+                "reason" => self.reason = Some(format!("{value:?}")),
+                "message" => self.message = Some(format!("{value:?}")),
+                _ => {}
+            }
+        }
+    }
+    struct Capture(Arc<Mutex<Vec<(tracing::Level, Fields)>>>);
+    impl<S: Subscriber> Layer<S> for Capture {
+        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+            if event.metadata().target() != module_path!().trim_end_matches("::tests") {
+                return;
+            }
+            let mut fields = Fields::default();
+            event.record(&mut fields);
+            if fields.message.as_deref() == Some("action definition rejected at Screen registration") {
+                self.0.lock().unwrap().push((*event.metadata().level(), fields));
+            }
+        }
+    }
+
+    struct Declarations(&'static [ActionDefinition]);
+    impl Screen for Declarations {
+        fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+            cx.mount_child(Box::new(crate::widgets::label::Label::new("Declarations")));
+        }
+        fn action_definitions(&self) -> &[ActionDefinition] {
+            self.0
+        }
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+    }
+    const RESERVED_KEY: ActionKey<bool> = ActionKey::parameterized(
+        ActionId::FOCUS_NEXT,
+        ActionSchema {
+            name:    "test.reserved-screen",
+            version: 1,
+        },
+    );
+    const RESERVED: ActionDefinition = RESERVED_KEY.definition("test.reserved-screen", "Reserved", "Reserved ID attempt", "Test");
+    const CONFLICT: ActionDefinition = KEY.definition("test.incompatible-screen", "Conflict", "Incompatible definition attempt", "Test");
+    const AFTER_KEY: ActionKey<bool> = ActionKey::parameterized(
+        ActionId(9153),
+        ActionSchema {
+            name:    "test.after-refusal",
+            version: 1,
+        },
+    );
+    const AFTER: ActionDefinition = AFTER_KEY.definition("test.after-refusal", "After refusal", "Valid subsequent definition", "Test");
+    const BASE: [ActionDefinition; 2] = [RESERVED, DEFINITIONS[0]];
+    const MODAL: [ActionDefinition; 3] = [DEFINITIONS[0], CONFLICT, AFTER];
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+    let mut app = AppRoot::new(AppContext::new(Theme::light()), root);
+    let revision = app.context.registry.definition_revision();
+    let reserved_before = app
+        .context
+        .registry
+        .definition(RESERVED_KEY.id())
+        .copied()
+        .expect("existing engine action metadata");
+    assert!(reserved_before != RESERVED);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Capture(Arc::clone(&events)));
+    tracing::subscriber::with_default(subscriber, || {
+        app.push_screen(Box::new(Declarations(&BASE)));
+        app.open_modal(Box::new(Declarations(&MODAL)));
+        app.rebuild_active_view(&mut tree);
+    });
+
+    let events = events.lock().unwrap();
+    let observed: Vec<_> = events
+        .iter()
+        .map(|(level, fields)| (*level, fields.id, fields.name.as_deref(), fields.provider.as_deref(), fields.reason.as_deref()))
+        .collect();
+    assert_eq!(
+        observed,
+        [
+            (tracing::Level::WARN, Some(RESERVED_KEY.id().0), Some(RESERVED.name), Some("base"), Some("InvalidRequest")),
+            (tracing::Level::WARN, Some(KEY.id().0), Some(CONFLICT.name), Some("modal"), Some("InvalidRequest")),
+        ]
+    );
+    assert!(app.context.registry.definition(KEY.id()) == Some(&DEFINITIONS[0]), "incompatible modal declaration must not replace the base definition");
+    assert!(app.context.registry.definition(AFTER_KEY.id()) == Some(&AFTER), "registration continues after refusal");
+    assert!(app.context.registry.definition(RESERVED_KEY.id()) == Some(&reserved_before), "reserved engine metadata stays unchanged");
+    assert_eq!(app.context.registry.definition_revision(), revision + 2, "only the two new accepted declarations advance the registry");
+}
