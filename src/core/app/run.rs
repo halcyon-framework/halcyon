@@ -2678,8 +2678,6 @@ impl App {
                                     })
                             {
                                 let child_bounds = RectF::new(0.0, 0.0, child_size.width as f32 / scale_factor, child_size.height as f32 / scale_factor);
-                                let mut child_scene_builder = SceneBuilder::with_scale_factor(scale_factor);
-                                child_scene_builder.set_clear_color(theme.colors.surfaces.base0.into());
                                 let child_window_state = ChildWindowSceneState {
                                     window_id: child_window_id,
                                     parent_window_id,
@@ -2689,12 +2687,16 @@ impl App {
                                     hovered_action,
                                     armed_action,
                                 };
-                                let mut action_regions = Vec::new();
-                                {
+                                let (child_scene_builder, action_regions) = {
                                     let text_engine = renderer.text_engine_mut();
-                                    let scene = &mut child_scene_builder as &mut dyn crate::core::paint::PaintSink;
-                                    let _ = app_root.paint_child_window_scene_modal_first(&child_window_state, &theme, text_engine, scene, &mut action_regions);
-                                }
+                                    app_root
+                                        .paint_child_window_scene_modal_first(&child_window_state, &theme, text_engine, scale_factor)
+                                        .unwrap_or_else(|| {
+                                            let mut scene = SceneBuilder::with_scale_factor(scale_factor);
+                                            scene.set_clear_color(theme.colors.surfaces.base0.into());
+                                            (scene, Vec::new())
+                                        })
+                                };
                                 if let Some(child) = runtime_child_windows.get_mut(&child_winit_id) {
                                     child.action_regions = action_regions;
                                 }

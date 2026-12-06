@@ -263,6 +263,25 @@ not call a scene-only child demonstration proof of arbitrary retained
 multi-window application composition. It must also not describe MWA itself as
 absent merely because that higher-level attachment surface is incomplete.
 
+### 5.1.1 Legacy child-scene callback result
+
+The public `Screen::paint_child_window_scene` boolean is dispatch acceptance.
+`true` accepts this invocation's scene output and action regions for the named
+child surface and stops dispatch. An accepted empty scene is valid.
+`false` declines the child; all scene output and action regions emitted by that
+invocation are discarded before another callback is considered.
+
+App tries the existing top modal first, then the active base Screen. Each
+invocation receives separate candidate scene/action-region output. If both
+decline or neither exists, the child receives the existing empty scene with its
+theme background and no action regions. No output is inherited from another
+callback or surface.
+
+This boundary owns scene and action-region publication only. It does not roll
+back text shaping caches, application state or other callback effects, and it
+does not define panic recovery. The hook remains the legacy scene-only route;
+retained native views continue to use HAL-411 and `ScreenContext::open_window`.
+
 ### 5.2 Constraints on retained multi-window composition
 
 The Scientific Research Workbench requires independently usable views in

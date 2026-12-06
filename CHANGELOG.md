@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Child-window scene callbacks** - Discard scene and action-region output from declining callbacks and publish only the first accepted result, preserving modal-first dispatch.
+
 - **Picker outside click** - Close date/time, color and legacy date popups before routing the same primary press to the clicked control, preserving each picker's draft, commit and cancellation behavior.
 
 - **TagInput outside click** - Close the nonmodal selection popup and activate the clicked control with the same primary press, preserving tag selections, ordinary focus/Capture routing and modal input boundaries.

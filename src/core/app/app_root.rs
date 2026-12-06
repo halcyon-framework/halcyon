@@ -1224,43 +1224,47 @@ impl AppRoot {
         window: &ChildWindowSceneState,
         theme: &Theme,
         text_engine: &mut dyn TextEngine,
-        scene: &mut dyn crate::core::paint::PaintSink,
-        action_regions: &mut Vec<ChildWindowActionRegion>,
-    ) -> bool {
+        scale_factor: f32,
+    ) -> Option<(SceneBuilder, Vec<ChildWindowActionRegion>)> {
         if let Some(entry) = self.modals.pop_entry() {
+            let mut scene = SceneBuilder::with_scale_factor(scale_factor);
+            scene.set_clear_color(theme.colors.surfaces.base0.into());
+            let mut action_regions = Vec::new();
             let handled = {
                 let mut cx = ChildWindowPaintContext {
                     theme,
                     text_engine,
-                    scene,
-                    action_regions,
+                    scene: &mut scene,
+                    action_regions: &mut action_regions,
                 };
                 entry.screen.paint_child_window_scene(window, &mut cx)
             };
             self.modals.open_entry(entry);
             if handled {
-                return true;
+                return Some((scene, action_regions));
             }
-            action_regions.clear();
         }
 
         if let Some(entry) = self.screens.pop_entry() {
+            let mut scene = SceneBuilder::with_scale_factor(scale_factor);
+            scene.set_clear_color(theme.colors.surfaces.base0.into());
+            let mut action_regions = Vec::new();
             let handled = {
                 let mut cx = ChildWindowPaintContext {
                     theme,
                     text_engine,
-                    scene,
-                    action_regions,
+                    scene: &mut scene,
+                    action_regions: &mut action_regions,
                 };
                 entry.screen.paint_child_window_scene(window, &mut cx)
             };
             self.screens.push_entry(entry);
             if handled {
-                return true;
+                return Some((scene, action_regions));
             }
         }
 
-        false
+        None
     }
 
     /// SPEC-HAL-018 Stage 9: Process navigation commands queued by screens/modals.

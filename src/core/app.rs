@@ -8276,6 +8276,12 @@ pub trait Screen {
     /// This legacy hook paints a bounded scene-only child surface without
     /// retained controls. For a retained Screen in a native window, use
     /// [`ScreenContext::open_window`] instead.
+    ///
+    /// Return `true` to accept this invocation's scene output and action regions
+    /// together and stop modal-first dispatch; an accepted empty scene is valid.
+    /// Return `false` to discard both outputs before the next callback is tried.
+    /// This publication boundary does not roll back text-engine caches or other
+    /// callback effects. See [HAL-410 §5.1.1](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md#511-legacy-child-scene-callback-result).
     fn paint_child_window_scene(&self, _window: &ChildWindowSceneState, _cx: &mut ChildWindowPaintContext<'_>) -> bool {
         false
     }
@@ -8756,6 +8762,10 @@ pub(crate) mod app_root_overlay_input_tests;
 #[cfg(test)]
 #[path = "../tests/app/app_signal_tests.rs"]
 mod app_signal_tests;
+
+#[cfg(test)]
+#[path = "../tests/app/child_window_paint_tests.rs"]
+mod child_window_paint_tests;
 
 #[cfg(test)]
 #[path = "../tests/app/screen_mount_tests.rs"]
