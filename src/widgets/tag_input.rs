@@ -1637,13 +1637,6 @@ impl Widget for TagInput {
 
         let popup_rect = hit_geometry.popup;
 
-        // Backdrop
-        cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect:       RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
-            owner_abs_rect: rect,
-            widget_id:      tree_widget_id,
-        });
-
         // Popup region
         cx.register_overlay_hit_region(OverlayHitRegion {
             abs_rect:       popup_rect,
@@ -1860,6 +1853,14 @@ impl Widget for TagInput {
             );
         }
         cx.scene.end_clip();
+    }
+
+    fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
+        if !self.popup_open {
+            return false;
+        }
+        self.close_popup_commit();
+        true
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -2370,5 +2371,287 @@ mod pointer_hit_tests {
         send(&mut tree, pointer(PointerEventKind::Down, Point::new(popup.right(), target.y)));
         assert_eq!(tag(&tree, node).committed_ids(), vec![4]);
         assert!(!tag(&tree, node).popup_open);
+    }
+
+    struct OutsidePressFixture {
+        tree:     WidgetTree,
+        root:     NodeId,
+        name:     NodeId,
+        button:   NodeId,
+        tags:     NodeId,
+        engine:   FontManagerTextEngine,
+        retained: RetainedSceneTestHarness,
+        router:   EventRouter,
+        domains:  InteractionDomains,
+        bindings: BindingRegistry,
+        changes:  std::rc::Rc<Cell<usize>>,
+        clicks:   std::rc::Rc<Cell<usize>>,
+    }
+
+    impl OutsidePressFixture {
+        fn new(mode: TagCreationMode, policy: crate::core::event::UiInteractionPolicy) -> Self {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Flex::column().with_spacing(12.0).with_padding(EdgeInsets {
+                    top:    12.0,
+                    left:   12.0,
+                    right:  12.0,
+                    bottom: 12.0,
+                })),
+                None,
+                0,
+            );
+            let name = tree.add_child(root, Box::new(crate::widgets::text_field::TextField::new().with_text("Name seed")), None, 0);
+            let clicks = std::rc::Rc::new(Cell::new(0));
+            let clicked = clicks.clone();
+            let button =
+                tree.add_child(root, Box::new(crate::widgets::button::Button::with_text("Act").on_click(move || clicked.set(clicked.get() + 1))), None, 0);
+            let changes = std::rc::Rc::new(Cell::new(0));
+            let changed = changes.clone();
+            let tags = tree.add_child(
+                root,
+                Box::new(
+                    TagInput::new()
+                        .with_items(vec![
+                            TagItem {
+                                id:      1,
+                                label:   "Alpha".into(),
+                                group:   None,
+                                enabled: true,
+                            },
+                            TagItem {
+                                id:      2,
+                                label:   "Beta".into(),
+                                group:   None,
+                                enabled: true,
+                            },
+                        ])
+                        .with_selection(&[1])
+                        .with_tag_creation(mode)
+                        .on_change(move |_| changed.set(changed.get() + 1)),
+                ),
+                None,
+                0,
+            );
+            let mut fixture = Self {
+                tree,
+                root,
+                name,
+                button,
+                tags,
+                engine: FontManagerTextEngine::new(),
+                retained: RetainedSceneTestHarness::new(),
+                router: EventRouter::new(),
+                domains: InteractionDomains::with_ui_interaction_policy(policy),
+                bindings: BindingRegistry::new(),
+                changes,
+                clicks,
+            };
+            fixture.frame();
+            fixture
+        }
+
+        fn frame(&mut self) -> crate::core::app::RetainedSceneTestFrame {
+            self.retained.frame_with_appearance(
+                &mut self.tree,
+                self.root,
+                Constraints::tight(Size::new(420.0, 360.0)),
+                &Theme::light(),
+                &mut self.engine,
+                &IconRegistry::new(&[]),
+                &self.domains,
+                WindowId::PRIMARY,
+            )
+        }
+
+        fn owner(&self, node: NodeId) -> TreeWidgetId {
+            self.tree.node(node).unwrap().id
+        }
+
+        fn tag(&self) -> &TagInput {
+            self.tree.node(self.tags).unwrap().widget.as_any().downcast_ref().unwrap()
+        }
+
+        fn text(&self, node: NodeId) -> &str {
+            self.tree
+                .node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<crate::widgets::text_field::TextField>()
+                .unwrap()
+                .text()
+        }
+
+        fn send(&mut self, event: FusedInputEvent, root: NodeId) {
+            self.router.route_input_event(
+                &mut self.tree,
+                event,
+                Some(root),
+                &mut self.engine,
+                Some(self.retained.animation_context()),
+                self.domains.primary_state_mut(),
+                &mut self.bindings,
+            );
+        }
+
+        fn click_point(&mut self, pos: Point, root: NodeId) {
+            self.send(
+                FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    click_count: 1,
+                },
+                root,
+            );
+            self.send(
+                FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                },
+                root,
+            );
+        }
+
+        fn click(&mut self, node: NodeId, root: NodeId) {
+            let rect = self.tree.get_absolute_paint_rect(node).unwrap();
+            self.click_point(Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), root);
+        }
+
+        fn type_text(&mut self, text: &str) {
+            self.send(
+                FusedInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    text:      text.into(),
+                    modifiers: Modifiers::default(),
+                },
+                self.root,
+            );
+        }
+
+        fn open_and_edit_tags(&mut self) -> (NodeId, RectF) {
+            let children = self.tree.children(self.tags);
+            assert_eq!(children.len(), 1);
+            let child = children[0];
+            assert!(self.tree.node(child).unwrap().widget.as_any().is::<crate::widgets::text_field::TextField>());
+            self.click(self.tags, self.root);
+            self.frame();
+            assert_eq!(self.domains.primary_state().focus_manager.focused(), Some(self.owner(self.tags)));
+            assert_eq!(self.domains.primary_state().keyboard_mode, crate::core::event::KeyboardAuthorityMode::Capture);
+            assert!(self.tag().popup_open);
+            let popup = self.tag().popup_geometry(self.tree.get_absolute_paint_rect(self.tags).unwrap()).unwrap().popup;
+            self.click_point(Point::new(popup.x + 20.0, popup.y + ROW_HEIGHT * 1.5), self.root);
+            assert_eq!(self.tag().committed_entries(), &[TagEntry::Item(1), TagEntry::Item(2)]);
+            assert_eq!(self.changes.get(), 1);
+            self.type_text("unfinished");
+            self.frame();
+            assert_eq!(self.text(child), "unfinished");
+            let appearance = crate::core::appearance::FrameworkAppearanceSnapshot::capture(&self.domains, WindowId::PRIMARY, &self.tree).unwrap();
+            assert!(self.tree.composite_delegation(self.owner(child), &appearance).is_some());
+            assert!(
+                self.retained
+                    .overlay_fragment(self.owner(self.tags))
+                    .is_some_and(|fragment| !fragment.is_empty())
+            );
+            let popup = self.tag().popup_geometry(self.tree.get_absolute_paint_rect(self.tags).unwrap()).unwrap().popup;
+            let point = Point::new(popup.x + 8.0, popup.y + 8.0);
+            assert_eq!(self.tree.hit_test_for_routing_in_root(point.x, point.y, Some(self.root)).unwrap().0.widget_id, self.owner(self.tags));
+            (child, popup)
+        }
+
+        fn assert_dismissed(&mut self, child: NodeId, popup: RectF) {
+            assert!(!self.tag().popup_open);
+            assert!(!self.tag().in_capture);
+            assert!(!self.tag().composite_active());
+            assert_eq!(self.tree.children(self.tags), vec![child]);
+            let appearance = crate::core::appearance::FrameworkAppearanceSnapshot::capture(&self.domains, WindowId::PRIMARY, &self.tree).unwrap();
+            assert!(self.tree.composite_delegation(self.owner(child), &appearance).is_none());
+            assert_eq!(self.tag().committed_entries(), &[TagEntry::Item(1), TagEntry::Item(2)]);
+            assert_eq!(self.changes.get(), 1, "dismissal must not emit another selection change");
+            assert_eq!(self.tag().inline_input.text(), "unfinished");
+            assert_eq!(self.text(child), "unfinished", "dismissal must not create or replace a tag draft");
+            let point = Point::new(popup.x + 8.0, popup.y + 8.0);
+            assert!(
+                self.tree
+                    .hit_test_for_routing_in_root(point.x, point.y, Some(self.root))
+                    .is_none_or(|(hit, _)| hit.widget_id != self.owner(self.tags)),
+                "popup input sidecars must retire before paint"
+            );
+            assert!(self.tree.node(self.tags).unwrap().dirty_paint);
+            assert!(self.frame().visual_changed);
+            assert!(self.retained.overlay_fragment(self.owner(self.tags)).is_none_or(|fragment| fragment.is_empty()), "retained output must remove the popup");
+        }
+    }
+
+    #[test]
+    fn outside_primary_press_reaches_text_field_on_first_click() {
+        for policy in [
+            crate::core::event::UiInteractionPolicy::NavigationAndCapture,
+            crate::core::event::UiInteractionPolicy::PointerDriven,
+        ] {
+            for mode in [TagCreationMode::SelectOnly, TagCreationMode::Hybrid] {
+                let mut fixture = OutsidePressFixture::new(mode, policy);
+                let (child, popup) = fixture.open_and_edit_tags();
+                let name = fixture.tree.get_absolute_paint_rect(fixture.name).unwrap();
+                assert!(name.bottom() < popup.y, "the real Name target must be above the popup");
+                fixture.click(fixture.name, fixture.root);
+                assert_eq!(
+                    fixture.domains.primary_state().focus_manager.focused(),
+                    Some(fixture.owner(fixture.name)),
+                    "{mode:?}/{policy:?}: the first outside press must focus Name"
+                );
+                assert_eq!(fixture.domains.primary_state().keyboard_mode, crate::core::event::KeyboardAuthorityMode::Capture);
+                assert!(!fixture.tree.node(fixture.button).unwrap().dirty_paint, "unrelated sibling paint must remain clean");
+                assert!(!fixture.tree.node(fixture.button).unwrap().dirty_layout);
+                fixture.assert_dismissed(child, popup);
+                fixture.type_text("name-only-marker");
+                assert_eq!(fixture.text(fixture.name).replace("name-only-marker", ""), "Name seed");
+                assert!(fixture.text(fixture.name).contains("name-only-marker"));
+                assert_eq!(fixture.text(child), "unfinished");
+                assert_eq!(fixture.changes.get(), 1);
+                fixture.frame();
+                assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(fixture.name)));
+            }
+        }
+    }
+
+    #[test]
+    fn outside_primary_press_reaches_button_once_without_bypassing_root() {
+        for policy in [
+            crate::core::event::UiInteractionPolicy::NavigationAndCapture,
+            crate::core::event::UiInteractionPolicy::PointerDriven,
+        ] {
+            let mut fixture = OutsidePressFixture::new(TagCreationMode::Hybrid, policy);
+            let (child, popup) = fixture.open_and_edit_tags();
+            fixture.click(fixture.button, fixture.root);
+            assert_eq!(fixture.clicks.get(), 1);
+            assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(fixture.button)));
+            assert_eq!(fixture.domains.primary_state().keyboard_mode, crate::core::event::KeyboardAuthorityMode::Navigation);
+            fixture.assert_dismissed(child, popup);
+            assert_eq!(fixture.clicks.get(), 1);
+
+            let mut bounded = OutsidePressFixture::new(TagCreationMode::Hybrid, policy);
+            bounded.open_and_edit_tags();
+            let point = bounded.tree.get_absolute_paint_rect(bounded.button).unwrap();
+            assert!(
+                bounded
+                    .tree
+                    .hit_test_for_routing_in_root(point.x + 2.0, point.y + 2.0, Some(bounded.tags))
+                    .is_none()
+            );
+            bounded.click(bounded.button, bounded.tags);
+            assert_eq!(bounded.clicks.get(), 0, "an excluded sibling must not receive the original press");
+            assert_ne!(bounded.domains.primary_state().focus_manager.focused(), Some(bounded.owner(bounded.button)));
+            assert_eq!(bounded.text(bounded.name), "Name seed");
+            assert_eq!(bounded.tag().committed_entries(), &[TagEntry::Item(1), TagEntry::Item(2)]);
+            assert_eq!(bounded.changes.get(), 1);
+        }
     }
 }

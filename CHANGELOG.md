@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TagInput outside click** - Close the nonmodal selection popup and activate the clicked control with the same primary press, preserving tag selections, ordinary focus/Capture routing and modal input boundaries.
+
 - **macOS quiet window updates** - Settle the current native transaction after a successful Metal output batch so terminal window receipts and action availability remain visibly current without later input; preserve transaction-aligned resize.
 - **Cross-window composition example** - Reuse the independent document components in two retained native windows, with distinct drafts and mounts, one shared bounded analysis owner and preserved document work across view close/reopen.
 - **Independent composition example** — Compose reusable private document editors and summaries from a separate native host crate, with retained dynamic children, scoped drafts, fallible candidate cleanup and bounded view/document analysis admission.

@@ -202,6 +202,8 @@ If enabled:
 * outside click is consumed
 * dismissal happens before any other widget sees the event
 
+**Widget-local nonmodal selectors (2026-12-06).** The outside-primary-press contract of the widget-local ComboBox and TagInput selection popups is the scoped nonmodal case: dismiss the local popup before continuing the same original primary press through ordinary engine routing and the current admitted interaction boundary, as required by HAL-328 section 3.5 and HAL-276's nonmodal transition clause. This expressly qualifies the consumed-dismissal rule above for these local selectors. Capturing stack overlays, command-menu dismissal backdrops, modal barriers and existing pointer capture keep their own consuming or exclusive rules; this is not general click-through for overlays.
+
 ---
 
 ### INV-OV12 — Escape Key Handling

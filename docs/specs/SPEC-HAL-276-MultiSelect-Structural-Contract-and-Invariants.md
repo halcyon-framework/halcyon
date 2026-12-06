@@ -228,6 +228,16 @@ switching.
 | Hover affordance icon | Visual feedback (background highlight + color shift) |
 | Hover chip close region | Visual feedback under INV-276-R7; removal ownership unchanged |
 
+### Nonmodal outside-primary-press transition (2026-12-06)
+
+**Status: Binding scoped clarification.**
+
+The widget-local TagInput selection popup is nonmodal. A primary press outside both the control and its actual popup follows HAL-328 section 3.5 within the current admitted interaction root: the engine dismisses this popup and retires its hit regions, then continues normal routing of that same original press exactly once. An eligible target receives ordinary focus and Capture; a Button or another non-editor receives its ordinary interaction. No second click is required.
+
+TagInput uses the existing widget-local nonmodal dismissal notification. It shall not cover the whole window solely to consume dismissal, forward or replay the press, assign another widget's focus or Capture, or invoke its text child's lifecycle. The notification reports whether this popup actually closed; the engine retains routing, modal-boundary, pointer-capture and retained-invalidation ownership.
+
+Outside dismissal preserves the immediately committed tag selections and existing inline-draft lifecycle. It creates no tag and emits no additional selection change solely because the popup closed. A point inside the actual control or popup remains an ordinary TagInput interaction. A covering overlay, modal barrier, foreign interaction root or existing pointer capture retains its own authority. This clarification does not change touch-specific admission or other popup policies.
+
 ---
 
 # 9. Ghost Completion
