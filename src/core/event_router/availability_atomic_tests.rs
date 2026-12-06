@@ -816,16 +816,18 @@ fn atomic_availability_disabled_output_scroll_and_keyboard_custody() {
         );
         let theme = Theme::light();
         for node in [field, area, edit] {
-            let chrome = if node == field {
-                theme.input_chrome(ControlChromeState::Disabled).chrome
+            let style = if node == field {
+                theme.input_chrome(ControlChromeState::Disabled)
             } else {
-                theme.text_area_chrome(ControlChromeState::Disabled, true).chrome
+                theme.text_area_chrome(ControlChromeState::Disabled, true)
             };
+            let shell_layer = crate::core::paint::LAYER_CONTENT + u32::from(theme.input_surface_recipe(&style).is_some());
+            let chrome = style.chrome;
             let fragment = f.retained.local_fragment(f.owner(node)).unwrap();
             let mut shell = false;
             let mut text = false;
             visit(&fragment, &mut |n| match n {
-                SceneNode::RoundedRect(r) if r.z_index == 2 => {
+                SceneNode::RoundedRect(r) if r.z_index == shell_layer => {
                     assert_eq!(r.color, chrome.border_color.into());
                     shell = true;
                 }

@@ -262,7 +262,7 @@ fn inspector_tag_input_availability_retires_popup_scrollbar_and_preserves_entrie
         let mut thumb = None;
         visit(&f.retained.overlay_fragment(owner).unwrap(), &mut |node| {
             if let SceneNode::Rect(node) = node
-                && node.z_index == LAYER_OVERLAY + 4
+                && node.z_index == LAYER_OVERLAY + 8
                 && node.color == Theme::light().colors.scrollbars.thumb.into()
             {
                 thumb = Some(node.rect);
