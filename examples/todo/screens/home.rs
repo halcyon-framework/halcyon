@@ -745,6 +745,7 @@ impl Screen for TodoScreen {
         if DELETE.arguments(request).is_none() {
             return ActionOutcome::Rejected(ActionRefusal::InvalidRequest);
         }
+
         let Some(targets) = subject.value::<TaskActionSubject>().and_then(TaskActionSubject::targets) else {
             return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
         };
@@ -759,9 +760,11 @@ impl Screen for TodoScreen {
         if DELETE.arguments(request).is_none() {
             return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
         }
+
         let Some(targets) = subject.value::<TaskActionSubject>().and_then(TaskActionSubject::targets) else {
             return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
         };
+
         if targets.ids().is_empty() || !targets.admitted(&self.model.borrow()) {
             return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
         }
