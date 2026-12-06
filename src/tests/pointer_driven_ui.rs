@@ -620,3 +620,464 @@ fn pointer_driven_public_configs_propagate_to_primary_and_registered_domains() {
         UiInteractionPolicy::NavigationAndCapture
     );
 }
+
+use crate::{
+    core::{
+        layout::EdgeInsets,
+        math::RectF,
+        paint::{Color, LAYER_OVERLAY},
+        scene::SceneNode,
+    },
+    model::{
+        date_time::{DateTimeSelection, DateTimeValue},
+        date_value::DateValue,
+        time_value::TimeValue,
+    },
+    runtime::binding_registry::BindingRegistry,
+    widgets::{
+        color_picker_field::ColorPickerField,
+        date_picker::{DATEPICKER_H, DatePickerState},
+        date_picker_field::{DateFieldCommitMode, DatePickerField},
+        date_time_picker::DateTimePicker,
+    },
+};
+
+#[derive(Clone, Copy, Debug)]
+enum NonmodalPickerKind {
+    DateTime(DateTimeSelection),
+    Color,
+    Legacy(DateFieldCommitMode),
+}
+
+fn picker_scene_find<T: Copy>(nodes: &[SceneNode], choose: &impl Fn(&SceneNode) -> Option<T>) -> Option<T> {
+    for node in nodes {
+        if let Some(value) = choose(node) {
+            return Some(value);
+        }
+        let found = match node {
+            SceneNode::RetainedFragment(n) => picker_scene_find(&n.children, choose),
+            SceneNode::Clip(n) => picker_scene_find(&n.children, choose),
+            SceneNode::Layer(n) => picker_scene_find(&n.children, choose),
+            SceneNode::Scroll(n) => picker_scene_find(&n.children, choose),
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+struct NonmodalPickerFixture {
+    kind:     NonmodalPickerKind,
+    tree:     WidgetTree,
+    root:     NodeId,
+    name:     NodeId,
+    button:   NodeId,
+    neighbor: NodeId,
+    field:    NodeId,
+    domains:  InteractionDomains,
+    router:   EventRouter,
+    bindings: BindingRegistry,
+    text:     FontManagerTextEngine,
+    retained: RetainedSceneTestHarness,
+    theme:    Theme,
+    commits:  Rc<Cell<usize>>,
+    cancels:  Rc<Cell<usize>>,
+    clicks:   Rc<Cell<usize>>,
+}
+
+impl NonmodalPickerFixture {
+    fn new(kind: NonmodalPickerKind, policy: UiInteractionPolicy, dark: bool) -> Self {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column().with_spacing(12.0).with_padding(EdgeInsets::all(12.0))), None, 0);
+        let name = tree.add_child(root, Box::new(TextField::new().with_text("Name seed")), None, 0);
+        let clicks = Rc::new(Cell::new(0));
+        let clicked = clicks.clone();
+        let button = tree.add_child(root, Box::new(Button::with_text("Act").on_click(move || clicked.set(clicked.get() + 1))), None, 0);
+        let neighbor = tree.add_child(root, Box::new(TextField::new().with_text("untouched sibling")), None, 0);
+        let commits = Rc::new(Cell::new(0));
+        let cancels = Rc::new(Cell::new(0));
+        let field: Box<dyn Widget> = match kind {
+            NonmodalPickerKind::DateTime(value) => {
+                let count = commits.clone();
+                Box::new(
+                    DateTimePicker::new(value)
+                        .unwrap()
+                        .with_width(280.0)
+                        .on_commit(move |_| count.set(count.get() + 1)),
+                )
+            }
+            NonmodalPickerKind::Color => {
+                let mut field = ColorPickerField::new().with_color(Color::from_hex(0xE3A322));
+                let count = commits.clone();
+                field.set_on_committed(move |_| count.set(count.get() + 1));
+                let count = cancels.clone();
+                field.set_on_cancelled(move || count.set(count.get() + 1));
+                Box::new(field)
+            }
+            NonmodalPickerKind::Legacy(mode) => Box::new(
+                DatePickerField::new()
+                    .with_commit_mode(mode)
+                    .with_state(DatePickerState::new(Some(DateValue::new(2026, 12, 12).unwrap()), None, None))
+                    .with_today(DateValue::new(2026, 12, 6).unwrap()),
+            ),
+        };
+        let field = tree.add_child(root, field, None, 0);
+        let mut fixture = Self {
+            kind,
+            tree,
+            root,
+            name,
+            button,
+            neighbor,
+            field,
+            domains: InteractionDomains::with_ui_interaction_policy(policy),
+            router: EventRouter::new(),
+            bindings: BindingRegistry::new(),
+            text: FontManagerTextEngine::new(),
+            retained: RetainedSceneTestHarness::new(),
+            theme: if dark { Theme::dark() } else { Theme::light() },
+            commits,
+            cancels,
+            clicks,
+        };
+        fixture.frame();
+        fixture
+    }
+
+    fn frame(&mut self) -> crate::core::app::RetainedSceneTestFrame {
+        self.retained.frame_with_appearance(
+            &mut self.tree,
+            self.root,
+            Constraints::tight(Size::new(900.0, 760.0)),
+            &self.theme,
+            &mut self.text,
+            &IconRegistry::new(&[]),
+            &self.domains,
+            WindowId::PRIMARY,
+        )
+    }
+
+    fn widget<W: Widget + 'static>(&self, node: NodeId) -> &W {
+        self.tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
+    }
+
+    fn owner(&self, node: NodeId) -> crate::utils::id::TreeWidgetId {
+        self.tree.widget_id_for_node(node).unwrap()
+    }
+
+    fn send(&mut self, event: FusedInputEvent, root: NodeId) {
+        self.router.route_input_event(
+            &mut self.tree,
+            event,
+            Some(root),
+            &mut self.text,
+            Some(self.retained.animation_context()),
+            self.domains.primary_state_mut(),
+            &mut self.bindings,
+        );
+    }
+
+    fn pointer(&mut self, pos: Point, down: bool, root: NodeId) {
+        let event = if down {
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            }
+        } else {
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            }
+        };
+        self.send(event, root);
+    }
+
+    fn click_point(&mut self, pos: Point, root: NodeId) {
+        self.pointer(pos, true, root);
+        self.pointer(pos, false, root);
+    }
+
+    fn click(&mut self, node: NodeId) {
+        let rect = self.tree.get_absolute_paint_rect(node).unwrap();
+        self.click_point(rect.center(), self.root);
+    }
+
+    fn key(&mut self, key_code: KeyCode) {
+        for event in [
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+            FusedInputEvent::KeyUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            self.send(event, self.root);
+        }
+    }
+
+    fn type_text(&mut self, marker: &str) {
+        self.send(
+            FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time:      Instant::now(),
+                text:      marker.into(),
+                modifiers: Modifiers::default(),
+            },
+            self.root,
+        );
+    }
+
+    fn popup_rect(&self) -> RectF {
+        let fragment = self.retained.overlay_fragment(self.owner(self.field)).unwrap();
+        picker_scene_find(&fragment, &|node| match (self.kind, node) {
+            (NonmodalPickerKind::DateTime(_), SceneNode::Clip(n)) if n.rect.height > 100.0 && n.rect.height < 760.0 => Some(n.rect),
+            (NonmodalPickerKind::Color, SceneNode::RoundedRect(n)) if n.z_index == LAYER_OVERLAY + 1 => Some(n.rect),
+            (NonmodalPickerKind::Legacy(_), SceneNode::BorderRect(n)) if n.z_index == LAYER_OVERLAY && n.rect.height >= DATEPICKER_H => Some(n.rect),
+            _ => None,
+        })
+        .expect("actual retained popup shell")
+    }
+
+    fn open(&mut self) -> RectF {
+        self.click(self.field);
+        self.frame();
+        assert_eq!(self.domains.primary_state().focus_manager.focused(), Some(self.owner(self.field)));
+        assert_eq!(self.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        let popup = self.popup_rect();
+        for target in [self.name, self.button] {
+            assert!(self.tree.get_absolute_paint_rect(target).unwrap().bottom() < popup.y, "the actual target must lie above the real popup");
+        }
+        let point = popup.center();
+        assert_eq!(self.tree.hit_test_for_routing_in_root(point.x, point.y, Some(self.root)).unwrap().0.widget_id, self.owner(self.field));
+        popup
+    }
+
+    fn sv_point(&self) -> Point {
+        let fragment = self.retained.overlay_fragment(self.owner(self.field)).unwrap();
+        let rect = picker_scene_find(&fragment, &|node| match node {
+            SceneNode::ColorPickerSv(n) => Some(n.rect),
+            _ => None,
+        })
+        .unwrap();
+        Point::new(rect.x + rect.width * 0.35, rect.y + rect.height * 0.6)
+    }
+
+    fn prepare_pending_value(&mut self) {
+        match self.kind {
+            NonmodalPickerKind::DateTime(initial) => {
+                self.key(KeyCode::Down);
+                let field = self.widget::<DateTimePicker>(self.field);
+                assert_ne!(field.working(), initial, "ordinary keyboard input must create a real pending selection");
+                assert_eq!(field.value(), initial);
+            }
+            NonmodalPickerKind::Color => {
+                let initial = self.widget::<ColorPickerField>(self.field).color();
+                self.click_point(self.sv_point(), self.root);
+                assert_ne!(self.widget::<ColorPickerField>(self.field).color(), initial, "ordinary SV input must change the preview");
+            }
+            NonmodalPickerKind::Legacy(mode) if mode != DateFieldCommitMode::CommitOnClick => {
+                let fragment = self.retained.overlay_fragment(self.owner(self.field)).unwrap();
+                let point = picker_scene_find(&fragment, &|node| match node {
+                    SceneNode::Text(n) if n.text == "22" => Some(Point::new(n.position.x + 3.0, n.position.y + 4.0)),
+                    _ => None,
+                })
+                .expect("actual painted day 22");
+                self.click_point(point, self.root);
+                assert_eq!(self.widget::<DatePickerField>(self.field).state().selected(), Some(DateValue::new(2026, 12, 22).unwrap()));
+            }
+            _ => {}
+        }
+        assert_eq!(self.commits.get(), 0);
+        assert_eq!(self.cancels.get(), 0);
+        self.frame();
+    }
+
+    fn assert_retired(&mut self, popup: RectF) {
+        let point = popup.center();
+        assert!(
+            self.tree
+                .hit_test_for_routing_in_root(point.x, point.y, Some(self.root))
+                .is_none_or(|(hit, _)| hit.widget_id != self.owner(self.field)),
+            "retired popup sidecars must not intercept"
+        );
+        assert!(self.tree.node(self.field).unwrap().dirty_paint);
+        assert!(self.frame().visual_changed);
+        assert!(
+            self.retained
+                .overlay_fragment(self.owner(self.field))
+                .is_none_or(|fragment| fragment.is_empty())
+        );
+    }
+
+    fn first_click_name(&mut self, policy: UiInteractionPolicy, dark: bool) {
+        let pre_open_color = matches!(self.kind, NonmodalPickerKind::Color).then(|| self.widget::<ColorPickerField>(self.field).color());
+        let popup = self.open();
+        self.prepare_pending_value();
+        let pending = match self.kind {
+            NonmodalPickerKind::DateTime(_) => Some(self.widget::<DateTimePicker>(self.field).working()),
+            _ => None,
+        };
+        let neighbor = self.tree.concrete_mount(self.owner(self.neighbor)).unwrap();
+        let field_mount = self.tree.concrete_mount(self.owner(self.field)).unwrap();
+        self.click(self.name);
+        assert_eq!(
+            self.domains.primary_state().focus_manager.focused(),
+            Some(self.owner(self.name)),
+            "{:?}/{policy:?}/dark={dark}: one original outside press must focus Name",
+            self.kind
+        );
+        assert_eq!(self.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        self.assert_retired(popup);
+        self.type_text("name-only-marker");
+        let text = self.widget::<TextField>(self.name).text();
+        assert!(text.contains("name-only-marker"));
+        assert_eq!(text.replace("name-only-marker", ""), "Name seed");
+        assert_eq!(self.widget::<TextField>(self.neighbor).text(), "untouched sibling");
+        assert_eq!(self.tree.concrete_mount(self.owner(self.neighbor)), Some(neighbor));
+        assert_eq!(self.tree.concrete_mount(self.owner(self.field)), Some(field_mount));
+        assert_eq!(self.commits.get(), 0);
+        match self.kind {
+            NonmodalPickerKind::DateTime(initial) => {
+                let field = self.widget::<DateTimePicker>(self.field);
+                assert_eq!(field.value(), initial);
+                assert_eq!(Some(field.working()), pending);
+                assert_eq!(field.mode(), initial.mode());
+                assert!(!field.window_popup_open());
+            }
+            NonmodalPickerKind::Color => {
+                assert_eq!(Some(self.widget::<ColorPickerField>(self.field).color()), pre_open_color);
+                assert!(!self.widget::<ColorPickerField>(self.field).window_popup_open());
+                assert_eq!(self.cancels.get(), 1, "normal Capture leave must not cancel the settled popup twice");
+            }
+            NonmodalPickerKind::Legacy(_) => {
+                assert_eq!(self.widget::<DatePickerField>(self.field).state().selected(), Some(DateValue::new(2026, 12, 12).unwrap()))
+            }
+        }
+        self.frame();
+        assert_eq!(self.commits.get(), 0);
+        assert_eq!(self.cancels.get(), usize::from(matches!(self.kind, NonmodalPickerKind::Color)));
+        assert_eq!(self.clicks.get(), 0);
+    }
+}
+
+#[test]
+fn date_time_picker_outside_press_reaches_text_field_on_first_click() {
+    let start = DateValue::new(2026, 12, 12).unwrap();
+    let end = DateValue::new(2026, 12, 26).unwrap();
+    let time = TimeValue::new(10, 15, None);
+    let start_time = DateTimeValue::new(start, time).unwrap();
+    let end_time = DateTimeValue::new(end, time).unwrap();
+    for value in [
+        DateTimeSelection::Date(start),
+        DateTimeSelection::Time(time),
+        DateTimeSelection::DateTime(start_time),
+        DateTimeSelection::DateRange { start, end },
+        DateTimeSelection::DateTimeRange {
+            start: start_time,
+            end:   end_time,
+        },
+    ] {
+        for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
+            for dark in [false, true] {
+                NonmodalPickerFixture::new(NonmodalPickerKind::DateTime(value), policy, dark).first_click_name(policy, dark);
+            }
+        }
+    }
+}
+
+#[test]
+fn color_picker_field_outside_press_reaches_text_field_on_first_click() {
+    for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
+        for dark in [false, true] {
+            NonmodalPickerFixture::new(NonmodalPickerKind::Color, policy, dark).first_click_name(policy, dark);
+        }
+    }
+}
+
+#[test]
+fn date_picker_field_outside_press_reaches_text_field_on_first_click() {
+    for mode in [
+        DateFieldCommitMode::CommitOnClick,
+        DateFieldCommitMode::CommitOnDoubleClick,
+        DateFieldCommitMode::ExplicitCommit,
+    ] {
+        for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
+            for dark in [false, true] {
+                NonmodalPickerFixture::new(NonmodalPickerKind::Legacy(mode), policy, dark).first_click_name(policy, dark);
+            }
+        }
+    }
+}
+
+#[test]
+fn nonmodal_picker_outside_press_preserves_target_once_and_interaction_boundary() {
+    for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
+        for kind in [
+            NonmodalPickerKind::DateTime(DateTimeSelection::Date(DateValue::new(2026, 12, 12).unwrap())),
+            NonmodalPickerKind::Color,
+            NonmodalPickerKind::Legacy(DateFieldCommitMode::ExplicitCommit),
+        ] {
+            let mut fixture = NonmodalPickerFixture::new(kind, policy, false);
+            let popup = fixture.open();
+            fixture.click(fixture.button);
+            assert_eq!(fixture.clicks.get(), 1);
+            assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(fixture.button)));
+            assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+            fixture.assert_retired(popup);
+            assert_eq!(fixture.clicks.get(), 1);
+
+            let mut bounded = NonmodalPickerFixture::new(kind, policy, false);
+            bounded.open();
+            let point = bounded.tree.get_absolute_paint_rect(bounded.button).unwrap().center();
+            assert!(bounded.tree.hit_test_for_routing_in_root(point.x, point.y, Some(bounded.field)).is_none());
+            bounded.click_point(point, bounded.field);
+            assert_eq!(bounded.clicks.get(), 0);
+            assert_ne!(bounded.domains.primary_state().focus_manager.focused(), Some(bounded.owner(bounded.button)));
+        }
+
+        let mut captured = NonmodalPickerFixture::new(NonmodalPickerKind::Color, policy, false);
+        captured.open();
+        captured.pointer(captured.sv_point(), true, captured.root);
+        let pointer = captured.domains.primary_state().pointer_capture_manager.active_pointers()[0];
+        assert!(
+            captured
+                .domains
+                .primary_state()
+                .pointer_capture_manager
+                .is_captured_by(pointer, captured.owner(captured.field))
+        );
+        let point = captured.tree.get_absolute_paint_rect(captured.button).unwrap().center();
+        captured.pointer(point, true, captured.root);
+        assert!(
+            captured
+                .domains
+                .primary_state()
+                .pointer_capture_manager
+                .is_captured_by(pointer, captured.owner(captured.field))
+        );
+        assert_ne!(captured.domains.primary_state().focus_manager.focused(), Some(captured.owner(captured.button)));
+        captured.pointer(point, false, captured.root);
+        assert_eq!(captured.clicks.get(), 0, "an existing pointer capture keeps the original routing authority");
+        assert_eq!(captured.widget::<TextField>(captured.name).text(), "Name seed");
+    }
+}

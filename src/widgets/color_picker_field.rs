@@ -326,13 +326,6 @@ impl Widget for ColorPickerField {
         self.cached_open_above.set(open_above);
         self.cached_popup_offset.set((popup_rect.x - rect.x, popup_rect.y - rect.y));
 
-        // Full-window backdrop for click-away dismissal
-        cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect:       RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
-            owner_abs_rect: rect,
-            widget_id:      tree_widget_id,
-        });
-
         // Popup region
         cx.register_overlay_hit_region(OverlayHitRegion {
             abs_rect:       popup_rect,
@@ -413,6 +406,14 @@ impl Widget for ColorPickerField {
         self.cached_ok_rect.set(RectF::new(ok_x - popup_rect.x, bar_y - popup_rect.y, btn_w, btn_h));
         self.cached_cancel_rect
             .set(RectF::new(cancel_x - popup_rect.x, bar_y - popup_rect.y, btn_w, btn_h));
+    }
+
+    fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
+        if !self.popup_open {
+            return false;
+        }
+        self.cancel_popup();
+        true
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {

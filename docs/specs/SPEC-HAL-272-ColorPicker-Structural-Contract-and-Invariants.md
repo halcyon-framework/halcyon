@@ -358,9 +358,9 @@ The trigger surface is a fixed-height control displaying a color swatch of the c
 
 ### INV-272-POPUP-1: SPEC-236 Overlay Mechanism
 
-`ColorPickerField` registers two `OverlayHitRegion` entries in `paint_overlay`:
-1. Full-window backdrop (registered first, hit-tested last) — outside-click dismissal.
-2. Popup picker rect (registered second, hit-tested first) — routes events to the field.
+ColorPickerField registers the actual popup picker rectangle through the existing SPEC-HAL-236 OverlayHitRegion owner. It does not register a full-window hit region solely to swallow an outside primary press. Under HAL-127's widget-local nonmodal clause and HAL-328 section3.5, the existing owner notification settles this popup before ordinary engine routing continues the same original press exactly once.
+
+The context-free notification returns false if closed. For an open popup it uses the existing cancellation settlement: restore the pre-open color, end the drag, clear transient popup state and notify cancellation exactly once. It creates no color commit and owns no target event, focus or Capture transition. Normal engine Capture leave follows through its existing owner without repeating the settled cancellation. This immediate pre-routing owner notification is admitted alongside existing event/availability retirement; no state mutation in Layout or Paint is admitted. Placement, actual popup input, explicit OK/Cancel and the2026-12-02 cancellation law remain unchanged.
 
 ### INV-272-POPUP-2: Placement
 

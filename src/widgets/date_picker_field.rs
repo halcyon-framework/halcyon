@@ -133,11 +133,15 @@ impl DatePickerField {
         if self.shows_buttons() { DATEPICKER_H + 32.0 } else { DATEPICKER_H }
     }
 
-    fn cancel_and_close(&mut self, cx: &mut EventContext) {
+    fn cancel_popup(&mut self) {
         if self.shows_buttons() {
             self.picker.state_mut().set_selected(self.pre_open_date);
         }
         self.popup_open = false;
+    }
+
+    fn cancel_and_close(&mut self, cx: &mut EventContext) {
+        self.cancel_popup();
         cx.release_keyboard_capture();
     }
 
@@ -278,14 +282,7 @@ impl Widget for DatePickerField {
         self.cached_open_above.set(open_above);
         self.cached_popup_offset.set((popup_rect.x - rect.x, popup_rect.y - rect.y));
 
-        // Full-window backdrop for click-away dismissal (registered first, checked last)
-        cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect:       RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
-            owner_abs_rect: rect,
-            widget_id:      tree_widget_id,
-        });
-
-        // Popup region (registered second, checked first)
+        // Popup region
         cx.register_overlay_hit_region(OverlayHitRegion {
             abs_rect:       popup_rect,
             owner_abs_rect: rect,
@@ -365,6 +362,14 @@ impl Widget for DatePickerField {
             self.cached_cancel_rect
                 .set(RectF::new(cancel_x - popup_rect.x, bar_y - popup_rect.y, btn_w, btn_h));
         }
+    }
+
+    fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
+        if !self.popup_open {
+            return false;
+        }
+        self.cancel_popup();
+        true
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {

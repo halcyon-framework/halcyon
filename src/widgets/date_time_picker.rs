@@ -1387,15 +1387,9 @@ impl Widget for DateTimePicker {
         if !self.enabled || !self.popup_open {
             return;
         }
-        let (viewport_width, viewport_height) = cx.viewport_size();
         let placement = self.popup_placement(cx, rect);
         let popup = placement.window;
         self.popup_projection.set(placement);
-        cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect:       RectF::new(0.0, 0.0, viewport_width, viewport_height),
-            owner_abs_rect: placement.anchor_window,
-            widget_id:      owner,
-        });
         if placement.visible_window.width > 0.0 && placement.visible_window.height > 0.0 {
             cx.register_overlay_hit_region(OverlayHitRegion {
                 abs_rect:       placement.visible_window,
@@ -1752,6 +1746,14 @@ impl Widget for DateTimePicker {
         }
     }
 
+    fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
+        if !self.popup_open {
+            return false;
+        }
+        self.retire_cell_popup_input();
+        true
+    }
+
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if !self.enabled || phase != EventPhase::Target {
             return false;
@@ -1781,6 +1783,11 @@ impl Widget for DateTimePicker {
                 }
                 if !self.popup_open {
                     if pointer.kind == PointerEventKind::Down && pointer.button == Some(PointerButton::Primary) {
+                        if cx.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
+                            self.popup_open = true;
+                            self.refresh_minute_projection();
+                            cx.invalidate_layout();
+                        }
                         cx.request_keyboard_capture();
                         return true;
                     }
@@ -2570,7 +2577,7 @@ mod tests {
         use crate::{
             core::{
                 app::RetainedSceneTestHarness,
-                event::{FusedInputEvent, InteractionDomains, PointerDevice, WindowId},
+                event::{FusedInputEvent, InteractionDomains, PointerDevice, UiInteractionPolicy, WindowId},
                 event_router::EventRouter,
                 icons::builtin_registry,
                 math::Point,
@@ -2618,114 +2625,127 @@ mod tests {
         }
 
         for visibility in [UnavailableTimeSlotVisibility::Show, UnavailableTimeSlotVisibility::Hide] {
-            let initial = DateTimeSelection::DateTime(DateTimeValue::new(date(2), TimeValue::new(9, 7, Some(17))).unwrap());
-            let mut tree = WidgetTree::new();
-            let root = tree.create_root(Box::new(Flex::column()), None, 0);
-            let node = tree.add_child(
-                root,
-                Box::new(
-                    DateTimePicker::new(initial)
-                        .unwrap()
-                        .with_steps(1, 15)
-                        .unwrap()
-                        .with_date_time_availability(|value| (9..11).contains(&value.time.hour))
-                        .unwrap()
-                        .with_unavailable_time_slots(visibility),
-                ),
-                None,
-                0,
-            );
-            let (mut router, mut domains, mut bindings) = (EventRouter::new(), InteractionDomains::new(), BindingRegistry::new());
-            let (mut text, mut harness) = (FontManagerTextEngine::new(), RetainedSceneTestHarness::new());
-            let (theme, icons) = (Theme::default(), builtin_registry());
-            let mut frame = |tree: &mut WidgetTree, domains: &InteractionDomains, text: &mut FontManagerTextEngine| {
-                harness.frame_with_appearance(tree, root, Constraints::tight(Size::new(900.0, 600.0)), &theme, text, &icons, domains, WindowId::PRIMARY);
-            };
-            let mut click = |tree: &mut WidgetTree, domains: &mut InteractionDomains, text: &mut FontManagerTextEngine, pos: Point| {
-                for event in [
-                    FusedInputEvent::PointerDown {
-                        window_id: WindowId::PRIMARY,
-                        time: Instant::now(),
-                        pos,
-                        device: PointerDevice::Mouse,
-                        button: PointerButton::Primary,
-                        click_count: 1,
-                    },
-                    FusedInputEvent::PointerUp {
-                        window_id: WindowId::PRIMARY,
-                        time: Instant::now(),
-                        pos,
-                        device: PointerDevice::Mouse,
-                        button: PointerButton::Primary,
-                    },
-                ] {
-                    router.route_input_event(tree, event, Some(root), text, None, domains.primary_state_mut(), &mut bindings);
+            for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
+                let initial = DateTimeSelection::DateTime(DateTimeValue::new(date(2), TimeValue::new(9, 7, Some(17))).unwrap());
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(Flex::column()), None, 0);
+                let node = tree.add_child(
+                    root,
+                    Box::new(
+                        DateTimePicker::new(initial)
+                            .unwrap()
+                            .with_steps(1, 15)
+                            .unwrap()
+                            .with_date_time_availability(|value| (9..11).contains(&value.time.hour))
+                            .unwrap()
+                            .with_unavailable_time_slots(visibility),
+                    ),
+                    None,
+                    0,
+                );
+                let (mut router, mut domains, mut bindings) =
+                    (EventRouter::new(), InteractionDomains::with_ui_interaction_policy(policy), BindingRegistry::new());
+                let (mut text, mut harness) = (FontManagerTextEngine::new(), RetainedSceneTestHarness::new());
+                let (theme, icons) = (Theme::default(), builtin_registry());
+                let mut frame = |tree: &mut WidgetTree, domains: &InteractionDomains, text: &mut FontManagerTextEngine| {
+                    harness.frame_with_appearance(tree, root, Constraints::tight(Size::new(900.0, 600.0)), &theme, text, &icons, domains, WindowId::PRIMARY);
+                };
+                let mut click = |tree: &mut WidgetTree, domains: &mut InteractionDomains, text: &mut FontManagerTextEngine, pos: Point| {
+                    for event in [
+                        FusedInputEvent::PointerDown {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            pos,
+                            device: PointerDevice::Mouse,
+                            button: PointerButton::Primary,
+                            click_count: 1,
+                        },
+                        FusedInputEvent::PointerUp {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            pos,
+                            device: PointerDevice::Mouse,
+                            button: PointerButton::Primary,
+                        },
+                    ] {
+                        router.route_input_event(tree, event, Some(root), text, None, domains.primary_state_mut(), &mut bindings);
+                    }
+                };
+                frame(&mut tree, &domains, &mut text);
+                let anchor = tree.get_absolute_paint_rect(node).unwrap();
+                let trigger = Point::new(anchor.x + 10.0, anchor.y + 10.0);
+                click(&mut tree, &mut domains, &mut text, trigger);
+                frame(&mut tree, &domains, &mut text);
+                let before = rows(control(&tree, node));
+                let expected = vec![0, 7, 15, 30, 45].into_iter().map(Target::Minute).collect::<Vec<_>>();
+                assert_eq!(before.iter().map(|row| row.0).collect::<Vec<_>>(), expected);
+                let minute = point(control(&tree, node), Target::Minute(15));
+                click(&mut tree, &mut domains, &mut text, minute);
+                frame(&mut tree, &domains, &mut text);
+                let picker = control(&tree, node);
+                assert_eq!(picker.value(), initial);
+                assert_eq!(picker.time(), Some(TimeValue::new(9, 15, Some(17))));
+                let retained_working = DateTimeSelection::DateTime(DateTimeValue::new(date(2), TimeValue::new(9, 15, Some(17))).unwrap());
+                assert_eq!(picker.working(), retained_working);
+                assert!(!picker.selected(Target::Minute(7)));
+                assert!(picker.selected(Target::Minute(15)));
+                assert_eq!(rows(picker), before, "minute selection must not remove or move rows");
+                let popup = picker.popup_projection.get().window;
+                assert_eq!(picker.hit(minute.x - popup.x, minute.y - popup.y), Some(Target::Minute(15)));
+
+                // Capture dismissal retains the draft and this exact minute projection.
+                click(&mut tree, &mut domains, &mut text, Point::new(899.0, 599.0));
+                frame(&mut tree, &domains, &mut text);
+                assert!(!control(&tree, node).popup_open);
+                assert_eq!(domains.primary_state().focus_manager.focused(), Some(tree.node(node).unwrap().id));
+                assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+                assert_eq!(control(&tree, node).value(), initial);
+                assert_eq!(control(&tree, node).working(), retained_working);
+                assert_eq!(rows(control(&tree, node)), before);
+                click(&mut tree, &mut domains, &mut text, trigger);
+                frame(&mut tree, &domains, &mut text);
+                assert!(control(&tree, node).popup_open, "actual trigger must reopen the local popup while {policy:?} retains Capture");
+                assert_eq!(rows(control(&tree, node)), before);
+
+                // Apply reconciles the session; the next opening starts from minute15.
+                let apply = point(control(&tree, node), Target::Apply);
+                click(&mut tree, &mut domains, &mut text, apply);
+                frame(&mut tree, &domains, &mut text);
+                assert_eq!(control(&tree, node).value(), retained_working);
+                assert_eq!(control(&tree, node).working(), retained_working);
+                assert!(control(&tree, node).minute_projection.is_none());
+                click(&mut tree, &mut domains, &mut text, trigger);
+                frame(&mut tree, &domains, &mut text);
+                assert!(!control(&tree, node).time_targets(Column::Minute).contains(&Target::Minute(7)));
+
+                // External reinitialization may be unavailable; it is never rounded.
+                let occupied = DateTimeSelection::DateTime(DateTimeValue::new(date(2), TimeValue::new(12, 7, Some(17))).unwrap());
+                tree.node_mut(node)
+                    .unwrap()
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<DateTimePicker>()
+                    .unwrap()
+                    .set_value(occupied)
+                    .unwrap();
+                tree.mark_layout_dirty(node);
+                frame(&mut tree, &domains, &mut text);
+                assert_eq!(control(&tree, node).working_availability(), Err(DateTimeSelectionError::Unavailable));
+                if visibility == UnavailableTimeSlotVisibility::Hide {
+                    assert_eq!(control(&tree, node).time_targets(Column::Minute), vec![Target::Minute(7)]);
                 }
-            };
-            frame(&mut tree, &domains, &mut text);
-            let anchor = tree.get_absolute_paint_rect(node).unwrap();
-            let trigger = Point::new(anchor.x + 10.0, anchor.y + 10.0);
-            click(&mut tree, &mut domains, &mut text, trigger);
-            frame(&mut tree, &domains, &mut text);
-            let before = rows(control(&tree, node));
-            let expected = vec![0, 7, 15, 30, 45].into_iter().map(Target::Minute).collect::<Vec<_>>();
-            assert_eq!(before.iter().map(|row| row.0).collect::<Vec<_>>(), expected);
-            let minute = point(control(&tree, node), Target::Minute(15));
-            click(&mut tree, &mut domains, &mut text, minute);
-            frame(&mut tree, &domains, &mut text);
-            let picker = control(&tree, node);
-            assert_eq!(picker.value(), initial);
-            assert_eq!(picker.time(), Some(TimeValue::new(9, 15, Some(17))));
-            assert!(!picker.selected(Target::Minute(7)));
-            assert!(picker.selected(Target::Minute(15)));
-            assert_eq!(rows(picker), before, "minute selection must not remove or move rows");
-            let popup = picker.popup_projection.get().window;
-            assert_eq!(picker.hit(minute.x - popup.x, minute.y - popup.y), Some(Target::Minute(15)));
-
-            // Capture dismissal retains the draft and this exact minute projection.
-            click(&mut tree, &mut domains, &mut text, Point::new(899.0, 599.0));
-            frame(&mut tree, &domains, &mut text);
-            assert!(!control(&tree, node).popup_open);
-            click(&mut tree, &mut domains, &mut text, trigger);
-            frame(&mut tree, &domains, &mut text);
-            assert_eq!(rows(control(&tree, node)), before);
-
-            // Apply reconciles the session; the next opening starts from minute15.
-            let apply = point(control(&tree, node), Target::Apply);
-            click(&mut tree, &mut domains, &mut text, apply);
-            frame(&mut tree, &domains, &mut text);
-            assert!(control(&tree, node).minute_projection.is_none());
-            click(&mut tree, &mut domains, &mut text, trigger);
-            frame(&mut tree, &domains, &mut text);
-            assert!(!control(&tree, node).time_targets(Column::Minute).contains(&Target::Minute(7)));
-
-            // External reinitialization may be unavailable; it is never rounded.
-            let occupied = DateTimeSelection::DateTime(DateTimeValue::new(date(2), TimeValue::new(12, 7, Some(17))).unwrap());
-            tree.node_mut(node)
-                .unwrap()
-                .widget_mut()
-                .as_any_mut()
-                .downcast_mut::<DateTimePicker>()
-                .unwrap()
-                .set_value(occupied)
-                .unwrap();
-            tree.mark_layout_dirty(node);
-            frame(&mut tree, &domains, &mut text);
-            assert_eq!(control(&tree, node).working_availability(), Err(DateTimeSelectionError::Unavailable));
-            if visibility == UnavailableTimeSlotVisibility::Hide {
-                assert_eq!(control(&tree, node).time_targets(Column::Minute), vec![Target::Minute(7)]);
+                // A real hour edit requalifies Hide instead of stranding it at [07].
+                let hour = point(control(&tree, node), Target::Hour(9));
+                click(&mut tree, &mut domains, &mut text, hour);
+                frame(&mut tree, &domains, &mut text);
+                assert_eq!(control(&tree, node).time_targets(Column::Minute), expected);
+                assert_eq!(control(&tree, node).time(), Some(TimeValue::new(9, 7, Some(17))));
+                let cancel = point(control(&tree, node), Target::Cancel);
+                click(&mut tree, &mut domains, &mut text, cancel);
+                frame(&mut tree, &domains, &mut text);
+                assert_eq!(control(&tree, node).working(), occupied);
+                assert!(control(&tree, node).minute_projection.is_none());
             }
-            // A real hour edit requalifies Hide instead of stranding it at [07].
-            let hour = point(control(&tree, node), Target::Hour(9));
-            click(&mut tree, &mut domains, &mut text, hour);
-            frame(&mut tree, &domains, &mut text);
-            assert_eq!(control(&tree, node).time_targets(Column::Minute), expected);
-            assert_eq!(control(&tree, node).time(), Some(TimeValue::new(9, 7, Some(17))));
-            let cancel = point(control(&tree, node), Target::Cancel);
-            click(&mut tree, &mut domains, &mut text, cancel);
-            frame(&mut tree, &domains, &mut text);
-            assert_eq!(control(&tree, node).working(), occupied);
-            assert!(control(&tree, node).minute_projection.is_none());
         }
     }
 
