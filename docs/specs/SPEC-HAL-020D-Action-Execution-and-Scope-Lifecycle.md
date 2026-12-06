@@ -421,3 +421,11 @@ Use ordinary content measurement and existing icon primitives; do not
 interpret check/mark as press, focus, selection of a palette row, or
 an independent toggle. Disabled retains its truthful mark with disabled
 foreground. No SDF material or generic toggle redesign is implied.
+
+### Typed enrollment of retained action surfaces
+
+AppContext supports managed action binding on an ordinary mounted Button and enrollment and managed-row publication on a mounted DropdownMenu using the family's concrete HAL-407 WidgetHandle. The app supplies the owning WidgetTree. The operation requires a mutation-legal UI phase and checks that phase, tree, concrete mount, temporary lease, role and widget type in HAL-407 order. The validated node is used immediately under the same tree borrow by the existing action-binding owner. The caller does not resolve or keep a recyclable slot.
+
+An access failure returns ActionBindingError::Access with the exact WidgetAccessError and does not change action enrollment, projections, widget state or managed rows. The access check precedes binding validation. A valid mount uses the existing node-based operation once and preserves its refusal as ActionBindingError::Refused. A replacement must be deliberately captured and bound anew. There is no fallback to another owner or repeated invocation.
+
+This typed entry does not change earlier node-based compatibility, action ownership, routing, Button activation, chooser continuation, presentation or widget availability.

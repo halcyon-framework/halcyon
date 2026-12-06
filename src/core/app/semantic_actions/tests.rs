@@ -225,6 +225,209 @@ fn register_app(app: &mut AppRoot) {
 }
 
 #[test]
+fn typed_button_binding_checks_live_mount_and_phase() {
+    use crate::core::rect_authority::PaintAuthorityGuard;
+
+    let (mut app, mut tree, state) = mounted();
+    register_app(&mut app);
+    state.mode.set(0);
+    let root = app.base_screen_node.unwrap();
+    let button = tree.add_child(root, Box::new(Button::with_text("Theme")), None, 0);
+    let (foreign_app, mut foreign_tree, _) = mounted();
+    let foreign_button = foreign_tree.add_child(foreign_app.base_screen_node.unwrap(), Box::new(Button::with_text("Other")), None, 0);
+    assert_eq!(foreign_button, button);
+    let foreign = foreign_tree.widget_handle(foreign_button).unwrap();
+    let exposure = ActionExposure::new(KEY.request(true), ActionTarget::current_subject(app.context.app_action_provider()));
+
+    {
+        let _paint = PaintAuthorityGuard::enter();
+        assert_eq!(
+            app.context.bind_action_button_handle(&mut tree, &foreign, exposure.clone()),
+            Err(ActionBindingError::Access(WidgetAccessError::WrongPhase))
+        );
+    }
+    assert_eq!(app.context.bind_action_button_handle(&mut tree, &foreign, exposure.clone()), Err(ActionBindingError::Access(WidgetAccessError::WrongTree)));
+    assert!(app.context.semantic_actions.buttons.is_empty());
+
+    let handle = tree.widget_handle(button).unwrap();
+    app.context.bind_action_button_handle(&mut tree, &handle, exposure.clone()).unwrap();
+    app.publish_action_exposures(&mut tree);
+    let owner = tree.widget_id_for_node(button).unwrap();
+    let original_mount = tree.concrete_mount(owner).unwrap();
+    let [binding] = app.context.semantic_actions.buttons.as_slice() else {
+        panic!("expected one managed Button")
+    };
+    assert_eq!(binding.mount, original_mount);
+    assert_eq!(binding.exposure, exposure);
+    assert!(binding.live.presentation.is_some());
+
+    let ordinary = tree.add_child(root, Box::new(Button::with_text("Callback").on_click(|| {})), None, 0);
+    let ordinary = tree.widget_handle(ordinary).unwrap();
+    assert_eq!(app.context.bind_action_button_handle(&mut tree, &ordinary, exposure.clone()), Err(ActionBindingError::Refused(ActionRefusal::InvalidRequest)));
+    assert!(tree.read_widget(&ordinary, |button| button.on_click.is_some()).unwrap());
+
+    tree.replace_widget_only(button, Box::new(Button::with_text("Replacement")));
+    let replacement_mount = tree.concrete_mount(owner).unwrap();
+    assert_ne!(replacement_mount, original_mount);
+    assert_eq!(app.context.bind_action_button_handle(&mut tree, &handle, exposure.clone()), Err(ActionBindingError::Access(WidgetAccessError::RetiredMount)));
+    let [binding] = app.context.semantic_actions.buttons.as_slice() else {
+        panic!("expected only the original binding")
+    };
+    assert_eq!(binding.mount, original_mount);
+
+    let replacement = tree.widget_handle(button).unwrap();
+    app.context.bind_action_button_handle(&mut tree, &replacement, exposure).unwrap();
+    app.publish_action_exposures(&mut tree);
+    let [binding] = app.context.semantic_actions.buttons.as_slice() else {
+        panic!("expected one replacement binding")
+    };
+    assert_eq!(binding.mount, replacement_mount);
+    assert!(binding.live.presentation.is_some());
+}
+
+#[test]
+fn typed_dropdown_binding_preserves_managed_rows_and_checks_mount() {
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            event::{FusedInputEvent, KeyCode, Modifiers, PhysicalKeyCode},
+            event_router::EventRouter,
+            icon::IconRegistry,
+            rect_authority::PaintAuthorityGuard,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        runtime::binding_registry::BindingRegistry,
+    };
+
+    let (mut app, mut tree, state) = mounted();
+    register_app(&mut app);
+    state.mode.set(0);
+    let root = app.active_input_root_node();
+    let (menu, _) = dropdown_menu_handle();
+    let node = tree.add_child(app.base_screen_node.unwrap(), Box::new(DropdownMenu::new(menu.clone(), "Theme")), None, 1);
+    let handle = tree.widget_handle(node).unwrap();
+    let (foreign_app, mut foreign_tree, _) = mounted();
+    let (foreign_menu, _) = dropdown_menu_handle();
+    let foreign_node = foreign_tree.add_child(foreign_app.base_screen_node.unwrap(), Box::new(DropdownMenu::new(foreign_menu, "Other")), None, 1);
+    assert_eq!(foreign_node, node);
+    let foreign = foreign_tree.widget_handle(foreign_node).unwrap();
+    let exposure = ActionExposure::new(KEY.request(true), ActionTarget::current_subject(app.context.app_action_provider()));
+
+    {
+        let _paint = PaintAuthorityGuard::enter();
+        let wrong_phase = Err(ActionBindingError::Access(WidgetAccessError::WrongPhase));
+        assert_eq!(app.context.enroll_action_dropdown_handle(&tree, &foreign), wrong_phase);
+        assert_eq!(
+            app.context
+                .set_action_dropdown_bindings_handle(&mut tree, &foreign, vec![item(2)], vec![(3, exposure.clone())]),
+            wrong_phase
+        );
+    }
+    let wrong_tree = Err(ActionBindingError::Access(WidgetAccessError::WrongTree));
+    assert_eq!(app.context.enroll_action_dropdown_handle(&tree, &foreign), wrong_tree);
+    assert_eq!(
+        app.context
+            .set_action_dropdown_bindings_handle(&mut tree, &foreign, vec![item(2)], vec![(2, exposure.clone())]),
+        wrong_tree
+    );
+    assert!(app.context.semantic_actions.dropdowns.is_empty());
+
+    app.context.enroll_action_dropdown_handle(&tree, &handle).unwrap();
+    let owner = tree.widget_id_for_node(node).unwrap();
+    let original_mount = tree.concrete_mount(owner).unwrap();
+    let [enrollment] = app.context.semantic_actions.dropdowns.as_slice() else {
+        panic!("expected one enrolled menu")
+    };
+    assert_eq!(enrollment.mount, original_mount);
+    assert!(enrollment.bindings.is_empty());
+    app.context
+        .set_action_dropdown_bindings_handle(&mut tree, &handle, vec![item(1)], vec![(1, exposure.clone())])
+        .unwrap();
+
+    let mut scene = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new_with_system_ui();
+    let theme = Theme::light();
+    let icons = IconRegistry::new(&[]);
+    let mut open_menu = |tree: &mut WidgetTree| {
+        scene.frame(tree, root, Constraints::tight(Size::new(280.0, 180.0)), &theme, &mut text, &icons);
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::with_ui_interaction_policy(UiInteractionPolicy::NavigationAndCapture);
+        router.request_focus_for_widget(tree, owner, &mut domain);
+        router.route_input_event(
+            tree,
+            FusedInputEvent::KeyDown {
+                window_id:    WindowId::PRIMARY,
+                time:         web_time::Instant::now(),
+                key_code:     KeyCode::Enter,
+                physical_key: PhysicalKeyCode::Enter,
+                reservation:  None,
+                modifiers:    Modifiers::default(),
+                repeat:       false,
+            },
+            Some(root),
+            &mut text,
+            None,
+            &mut domain,
+            &mut BindingRegistry::new(),
+        );
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+    };
+    open_menu(&mut tree);
+    app.publish_action_exposures(&mut tree);
+    let projection = {
+        let menu = menu.borrow();
+        assert!(menu.is_open());
+        assert!(matches!(menu.surface().items(), [MenuItem::ActionRow { id: 1, disabled: false, .. }]));
+        (menu.surface().session(), menu.surface().projection_revision())
+    };
+    let [(row, live)] = app.context.semantic_actions.dropdowns[0].rows.as_slice() else {
+        panic!("expected one projected row")
+    };
+    assert_eq!(*row, 1);
+    assert!(live.presentation.is_some());
+
+    assert_eq!(
+        app.context
+            .set_action_dropdown_bindings_handle(&mut tree, &handle, vec![item(2)], vec![(3, exposure.clone())]),
+        Err(ActionBindingError::Refused(ActionRefusal::InvalidRequest))
+    );
+    assert_eq!(
+        app.context
+            .set_action_dropdown_bindings_handle(&mut tree, &foreign, vec![item(2)], vec![(2, exposure.clone())]),
+        wrong_tree
+    );
+    assert!(!app.context.semantic_actions.dirty);
+    assert_eq!(app.context.semantic_actions.dropdowns[0].bindings, [(1, exposure.clone())]);
+    {
+        let menu = menu.borrow();
+        assert!(menu.is_open());
+        assert_eq!((menu.surface().session(), menu.surface().projection_revision()), projection);
+        assert!(matches!(menu.surface().items(), [MenuItem::ActionRow { id: 1, disabled: false, .. }]));
+    }
+
+    let (replacement_menu, _) = dropdown_menu_handle();
+    let mut replacement = DropdownMenu::new(replacement_menu.clone(), "Replacement");
+    replacement.set_actions(vec![item(4)]);
+    tree.replace_widget_only(node, Box::new(replacement));
+    assert_ne!(tree.concrete_mount(owner).unwrap(), original_mount);
+    let retired = Err(ActionBindingError::Access(WidgetAccessError::RetiredMount));
+    assert_eq!(app.context.enroll_action_dropdown_handle(&tree, &handle), retired);
+    assert_eq!(
+        app.context
+            .set_action_dropdown_bindings_handle(&mut tree, &handle, vec![item(2)], vec![(2, exposure)]),
+        retired
+    );
+    let [enrollment] = app.context.semantic_actions.dropdowns.as_slice() else {
+        panic!("expected only the original menu enrollment")
+    };
+    assert_eq!(enrollment.mount, original_mount);
+    open_menu(&mut tree);
+    let menu = replacement_menu.borrow();
+    assert!(menu.is_open());
+    assert!(matches!(menu.surface().items(), [MenuItem::ActionRow { id: 4, disabled: false, .. }]));
+}
+
+#[test]
 fn action_provider_defaults_are_resolved_with_each_claim_and_typed_app_execution() {
     let (mut app, mut tree, state) = mounted();
     register_app(&mut app);

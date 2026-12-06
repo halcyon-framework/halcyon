@@ -577,10 +577,9 @@ impl TodoScreen {
 
         if let Some(items) = items {
             let bindings = self.actions_menu.action_bindings(self.action_provider.as_ref().unwrap());
-            let actions = tree.resolve_widget(&mount.toolbar.actions).expect("current task menu");
             app.as_deref_mut()
                 .unwrap()
-                .set_action_dropdown_bindings(tree, actions, items, bindings)
+                .set_action_dropdown_bindings_handle(tree, &mount.toolbar.actions, items, bindings)
                 .expect("unique task command leaves");
         }
 
@@ -800,13 +799,13 @@ impl Screen for TodoScreen {
             move |date| date_intents.borrow_mut().push(Intent::Date(date)),
         );
 
-        let new_task = tree.resolve_widget(&toolbar.new_task).expect("new task Button");
         cx.app
-            .bind_action_button(tree, new_task, ActionExposure::new(NEW_TASK.request(()), ActionTarget::contextual()))
+            .bind_action_button_handle(tree, &toolbar.new_task, ActionExposure::new(NEW_TASK.request(()), ActionTarget::contextual()))
             .expect("ordinary mounted new task Button");
 
-        let actions = tree.resolve_widget(&toolbar.actions).expect("new task menu");
-        cx.app.enroll_action_dropdown(tree, actions).expect("ordinary mounted task DropdownMenu");
+        cx.app
+            .enroll_action_dropdown_handle(tree, &toolbar.actions)
+            .expect("ordinary mounted task DropdownMenu");
 
         // SplitPane needs installed child identities. Replace this construction
         // Flex before layout; its temporary handle is never retained afterward.
@@ -921,9 +920,8 @@ impl Screen for TodoScreen {
         if let Some(tree) = cx.tree.as_deref_mut() {
             if let Some(nodes) = self.mounted.as_mut().and_then(|mount| mount.new_inspector_commands.take()) {
                 for (handle, key) in nodes.into_iter().zip([APPLY, CANCEL]) {
-                    let node = tree.resolve_widget(&handle).expect("new inspector command Button");
                     cx.app
-                        .bind_action_button(tree, node, ActionExposure::new(key.request(()), ActionTarget::contextual()))
+                        .bind_action_button_handle(tree, &handle, ActionExposure::new(key.request(()), ActionTarget::contextual()))
                         .expect("ordinary mounted inspector action Button");
                 }
             }

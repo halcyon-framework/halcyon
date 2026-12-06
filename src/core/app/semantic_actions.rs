@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
+    fmt,
     rc::Rc,
 };
 
@@ -9,15 +10,42 @@ use crate::{
     core::{
         event::{InteractionDomainState, KeyboardAuthorityMode, UiInteractionPolicy, WindowId},
         overlay_root::OverlayId,
-        widget_tree::{NodeId, WidgetMountToken, WidgetTree},
+        widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetMountToken, WidgetTree},
     },
-    model::menu_item::MenuItemId,
+    model::menu_item::{MenuItem, MenuItemId},
     runtime::actions::*,
     widgets::{button::Button, dropdown_menu::DropdownMenu},
 };
 
 #[cfg(test)]
 mod tests;
+
+/// Failure to bind an action surface through a concrete mounted widget handle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActionBindingError {
+    /// The handle failed the mutation access check.
+    Access(WidgetAccessError),
+    /// The existing action owner refused the binding after access succeeded.
+    Refused(ActionRefusal),
+}
+
+impl fmt::Display for ActionBindingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Access(error) => write!(f, "cannot access the action binding's widget ({error})"),
+            Self::Refused(reason) => write!(f, "action binding was refused ({reason:?})"),
+        }
+    }
+}
+
+impl std::error::Error for ActionBindingError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Access(error) => Some(error),
+            Self::Refused(_) => None,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct ActionScopeSnapshot {
@@ -260,6 +288,45 @@ impl AppContext {
         self.semantic_actions.menu.clear();
         self.semantic_actions.native_bindings = None;
         self.semantic_actions.dirty = true;
+    }
+
+    /// Bind an action to an ordinary mounted Button through its HAL-407 handle.
+    ///
+    /// Call in a mutation-legal UI phase with the tree that owns the installed Button.
+    /// Access is checked before binding validation. A retired handle never binds a replacement.
+    pub fn bind_action_button_handle(
+        &mut self,
+        tree: &mut WidgetTree,
+        handle: &WidgetHandle<Button>,
+        exposure: ActionExposure,
+    ) -> Result<(), ActionBindingError> {
+        let node = tree.resolve_widget_for_mutation(handle).map_err(ActionBindingError::Access)?;
+        self.bind_action_button(tree, node, exposure).map_err(ActionBindingError::Refused)
+    }
+
+    /// Enroll an ordinary mounted DropdownMenu through its HAL-407 handle.
+    ///
+    /// Call in a mutation-legal UI phase with the tree that owns the installed menu.
+    /// Access is checked before enrollment. A retired handle never enrolls a replacement.
+    pub fn enroll_action_dropdown_handle(&mut self, tree: &WidgetTree, handle: &WidgetHandle<DropdownMenu>) -> Result<(), ActionBindingError> {
+        let node = tree.resolve_widget_for_mutation(handle).map_err(ActionBindingError::Access)?;
+        self.enroll_action_dropdown(tree, node).map_err(ActionBindingError::Refused)
+    }
+
+    /// Publish managed rows on an ordinary mounted DropdownMenu through its HAL-407 handle.
+    ///
+    /// Call in a mutation-legal UI phase with the tree that owns the installed menu.
+    /// Access is checked before row and binding validation. A retired handle never publishes to a replacement.
+    pub fn set_action_dropdown_bindings_handle(
+        &mut self,
+        tree: &mut WidgetTree,
+        handle: &WidgetHandle<DropdownMenu>,
+        items: Vec<MenuItem>,
+        bindings: Vec<(MenuItemId, ActionExposure)>,
+    ) -> Result<(), ActionBindingError> {
+        let node = tree.resolve_widget_for_mutation(handle).map_err(ActionBindingError::Access)?;
+        self.set_action_dropdown_bindings(tree, node, items, bindings)
+            .map_err(ActionBindingError::Refused)
     }
 
     /// Subscribe an actual DropdownMenu mount to its authored managed rows.

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Allow managed Button and DropdownMenu actions to bind directly to typed mounted handles, as used by TODO.
+
 - **Retained SplitPane placement** - Move an auxiliary pane left, bottom or right and resize, collapse or restore it without recreating either pane.
 
 - **Retained modal actions** - Activate a revealed modal's own commands when its covering modal closes, without rebuilding the retained view.

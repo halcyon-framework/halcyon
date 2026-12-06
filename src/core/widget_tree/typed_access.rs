@@ -422,6 +422,16 @@ impl WidgetTree {
         Ok(read(widget))
     }
 
+    pub(crate) fn resolve_widget_for_mutation<W: Widget>(&self, handle: &WidgetHandle<W>) -> Result<NodeId, WidgetAccessError> {
+        if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
+            return Err(WidgetAccessError::WrongPhase);
+        }
+        let node = self.resolve_widget(handle)?;
+        let current = self.node(node).expect("validated widget node");
+        Self::check_widget_access::<W>(current)?;
+        Ok(node)
+    }
+
     /// Mutate one ordinary widget at a lawful application settlement boundary.
     ///
     /// Rejects Layout/Paint first, then validates tree, mount, lease, role and
@@ -439,12 +449,8 @@ impl WidgetTree {
         handle: &WidgetHandle<W>,
         update: impl FnOnce(&mut W, &mut WidgetInvalidation) -> R,
     ) -> Result<R, WidgetAccessError> {
-        if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
-            return Err(WidgetAccessError::WrongPhase);
-        }
-        let node = self.resolve_widget(handle)?;
+        let node = self.resolve_widget_for_mutation(handle)?;
         let current = self.node(node).expect("validated widget node");
-        Self::check_widget_access::<W>(current)?;
         let mismatch = Self::widget_type_error::<W>(current);
         let mut operation = WidgetUpdate {
             tree: self,

@@ -85,6 +85,7 @@ mod web_navigation_tests;
 pub use cursor_output::UiThreadCursorOutput;
 pub(crate) use screen::ScreenEntry;
 pub use screen::{ModalStack, Screen, ScreenStack};
+pub use semantic_actions::ActionBindingError;
 use ui_scale::UiScaleState;
 pub use ui_scale::{
     UiScale, UiScaleEffectiveSnapshot, UiScaleReceipt, UiScaleRejection, UiScaleRequestOutcome, UiScaleRequestStatus, UiScaleStatus, UiScaleTargetFailure,
