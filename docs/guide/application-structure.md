@@ -659,3 +659,15 @@ outputs, retires view sessions and leaves subtree retirement to AppRoot. Its
 document drafts/jobs and transport survive covering; return mounts fresh forms
 for the retained selection. Public component removal borrows its owner mutably,
 so checked wrong-tree refusal preserves cleanup ownership for a correct retry.
+
+The same workspace also exposes `window_application()` and the ordinary
+`window_composition` host example. Its primary and retained secondary are two
+real native attachments of one App/tree. Explicit role slots keep forms, mounts,
+draft keys and projection progress independent, while one private application
+runtime owns Documents, document jobs and the globally bounded two-worker
+transport. Closing one view settles its output and retires only that view's
+sessions/previews; logical selection, durable drafts and document work survive
+fresh reopen. The component library uses exactly the same public ports and has
+no window knowledge. See the [two-window instructions](../../examples/composition/README.md#two-retained-native-windows)
+for commands, receipt handling, global limits and the distinction between mounted
+owner proof and actual native observation.

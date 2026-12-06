@@ -1,11 +1,12 @@
 //! Native consumer of the independent reusable components package.
 
 mod model;
+mod runtime;
 mod transport;
 
 use halcyon::{
     core::{
-        app::{AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        app::{AppConfig, Screen, ScreenContext, ScreenFrameContext, UiWakeHandle, WindowOptions, WindowViewHandle, WindowViewStatus},
         composition::{build, flex, mount, widget},
         layout::{Alignment, EdgeInsets, FlexParams},
         widget_tree::{WidgetAccessError, WidgetHandle, WidgetTree},
@@ -18,11 +19,11 @@ use halcyon::{
     widgets::scroll_area::ScrollArea,
 };
 use halcyon_composition_components::{
-    self as components, DocumentEditor, DocumentId, DocumentPort, Documents, DraftKey, EditorProjection, SessionId, Summary, UnavailableDocuments, VIEW_LIMIT,
+    self as components, DocumentEditor, DocumentId, DocumentPort, DraftKey, EditorProjection, SessionId, Summary, UnavailableDocuments, VIEW_LIMIT,
 };
-use model::{Completion, Failure, Ledger, Refusal, Work};
-use std::collections::VecDeque;
-use transport::{DRAIN_BUDGET, DispatchError, Lease, Transport};
+use model::Refusal;
+use runtime::Runtime;
+use std::{collections::VecDeque, rc::Rc};
 
 const ADD_A: ActionKey<()> = ActionKey::unit(ActionId(7220));
 const ADD_B: ActionKey<()> = ActionKey::unit(ActionId(7221));
@@ -30,6 +31,8 @@ const ADD_SUMMARY: ActionKey<()> = ActionKey::unit(ActionId(7222));
 const FAIL_OPEN: ActionKey<()> = ActionKey::unit(ActionId(7223));
 const REOPEN: ActionKey<()> = ActionKey::unit(ActionId(7224));
 const THEME: ActionKey<()> = ActionKey::unit(ActionId(7225));
+const OPEN_WINDOW: ActionKey<()> = ActionKey::unit(ActionId(7226));
+const CLOSE_WINDOW: ActionKey<()> = ActionKey::unit(ActionId(7227));
 const HOST_ACTIONS: &[ActionDefinition] = &[
     ADD_A.definition("composition.add-a", "Add A", "Add an independent editor for A", "Composition"),
     ADD_B.definition("composition.add-b", "Add B", "Add an independent editor for B", "Composition"),
@@ -37,6 +40,8 @@ const HOST_ACTIONS: &[ActionDefinition] = &[
     FAIL_OPEN.definition("composition.fail-open", "Unavailable service", "Attempt the real constructor through an unavailable port", "Composition"),
     REOPEN.definition("composition.reopen", "Reopen", "Mount a fresh incarnation of the last removed component", "Composition"),
     THEME.definition("composition.theme", "Light / Dark", "Toggle the enclosing application's theme", "Composition"),
+    OPEN_WINDOW.definition("composition.open-window", "Open window", "Open the retained secondary composition", "Composition"),
+    CLOSE_WINDOW.definition("composition.close-window", "Close window", "Close this secondary or the primary's retained secondary", "Composition"),
 ];
 
 enum Member {
@@ -81,7 +86,7 @@ struct Slot {
     index:  u8,
     member: Member,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Editor(DocumentId),
     Summary(DocumentId),
@@ -95,6 +100,33 @@ enum Structural {
     Reopen,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Single,
+    Primary,
+    Secondary,
+}
+
+impl Role {
+    fn slots(self) -> std::ops::Range<u8> {
+        match self {
+            Self::Single => 0..7,
+            Self::Primary => 0..4,
+            Self::Secondary => 4..7,
+        }
+    }
+    fn initial(self) -> Vec<(u8, Kind)> {
+        match self {
+            Self::Single | Self::Primary => vec![
+                (0, Kind::Editor(DocumentId::A)),
+                (1, Kind::Editor(DocumentId::A)),
+                (2, Kind::Summary(DocumentId::B)),
+            ],
+            Self::Secondary => vec![(4, Kind::Editor(DocumentId::A)), (5, Kind::Summary(DocumentId::B))],
+        }
+    }
+}
+
 struct Mounted {
     root:              WidgetHandle<Flex>,
     content:           WidgetHandle<Flex>,
@@ -106,18 +138,19 @@ struct Mounted {
 
 /// Application owner. Runtime selection is this host's enum, not a component API.
 pub struct CompositionScreen {
-    documents:       Documents,
-    members:         Vec<Slot>,
-    mounted:         Option<Mounted>,
-    returning_views: Option<Vec<(u8, Kind)>>,
-    definitions:     Vec<ActionDefinition>,
-    pending:         VecDeque<Structural>,
-    retired:         Option<(u8, Kind)>,
-    ledger:          Ledger,
-    transport:       Option<Transport>,
-    leases:          Vec<Lease>,
-    notice:          String,
-    actions_dirty:   bool,
+    runtime:            Rc<Runtime>,
+    role:               Role,
+    secondary:          Option<WindowViewHandle>,
+    own_window:         Option<WindowViewHandle>,
+    observed_secondary: Option<WindowViewStatus>,
+    receipt_wake:       Option<UiWakeHandle>,
+    members:            Vec<Slot>,
+    mounted:            Option<Mounted>,
+    definitions:        Vec<ActionDefinition>,
+    pending:            VecDeque<Structural>,
+    retired:            Option<(u8, Kind)>,
+    notice:             String,
+    actions_dirty:      bool,
 }
 
 impl Default for CompositionScreen {
@@ -128,24 +161,29 @@ impl Default for CompositionScreen {
 
 impl CompositionScreen {
     pub fn new() -> Self {
+        Self::with_runtime(Rc::new(Runtime::new()), Role::Single)
+    }
+
+    fn with_runtime(runtime: Rc<Runtime>, role: Role) -> Self {
         Self {
-            documents:       Documents::new(),
-            members:         Vec::with_capacity(VIEW_LIMIT),
-            mounted:         None,
-            returning_views: None,
-            definitions:     components::ACTIONS.iter().chain(HOST_ACTIONS).copied().collect(),
-            pending:         VecDeque::with_capacity(16),
-            retired:         None,
-            ledger:          Ledger::new(),
-            transport:       None,
-            leases:          Vec::with_capacity(model::REQUEST_LIMIT),
-            notice:          "Ready".into(),
-            actions_dirty:   true,
+            runtime,
+            role,
+            secondary: None,
+            own_window: None,
+            observed_secondary: None,
+            receipt_wake: None,
+            members: Vec::with_capacity(VIEW_LIMIT),
+            mounted: None,
+            definitions: components::ACTIONS.iter().chain(HOST_ACTIONS).copied().collect(),
+            pending: VecDeque::with_capacity(16),
+            retired: None,
+            notice: "Ready".into(),
+            actions_dirty: true,
         }
     }
 
     fn free_slot(&self) -> Option<u8> {
-        (0..VIEW_LIMIT as u8).find(|slot| self.members.iter().all(|member| member.index != *slot))
+        self.role.slots().find(|slot| self.members.iter().all(|member| member.index != *slot))
     }
     fn member(&self, serial: u64) -> Option<&Member> {
         self.members
@@ -164,7 +202,7 @@ impl CompositionScreen {
             })
             .collect();
         for value in output {
-            let result = self.documents.accept(value);
+            let result = self.runtime.documents.accept(value);
             if let Err(error) = result {
                 self.notice = format!("Input refused: {error}");
             }
@@ -173,17 +211,17 @@ impl CompositionScreen {
     }
 
     fn install(&mut self, cx: &mut ScreenFrameContext<'_>, index: u8, kind: Kind) -> Result<(), String> {
-        if self.members.len() >= VIEW_LIMIT || self.members.iter().any(|slot| slot.index == index) {
+        if !self.role.slots().contains(&index) || self.members.iter().any(|slot| slot.index == index) {
             return Err("Component capacity reached".into());
         }
         let member = match kind {
             Kind::Editor(document) => {
                 let key = DraftKey::new(index).map_err(|error| error.to_string())?;
-                let mut editor = DocumentEditor::mount(cx.tree, cx.parent_node, &self.documents, key, document).map_err(|error| error.to_string())?;
+                let mut editor = DocumentEditor::mount(cx.tree, cx.parent_node, &self.runtime.documents, key, document).map_err(|error| error.to_string())?;
                 if let Err(error) = editor.bind_actions(cx.app, cx.tree) {
                     return Err(match editor.remove(cx.tree) {
                         Ok(()) | Err(WidgetAccessError::RetiredMount) => {
-                            self.documents.retire(editor.session());
+                            self.runtime.documents.retire(editor.session());
                             format!("Action binding refused: {error:?}")
                         }
                         Err(cleanup) => format!("Action binding refused: {error:?}; cleanup refused: {cleanup}"),
@@ -192,7 +230,7 @@ impl CompositionScreen {
                 Member::Editor(editor)
             }
             Kind::Summary(document) => {
-                let session = self.documents.open_summary(document).map_err(|error| error.to_string())?;
+                let session = self.runtime.documents.open_summary(document).map_err(|error| error.to_string())?;
                 let result = (|| {
                     let (root, ()) = mount(cx.tree, cx.parent_node, flex(Flex::column().with_spacing(6.0).with_padding(EdgeInsets::all(10.0)), ()).capture())?;
                     let parent = cx.tree.resolve_widget(&root)?;
@@ -230,14 +268,15 @@ impl CompositionScreen {
                 match result {
                     Ok(member) => member,
                     Err(error) => {
-                        self.documents.retire(session);
+                        self.runtime.documents.retire(session);
                         return Err(error.to_string());
                     }
                 }
             }
         };
-        self.ledger.attach(member.session(), member.document());
+        self.runtime.attach(member.session(), member.document());
         self.members.push(Slot { index, member });
+        self.save_selection();
         self.notice = format!("Mounted component in slot {index}; established neighbors retained");
         self.actions_dirty = true;
         Ok(())
@@ -271,10 +310,10 @@ impl CompositionScreen {
             }
         };
         let slot = self.members.remove(position);
-        self.ledger.retire(session);
-        self.documents.retire(session);
+        self.runtime.retire(session);
         self.sync_cancellation();
         self.retired = Some((slot.index, kind));
+        self.save_selection();
         self.actions_dirty = true;
         Ok((slot.index, kind))
     }
@@ -333,85 +372,49 @@ impl CompositionScreen {
     }
 
     fn capacity(&self) -> Result<(), Refusal> {
-        if self.transport.as_ref().is_none_or(|transport| transport.closed()) {
-            return Err(Refusal::RouteClosed);
-        }
-        if self.leases.len() >= model::REQUEST_LIMIT {
-            return Err(Refusal::Busy);
-        }
-        Ok(())
-    }
-
-    fn launch(&mut self, work: Work) {
-        let ticket = work.ticket;
-        match self.transport.as_ref().ok_or(DispatchError::Closed).and_then(|route| route.submit(work)) {
-            Ok(lease) => self.leases.push(lease),
-            Err(error) => {
-                let failure = match error {
-                    DispatchError::Busy => Failure::DispatchBusy,
-                    DispatchError::Closed => Failure::RouteClosed,
-                };
-                self.ledger.admit(Completion { ticket, result: Err(failure) }, &self.documents);
-                self.notice = format!("Request {} accepted; dispatch failed: {failure:?}", ticket.serial);
-            }
-        }
-        self.actions_dirty = true;
+        self.runtime.capacity()
     }
 
     fn sync_cancellation(&self) {
-        for lease in &self.leases {
-            if self.ledger.should_cancel(lease.ticket) {
-                lease.cancel();
-            }
-        }
+        self.runtime.sync_cancellation();
     }
 
     fn settle_transport(&mut self) {
-        let Some(route) = &self.transport else {
-            return;
-        };
-        let completions = route.drain();
-        let changed = !completions.is_empty();
-        let mut budget = DRAIN_BUDGET - completions.len();
-        for completion in completions {
-            let admission = self.ledger.admit(completion, &self.documents);
-            self.notice = format!("Request {}: {admission:?}", completion.ticket.serial);
-            if let Some(index) = self
-                .leases
-                .iter()
-                .position(|lease| lease.ticket == completion.ticket && lease.terminal_ready() && !self.ledger.is_pending(lease.ticket))
-            {
-                self.leases.remove(index);
-            }
+        if let Some(notice) = self.runtime.settle() {
+            self.notice = notice;
         }
-        let mut index = 0;
-        while index < self.leases.len() && budget > 0 {
-            let lease = &self.leases[index];
-            if lease.terminal_ready() && !self.ledger.is_pending(lease.ticket) {
-                self.leases.remove(index);
-                budget -= 1;
-                self.actions_dirty = true;
-            } else if let Some(failure) = lease.failure() {
-                self.ledger.admit(
-                    Completion {
-                        ticket: lease.ticket,
-                        result: Err(failure),
-                    },
-                    &self.documents,
-                );
-                self.leases.remove(index);
-                budget -= 1;
-                self.actions_dirty = true;
-            } else {
-                index += 1;
-            }
-        }
-        self.actions_dirty |= changed;
-        route.finish_drain(|| {
-            self.leases
+        self.actions_dirty |= self.runtime.take_change(self.role);
+    }
+
+    fn save_selection(&self) {
+        self.runtime.save_selection(
+            self.role,
+            self.members
                 .iter()
-                .any(|lease| lease.failure().is_some() || (lease.terminal_ready() && !self.ledger.is_pending(lease.ticket)))
-        });
+                .map(|slot| {
+                    let kind = match &slot.member {
+                        Member::Editor(editor) => Kind::Editor(editor.document()),
+                        Member::Readout { document, .. } => Kind::Summary(*document),
+                    };
+                    (slot.index, kind)
+                })
+                .collect(),
+        );
+    }
+
+    fn can_open(status: Option<&WindowViewStatus>) -> bool {
+        status.is_none_or(|status| matches!(status, WindowViewStatus::Closed | WindowViewStatus::Failed(_)))
+    }
+
+    fn observe_windows(&mut self) -> bool {
+        let status = self.secondary.as_ref().map(WindowViewHandle::status);
+        if status == self.observed_secondary {
+            return false;
+        }
+        self.notice = format!("Secondary: {status:?}");
+        self.observed_secondary = status;
+        self.actions_dirty = true;
+        true
     }
 
     fn project(&mut self, tree: &mut WidgetTree) {
@@ -427,18 +430,18 @@ impl CompositionScreen {
                 continue;
             }
             let document = slot.member.document();
-            let snapshot = self.documents.snapshot(document);
+            let snapshot = self.runtime.documents.snapshot(document);
             let session = slot.member.session();
             let result = match &mut slot.member {
-                Member::Editor(editor) => match self.documents.draft(session) {
+                Member::Editor(editor) => match self.runtime.documents.draft(session) {
                     Ok(draft) => {
-                        let input_error = self.documents.input_error(session);
+                        let input_error = self.runtime.documents.input_error(session);
                         let conflict = if draft.base_revision != snapshot.revision {
                             format!(" · Conflict: base r{} / committed r{}", draft.base_revision, snapshot.revision)
                         } else {
                             String::new()
                         };
-                        let status = self.ledger.describe(session, document);
+                        let status = self.runtime.ledger.borrow().describe(session, document);
                         let validation = format!("{}{}", conflict, input_error.map_or_else(String::new, |error| format!(" · Input refused: {error}")));
                         editor.project(
                             tree,
@@ -454,10 +457,11 @@ impl CompositionScreen {
                     Err(_) => Err(WidgetAccessError::RetiredMount),
                 },
                 Member::Readout { summary, revision, .. } => {
+                    let analysis = self.runtime.ledger.borrow().describe(session, document);
                     let result = summary.project(
                         tree,
                         &format!("Summary {} · {document:?} · committed r{}", session.serial(), snapshot.revision),
-                        &format!("{} bytes · {}", snapshot.text.len(), self.ledger.describe(session, document)),
+                        &format!("{} bytes · {analysis}", snapshot.text.len()),
                     );
                     if result.is_ok() {
                         *revision = Some(snapshot.revision);
@@ -486,19 +490,9 @@ impl CompositionScreen {
         let current = self
             .members
             .iter()
-            .filter(|slot| slot.member.revision() == Some(self.documents.snapshot(slot.member.document()).revision))
+            .filter(|slot| slot.member.revision() == Some(self.runtime.documents.snapshot(slot.member.document()).revision))
             .count();
-        let metrics = format!(
-            "Views {}/7 · current {} · requests {} · leases {}/8 · results {}/16 · history {}/16 · workers {}/{}",
-            self.members.len(),
-            current,
-            self.ledger.outstanding(),
-            self.leases.len(),
-            self.transport.as_ref().map_or(0, Transport::pending),
-            self.ledger.remembered(),
-            self.transport.as_ref().map_or(0, Transport::active_workers),
-            self.transport.as_ref().map_or(0, Transport::thread_count)
-        );
+        let metrics = self.runtime.metrics(self.members.len(), self.role.slots().len(), current);
         if let Some(mounted) = &mut self.mounted
             && mounted.projected_metrics != metrics
         {
@@ -536,14 +530,10 @@ impl CompositionScreen {
 impl Screen for CompositionScreen {
     fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
         self.actions_dirty = true;
-        if self.transport.is_some() {
-            return;
-        }
-        let transport = cx.app.ui_waker().map(|waker| Transport::new(move || waker.wake().is_ok()));
-        match transport {
-            Some(Ok(route)) => self.transport = Some(route),
-            Some(Err(error)) => self.notice = format!("Worker startup refused: {error}"),
-            None => self.notice = "Native wake unavailable; async commands are refused".into(),
+        self.own_window = cx.window();
+        self.receipt_wake = cx.app.ui_waker();
+        if let Some(notice) = self.runtime.ensure_transport(self.receipt_wake.clone()) {
+            self.notice = notice;
         }
     }
 
@@ -556,7 +546,14 @@ impl Screen for CompositionScreen {
                         .with_spacing(10.0)
                         .with_align_items(Alignment::Stretch),
                     (
-                        widget(Label::new("Composition · independent components and consumer").with_size(20.0)),
+                        widget(
+                            Label::new(match self.role {
+                                Role::Single => "Composition · independent components and consumer",
+                                Role::Primary => "Window composition · primary",
+                                Role::Secondary => "Composition · secondary",
+                            })
+                            .with_size(20.0),
+                        ),
                         flex(
                             Flex::row().with_spacing(6.0).with_wrap(),
                             build(|scope| {
@@ -570,6 +567,12 @@ impl Screen for CompositionScreen {
                                     ("Light / Dark", THEME),
                                 ] {
                                     buttons.push((scope.mount(widget(Button::with_text(caption)).capture())?, key));
+                                }
+                                if self.role == Role::Primary {
+                                    buttons.push((scope.mount(widget(Button::with_text("Open window")).capture())?, OPEN_WINDOW));
+                                }
+                                if self.role != Role::Single {
+                                    buttons.push((scope.mount(widget(Button::with_text("Close window")).capture())?, CLOSE_WINDOW));
                                 }
                                 Ok(buttons)
                             }),
@@ -605,13 +608,7 @@ impl Screen for CompositionScreen {
             projected_status: "Ready".into(),
             projected_metrics: String::new(),
         });
-        let views = self.returning_views.take().unwrap_or_else(|| {
-            vec![
-                (0, Kind::Editor(DocumentId::A)),
-                (1, Kind::Editor(DocumentId::A)),
-                (2, Kind::Summary(DocumentId::B)),
-            ]
-        });
+        let views = self.runtime.selection(self.role);
         for (index, kind) in views {
             let result = self.install(
                 &mut ScreenFrameContext {
@@ -639,7 +636,7 @@ impl Screen for CompositionScreen {
                 return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
             };
             let session = member.session();
-            if !self.documents.current(session) {
+            if !self.runtime.documents.current(session) {
                 return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
             }
             if !matches!(member, Member::Editor(_)) && components::REMOVE.arguments(request).is_none() {
@@ -649,11 +646,11 @@ impl Screen for CompositionScreen {
                 self.capacity()
                     .err()
                     .map(|e| format!("{e:?}"))
-                    .or_else(|| self.documents.input_error(session).map(|e| e.to_string()))
+                    .or_else(|| self.runtime.documents.input_error(session).map(|e| e.to_string()))
             } else if components::APPLY.arguments(request).is_some() {
-                self.documents.input_error(session).map(|e| e.to_string()).or_else(|| {
-                    self.documents.draft(session).ok().and_then(|draft| {
-                        (draft.base_revision != self.documents.snapshot(member.document()).revision)
+                self.runtime.documents.input_error(session).map(|e| e.to_string()).or_else(|| {
+                    self.runtime.documents.draft(session).ok().and_then(|draft| {
+                        (draft.base_revision != self.runtime.documents.snapshot(member.document()).revision)
                             .then(|| "Draft revision conflict; Cancel restores current committed text".into())
                     })
                 })
@@ -679,10 +676,24 @@ impl Screen for CompositionScreen {
                 .capacity()
                 .err()
                 .map(|e| format!("{e:?}"))
-                .or_else(|| (!self.ledger.job_available(document)).then(|| "A document job is already pending".into()));
+                .or_else(|| (!self.runtime.ledger.borrow().job_available(document)).then(|| "A document job is already pending".into()));
             (ActionSubject::new(document), refusal)
         } else if HOST_ACTIONS.iter().any(|definition| definition.id == request.id()) {
-            let refusal = if THEME.arguments(request).is_some() {
+            let refusal = if OPEN_WINDOW.arguments(request).is_some() {
+                if self.role != Role::Primary {
+                    return ActionClaim::Absent;
+                }
+                (!Self::can_open(self.secondary.as_ref().map(WindowViewHandle::status).as_ref())).then(|| "The secondary is queued, mounted or closing".into())
+            } else if CLOSE_WINDOW.arguments(request).is_some() {
+                let target = if self.role == Role::Primary { self.secondary.as_ref() } else { self.own_window.as_ref() };
+                if self.role == Role::Single {
+                    return ActionClaim::Absent;
+                }
+                target
+                    .filter(|window| matches!(window.status(), WindowViewStatus::Queued | WindowViewStatus::Mounted | WindowViewStatus::Closing { .. }))
+                    .is_none()
+                    .then(|| "No live secondary window".into())
+            } else if THEME.arguments(request).is_some() {
                 None
             } else if self.pending.len() >= 16 {
                 Some("Structural command capacity reached".into())
@@ -703,8 +714,8 @@ impl Screen for CompositionScreen {
                         .iter()
                         .filter(|intent| matches!(intent, Structural::Add(_) | Structural::Reopen))
                         .count()
-                    >= VIEW_LIMIT)
-                    .then(|| "Seven components are already admitted".into())
+                    >= self.role.slots().len())
+                .then(|| "This window's component slots are already admitted".into())
             };
             (ActionSubject::new(()), refusal)
         } else {
@@ -730,18 +741,19 @@ impl Screen for CompositionScreen {
         let result: Result<(), String> = if let Some(serial) = Self::view_argument(request) {
             let session = self.member(serial).expect("accepted current subject").session();
             if components::APPLY.arguments(request).is_some() {
-                self.documents.apply(session).map(|_| ()).map_err(|error| error.to_string())
+                self.runtime.documents.apply(session).map(|_| ()).map_err(|error| error.to_string())
             } else if components::CANCEL.arguments(request).is_some() {
-                self.documents.cancel(session).map_err(|error| error.to_string())
+                self.runtime.documents.cancel(session).map_err(|error| error.to_string())
             } else if components::PREVIEW.arguments(request).is_some() {
-                let snapshot = self.documents.snapshot(self.member(serial).expect("accepted view").document());
-                self.ledger
-                    .preview(session, snapshot)
-                    .map(|work| {
-                        self.sync_cancellation();
-                        self.launch(work);
+                let document = self.member(serial).expect("accepted view").document();
+                self.runtime
+                    .preview(session, document)
+                    .map(|notice| {
+                        if let Some(notice) = notice {
+                            self.notice = notice;
+                        }
                     })
-                    .map_err(|e| format!("{e:?}"))
+                    .map_err(|error| format!("{error:?}"))
             } else {
                 self.pending.push_back(if components::REMOVE.arguments(request).is_some() {
                     Structural::Remove(session)
@@ -752,10 +764,35 @@ impl Screen for CompositionScreen {
             }
         } else if let Some(document) = components::ANALYZE.arguments(request) {
             let document = if *document == 0 { DocumentId::A } else { DocumentId::B };
-            self.ledger
-                .job(self.documents.snapshot(document))
-                .map(|work| self.launch(work))
-                .map_err(|e| format!("{e:?}"))
+            self.runtime
+                .job(document)
+                .map(|notice| {
+                    if let Some(notice) = notice {
+                        self.notice = notice;
+                    }
+                })
+                .map_err(|error| format!("{error:?}"))
+        } else if OPEN_WINDOW.arguments(request).is_some() {
+            let screen = Self::with_runtime(Rc::clone(&self.runtime), Role::Secondary);
+            match cx.open_window(WindowOptions::new("Composition - secondary", 820, 640), screen) {
+                Ok(window) => {
+                    self.secondary = Some(window);
+                    self.observe_windows();
+                    Ok(())
+                }
+                Err(error) => {
+                    let reason = format!("Window open refused: {:?}", error.kind());
+                    let (_, returned_screen) = error.into_parts();
+                    drop(returned_screen);
+                    Err(reason)
+                }
+            }
+        } else if CLOSE_WINDOW.arguments(request).is_some() {
+            let target = if self.role == Role::Primary { self.secondary.clone() } else { self.own_window.clone() };
+            match target {
+                Some(target) => cx.request_window_close(&target).map_err(|error| format!("Window close refused: {error:?}")),
+                None => Err("No bound secondary window".into()),
+            }
         } else if THEME.arguments(request).is_some() {
             cx.toggle_theme();
             Ok(())
@@ -774,6 +811,7 @@ impl Screen for CompositionScreen {
             Ok(())
         };
         self.actions_dirty = true;
+        self.runtime.changed();
         match result {
             Ok(()) => ActionOutcome::Handled,
             Err(error) => {
@@ -786,6 +824,7 @@ impl Screen for CompositionScreen {
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         self.drain_values(cx);
         self.settle_transport();
+        self.observe_windows();
         while let Some(intent) = self.pending.pop_front() {
             if let Err(error) = self.structural(cx, intent) {
                 self.notice = format!("Construction refused: {error}");
@@ -799,6 +838,13 @@ impl Screen for CompositionScreen {
     }
 
     fn update(&mut self, tree: &mut WidgetTree) {
+        if self.observe_windows()
+            && let Some(wake) = self.receipt_wake.as_ref()
+            && let Err(error) = wake.wake()
+        {
+            self.notice = format!("Receipt action refresh refused: {error}");
+            self.receipt_wake = None;
+        }
         self.project(tree);
     }
     fn take_rebuild_flag(&mut self) -> bool {
@@ -806,28 +852,15 @@ impl Screen for CompositionScreen {
     }
 
     fn on_leave(&mut self, cx: &mut ScreenContext<'_>) {
+        self.receipt_wake = None;
         self.drain_values(cx);
         if self.mounted.is_some() || !self.members.is_empty() {
-            self.returning_views = Some(
-                self.members
-                    .iter()
-                    .map(|slot| {
-                        let kind = match &slot.member {
-                            Member::Editor(editor) => Kind::Editor(editor.document()),
-                            Member::Readout { document, .. } => Kind::Summary(*document),
-                        };
-                        (slot.index, kind)
-                    })
-                    .collect(),
-            );
+            self.save_selection();
         }
-        // NOTE: AppRoot leaves without a tree and owns the old subtree retirement.
-        // These form/session owners end here; document jobs keep the same transport.
+        // NOTE: AppRoot can leave without a tree; it owns subtree retirement.
         for slot in self.members.drain(..) {
-            self.ledger.retire(slot.member.session());
-            self.documents.retire(slot.member.session());
+            self.runtime.retire(slot.member.session());
         }
-        self.sync_cancellation();
         self.pending.clear();
         self.retired = None;
         self.mounted = None;
@@ -838,18 +871,18 @@ impl Screen for CompositionScreen {
 impl Drop for CompositionScreen {
     fn drop(&mut self) {
         for slot in &self.members {
-            self.documents.retire(slot.member.session());
+            self.runtime.retire(slot.member.session());
         }
-        let transport = self.transport.take();
-        for lease in &self.leases {
-            lease.cancel();
-        }
-        drop(transport);
     }
 }
 
 pub fn application() -> (AppConfig, CompositionScreen) {
     (AppConfig::new("Composition").with_size(980.0, 760.0), CompositionScreen::new())
+}
+
+/// Two retained native windows sharing one document/job owner.
+pub fn window_application() -> (AppConfig, CompositionScreen) {
+    (AppConfig::new("Window composition").with_size(980.0, 760.0), CompositionScreen::with_runtime(Rc::new(Runtime::new()), Role::Primary))
 }
 
 #[cfg(test)]

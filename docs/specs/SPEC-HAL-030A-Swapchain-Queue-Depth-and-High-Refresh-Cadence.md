@@ -184,3 +184,42 @@ the previously adopted queue-depth benefit; if a material new
 presentation stall is observed, report it before acceptance rather
 than hiding it with scheduling changes. Reuse existing resize and
 build evidence; no new cross-platform proof campaign.
+
+### 7.1 Quiet native Metal transaction settlement (2026-12-06)
+
+**Status:** Adopted / Binding correction within section 7. The true-at-creation
+Metal-layer policy and backend-owned command-buffer commit, scheduling and
+drawable presentation remain unchanged.
+
+**INV-030A-007 - Native batch settlement.** After the canonical native macOS
+App output-batch finisher has completed all original submissions, presents and
+frame-epoch maintenance, it requests a flush of the current implicit Core
+Animation transaction exactly once when that batch successfully submitted at
+least one native window output and its renderer actually uses Metal. A batch
+with no successful output makes no request. Ordinary and resumed compiled
+attempts use the same finisher.
+
+The App batch finisher owns this one native transaction-settlement request.
+WgpuRenderer owns the factual backend classification and all GPU/surface
+resources; it exposes no HAL resource to the App for this classification.
+The existing WGPU backend retains command-buffer and drawable-present
+authority. This request does not create an independent transaction:
+no CATransaction begin/commit, transaction property, GPU completion wait,
+additional command buffer, acquire, render, submit, present, wake, timer or
+redraw request is admitted. No per-window or per-output flush splits the
+original output batch. Other backends and platforms and offscreen work retain
+their existing behavior.
+
+The purpose is truthful quiet terminal output, including a retained secondary
+window becoming Closed with the corresponding primary actions visibly current
+before later input. A returned flush call does not certify Core Animation or
+GPU completion, physical scanout or a unique historical cause.
+
+Qualification must cover the original quiet-close and fresh-reopen workflow
+on the final backend-qualified source, preservation of independent drafts and
+selection, one bounded before/after native resize comparison, and one bounded
+before/after observation of the current ordinary continuous high-refresh
+consumer without screen recording. Keep the true policy, AutoVsync, latency 2,
+native layer bounds and all original frame-admission/timing contracts intact.
+Report a material cadence or resize regression before acceptance; do not hide
+it with additional scheduling or weaken the original observable outcome.

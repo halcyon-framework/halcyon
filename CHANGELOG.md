@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **macOS quiet window updates** - Settle the current native transaction after a successful Metal output batch so terminal window receipts and action availability remain visibly current without later input; preserve transaction-aligned resize.
+- **Cross-window composition example** - Reuse the independent document components in two retained native windows, with distinct drafts and mounts, one shared bounded analysis owner and preserved document work across view close/reopen.
 - **Independent composition example** — Compose reusable private document editors and summaries from a separate native host crate, with retained dynamic children, scoped drafts, fallible candidate cleanup and bounded view/document analysis admission.
 - **Native async analysis example** — Edit a document, replace or cancel view-local previews, retain independent document jobs across native view close/reopen, and admit bounded worker results before typed retained projection through the current public APIs.
 - **Shared modal presentation** — Share compact Theme-resolved modal surfaces and headings between Dialog and ordinary form modals, with real action Buttons inheriting the application's UI material. Add checked destructive-key emphasis, a TRASH registry icon and consumed `modal_frame` construction while retaining TODO's real form controls and command behavior; align action-trigger heights and captions with ordinary Buttons.

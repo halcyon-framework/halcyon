@@ -1,10 +1,12 @@
 use super::*;
+use components::Documents;
 use halcyon::core::{
     app::{AppContext, ModalStack, ScreenStack},
     theme::Theme,
 };
-use model::{Admission, Owner};
+use model::{Admission, Completion, Ledger, Owner, Work};
 use std::{sync::mpsc, time::Duration};
+use transport::{DRAIN_BUDGET, Transport};
 
 fn mounted() -> (CompositionScreen, AppContext, WidgetTree) {
     let mut screen = CompositionScreen::new();
@@ -58,7 +60,7 @@ fn clean(tree: &mut WidgetTree) {
 fn complete_e1_failed_e2_fresh_e3_retains_neighbor_draft_and_document_job() {
     let (mut screen, mut app, mut tree) = mounted();
     let (wake, notified) = mpsc::channel();
-    screen.transport = Some(Transport::prepare(move || wake.send(()).is_ok()).unwrap());
+    *screen.runtime.transport.borrow_mut() = Some(Rc::new(Transport::prepare(move || wake.send(()).is_ok()).unwrap()));
     let root = screen.mounted.as_ref().unwrap().root.clone();
     let content = screen.mounted.as_ref().unwrap().content.clone();
     let neighbor = screen.members[1].member.root().clone();
@@ -72,21 +74,21 @@ fn complete_e1_failed_e2_fresh_e3_retains_neighbor_draft_and_document_job() {
     };
     input.emit("preserved E1 draft".into());
     context(&mut screen, &mut app, &mut tree, |screen, cx| screen.drain_values(cx));
-    assert_eq!(screen.documents.draft(old).unwrap().text, "preserved E1 draft");
+    assert_eq!(screen.runtime.documents.draft(old).unwrap().text, "preserved E1 draft");
     assert_eq!(command(&mut screen, &mut app, &mut tree, components::PREVIEW.request(old.serial())), ActionOutcome::Handled);
     assert_eq!(command(&mut screen, &mut app, &mut tree, components::ANALYZE.request(DocumentId::A as u64)), ActionOutcome::Handled);
-    let preview = transport::tests::take(screen.transport.as_ref().unwrap());
-    let document_job = transport::tests::take(screen.transport.as_ref().unwrap());
+    let preview = transport::tests::take(screen.runtime.route().as_deref().unwrap());
+    let document_job = transport::tests::take(screen.runtime.route().as_deref().unwrap());
     assert_eq!(preview.completion.ticket.owner, Owner::Preview(old));
-    assert_eq!(screen.ledger.outstanding(), 2, "real accepted packets remain pending at retirement");
-    assert_eq!(screen.leases.len(), 2);
+    assert_eq!(screen.runtime.ledger.borrow().outstanding(), 2, "real accepted packets remain pending at retirement");
+    assert_eq!(screen.runtime.leases.borrow().len(), 2);
     assert_eq!(command(&mut screen, &mut app, &mut tree, components::REMOVE.request(old.serial())), ActionOutcome::Handled);
     let residents = tree.iter_nodes().count();
-    let registrations = screen.documents.registrations();
+    let registrations = screen.runtime.documents.registrations();
     assert_eq!(command(&mut screen, &mut app, &mut tree, FAIL_OPEN.request(())), ActionOutcome::Handled);
     assert!(screen.notice.contains("Open refused after candidate installation"));
     assert_eq!(tree.iter_nodes().count(), residents);
-    assert_eq!(screen.documents.registrations(), registrations);
+    assert_eq!(screen.runtime.documents.registrations(), registrations);
     assert_eq!(command(&mut screen, &mut app, &mut tree, REOPEN.request(())), ActionOutcome::Handled);
     let fresh = screen
         .members
@@ -99,28 +101,28 @@ fn complete_e1_failed_e2_fresh_e3_retains_neighbor_draft_and_document_job() {
     assert_ne!(old, fresh);
     input.emit("late E1 writer".into());
     context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
-    assert_eq!(screen.documents.draft(fresh).unwrap().text, "preserved E1 draft");
+    assert_eq!(screen.runtime.documents.draft(fresh).unwrap().text, "preserved E1 draft");
 
     preview.publish();
     document_job.publish();
     context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
-    assert_eq!(screen.ledger.outstanding(), 0);
-    assert_eq!(screen.leases.len(), 2, "receipt before terminal cannot release actual leases");
-    assert!(screen.ledger.describe(fresh, DocumentId::A).contains("Preview none"));
-    assert_eq!(screen.ledger.jobs[0], Some(document_job.completion));
-    assert_eq!(screen.ledger.admit(preview.completion, &screen.documents), Admission::Duplicate);
-    assert_eq!(screen.ledger.admit(document_job.completion, &screen.documents), Admission::Duplicate);
+    assert_eq!(screen.runtime.ledger.borrow().outstanding(), 0);
+    assert_eq!(screen.runtime.leases.borrow().len(), 2, "receipt before terminal cannot release actual leases");
+    assert!(screen.runtime.ledger.borrow().describe(fresh, DocumentId::A).contains("Preview none"));
+    assert_eq!(screen.runtime.ledger.borrow().jobs[0], Some(document_job.completion));
+    assert_eq!(screen.runtime.ledger.borrow_mut().admit(preview.completion, &screen.runtime.documents), Admission::Duplicate);
+    assert_eq!(screen.runtime.ledger.borrow_mut().admit(document_job.completion, &screen.runtime.documents), Admission::Duplicate);
     preview.finish();
     document_job.finish();
     notified.recv_timeout(Duration::from_secs(2)).unwrap();
     context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
-    assert!(screen.leases.is_empty());
-    assert_eq!(screen.ledger.remembered(), 2);
+    assert!(screen.runtime.leases.borrow().is_empty());
+    assert_eq!(screen.runtime.ledger.borrow().remembered(), 2);
     assert!(tree.resolve_widget(&root).is_ok());
     assert!(tree.resolve_widget(&content).is_ok());
     assert!(tree.resolve_widget(&neighbor).is_ok());
-    assert!(screen.documents.current(neighbor_session));
-    assert_eq!(screen.documents.draft(neighbor_session).unwrap().text, "unsaved established neighbor");
+    assert!(screen.runtime.documents.current(neighbor_session));
+    assert_eq!(screen.runtime.documents.draft(neighbor_session).unwrap().text, "unsaved established neighbor");
     assert!(
         screen
             .members
@@ -131,80 +133,301 @@ fn complete_e1_failed_e2_fresh_e3_retains_neighbor_draft_and_document_job() {
             .revision()
             .is_some()
     );
-    transport::tests::stop(screen.transport.take().unwrap());
+    transport::tests::stop(Rc::try_unwrap(screen.runtime.transport.borrow_mut().take().unwrap()).ok().unwrap());
+}
+
+fn paired() -> (CompositionScreen, CompositionScreen, AppContext, WidgetTree) {
+    let runtime = Rc::new(Runtime::new());
+    let mut primary = CompositionScreen::with_runtime(Rc::clone(&runtime), Role::Primary);
+    let mut secondary = CompositionScreen::with_runtime(runtime, Role::Secondary);
+    let mut app = AppContext::new(Theme::light());
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::row()), None, 0);
+    for screen in [&mut primary, &mut secondary] {
+        let (parent, ()) = mount(&mut tree, root, flex(Flex::column(), ()).capture()).unwrap();
+        let parent_node = tree.resolve_widget(&parent).unwrap();
+        screen.mount(&mut ScreenFrameContext {
+            app: &mut app,
+            tree: &mut tree,
+            parent_node,
+        });
+    }
+    (primary, secondary, app, tree)
+}
+
+#[test]
+fn shared_windows_keep_distinct_forms_conflicts_and_global_component_slots() {
+    let (mut primary, mut secondary, mut app, mut tree) = paired();
+    assert!(Rc::ptr_eq(&primary.runtime, &secondary.runtime));
+    assert_ne!(primary.mounted.as_ref().unwrap().root, secondary.mounted.as_ref().unwrap().root);
+    let (p, p_input, p_key) = match &primary.members[0].member {
+        Member::Editor(editor) => (editor.session(), editor.input(), editor.draft_key()),
+        _ => unreachable!(),
+    };
+    let (s, s_input, s_key) = match &secondary.members[0].member {
+        Member::Editor(editor) => (editor.session(), editor.input(), editor.draft_key()),
+        _ => unreachable!(),
+    };
+    assert_ne!(p, s);
+    assert_ne!(p_key, s_key);
+    assert_ne!(primary.members[0].member.root(), secondary.members[0].member.root());
+    p_input.emit("primary independent draft".into());
+    s_input.emit("secondary independent draft".into());
+    context(&mut secondary, &mut app, &mut tree, |screen, cx| screen.drain_values(cx));
+    assert_eq!(command(&mut primary, &mut app, &mut tree, components::APPLY.request(p.serial())), ActionOutcome::Handled);
+    secondary.update(&mut tree);
+    assert_eq!(secondary.runtime.documents.draft(s).unwrap().text, "secondary independent draft");
+    assert_eq!(secondary.runtime.documents.draft(s).unwrap().base_revision, 1);
+    assert_eq!(secondary.runtime.documents.snapshot(DocumentId::A).revision, 2);
+    assert!(matches!(command(&mut secondary, &mut app, &mut tree, components::APPLY.request(s.serial())), ActionOutcome::Rejected(_)));
+    assert_eq!(command(&mut secondary, &mut app, &mut tree, components::CANCEL.request(s.serial())), ActionOutcome::Handled);
+    assert_eq!(secondary.runtime.documents.draft(s).unwrap().text, "primary independent draft");
+    p_input.emit("primary unsaved neighbor".into());
+    command(&mut primary, &mut app, &mut tree, ADD_B.request(()));
+    command(&mut secondary, &mut app, &mut tree, ADD_SUMMARY.request(()));
+    assert_eq!(primary.runtime.documents.registrations(), 7);
+    assert_eq!(primary.members.iter().map(|slot| slot.index).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
+    assert_eq!(secondary.members.iter().map(|slot| slot.index).collect::<Vec<_>>(), vec![4, 5, 6]);
+    assert!(matches!(command(&mut secondary, &mut app, &mut tree, ADD_A.request(())), ActionOutcome::Rejected(_)));
+    let retired = secondary.members[0].member.session();
+    command(&mut secondary, &mut app, &mut tree, components::RETARGET.request(retired.serial()));
+    assert_eq!(primary.runtime.documents.draft(p).unwrap().text, "primary unsaved neighbor");
+    assert_eq!(primary.runtime.documents.registrations(), 7);
+    clean(&mut tree);
+    primary.update(&mut tree);
+    secondary.update(&mut tree);
+    clean(&mut tree);
+    primary.update(&mut tree);
+    secondary.update(&mut tree);
+    assert!(tree.iter_nodes().all(|(_, node)| !node.dirty_layout && !node.dirty_paint));
+    assert!(primary.runtime.documents.draft_count() <= 14);
+}
+
+#[test]
+fn secondary_e1_retirement_failed_e2_and_fresh_e3_preserve_peer_and_shared_document_job() {
+    let (mut primary, mut secondary, mut app, mut tree) = paired();
+    let (wake, notified) = mpsc::channel();
+    *primary.runtime.transport.borrow_mut() = Some(Rc::new(Transport::prepare(move || wake.send(()).is_ok()).unwrap()));
+    let route = primary.runtime.route().unwrap();
+    let primary_root = primary.members[0].member.root().clone();
+    let primary_session = primary.members[0].member.session();
+    if let Member::Editor(editor) = &primary.members[0].member {
+        editor.input().emit("edited established primary neighbor".into());
+    }
+    let (old, input, key, old_editor) = match &secondary.members[0].member {
+        Member::Editor(editor) => (editor.session(), editor.input(), editor.draft_key(), editor.root().clone()),
+        _ => unreachable!(),
+    };
+    command(&mut secondary, &mut app, &mut tree, components::PREVIEW.request(old.serial()));
+    command(&mut secondary, &mut app, &mut tree, components::ANALYZE.request(DocumentId::A as u64));
+    let own_preview = primary.members[0].member.session();
+    command(&mut primary, &mut app, &mut tree, components::PREVIEW.request(own_preview.serial()));
+    let old_preview = transport::tests::take(&route);
+    let document = transport::tests::take(&route);
+    let peer_preview = transport::tests::take(&route);
+    assert_eq!(primary.runtime.ledger.borrow().outstanding(), 3);
+    assert_eq!(primary.runtime.leases.borrow().len(), 3);
+    input.emit("secondary durable unsaved E1".into());
+    let screen_root = secondary.mounted.as_ref().unwrap().root.clone();
+    let parent = tree.parent(tree.resolve_widget(&screen_root).unwrap()).unwrap();
+    let mut screens = ScreenStack::new();
+    let mut modals = ModalStack::new();
+    {
+        let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
+        assert!(cx.tree.is_none());
+        secondary.on_leave(&mut cx);
+    }
+    assert_eq!(primary.runtime.documents.registrations(), 3);
+    assert!(!primary.runtime.documents.current(old));
+    assert!(primary.runtime.documents.current(primary_session));
+    assert!(primary.runtime.ledger.borrow().should_cancel(old_preview.completion.ticket));
+    assert!(!primary.runtime.ledger.borrow().should_cancel(peer_preview.completion.ticket));
+    assert!(!primary.runtime.ledger.borrow().should_cancel(document.completion.ticket));
+    assert!(!route.closed());
+    let node = tree.resolve_widget(&screen_root).unwrap();
+    tree.remove_node(node);
+    drop(secondary);
+    assert!(!route.closed(), "one Screen cannot destroy its peer's transport");
+    assert_eq!(tree.resolve_widget(&old_editor), Err(WidgetAccessError::RetiredMount));
+
+    let residents = tree.iter_nodes().count();
+    let registrations = primary.runtime.documents.registrations();
+    let failure = DocumentEditor::mount(&mut tree, parent, &UnavailableDocuments, key, DocumentId::B);
+    assert!(matches!(failure, Err(components::OpenError::Service(_))));
+    assert_eq!(tree.iter_nodes().count(), residents, "failed candidate's installed children are removed");
+    assert_eq!(primary.runtime.documents.registrations(), registrations);
+    assert!(tree.resolve_widget(&primary_root).is_ok());
+    assert_eq!(primary.runtime.documents.draft(primary_session).unwrap().text, "edited established primary neighbor");
+
+    let mut fresh = CompositionScreen::with_runtime(Rc::clone(&primary.runtime), Role::Secondary);
+    fresh.mount(&mut ScreenFrameContext {
+        app:         &mut app,
+        tree:        &mut tree,
+        parent_node: parent,
+    });
+    let (current, new_input) = match &fresh.members[0].member {
+        Member::Editor(editor) => {
+            assert_eq!(editor.draft_key(), key);
+            assert_ne!(editor.root(), &old_editor);
+            (editor.session(), editor.input())
+        }
+        _ => unreachable!(),
+    };
+    assert_ne!(current, old);
+    assert_eq!(fresh.runtime.documents.draft(current).unwrap().text, "secondary durable unsaved E1");
+    assert!(fresh.runtime.ledger.borrow().describe(current, DocumentId::A).contains("Preview none"));
+    assert_eq!(fresh.evaluate_action(&components::APPLY.request(old.serial()), None), ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime));
+    input.emit("obsolete predecessor writer".into());
+    context(&mut fresh, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert_eq!(fresh.runtime.documents.draft(current).unwrap().text, "secondary durable unsaved E1");
+    old_preview.publish();
+    document.publish();
+    peer_preview.publish();
+    primary.settle_transport();
+    fresh.update(&mut tree);
+    assert_eq!(primary.runtime.ledger.borrow().outstanding(), 0);
+    assert_eq!(primary.runtime.leases.borrow().len(), 3, "real receipts cannot precede terminal retirement");
+    assert_eq!(primary.runtime.ledger.borrow().jobs[0], Some(document.completion));
+    assert!(primary.runtime.ledger.borrow().describe(own_preview, DocumentId::A).contains("Preview #"));
+    assert!(fresh.runtime.ledger.borrow().describe(current, DocumentId::A).contains("Preview none"));
+    assert!(fresh.runtime.ledger.borrow().describe(current, DocumentId::A).contains("Document job #"));
+    assert_eq!(fresh.members[0].member.revision(), Some(fresh.runtime.documents.snapshot(DocumentId::A).revision));
+    new_input.emit("fresh writer belongs only to E3".into());
+    context(&mut fresh, &mut app, &mut tree, |screen, cx| screen.drain_values(cx));
+    assert_eq!(fresh.runtime.documents.draft(current).unwrap().text, "fresh writer belongs only to E3");
+    assert_eq!(primary.runtime.documents.draft(primary_session).unwrap().text, "edited established primary neighbor");
+    assert_eq!(primary.runtime.ledger.borrow_mut().admit(document.completion, &primary.runtime.documents), Admission::Duplicate);
+    old_preview.finish();
+    document.finish();
+    peer_preview.finish();
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    primary.settle_transport();
+    assert!(primary.runtime.leases.borrow().is_empty());
+    assert_eq!(primary.runtime.ledger.borrow().remembered(), 3);
+    assert_eq!(route.thread_count(), 2);
+    assert_eq!(primary.runtime.documents.registrations(), 5);
+    drop(fresh);
+    assert!(!route.closed());
+    drop(route);
+    transport::tests::stop(Rc::try_unwrap(primary.runtime.transport.borrow_mut().take().unwrap()).ok().unwrap());
+}
+
+#[test]
+fn window_request_refusal_is_not_attachment_and_receipt_policy_allows_only_fresh_terminal_reopen() {
+    use halcyon::core::app::{WindowViewFailure, WindowViewFailureKind};
+    let (_, mut screen) = window_application();
+    assert_eq!(screen.role, Role::Primary);
+    let app_runtime = Rc::clone(&screen.runtime);
+    let mut app = AppContext::new(Theme::light());
+    let mut tree = WidgetTree::new();
+    tree.create_root(Box::new(Flex::column()), None, 0);
+    assert_eq!(Rc::strong_count(&app_runtime), 2);
+    let outcome = command(&mut screen, &mut app, &mut tree, OPEN_WINDOW.request(()));
+    assert!(matches!(outcome, ActionOutcome::Rejected(_)));
+    assert!(screen.notice.contains("UnsupportedRuntime"));
+    assert!(screen.secondary.is_none());
+    assert_eq!(Rc::strong_count(&app_runtime), 2, "immediate refusal releases the returned exact Screen");
+    assert_eq!(app_runtime.documents.registrations(), 0);
+    assert!(CompositionScreen::can_open(None));
+    for status in [WindowViewStatus::Queued, WindowViewStatus::Mounted, WindowViewStatus::Closing { failure: None }] {
+        assert!(!CompositionScreen::can_open(Some(&status)));
+    }
+    for status in [
+        WindowViewStatus::Closed,
+        WindowViewStatus::Failed(WindowViewFailure {
+            kind:    WindowViewFailureKind::ParentRetired,
+            message: "retired origin".into(),
+        }),
+    ] {
+        assert!(CompositionScreen::can_open(Some(&status)));
+    }
+    assert!(matches!(screen.evaluate_action(&CLOSE_WINDOW.request(()), None),
+        ActionClaim::Present { facts, .. } if facts.availability != ActionAvailability::Enabled));
 }
 
 #[test]
 fn lifecycle_app_root_cover_return_retires_views_and_keeps_document_transport() {
     use halcyon::core::app::AppRoot;
-    let mut screen = CompositionScreen::new();
-    let documents = screen.documents.clone();
-    let seed = documents.open(DraftKey::new(0).unwrap(), DocumentId::A).unwrap();
-    documents
-        .accept(components::DraftOutput {
-            session:  seed.id,
-            document: seed.document,
-            key:      seed.key,
-            text:     "retained root draft".into(),
-        })
-        .unwrap();
-    documents.retire(seed.id);
-    let (wake, notified) = mpsc::channel();
-    screen.transport = Some(Transport::prepare(move || wake.send(()).is_ok()).unwrap());
-    let work = screen.ledger.job(documents.snapshot(DocumentId::A)).unwrap();
-    screen.launch(work);
-    let held = transport::tests::take(screen.transport.as_ref().unwrap());
-    let closed = transport::tests::closed_probe(screen.transport.as_ref().unwrap());
-    screen.transport.as_ref().unwrap().start();
-    let mut tree = WidgetTree::new();
-    let parent = tree.create_root(Box::new(Flex::column()), None, 0);
-    let mut root = AppRoot::new(AppContext::new(Theme::light()), parent);
-    root.push_screen(Box::new(screen));
-    root.rebuild_active_view(&mut tree);
-    assert_eq!(documents.registrations(), 3);
-    let initial = tree.widget_handle::<Flex>(tree.children(parent)[0]).unwrap();
-    let residents = tree.iter_nodes().count();
+    for shared in [false, true] {
+        let screen = if shared {
+            CompositionScreen::with_runtime(Rc::new(Runtime::new()), Role::Primary)
+        } else {
+            CompositionScreen::new()
+        };
+        let documents = screen.runtime.documents.clone();
+        let seed = documents.open(DraftKey::new(0).unwrap(), DocumentId::A).unwrap();
+        documents
+            .accept(components::DraftOutput {
+                session:  seed.id,
+                document: seed.document,
+                key:      seed.key,
+                text:     "retained root draft".into(),
+            })
+            .unwrap();
+        documents.retire(seed.id);
+        let (wake, notified) = mpsc::channel();
+        *screen.runtime.transport.borrow_mut() = Some(Rc::new(Transport::prepare(move || wake.send(()).is_ok()).unwrap()));
+        let work = screen.runtime.ledger.borrow_mut().job(documents.snapshot(DocumentId::A)).unwrap();
+        assert!(screen.runtime.launch(work).is_none());
+        let held = transport::tests::take(screen.runtime.route().as_deref().unwrap());
+        let closed = transport::tests::closed_probe(screen.runtime.route().as_deref().unwrap());
+        screen.runtime.route().as_deref().unwrap().start();
+        let mut tree = WidgetTree::new();
+        let parent = tree.create_root(Box::new(Flex::column()), None, 0);
+        let mut root = AppRoot::new(AppContext::new(Theme::light()), parent);
+        let screen_runtime = Rc::clone(&screen.runtime);
+        root.push_screen(Box::new(screen));
+        root.rebuild_active_view(&mut tree);
+        assert_eq!(documents.registrations(), 3);
+        let initial = tree.widget_handle::<Flex>(tree.children(parent)[0]).unwrap();
+        let residents = tree.iter_nodes().count();
 
-    let cover = CompositionScreen::new();
-    let covered_documents = cover.documents.clone();
-    root.push_screen(Box::new(cover));
-    assert_eq!(documents.registrations(), 0, "actual AppRoot tree-less leave must retire every view");
-    assert!(!closed(), "covered document work keeps its original producer route");
-    root.rebuild_active_view(&mut tree);
-    assert_eq!(tree.resolve_widget(&initial), Err(WidgetAccessError::RetiredMount));
-    held.publish();
-    held.finish();
-    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+        let cover = if shared {
+            CompositionScreen::with_runtime(Rc::clone(&screen_runtime), Role::Secondary)
+        } else {
+            CompositionScreen::new()
+        };
+        let covered_documents = cover.runtime.documents.clone();
+        root.push_screen(Box::new(cover));
+        assert_eq!(documents.registrations(), 0, "actual AppRoot tree-less leave must retire every view");
+        assert!(!closed(), "covered document work keeps its original producer route");
+        root.rebuild_active_view(&mut tree);
+        assert_eq!(tree.resolve_widget(&initial), Err(WidgetAccessError::RetiredMount));
+        held.publish();
+        held.finish();
+        notified.recv_timeout(Duration::from_secs(2)).unwrap();
 
-    drop(root.pop_screen().unwrap());
-    assert_eq!(covered_documents.registrations(), 0);
-    root.rebuild_active_view(&mut tree);
-    assert_eq!(documents.registrations(), 3);
-    assert_eq!(tree.iter_nodes().count(), residents);
-    assert_ne!(tree.widget_handle::<Flex>(tree.children(parent)[0]).unwrap(), initial);
-    assert!(!closed(), "return must not replace or close the admitted transport");
-    let request = components::ANALYZE.request(DocumentId::A as u64);
-    assert!(matches!(root.screens.current_mut().unwrap().evaluate_action(&request, None),
+        drop(root.pop_screen().unwrap());
+        assert_eq!(covered_documents.registrations(), 0);
+        root.rebuild_active_view(&mut tree);
+        assert_eq!(documents.registrations(), 3);
+        assert_eq!(tree.iter_nodes().count(), residents);
+        assert_ne!(tree.widget_handle::<Flex>(tree.children(parent)[0]).unwrap(), initial);
+        assert!(!closed(), "return must not replace or close the admitted transport");
+        let request = components::ANALYZE.request(DocumentId::A as u64);
+        assert!(matches!(root.screens.current_mut().unwrap().evaluate_action(&request, None),
         ActionClaim::Present { facts, .. } if facts.availability != ActionAvailability::Enabled));
-    let mut settlement = ScreenStack::new();
-    {
-        let mut cx = ScreenContext::new(&mut root.context, &mut settlement, &mut root.modals, None);
-        cx.tree = Some(&mut tree);
-        root.screens.current_mut().unwrap().flush_pending_actions(&mut cx);
-    }
-    assert!(matches!(root.screens.current_mut().unwrap().evaluate_action(&request, None),
+        let mut settlement = ScreenStack::new();
+        {
+            let mut cx = ScreenContext::new(&mut root.context, &mut settlement, &mut root.modals, None);
+            cx.tree = Some(&mut tree);
+            root.screens.current_mut().unwrap().flush_pending_actions(&mut cx);
+        }
+        assert!(matches!(root.screens.current_mut().unwrap().evaluate_action(&request, None),
         ActionClaim::Present { facts, .. } if facts.availability == ActionAvailability::Enabled));
-    {
-        let mut cx = ScreenContext::new(&mut root.context, &mut settlement, &mut root.modals, None);
-        cx.tree = Some(&mut tree);
-        root.screens.current_mut().unwrap().flush_pending_actions(&mut cx);
+        {
+            let mut cx = ScreenContext::new(&mut root.context, &mut settlement, &mut root.modals, None);
+            cx.tree = Some(&mut tree);
+            root.screens.current_mut().unwrap().flush_pending_actions(&mut cx);
+        }
+        drop(screen_runtime);
+        root.clear_screens();
+        assert_eq!(documents.registrations(), 0);
+        assert!(closed(), "destruction closes the actual document transport");
+        let restored = documents.open(DraftKey::new(0).unwrap(), DocumentId::A).unwrap();
+        assert_eq!(restored.draft.text, "retained root draft");
+        documents.retire(restored.id);
     }
-    root.clear_screens();
-    assert_eq!(documents.registrations(), 0);
-    assert!(closed(), "destruction closes the actual document transport");
-    let restored = documents.open(DraftKey::new(0).unwrap(), DocumentId::A).unwrap();
-    assert_eq!(restored.draft.text, "retained root draft");
-    documents.retire(restored.id);
 }
 
 #[test]
@@ -218,14 +441,14 @@ fn lifecycle_tree_less_leave_settles_forms_retires_views_and_reflows_fresh_owner
         _ => unreachable!(),
     };
     let (wake, notified) = mpsc::channel();
-    screen.transport = Some(Transport::prepare(move || wake.send(()).is_ok()).unwrap());
+    *screen.runtime.transport.borrow_mut() = Some(Rc::new(Transport::prepare(move || wake.send(()).is_ok()).unwrap()));
     command(&mut screen, &mut app, &mut tree, components::PREVIEW.request(old.serial()));
     command(&mut screen, &mut app, &mut tree, components::ANALYZE.request(DocumentId::A as u64));
-    let preview = transport::tests::take(screen.transport.as_ref().unwrap());
-    let document = transport::tests::take(screen.transport.as_ref().unwrap());
+    let preview = transport::tests::take(screen.runtime.route().as_deref().unwrap());
+    let document = transport::tests::take(screen.runtime.route().as_deref().unwrap());
     let document_completion = document.completion;
-    screen.transport.as_ref().unwrap().start();
-    assert_eq!(screen.transport.as_ref().unwrap().thread_count(), 2);
+    screen.runtime.route().as_deref().unwrap().start();
+    assert_eq!(screen.runtime.route().as_deref().unwrap().thread_count(), 2);
     input.emit("emitted immediately before leave".into());
     screen.pending.push_back(Structural::Fail);
     let old_root = screen.mounted.as_ref().unwrap().root.clone();
@@ -237,14 +460,14 @@ fn lifecycle_tree_less_leave_settles_forms_retires_views_and_reflows_fresh_owner
         screen.on_leave(&mut cx);
     }
     assert!(screen.members.is_empty());
-    assert_eq!(screen.documents.registrations(), 0);
+    assert_eq!(screen.runtime.documents.registrations(), 0);
     assert!(screen.pending.is_empty());
     assert!(screen.mounted.is_none());
-    assert!(old_sessions.iter().all(|session| !screen.documents.current(*session)));
-    assert!(screen.ledger.describe(old, DocumentId::A).contains("Preview retired"));
-    assert_eq!(screen.ledger.outstanding(), 2);
-    assert_eq!(screen.leases.len(), 2);
-    assert!(!screen.transport.as_ref().unwrap().closed());
+    assert!(old_sessions.iter().all(|session| !screen.runtime.documents.current(*session)));
+    assert!(screen.runtime.ledger.borrow().describe(old, DocumentId::A).contains("Preview retired"));
+    assert_eq!(screen.runtime.ledger.borrow().outstanding(), 2);
+    assert_eq!(screen.runtime.leases.borrow().len(), 2);
+    assert!(!screen.runtime.route().as_deref().unwrap().closed());
 
     // AppRoot owns subtree removal; this detailed owner witness mirrors that
     // public tree operation after the separate actual stack-path regression.
@@ -261,7 +484,7 @@ fn lifecycle_tree_less_leave_settles_forms_retires_views_and_reflows_fresh_owner
         parent_node: parent,
     });
     assert_eq!(screen.members.len(), 4, "return restores the retained heterogeneous selection");
-    assert_eq!(screen.documents.registrations(), 4);
+    assert_eq!(screen.runtime.documents.registrations(), 4);
     let fresh = screen
         .members
         .iter()
@@ -271,39 +494,42 @@ fn lifecycle_tree_less_leave_settles_forms_retires_views_and_reflows_fresh_owner
         })
         .unwrap();
     assert!(!old_sessions.contains(&fresh));
-    assert_eq!(screen.documents.draft(fresh).unwrap().text, "emitted immediately before leave");
+    assert_eq!(screen.runtime.documents.draft(fresh).unwrap().text, "emitted immediately before leave");
     assert!(old_roots.iter().all(|root| tree.resolve_widget(root) == Err(WidgetAccessError::RetiredMount)));
     input.emit("late retired form".into());
     context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
-    assert_eq!(screen.documents.draft(fresh).unwrap().text, "emitted immediately before leave");
+    assert_eq!(screen.runtime.documents.draft(fresh).unwrap().text, "emitted immediately before leave");
     preview.publish();
     document.publish();
     context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
-    assert_eq!(screen.ledger.outstanding(), 0);
-    assert_eq!(screen.leases.len(), 2);
-    assert_eq!(screen.ledger.jobs[0], Some(document_completion));
-    assert!(screen.ledger.describe(fresh, DocumentId::A).contains("Preview none"));
-    assert_eq!(screen.ledger.admit(document_completion, &screen.documents), Admission::Duplicate);
-    assert_eq!(screen.ledger.admit(preview.completion, &screen.documents), Admission::Duplicate);
+    assert_eq!(screen.runtime.ledger.borrow().outstanding(), 0);
+    assert_eq!(screen.runtime.leases.borrow().len(), 2);
+    assert_eq!(screen.runtime.ledger.borrow().jobs[0], Some(document_completion));
+    assert!(screen.runtime.ledger.borrow().describe(fresh, DocumentId::A).contains("Preview none"));
+    assert_eq!(screen.runtime.ledger.borrow_mut().admit(document_completion, &screen.runtime.documents), Admission::Duplicate);
+    assert_eq!(screen.runtime.ledger.borrow_mut().admit(preview.completion, &screen.runtime.documents), Admission::Duplicate);
     preview.finish();
     document.finish();
     notified.recv_timeout(Duration::from_secs(2)).unwrap();
     context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
-    assert!(screen.leases.is_empty());
-    assert_eq!(screen.ledger.remembered(), 2);
+    assert!(screen.runtime.leases.borrow().is_empty());
+    assert_eq!(screen.runtime.ledger.borrow().remembered(), 2);
     assert!(
         screen
             .members
             .iter()
-            .all(|slot| slot.member.revision() == Some(screen.documents.snapshot(slot.member.document()).revision))
+            .all(|slot| slot.member.revision() == Some(screen.runtime.documents.snapshot(slot.member.document()).revision))
     );
     clean(&mut tree);
     screen.update(&mut tree);
     assert!(tree.iter_nodes().all(|(_, n)| !n.dirty_layout && !n.dirty_paint));
-    let closed = transport::tests::closed_probe(screen.transport.as_ref().unwrap());
-    let handles = transport::tests::take_join_handles(screen.transport.as_mut().unwrap());
+    let closed = transport::tests::closed_probe(screen.runtime.route().as_deref().unwrap());
+    let handles = {
+        let mut route = screen.runtime.transport.borrow_mut();
+        transport::tests::take_join_handles(Rc::get_mut(route.as_mut().unwrap()).unwrap())
+    };
     assert_eq!(handles.len(), 2);
-    let documents = screen.documents.clone();
+    let documents = screen.runtime.documents.clone();
     drop(screen);
     assert_eq!(documents.registrations(), 0);
     assert!(closed());
@@ -320,7 +546,7 @@ fn lifecycle_removal_wrong_tree_keeps_both_host_member_kinds_for_retry() {
         let session = screen.members[index].member.session();
         let root = screen.members[index].member.root().clone();
         let count = tree.iter_nodes().count();
-        let registrations = screen.documents.registrations();
+        let registrations = screen.runtime.documents.registrations();
         let mut wrong = WidgetTree::new();
         wrong.create_root(Box::new(Flex::column()), None, 0);
         let error = context(&mut screen, &mut app, &mut wrong, |screen, cx| screen.remove(cx, session))
@@ -328,12 +554,12 @@ fn lifecycle_removal_wrong_tree_keeps_both_host_member_kinds_for_retry() {
             .expect("wrong tree must refuse");
         assert_eq!(error, WidgetAccessError::WrongTree.to_string());
         assert_eq!(screen.members.len(), 3);
-        assert_eq!(screen.documents.registrations(), registrations);
-        assert!(screen.documents.current(session));
+        assert_eq!(screen.runtime.documents.registrations(), registrations);
+        assert!(screen.runtime.documents.current(session));
         assert_eq!(tree.iter_nodes().count(), count);
         assert!(tree.resolve_widget(&root).is_ok());
         context(&mut screen, &mut app, &mut tree, |screen, cx| screen.remove(cx, session)).unwrap();
-        assert!(!screen.documents.current(session));
+        assert!(!screen.runtime.documents.current(session));
         assert_eq!(screen.members.len(), 2);
         assert_eq!(tree.resolve_widget(&root), Err(WidgetAccessError::RetiredMount));
     }
@@ -350,8 +576,8 @@ fn lifecycle_already_retired_ui_still_retires_its_logical_registration() {
         assert_eq!(tree.resolve_widget(&root), Err(WidgetAccessError::RetiredMount));
         context(&mut screen, &mut app, &mut tree, |screen, cx| screen.remove(cx, session)).unwrap();
         assert_eq!(screen.members.len(), 2);
-        assert_eq!(screen.documents.registrations(), 2);
-        assert!(!screen.documents.current(session));
+        assert_eq!(screen.runtime.documents.registrations(), 2);
+        assert!(!screen.runtime.documents.current(session));
     }
 }
 
@@ -364,7 +590,7 @@ fn seven_views_project_one_revision_and_a_real_refusal_never_replays_peers() {
         assert_eq!(command(&mut screen, &mut app, &mut tree, ADD_A.request(())), ActionOutcome::Handled);
     }
     assert_eq!(screen.members.len(), VIEW_LIMIT);
-    assert_eq!(screen.documents.registrations(), VIEW_LIMIT);
+    assert_eq!(screen.runtime.documents.registrations(), VIEW_LIMIT);
     let roots: Vec<_> = screen.members.iter().map(|slot| slot.member.root().clone()).collect();
     let root = screen.mounted.as_ref().unwrap().root.clone();
     let first = screen.members[0].member.session();
@@ -372,7 +598,7 @@ fn seven_views_project_one_revision_and_a_real_refusal_never_replays_peers() {
         editor.input().emit("one accepted committed revision".into());
     }
     context(&mut screen, &mut app, &mut tree, |screen, cx| screen.drain_values(cx));
-    screen.documents.apply(first).unwrap();
+    screen.runtime.documents.apply(first).unwrap();
     let retired = tree.resolve_widget(&roots[3]).unwrap();
     tree.remove_node(retired);
     screen.update(&mut tree);
@@ -383,7 +609,7 @@ fn seven_views_project_one_revision_and_a_real_refusal_never_replays_peers() {
     clean(&mut tree);
     screen.update(&mut tree);
     assert!(tree.iter_nodes().all(|(_, node)| !node.dirty_layout && !node.dirty_paint), "successful peers are not replayed on retry");
-    assert_eq!(screen.documents.snapshot(DocumentId::A).revision, 2);
+    assert_eq!(screen.runtime.documents.snapshot(DocumentId::A).revision, 2);
     for (index, handle) in roots.iter().enumerate() {
         assert_eq!(tree.resolve_widget(handle).is_ok(), index != 3);
     }
@@ -399,22 +625,22 @@ fn seven_views_project_one_revision_and_a_real_refusal_never_replays_peers() {
 fn eight_leases_require_receipt_and_terminal_with_shared_four_record_retirement_budget() {
     let (mut screen, mut app, mut tree) = mounted();
     let (wake, notified) = mpsc::channel();
-    screen.transport = Some(Transport::prepare(move || wake.send(()).is_ok()).unwrap());
+    *screen.runtime.transport.borrow_mut() = Some(Rc::new(Transport::prepare(move || wake.send(()).is_ok()).unwrap()));
     let view = screen.members[0].member.session();
     let mut held = Vec::new();
     for _ in 0..model::REQUEST_LIMIT {
         assert_eq!(command(&mut screen, &mut app, &mut tree, components::PREVIEW.request(view.serial())), ActionOutcome::Handled);
-        held.push(transport::tests::take(screen.transport.as_ref().unwrap()));
+        held.push(transport::tests::take(screen.runtime.route().as_deref().unwrap()));
     }
-    assert_eq!(screen.leases.len(), 8);
+    assert_eq!(screen.runtime.leases.borrow().len(), 8);
     for item in &held {
         item.publish();
     }
     screen.settle_transport();
-    assert_eq!(screen.ledger.outstanding(), 4);
+    assert_eq!(screen.runtime.ledger.borrow().outstanding(), 4);
     screen.settle_transport();
-    assert_eq!(screen.ledger.outstanding(), 0);
-    assert_eq!(screen.leases.len(), 8);
+    assert_eq!(screen.runtime.ledger.borrow().outstanding(), 0);
+    assert_eq!(screen.runtime.leases.borrow().len(), 8);
     assert_eq!(screen.capacity(), Err(Refusal::Busy));
     assert!(matches!(command(&mut screen, &mut app, &mut tree, components::PREVIEW.request(view.serial())), ActionOutcome::Rejected(_)));
     for item in held {
@@ -422,12 +648,12 @@ fn eight_leases_require_receipt_and_terminal_with_shared_four_record_retirement_
     }
     notified.recv_timeout(Duration::from_secs(2)).unwrap();
     screen.settle_transport();
-    assert_eq!(screen.leases.len(), 4);
+    assert_eq!(screen.runtime.leases.borrow().len(), 4);
     screen.settle_transport();
-    assert!(screen.leases.is_empty());
-    assert_eq!(screen.ledger.remembered(), 8);
+    assert!(screen.runtime.leases.borrow().is_empty());
+    assert_eq!(screen.runtime.ledger.borrow().remembered(), 8);
     assert_eq!(screen.capacity(), Ok(()));
-    transport::tests::stop(screen.transport.take().unwrap());
+    transport::tests::stop(Rc::try_unwrap(screen.runtime.transport.borrow_mut().take().unwrap()).ok().unwrap());
 }
 
 #[test]
@@ -443,14 +669,14 @@ fn retarget_settles_original_subject_conflict_cancel_and_repeated_lifetimes_stay
     }
     assert_eq!(command(&mut screen, &mut app, &mut tree, components::APPLY.request(first.serial())), ActionOutcome::Handled);
     assert!(matches!(command(&mut screen, &mut app, &mut tree, components::APPLY.request(peer.serial())), ActionOutcome::Rejected(_)));
-    assert_eq!(screen.documents.draft(peer).unwrap().text, "conflicting local A");
+    assert_eq!(screen.runtime.documents.draft(peer).unwrap().text, "conflicting local A");
     command(&mut screen, &mut app, &mut tree, components::CANCEL.request(peer.serial()));
-    assert_eq!(screen.documents.draft(peer).unwrap().text, "accepted A");
+    assert_eq!(screen.runtime.documents.draft(peer).unwrap().text, "accepted A");
     let original = screen.members[0].member.root().clone();
     command(&mut screen, &mut app, &mut tree, components::RETARGET.request(first.serial()));
     assert_eq!(tree.resolve_widget(&original), Err(WidgetAccessError::RetiredMount));
     let retargeted = screen.members.iter().find(|slot| slot.index == 0).unwrap().member.session();
-    assert_eq!(screen.documents.draft(retargeted).unwrap().text, screen.documents.snapshot(DocumentId::B).text.as_ref());
+    assert_eq!(screen.runtime.documents.draft(retargeted).unwrap().text, screen.runtime.documents.snapshot(DocumentId::B).text.as_ref());
     let baseline = tree.iter_nodes().count();
     for _ in 0..24 {
         let view = screen.members.iter().find(|slot| slot.index == 0).unwrap().member.session();
@@ -458,10 +684,10 @@ fn retarget_settles_original_subject_conflict_cancel_and_repeated_lifetimes_stay
         command(&mut screen, &mut app, &mut tree, FAIL_OPEN.request(()));
         command(&mut screen, &mut app, &mut tree, REOPEN.request(()));
         assert_eq!(tree.iter_nodes().count(), baseline);
-        assert_eq!(screen.documents.registrations(), 3);
-        assert!(screen.leases.is_empty());
-        assert_eq!(screen.ledger.outstanding(), 0);
-        assert!(screen.documents.draft_count() <= 14);
+        assert_eq!(screen.runtime.documents.registrations(), 3);
+        assert!(screen.runtime.leases.borrow().is_empty());
+        assert_eq!(screen.runtime.ledger.borrow().outstanding(), 0);
+        assert!(screen.runtime.documents.draft_count() <= 14);
     }
 }
 
@@ -498,19 +724,19 @@ fn independent_document_jobs_duplicates_and_out_of_order_previews_use_the_produc
 fn running_pool_repeated_requests_keep_two_threads_and_wait_for_domain_and_lease_retirement() {
     let (mut screen, mut app, mut tree) = mounted();
     let (wake, notified) = mpsc::channel();
-    screen.transport = Some(Transport::new(move || wake.send(()).is_ok()).unwrap());
+    *screen.runtime.transport.borrow_mut() = Some(Rc::new(Transport::new(move || wake.send(()).is_ok()).unwrap()));
     let view = screen.members[0].member.session();
     for _ in 0..24 {
         assert_eq!(command(&mut screen, &mut app, &mut tree, components::PREVIEW.request(view.serial())), ActionOutcome::Handled);
-        while screen.ledger.outstanding() > 0 || !screen.leases.is_empty() {
+        while screen.runtime.ledger.borrow().outstanding() > 0 || !screen.runtime.leases.borrow().is_empty() {
             notified.recv_timeout(Duration::from_secs(2)).unwrap();
-            let before = screen.ledger.outstanding();
+            let before = screen.runtime.ledger.borrow().outstanding();
             screen.settle_transport();
-            assert!(before - screen.ledger.outstanding() <= DRAIN_BUDGET);
+            assert!(before - screen.runtime.ledger.borrow().outstanding() <= DRAIN_BUDGET);
         }
-        assert_eq!(screen.transport.as_ref().unwrap().thread_count(), 2);
-        assert!(screen.ledger.remembered() <= model::HISTORY_LIMIT);
-        assert_eq!(screen.documents.registrations(), 3);
+        assert_eq!(screen.runtime.route().as_deref().unwrap().thread_count(), 2);
+        assert!(screen.runtime.ledger.borrow().remembered() <= model::HISTORY_LIMIT);
+        assert_eq!(screen.runtime.documents.registrations(), 3);
     }
-    transport::tests::stop(screen.transport.take().unwrap());
+    transport::tests::stop(Rc::try_unwrap(screen.runtime.transport.borrow_mut().take().unwrap()).ok().unwrap());
 }

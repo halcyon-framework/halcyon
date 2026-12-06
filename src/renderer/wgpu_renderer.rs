@@ -5907,6 +5907,12 @@ impl WgpuRenderer {
         Ok(surface)
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn uses_metal_backend(&self) -> bool {
+        // SAFETY: Only inspect the backend identity; no HAL resource is accessed or retained.
+        unsafe { self.device.as_hal::<wgpu::hal::api::Metal>().is_some() }
+    }
+
     /// SPEC-HAL-081B: Register a render target for rendering.
     ///
     /// # Arguments

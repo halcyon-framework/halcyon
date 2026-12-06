@@ -6105,6 +6105,12 @@ fn finish_compiled_app_attempt(
         submit_us,
         "frame: pipeline stages"
     );
+    #[cfg(target_os = "macos")]
+    if submitted_output && renderer.uses_metal_backend() {
+        unsafe {
+            let _: () = objc2::msg_send![objc2::class!(CATransaction), flush];
+        }
+    }
     completed_frame
 }
 

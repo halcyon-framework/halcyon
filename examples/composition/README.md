@@ -19,6 +19,10 @@ cargo test --manifest-path examples/composition/Cargo.toml --locked --offline --
 cargo test --manifest-path examples/composition/Cargo.toml --locked --offline --workspace --doc
 cargo build --manifest-path examples/composition/Cargo.toml --locked --offline -p halcyon-composition-host
 cargo run --manifest-path examples/composition/Cargo.toml --locked --offline -p halcyon-composition-host
+
+# Two retained native windows of the same application:
+cargo build --manifest-path examples/composition/Cargo.toml --locked --offline -p halcyon-composition-host --example window_composition
+cargo run --manifest-path examples/composition/Cargo.toml --locked --offline -p halcyon-composition-host --example window_composition
 ```
 
 The local workspace has its own lockfile. It changes no root dependencies,
@@ -94,10 +98,10 @@ components survive dynamic changes. All structural work occurs in `mount` or
 AppRoot's ordinary Screen push/pop callbacks have no tree. On leave, the Screen
 settles its emitted form values, retires all view sessions/previews and drops old
 form bridges without touching UI. AppRoot removes the old subtree. The same
-Screen retains its documents, drafts, component selection and document jobs on
-the same bounded transport while covered. Return mounts fresh sessions, handles
-and forms for that selection. Final Screen destruction closes/cancels its owner
-transport without a UI join. The example adds no navigation product or hook.
+Screen retains its application runtime while covered. Return mounts fresh sessions,
+handles and forms for the retained logical selection. The final runtime owner
+closes/cancels its transport without a UI join. The example adds no navigation
+product or hook.
 
 ## Document, draft and request policy
 
@@ -153,3 +157,49 @@ Short CPU jobs may finish before a human closes a view; that is not described as
 pending-close proof. Controlled owner tests establish that exact interleaving.
 There is no physical-HID/scanout, browser, performance or subjective usability
 acceptance claim.
+
+## Two retained native windows
+
+`window_application()` uses the same production Screen and component ports as
+`application()`, with an explicit primary/secondary presentation policy. The
+original entry still has all seven slots. The new primary opens at 980×760 and
+owns slots 0–3; its two A editors and B summary occupy 0, 1 and 2. **Open window**
+requests one 820×640 secondary through the ordinary retained-window API. That
+role owns slots 4–6, initially an A editor and B summary at 4 and 5.
+
+Both Screens belong to one App and WidgetTree. They explicitly share one private
+application runtime: Documents, the ledger, two workers, eight outstanding
+leases/work capacity, sixteen terminal envelopes/history and a four-record budget
+per shared-owner settlement invocation, including late cleanup. There is one
+document job per document globally. Opening a window creates no pool or ledger.
+Each Screen owns its own forms, mounts, action subjects and projection progress;
+the independent component author needs only the public ports described above.
+
+Try different unsaved A text in each window. Apply in one, then inspect the
+other's retained draft and conflict; Cancel explicitly restores current committed
+text. Add B in the primary and a summary in the secondary to reach seven global
+components. Each role refuses additions beyond its own slots. Retarget, Remove,
+Unavailable service and Reopen operate only in that window's role.
+
+Preview remains latest-wins per concrete live view. Analyze document starts the
+shared document-owned operation; another window cannot start a second job for a
+busy document. Close the secondary with an unsaved draft, then reopen it. The
+runtime retains its actual logical component selection and durable draft keys;
+fresh sessions, forms, handles and preview owners replace the retired incarnation.
+Old writers/results cannot target the successor. Primary neighbors and independent
+document work remain alive. The same rules apply to tree-less Screen leave/return.
+
+The primary displays actual secondary receipt changes: Queued, Mounted, Closing,
+Closed or Failed. Duplicate open is unavailable until a terminal receipt; an
+immediate typed refusal is reported without claiming attachment. **Close window**
+requests the primary's exact secondary receipt, or the secondary's own receipt.
+Normal native close follows the same lifecycle. No receipt timer or extra frame
+pump is installed. The last Screen/runtime reference closes admission and unparks
+the two workers without a UI join.
+
+Switch Light / Dark, scroll, and resize the secondary to 600×500 or primary to
+820×640. Input and actions stay local to their actual native attachment. Mounted
+owner tests establish shared limits and controlled pending retirement/publication;
+actual native observation establishes separate attachments and the interactive
+flow. Fast CPU completion is not pending-close proof. This remains current-source,
+native-only qualification, without physical input, scanout or browser claims.
