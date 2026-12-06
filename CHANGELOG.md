@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Retained modal actions** - Activate a revealed modal's own commands when its covering modal closes, without rebuilding the retained view.
+
 - **Screen action diagnostics** - Report rejected action definitions from base Screens and modals through tracing, preserving the existing registry and dispatch behavior.
 
 - **Screen rebuild requests** - App consumes each considered Screen's rebuild request once per traversal, preserving mounting, retained updates and the legacy default.

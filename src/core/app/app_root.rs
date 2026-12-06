@@ -324,6 +324,7 @@ impl AppRoot {
             // S2.INV1: Assert parity after lifecycle operation
             self.overlay_root.assert_in_sync(self.modals.len());
 
+            self.index_revealed_modal_actions();
             true
         } else {
             false

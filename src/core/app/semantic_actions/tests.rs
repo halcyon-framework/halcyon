@@ -538,3 +538,80 @@ fn screen_action_registration_diagnoses_refusals() {
     assert!(app.context.registry.definition(RESERVED_KEY.id()) == Some(&reserved_before), "reserved engine metadata stays unchanged");
     assert_eq!(app.context.registry.definition_revision(), revision + 2, "only the two new accepted declarations advance the registry");
 }
+
+#[test]
+fn screen_action_reveal_activates_mounted_modal() {
+    const LOWER_KEY: ActionKey<()> = ActionKey::unit(ActionId(9154));
+    const LOWER_DEFINITIONS: [ActionDefinition; 1] = [LOWER_KEY.definition("test.lower-modal", "Lower command", "Run the lower modal's command", "Test")];
+
+    struct LowerModal(Rc<Cell<usize>>);
+    impl Screen for LowerModal {
+        fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+            cx.mount_child(Box::new(crate::widgets::label::Label::new("Lower modal")));
+        }
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+        fn action_definitions(&self) -> &[ActionDefinition] {
+            &LOWER_DEFINITIONS
+        }
+        fn evaluate_action(&self, request: &ActionRequest, _: Option<&ActionSubject>) -> ActionClaim {
+            if LOWER_KEY.arguments(request).is_some() {
+                ActionClaim::present(ActionSubject::unit(), ActionFacts::enabled())
+            } else {
+                ActionClaim::Absent
+            }
+        }
+        fn execute_action(&mut self, _: &mut ScreenContext<'_>, request: &ActionRequest, _: &ActionSubject) -> ActionOutcome {
+            if LOWER_KEY.arguments(request).is_none() {
+                return ActionOutcome::Rejected(ActionRefusal::InvalidRequest);
+            }
+            self.0.set(self.0.get() + 1);
+            ActionOutcome::Handled
+        }
+    }
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+    let mut app = AppRoot::new(AppContext::new(Theme::light()), root);
+    let executions = Rc::new(Cell::new(0));
+    app.open_modal(Box::new(LowerModal(executions.clone())));
+    app.open_modal(Box::new(OwnerScreen {
+        host:  ScreenHost::new(),
+        state: Rc::new(State::default()),
+    }));
+    app.rebuild_active_view(&mut tree);
+
+    let [lower, upper] = app.modals.stack.as_slice() else {
+        panic!("expected two retained modals")
+    };
+    let lower_root = lower.mounted_node.expect("covered lower modal is mounted");
+    let upper_root = upper.mounted_node.expect("upper modal is mounted");
+    let lower_lifetime = lower.action_lifetime.clone();
+    let lower_owner = tree.widget_id_for_node(lower_root).unwrap();
+    let lower_mount = tree.concrete_mount(lower_owner).expect("live lower mount");
+    assert_eq!(app.active_input_root_node(), upper_root);
+    assert!(app.context.registry.definition(KEY.id()) == Some(&DEFINITIONS[0]));
+    assert!(app.context.registry.definition(LOWER_KEY.id()).is_none());
+
+    let command = ActionExposure::new(LOWER_KEY.request(()), ActionTarget::contextual());
+    assert_eq!(app.invoke_action(&mut tree, command.clone()), ActionOutcome::Rejected(ActionRefusal::Absent));
+    assert_eq!(executions.get(), 0, "the covered lower command cannot run");
+
+    assert!(app.close_modal());
+    assert_eq!(app.invoke_action(&mut tree, command), ActionOutcome::Handled, "the revealed modal handles its first command without rebuilding");
+    assert_eq!(executions.get(), 1);
+
+    let assert_lower_retained = |app: &AppRoot, tree: &WidgetTree| {
+        let entry = app.modals.top_entry().expect("revealed lower modal");
+        assert_eq!(app.active_input_root_node(), lower_root);
+        assert_eq!(entry.mounted_node, Some(lower_root));
+        assert_eq!(entry.action_lifetime, lower_lifetime);
+        assert_eq!(tree.concrete_mount(lower_owner).as_ref(), Some(&lower_mount));
+    };
+    assert_lower_retained(&app, &tree);
+
+    app.rebuild_active_view(&mut tree);
+    assert_lower_retained(&app, &tree);
+    assert!(tree.node(upper_root).is_none(), "the closed upper mount is retired by the ordinary traversal");
+}

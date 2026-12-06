@@ -474,22 +474,29 @@ impl AppRoot {
         }
     }
 
-    pub(super) fn index_screen_actions(&mut self) {
-        let mut register = |definition: &ActionDefinition, provider: &'static str| {
-            if let Err(reason) = self.context.registry.register(*definition) {
+    fn register_screen_action_definitions(registry: &mut ActionRegistry, definitions: &[ActionDefinition], provider: &'static str) {
+        for definition in definitions {
+            if let Err(reason) = registry.register(*definition) {
                 tracing::warn!(id = definition.id.0, name = definition.name, provider, ?reason, "action definition rejected at Screen registration");
             }
-        };
+        }
+    }
+
+    pub(super) fn index_screen_actions(&mut self) {
         if let Some(entry) = self.screens.stack.last() {
-            for definition in entry.screen.action_definitions() {
-                register(definition, "base");
-            }
+            Self::register_screen_action_definitions(&mut self.context.registry, entry.screen.action_definitions(), "base");
         }
         if let Some(entry) = self.modals.top_entry() {
-            for definition in entry.screen.action_definitions() {
-                register(definition, "modal");
-            }
+            Self::register_screen_action_definitions(&mut self.context.registry, entry.screen.action_definitions(), "modal");
         }
+        self.context.invalidate_actions();
+    }
+
+    pub(super) fn index_revealed_modal_actions(&mut self) {
+        let Some(entry) = self.modals.top_entry().filter(|entry| entry.mounted_node.is_some()) else {
+            return;
+        };
+        Self::register_screen_action_definitions(&mut self.context.registry, entry.screen.action_definitions(), "modal");
         self.context.invalidate_actions();
     }
 
