@@ -11,7 +11,7 @@ use halcyon::{
         paint::{Color, LAYER_CONTENT, RoundedCorners},
         scroll_container::HorizontalScrollLink,
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
-        widget_tree::NodeId,
+        widget_tree::{NodeId, WidgetHandle},
     },
     model::{
         breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink},
@@ -45,6 +45,12 @@ use web_time::{Duration, Instant};
 
 use super::*;
 
+pub(super) struct MountedMetricCard {
+    pub(super) value_label: WidgetHandle<Label>,
+    pub(super) gauge:       WidgetHandle<LinearGauge>,
+    pub(super) sparkline:   WidgetHandle<Sparkline>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,6 +79,14 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    fn metric_and_status_handles(screen: &ShowcaseScreen) -> impl Iterator<Item = WidgetHandle<dyn Widget>> + '_ {
+        screen
+            .metric_cards
+            .iter()
+            .flat_map(|card| [card.value_label.erase(), card.gauge.erase(), card.sparkline.erase()])
+            .chain(screen.status_bars.iter().map(WidgetHandle::erase))
     }
 
     #[test]
@@ -112,6 +126,47 @@ mod tests {
             assert_eq!(tree.node(*node).unwrap().flex, FlexParams::flexible(1.0));
             assert!(tree.read_widget(handle, |g| !g.hit_testable() && g.needs_animation()).unwrap());
         }
+
+        assert_eq!(screen.metric_cards.len(), 7);
+        assert_eq!(screen.status_bars.len(), 2);
+        let first_gauge = tree.resolve_widget(&screen.metric_cards[0].gauge).unwrap();
+        let first_card = tree.parent(first_gauge).unwrap();
+        let grid = tree.parent(first_card).unwrap();
+        let grid_widget = tree.node(grid).unwrap().widget().as_any().downcast_ref::<FlowGrid>().unwrap();
+        let card_nodes = tree.children(grid);
+        assert_eq!(card_nodes.len(), 7);
+        assert_eq!(tree.children(tree.parent(grid).unwrap()), [grid]);
+        for (i, (&node, card)) in card_nodes.iter().zip(&screen.metric_cards).enumerate() {
+            let value = tree.resolve_widget(&card.value_label).unwrap();
+            let gauge = tree.resolve_widget(&card.gauge).unwrap();
+            let sparkline = tree.resolve_widget(&card.sparkline).unwrap();
+            let header = tree.parent(value).unwrap();
+            assert_eq!(tree.children(node), [header, gauge, sparkline]);
+            assert_eq!(tree.children(header).len(), 3);
+            assert_eq!(tree.children(header)[2], value);
+            let card_node = tree.node(node).unwrap();
+            assert_eq!(card_node.z_order, i as i16);
+            assert_eq!(card_node.flex, grid_widget.item_flex_params());
+            for (child, z) in [(header, 0), (gauge, 1), (sparkline, 2), (value, 2)] {
+                let entry = tree.node(child).unwrap();
+                assert_eq!(entry.z_order, z);
+                assert_eq!(entry.flex, FlexParams::default());
+            }
+        }
+
+        let status_nodes: Vec<_> = screen.status_bars.iter().map(|handle| tree.resolve_widget(handle).unwrap()).collect();
+        let status_row = tree.parent(status_nodes[0]).unwrap();
+        assert_eq!(tree.children(status_row).len(), 3);
+        assert_eq!(tree.children(status_row)[..2], status_nodes);
+        assert_eq!(tree.children(tree.parent(status_row).unwrap()), [status_row]);
+        for (i, &node) in status_nodes.iter().enumerate() {
+            let entry = tree.node(node).unwrap();
+            assert_eq!(entry.z_order, i as i16);
+            assert_eq!(entry.flex, FlexParams::flexible(1.0));
+        }
+
+        let projected_handles: Vec<_> = metric_and_status_handles(&screen).collect();
+        let projected_nodes: Vec<_> = projected_handles.iter().map(|handle| tree.resolve_widget(handle).unwrap()).collect();
         let mut text_engine = FontManagerTextEngine::new_with_system_ui();
         let icons = halcyon::core::icons::builtin_registry();
         let mut transitions = TransitionLayer::default();
@@ -147,6 +202,7 @@ mod tests {
         scene_facts(&initial.root, &mut gauges, &mut labels);
         assert_eq!(gauges.len(), 5);
         let geometry: Vec<_> = nodes.iter().map(|&n| tree.get_absolute_paint_rect(n).unwrap()).collect();
+        let projected_geometry: Vec<_> = projected_nodes.iter().map(|&node| tree.get_absolute_paint_rect(node).unwrap()).collect();
         for (i, (caption, mode, style, sweep, origin, thickness, major, minor)) in [
             ("CPU", 2, 1, 0.75, 0.0, 0.15, 5, 1),
             ("MEMORY", 2, 3, 0.75, 0.0, 0.15, 5, 1),
@@ -177,11 +233,24 @@ mod tests {
         screen.engine.gamma.value = 40.0;
         screen.engine.delta.value = 90.0;
         screen.engine.omega.value = -50.0;
+        screen.engine.spark_a.value = 612.3;
+        screen.engine.spark_b.value = 321.7;
+        screen.engine.alpha.history = None;
+        let cpu_sparkline = tree.resolve_widget(&screen.metric_cards[0].sparkline).unwrap();
+        assert!(!tree.node(cpu_sparkline).unwrap().dirty_paint);
         screen.update_values(&mut tree);
         for &node in &nodes {
             assert!(tree.node(node).unwrap().dirty_paint);
             assert!(!tree.node(node).unwrap().dirty_layout);
         }
+        for &node in &projected_nodes {
+            let entry = tree.node(node).unwrap();
+            assert!(entry.dirty_paint);
+            assert!(!entry.dirty_layout);
+        }
+
+        assert_eq!(tree.read_widget(&screen.status_bars[0], ProgressBar::value).unwrap(), 0.75);
+        assert_eq!(tree.read_widget(&screen.status_bars[1], ProgressBar::value).unwrap(), 0.0);
         let changed = frame(&mut tree);
         let mut gauges = Vec::new();
         let mut labels = Vec::new();
@@ -193,6 +262,13 @@ mod tests {
             let value = [25.0, 75.0, 40.0, 90.0, -50.0][i];
             assert!(labels.contains(&(screen.fmt_val)(value)), "actual configured formatter");
         }
+        assert!(labels.iter().any(|label| label == "612.3"));
+        assert!(labels.iter().any(|label| label == "321.7"));
+        for ((handle, &node), &rect) in projected_handles.iter().zip(&projected_nodes).zip(&projected_geometry) {
+            assert_eq!(tree.resolve_widget(handle).unwrap(), node);
+            assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), rect);
+        }
+
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
         screen.tab_sink.set(Some(Section::InputsAndControls.tab_id()));
@@ -213,6 +289,13 @@ mod tests {
         };
         assert!(screen.gauge_ids.is_empty());
         assert!(handles.iter().all(|h| tree.resolve_widget(h) == Err(WidgetAccessError::RetiredMount)));
+        assert!(screen.metric_cards.is_empty());
+        assert!(screen.status_bars.is_empty());
+        assert!(
+            projected_handles
+                .iter()
+                .all(|handle| tree.resolve_widget(handle) == Err(WidgetAccessError::RetiredMount))
+        );
         screen.tab_sink.set(Some(Section::Display.tab_id()));
         {
             let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
@@ -230,6 +313,17 @@ mod tests {
         assert_eq!(screen.gauge_ids.len(), 5);
         assert!(screen.gauge_ids.iter().zip(&handles).all(|(fresh, old)| fresh != old));
         assert!(handles.iter().all(|h| tree.resolve_widget(h) == Err(WidgetAccessError::RetiredMount)));
+        assert_eq!(screen.metric_cards.len(), 7);
+        assert_eq!(screen.status_bars.len(), 2);
+        assert!(
+            metric_and_status_handles(&screen).zip(&projected_handles).all(|(fresh, old)| {
+                fresh != *old && tree.resolve_widget(&fresh).is_ok() && tree.resolve_widget(old) == Err(WidgetAccessError::RetiredMount)
+            })
+        );
+        screen.engine.omega.value = 65.0;
+        screen.update_values(&mut tree);
+        assert_eq!(tree.read_widget(&screen.status_bars[0], ProgressBar::value).unwrap(), 0.75);
+        assert_eq!(tree.read_widget(&screen.status_bars[1], ProgressBar::value).unwrap(), 0.65);
         let restored = frame(&mut tree);
         let mut gauges = Vec::new();
         let mut labels = Vec::new();
@@ -322,10 +416,8 @@ impl Widget for ShapePrimitivePreview {
 impl ShowcaseScreen {
     pub(super) fn build_display(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         self.gauge_ids.clear();
-        self.core_ids.clear();
-        self.sparkline_ids.clear();
-        self.spark_value_label_ids.clear();
-        self.progress_ids.clear();
+        self.metric_cards.clear();
+        self.status_bars.clear();
         // ScrollArea → Flex::column (content is direct child of scroll)
         let scroll = cx.tree.add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
         cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
@@ -487,20 +579,7 @@ impl ShowcaseScreen {
         ];
 
         for (i, (name, metric, color)) in metric_specs.iter().enumerate() {
-            let card = cx.tree.add_child(metrics_grid_id, Box::new(Flex::column().with_spacing(2.0)), None, i as i16);
-            cx.tree.set_flex(card, metrics_flex);
-
-            // Row 1: name + value
-            let header = cx.tree.add_child(card, Box::new(Flex::row()), None, 0);
-            cx.tree.add_child(header, Box::new(Label::new(*name).with_size(11.0)), None, 0);
-            cx.tree.add_child(header, Box::new(FixedSpacer::horizontal(6.0)), None, 1);
-            let val_label_id = cx
-                .tree
-                .add_child(header, Box::new(Label::new(&format!("{:.1}", metric.value)).with_size(11.0)), None, 2);
-            self.spark_value_label_ids.push(val_label_id);
-
-            // Row 2: horizontal bar
-            let lg = LinearGauge::new(LinearGaugeConfig {
+            let gauge = LinearGauge::new(LinearGaugeConfig {
                 min: 0.0,
                 max: match *name {
                     "Requests/s" => 1000.0,
@@ -516,12 +595,9 @@ impl ShowcaseScreen {
                 ..Default::default()
             })
             .with_value(metric.value);
-            let lg_id = cx.tree.add_child(card, Box::new(lg), None, 1);
-            self.core_ids.push(lg_id);
 
-            // Row 3: sparkline
             let data: Vec<f64> = metric.history.as_ref().map(|h| h.iter().copied().collect()).unwrap_or_default();
-            let spark = Sparkline::new()
+            let sparkline = Sparkline::new()
                 .with_config(SparklineConfig {
                     width:  160.0,
                     height: 20.0,
@@ -530,8 +606,31 @@ impl ShowcaseScreen {
                     live:   true,
                 })
                 .with_data(data);
-            let spark_id = cx.tree.add_child(card, Box::new(spark), None, 2);
-            self.sparkline_ids.push(spark_id);
+
+            let card = mount(
+                cx.tree,
+                metrics_grid_id,
+                flex(
+                    Flex::column().with_spacing(2.0),
+                    build(|card| {
+                        let ((), (), value_label) = card.mount(flex(
+                            Flex::row(),
+                            (
+                                widget(Label::new(*name).with_size(11.0)),
+                                widget(FixedSpacer::horizontal(6.0)).with_z_order(1),
+                                widget(Label::new(format!("{:.1}", metric.value)).with_size(11.0)).with_z_order(2).capture(),
+                            ),
+                        ))?;
+                        let gauge = card.mount(widget(gauge).with_z_order(1).capture())?;
+                        let sparkline = card.mount(widget(sparkline).with_z_order(2).capture())?;
+                        Ok(MountedMetricCard { value_label, gauge, sparkline })
+                    }),
+                )
+                .with_flex(metrics_flex)
+                .with_z_order(i as i16),
+            )
+            .expect("System Metrics card composition");
+            self.metric_cards.push(card);
         }
 
         // ─── Section: Shape Primitives ──────────────────────
@@ -549,21 +648,19 @@ impl ShowcaseScreen {
         let status_row = cx.tree.add_child(status_box, Box::new(Flex::row().with_wrap().with_spacing(16.0)), None, 0);
         halcyon::replace_widget!(cx.tree, status_box, GroupBox::new(status_row, "System Status").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
 
-        let pb1 = ProgressBar::new()
+        let disk_usage = ProgressBar::new()
             .with_value((self.engine.beta.value / 100.0) as f32)
             .with_label("Disk Usage")
             .with_display_style(halcyon::core::paint::TrackDisplayStyle::Pill);
-        let pb1_id = cx.tree.add_child(status_row, Box::new(pb1), None, 0);
-        cx.tree.set_flex(pb1_id, FlexParams::flexible(1.0));
-        self.progress_ids.push(pb1_id);
+        let disk_usage = mount(cx.tree, status_row, widget(disk_usage).with_flex(FlexParams::flexible(1.0)).capture()).expect("Disk Usage progress bar");
 
-        let pb2 = ProgressBar::new()
+        let memory_pool = ProgressBar::new()
             .with_value((self.engine.omega.value / 100.0) as f32)
             .with_label("Memory Pool")
             .with_display_style(halcyon::core::paint::TrackDisplayStyle::Pill);
-        let pb2_id = cx.tree.add_child(status_row, Box::new(pb2), None, 1);
-        cx.tree.set_flex(pb2_id, FlexParams::flexible(1.0));
-        self.progress_ids.push(pb2_id);
+        let memory_pool =
+            mount(cx.tree, status_row, widget(memory_pool).with_flex(FlexParams::flexible(1.0)).with_z_order(1).capture()).expect("Memory Pool progress bar");
+        self.status_bars.extend([disk_usage, memory_pool]);
 
         // BusyIndicator — completes locked Display spec
         // (label / progress / busy / gauge / linear gauge / sparkline).

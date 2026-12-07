@@ -22,7 +22,7 @@ follows the source and governing specifications.
 | Showcase tab | Rust implementation |
 | --- | --- |
 | Inputs and Controls | [tab_inputs.rs](tab_inputs.rs) |
-| Gauges | [tab_display.rs](tab_display.rs) |
+| Gauges | [tab_display.rs](tab_display.rs) mounts System Metrics cards and System Status bars through shared composition and updates them through typed handles. |
 | Plot | [tab_plot.rs](tab_plot.rs) |
 | Plot x4 | [tab_plot_grids.rs](tab_plot_grids.rs) |
 | Plot x20 | [tab_plot_grids.rs](tab_plot_grids.rs) |

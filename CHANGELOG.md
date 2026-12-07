@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase Gauges consumer API** - Mount live metric cards and status bars through public composition and update them through typed handles.
+
 - **Console consumer API** - Mount configured consoles through the shared recipe and append Showcase log lines through a typed handle.
 
 - **PropertyEditor consumer API** - Mount configured property editors through one shared recipe in Showcase and the Workbench inspector.

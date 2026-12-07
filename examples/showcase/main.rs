@@ -32,6 +32,7 @@ use halcyon::{
         divider::Divider,
         gauge::Gauge,
         panel::Panel,
+        progress_bar::ProgressBar,
         switch::{LabelSide, Switch},
         tab_bar::{TabBar, TabId},
         tabular_view::{
@@ -79,6 +80,7 @@ mod temporal_span_tree;
 mod temporal_strip;
 
 use chrome::MountedChrome;
+use tab_display::MountedMetricCard;
 use tab_live_data::MountedLiveData;
 
 // ─── Section enum ────────────────────────────────────────
@@ -520,12 +522,9 @@ pub(crate) struct ShowcaseScreen {
     tab_scroll_x:                   f32,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
     fmt_val:                        Arc<dyn Fn(f64) -> String>,
-    // Retained concrete Gauge mounts; other dashboard paths keep their IDs.
     gauge_ids:                      Vec<WidgetHandle<Gauge>>,
-    core_ids:                       Vec<NodeId>,
-    sparkline_ids:                  Vec<NodeId>,
-    spark_value_label_ids:          Vec<NodeId>,
-    progress_ids:                   Vec<NodeId>,
+    metric_cards:                   Vec<MountedMetricCard>,
+    status_bars:                    Vec<WidgetHandle<ProgressBar>>,
     live_data_frame:                u64,
     live_data:                      Option<MountedLiveData>,
     live_data_tree_revision:        Rc<Cell<u64>>,
@@ -608,10 +607,8 @@ impl ShowcaseScreen {
             tab_scroll_x: 0.0,
             fmt_val: Arc::new(|v: f64| format!("{:.1}", v)),
             gauge_ids: Vec::new(),
-            core_ids: Vec::new(),
-            sparkline_ids: Vec::new(),
-            spark_value_label_ids: Vec::new(),
-            progress_ids: Vec::new(),
+            metric_cards: Vec::new(),
+            status_bars: Vec::new(),
             live_data_frame: 0,
             live_data: None,
             live_data_tree_revision: Rc::new(Cell::new(0)),
@@ -656,8 +653,6 @@ impl ShowcaseScreen {
 
 impl ShowcaseScreen {
     fn update_values(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
-        use halcyon::widgets::{gauge::Gauge, linear_gauge::LinearGauge, sparkline::Sparkline};
-
         // Update main gauges
         let gauge_metrics = [
             &self.engine.alpha,
@@ -674,8 +669,7 @@ impl ShowcaseScreen {
             .expect("current System Gauge mount");
         }
 
-        // Update core gauges
-        let core_bar_metrics = [
+        let metrics = [
             &self.engine.alpha,
             &self.engine.beta,
             &self.engine.gamma,
@@ -684,84 +678,36 @@ impl ShowcaseScreen {
             &self.engine.spark_a,
             &self.engine.spark_b,
         ];
-        for (&node_id, metric) in self.core_ids.iter().zip(core_bar_metrics.iter()) {
-            let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(lg) = node.widget_mut().as_any_mut().downcast_mut::<LinearGauge>() {
-                    lg.set_value(metric.value);
-                }
-                true
-            } else {
-                false
-            };
-            if updated {
-                tree.mark_paint_dirty(node_id);
-            }
-        }
 
-        // Update sparklines
-        let spark_metrics: Vec<&Metric> = vec![
-            &self.engine.alpha,
-            &self.engine.beta,
-            &self.engine.gamma,
-            &self.engine.delta,
-            &self.engine.omega,
-            &self.engine.spark_a,
-            &self.engine.spark_b,
-        ];
-        for (&node_id, metric) in self.sparkline_ids.iter().zip(spark_metrics.iter()) {
-            let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(spark) = node.widget_mut().as_any_mut().downcast_mut::<Sparkline>() {
-                    if let Some(hist) = &metric.history {
-                        spark.set_data(hist.iter().copied().collect());
-                    }
+        for (card, metric) in self.metric_cards.iter().zip(metrics) {
+            tree.update_widget(&card.value_label, |label, effects| {
+                label.set_text(format!("{:.1}", metric.value));
+                effects.invalidate_paint();
+            })
+            .expect("current System Metrics value label mount");
+            tree.update_widget(&card.gauge, |gauge, effects| {
+                gauge.set_value(metric.value);
+                effects.invalidate_paint();
+            })
+            .expect("current System Metrics linear gauge mount");
+            tree.update_widget(&card.sparkline, |sparkline, effects| {
+                if let Some(history) = &metric.history {
+                    sparkline.set_data(history.iter().copied().collect());
                 }
-                true
-            } else {
-                false
-            };
-            if updated {
-                tree.mark_paint_dirty(node_id);
-            }
-        }
 
-        // Update sparkline value labels
-        let spark_label_metrics: Vec<&Metric> = vec![
-            &self.engine.alpha,
-            &self.engine.beta,
-            &self.engine.gamma,
-            &self.engine.delta,
-            &self.engine.omega,
-            &self.engine.spark_a,
-            &self.engine.spark_b,
-        ];
-        for (&node_id, metric) in self.spark_value_label_ids.iter().zip(spark_label_metrics.iter()) {
-            let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(label) = node.widget_mut().as_any_mut().downcast_mut::<Label>() {
-                    label.set_text(format!("{:.1}", metric.value));
-                }
-                true
-            } else {
-                false
-            };
-            if updated {
-                tree.mark_paint_dirty(node_id);
-            }
+                effects.invalidate_paint();
+            })
+            .expect("current System Metrics sparkline mount");
         }
 
         // Update progress bars
-        let pb_values = [(self.engine.beta.value / 100.0) as f32, (self.engine.omega.value / 100.0) as f32];
-        for (&node_id, &val) in self.progress_ids.iter().zip(pb_values.iter()) {
-            let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(pb) = node.widget_mut().as_any_mut().downcast_mut::<halcyon::widgets::progress_bar::ProgressBar>() {
-                    pb.set_value(val);
-                }
-                true
-            } else {
-                false
-            };
-            if updated {
-                tree.mark_paint_dirty(node_id);
-            }
+        let status_values = [(self.engine.beta.value / 100.0) as f32, (self.engine.omega.value / 100.0) as f32];
+        for (handle, value) in self.status_bars.iter().zip(status_values) {
+            tree.update_widget(handle, |bar, effects| {
+                bar.set_value(value);
+                effects.invalidate_paint();
+            })
+            .expect("current System Status progress bar mount");
         }
     }
 
@@ -779,12 +725,10 @@ impl ShowcaseScreen {
             self.plot_render_pool = None;
         }
 
-        // Clear retained IDs — tree is being rebuilt
+        // Clear retained targets before rebuilding the tree.
         self.gauge_ids.clear();
-        self.core_ids.clear();
-        self.sparkline_ids.clear();
-        self.spark_value_label_ids.clear();
-        self.progress_ids.clear();
+        self.metric_cards.clear();
+        self.status_bars.clear();
         self.live_data = None;
         self.console_handle = None;
         self.overlay_status_grid_id = None;
@@ -1151,7 +1095,7 @@ impl Screen for ShowcaseScreen {
             _ => {}
         }
         self.engine.tick();
-        if !self.gauge_ids.is_empty() || !self.core_ids.is_empty() || !self.sparkline_ids.is_empty() {
+        if !self.gauge_ids.is_empty() || !self.metric_cards.is_empty() {
             self.update_values(tree);
         }
         if self.current_section == Section::LiveData {
