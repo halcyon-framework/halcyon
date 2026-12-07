@@ -60,6 +60,7 @@ mod tests {
             event::KeyboardAuthorityMode,
             layout_transition::ActiveLayoutTransitions,
             scene::{RadialGaugeNode, SceneGraph, SceneNode},
+            text_engine::TextEngine,
             transition::TransitionLayer,
             widget_tree::{WidgetAccessError, WidgetTree},
         },
@@ -87,6 +88,54 @@ mod tests {
             .iter()
             .flat_map(|card| [card.value_label.erase(), card.gauge.erase(), card.sparkline.erase()])
             .chain(screen.status_bars.iter().map(WidgetHandle::erase))
+    }
+
+    const WIDE_METRIC_VALUES: [f64; 7] = [100.0, 88.8, 98.8, 99.9, -100.0, 1000.0, 488.8];
+
+    fn set_metric_values(screen: &mut ShowcaseScreen, values: [f64; 7]) {
+        let metrics = [
+            &mut screen.engine.alpha,
+            &mut screen.engine.beta,
+            &mut screen.engine.gamma,
+            &mut screen.engine.delta,
+            &mut screen.engine.omega,
+            &mut screen.engine.spark_a,
+            &mut screen.engine.spark_b,
+        ];
+        for (metric, value) in metrics.into_iter().zip(values) {
+            metric.value = value;
+        }
+    }
+
+    fn assert_live_metric_value_widths(
+        tree: &mut WidgetTree,
+        screen: &mut ShowcaseScreen,
+        run_widths: [f32; 7],
+        frame: impl FnOnce(&mut WidgetTree) -> SceneGraph,
+    ) -> [RectF; 7] {
+        let mounted: [(NodeId, RectF); 7] = std::array::from_fn(|index| {
+            let node = tree.resolve_widget(&screen.metric_cards[index].value_label).unwrap();
+            (node, tree.get_absolute_paint_rect(node).unwrap())
+        });
+        set_metric_values(screen, WIDE_METRIC_VALUES);
+        screen.update_values(tree);
+        for (node, _) in mounted {
+            let entry = tree.node(node).unwrap();
+            assert!(entry.dirty_paint);
+            assert!(!entry.dirty_layout);
+        }
+
+        let updated = frame(tree);
+        let mut labels = Vec::new();
+        scene_facts(&updated.root, &mut Vec::new(), &mut labels);
+        for ((node, rect), (value, run_width)) in mounted.into_iter().zip(WIDE_METRIC_VALUES.into_iter().zip(run_widths)) {
+            assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), rect);
+            let readout = format!("{value:.1}");
+            assert!(labels.contains(&readout), "missing live metric value {readout}");
+            assert!(run_width <= rect.width, "metric value {readout} needs {run_width} in an allocation of {}", rect.width);
+        }
+
+        mounted.map(|(_, rect)| rect)
     }
 
     #[test]
@@ -147,11 +196,14 @@ mod tests {
             let card_node = tree.node(node).unwrap();
             assert_eq!(card_node.z_order, i as i16);
             assert_eq!(card_node.flex, grid_widget.item_flex_params());
-            for (child, z) in [(header, 0), (gauge, 1), (sparkline, 2), (value, 2)] {
+            for (child, z) in [(header, 0), (gauge, 1), (sparkline, 2)] {
                 let entry = tree.node(child).unwrap();
                 assert_eq!(entry.z_order, z);
                 assert_eq!(entry.flex, FlexParams::default());
             }
+            let value_node = tree.node(value).unwrap();
+            assert_eq!(value_node.z_order, 2);
+            assert_eq!(value_node.flex, FlexParams::flexible(1.0));
         }
 
         let status_nodes: Vec<_> = screen.status_bars.iter().map(|handle| tree.resolve_widget(handle).unwrap()).collect();
@@ -167,17 +219,34 @@ mod tests {
 
         let projected_handles: Vec<_> = metric_and_status_handles(&screen).collect();
         let projected_nodes: Vec<_> = projected_handles.iter().map(|handle| tree.resolve_widget(handle).unwrap()).collect();
+        let seed_values = [
+            screen.engine.alpha.value,
+            screen.engine.beta.value,
+            screen.engine.gamma.value,
+            screen.engine.delta.value,
+            screen.engine.omega.value,
+            screen.engine.spark_a.value,
+            screen.engine.spark_b.value,
+        ];
         let mut text_engine = FontManagerTextEngine::new_with_system_ui();
+        let mut measure = |value: f64| text_engine.shape_styled(&format!("{value:.1}"), None, 11.0).unwrap().width;
+        let seed_widths = seed_values.map(&mut measure);
+        let run_widths = WIDE_METRIC_VALUES.map(&mut measure);
+        // These two runs exceeded the intrinsic seed widths and Label's clip threshold.
+        for index in [4, 5] {
+            assert!(run_widths[index] > seed_widths[index] + 0.5);
+        }
+
         let icons = halcyon::core::icons::builtin_registry();
         let mut transitions = TransitionLayer::default();
         let mut active = ActiveLayoutTransitions::default();
         let mut ticker = EngineTicker::new(Instant::now());
-        let mut frame = |tree: &mut WidgetTree| -> SceneGraph {
+        let mut frame = |tree: &mut WidgetTree, width| -> SceneGraph {
             ticker.begin_frame();
             build_scene(
                 tree,
                 root,
-                Constraints::tight(Size::new(780.0, 900.0)),
+                Constraints::tight(Size::new(width, 900.0)),
                 &theme,
                 &mut text_engine,
                 &icons,
@@ -196,7 +265,7 @@ mod tests {
                 KeyboardAuthorityMode::Navigation,
             )
         };
-        let initial = frame(&mut tree);
+        let initial = frame(&mut tree, 780.0);
         let mut gauges = Vec::new();
         let mut labels = Vec::new();
         scene_facts(&initial.root, &mut gauges, &mut labels);
@@ -228,6 +297,7 @@ mod tests {
         assert_eq!(cpu.zones.map(|(start, end, _)| (start, end)), [(0.0, 0.3), (0.3, 0.6), (0.6, 0.85), (0.85, 1.0)]);
         let negative = Color::from_hex(0xE74C3C);
         assert_eq!(gauges.iter().find(|g| g.rect == geometry[4]).unwrap().fill_color_negative, [negative.r, negative.g, negative.b, negative.a]);
+        let standard_readouts = assert_live_metric_value_widths(&mut tree, &mut screen, run_widths, |tree| frame(tree, 780.0));
         screen.engine.alpha.value = 25.0;
         screen.engine.beta.value = 75.0;
         screen.engine.gamma.value = 40.0;
@@ -251,7 +321,7 @@ mod tests {
 
         assert_eq!(tree.read_widget(&screen.status_bars[0], ProgressBar::value).unwrap(), 0.75);
         assert_eq!(tree.read_widget(&screen.status_bars[1], ProgressBar::value).unwrap(), 0.0);
-        let changed = frame(&mut tree);
+        let changed = frame(&mut tree, 780.0);
         let mut gauges = Vec::new();
         let mut labels = Vec::new();
         scene_facts(&changed.root, &mut gauges, &mut labels);
@@ -324,11 +394,18 @@ mod tests {
         screen.update_values(&mut tree);
         assert_eq!(tree.read_widget(&screen.status_bars[0], ProgressBar::value).unwrap(), 0.75);
         assert_eq!(tree.read_widget(&screen.status_bars[1], ProgressBar::value).unwrap(), 0.65);
-        let restored = frame(&mut tree);
+        let restored = frame(&mut tree, 780.0);
         let mut gauges = Vec::new();
         let mut labels = Vec::new();
         scene_facts(&restored.root, &mut gauges, &mut labels);
         assert_eq!(gauges.len(), 5);
+
+        set_metric_values(&mut screen, seed_values);
+        screen.update_values(&mut tree);
+        frame(&mut tree, 430.0);
+        let narrow_readouts = assert_live_metric_value_widths(&mut tree, &mut screen, run_widths, |tree| frame(tree, 430.0));
+        assert_eq!(standard_readouts[2].y, standard_readouts[0].y);
+        assert!(narrow_readouts[2].y > narrow_readouts[0].y);
     }
 }
 
@@ -618,7 +695,10 @@ impl ShowcaseScreen {
                             (
                                 widget(Label::new(*name).with_size(11.0)),
                                 widget(FixedSpacer::horizontal(6.0)).with_z_order(1),
-                                widget(Label::new(format!("{:.1}", metric.value)).with_size(11.0)).with_z_order(2).capture(),
+                                widget(Label::new(format!("{:.1}", metric.value)).with_size(11.0))
+                                    .with_flex(FlexParams::flexible(1.0))
+                                    .with_z_order(2)
+                                    .capture(),
                             ),
                         ))?;
                         let gauge = card.mount(widget(gauge).with_z_order(1).capture())?;

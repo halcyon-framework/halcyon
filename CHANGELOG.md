@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase metric readouts** - Keep changing metric values fully visible in their existing cards without triggering layout on each update.
+
 - **Showcase Gauges consumer API** - Mount live metric cards and status bars through public composition and update them through typed handles.
 
 - **Console consumer API** - Mount configured consoles through the shared recipe and append Showcase log lines through a typed handle.
