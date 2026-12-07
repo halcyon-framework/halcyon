@@ -5,6 +5,7 @@ use halcyon::{
         composition::{Mount, MountError, build, console, flex, group_box, list_view, modal_frame, mount, property_editor, scroll_area, tree_view, widget},
         layout::{Constraints, FlexParams, LayoutResult},
         math::RectF,
+        paint::Color,
         rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
         widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
@@ -954,6 +955,7 @@ fn group_box_recipe_binds_one_content_root_and_returns_its_exact_output() {
     let () = mount(&mut tree, root, group_box("Default", widget(Label::new("Static")))).unwrap();
     let value = Label::new("Value");
     let value_id = value.id();
+    let background = Color::from_srgb(0.25, 0.5, 0.75, 0.5);
     let (body, (value,)) = mount(
         &mut tree,
         root,
@@ -962,6 +964,8 @@ fn group_box_recipe_binds_one_content_root_and_returns_its_exact_output() {
             .with_padding(6.0)
             .with_label_size(9.0)
             .with_label_size(13.0)
+            .with_background(Color::from_hex(0x125437))
+            .with_background(background)
             .with_flex(FlexParams::fixed(20.0))
             .with_flex(FlexParams::fixed(80.0))
             .with_z_order(-1)
@@ -972,15 +976,16 @@ fn group_box_recipe_binds_one_content_root_and_returns_its_exact_output() {
     let [default, configured] = <[NodeId; 2]>::try_from(tree.children(root)).unwrap();
     let [leaf] = <[NodeId; 1]>::try_from(tree.children(default)).unwrap();
     let body_node = tree.resolve_widget(&body).unwrap();
-    for (node, content, label, placement, z_order, padding, size) in [
-        (default, leaf, "Default", FlexParams::default(), 0, 8.0, 14.0),
-        (configured, body_node, "Configured", FlexParams::fixed(80.0), 7, 6.0, 13.0),
+    for (node, content, label, placement, z_order, padding, size, background) in [
+        (default, leaf, "Default", FlexParams::default(), 0, 8.0, 14.0, None),
+        (configured, body_node, "Configured", FlexParams::fixed(80.0), 7, 6.0, 13.0, Some(background)),
     ] {
         let installed = tree.node(node).unwrap();
         let group = installed.widget().as_any().downcast_ref::<GroupBox>().unwrap();
         assert_eq!(group.label, label);
         assert_eq!(group.content, Some(content));
         assert_eq!(group.label_size, size);
+        assert_eq!(group.background, background);
         assert_eq!([group.padding.left, group.padding.top, group.padding.right, group.padding.bottom], [padding; 4]);
         assert_eq!(installed.flex, placement);
         assert_eq!(installed.z_order, z_order);

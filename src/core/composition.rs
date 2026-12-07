@@ -30,6 +30,7 @@ use crate::{
     core::{
         icon::IconId,
         layout::FlexParams,
+        paint::Color,
         scroll_container::HorizontalScrollLink,
         widget::Widget,
         widget_tree::{ControlSubtreePlacement, NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
@@ -542,6 +543,7 @@ pub struct GroupBoxMountRecipe<R: Mount> {
     content:    R,
     padding:    Option<f32>,
     label_size: Option<f32>,
+    background: Option<Color>,
     params:     Option<FlexParams>,
     z_order:    i16,
 }
@@ -557,6 +559,7 @@ pub fn group_box<R: Mount>(label: impl Into<String>, content: R) -> GroupBoxMoun
         content,
         padding: None,
         label_size: None,
+        background: None,
         params: None,
         z_order: 0,
     }
@@ -572,6 +575,12 @@ impl<R: Mount> GroupBoxMountRecipe<R> {
     /// Set the legend's font size in logical units.
     pub fn with_label_size(mut self, size: f32) -> Self {
         self.label_size = Some(size);
+        self
+    }
+
+    /// Set the group's background through the existing GroupBox override.
+    pub fn with_background(mut self, color: Color) -> Self {
+        self.background = Some(color);
         self
     }
 
@@ -600,6 +609,9 @@ impl<R: Mount> private::Sealed for GroupBoxMountRecipe<R> {
         }
         if let Some(size) = self.label_size {
             group = group.with_label_size(size);
+        }
+        if let Some(color) = self.background {
+            group = group.with_background(color);
         }
 
         let host = private::insert(&mut cx, group, self.params, self.z_order);

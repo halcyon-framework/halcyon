@@ -4,7 +4,7 @@
 use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
-        composition::{build, flex, mount, scroll_area, widget},
+        composition::{build, flex, group_box, mount, scroll_area, widget},
         event::{Event, EventPhase, FusedInputEvent},
         layout::{Constraints, FlexParams, LayoutResult},
         math::{Point, RectF, Size},
@@ -24,7 +24,6 @@ use halcyon::{
         divider::Divider,
         flow_grid::FlowGrid,
         gauge::{Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone},
-        groupbox::GroupBox,
         linear_gauge::{LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge},
         list_view::{CellPainter, DefaultCellPainter, ListView},
         panel::Panel,
@@ -66,7 +65,7 @@ mod tests {
             widget_tree::{WidgetAccessError, WidgetTree},
         },
         platform::font_manager_text_engine::FontManagerTextEngine,
-        widgets::{screen_host::ScreenHost, scroll_area::ScrollArea},
+        widgets::{groupbox::GroupBox, screen_host::ScreenHost, scroll_area::ScrollArea},
     };
 
     fn scene_facts(nodes: &[SceneNode], gauges: &mut Vec<RadialGaugeNode>, text: &mut Vec<String>) {
@@ -234,6 +233,45 @@ mod tests {
             assert_eq!(entry.flex, FlexParams::flexible(1.0));
         }
 
+        let [gauges_group, metrics_group, shapes_group, status_group, _] = <[NodeId; 5]>::try_from(tree.children(dashboard)).unwrap();
+        assert_eq!(gauges_group, gauges_box);
+        let shapes = tree.children(shapes_group)[0];
+        let background = Some(Color::from_srgb(0.0, 0.0, 0.0, 0.015));
+        for (z, (group, title, body)) in [
+            (gauges_group, "System Gauges", column),
+            (metrics_group, "System Metrics", grid),
+            (shapes_group, "Shape Primitives", shapes),
+            (status_group, "System Status", status_row),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let group_node = tree.node(group).unwrap();
+            let widget = group_node.widget().as_any().downcast_ref::<GroupBox>().unwrap();
+            assert_eq!(widget.label, title);
+            assert_eq!(widget.background, background, "{title} background");
+            assert_eq!(widget.content, Some(body));
+            assert_eq!(tree.children(group), [body]);
+            assert_eq!(group_node.flex, FlexParams::default());
+            assert_eq!(group_node.z_order, z as i16);
+            let body_node = tree.node(body).unwrap();
+            assert_eq!(body_node.flex, FlexParams::default());
+            assert_eq!(body_node.z_order, 0);
+        }
+        assert_eq!(grid_widget.item_flex_params().basis, 180.0);
+        for (body, axis, spacing) in [
+            (column, Axis::Vertical, 8.0),
+            (shapes, Axis::Vertical, 6.0),
+            (status_row, Axis::Horizontal, 16.0),
+        ] {
+            let flex = tree.node(body).unwrap().widget().as_any().downcast_ref::<Flex>().unwrap();
+            assert_eq!(flex.axis(), axis);
+            assert_eq!(flex.spacing(), spacing);
+        }
+        let [caption, preview] = <[NodeId; 2]>::try_from(tree.children(shapes)).unwrap();
+        assert_eq!(tree.node(caption).unwrap().widget().as_any().downcast_ref::<Label>().unwrap().text, "SPEC-R-003 primitives through PaintSink");
+        assert!(tree.node(preview).unwrap().widget().as_any().is::<ShapePrimitivePreview>());
+
         let projected_handles: Vec<_> = metric_and_status_handles(&screen).collect();
         let projected_nodes: Vec<_> = projected_handles.iter().map(|handle| tree.resolve_widget(handle).unwrap()).collect();
         let seed_values = [
@@ -286,6 +324,9 @@ mod tests {
         let gauges_box_rect = tree.get_rect(gauges_box).unwrap();
         assert!(gauges_box_rect.width > 0.0 && gauges_box_rect.height > 0.0);
         assert_eq!((gauges_box_rect.x, gauges_box_rect.y), (0.0, 0.0));
+        let first_card_rect = tree.get_rect(card_nodes[0]).unwrap();
+        let second_card_rect = tree.get_rect(card_nodes[1]).unwrap();
+        assert!((second_card_rect.x - first_card_rect.right() - 8.0).abs() < 0.5);
 
         let mut gauges = Vec::new();
         let mut labels = Vec::new();
@@ -424,6 +465,10 @@ mod tests {
         set_metric_values(&mut screen, seed_values);
         screen.update_values(&mut tree);
         frame(&mut tree, 430.0);
+        let disk_bar = tree.resolve_widget(&screen.status_bars[0]).unwrap();
+        let status = tree.parent(disk_bar).unwrap();
+        let busy = tree.children(status)[2];
+        assert!(tree.get_rect(busy).unwrap().y > tree.get_rect(disk_bar).unwrap().y);
         let narrow_readouts = assert_live_metric_value_widths(&mut tree, &mut screen, run_widths, |tree| frame(tree, 430.0));
         assert_eq!(standard_readouts[2].y, standard_readouts[0].y);
         assert!(narrow_readouts[2].y > narrow_readouts[0].y);
@@ -521,9 +566,9 @@ impl ShowcaseScreen {
             mount(cx.tree, parent, scroll_area(flex(body, ()).capture()).with_flex(FlexParams::flexible(1.0))).expect("Showcase Gauges scroll area");
 
         let dashboard_col = cx.tree.resolve_widget(&dashboard).expect("Showcase Gauges dashboard");
+        let group_background = Color::from_srgb(0.0, 0.0, 0.0, 0.015);
 
         // ─── Section: System Gauges ──────────────────────
-        let gauges_box = cx.tree.add_child(dashboard_col, Box::new(GroupBox::new(NodeId(0), "System Gauges")), None, 0);
         // Demo gauges — all fake data, various styles
         let gauge_specs: &[(&str, &Metric, Color, GaugeFillStyle, GaugeMode, f32, f64)] = &[
             ("CPU", &self.engine.alpha, Color::from_hex(0x3498DB), GaugeFillStyle::ZoneColored, GaugeMode::Fill, 270.0, 0.0),
@@ -609,61 +654,64 @@ impl ShowcaseScreen {
                 ..Default::default()
             })
             .with_value(0.0);
-        let (content, gauges) = mount(
+        let gauges = mount(
             cx.tree,
-            gauges_box,
-            flex(
-                Flex::column().with_spacing(8.0),
-                build(|column| {
-                    let mut gauges = column.mount(
-                        flex(
-                            Flex::row().with_spacing(8.0),
-                            build(|row| {
-                                let mut gauges = Vec::with_capacity(3);
-                                for (i, spec) in gauge_specs[..3].iter().enumerate() {
-                                    gauges.push(row.mount(widget(make_gauge(spec)).with_flex(FlexParams::flexible(1.0)).with_z_order(i as i16).capture())?);
-                                }
-                                Ok(gauges)
-                            }),
-                        )
-                        .with_z_order(0),
-                    )?;
-                    let (network, gpu) = column.mount(
-                        flex(
-                            Flex::row().with_spacing(8.0),
-                            (
-                                widget(make_gauge(&gauge_specs[3]))
-                                    .with_flex(FlexParams::flexible(1.0))
-                                    .with_z_order(0)
-                                    .capture(),
-                                widget(gpu_gauge).with_flex(FlexParams::flexible(1.0)).with_z_order(1).capture(),
-                            ),
-                        )
-                        .with_z_order(1),
-                    )?;
-                    gauges.extend([network, gpu]);
-                    Ok(gauges)
-                }),
+            dashboard_col,
+            group_box(
+                "System Gauges",
+                flex(
+                    Flex::column().with_spacing(8.0),
+                    build(|column| {
+                        let mut gauges = column.mount(
+                            flex(
+                                Flex::row().with_spacing(8.0),
+                                build(|row| {
+                                    let mut gauges = Vec::with_capacity(3);
+                                    for (i, spec) in gauge_specs[..3].iter().enumerate() {
+                                        gauges.push(row.mount(widget(make_gauge(spec)).with_flex(FlexParams::flexible(1.0)).with_z_order(i as i16).capture())?);
+                                    }
+                                    Ok(gauges)
+                                }),
+                            )
+                            .with_z_order(0),
+                        )?;
+                        let (network, gpu) = column.mount(
+                            flex(
+                                Flex::row().with_spacing(8.0),
+                                (
+                                    widget(make_gauge(&gauge_specs[3]))
+                                        .with_flex(FlexParams::flexible(1.0))
+                                        .with_z_order(0)
+                                        .capture(),
+                                    widget(gpu_gauge).with_flex(FlexParams::flexible(1.0)).with_z_order(1).capture(),
+                                ),
+                            )
+                            .with_z_order(1),
+                        )?;
+                        gauges.extend([network, gpu]);
+                        Ok(gauges)
+                    }),
+                ),
             )
-            .capture(),
+            .with_background(group_background),
         )
         .expect("System Gauges composition");
-        let gauge_col = cx.tree.resolve_widget(&content).expect("new System Gauges content");
-        drop(content);
-        halcyon::replace_widget!(cx.tree, gauges_box, GroupBox::new(gauge_col, "System Gauges").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
         self.gauge_ids = gauges;
 
         // ─── Combined row: CPU Cores (left) + Metrics History (right) ───
         // ─── Section: Metrics ──────────────────────
-        let metrics_box = cx.tree.add_child(dashboard_col, Box::new(GroupBox::new(NodeId(0), "Metrics")), None, 1);
         let metrics_grid = FlowGrid::new(180.0).with_spacing(8.0);
         let metrics_flex = metrics_grid.item_flex_params();
-        let metrics_grid_id = cx.tree.add_child(metrics_box, Box::new(metrics_grid), None, 0);
-        halcyon::replace_widget!(
+        let metrics_grid = mount(
             cx.tree,
-            metrics_box,
-            GroupBox::new(metrics_grid_id, "System Metrics").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
+            dashboard_col,
+            group_box("System Metrics", widget(metrics_grid).capture())
+                .with_background(group_background)
+                .with_z_order(1),
+        )
+        .expect("System Metrics composition");
+
+        let metrics_grid_id = cx.tree.resolve_widget(&metrics_grid).expect("new System Metrics content");
 
         let metric_specs: &[(&str, &Metric, Color)] = &[
             ("CPU", &self.engine.alpha, Color::from_hex(0x2ECC71)),
@@ -734,19 +782,31 @@ impl ShowcaseScreen {
         }
 
         // ─── Section: Shape Primitives ──────────────────────
-        let shapes_box = cx
-            .tree
-            .add_child(dashboard_col, Box::new(GroupBox::new(NodeId(0), "Shape Primitives")), None, 2);
-        let shapes_col = cx.tree.add_child(shapes_box, Box::new(Flex::column().with_spacing(6.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, shapes_box, GroupBox::new(shapes_col, "Shape Primitives").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let (shapes, ()) = mount(
+            cx.tree,
+            dashboard_col,
+            group_box("Shape Primitives", flex(Flex::column().with_spacing(6.0), ()).capture())
+                .with_background(group_background)
+                .with_z_order(2),
+        )
+        .expect("Shape Primitives composition");
+
+        let shapes_col = cx.tree.resolve_widget(&shapes).expect("new Shape Primitives content");
         cx.tree
             .add_child(shapes_col, Box::new(Label::new("SPEC-R-003 primitives through PaintSink")), None, 0);
         cx.tree.add_child(shapes_col, Box::new(ShapePrimitivePreview::new()), None, 1);
 
         // ─── Section: System Status ──────────────────────
-        let status_box = cx.tree.add_child(dashboard_col, Box::new(GroupBox::new(NodeId(0), "System Status")), None, 3);
-        let status_row = cx.tree.add_child(status_box, Box::new(Flex::row().with_wrap().with_spacing(16.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, status_box, GroupBox::new(status_row, "System Status").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let (status, ()) = mount(
+            cx.tree,
+            dashboard_col,
+            group_box("System Status", flex(Flex::row().with_wrap().with_spacing(16.0), ()).capture())
+                .with_background(group_background)
+                .with_z_order(3),
+        )
+        .expect("System Status composition");
+
+        let status_row = cx.tree.resolve_widget(&status).expect("new System Status content");
 
         let disk_usage = ProgressBar::new()
             .with_value((self.engine.beta.value / 100.0) as f32)

@@ -1373,3 +1373,38 @@ the mounted scroll host keeps the ordinary HAL-154 first-layout
 seal. Exercise normal viewport resize and scrolling through the
 actual consumers with ordinary native input. Build the unchanged
 shared browser entry against the same source.
+
+
+## 20. Single-content GroupBox background override
+
+**Status: Binding, additive construction option (2026-12-07).**
+
+The single-content GroupBox adapter in section 18 also admits the
+existing GroupBox background override. Showcase Gauges and the Workbench
+transform wall already use this override on their one-content groups.
+It shall be possible to preserve the same configured GroupBox when
+adopting the adapter.
+
+In halcyon::core::composition, add this builder to the existing type:
+
+```rust
+impl<R: Mount> GroupBoxMountRecipe<R> {
+    pub fn with_background(self, color: crate::core::paint::Color) -> Self;
+}
+```
+
+The default is no background override. Repeated settings use the last
+supplied value. Lower a present value through GroupBox::with_background
+on the prospective group before installation. This has exactly the
+existing widget meaning, including its existing theme and paint path.
+Do not add color conversion, a new style owner, a theme field, an
+implicit capture, or a post-mount mutation. Section 18 still governs
+all content binding, output, failure and lifetime behavior.
+
+The additional real consumers are only the four existing Gauges groups
+and seven existing Workbench transform-wall groups. Preserve each final
+title, background value, explicit body, child order, placement and
+layout. Preserve all remaining control construction and behavior.
+Qualify both default and repeated override settings through the ordinary
+composition surface, and verify the actual assembled groups and their
+unchanged appearance and interaction through these Showcase consumers.

@@ -7,7 +7,7 @@
 use halcyon::{
     core::{
         app::ScreenFrameContext,
-        composition::{flex, list_view, mount, property_editor, scroll_area, tree_view},
+        composition::{flex, group_box, list_view, mount, property_editor, scroll_area, tree_view},
         layout::FlexParams,
         math::RectF,
         paint::Color,
@@ -19,7 +19,6 @@ use halcyon::{
     prelude::*,
     widgets::{
         divider::Divider,
-        groupbox::GroupBox,
         list_view::{CellPainter, DefaultCellPainter, ListView},
         property_editor::{Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind, PropertyValue, RowArchetype},
         split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy},
@@ -880,6 +879,7 @@ impl ShowcaseScreen {
             mount(cx.tree, center_split, scroll_area(flex(body, ()).capture()).with_z_order(1)).expect("Showcase Workbench transform wall scroll area");
 
         let wall_col = cx.tree.resolve_widget(&wall_body).expect("Showcase Workbench transform wall");
+        let group_background = Color::from_srgb(0.0, 0.0, 0.0, 0.015);
 
         // ── Row 1 ──
         // Reserve room for the Denoise selector's three natural segments and
@@ -887,9 +887,11 @@ impl ShowcaseScreen {
         let wall_row1 = cx.tree.add_child(wall_col, Box::new(FlowGrid::new(224.0).with_spacing(8.0)), None, 0);
 
         // GroupBox: Resize
-        let resize_box = cx.tree.add_child(wall_row1, Box::new(GroupBox::new(NodeId(0), "Resize")), None, 0);
-        let resize_col = cx.tree.add_child(resize_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, resize_box, GroupBox::new(resize_col, "Resize").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let (resize, ()) =
+            mount(cx.tree, wall_row1, group_box("Resize", flex(Flex::column().with_spacing(8.0), ()).capture()).with_background(group_background))
+                .expect("Workbench Resize group");
+
+        let resize_col = cx.tree.resolve_widget(&resize).expect("Workbench Resize content");
         let resize_fit = cx.tree.add_child(resize_col, Box::new(Flex::column().with_spacing(2.0)), None, 0);
         cx.tree.add_child(resize_fit, Box::new(Label::new("Fit mode").with_size(11.0)), None, 0);
         cx.tree.add_child(
@@ -925,9 +927,16 @@ impl ShowcaseScreen {
             .add_child(aspect_tip, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Preserve aspect")), None, 0);
 
         // GroupBox: Color
-        let color_box = cx.tree.add_child(wall_row1, Box::new(GroupBox::new(NodeId(0), "Color")), None, 1);
-        let color_col = cx.tree.add_child(color_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, color_box, GroupBox::new(color_col, "Color").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let (color, ()) = mount(
+            cx.tree,
+            wall_row1,
+            group_box("Color", flex(Flex::column().with_spacing(8.0), ()).capture())
+                .with_background(group_background)
+                .with_z_order(1),
+        )
+        .expect("Workbench Color group");
+
+        let color_col = cx.tree.resolve_widget(&color).expect("Workbench Color content");
         let color_in = cx.tree.add_child(color_col, Box::new(Flex::column().with_spacing(2.0)), None, 0);
         cx.tree.add_child(color_in, Box::new(Label::new("Input space").with_size(11.0)), None, 0);
         cx.tree.add_child(
@@ -952,9 +961,16 @@ impl ShowcaseScreen {
             .add_child(color_col, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Tone map")), None, 4);
 
         // GroupBox: Denoise
-        let denoise_box = cx.tree.add_child(wall_row1, Box::new(GroupBox::new(NodeId(0), "Denoise")), None, 2);
-        let denoise_col = cx.tree.add_child(denoise_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, denoise_box, GroupBox::new(denoise_col, "Denoise").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let (denoise, ()) = mount(
+            cx.tree,
+            wall_row1,
+            group_box("Denoise", flex(Flex::column().with_spacing(8.0), ()).capture())
+                .with_background(group_background)
+                .with_z_order(2),
+        )
+        .expect("Workbench Denoise group");
+
+        let denoise_col = cx.tree.resolve_widget(&denoise).expect("Workbench Denoise content");
         cx.tree.add_child(
             denoise_col,
             Box::new(halcyon::widgets::segmented_control::SegmentedControl::new(
@@ -992,10 +1008,16 @@ impl ShowcaseScreen {
         // whole wall width with a horizontal control row, for layout
         // diversity against the three-column stage panels above and below.
         let wall_band = cx.tree.add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
-        let naming_box = cx.tree.add_child(wall_band, Box::new(GroupBox::new(NodeId(0), "Output naming")), None, 0);
-        cx.tree.set_flex(naming_box, FlexParams::flexible(1.0));
-        let naming_row = cx.tree.add_child(naming_box, Box::new(Flex::row().with_spacing(16.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, naming_box, GroupBox::new(naming_row, "Output naming").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let (naming, ()) = mount(
+            cx.tree,
+            wall_band,
+            group_box("Output naming", flex(Flex::row().with_spacing(16.0), ()).capture())
+                .with_background(group_background)
+                .with_flex(FlexParams::flexible(1.0)),
+        )
+        .expect("Workbench Output naming group");
+
+        let naming_row = cx.tree.resolve_widget(&naming).expect("Workbench Output naming content");
         // Five equal-width fields, each a label above its control, every field
         // taking an equal share (flex 1.0) of the full band width. Uniform
         // structure, evenly distributed, no trailing void.
@@ -1045,10 +1067,16 @@ impl ShowcaseScreen {
         let wall_row2 = cx.tree.add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 2);
 
         // GroupBox: Sharpen
-        let sharpen_box = cx.tree.add_child(wall_row2, Box::new(GroupBox::new(NodeId(0), "Sharpen")), None, 0);
-        cx.tree.set_flex(sharpen_box, FlexParams::flexible(1.0));
-        let sharpen_col = cx.tree.add_child(sharpen_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, sharpen_box, GroupBox::new(sharpen_col, "Sharpen").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let (sharpen, ()) = mount(
+            cx.tree,
+            wall_row2,
+            group_box("Sharpen", flex(Flex::column().with_spacing(8.0), ()).capture())
+                .with_background(group_background)
+                .with_flex(FlexParams::flexible(1.0)),
+        )
+        .expect("Workbench Sharpen group");
+
+        let sharpen_col = cx.tree.resolve_widget(&sharpen).expect("Workbench Sharpen content");
         cx.tree
             .add_child(sharpen_col, Box::new(halcyon::widgets::slider::Slider::new(0.0, 2.0).with_label("Amount").with_value(0.8)), None, 0);
         cx.tree
@@ -1070,10 +1098,17 @@ impl ShowcaseScreen {
             .add_child(sharpen_col, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Edge-aware")), None, 3);
 
         // GroupBox: Watermark
-        let watermark_box = cx.tree.add_child(wall_row2, Box::new(GroupBox::new(NodeId(0), "Watermark")), None, 1);
-        cx.tree.set_flex(watermark_box, FlexParams::flexible(1.0));
-        let watermark_col = cx.tree.add_child(watermark_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, watermark_box, GroupBox::new(watermark_col, "Watermark").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let (watermark, ()) = mount(
+            cx.tree,
+            wall_row2,
+            group_box("Watermark", flex(Flex::column().with_spacing(8.0), ()).capture())
+                .with_background(group_background)
+                .with_flex(FlexParams::flexible(1.0))
+                .with_z_order(1),
+        )
+        .expect("Workbench Watermark group");
+
+        let watermark_col = cx.tree.resolve_widget(&watermark).expect("Workbench Watermark content");
         let watermark_pos = cx.tree.add_child(watermark_col, Box::new(Flex::column().with_spacing(2.0)), None, 0);
         cx.tree.add_child(watermark_pos, Box::new(Label::new("Position").with_size(11.0)), None, 0);
         cx.tree.add_child(
@@ -1107,10 +1142,17 @@ impl ShowcaseScreen {
             .add_child(watermark_col, Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Tile")), None, 3);
 
         // GroupBox: Output
-        let output_box = cx.tree.add_child(wall_row2, Box::new(GroupBox::new(NodeId(0), "Output")), None, 2);
-        cx.tree.set_flex(output_box, FlexParams::flexible(1.0));
-        let output_col = cx.tree.add_child(output_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, output_box, GroupBox::new(output_col, "Output").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015)));
+        let (output, ()) = mount(
+            cx.tree,
+            wall_row2,
+            group_box("Output", flex(Flex::column().with_spacing(8.0), ()).capture())
+                .with_background(group_background)
+                .with_flex(FlexParams::flexible(1.0))
+                .with_z_order(2),
+        )
+        .expect("Workbench Output group");
+
+        let output_col = cx.tree.resolve_widget(&output).expect("Workbench Output content");
         let output_codec = cx.tree.add_child(output_col, Box::new(Flex::column().with_spacing(2.0)), None, 0);
         cx.tree.add_child(output_codec, Box::new(Label::new("Codec").with_size(11.0)), None, 0);
         cx.tree.add_child(
@@ -1214,7 +1256,7 @@ mod tests {
             transition::TransitionLayer,
         },
         platform::font_manager_text_engine::FontManagerTextEngine,
-        widgets::{screen_host::ScreenHost, scroll_area::ScrollArea, split_pane::SplitPaneSide},
+        widgets::{groupbox::GroupBox, screen_host::ScreenHost, scroll_area::ScrollArea, split_pane::SplitPaneSide},
     };
 
     #[test]
@@ -1280,6 +1322,34 @@ mod tests {
         assert_eq!(body_node.flex, FlexParams::default());
         assert_eq!(body_node.z_order, 0);
 
+        let [first_row, naming_band, last_row] = <[NodeId; 3]>::try_from(tree.children(body)).unwrap();
+        let background = Some(Color::from_srgb(0.0, 0.0, 0.0, 0.015));
+        for (row, groups, axis, spacing, placement) in [
+            (first_row, [("Resize", 5), ("Color", 5), ("Denoise", 5)].as_slice(), Axis::Vertical, 8.0, FlexParams::default()),
+            (naming_band, [("Output naming", 5)].as_slice(), Axis::Horizontal, 16.0, FlexParams::flexible(1.0)),
+            (last_row, [("Sharpen", 4), ("Watermark", 4), ("Output", 5)].as_slice(), Axis::Vertical, 8.0, FlexParams::flexible(1.0)),
+        ] {
+            let children = tree.children(row);
+            assert_eq!(children.len(), groups.len());
+            for (z, (&node, &(title, control_count))) in children.iter().zip(groups).enumerate() {
+                let entry = tree.node(node).unwrap();
+                let group = entry.widget().as_any().downcast_ref::<GroupBox>().unwrap();
+                assert_eq!(group.label, title);
+                assert_eq!(group.background, background, "{title} background");
+                assert_eq!(entry.flex, placement);
+                assert_eq!(entry.z_order, z as i16);
+                let [content] = <[NodeId; 1]>::try_from(tree.children(node)).unwrap();
+                assert_eq!(group.content, Some(content));
+                let body = tree.node(content).unwrap();
+                let flex = body.widget().as_any().downcast_ref::<Flex>().unwrap();
+                assert_eq!(flex.axis(), axis);
+                assert_eq!(flex.spacing(), spacing);
+                assert_eq!(body.flex, FlexParams::default());
+                assert_eq!(body.z_order, 0);
+                assert_eq!(tree.children(content).len(), control_count, "{title} controls");
+            }
+        }
+
         EngineTicker::new(Instant::now()).begin_frame();
         build_scene(
             &mut tree,
@@ -1309,7 +1379,6 @@ mod tests {
         assert!(wall_rect.y > pipeline_rect.bottom());
         assert!((wall_rect.bottom() - tree.get_rect(center).unwrap().height).abs() < 0.5);
 
-        let first_row = tree.children(body)[0];
         let first_row_rect = tree.get_rect(first_row).unwrap();
         assert_eq!((first_row_rect.x, first_row_rect.y), (8.0, 8.0));
         assert!(tree.get_rect(body).unwrap().height > wall_rect.height);
