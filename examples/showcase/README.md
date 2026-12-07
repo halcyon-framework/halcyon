@@ -27,7 +27,7 @@ follows the source and governing specifications.
 | Plot x4 | [tab_plot_grids.rs](tab_plot_grids.rs) |
 | Plot x20 | [tab_plot_grids.rs](tab_plot_grids.rs) |
 | Property Editor | [tab_property_editor.rs](tab_property_editor.rs) |
-| Tree View | [tab_tree_view.rs](tab_tree_view.rs) |
+| Tree View | [tab_tree_view.rs](tab_tree_view.rs), standard TreeView recipe with inline service Owner editing |
 | List View | [tab_list_view.rs](tab_list_view.rs) |
 | Event Log | [tab_event_log.rs](tab_event_log.rs) |
 | Console | [tab_console.rs](tab_console.rs) |

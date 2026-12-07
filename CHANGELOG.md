@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase Tree View consumer API** - Mount the configured TreeView through its shared recipe while preserving the fleet demo and inline Owner editing.
+
 - **HF Data consumer API** - Capture the mounted TreeView body for scoped paint updates and compose the HF Data demo with typed retained handles.
 
 - **Showcase consumer API** - Mount the shared screen directly and use typed retained access for the tab strip and live status readouts.

@@ -1,39 +1,27 @@
 // Showcase — Tree View tab content.
 //
-// Standalone showcase of TreeView at scale. Loads a synthetic ~100,000-node
-// datacenter fleet hierarchy into a single TreeView, exercising
-// HierarchicalTabularSubstrate's virtualization at 20x the stress baseline
-// established by examples/treeview.rs (5,000 nodes).
+// The standard TreeView recipe mounts a virtualized 100,525-node datacenter
+// fleet in the tab's supplied parent.
 //
-// Composition mirrors examples/treeview.rs:135-219, substituting `parent`
-// (the showcase's content_node) for the standalone's root Flex column:
-//
-//   content_node (passed in by ShowcaseScreen::build)
-//     +- TreeView (flex 1.0)
-//          +- ScrollArea (horizontal scrollbar enabled, scroll-link wired)
-//          |    +- TreeViewBody
-//          +- TreeViewFooter
-//
-// The tree column carries the node name; four data columns (Type, Status,
-// Detail, Last Seen) carry per-depth content sourced from
-// `DatacenterCellSource` — a `CellSource` implementation defined below
-// that derives cell values deterministically from `node_id` and depth.
-// SPEC-HAL-188 (Data Source & Mutation Contracts). SPEC-PM-016-R5
-// (`cell()` is O(1) per call). Content is fully deterministic so the
-// showcase is reproducible across runs.
+// Name shows the hierarchy. DatacenterCellSource derives Type, Status,
+// Detail, Last Seen, and the initial Owner from each node's ID and depth.
+// Service leaves support inline Owner edits, keyed by node ID across scroll.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use super::ShowcaseScreen;
 use halcyon::{
-    core::{app::ScreenFrameContext, layout::FlexParams, widget_tree::NodeId},
+    core::{
+        app::ScreenFrameContext,
+        composition::{mount, tree_view},
+        layout::FlexParams,
+        widget_tree::NodeId,
+    },
     engines::{
         cell_source::{Cell, CellSource, PropertyValue, Severity},
         hierarchical::NodeMeta,
     },
-    prelude::*,
     widgets::{
-        scroll_area::ScrollArea,
         tabular_view::column::{Column, ColumnId, ColumnModel},
         tree_view::TreeView,
     },
@@ -179,8 +167,7 @@ fn build_dc_topology() -> Vec<NodeMeta> {
 // `depth`; SPEC-PM-016-R5 — every `cell()` invocation is O(1) (hashmap
 // lookup + match + `format!`).
 //
-// Read-only source. `commit_cell` returns `false` unconditionally; the
-// showcase carries no edit surface for these cells.
+// Service leaves expose an editable Owner. The other data columns are read-only.
 //
 // Variety is keyed off `node_id`:
 //   - L4 Host status distributes 80% Online / 10% Degraded / 6% Offline /
@@ -404,24 +391,14 @@ fn last_seen_string(depth: u32, node_id: u64) -> String {
 }
 
 impl ShowcaseScreen {
-    /// Build the Tree View tab content.
-    ///
-    /// Mirrors examples/treeview.rs:135-219, with `parent` (the showcase's
-    /// content_node) substituted for the standalone's root Flex column.
-    /// Single tree column, no data columns — see file header for why.
+    /// Mount the configured six-column fleet view in the supplied tab content.
     pub(super) fn build_tree_view(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
-        let mut tree_view = TreeView::new();
+        let mut view = TreeView::new();
 
         let nodes = build_dc_topology();
 
-        // Six columns: tree column (Name), four read-only data columns
-        // (Type, Status, Detail, Last Seen), and one editable column
-        // (Owner). Detail is the widest because L0/L1 descriptions are
-        // verbose; Status, Last Seen, and Type are narrow. Owner sits third
-        // so it is visible without horizontal scrolling. Total content width
-        // 1140px exceeds typical showcase tab content area on a
-        // default-sized window, exercising the horizontal scrollbar and the
-        // header↔body scroll link wired below.
+        // Owner sits third so it is visible at the initial scroll position.
+        // The six columns span 1140 logical pixels, wider than the default window.
         let mut col_model = ColumnModel::new();
         let tree_col = Column::new(320.0);
         let type_col = Column::new(120.0);
@@ -441,60 +418,21 @@ impl ShowcaseScreen {
         col_model.push(status_col);
         col_model.push(detail_col);
         col_model.push(last_seen_col);
-        tree_view.set_columns(col_model);
-        tree_view.set_tree_column(tree_col_id);
-        tree_view.set_column_title(tree_col_id, "Name");
-        tree_view.set_column_title(type_col_id, "Type");
-        tree_view.set_column_title(owner_col_id, "Owner");
-        tree_view.set_column_title(status_col_id, "Status");
-        tree_view.set_column_title(detail_col_id, "Detail");
-        tree_view.set_column_title(last_seen_col_id, "Last Seen");
+        view.set_columns(col_model);
+        view.set_tree_column(tree_col_id);
+        view.set_column_title(tree_col_id, "Name");
+        view.set_column_title(type_col_id, "Type");
+        view.set_column_title(owner_col_id, "Owner");
+        view.set_column_title(status_col_id, "Status");
+        view.set_column_title(detail_col_id, "Detail");
+        view.set_column_title(last_seen_col_id, "Last Seen");
 
-        // Wire the cell source BEFORE moving `nodes` into `set_tree_data`.
-        // Source reads `depth` from a borrowed `&nodes` slice and caches
-        // a `HashMap<u64, u32>` internally — the topology itself moves
-        // into the substrate.
+        // Index node depths before transferring the topology to the view.
         let cell_source = Rc::new(RefCell::new(DatacenterCellSource::new(type_col_id, status_col_id, detail_col_id, last_seen_col_id, owner_col_id, &nodes)));
-        tree_view.set_cell_source(Some(cell_source));
+        view.set_cell_source(Some(cell_source));
+        view.set_tree_data(nodes);
+        view.set_footer_height(24.0);
 
-        tree_view.set_tree_data(nodes);
-
-        tree_view.set_footer_height(24.0);
-
-        // Pull the horizontal scroll link before moving tree_view.
-        let hscroll_link = tree_view.horizontal_scroll_link();
-        let hscroll_freeze = tree_view.horizontal_scroll_freeze();
-
-        // Body and footer share Rc state with TreeView — create both
-        // before tree_view is moved into the widget tree.
-        let body_widget = tree_view.create_body_widget();
-        let footer_widget = tree_view.create_footer_widget();
-
-        // TreeView fills the tab's content area.
-        let tree_view_id = cx.tree.add_child(parent, Box::new(tree_view), None, 0);
-        cx.tree.set_flex(tree_view_id, FlexParams::flexible(1.0));
-
-        // ScrollArea is the first child of TreeView. Horizontal scrollbar
-        // is enabled and the scroll link is wired so the (built-in) header
-        // tracks body horizontal scroll.
-        let scroll_area = ScrollArea::new_unwired()
-            .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(hscroll_link)
-            .with_horizontal_freeze(hscroll_freeze)
-            .with_content_owned_vertical_translation();
-        let scroll_area_id = cx.tree.add_child(tree_view_id, Box::new(scroll_area), None, 0);
-
-        // TreeViewBody is the content of the ScrollArea.
-        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
-
-        // Wire ScrollArea to its content.
-        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(body_id);
-            }
-        }
-
-        // Footer is the second child of TreeView.
-        cx.tree.add_child(tree_view_id, Box::new(footer_widget), None, 0);
+        mount(cx.tree, parent, tree_view(view).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0))).expect("Showcase Tree View assembly");
     }
 }
