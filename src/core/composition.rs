@@ -1,4 +1,4 @@
-//! Consumed construction recipes for retained widgets, layouts, tabular views and modal frames.
+//! Consumed construction recipes for retained widgets, layouts, tabular views, consoles and modal frames.
 //!
 //! This unreleased source API uses the existing tree installation and layout
 //! owners. Recipes own configuration until [`mount`] consumes it. Explicit
@@ -35,6 +35,7 @@ use crate::{
         widget_tree::{ControlSubtreePlacement, NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
     widgets::{
+        console::Console,
         flex::Flex,
         list_view::{ListView, ListViewBody},
         modal_frame::ModalFrame,
@@ -452,6 +453,68 @@ impl CapturedPropertyEditorRecipe {
     }
 }
 
+/// A configured, unassembled Console and its ordinary closed assembly.
+pub struct ConsoleRecipe {
+    console: Console,
+    params:  Option<FlexParams>,
+    z_order: i16,
+}
+
+/// A closed Console recipe returning the actual host's mount identity.
+pub struct CapturedConsoleRecipe {
+    recipe: ConsoleRecipe,
+}
+
+/// Prepare the existing Console assembly (HAL-408 §17).
+///
+/// Supply the configured Console before creating its body. Its overflow mode
+/// determines the horizontal scrollbar. The recipe retains the buffer, policy,
+/// optional channel and presentation settings on the same host.
+///
+/// `capture()` returns the host handle after wiring both bindings. Dropping
+/// that handle leaves the widgets mounted. A returned capture error removes
+/// the new subtree. Construction-invariant panics retain their contracts.
+pub fn console(console: Console) -> ConsoleRecipe {
+    ConsoleRecipe {
+        console,
+        params: None,
+        z_order: 0,
+    }
+}
+
+impl ConsoleRecipe {
+    /// Apply ordinary root flex placement. The last setting wins.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    /// Forward the existing sibling z-order. The last setting wins.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+
+    /// Capture only the actual host after complete assembly and wiring.
+    pub fn capture(self) -> CapturedConsoleRecipe {
+        CapturedConsoleRecipe { recipe: self }
+    }
+}
+
+impl CapturedConsoleRecipe {
+    /// Apply ordinary root flex placement, preserving capture.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.recipe.params = Some(params);
+        self
+    }
+
+    /// Forward the existing sibling z-order, preserving capture.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.recipe.z_order = z_order;
+        self
+    }
+}
+
 /// Prepare an ordinary Widget for installation. This does not mount it or
 /// complete an externally unwired composite's required structural roles.
 pub fn widget<W: Widget>(widget: W) -> WidgetRecipe<W> {
@@ -800,6 +863,42 @@ mod private {
             .wire_content(body);
         Installed { node: root, output: () }
     }
+
+    pub(super) fn install_console(cx: &mut Install<'_>, recipe: ConsoleRecipe) -> Installed<()> {
+        let console = recipe.console;
+        let body = console.create_body();
+        let scroll = ScrollArea::new_unwired().enable_horizontal_scrollbar(console.uses_horizontal_scroll());
+
+        let root = insert(cx, console, recipe.params, recipe.z_order);
+        let scroll = insert(&mut Install { tree: cx.tree, parent: root }, scroll, None, 0);
+        let body = insert(
+            &mut Install {
+                tree:   cx.tree,
+                parent: scroll,
+            },
+            body,
+            None,
+            0,
+        );
+
+        cx.tree
+            .node_mut(scroll)
+            .expect("new Console ScrollArea")
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .expect("Console ScrollArea type")
+            .wire_content(body);
+        cx.tree
+            .node_mut(root)
+            .expect("new Console host")
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Console>()
+            .expect("Console host type")
+            .set_scroll_area(scroll);
+        Installed { node: root, output: () }
+    }
 }
 
 impl<W: Widget> Mount for WidgetRecipe<W> {
@@ -918,6 +1017,30 @@ impl private::Sealed for CapturedPropertyEditorRecipe {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let installed = private::install_property_editor(&mut cx, self.recipe);
         private::capture::<PropertyEditor, _>(&mut cx, installed).map(|installed| private::Installed {
+            node:   installed.node,
+            output: installed.output.0,
+        })
+    }
+}
+
+impl Mount for ConsoleRecipe {
+    type Output = ();
+}
+
+impl Mount for CapturedConsoleRecipe {
+    type Output = WidgetHandle<Console>;
+}
+
+impl private::Sealed for ConsoleRecipe {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        Ok(private::install_console(&mut cx, self))
+    }
+}
+
+impl private::Sealed for CapturedConsoleRecipe {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let installed = private::install_console(&mut cx, self.recipe);
+        private::capture::<Console, _>(&mut cx, installed).map(|installed| private::Installed {
             node:   installed.node,
             output: installed.output.0,
         })

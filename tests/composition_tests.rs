@@ -2,7 +2,7 @@
 
 use halcyon::{
     core::{
-        composition::{Mount, MountError, build, flex, list_view, modal_frame, mount, property_editor, tree_view, widget},
+        composition::{Mount, MountError, build, console, flex, list_view, modal_frame, mount, property_editor, tree_view, widget},
         layout::{Constraints, FlexParams, LayoutResult},
         math::RectF,
         rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
@@ -18,6 +18,7 @@ use halcyon::{
     core::scroll_link::ScrollAxis,
     engines::hierarchical::NodeMeta,
     widgets::{
+        console::{Console, ConsoleBody, ConsoleConfig, ConsoleOverflowMode},
         list_view::{ListView, ListViewBody, ListViewFooter},
         property_editor::{PropertyEditor, PropertyEditorBody, PropertyEditorFooter},
         scroll_area::ScrollArea,
@@ -504,6 +505,73 @@ fn property_editor_recipe_captures_the_host_without_rebinding_recycled_slots() {
     assert_eq!(tree.resolve_widget(&sibling), Ok(sibling_node));
     assert_eq!(tree.children(sibling_node), sibling_children);
     assert_eq!(tree.children(root), [sibling_node, replacement_node]);
+    assert_eq!(tree.node_count(), 7);
+}
+
+fn assert_console_roles(tree: &WidgetTree, host: NodeId, expected_axis: ScrollAxis) {
+    assert!(tree.node(host).unwrap().widget().as_any().is::<Console>());
+    let children = tree.children(host);
+    assert_eq!(children.len(), 1);
+    let scroll = tree.node(children[0]).unwrap().widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+    assert_eq!(scroll.supported_scroll_axis(), expected_axis);
+    let content = tree.children(children[0]);
+    assert_eq!(content.len(), 1);
+    assert_eq!(scroll.content(), content[0]);
+    assert!(tree.node(content[0]).unwrap().widget().as_any().is::<ConsoleBody>());
+    for node in [children[0], content[0]] {
+        assert_eq!(tree.node(node).unwrap().z_order, 0);
+        assert_eq!(tree.node(node).unwrap().flex, FlexParams::default());
+    }
+}
+
+#[test]
+fn console_recipe_uses_configured_scroll_axes_and_captures_only_the_original_host() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let () = mount(&mut tree, root, console(Console::new())).unwrap();
+
+    let wrapped = Console::with_config(ConsoleConfig {
+        overflow: ConsoleOverflowMode::Wrap,
+        ..Default::default()
+    });
+    let original_id = wrapped.id();
+    let handle = mount(
+        &mut tree,
+        root,
+        console(wrapped)
+            .with_flex(FlexParams::fixed(60.0))
+            .with_z_order(-1)
+            .capture()
+            .with_flex(FlexParams::flexible(1.0))
+            .with_z_order(5),
+    )
+    .unwrap();
+
+    let hosts = tree.children(root);
+    assert_eq!(hosts.len(), 2);
+    assert_eq!(tree.node_count(), 7);
+    assert_console_roles(&tree, hosts[0], ScrollAxis::Both);
+    assert_console_roles(&tree, hosts[1], ScrollAxis::Vertical);
+    assert_eq!(tree.resolve_widget(&handle), Ok(hosts[1]));
+    assert_eq!(tree.read_widget(&handle, Widget::id), Ok(original_id));
+    assert_eq!(tree.node(hosts[0]).unwrap().z_order, 0);
+    assert_eq!(tree.node(hosts[0]).unwrap().flex, FlexParams::default());
+    assert_eq!(tree.node(hosts[1]).unwrap().z_order, 5);
+    assert_eq!(tree.node(hosts[1]).unwrap().flex, FlexParams::flexible(1.0));
+    let sibling = tree.widget_handle::<Console>(hosts[0]).unwrap();
+    let sibling_children = tree.children(hosts[0]);
+
+    tree.remove_node(hosts[1]);
+    assert_eq!(tree.node_count(), 4);
+    assert_eq!(tree.resolve_widget(&handle), Err(WidgetAccessError::RetiredMount));
+    let replacement = mount(&mut tree, root, console(Console::new()).capture()).unwrap();
+    let new_host = tree.resolve_widget(&replacement).unwrap();
+    assert!(tree.node(hosts[1]).is_some(), "the original host slot was recycled");
+    assert_eq!(tree.resolve_widget(&handle), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&sibling), Ok(hosts[0]));
+    assert_eq!(tree.children(hosts[0]), sibling_children);
+    assert_console_roles(&tree, hosts[0], ScrollAxis::Both);
+    assert_eq!(tree.children(root), [hosts[0], new_host]);
     assert_eq!(tree.node_count(), 7);
 }
 

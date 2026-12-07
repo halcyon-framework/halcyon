@@ -1,27 +1,17 @@
 // Showcase — Console tab content.
 //
-// Ports examples/console.rs (the authoritative Console demo, SPEC-HAL-305) into
-// the showcase, substituting `parent` (the showcase's content_node) for the
-// standalone's root. The Console streams live log output: build_console seeds a
-// backlog and wires the tree; console_tick (driven from ShowcaseScreen::update
-// while the Console tab is active) generates new lines over time.
-//
-//   content_node (passed in by ShowcaseScreen::build)
-//     +- Console (flex 1.0)
-//          +- ScrollArea (vertical scrollbar; horizontal disabled)
-//               +- ConsoleBody
-//
-// Multi-span colored lines, ANSI parsing, ring-buffer capacity, and auto-scroll
-// are exercised exactly as in the standalone demo.
+// The shared recipe mounts the Console configured for wrapped, selectable
+// output. The active tab appends generated lines through its captured host.
 
 use super::ShowcaseScreen;
 use halcyon::{
-    core::{app::ScreenFrameContext, layout::FlexParams, widget_tree::NodeId},
-    prelude::*,
-    widgets::{
-        console::{Console, ConsoleLevel, ConsoleLine, ConsoleSpan, ConsoleStyle},
-        scroll_area::ScrollArea,
+    core::{
+        app::ScreenFrameContext,
+        composition::{console, mount},
+        layout::FlexParams,
+        widget_tree::{NodeId, WidgetAccessError, WidgetTree},
     },
+    widgets::console::{Console, ConsoleLevel, ConsoleLine, ConsoleSpan, ConsoleStyle},
 };
 use web_time::{Duration, Instant};
 
@@ -33,16 +23,14 @@ impl ShowcaseScreen {
         self.console_seed
     }
 
-    /// Build the Console tab content. Mirrors examples/console.rs:58-156 with
-    /// `parent` substituted for the standalone root and `console_id` retained.
+    /// Mount the Console with the tab's initial backlog.
     pub(super) fn build_console(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         let config = halcyon::widgets::console::ConsoleConfig {
             policy: halcyon::widgets::console::ConsolePolicy::Selectable,
             overflow: halcyon::widgets::console::ConsoleOverflowMode::Wrap,
             ..Default::default()
         };
-        let console = Console::with_config(config).with_capacity(1000);
-        let body = console.create_body();
+        let configured = Console::with_config(config).with_capacity(1000);
 
         // Seed an initial backlog (verbatim from examples/console.rs:68-127).
         for i in 0..200 {
@@ -67,7 +55,7 @@ impl ShowcaseScreen {
                 "Ready to accept connections",
             ];
             let msg = msgs[(r >> 16) as usize % msgs.len()];
-            console.push_line(ConsoleLine {
+            configured.push_line(ConsoleLine {
                 spans: vec![
                     ConsoleSpan {
                         text:  format!("[boot] "),
@@ -98,36 +86,33 @@ impl ShowcaseScreen {
             });
         }
 
-        // Console fills the tab; ScrollArea (vertical only) holds the body.
-        let console_node = cx.tree.add_child(parent, Box::new(console), None, 0);
-        cx.tree.set_flex(console_node, FlexParams::flexible(1.0));
-        self.console_id = Some(console_node);
-
-        let scroll_area = ScrollArea::new_unwired().with_scrollbars(true).enable_horizontal_scrollbar(false);
-        let sa_id = cx.tree.add_child(console_node, Box::new(scroll_area), None, 0);
-
-        let body_id = cx.tree.add_child(sa_id, Box::new(body), None, 0);
-
-        if let Some(node) = cx.tree.node_mut(sa_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(body_id);
-            }
-        }
-
-        if let Some(node) = cx.tree.node_mut(console_node) {
-            if let Some(c) = node.widget_mut().as_any_mut().downcast_mut::<Console>() {
-                c.set_scroll_area(sa_id);
-            }
-        }
+        let handle = mount(cx.tree, parent, console(configured).with_flex(FlexParams::flexible(1.0)).capture()).expect("Showcase Console");
+        self.console_handle = Some(handle);
 
         // Restart the line generator's timing for this mount.
         self.console_next_gen = Instant::now();
         self.console_burst_remaining = 0;
     }
 
+    fn append_console_line(&self, tree: &mut WidgetTree, line: ConsoleLine) {
+        let Some(handle) = &self.console_handle else {
+            return;
+        };
+
+        let result = tree.update_widget(handle, |console, invalidation| {
+            console.push_line(line);
+            invalidation.invalidate_layout();
+        });
+
+        match result {
+            Ok(()) | Err(WidgetAccessError::RetiredMount) => {}
+            Err(error) => panic!("Showcase Console line append: {error}"),
+        }
+    }
+
     /// Generate streaming log output. Driven from ShowcaseScreen::update while
     /// the Console tab is active. Body ported from examples/console.rs (see A.1).
-    pub(super) fn console_tick(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+    pub(super) fn console_tick(&mut self, tree: &mut WidgetTree) {
         let now = Instant::now();
 
         // Burst mode: if we have remaining lines in a burst, emit them
@@ -200,14 +185,7 @@ impl ShowcaseScreen {
             let ansi_msg = ansi_msgs[(r >> 12) as usize % ansi_msgs.len()];
             let spans = halcyon::widgets::console::parse_ansi(ansi_msg);
 
-            if let Some(console_id) = self.console_id {
-                if let Some(node) = tree.node_mut(console_id) {
-                    if let Some(console) = node.widget_mut().as_any_mut().downcast_mut::<Console>() {
-                        console.push_line(ConsoleLine { spans, level: Some(level) });
-                    }
-                }
-                tree.mark_layout_dirty(console_id);
-            }
+            self.append_console_line(tree, ConsoleLine { spans, level: Some(level) });
             return;
         }
 
@@ -451,13 +429,6 @@ impl ShowcaseScreen {
             }
         };
 
-        if let Some(console_id) = self.console_id {
-            if let Some(node) = tree.node_mut(console_id) {
-                if let Some(console) = node.widget_mut().as_any_mut().downcast_mut::<Console>() {
-                    console.push_line(ConsoleLine { spans, level: Some(level) });
-                }
-            }
-            tree.mark_layout_dirty(console_id);
-        }
+        self.append_console_line(tree, ConsoleLine { spans, level: Some(level) });
     }
 }

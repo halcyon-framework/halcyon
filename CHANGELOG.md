@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Console consumer API** - Mount configured consoles through the shared recipe and append Showcase log lines through a typed handle.
+
 - **PropertyEditor consumer API** - Mount configured property editors through one shared recipe in Showcase and the Workbench inspector.
 
 - **Showcase Event Log consumer API** - Mount the configured Event Log list through the shared ListView recipe and preserve expandable entry details.

@@ -1147,3 +1147,61 @@ retirement. Qualify both actual Showcase consumers, including live ordinary
 editing on the Property Editor tab and the captured root at the existing
 Workbench split boundary. The unchanged shared browser entry must compile
 against the same source.
+
+
+## 17. Closed Console construction
+
+**Status: Binding, additive construction adapter (2026-12-07).**
+
+The Showcase Console currently installs its configured Console and body by
+hand, wires ScrollArea content, and informs the Console of its own scroll
+child. It also retains a raw widget-tree slot just to append ordinary log
+lines. Provide the same consumed assembly and checked host projection as
+for the other closed widgets. The existing Console owns text, scrolling,
+interactions, and its layout effects. This addition does not adopt the
+draft HAL-305 or change the verified behavior guards in HAL-344.
+
+In halcyon::core::composition, console(value: Console) returns ConsoleRecipe.
+ConsoleRecipe and CapturedConsoleRecipe have private fields and implement
+the existing sealed Mount contract, with Output = () and
+WidgetHandle<Console> respectively. Both offer consuming with_flex(FlexParams)
+and with_z_order(i16), with the ordinary defaults of no flex override and
+zero z-order, and last-setting precedence. ConsoleRecipe::capture(self)
+selects the captured host output while retaining placement.
+
+Supply the original configured, unassembled Console. After ordinary
+shared phase and parent checks, obtain its ConsoleBody via create_body and
+create one ordinary ScrollArea::new_unwired. Enable its horizontal
+scrollbar only for the existing ConsoleOverflowMode::HorizontalScroll.
+ConsoleOverflowMode::Wrap keeps vertical scrolling only. Consult the Console
+configuration through its owner. No second overflow or scrollbar policy is
+added to the recipe. Keep the existing vertical scrollbar, ordinary
+ScrollArea translation and other defaults.
+
+Install the Console itself under the supplied parent. Install its
+ScrollArea as first and only direct child and ConsoleBody as the sole
+content of that ScrollArea, using internal default flex and zero z-order.
+Wire the real body as content once and connect the installed scroll child
+through the existing Console::set_scroll_area once, within the same
+structural mount and before first Layout. Keep ScrollArea's existing seal.
+Do not expose body or scroll handles, add a new binding capability, or
+change legacy direct construction, existing setters or lifecycle contracts.
+
+Both outputs use one private installation. Only capture() returns the
+actual host handle after complete wiring, under HAL-407. A returned capture
+error retires the new candidate subtree through the existing removal owner,
+propagates MountError::Access, and preserves unrelated mounts and siblings.
+The ordinary phase and parent refusals run before any role construction.
+Dropping the result leaves the widgets mounted and cannot retarget a
+retired handle.
+
+The recipe retains the supplied Console's buffer, overflow mode, policy,
+optional channel and presentation settings. In the actual Showcase, append
+the existing generated line through a checked Console host update and keep
+the existing host layout invalidation. Do not introduce a channel, scheduling,
+new source, or effect policy for Showcase. Preserve following the tail,
+manual scroll and review snapshot, resume, selection, wrapping, ANSI and
+all renderer and event behavior. Qualify both scroll modes, placement,
+checked identity and retirement, and the real native live/review/resume and
+remount path. Build the unchanged shared browser entry against the same
+source.

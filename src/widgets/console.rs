@@ -632,6 +632,10 @@ impl Console {
         self
     }
 
+    pub(crate) fn uses_horizontal_scroll(&self) -> bool {
+        self.state.borrow().config.overflow == ConsoleOverflowMode::HorizontalScroll
+    }
+
     /// Create the inner body widget (shares state via Rc).
     pub fn create_body(&self) -> ConsoleBody {
         ConsoleBody::new(Rc::clone(&self.state))

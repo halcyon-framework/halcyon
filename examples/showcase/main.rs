@@ -28,6 +28,7 @@ use halcyon::{
     utils::id::WidgetInternalId,
     widgets::{
         breadcrumbs::{Breadcrumbs, CrumbId},
+        console::Console,
         divider::Divider,
         gauge::Gauge,
         panel::Panel,
@@ -532,10 +533,8 @@ pub(crate) struct ShowcaseScreen {
     /// read during `Screen::update`. The thread never touches the
     /// widget tree (SPEC-HAL-002 Pillars B/F).
     proc_metrics:                   Option<Arc<Mutex<ProcSample>>>,
-    // Console tab streaming state (SPEC-HAL-305). `console_id` is the live
-    // Console node while the Console tab is mounted; the rest drive the line
-    // generator (see tab_console.rs).
-    console_id:                     Option<NodeId>,
+    // Streaming state for the mounted Console and its line generator.
+    console_handle:                 Option<WidgetHandle<Console>>,
     console_seed:                   u64,
     console_start:                  Instant,
     console_next_gen:               Instant,
@@ -617,7 +616,7 @@ impl ShowcaseScreen {
             live_data: None,
             live_data_tree_revision: Rc::new(Cell::new(0)),
             proc_metrics,
-            console_id: None,
+            console_handle: None,
             console_seed: 0xDEAD_BEEF,
             console_start: Instant::now(),
             console_next_gen: Instant::now(),
@@ -787,6 +786,7 @@ impl ShowcaseScreen {
         self.spark_value_label_ids.clear();
         self.progress_ids.clear();
         self.live_data = None;
+        self.console_handle = None;
         self.overlay_status_grid_id = None;
         self.overlay_toast_manager = None;
         self.overlay_menu_button_id = None;
