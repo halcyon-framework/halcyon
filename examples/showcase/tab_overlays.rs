@@ -13,6 +13,7 @@
 use halcyon::{
     core::{
         app::{ChildWindowAction, ChildWindowActionRegion, ChildWindowPaintContext, ChildWindowSceneState, ScreenContext, ScreenFrameContext},
+        composition::{mount, widget},
         event::{Event, EventPhase, FusedInputEvent, PointerButton},
         layout::{Constraints, EdgeInsets, FlexParams, LayoutResult},
         math::{RectF, Size, snap_to_physical},
@@ -120,16 +121,17 @@ mod tests {
     use super::*;
     use halcyon::{
         core::{
-            app::{AppContext, EngineTicker, TooltipRenderState, build_scene_with_appearance},
-            event::{InteractionDomains, WindowId},
+            app::{AppContext, EngineTicker, ModalStack, ScreenStack, TooltipRenderState, build_scene, build_scene_with_appearance},
+            event::{InteractionDomains, KeyboardAuthorityMode, WindowId},
             layout_transition::ActiveLayoutTransitions,
             math::Point,
-            scene::SceneNode,
+            scene::{SceneGraph, SceneNode},
             transition::TransitionLayer,
-            widget_tree::WidgetTree,
+            widget_tree::{WidgetAccessError, WidgetTree},
         },
         model::tooltip::{TooltipManager, TooltipTiming},
         platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::screen_host::ScreenHost,
     };
 
     fn leaves(nodes: &[SceneNode]) -> impl Iterator<Item = &SceneNode> {
@@ -142,6 +144,117 @@ mod tests {
                 _ => Box::new(std::iter::once(node)),
             }
         })
+    }
+
+    #[test]
+    fn showcase_overlay_targets_follow_the_section_mount() {
+        let theme = showcase_app_config(std::iter::empty()).theme;
+        let mut app = AppContext::new(theme.clone());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut screen = ShowcaseScreen::new();
+        screen.current_section = Section::Overlays;
+        let mount_section = |screen: &mut ShowcaseScreen, app: &mut AppContext, tree: &mut WidgetTree| {
+            let mut cx = ScreenFrameContext { app, tree, parent_node: root };
+            screen.mount(&mut cx, root)
+        };
+        let content = mount_section(&mut screen, &mut app, &mut tree);
+        let grid = screen.overlay_status_grid.clone().unwrap();
+        let button = screen.overlay_menu_button.clone().unwrap();
+        let grid_node = tree.resolve_widget(&grid).unwrap();
+        let button_node = tree.resolve_widget(&button).unwrap();
+        assert_eq!(tree.node(grid_node).unwrap().flex, FlexParams::fixed(148.0));
+        assert_eq!(tree.node(grid_node).unwrap().z_order, 9);
+        assert_eq!(tree.children(tree.parent(button_node).unwrap())[0], button_node);
+        assert!(tree.read_widget(&button, |button| button.hit_testable()).unwrap());
+        let label_children = tree.children(button_node);
+        assert_eq!(label_children.len(), 1);
+        assert!(tree.node(label_children[0]).unwrap().widget().as_any().is::<Label>());
+
+        let mut ticker = EngineTicker::new(Instant::now());
+        let mut layer = TransitionLayer::default();
+        let mut transitions = ActiveLayoutTransitions::default();
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let icons = halcyon::core::icons::builtin_registry();
+        let mut draw = |tree: &mut WidgetTree| {
+            ticker.begin_frame();
+            build_scene(
+                tree,
+                root,
+                Constraints::tight(Size::new(1000.0, 900.0)),
+                &theme,
+                &mut text,
+                &icons,
+                0,
+                0.0,
+                &mut layer,
+                &mut transitions,
+                None,
+                1.0,
+                None,
+                None,
+                false,
+                &mut Vec::new(),
+                None,
+                None,
+                KeyboardAuthorityMode::Navigation,
+            )
+        };
+        let has_text = |scene: &SceneGraph, expected: &str| leaves(&scene.root).any(|node| matches!(node, SceneNode::Text(label) if label.text == expected));
+        let initial = draw(&mut tree);
+        assert!(has_text(&initial, "No overlay action yet"));
+        let grid_rect = tree.get_absolute_paint_rect(grid_node).unwrap();
+        let button_rect = tree.get_absolute_paint_rect(button_node).unwrap();
+        assert!(button_rect.width > 0.0 && button_rect.height > 0.0);
+        assert!(!tree.node(grid_node).unwrap().dirty_paint);
+
+        let mut screens = ScreenStack::new();
+        let mut modals = ModalStack::new();
+        {
+            let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+            assert!(matches!(screen.overlay_menu_button_anchor(&mut cx), Some(Anchor::Rect(rect)) if rect == button_rect));
+            screen.push_showcase_toast(&mut cx);
+        }
+
+        screen.update(&mut tree);
+        let grid_entry = tree.node(grid_node).unwrap();
+        assert!(grid_entry.dirty_paint);
+        assert!(!grid_entry.dirty_layout);
+        let updated = draw(&mut tree);
+        assert!(has_text(&updated, "Toast pushed"));
+        assert_eq!(tree.get_absolute_paint_rect(grid_node).unwrap(), grid_rect);
+        assert_eq!(tree.get_absolute_paint_rect(button_node).unwrap(), button_rect);
+
+        let mut select_tab = |screen: &mut ShowcaseScreen, app: &mut AppContext, tree: &mut WidgetTree, section: Section| {
+            screen.tab_sink.set(Some(section.tab_id()));
+            let mut cx = ScreenContext::new(app, &mut screens, &mut modals, Some(tree));
+            screen.flush_pending_actions(&mut cx);
+            assert_eq!(screen.current_section, section);
+            assert!(screen.take_rebuild_flag());
+        };
+        select_tab(&mut screen, &mut app, &mut tree, Section::InputsAndControls);
+        tree.remove_node(content);
+        let other_content = mount_section(&mut screen, &mut app, &mut tree);
+        assert!(screen.overlay_status_grid.is_none());
+        assert!(screen.overlay_menu_button.is_none());
+        assert_eq!(tree.resolve_widget(&grid), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&button), Err(WidgetAccessError::RetiredMount));
+
+        select_tab(&mut screen, &mut app, &mut tree, Section::Overlays);
+        tree.remove_node(other_content);
+        mount_section(&mut screen, &mut app, &mut tree);
+        let fresh_grid = screen.overlay_status_grid.as_ref().unwrap();
+        let fresh_button = screen.overlay_menu_button.as_ref().unwrap();
+        assert_ne!(fresh_grid, &grid);
+        assert_ne!(fresh_button, &button);
+        assert!(tree.resolve_widget(fresh_grid).is_ok());
+        let fresh_button_node = tree.resolve_widget(fresh_button).unwrap();
+        assert_eq!(tree.resolve_widget(&grid), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&button), Err(WidgetAccessError::RetiredMount));
+        draw(&mut tree);
+        let fresh_rect = tree.get_absolute_paint_rect(fresh_button_node).unwrap();
+        let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+        assert!(matches!(screen.overlay_menu_button_anchor(&mut cx), Some(Anchor::Rect(rect)) if rect == fresh_rect));
     }
 
     #[test]
@@ -447,10 +560,10 @@ impl ShowcaseScreen {
 
         let button_row_a = cx.tree.add_child(overlay_buttons, Box::new(Flex::row().with_spacing(8.0)), None, 1);
         let menu_button_host = cx.tree.add_child(button_row_a, Box::new(Label::new("")), None, 0);
-        self.overlay_menu_button_id = Some(menu_button_host);
         let menu_button_label = cx.tree.add_child(menu_button_host, Box::new(Label::new("Open Context Menu")), None, 0);
         cx.tree
             .replace_widget_only(menu_button_host, Box::new(Button::new(menu_button_label).with_binding("overlay_open_context_menu", writer.clone())));
+        self.overlay_menu_button = Some(cx.tree.widget_handle::<Button>(menu_button_host).expect("Open Context Menu button mount"));
 
         let modal_button_host = cx.tree.add_child(button_row_a, Box::new(Label::new("")), None, 1);
         let modal_button_label = cx.tree.add_child(modal_button_host, Box::new(Label::new("Open Modal")), None, 0);
@@ -517,34 +630,28 @@ impl ShowcaseScreen {
 
         z = add_overlay_section(cx, outer, z, "Live state", "Active surfaces, child-window state, and queue counters in one aligned readout.");
         let child_state = self.overlay_child_state();
-        let live_grid = cx.tree.add_child(
-            outer,
-            Box::new(
-                StatusGrid::new(vec![
-                    StatusGridCell::new("MENU", menu_state),
-                    StatusGridCell::new("DIALOG", dialog_state),
-                    StatusGridCell::new("TOAST", toast_state),
-                    StatusGridCell::new("PARENT", "WindowId(0)"),
-                    StatusGridCell::new("CHILD", child_state.as_str()),
-                    StatusGridCell::new("VALUE", self.overlay_child_value.as_str()),
-                ])
-                .with_columns(3)
-                .with_wide_rows(vec![StatusGridWideRow::new("LAST ACTION", self.overlay_status.as_str())])
-                .with_metrics(vec![
-                    StatusGridMetric::new("PUSHED", toast_stats.total_pushed.to_string()),
-                    StatusGridMetric::new("QUEUE", toast_stats.queue_len.to_string()),
-                    StatusGridMetric::new("ACTIVE", toast_stats.active.to_string()),
-                    StatusGridMetric::new("VISIBLE", toast_stats.visible.to_string()),
-                    StatusGridMetric::new("DISMISSED", toast_stats.dismissed.to_string()),
-                    StatusGridMetric::new("FLUSHED", toast_stats.flushed_dismissed.to_string()),
-                ])
-                .with_selection_policy(TextSelectionPolicy::Enabled),
-            ),
-            None,
-            z,
-        );
-        self.overlay_status_grid_id = Some(live_grid);
-        cx.tree.set_flex(live_grid, FlexParams::fixed(148.0));
+        let live_grid = StatusGrid::new(vec![
+            StatusGridCell::new("MENU", menu_state),
+            StatusGridCell::new("DIALOG", dialog_state),
+            StatusGridCell::new("TOAST", toast_state),
+            StatusGridCell::new("PARENT", "WindowId(0)"),
+            StatusGridCell::new("CHILD", child_state.as_str()),
+            StatusGridCell::new("VALUE", self.overlay_child_value.as_str()),
+        ])
+        .with_columns(3)
+        .with_wide_rows(vec![StatusGridWideRow::new("LAST ACTION", self.overlay_status.as_str())])
+        .with_metrics(vec![
+            StatusGridMetric::new("PUSHED", toast_stats.total_pushed.to_string()),
+            StatusGridMetric::new("QUEUE", toast_stats.queue_len.to_string()),
+            StatusGridMetric::new("ACTIVE", toast_stats.active.to_string()),
+            StatusGridMetric::new("VISIBLE", toast_stats.visible.to_string()),
+            StatusGridMetric::new("DISMISSED", toast_stats.dismissed.to_string()),
+            StatusGridMetric::new("FLUSHED", toast_stats.flushed_dismissed.to_string()),
+        ])
+        .with_selection_policy(TextSelectionPolicy::Enabled);
+        let recipe = widget(live_grid).with_flex(FlexParams::fixed(148.0)).with_z_order(z).capture();
+        let handle = mount(cx.tree, outer, recipe).expect("Overlays status grid mount");
+        self.overlay_status_grid = Some(handle);
         z += 1;
         z = add_overlay_section_gap(cx, outer, z);
 
@@ -1077,8 +1184,9 @@ impl ShowcaseScreen {
     }
 
     fn overlay_menu_button_anchor(&self, cx: &mut ScreenContext<'_>) -> Option<Anchor> {
-        let node = self.overlay_menu_button_id?;
-        let rect = cx.tree.as_ref()?.get_absolute_paint_rect(node)?;
+        let tree = cx.tree.as_deref()?;
+        let node = tree.resolve_widget(self.overlay_menu_button.as_ref()?).ok()?;
+        let rect = tree.get_absolute_paint_rect(node)?;
         if rect.width <= 0.0 || rect.height <= 0.0 {
             return None;
         }
