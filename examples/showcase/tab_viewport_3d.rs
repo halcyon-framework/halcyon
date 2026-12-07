@@ -1177,7 +1177,7 @@ impl ShowcaseScreen {
         let writer = self.binder.writer();
         let mut fly = Switch::on(self.viewport_3d_fly).with_label("Fly camera");
         fly.set_binding("viewport_3d_fly", writer.clone());
-        self.viewport_3d_fly_control_id = Some(cx.tree.add_child(controls, Box::new(fly), None, 0));
+        self.viewport_3d_fly_control = Some(mount(cx.tree, controls, widget(fly).capture()).expect("Showcase Fly camera switch"));
 
         let mut projection = Switch::on(self.viewport_3d_orthographic).with_label("Orthographic");
         projection.set_binding("viewport_3d_orthographic", writer.clone());
@@ -1215,8 +1215,8 @@ impl ShowcaseScreen {
 
         match viewport {
             Ok(viewport) => {
-                let viewport_id = cx.tree.add_child(underlay, Box::new(viewport), None, 0);
-                self.viewport_3d_id = Some(viewport_id);
+                let viewport = mount(cx.tree, underlay, widget(viewport).capture()).expect("Showcase Viewport 3D");
+                let viewport_id = cx.tree.resolve_widget(&viewport).expect("current Showcase Viewport 3D");
                 halcyon::replace_widget!(
                     cx.tree,
                     underlay,
@@ -1226,6 +1226,7 @@ impl ShowcaseScreen {
                         .with_border(Color::from_hex(0x5C91AC), 1.0)
                         .with_radius(5.0)
                 );
+                self.viewport_3d = Some(viewport);
             }
             Err(error) => {
                 let error_id = cx
@@ -1282,7 +1283,7 @@ impl ShowcaseScreen {
 
     pub(super) fn update_viewport_3d(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
         let controls = self.viewport_3d_controls();
-        let Some(viewport_id) = self.viewport_3d_id else {
+        let Some(viewport) = &self.viewport_3d else {
             return;
         };
 
@@ -1291,45 +1292,50 @@ impl ShowcaseScreen {
             .viewport_3d_last_diagnostics
             .is_none_or(|last| now.duration_since(last) >= VIEWPORT_DIAGNOSTIC_INTERVAL);
 
-        let result = tree.node_mut(viewport_id).and_then(|node| {
-            node.widget_mut().as_any_mut().downcast_mut::<Viewport3DDemo>().map(|viewport| {
-                let control_change = viewport.sync_controls(controls);
-                let diagnostics = (control_change.request_changed || diagnostics_due).then(|| viewport.diagnostics());
-                let fly_keyboard_capture_pending = viewport.fly_keyboard_capture_pending();
-                #[cfg(feature = "render-audit")]
-                let cadence = diagnostics_due.then(|| viewport.cadence_diagnostics(now)).flatten();
-                #[cfg(feature = "render-audit")]
-                {
-                    (control_change, fly_keyboard_capture_pending, diagnostics, cadence)
-                }
-                #[cfg(not(feature = "render-audit"))]
-                {
-                    (control_change, fly_keyboard_capture_pending, diagnostics)
-                }
-            })
+        let result = tree.update_widget(viewport, |viewport, effects| {
+            let control_change = viewport.sync_controls(controls);
+            let diagnostics = (control_change.request_changed || diagnostics_due).then(|| viewport.diagnostics());
+            let fly_keyboard_capture_pending = viewport.fly_keyboard_capture_pending();
+            #[cfg(feature = "render-audit")]
+            let cadence = diagnostics_due.then(|| viewport.cadence_diagnostics(now)).flatten();
+            if control_change.request_changed {
+                effects.invalidate_paint();
+            }
+            #[cfg(feature = "render-audit")]
+            {
+                (control_change, fly_keyboard_capture_pending, diagnostics, cadence)
+            }
+            #[cfg(not(feature = "render-audit"))]
+            {
+                (control_change, fly_keyboard_capture_pending, diagnostics)
+            }
         });
         #[cfg(feature = "render-audit")]
-        let Some((control_change, fly_keyboard_capture_pending, diagnostics, cadence)) = result else {
+        let Ok((control_change, fly_keyboard_capture_pending, diagnostics, cadence)) = result else {
             return;
         };
         #[cfg(not(feature = "render-audit"))]
-        let Some((control_change, fly_keyboard_capture_pending, diagnostics)) = result else {
+        let Ok((control_change, fly_keyboard_capture_pending, diagnostics)) = result else {
             return;
         };
 
-        if control_change.request_changed {
-            tree.mark_paint_dirty(viewport_id);
-        }
-        if controls.fly && fly_keyboard_capture_pending {
-            let Some(fly_control_id) = self.viewport_3d_fly_control_id else {
+        let request_fly_entry = controls.fly && fly_keyboard_capture_pending;
+        if request_fly_entry || control_change.focus_transition_required {
+            let Some(fly_control) = &self.viewport_3d_fly_control else {
                 return;
             };
-            tree.defer_focus_sequence([fly_control_id, viewport_id]);
-        } else if control_change.focus_transition_required {
-            let Some(fly_control_id) = self.viewport_3d_fly_control_id else {
+            let Ok(fly_control_id) = tree.resolve_widget(fly_control) else {
                 return;
             };
-            tree.defer_focus_sequence([fly_control_id]);
+
+            if request_fly_entry {
+                let Ok(viewport_id) = tree.resolve_widget(viewport) else {
+                    return;
+                };
+                tree.defer_focus_sequence([fly_control_id, viewport_id]);
+            } else {
+                tree.defer_focus_sequence([fly_control_id]);
+            }
         }
         if diagnostics_due {
             self.viewport_3d_last_diagnostics = Some(now);

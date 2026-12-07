@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase 3D control targets** - Use typed mounts for the viewport and Fly camera switch in the existing update and focus paths.
+
 - **Showcase 3D readout widths** - Keep live diagnostics visible on the first layout and after switching tabs.
 
 - **Showcase 3D diagnostic handles** - Mount and update the live Viewport 3D readouts through typed handles.

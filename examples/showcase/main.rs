@@ -555,8 +555,8 @@ pub(crate) struct ShowcaseScreen {
     _plot_data_tx:                Option<crossbeam_channel::Sender<halcyon::plot::DataUpdate>>,
     #[cfg(not(target_arch = "wasm32"))]
     _plot_ticker_handle:          Option<std::thread::JoinHandle<()>>,
-    viewport_3d_id:               Option<NodeId>,
-    viewport_3d_fly_control_id:   Option<NodeId>,
+    viewport_3d:                  Option<WidgetHandle<tab_viewport_3d::Viewport3DDemo>>,
+    viewport_3d_fly_control:      Option<WidgetHandle<Switch>>,
     viewport_3d_readouts:         Option<tab_viewport_3d::ViewportReadouts>,
     viewport_3d_last_diagnostics: Option<Instant>,
     viewport_3d_fly:              bool,
@@ -631,8 +631,8 @@ impl ShowcaseScreen {
             _plot_data_tx: None,
             #[cfg(not(target_arch = "wasm32"))]
             _plot_ticker_handle: None,
-            viewport_3d_id: None,
-            viewport_3d_fly_control_id: None,
+            viewport_3d: None,
+            viewport_3d_fly_control: None,
             viewport_3d_readouts: None,
             viewport_3d_last_diagnostics: None,
             viewport_3d_fly: true,
@@ -727,8 +727,8 @@ impl ShowcaseScreen {
         self.overlay_status_grid = None;
         self.overlay_toast_manager = None;
         self.overlay_menu_button = None;
-        self.viewport_3d_id = None;
-        self.viewport_3d_fly_control_id = None;
+        self.viewport_3d = None;
+        self.viewport_3d_fly_control = None;
         self.viewport_3d_readouts = None;
 
         // Writer for the header theme toggle (read back in flush_pending_actions).
@@ -1667,6 +1667,7 @@ mod tests {
         let mut mounted = None;
         let mut previous_participants = Vec::new();
         let mut previous_plot_pool = None;
+        let mut retired_viewport_targets = None;
 
         for section in Section::all()
             .iter()
@@ -1684,6 +1685,11 @@ mod tests {
                 assert!(tree.children(parent).is_empty());
                 for &id in &previous_participants {
                     assert!(tree.find_node_by_widget_id(id).is_none());
+                }
+                if let Some((viewport, fly)) = screen.viewport_3d.as_ref().zip(screen.viewport_3d_fly_control.as_ref()) {
+                    assert_eq!(tree.resolve_widget(viewport), Err(WidgetAccessError::RetiredMount));
+                    assert_eq!(tree.resolve_widget(fly), Err(WidgetAccessError::RetiredMount));
+                    retired_viewport_targets = Some((viewport.clone(), fly.clone()));
                 }
             }
             let mut frame = ScreenFrameContext {
@@ -1719,8 +1725,39 @@ mod tests {
             };
             assert_eq!(participants.len(), expected, "{section:?}");
             assert!(participants.iter().all(|id| !previous_participants.contains(id)));
-            assert_eq!(screen.viewport_3d_id.is_some(), section == Section::Viewport3D);
+            assert_eq!(screen.viewport_3d.is_some(), section == Section::Viewport3D);
+            assert_eq!(screen.viewport_3d_fly_control.is_some(), section == Section::Viewport3D);
             assert_eq!(screen.plot_render_pool.is_some(), section == Section::Plot);
+            if let Some((viewport, fly)) = screen.viewport_3d.as_ref().zip(screen.viewport_3d_fly_control.as_ref()) {
+                let viewport_id = tree.resolve_widget(viewport).unwrap();
+                let fly_id = tree.resolve_widget(fly).unwrap();
+                let viewport_node = tree.node(viewport_id).unwrap();
+                let fly_node = tree.node(fly_id).unwrap();
+                assert_eq!(participants, [viewport_node.id()]);
+                assert!(tree.read_widget(viewport, |demo| demo.custom_render_admission().is_some()).unwrap());
+                assert_eq!(tree.read_widget(fly, Switch::is_on).unwrap(), screen.viewport_3d_fly);
+                for node in [viewport_node, fly_node] {
+                    assert_eq!(node.z_order, 0);
+                    assert_eq!(node.flex, FlexParams::default());
+                }
+
+                let underlay = tree.parent(viewport_id).unwrap();
+                let controls = tree.parent(fly_id).unwrap();
+                assert_eq!(tree.children(underlay), [viewport_id]);
+                assert!(tree.node(underlay).unwrap().widget().as_any().is::<Panel>());
+                assert_eq!(tree.node(underlay).unwrap().z_order, 4);
+                assert_eq!(tree.parent(controls), tree.parent(underlay));
+                assert_eq!(tree.node(controls).unwrap().z_order, 2);
+                assert_eq!(tree.children(controls).first(), Some(&fly_id));
+
+                if let Some((old_viewport, old_fly)) = &retired_viewport_targets {
+                    assert_ne!(viewport, old_viewport);
+                    assert_ne!(fly, old_fly);
+                    assert_eq!(tree.resolve_widget(old_viewport), Err(WidgetAccessError::RetiredMount));
+                    assert_eq!(tree.resolve_widget(old_fly), Err(WidgetAccessError::RetiredMount));
+                }
+            }
+
             previous_participants = participants;
             previous_plot_pool = screen.plot_render_pool.as_ref().map(Arc::downgrade);
             mounted = Some(panel);
