@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase Navigator composition** - Mount the existing asset grid through the shared vertical scroll-area API.
+
 - **ScrollArea consumer API** - Build ordinary vertical scroll areas together with their content before first layout.
 
 - **GroupBox consumer API** - Build ordinary single-content groups and their content together without placeholder widget replacement.

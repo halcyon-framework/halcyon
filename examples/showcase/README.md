@@ -31,7 +31,7 @@ follows the source and governing specifications.
 | List View | [tab_list_view.rs](tab_list_view.rs) |
 | Event Log | [tab_event_log.rs](tab_event_log.rs), configured EventLog handoff with the shared ListView recipe |
 | Console | [tab_console.rs](tab_console.rs), shared Console recipe with typed live line updates |
-| Navigator | [tab_navigator.rs](tab_navigator.rs) |
+| Navigator | [tab_navigator.rs](tab_navigator.rs) mounts the existing asset grid through the shared vertical ScrollArea recipe. |
 | Overlays and Windows | [tab_overlays.rs](tab_overlays.rs) mounts the outer ScrollArea through shared composition and uses typed mounts for the live status grid and context-menu button anchor. |
 | HF Data | [tab_live_data.rs](tab_live_data.rs), consumed ListView and TreeView recipes with typed live updates |
 | Workbench | [tab_workbench.rs](tab_workbench.rs), shared recipes for the Source, Preset and Pipeline tables and the Inspector |

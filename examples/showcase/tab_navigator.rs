@@ -3,6 +3,7 @@
 use halcyon::{
     core::{
         app::ScreenFrameContext,
+        composition::{mount, scroll_area, widget},
         layout::FlexParams,
         math::RectF,
         paint::{Color, LAYER_CONTENT},
@@ -14,7 +15,6 @@ use halcyon::{
             item_painter::ItemPainter,
             navigator::{Navigator, NavigatorConfig, NavigatorPolicy, NavigatorViewMode},
         },
-        scroll_area::ScrollArea,
         tabular_view::{
             ColumnId, RowId,
             data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
@@ -124,14 +124,64 @@ impl ShowcaseScreen {
         let navigator_id = cx.tree.add_child(parent, Box::new(navigator), None, 0);
         cx.tree.set_flex(navigator_id, FlexParams::flexible(1.0));
 
-        let scroll_area = ScrollArea::new_unwired().with_scrollbars(true);
-        let scroll_id = cx.tree.add_child(navigator_id, Box::new(scroll_area), None, 0);
-        let body_id = cx.tree.add_child(scroll_id, Box::new(body), None, 0);
+        mount(cx.tree, navigator_id, scroll_area(widget(body))).expect("Showcase Navigator scroll area");
+    }
+}
 
-        if let Some(node) = cx.tree.node_mut(scroll_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(body_id);
-            }
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use halcyon::{
+        core::{
+            app::{AppContext, Screen},
+            scroll_link::ScrollAxis,
+            widget_tree::WidgetTree,
+        },
+        widgets::{navigator::body::NavigatorBody, screen_host::ScreenHost, scroll_area::ScrollArea},
+    };
+
+    #[test]
+    fn showcase_navigator_mounts_the_original_body_in_its_vertical_scroll_area() {
+        let mut app = AppContext::new(showcase_app_config(std::iter::empty()).theme);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut screen = ShowcaseScreen::new();
+        screen.current_section = Section::Navigator;
+        Screen::mount(
+            &mut screen,
+            &mut ScreenFrameContext {
+                app:         &mut app,
+                tree:        &mut tree,
+                parent_node: root,
+            },
+        );
+
+        let mut navigators = tree.iter_nodes().filter(|(_, node)| node.widget().as_any().is::<Navigator<AssetGridSource>>());
+        let (navigator_id, navigator) = navigators.next().expect("mounted Showcase Navigator");
+        assert!(navigators.next().is_none());
+        assert_eq!(navigator.flex, FlexParams::flexible(1.0));
+        assert_eq!(navigator.z_order, 0);
+
+        let [scroll_id]: [NodeId; 1] = tree.children(navigator_id).try_into().expect("Navigator has one direct scroll area");
+        assert_eq!(tree.parent(scroll_id), Some(navigator_id));
+        let scroll_node = tree.node(scroll_id).unwrap();
+        let scroll = scroll_node.widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+        assert_eq!(scroll.supported_scroll_axis(), ScrollAxis::Vertical);
+
+        let body_id = scroll.content();
+        assert_eq!(tree.children(scroll_id), [body_id]);
+        assert_eq!(tree.parent(body_id), Some(scroll_id));
+        let body = tree.node(body_id).unwrap();
+        assert!(body.widget().as_any().is::<NavigatorBody<AssetGridSource>>());
+        assert_eq!(
+            tree.iter_nodes()
+                .filter(|(_, node)| node.widget().as_any().is::<NavigatorBody<AssetGridSource>>())
+                .count(),
+            1
+        );
+        for node in [scroll_node, body] {
+            assert_eq!(node.flex, FlexParams::default());
+            assert_eq!(node.z_order, 0);
         }
     }
 }
