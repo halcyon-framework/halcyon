@@ -7,7 +7,7 @@
 use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
-        composition::{flex, group_box, mount, scroll_area},
+        composition::{button, flex, group_box, mount, scroll_area, widget},
         event::FusedInputEvent,
         layout::{Alignment, ControlTrailingOrder, EdgeInsets, FlexParams},
         paint::Color,
@@ -231,6 +231,30 @@ mod command_button_tests {
                         })
                         .collect::<Vec<_>>();
                     let [stage, apply, rollback] = <[NodeId; 3]>::try_from(commands).unwrap();
+                    let caption_mounts = [stage, apply, rollback]
+                        .into_iter()
+                        .zip(["Stage", "Apply", "Rollback"])
+                        .enumerate()
+                        .map(|(index, (id, title))| {
+                            let host = tree.node(command_hosts[index]).unwrap();
+                            assert_eq!(host.z_order, index as i16);
+                            assert_eq!(host.flex, FlexParams::default());
+                            let node = tree.node(id).unwrap();
+                            assert_eq!(node.z_order, 0);
+                            assert_eq!(node.flex, FlexParams::default());
+                            let button = node.widget().as_any().downcast_ref::<Button>().unwrap();
+                            let [caption] = <[NodeId; 1]>::try_from(tree.children(id)).unwrap();
+                            assert_eq!(button.child, Some(caption));
+                            assert!(button.text.is_none());
+                            assert!(button.on_click.is_some());
+                            let node = tree.node(caption).unwrap();
+                            assert_eq!(node.z_order, 0);
+                            assert_eq!(node.flex, FlexParams::default());
+                            let handle = tree.widget_handle::<Label>(caption).unwrap();
+                            assert!(tree.read_widget(&handle, |label| label.text == title).unwrap());
+                            (id, caption, handle)
+                        })
+                        .collect::<Vec<_>>();
                     let mut domains = InteractionDomains::with_ui_interaction_policy(policy);
                     let mut router = EventRouter::new();
                     let mut bindings = BindingRegistry::new();
@@ -344,6 +368,10 @@ mod command_button_tests {
                         assert_eq!(current_caption.position, caption.position);
                         assert_eq!(tree.get_absolute_paint_rect(stage), Some(face));
                         assert_eq!([tree.get_absolute_paint_rect(apply), tree.get_absolute_paint_rect(rollback)], peers);
+                        for (button, caption, handle) in &caption_mounts {
+                            assert_eq!(tree.resolve_widget(handle), Ok(*caption));
+                            assert_eq!(tree.children(*button), [*caption]);
+                        }
                     }
                 }
             }
@@ -353,35 +381,41 @@ mod command_button_tests {
 
 impl ShowcaseScreen {
     fn add_command_buttons(cx: &mut ScreenFrameContext<'_>, btn_row: NodeId) {
-        let b1 = Self::add_tipped(cx, btn_row, 0, "Stage the pending configuration without applying", Box::new(Button::new(NodeId(0))));
-        let b1_label = cx.tree.add_child(b1, Box::new(Label::new("Stage")), None, 0);
-        halcyon::replace_widget!(
+        let stage = cx
+            .tree
+            .add_child(btn_row, Box::new(Tip::new("Stage the pending configuration without applying")), None, 0);
+        mount(
             cx.tree,
-            b1,
-            Button::new(b1_label).on_click(|| {
+            stage,
+            button(widget(Label::new("Stage"))).on_click(|| {
                 tracing::debug!("Stage clicked");
-            })
-        );
+            }),
+        )
+        .expect("Showcase Stage command");
 
-        let b2 = Self::add_tipped(cx, btn_row, 1, "Apply the staged configuration to the target", Box::new(Button::new(NodeId(0))));
-        let b2_label = cx.tree.add_child(b2, Box::new(Label::new("Apply")), None, 0);
-        halcyon::replace_widget!(
+        let apply = cx
+            .tree
+            .add_child(btn_row, Box::new(Tip::new("Apply the staged configuration to the target")), None, 1);
+        mount(
             cx.tree,
-            b2,
-            Button::new(b2_label).on_click(|| {
+            apply,
+            button(widget(Label::new("Apply"))).on_click(|| {
                 tracing::debug!("Apply clicked");
-            })
-        );
+            }),
+        )
+        .expect("Showcase Apply command");
 
-        let b3 = Self::add_tipped(cx, btn_row, 2, "Revert to the last applied configuration", Box::new(Button::new(NodeId(0))));
-        let b3_label = cx.tree.add_child(b3, Box::new(Label::new("Rollback")), None, 0);
-        halcyon::replace_widget!(
+        let rollback = cx
+            .tree
+            .add_child(btn_row, Box::new(Tip::new("Revert to the last applied configuration")), None, 2);
+        mount(
             cx.tree,
-            b3,
-            Button::new(b3_label).on_click(|| {
+            rollback,
+            button(widget(Label::new("Rollback"))).on_click(|| {
                 tracing::debug!("Rollback clicked");
-            })
-        );
+            }),
+        )
+        .expect("Showcase Rollback command");
     }
 
     fn mount_input_group(tree: &mut WidgetTree, parent: NodeId, z_order: i16, label: &str, content: Flex) -> NodeId {

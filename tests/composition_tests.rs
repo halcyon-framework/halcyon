@@ -2,7 +2,9 @@
 
 use halcyon::{
     core::{
-        composition::{Mount, MountError, build, console, flex, group_box, list_view, modal_frame, mount, property_editor, scroll_area, tree_view, widget},
+        composition::{
+            Mount, MountError, build, button, console, flex, group_box, list_view, modal_frame, mount, property_editor, scroll_area, tree_view, widget,
+        },
         layout::{Constraints, FlexParams, LayoutResult},
         math::RectF,
         paint::Color,
@@ -1033,6 +1035,170 @@ fn group_box_recipe_content_error_retires_only_its_candidate() {
     assert_eq!(tree.drain_pending_removals().len(), 4);
     assert_eq!(tree.children(root), [tree.resolve_widget(&sibling).unwrap()]);
     assert_eq!(tree.read_widget(&sibling, |label| label.text.clone()).unwrap(), "Existing");
+}
+
+#[test]
+fn button_recipe_binds_caption_output_and_activates_through_pointer_release() {
+    use halcyon::{
+        core::{
+            app::{EngineTicker, build_scene_with_appearance},
+            event::{FusedInputEvent, InteractionDomains, PointerButton, PointerDevice, WindowId},
+            event_router::EventRouter,
+            layout_transition::ActiveLayoutTransitions,
+            math::{Point, Size},
+            theme::Theme,
+            transition::TransitionLayer,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        runtime::binding_registry::BindingRegistry,
+    };
+    use std::time::Instant;
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::row().with_spacing(12.0)), None, 0);
+    let () = mount(&mut tree, root, button(widget(Label::new("Passive")))).unwrap();
+    let clicks = Rc::new(Cell::new(0));
+    let superseded = clicks.clone();
+    let active = clicks.clone();
+    let label = Label::new("Run");
+    let label_id = label.id();
+    let caption = mount(
+        &mut tree,
+        root,
+        button(widget(label).capture())
+            .on_click(move || superseded.set(superseded.get() + 100))
+            .on_click(move || active.set(active.get() + 1))
+            .with_flex(FlexParams::fixed(48.0))
+            .with_flex(FlexParams::fixed(72.0))
+            .with_z_order(-1)
+            .with_z_order(7),
+    )
+    .unwrap();
+
+    let [passive, configured] = <[NodeId; 2]>::try_from(tree.children(root)).unwrap();
+    let caption_node = tree.resolve_widget(&caption).unwrap();
+    let passive_node = tree.children(passive)[0];
+    for (host, child, placement, z_order, has_callback) in [
+        (passive, passive_node, FlexParams::default(), 0, false),
+        (configured, caption_node, FlexParams::fixed(72.0), 7, true),
+    ] {
+        let entry = tree.node(host).unwrap();
+        let button = entry.widget().as_any().downcast_ref::<Button>().unwrap();
+        assert_eq!(button.child, Some(child));
+        assert!(button.text.is_none());
+        assert_eq!(button.on_click.is_some(), has_callback);
+        assert_eq!(entry.flex, placement);
+        assert_eq!(entry.z_order, z_order);
+        assert_eq!(tree.children(host), [child]);
+        assert_eq!(tree.parent(child), Some(host));
+    }
+    assert_eq!(tree.node_count(), 5);
+    assert_eq!(tree.read_widget(&caption, Widget::id), Ok(label_id));
+    assert!(tree.read_widget(&caption, |label| label.text == "Run").unwrap());
+
+    let theme = Theme::light();
+    let mut text = FontManagerTextEngine::new_with_system_ui();
+    let mut domains = InteractionDomains::new();
+    EngineTicker::new(Instant::now()).begin_frame();
+    build_scene_with_appearance(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(240.0, 84.0)),
+        &theme,
+        &mut text,
+        &halcyon::core::icons::builtin_registry(),
+        0,
+        0.0,
+        &mut TransitionLayer::default(),
+        &mut ActiveLayoutTransitions::default(),
+        None,
+        1.0,
+        None,
+        None,
+        false,
+        &mut Vec::new(),
+        None,
+        &domains,
+        WindowId::PRIMARY,
+    );
+    let face = tree.get_absolute_paint_rect(configured).unwrap();
+    assert!(face.width > 0.0 && face.height > 0.0);
+    let pos = Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5);
+    assert_eq!(tree.hit_test(pos.x, pos.y).unwrap().widget_id, tree.node(configured).unwrap().id());
+
+    let mut router = EventRouter::new();
+    let mut bindings = BindingRegistry::new();
+    router.route_input_event(
+        &mut tree,
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        },
+        Some(root),
+        &mut text,
+        None,
+        domains.primary_state_mut(),
+        &mut bindings,
+    );
+    assert_eq!(clicks.get(), 0);
+    assert!(domains.primary_state().pointer_capture_manager.is_any_captured());
+    router.route_input_event(
+        &mut tree,
+        FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        },
+        Some(root),
+        &mut text,
+        None,
+        domains.primary_state_mut(),
+        &mut bindings,
+    );
+    assert_eq!(clicks.get(), 1);
+    assert!(!domains.primary_state().pointer_capture_manager.is_any_captured());
+    assert_eq!(tree.resolve_widget(&caption), Ok(caption_node));
+}
+
+#[test]
+fn button_recipe_caption_error_retires_only_its_candidate() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let sibling = mount(&mut tree, root, button(widget(Label::new("Existing")).capture())).unwrap();
+    let owner = tree.parent(tree.resolve_widget(&sibling).unwrap()).unwrap();
+    let valid = External::new();
+    let lifetime = (valid.mounts.clone(), valid.unmounts.clone(), valid.drops.clone());
+    let mut bad = External::new();
+    bad.refused_adapter = Some(Label::new("Refused"));
+    let mut caption_error = None;
+    let result = mount(
+        &mut tree,
+        root,
+        button(flex(
+            Flex::row(),
+            build(|scope| {
+                scope.mount(widget(valid).capture())?;
+                scope.mount(widget(bad).capture()).inspect_err(|error| {
+                    if let MountError::Access(error) = error {
+                        caption_error = Some(error.clone());
+                    }
+                })
+            }),
+        )),
+    );
+    assert!(matches!(caption_error, Some(WidgetAccessError::TypeMismatch { .. })));
+    assert_eq!(result.unwrap_err(), MountError::Access(caption_error.unwrap()));
+    assert_eq!((lifetime.0.get(), lifetime.1.get(), lifetime.2.get()), (1, 1, 1));
+    assert_eq!(tree.drain_pending_removals().len(), 4);
+    assert_eq!(tree.children(root), [owner]);
+    assert_eq!(tree.children(owner), [tree.resolve_widget(&sibling).unwrap()]);
+    assert!(tree.read_widget(&sibling, |label| label.text == "Existing").unwrap());
 }
 
 #[test]

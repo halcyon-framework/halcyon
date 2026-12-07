@@ -8,6 +8,8 @@ All notable changes to the Halcyon UI framework.
 
 - **Showcase Toast controls** - Keep the existing notification commands in a plain wrapping row without a toolbar background.
 
+- **Showcase command button composition** - Mount Stage, Apply and Rollback with their ordinary Label captions in one composition.
+
 - **Configured Showcase groups** - Mount the Gauges and Workbench groups with their existing explicit backgrounds and content.
 
 - **Showcase dashboard scrolling composition** - Mount the Gauges and Workbench transform wall with their actual vertical scroll content.

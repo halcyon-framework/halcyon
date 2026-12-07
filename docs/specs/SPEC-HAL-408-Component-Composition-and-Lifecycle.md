@@ -1408,3 +1408,62 @@ layout. Preserve all remaining control construction and behavior.
 Qualify both default and repeated override settings through the ordinary
 composition surface, and verify the actual assembled groups and their
 unchanged appearance and interaction through these Showcase consumers.
+
+
+## 21. Closed explicit-child Button construction
+
+**Status: Binding, additive construction adapter (2026-12-07).**
+
+The Showcase Inputs and Controls command row currently mounts each
+Button with a guessed child ID and replaces it after adding its Label.
+Replacing the Label path with Button::with_text is not an equivalent
+lowering. The unstyled standalone text path has a 40-logical-unit
+minimum caption width. Preserve the existing explicit child, measured
+caption and normal Button interaction contract.
+
+In halcyon::core::composition:
+
+```rust
+pub struct ButtonMountRecipe<R: Mount> { /* private fields */ }
+
+pub fn button<R: Mount>(caption: R) -> ButtonMountRecipe<R>;
+
+impl<R: Mount> ButtonMountRecipe<R> {
+    pub fn on_click<F: FnMut() + 'static>(self, callback: F) -> Self;
+    pub fn with_flex(self, params: FlexParams) -> Self;
+    pub fn with_z_order(self, z_order: i16) -> Self;
+}
+```
+
+The recipe owns its caption and an ordinary prospective Button. It
+implements the existing sealed Mount contract with Output = R::Output.
+A configured callback uses the existing Button::on_click policy, with
+no callback by default and the last setting taking precedence. Outer
+placement has the usual defaults and setting precedence.
+
+At the ordinary section 11 structural boundary, install one real
+ordinary Button under the supplied parent. It has no published child
+during this synchronous installation. Install the caption recipe's
+single root as its direct child and bind the actual installed root as
+the Button's existing explicit child once, before first Layout and
+before returning the caption's exact owned output. The private
+initializer differs from Button::new only by its as-yet unbound child.
+Do not install a dummy widget or node, replace the installed Button,
+scan to discover content, use the standalone text path, or expose a
+new public wiring or host capture. Preserve both existing public
+constructors and the Button's normal measurement, material, paint,
+focus and HAL-112 callback routing.
+
+On returned content error remove only the candidate Button and its
+remaining installed descendants. Apply the existing section 11 phase,
+ownership, publication and retirement rules. No alternate input path
+or recovery from arbitrary panics is introduced.
+
+Migrate only Stage, Apply and Rollback in the existing Showcase
+Inputs and Controls command row. Retain the same TooltipHost at each
+position, ordinary child Label, text, callback, placement, material,
+measurements and keyboard/pointer behavior. Verify both the real
+mounted relationship and ordinary routed activation, including the
+existing command-button geometry and focus witness and a normal
+native Showcase session. Compile the shared browser entry from the
+same source. Do not change any other button consumers.

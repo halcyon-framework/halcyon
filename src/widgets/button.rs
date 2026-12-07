@@ -481,13 +481,17 @@ impl Button {
     }
 
     pub fn new(child: NodeId) -> Self {
+        Self::new_explicit_child(Some(child))
+    }
+
+    pub(crate) fn new_explicit_child(explicit_child: Option<NodeId>) -> Self {
         Self {
             id:                          WidgetInternalId::new(),
             enabled:                     true,
             pointer_cursor:              false,
             keyboard_activation_retired: false,
             dialog_neighbors:            None,
-            child:                       Some(child),
+            child:                       explicit_child,
             text:                        None,
             typography:                  None,
             text_offset_y:               0.0,

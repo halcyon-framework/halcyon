@@ -36,6 +36,7 @@ use crate::{
         widget_tree::{ControlSubtreePlacement, NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
     widgets::{
+        button::Button,
         console::Console,
         flex::Flex,
         groupbox::GroupBox,
@@ -534,6 +535,81 @@ pub fn flex<C: Children>(layout: Flex, children: C) -> FlexRecipe<C> {
         children,
         params: None,
         z_order: 0,
+    }
+}
+
+/// An ordinary Button and its explicit caption recipe (HAL-408 §21).
+pub struct ButtonMountRecipe<R: Mount> {
+    button:  Button,
+    caption: R,
+    params:  Option<FlexParams>,
+    z_order: i16,
+}
+
+/// Prepare an ordinary Button that binds its single caption root during [`mount`].
+///
+/// The result is the caption recipe's owned output. Dropping it leaves the
+/// Button and caption mounted. A returned caption error removes the candidate
+/// Button and its descendants while preserving existing siblings.
+pub fn button<R: Mount>(caption: R) -> ButtonMountRecipe<R> {
+    ButtonMountRecipe {
+        button: Button::new_explicit_child(None),
+        caption,
+        params: None,
+        z_order: 0,
+    }
+}
+
+impl<R: Mount> ButtonMountRecipe<R> {
+    /// Set the callback for ordinary Button activation.
+    pub fn on_click<F: FnMut() + 'static>(mut self, callback: F) -> Self {
+        self.button = self.button.on_click(callback);
+        self
+    }
+
+    /// Set the Button's placement within its parent layout.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    /// Set the Button's outer z-order.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+}
+
+impl<R: Mount> Mount for ButtonMountRecipe<R> {
+    type Output = R::Output;
+}
+
+impl<R: Mount> private::Sealed for ButtonMountRecipe<R> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let host = private::insert(&mut cx, self.button, self.params, self.z_order);
+        match self.caption.install(private::Install { tree: cx.tree, parent: host }) {
+            Ok(caption) => {
+                let button = cx
+                    .tree
+                    .node_mut(host)
+                    .expect("HAL-408: installed Button host")
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<Button>()
+                    .expect("HAL-408: Button host type");
+                assert!(button.child.is_none(), "HAL-408: Button caption binds once during construction");
+                button.child = Some(caption.node);
+
+                Ok(private::Installed {
+                    node:   host,
+                    output: caption.output,
+                })
+            }
+            Err(error) => {
+                cx.tree.remove_node(host);
+                Err(error)
+            }
+        }
     }
 }
 

@@ -21,7 +21,7 @@ follows the source and governing specifications.
 
 | Showcase tab | Rust implementation |
 | --- | --- |
-| Inputs and Controls | [tab_inputs.rs](tab_inputs.rs) mounts the outer ScrollArea and each GroupBox with their content through shared composition. |
+| Inputs and Controls | [tab_inputs.rs](tab_inputs.rs) uses shared composition for the outer ScrollArea, the GroupBoxes and the captioned Stage, Apply and Rollback buttons. |
 | Gauges | [tab_display.rs](tab_display.rs) uses shared composition for the vertical scroll area, four tinted groups, System Metrics cards and System Status bars, with typed live updates. |
 | Plot | [tab_plot.rs](tab_plot.rs) |
 | Plot x4 | [tab_plot_grids.rs](tab_plot_grids.rs) |
