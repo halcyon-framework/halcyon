@@ -36,7 +36,7 @@ follows the source and governing specifications.
 | HF Data | [tab_live_data.rs](tab_live_data.rs), consumed ListView and TreeView recipes with typed live updates |
 | Workbench | [tab_workbench.rs](tab_workbench.rs), shared recipes for the Source, Preset and Pipeline tables and the Inspector |
 | Node Graph | [tab_node_graph.rs](tab_node_graph.rs) |
-| Viewport 3D | [tab_viewport_3d.rs](tab_viewport_3d.rs) |
+| Viewport 3D | [tab_viewport_3d.rs](tab_viewport_3d.rs) mounts and updates the live diagnostic readouts through typed handles. |
 | Bound Timeline | [temporal_demos/bound.rs](../temporal_demos/bound.rs) |
 | Timeline Strip | [temporal_demos/strip.rs](../temporal_demos/strip.rs) |
 | SpanTree | [temporal_demos/span_tree.rs](../temporal_demos/span_tree.rs) |

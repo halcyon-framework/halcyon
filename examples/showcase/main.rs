@@ -506,68 +506,64 @@ impl Widget for HostedSectionExtent {
 }
 
 pub(crate) struct ShowcaseScreen {
-    composition:                    ShowcaseComposition,
-    current_section:                Section,
-    active_temporal_demo:           Option<ActiveTemporalDemo>,
-    tab_sink:                       TabBarSink,
-    breadcrumb_sink:                BreadcrumbsSink,
+    composition:                  ShowcaseComposition,
+    current_section:              Section,
+    active_temporal_demo:         Option<ActiveTemporalDemo>,
+    tab_sink:                     TabBarSink,
+    breadcrumb_sink:              BreadcrumbsSink,
     /// Form bindings — currently the header theme toggle's "dark_mode" key.
-    binder:                         FormBinder,
-    engine:                         DataEngine,
-    update_count:                   u64,
-    last_update_rate_sample:        Instant,
-    updates_per_second:             f64,
-    needs_rebuild:                  bool,
-    chrome:                         Option<MountedChrome>,
+    binder:                       FormBinder,
+    engine:                       DataEngine,
+    update_count:                 u64,
+    last_update_rate_sample:      Instant,
+    updates_per_second:           f64,
+    needs_rebuild:                bool,
+    chrome:                       Option<MountedChrome>,
     /// Application-owned scroll restored when a tab switch mounts a new strip.
-    tab_scroll_x:                   f32,
+    tab_scroll_x:                 f32,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
-    fmt_val:                        Arc<dyn Fn(f64) -> String>,
-    gauge_ids:                      Vec<WidgetHandle<Gauge>>,
-    metric_cards:                   Vec<MountedMetricCard>,
-    status_bars:                    Vec<WidgetHandle<ProgressBar>>,
-    live_data_frame:                u64,
-    live_data:                      Option<MountedLiveData>,
-    live_data_tree_revision:        Rc<Cell<u64>>,
+    fmt_val:                      Arc<dyn Fn(f64) -> String>,
+    gauge_ids:                    Vec<WidgetHandle<Gauge>>,
+    metric_cards:                 Vec<MountedMetricCard>,
+    status_bars:                  Vec<WidgetHandle<ProgressBar>>,
+    live_data_frame:              u64,
+    live_data:                    Option<MountedLiveData>,
+    live_data_tree_revision:      Rc<Cell<u64>>,
     /// Latest process CPU/mem sample, written by the `sysinfo` sampler thread,
     /// read during `Screen::update`. The thread never touches the
     /// widget tree (SPEC-HAL-002 Pillars B/F).
-    proc_metrics:                   Option<Arc<Mutex<ProcSample>>>,
+    proc_metrics:                 Option<Arc<Mutex<ProcSample>>>,
     // Streaming state for the mounted Console and its line generator.
-    console_handle:                 Option<WidgetHandle<Console>>,
-    console_seed:                   u64,
-    console_start:                  Instant,
-    console_next_gen:               Instant,
-    console_burst_remaining:        u32,
-    overlay_context_menu:           Option<(halcyon::model::context_menu::ContextMenuHandle, halcyon::model::context_menu::SelectionSink)>,
-    overlay_status_grid:            Option<WidgetHandle<StatusGrid>>,
-    overlay_toast_manager:          Option<Rc<std::cell::RefCell<halcyon::model::toast::ToastManager>>>,
-    push_toast_enabled:             bool,
-    overlay_menu_button:            Option<WidgetHandle<Button>>,
-    overlay_dialog_handle:          Option<halcyon::model::dialog::DialogHandle>,
-    overlay_dialog_strict:          bool,
-    overlay_status:                 String,
-    overlay_child_window_id:        Option<WindowId>,
-    overlay_child_value:            String,
+    console_handle:               Option<WidgetHandle<Console>>,
+    console_seed:                 u64,
+    console_start:                Instant,
+    console_next_gen:             Instant,
+    console_burst_remaining:      u32,
+    overlay_context_menu:         Option<(halcyon::model::context_menu::ContextMenuHandle, halcyon::model::context_menu::SelectionSink)>,
+    overlay_status_grid:          Option<WidgetHandle<StatusGrid>>,
+    overlay_toast_manager:        Option<Rc<std::cell::RefCell<halcyon::model::toast::ToastManager>>>,
+    push_toast_enabled:           bool,
+    overlay_menu_button:          Option<WidgetHandle<Button>>,
+    overlay_dialog_handle:        Option<halcyon::model::dialog::DialogHandle>,
+    overlay_dialog_strict:        bool,
+    overlay_status:               String,
+    overlay_child_window_id:      Option<WindowId>,
+    overlay_child_value:          String,
     #[cfg(not(target_arch = "wasm32"))]
-    plot_render_pool:               Option<Arc<halcyon::plot::PlotRenderPool>>,
+    plot_render_pool:             Option<Arc<halcyon::plot::PlotRenderPool>>,
     #[cfg(not(target_arch = "wasm32"))]
-    _plot_data_tx:                  Option<crossbeam_channel::Sender<halcyon::plot::DataUpdate>>,
+    _plot_data_tx:                Option<crossbeam_channel::Sender<halcyon::plot::DataUpdate>>,
     #[cfg(not(target_arch = "wasm32"))]
-    _plot_ticker_handle:            Option<std::thread::JoinHandle<()>>,
-    viewport_3d_id:                 Option<NodeId>,
-    viewport_3d_fly_control_id:     Option<NodeId>,
-    viewport_3d_target_label_id:    Option<NodeId>,
-    viewport_3d_revision_label_id:  Option<NodeId>,
-    viewport_3d_lifecycle_label_id: Option<NodeId>,
-    #[cfg(feature = "render-audit")]
-    viewport_3d_cadence_label_ids:  [Option<NodeId>; 3],
-    viewport_3d_last_diagnostics:   Option<Instant>,
-    viewport_3d_fly:                bool,
-    viewport_3d_orthographic:       bool,
-    viewport_3d_msaa_4x:            bool,
-    viewport_3d_double_sided:       bool,
-    viewport_3d_transform_target:   Option<u32>,
+    _plot_ticker_handle:          Option<std::thread::JoinHandle<()>>,
+    viewport_3d_id:               Option<NodeId>,
+    viewport_3d_fly_control_id:   Option<NodeId>,
+    viewport_3d_readouts:         Option<tab_viewport_3d::ViewportReadouts>,
+    viewport_3d_last_diagnostics: Option<Instant>,
+    viewport_3d_fly:              bool,
+    viewport_3d_orthographic:     bool,
+    viewport_3d_msaa_4x:          bool,
+    viewport_3d_double_sided:     bool,
+    viewport_3d_transform_target: Option<u32>,
 }
 
 impl ShowcaseScreen {
@@ -637,11 +633,7 @@ impl ShowcaseScreen {
             _plot_ticker_handle: None,
             viewport_3d_id: None,
             viewport_3d_fly_control_id: None,
-            viewport_3d_target_label_id: None,
-            viewport_3d_revision_label_id: None,
-            viewport_3d_lifecycle_label_id: None,
-            #[cfg(feature = "render-audit")]
-            viewport_3d_cadence_label_ids: [None; 3],
+            viewport_3d_readouts: None,
             viewport_3d_last_diagnostics: None,
             viewport_3d_fly: true,
             viewport_3d_orthographic: false,
@@ -737,9 +729,7 @@ impl ShowcaseScreen {
         self.overlay_menu_button = None;
         self.viewport_3d_id = None;
         self.viewport_3d_fly_control_id = None;
-        self.viewport_3d_target_label_id = None;
-        self.viewport_3d_revision_label_id = None;
-        self.viewport_3d_lifecycle_label_id = None;
+        self.viewport_3d_readouts = None;
 
         // Writer for the header theme toggle (read back in flush_pending_actions).
         let theme_writer = self.binder.writer();

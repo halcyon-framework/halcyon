@@ -1140,13 +1140,17 @@ impl Widget for Viewport3DDemo {
     }
 }
 
+pub(super) struct ViewportReadouts {
+    target:    WidgetHandle<Label>,
+    revision:  WidgetHandle<Label>,
+    lifecycle: WidgetHandle<Label>,
+    #[cfg(feature = "render-audit")]
+    cadence:   [WidgetHandle<Label>; 3],
+}
+
 impl ShowcaseScreen {
     pub(super) fn build_viewport_3d(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         self.viewport_3d_last_diagnostics = None;
-        #[cfg(feature = "render-audit")]
-        {
-            self.viewport_3d_cadence_label_ids = [None; 3];
-        }
         let outer = cx
             .tree
             .add_child(parent, Box::new(Flex::column().with_spacing(6.0).with_padding(EdgeInsets::all(8.0))), None, 0);
@@ -1243,31 +1247,28 @@ impl ShowcaseScreen {
             None,
             5,
         );
-        self.viewport_3d_target_label_id =
-            Some(
-                cx.tree
-                    .add_child(outer, Box::new(Label::new("target: waiting for first custom-render preparation").with_size(11.0)), None, 6),
-            );
-        self.viewport_3d_revision_label_id = Some(
-            cx.tree
-                .add_child(outer, Box::new(Label::new("requested: —  |  committed: —").with_size(11.0)), None, 7),
-        );
-        self.viewport_3d_lifecycle_label_id =
-            Some(
-                cx.tree
-                    .add_child(outer, Box::new(Label::new("lifecycle: uninitialized · controller: ok").with_size(11.0)), None, 8),
-            );
+        let mut mount_readout = |text, z_order| {
+            mount(cx.tree, outer, widget(Label::new(text).with_size(11.0)).with_z_order(z_order).capture()).expect("Showcase Viewport 3D diagnostic readout")
+        };
+
+        let target = mount_readout("target: waiting for first custom-render preparation", 6);
+        let revision = mount_readout("requested: —  |  committed: —", 7);
+        let lifecycle = mount_readout("lifecycle: uninitialized · controller: ok", 8);
         #[cfg(feature = "render-audit")]
-        {
-            let initial = [
-                "cadence/s: admitted update 99999.9 · model revision 99999.9 · custom prepare 99999.9 · encode 99999.9",
-                "cadence/s: submit 99999.9 · swap 99999.9 · front publish 99999.9 · surface present call 99999.9 · renderer advance 99999.9",
-                "audit window: 9999 ms · unchanged 999999 · inactive 999999 · failed 999999 · equal model samples 999999",
-            ];
-            for (index, text) in initial.into_iter().enumerate() {
-                self.viewport_3d_cadence_label_ids[index] = Some(cx.tree.add_child(outer, Box::new(Label::new(text).with_size(11.0)), None, 9 + index as i16));
-            }
-        }
+        let cadence = [
+            (9, "cadence/s: admitted update 99999.9 · model revision 99999.9 · custom prepare 99999.9 · encode 99999.9"),
+            (10, "cadence/s: submit 99999.9 · swap 99999.9 · front publish 99999.9 · surface present call 99999.9 · renderer advance 99999.9"),
+            (11, "audit window: 9999 ms · unchanged 999999 · inactive 999999 · failed 999999 · equal model samples 999999"),
+        ]
+        .map(|(z_order, text)| mount_readout(text, z_order));
+
+        self.viewport_3d_readouts = Some(ViewportReadouts {
+            target,
+            revision,
+            lifecycle,
+            #[cfg(feature = "render-audit")]
+            cadence,
+        });
     }
 
     pub(super) fn update_viewport_3d(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
@@ -1324,15 +1325,18 @@ impl ShowcaseScreen {
         if diagnostics_due {
             self.viewport_3d_last_diagnostics = Some(now);
         }
-        if let Some(diagnostics) = diagnostics {
-            update_label(tree, self.viewport_3d_target_label_id, diagnostics[0].as_str());
-            update_label(tree, self.viewport_3d_revision_label_id, diagnostics[1].as_str());
-            update_label(tree, self.viewport_3d_lifecycle_label_id, diagnostics[2].as_str());
+        let Some(readouts) = &self.viewport_3d_readouts else {
+            return;
+        };
+        if let Some([target, revision, lifecycle]) = diagnostics {
+            let _ = update_label(tree, &readouts.target, &target);
+            let _ = update_label(tree, &readouts.revision, &revision);
+            let _ = update_label(tree, &readouts.lifecycle, &lifecycle);
         }
         #[cfg(feature = "render-audit")]
         if let Some(cadence) = cadence {
-            for (id, text) in self.viewport_3d_cadence_label_ids.into_iter().zip(cadence.iter()) {
-                update_label(tree, id, text);
+            for (handle, text) in readouts.cadence.iter().zip(&cadence) {
+                let _ = update_label(tree, handle, text);
             }
         }
     }
@@ -1348,23 +1352,13 @@ impl ShowcaseScreen {
     }
 }
 
-fn update_label(tree: &mut halcyon::core::widget_tree::WidgetTree, id: Option<NodeId>, text: &str) {
-    let Some(id) = id else {
-        return;
-    };
-    let updated = tree.node_mut(id).is_some_and(|node| {
-        node.widget_mut().as_any_mut().downcast_mut::<Label>().is_some_and(|label| {
-            if label.text == text {
-                false
-            } else {
-                label.set_text(text);
-                true
-            }
-        })
-    });
-    if updated {
-        tree.mark_paint_dirty(id);
-    }
+fn update_label(tree: &mut halcyon::core::widget_tree::WidgetTree, handle: &WidgetHandle<Label>, text: &str) -> Result<(), WidgetAccessError> {
+    tree.update_widget(handle, |label, effects| {
+        if label.text != text {
+            label.set_text(text);
+            effects.invalidate_paint();
+        }
+    })
 }
 
 fn tuple_diagnostic(tuple: &halcyon::three_d::Viewport3DTuple) -> String {
@@ -1759,6 +1753,136 @@ mod tests {
         three_d::WorldVector3,
     };
     use std::time::Instant;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn showcase_viewport_readouts_project_on_current_mounts_only() {
+        use halcyon::{
+            core::{
+                app::{EngineTicker, build_scene},
+                event::KeyboardAuthorityMode,
+                layout_transition::ActiveLayoutTransitions,
+                transition::TransitionLayer,
+            },
+            widgets::screen_host::ScreenHost,
+        };
+
+        fn handles(screen: &ShowcaseScreen) -> impl Iterator<Item = &WidgetHandle<Label>> {
+            let readouts = screen.viewport_3d_readouts.as_ref().unwrap();
+            let handles = [&readouts.target, &readouts.revision, &readouts.lifecycle].into_iter();
+            #[cfg(feature = "render-audit")]
+            let handles = handles.chain(&readouts.cadence);
+            handles
+        }
+
+        let theme = Theme::dark();
+        let mut app = AppContext::new(theme.clone());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut screen = ShowcaseScreen::new_dedicated();
+        screen.current_section = Section::Viewport3D;
+        let mount_section = |screen: &mut ShowcaseScreen, app: &mut AppContext, tree: &mut WidgetTree| {
+            Screen::mount(screen, &mut ScreenFrameContext { app, tree, parent_node: root });
+        };
+
+        mount_section(&mut screen, &mut app, &mut tree);
+        let mounted: Vec<_> = handles(&screen).cloned().collect();
+        let nodes: Vec<_> = mounted.iter().map(|handle| tree.resolve_widget(handle).unwrap()).collect();
+        let outer = tree.parent(nodes[0]).unwrap();
+        let roles = [
+            "target:",
+            "requested:",
+            "lifecycle:",
+            #[cfg(feature = "render-audit")]
+            "cadence/s: admitted update",
+            #[cfg(feature = "render-audit")]
+            "cadence/s: submit",
+            #[cfg(feature = "render-audit")]
+            "audit window:",
+        ];
+        let readout_nodes: Vec<_> = tree.children(outer).into_iter().filter(|&node| tree.node(node).unwrap().z_order >= 6).collect();
+        assert_eq!(nodes, readout_nodes);
+        assert_eq!(nodes.len(), roles.len());
+        for (index, ((handle, &node), role)) in mounted.iter().zip(&nodes).zip(roles).enumerate() {
+            let entry = tree.node(node).unwrap();
+            assert_eq!(tree.parent(node), Some(outer));
+            assert_eq!(entry.z_order, 6 + index as i16);
+            assert_eq!(entry.flex, FlexParams::default());
+            assert!(tree.read_widget(handle, |label| label.text.starts_with(role)).unwrap());
+        }
+
+        let mut text_engine = FontManagerTextEngine::new_with_system_ui();
+        let icons = halcyon::core::icons::builtin_registry();
+        let mut transitions = TransitionLayer::default();
+        let mut active = ActiveLayoutTransitions::default();
+        let mut ticker = EngineTicker::new(web_time::Instant::now());
+        let mut frame = |tree: &mut WidgetTree| {
+            ticker.begin_frame();
+            build_scene(
+                tree,
+                root,
+                Constraints::tight(Size::new(1200.0, 900.0)),
+                &theme,
+                &mut text_engine,
+                &icons,
+                0,
+                0.016,
+                &mut transitions,
+                &mut active,
+                None,
+                1.0,
+                None,
+                None,
+                false,
+                &mut Vec::new(),
+                None,
+                None,
+                KeyboardAuthorityMode::Navigation,
+            );
+        };
+
+        frame(&mut tree);
+        let texts = roles.map(|role| format!("{role} mounted projection"));
+        for (index, ((handle, &node), text)) in mounted.iter().zip(&nodes).zip(&texts).enumerate() {
+            let entry = tree.node(node).unwrap();
+            assert!(!entry.dirty_layout && !entry.dirty_paint);
+            update_label(&mut tree, handle, text).unwrap();
+            assert!(tree.read_widget(handle, |label| label.text == *text).unwrap());
+            let entry = tree.node(node).unwrap();
+            assert!(!entry.dirty_layout && entry.dirty_paint);
+            assert!(nodes[index + 1..].iter().all(|&sibling| !tree.node(sibling).unwrap().dirty_paint));
+            assert!(!tree.node(outer).unwrap().dirty_paint);
+        }
+
+        frame(&mut tree);
+        for ((handle, &node), text) in mounted.iter().zip(&nodes).zip(&texts) {
+            update_label(&mut tree, handle, text).unwrap();
+            let entry = tree.node(node).unwrap();
+            assert!(!entry.dirty_layout && !entry.dirty_paint);
+        }
+
+        let mut screens = ScreenStack::new();
+        let mut modals = ModalStack::new();
+        for section in [Section::InputsAndControls, Section::Viewport3D] {
+            screen.tab_sink.set(Some(section.tab_id()));
+            screen.flush_pending_actions(&mut ScreenContext::new(&mut app, &mut screens, &mut modals, None));
+            assert_eq!(screen.current_section, section);
+            assert!(screen.take_rebuild_flag());
+            let [panel]: [NodeId; 1] = tree.children(root).try_into().unwrap();
+            tree.remove_node(panel);
+            mount_section(&mut screen, &mut app, &mut tree);
+            assert_eq!(screen.viewport_3d_readouts.is_some(), section == Section::Viewport3D);
+        }
+
+        for ((old, fresh), text) in mounted.iter().zip(handles(&screen)).zip(&texts) {
+            assert_ne!(old, fresh);
+            let initial = tree.read_widget(fresh, |label| label.text.clone()).unwrap();
+            assert_eq!(update_label(&mut tree, old, text), Err(WidgetAccessError::RetiredMount));
+            assert!(tree.read_widget(fresh, |label| label.text == initial).unwrap());
+            update_label(&mut tree, fresh, text).unwrap();
+            assert!(tree.read_widget(fresh, |label| label.text == *text).unwrap());
+        }
+    }
 
     #[test]
     fn showcase_fly_capture_entry_remains_pending_until_router_acknowledges_it() {
