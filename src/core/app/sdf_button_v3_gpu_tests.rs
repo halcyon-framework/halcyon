@@ -243,18 +243,19 @@ impl ReferenceETrial {
         let gpu = self.renderer.gpu_resources();
         let (width, height) = compiled.plan().get_target(self.surface).unwrap().physical_size;
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("reference-E canonical Button pixels"),
-            size:            wgpu::Extent3d {
+            label:                          Some("reference-E canonical Button pixels"),
+            size:                           wgpu::Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let complete = compiled
             .submit_headless_for_test(&self.renderer, self.surface, &output.create_view(&Default::default()))
@@ -1242,18 +1243,19 @@ fn canonical_button_sdf_v3_press_release_publication_trace() {
     };
     let gpu = trial.renderer.gpu_resources();
     let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("V3 latency genuine sampled scene"),
-        size:            wgpu::Extent3d {
+        label:                          Some("V3 latency genuine sampled scene"),
+        size:                           wgpu::Extent3d {
             width:                 480,
             height:                200,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          gpu.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         gpu.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let view = output.create_view(&Default::default());
     let cold = Instant::now();
@@ -1723,18 +1725,19 @@ fn canonical_button_sdf_v3_resize_resource_trace() {
         let gpu = trial.renderer.gpu_resources();
         let extent = metrics.target_physical_extent;
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("SDF resize current target pixels"),
-            size:            wgpu::Extent3d {
+            label:                          Some("SDF resize current target pixels"),
+            size:                           wgpu::Extent3d {
                 width:                 extent.width,
                 height:                extent.height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let view = output.create_view(&Default::default());
         if visible {
@@ -2385,18 +2388,19 @@ fn canonical_button_sdf_scrollport_resize_trace() {
         let gpu = trial.renderer.gpu_resources();
         let extent = current.key.metrics().target_physical_extent;
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Button scrollport resize actual output"),
-            size:            wgpu::Extent3d {
+            label:                          Some("Button scrollport resize actual output"),
+            size:                           wgpu::Extent3d {
                 width:                 extent.width,
                 height:                extent.height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let view = output.create_view(&Default::default());
         if image.is_some() {
@@ -2781,18 +2785,19 @@ fn canonical_button_sdf_natural_tooltip_row_resize() {
         let gpu = trial.renderer.gpu_resources();
         let extent = metrics.target_physical_extent;
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("natural TooltipHost Button row actual output"),
-            size:            wgpu::Extent3d {
+            label:                          Some("natural TooltipHost Button row actual output"),
+            size:                           wgpu::Extent3d {
                 width:                 extent.width,
                 height:                extent.height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
         if binding.is_some() {
@@ -3474,18 +3479,19 @@ fn canonical_button_sdf_explicit_material_cost_trace() {
             .unwrap()
             .target_physical_extent;
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("explicit Button cost trace actual output"),
-            size:            wgpu::Extent3d {
+            label:                          Some("explicit Button cost trace actual output"),
+            size:                           wgpu::Extent3d {
                 width:                 extent.width,
                 height:                extent.height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
         if trial.harness.cache.sdf_scene_custody.references().is_empty() {
@@ -3890,18 +3896,19 @@ fn canonical_button_sdf_active_size_pending_preserves_generation_custody() {
     fn held_sampling(trial: &mut ReferenceETrial) -> impl Fn() -> bool + use<> {
         let gpu = trial.renderer.gpu_resources();
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("current Button plan held sampling completion"),
-            size:            wgpu::Extent3d {
+            label:                          Some("current Button plan held sampling completion"),
+            size:                           wgpu::Extent3d {
                 width:                 (240.0 * trial.scale) as u32,
                 height:                (100.0 * trial.scale) as u32,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         // Encode and submit while this exact compiled preparation is current.
         // Only its real completion observation stays held across later attempts.

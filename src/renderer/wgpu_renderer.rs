@@ -1578,7 +1578,7 @@ fn select_initial_surface_capabilities(capabilities: &wgpu::SurfaceCapabilities)
         .iter()
         .map(|capability| capability.format)
         .filter(|format| capabilities.formats.contains(format))
-        .find(|format| format.is_srgb())
+        .find(|format| *format != format.remove_srgb_suffix())
         .unwrap_or(first_format);
     let alpha_mode = capabilities.alpha_modes.first().copied().ok_or(RendererInitError::NoSurfaceAlphaModes)?;
     Ok((format, alpha_mode))
@@ -1683,6 +1683,7 @@ impl WgpuRenderer {
                 memory_hints:          Default::default(),
                 label:                 None,
                 trace:                 Default::default(),
+                default_queue:         Default::default(),
             })
             .await?;
 
@@ -1743,6 +1744,7 @@ impl WgpuRenderer {
                 memory_hints:          Default::default(),
                 label:                 None,
                 trace:                 Default::default(),
+                default_queue:         Default::default(),
             })
             .await
             .ok()?;
@@ -1796,6 +1798,7 @@ impl WgpuRenderer {
                 memory_hints:          Default::default(),
                 label:                 Some("R028 test-only hardware timestamp Device"),
                 trace:                 Default::default(),
+                default_queue:         Default::default(),
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -2872,7 +2875,9 @@ impl WgpuRenderer {
             _pad:    0.0,
         };
         self.stage_buffer_upload(self.text_globals_buffer.clone(), 0, bytemuck::bytes_of(&globals));
-        self.flush_staging_uploads();
+        if let Err(error) = self.flush_staging_uploads() {
+            tracing::error!(%error, "Text gamma upload failed");
+        }
     }
 
     /// SPEC-HAL-040 Stage 7: Central pipeline/bind group validation.
@@ -3169,6 +3174,7 @@ impl WgpuRenderer {
         reveal: impl FnOnce(),
     ) -> Result<(), SdfImageCustodyError> {
         self.submit_and_present_after(output, custody, Vec::new(), None, || {
+            #[cfg(not(target_arch = "wasm32"))]
             self.device
                 .poll(wgpu::PollType::wait_indefinitely())
                 .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
@@ -3183,6 +3189,9 @@ impl WgpuRenderer {
 
     pub(crate) fn submit_sdf_output_startup(&self, output: SdfRenderOutput, reveal: impl FnOnce()) -> Result<(), SdfFrameCustodyError> {
         self.submit_and_present_after(output.output, output.custody, output.presence, output.companion, || {
+            // WebGPU completion follows the existing queue Promise. Its canvas
+            // does not require the native window's blocking wait before reveal.
+            #[cfg(not(target_arch = "wasm32"))]
             self.device
                 .poll(wgpu::PollType::wait_indefinitely())
                 .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
@@ -3200,17 +3209,16 @@ impl WgpuRenderer {
         before_present: impl FnOnce(),
     ) -> Result<(), SdfImageCustodyError> {
         let (commands, surface_output) = output.into_submission_parts();
-        let submitted = self.submit_frame_command_with_receipt(commands, custody, || {
+        self.submit_frame_command_with_receipt(commands, custody, || {
             if let Some(companion) = companion {
                 companion.retire_submitted(&self.queue);
             }
-        });
-        if !presence.is_empty() {
-            // Register at the actual submit owner before presentation, including
-            // a typed post-submit SDF failure. No read lease escapes early.
-            crate::renderer::on_submitted_work_done(&self.queue, move || drop(presence));
-        }
-        submitted?;
+            if !presence.is_empty() {
+                // Register before the remaining fallible SDF receipts so these
+                // reads retain custody even if a later receipt fails.
+                crate::renderer::on_submitted_work_done(&self.queue, move || drop(presence));
+            }
+        })?;
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_submission();
         before_present();
@@ -3276,26 +3284,30 @@ impl WgpuRenderer {
         );
     }
 
-    fn flush_staging_uploads(&mut self) {
+    fn flush_staging_uploads(&mut self) -> Result<(), crate::renderer::RendererCompileError> {
         let Some(encoder) = self.staging_upload_encoder.take() else {
             debug_assert!(self.staging_upload_handles.is_empty());
-            return;
+            return Ok(());
         };
 
         let handles = std::mem::take(&mut self.staging_upload_handles);
         if handles.is_empty() {
-            return;
+            return Ok(());
         }
-
-        self.queue.submit(std::iter::once(encoder.finish()));
 
         let done = Arc::new(AtomicBool::new(false));
         let done_for_callback = done.clone();
+        self.pending_staging_submissions.push(PendingStagingSubmission { done, handles });
+        let submission = self.queue.submit(std::iter::once(encoder.finish()));
+        // A missing native acceptance must not recycle these allocations
+        // through a callback for some other queue submission.
+        if !cfg!(target_arch = "wasm32") && submission.is_none() {
+            return Err(crate::renderer::RendererCompileError::StagingSubmissionRejected);
+        }
         crate::renderer::on_submitted_work_done(&self.queue, move || {
             done_for_callback.store(true, Ordering::Release);
         });
-
-        self.pending_staging_submissions.push(PendingStagingSubmission { done, handles });
+        Ok(())
     }
 
     fn poll_staging_recycles(&mut self) {
@@ -5140,18 +5152,19 @@ impl WgpuRenderer {
         assert_eq!(rgba.len(), expected, "SPEC-HAL-263: RGBA8 data length mismatch: expected {}x{}x4={}, got {}", w, h, expected, rgba.len());
         let normalized = Self::normalize_straight_srgb_rgba8(rgba);
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Image Texture"),
-            size:            wgpu::Extent3d {
+            label:                          Some("Image Texture"),
+            size:                           wgpu::Extent3d {
                 width:                 w,
                 height:                h,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -5336,18 +5349,19 @@ impl WgpuRenderer {
             usage:    wgpu::BufferUsages::INDEX,
         });
         let target = self.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("SPEC-HAL-263A production image target"),
-            size:            wgpu::Extent3d {
+            label:                          Some("SPEC-HAL-263A production image target"),
+            size:                           wgpu::Extent3d {
                 width:                 SIZE,
                 height:                SIZE,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          self.surface_format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         self.surface_format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let padded_bytes_per_row = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -5487,18 +5501,19 @@ impl WgpuRenderer {
             usage:    wgpu::BufferUsages::INDEX,
         });
         let target = self.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("SPEC-HAL-266A production image coverage target"),
-            size:            wgpu::Extent3d {
+            label:                          Some("SPEC-HAL-266A production image coverage target"),
+            size:                           wgpu::Extent3d {
                 width:                 physical_extent.width,
                 height:                physical_extent.height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          self.surface_format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         self.surface_format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let padded_bytes_per_row = physical_extent
@@ -7281,7 +7296,7 @@ impl WgpuRenderer {
             });
         }
 
-        self.flush_staging_uploads();
+        self.flush_staging_uploads()?;
 
         // Remember batch layout for next frame diff
         self.last_batches = Some(combined_frame_batches);
@@ -7702,18 +7717,12 @@ impl WgpuRenderer {
             tracing::error!("HAL381 output requires canonical frame custody");
             return Vec::new();
         }
-        self.render_multi_owned(
-            compiled,
-            #[cfg(target_os = "macos")]
-            None,
-            Self::encode_compiled_target,
-        )
+        self.render_multi_owned(compiled, Self::encode_compiled_target)
     }
 
     fn render_multi_owned(
         &mut self,
         compiled: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
-        #[cfg(target_os = "macos")] mut watch_occlusion: Option<(SurfaceId, &mut bool)>,
         mut encode: impl FnMut(
             &Self,
             &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
@@ -7777,16 +7786,7 @@ impl WgpuRenderer {
                     tracing::warn!("SPEC-HAL-081B: Surface {:?} lost/outdated, skipping", surface_id);
                     continue;
                 }
-                Err(crate::renderer::RendererSurfaceError::Occluded) => {
-                    #[cfg(target_os = "macos")]
-                    if let Some((watched_surface, occluded)) = &mut watch_occlusion
-                        && *watched_surface == surface_id
-                    {
-                        **occluded = true;
-                    }
-                    continue;
-                }
-                Err(crate::renderer::RendererSurfaceError::Timeout) => continue,
+                Err(crate::renderer::RendererSurfaceError::Occluded | crate::renderer::RendererSurfaceError::Timeout) => continue,
                 Err(e) => {
                     // Fatal error - log and skip
                     tracing::error!("Surface {:?} error: {:?}", surface_id, e);
@@ -7821,36 +7821,18 @@ impl WgpuRenderer {
         outputs
     }
 
-    pub(crate) fn render_sdf_frame(
-        &mut self,
-        frame: SdfCompiledFrame,
-        #[cfg(target_os = "macos")] watch_occlusion: Option<(SurfaceId, &mut bool)>,
-    ) -> Result<Vec<SdfRenderOutput>, SdfFrameCustodyError> {
+    pub(crate) fn render_sdf_frame(&mut self, frame: SdfCompiledFrame) -> Result<Vec<SdfRenderOutput>, SdfFrameCustodyError> {
         let SdfCompiledFrame { plan, custody, companions } = frame;
         if let Some(companions) = companions {
-            return self.render_sdf_frame_with_companions(
-                plan,
-                custody,
-                companions,
-                #[cfg(target_os = "macos")]
-                watch_occlusion,
-            );
+            return self.render_sdf_frame_with_companions(plan, custody, companions);
         }
-        self.render_sdf_frame_outputs(
-            plan,
-            custody,
-            #[cfg(target_os = "macos")]
-            watch_occlusion,
-            Self::encode_compiled_target,
-            |_| None,
-        )
+        self.render_sdf_frame_outputs(plan, custody, Self::encode_compiled_target, |_| None)
     }
 
     fn render_sdf_frame_outputs(
         &mut self,
         plan: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
         custody: SdfSceneCustody,
-        #[cfg(target_os = "macos")] watch_occlusion: Option<(SurfaceId, &mut bool)>,
         encode: impl FnMut(
             &Self,
             &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
@@ -7862,12 +7844,7 @@ impl WgpuRenderer {
         let presence = plan.presence.clone();
         // Retained CPU references stay alive through all command encoding. A
         // failed/skipped target has no output; its queued use cancels normally.
-        let outputs = self.render_multi_owned(
-            plan,
-            #[cfg(target_os = "macos")]
-            watch_occlusion,
-            encode,
-        );
+        let outputs = self.render_multi_owned(plan, encode);
         outputs
             .into_iter()
             .map(|output| {

@@ -152,18 +152,19 @@ fn sdf_protected_image_registrar_rejects_unauthenticated_mutations() {
     }
     fn texture(device: &wgpu::Device) -> wgpu::Texture {
         device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("registrar collision fixture"),
-            size:            wgpu::Extent3d {
+            label:                          Some("registrar collision fixture"),
+            size:                           wgpu::Extent3d {
                 width:                 1,
                 height:                1,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         })
     }
 
@@ -296,18 +297,19 @@ fn window_surface_web_srgb_view_encodes_linear_colors_on_gpu() {
     for storage in [wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Bgra8Unorm] {
         let attachment = web_color_attachment_format(storage);
         let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Window sRGB alias color-transfer proof"),
-            size:            wgpu::Extent3d {
+            label:                          Some("Window sRGB alias color-transfer proof"),
+            size:                           wgpu::Extent3d {
                 width:                 1,
                 height:                1,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          storage,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[attachment],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         storage,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[attachment],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(attachment),
@@ -719,18 +721,19 @@ fn luminous_contour_front_opacity_metal_readback() {
         let vertices = buffer(bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX);
         let indices_buffer = buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX);
         let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("HAL358 front opacity proof"),
-            size:            wgpu::Extent3d {
+            label:                          Some("HAL358 front opacity proof"),
+            size:                           wgpu::Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          wgpu::TextureFormat::Rgba8Unorm,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         wgpu::TextureFormat::Rgba8Unorm,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let readback = renderer.device.create_buffer(&wgpu::BufferDescriptor {
             label:              None,

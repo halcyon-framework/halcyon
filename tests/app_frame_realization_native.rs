@@ -261,6 +261,7 @@ struct ProbeScreen {
     node:                  Option<NodeId>,
     stage:                 u8,
     first:                 Option<Arc<AppFrameRealization>>,
+    last_completed:        Option<AppFrameAttemptId>,
     started:               Instant,
     scale_proof:           bool,
     #[cfg(target_os = "macos")]
@@ -310,6 +311,11 @@ impl Screen for ProbeScreen {
             return;
         };
         assert!(Arc::ptr_eq(&receipt, &self.observer.latest().unwrap()));
+        // A real native visibility event can flush again before a new frame
+        // receipt replaces the one that already advanced this fixture.
+        if self.last_completed == Some(receipt.attempt_id()) {
+            return;
+        }
         if receipt.compile_outcome() != &AppFrameCompileOutcome::Compiled || receipt.surfaces().len() != 2 {
             return;
         }
@@ -477,6 +483,7 @@ impl Screen for ProbeScreen {
             main.presented_called(),
             secondary.presented_called(),
         );
+        self.last_completed = Some(receipt.attempt_id());
         #[cfg(windows)]
         if self.scale_proof && self.stage == 2 {
             self.stage = 3;
@@ -602,35 +609,74 @@ mod startup_native_proof {
         use objc2::runtime::AnyClass;
         use objc2_foundation::NSObjectProtocol;
 
-        let class = AnyClass::get("HalcyonStartupView").expect("native startup view class");
+        let class = AnyClass::get("HalcyonStartupView")?;
         let client = window.contentView().unwrap();
         // This observes the live main-thread AppKit view, whose children are NSViews.
         unsafe { client.subviews() }.iter_retained().find(|view| view.isKindOfClass(class))
     }
 
     #[cfg(target_os = "macos")]
-    fn assert_loading_view(window: &objc2_app_kit::NSWindow) {
-        use objc2::{ClassType, rc::Retained};
-        use objc2_app_kit::NSTextField;
-        use objc2_foundation::NSObjectProtocol;
+    fn assert_primary_hidden(title: &str) {
+        let window = owned_native_window(title);
+        assert!(!window.isVisible(), "the native primary must stay hidden until GPU completion");
+        assert!(loading_view(&window).is_none());
+    }
 
-        assert!(window.isVisible());
-        let client = window.contentView().unwrap();
-        let loading = loading_view(window).expect("loading view on the actual primary client");
-        assert_eq!(loading.frame(), client.bounds());
-        // The live loading view is a main-thread NSView with a native label.
-        let subviews = unsafe { loading.subviews() };
-        let mut labels = subviews.iter_retained();
-        let label = labels.next().expect("one native startup label");
-        assert!(labels.next().is_none());
-        assert!(label.isKindOfClass(NSTextField::class()));
-        // The class check establishes this live view's NSTextField type.
-        let label = unsafe { Retained::cast::<NSTextField>(label) };
-        assert_eq!(unsafe { label.stringValue() }.to_string(), "Loading…");
-        let frame = label.frame();
-        let bounds = loading.bounds();
-        assert!((frame.origin.x * 2.0 + frame.size.width - bounds.size.width).abs() <= 1.0);
-        assert!((frame.origin.y * 2.0 + frame.size.height - bounds.size.height).abs() <= 1.0);
+    #[cfg(target_os = "macos")]
+    #[derive(Clone)]
+    struct PrimaryStartupEvents {
+        title: String,
+        steps: Arc<Mutex<Vec<(&'static str, u64, u64)>>>,
+    }
+
+    #[cfg(target_os = "macos")]
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for PrimaryStartupEvents {
+        fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+            if event.metadata().target() != "halcyon::native_startup" {
+                return;
+            }
+            #[derive(Default)]
+            struct Fields {
+                step:    Option<&'static str>,
+                attempt: Option<u64>,
+                surface: Option<u64>,
+            }
+            impl tracing::field::Visit for Fields {
+                fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+
+                fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                    if field.name() == "event" {
+                        self.step = match value {
+                            "primary_gpu_completed" => Some("primary_gpu_completed"),
+                            "primary_revealed" => Some("primary_revealed"),
+                            "primary_present_called" => Some("primary_present_called"),
+                            _ => None,
+                        };
+                    }
+                }
+
+                fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+                    match field.name() {
+                        "attempt" => self.attempt = Some(value),
+                        "surface" => self.surface = Some(value),
+                        _ => {}
+                    }
+                }
+            }
+
+            let mut fields = Fields::default();
+            event.record(&mut fields);
+            if let Some(step) = fields.step {
+                let window = owned_native_window(&self.title);
+                let visible = window.isVisible();
+                assert_eq!(visible, step != "primary_gpu_completed", "{step}");
+                assert!(loading_view(&window).is_none());
+                let attempt = fields.attempt.expect("qualified startup attempt");
+                let surface = fields.surface.expect("qualified startup surface");
+                self.steps.lock().unwrap().push((step, attempt, surface));
+                println!("native startup {step}: attempt={attempt} surface={surface} visible={visible} loading=false");
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -638,7 +684,7 @@ mod startup_native_proof {
         let dir = std::path::Path::new("target/app-frame-realization-startup");
         std::fs::create_dir_all(dir).expect("startup proof output directory");
         let mode = if fullscreen { "fullscreen" } else { "windowed" };
-        let path = dir.join(format!("placeholder-{mode}-{stage}.png"));
+        let path = dir.join(format!("prepared-{mode}-{stage}.png"));
         let number = unsafe { window.windowNumber() }.to_string();
         assert!(
             std::process::Command::new("/usr/sbin/screencapture")
@@ -650,7 +696,12 @@ mod startup_native_proof {
         );
         let view = window.contentView().unwrap();
         let backing = unsafe { view.convertSizeToBacking(view.bounds().size) };
-        println!("native startup {stage}: capture={} client_width={} client_height={}", path.display(), backing.width.round(), backing.height.round());
+        println!(
+            "native startup {stage}: capture={} window={number} client_width={} client_height={}",
+            path.display(),
+            backing.width.round(),
+            backing.height.round()
+        );
     }
 
     #[derive(Default)]
@@ -659,8 +710,6 @@ mod startup_native_proof {
         painted_binding:     Option<ImageBindingIdentity>,
         entered_startup:     bool,
         pending_flushes:     usize,
-        #[cfg(target_os = "macos")]
-        captured_loading:    bool,
         #[cfg(target_os = "macos")]
         ready_attempt:       Option<AppFrameAttemptId>,
         #[cfg(target_os = "macos")]
@@ -733,6 +782,8 @@ mod startup_native_proof {
         node:       Option<NodeId>,
         stub:       ImageProbe,
         fullscreen: bool,
+        #[cfg(target_os = "macos")]
+        events:     PrimaryStartupEvents,
     }
 
     impl Screen for StartupScreen {
@@ -740,7 +791,7 @@ mod startup_native_proof {
             #[cfg(windows)]
             assert!(!primary_window_visible(&self.title), "on_enter must run hidden");
             #[cfg(target_os = "macos")]
-            assert_loading_view(&owned_native_window(&self.title));
+            assert_primary_hidden(&self.title);
             assert!(self.observer.latest().is_none());
             self.state.lock().unwrap().entered_startup = true;
             self.request = Some(
@@ -762,11 +813,17 @@ mod startup_native_proof {
         }
 
         fn startup_ready(&self) -> Result<bool, String> {
+            #[cfg(target_os = "macos")]
+            assert_primary_hidden(&self.title);
             let state = self.state.lock().unwrap();
             match &state.binding {
                 Some(binding) => binding
                     .availability()
-                    .map(|()| true)
+                    .map(|()| {
+                        #[cfg(target_os = "macos")]
+                        println!("native startup readiness: ready=true visible=false");
+                        true
+                    })
                     .map_err(|failure| format!("startup image unavailable: {failure:?}")),
                 None => Ok(false),
             }
@@ -781,14 +838,7 @@ mod startup_native_proof {
                 #[cfg(windows)]
                 assert!(!primary_window_visible(&self.title), "primary window became visible before ordinary image admission settled");
                 #[cfg(target_os = "macos")]
-                {
-                    let window = owned_native_window(&self.title);
-                    assert_loading_view(&window);
-                    if !state.captured_loading && window.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible) {
-                        capture(&window, self.fullscreen, "loading");
-                        state.captured_loading = true;
-                    }
-                }
+                assert_primary_hidden(&self.title);
                 match self
                     .request
                     .as_ref()
@@ -823,74 +873,66 @@ mod startup_native_proof {
             #[cfg(target_os = "macos")]
             let window = owned_native_window(&self.title);
             #[cfg(target_os = "macos")]
-            if loading_view(&window).is_some() {
-                assert_loading_view(&window);
-                return;
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(ready) = state.ready_attempt.filter(|_| !state.successor_requested) {
-                if receipt.attempt_id() == ready {
-                    return;
-                }
-                assert!(receipt.attempt_id().sequence() > ready.sequence());
-                if primary.output_produced() {
-                    assert!(primary.text_realization().unwrap().outcome().is_complete());
-                }
-                assert_eq!(primary.submitted(), primary.output_produced());
-                assert_eq!(primary.presented_called(), primary.output_produced());
-                capture(&window, self.fullscreen, "ready-before-successor");
-                println!(
-                    "native startup ready retained: attempt={} unchanged_attempt={} output={} submit={} present_called={}",
-                    ready.sequence(),
-                    receipt.attempt_id().sequence(),
-                    primary.output_produced(),
-                    primary.submitted(),
-                    primary.presented_called(),
-                );
-                state.successor_requested = true;
-                cx.tree.as_deref_mut().unwrap().mark_paint_dirty(self.node.unwrap());
-                return;
-            }
-            assert_eq!(receipt.compile_outcome(), &AppFrameCompileOutcome::Compiled);
-            assert!(primary.text_realization().unwrap().outcome().is_complete());
-            assert!(primary.output_produced());
-            assert!(primary.submitted());
-            assert!(primary.presented_called());
-            assert_eq!(state.painted_binding, Some(state.binding.as_ref().unwrap().identity()), "ready frame must paint the exact admitted image binding",);
+            let first = state.ready_attempt.is_none();
             #[cfg(windows)]
-            assert_first_visible_pixels(&self.title);
-            println!(
-                "app_frame_realization_startup_native: fullscreen={} pending_flushes={} attempt={} primary_visible=true primary_output=true submitted=true present_called=true",
-                self.fullscreen,
-                state.pending_flushes,
-                receipt.attempt_id().sequence(),
-            );
+            let first = true;
+            if first {
+                assert_eq!(receipt.compile_outcome(), &AppFrameCompileOutcome::Compiled);
+                assert!(primary.text_realization().unwrap().outcome().is_complete());
+                assert!(primary.output_produced());
+                assert!(primary.submitted());
+                assert!(primary.presented_called());
+                assert_eq!(state.painted_binding, Some(state.binding.as_ref().unwrap().identity()), "ready frame must paint the exact admitted image binding",);
+                #[cfg(windows)]
+                assert_first_visible_pixels(&self.title);
+                println!(
+                    "app_frame_realization_startup_native: fullscreen={} pending_flushes={} attempt={} primary_visible=true primary_output=true submitted=true present_called=true",
+                    self.fullscreen,
+                    state.pending_flushes,
+                    receipt.attempt_id().sequence(),
+                );
+            }
             #[cfg(target_os = "macos")]
             {
                 assert!(window.isVisible());
-                assert_eq!(window.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen), self.fullscreen);
-                assert!(state.captured_loading, "observed visible loading while the required image was pending");
-                if let Some(ready) = state.ready_attempt {
-                    if receipt.attempt_id() == ready {
-                        return;
+                assert!(loading_view(&window).is_none());
+                let attempt = receipt.attempt_id();
+                let surface = primary.surface_id().raw();
+                let expected = ["primary_gpu_completed", "primary_revealed", "primary_present_called"];
+                let ready = *state.ready_attempt.get_or_insert(attempt);
+                assert_eq!(*self.events.steps.lock().unwrap(), expected.map(|step| (step, ready.sequence(), surface)));
+                if !state.successor_requested {
+                    assert!(attempt.sequence() >= ready.sequence());
+                    if primary.output_produced() {
+                        assert!(primary.text_realization().unwrap().outcome().is_complete());
                     }
-                    assert!(receipt.attempt_id().sequence() > ready.sequence());
-                    assert!(state.successor_painted);
-                    if self.fullscreen {
-                        capture(&window, self.fullscreen, "successor");
-                    }
-                    println!("native startup successor: attempt={} output=true submit=true present_called=true loading=false", receipt.attempt_id().sequence());
-                } else {
-                    state.ready_attempt = Some(receipt.attempt_id());
-                    // Observe the fullscreen ready content on the next ordinary App
-                    // iteration before requesting the successor paint.
-                    if !self.fullscreen {
+                    assert_eq!(primary.submitted(), primary.output_produced());
+                    assert_eq!(primary.presented_called(), primary.output_produced());
+                    let fullscreen = window.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen);
+                    if fullscreen == self.fullscreen && window.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible) {
                         capture(&window, self.fullscreen, "ready");
+                        println!(
+                            "native startup first capture: fullscreen={fullscreen} presented_attempt={} observed_attempt={}",
+                            ready.sequence(),
+                            attempt.sequence()
+                        );
                         state.successor_requested = true;
                         cx.tree.as_deref_mut().unwrap().mark_paint_dirty(self.node.unwrap());
                     }
                     return;
                 }
+                if attempt == ready {
+                    return;
+                }
+                assert!(attempt.sequence() > ready.sequence());
+                assert!(state.successor_painted);
+                assert_eq!(receipt.compile_outcome(), &AppFrameCompileOutcome::Compiled);
+                assert!(primary.text_realization().unwrap().outcome().is_complete());
+                assert!(primary.output_produced());
+                assert!(primary.submitted());
+                assert!(primary.presented_called());
+                capture(&window, self.fullscreen, "successor");
+                println!("native startup successor: attempt={} output=true submit=true present_called=true loading=false", attempt.sequence());
             }
             state.done = true;
             cx.request_exit();
@@ -898,9 +940,19 @@ mod startup_native_proof {
     }
 
     pub fn run(fullscreen: bool) {
-        #[cfg(target_os = "macos")]
-        observe_native_startup();
         let title = format!("Halcyon startup native proof {} fullscreen={fullscreen}", std::process::id(),);
+        #[cfg(target_os = "macos")]
+        let events = {
+            use tracing_subscriber::{Layer, filter::Targets, prelude::*};
+
+            let events = PrimaryStartupEvents {
+                title: title.clone(),
+                steps: Arc::default(),
+            };
+            let filter = Targets::new().with_target("halcyon::native_startup", tracing::Level::DEBUG);
+            tracing_subscriber::registry().with(events.clone().with_filter(filter)).init();
+            events
+        };
         let config = AppConfig::new(&title).with_size(320.0, 180.0).with_fullscreen(fullscreen);
         #[cfg(target_os = "macos")]
         let config = config.with_theme(halcyon::core::theme::Theme::dark());
@@ -914,6 +966,8 @@ mod startup_native_proof {
             node: None,
             stub: ImageProbe::new(state.clone()),
             fullscreen,
+            #[cfg(target_os = "macos")]
+            events,
         };
         App::new(config).run(screen);
         let state = state.lock().unwrap();
@@ -4052,6 +4106,7 @@ fn main() {
         node: None,
         stage: 0,
         first: None,
+        last_completed: None,
         started: Instant::now(),
         scale_proof,
         #[cfg(target_os = "macos")]

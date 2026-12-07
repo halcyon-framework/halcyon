@@ -285,18 +285,19 @@ fn export_compact_input_scene(
     let gpu = renderer.gpu_resources();
     let (width, height) = compiled.get_target(surface).unwrap().physical_size;
     let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("compact input evidence"),
-        size:            wgpu::Extent3d {
+        label:                          Some("compact input evidence"),
+        size:                           wgpu::Extent3d {
             width,
             height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          gpu.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         gpu.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let render = renderer
         .encode_compiled_target_for_test(&compiled, surface, &output.create_view(&Default::default()))

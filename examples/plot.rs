@@ -464,7 +464,10 @@ impl App {
             }
         }
 
-        queue.submit(std::iter::once(encoder.finish()));
+        if queue.submit(std::iter::once(encoder.finish())).is_none() {
+            tracing::error!("Plot frame submission was rejected");
+            return;
+        }
         queue.present(output);
     }
 }
@@ -516,6 +519,7 @@ impl ApplicationHandler for App {
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             memory_hints:          Default::default(),
             trace:                 Default::default(),
+            default_queue:         Default::default(),
         }))
         .unwrap();
 
@@ -525,7 +529,7 @@ impl ApplicationHandler for App {
             .iter()
             .map(|capability| capability.format)
             .filter(|format| surface_caps.formats.contains(format))
-            .find(|f| f.is_srgb())
+            .find(|f| *f != f.remove_srgb_suffix())
             .unwrap_or(surface_caps.formats[0]);
 
         let config = wgpu::SurfaceConfiguration {

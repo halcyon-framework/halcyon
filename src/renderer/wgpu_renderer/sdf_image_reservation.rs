@@ -739,18 +739,19 @@ mod tests {
             retained_textures: Vec::new(),
         });
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("reservation queued collision"),
-            size:            wgpu::Extent3d {
+            label:                          Some("reservation queued collision"),
+            size:                           wgpu::Extent3d {
                 width:                 1,
                 height:                1,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         gpu.pending_registrations.lock().unwrap().push(PendingImageRegistration {
             texture_id: 3,

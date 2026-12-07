@@ -307,6 +307,7 @@ impl HudDepth3D {
             format,
             usage: usages,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
         let validation = pollster::block_on(validation_scope.pop());

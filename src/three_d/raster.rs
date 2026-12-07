@@ -450,18 +450,19 @@ impl GpuState3D {
         });
 
         let fallback_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Halcyon 3D Opaque White Fallback Texture"),
-            size:            wgpu::Extent3d {
+            label:                          Some("Halcyon 3D Opaque White Fallback Texture"),
+            size:                           wgpu::Extent3d {
                 width:                 1,
                 height:                1,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          wgpu::TextureFormat::Rgba8Unorm,
-            usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         wgpu::TextureFormat::Rgba8Unorm,
+            usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -1107,26 +1108,27 @@ impl DirectTarget3D {
         }
         #[cfg(any(test, feature = "test-harness"))]
         let creations = GpuCreations3D::default();
-        let make_depth = |size, layers, label| {
+        let make_depth = |size, layers, label, binding_dimension| {
             #[cfg(any(test, feature = "test-harness"))]
             creations.bump(2);
             gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label:           Some(label),
-                size:            wgpu::Extent3d {
+                label:                          Some(label),
+                size:                           wgpu::Extent3d {
                     width:                 size,
                     height:                size,
                     depth_or_array_layers: layers,
                 },
-                mip_level_count: 1,
-                sample_count:    1,
-                dimension:       wgpu::TextureDimension::D2,
-                format:          DEPTH_FORMAT,
-                usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-                view_formats:    &[],
+                mip_level_count:                1,
+                sample_count:                   1,
+                dimension:                      wgpu::TextureDimension::D2,
+                format:                         DEPTH_FORMAT,
+                usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+                view_formats:                   &[],
+                texture_binding_view_dimension: Some(binding_dimension),
             })
         };
-        let depth_2d = make_depth(1024, 7, "R025 fixed seven1024 depth layers");
-        let depth_cube = make_depth(512, 24, "R025 fixed four512 depth cubes");
+        let depth_2d = make_depth(1024, 7, "R025 fixed seven1024 depth layers", wgpu::TextureViewDimension::D2Array);
+        let depth_cube = make_depth(512, 24, "R025 fixed four512 depth cubes", wgpu::TextureViewDimension::CubeArray);
         #[cfg(any(test, feature = "test-harness"))]
         creations.bump(3);
         let sampled_2d = depth_2d.create_view(&wgpu::TextureViewDescriptor {
@@ -5155,18 +5157,19 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
         let (pipeline, pipeline_charge) = create_pipeline(&layout, "r028_isolated");
         let (observe_pipeline, observe_charge) = create_pipeline(&observed_layout, "r028_isolated_observe");
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("R028 isolated1920x1080 Rgba16Float scratch; no depth/resolve/front"),
-            size:            wgpu::Extent3d {
+            label:                          Some("R028 isolated1920x1080 Rgba16Float scratch; no depth/resolve/front"),
+            size:                           wgpu::Extent3d {
                 width:                 1920,
                 height:                1080,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    samples,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          wgpu::TextureFormat::Rgba16Float,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   samples,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         wgpu::TextureFormat::Rgba16Float,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let target_view = texture.create_view(&Default::default());
         let buffer = |label, size, usage| {
@@ -5468,24 +5471,25 @@ pub(crate) fn direct_compare_probe_for_test(
     let transforms = create_buffer("R025 probe Shadow1984", 1984, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
     let view = create_buffer("R025 probe source-qualified camera View80", 80, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
     let config = create_buffer("R025 bounded fixed-depth source configuration", 31 * align, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
-    let make_depth = |size, layers| {
+    let make_depth = |size, layers, binding_dimension| {
         gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("R025 full qualified comparison-fixture depth pool"),
-            size:            wgpu::Extent3d {
+            label:                          Some("R025 full qualified comparison-fixture depth pool"),
+            size:                           wgpu::Extent3d {
                 width:                 size,
                 height:                size,
                 depth_or_array_layers: layers,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          DEPTH_FORMAT,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         DEPTH_FORMAT,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats:                   &[],
+            texture_binding_view_dimension: Some(binding_dimension),
         })
     };
-    let depth_2d = make_depth(1024, 7);
-    let depth_cube = make_depth(512, 24);
+    let depth_2d = make_depth(1024, 7, wgpu::TextureViewDimension::D2Array);
+    let depth_cube = make_depth(512, 24, wgpu::TextureViewDimension::CubeArray);
     let sampled_2d = depth_2d.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()
@@ -5997,18 +6001,19 @@ pub(crate) fn indirect_probe_for_test(
         for role in roles {
             let (w, h, l, _) = role.dimensions();
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label:           Some("ARITHMETIC operand, not producer admission"),
-                size:            wgpu::Extent3d {
+                label:                          Some("ARITHMETIC operand, not producer admission"),
+                size:                           wgpu::Extent3d {
                     width:                 w,
                     height:                h,
                     depth_or_array_layers: l,
                 },
-                mip_level_count: 1,
-                sample_count:    1,
-                dimension:       wgpu::TextureDimension::D2,
-                format:          role.format(),
-                usage:           wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats:    &[],
+                mip_level_count:                1,
+                sample_count:                   1,
+                dimension:                      wgpu::TextureDimension::D2,
+                format:                         role.format(),
+                usage:                          wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats:                   &[],
+                texture_binding_view_dimension: None,
             });
             views.push(texture.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(role.view()),
@@ -7100,40 +7105,43 @@ pub(crate) fn render_headless_snapshot(
     let prepared = prepare_snapshot_raster(context, snapshot, model, view, render_origin, target)?;
     let raster_gpu = &prepared._raster_gpu;
     let back_texture = raster_gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("Halcyon 3D Headless Single-Sample Color"),
-        size:            target.extent,
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          target.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats:    &[],
+        label:                          Some("Halcyon 3D Headless Single-Sample Color"),
+        size:                           target.extent,
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         target.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let back_view = back_texture.create_view(&wgpu::TextureViewDescriptor::default());
     let multisample_texture = (target.sample_count == 4).then(|| {
         raster_gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Halcyon 3D Headless Private MSAA Color"),
-            size:            target.extent,
-            mip_level_count: 1,
-            sample_count:    target.sample_count,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          target.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            label:                          Some("Halcyon 3D Headless Private MSAA Color"),
+            size:                           target.extent,
+            mip_level_count:                1,
+            sample_count:                   target.sample_count,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         target.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         })
     });
     let multisample_view = multisample_texture
         .as_ref()
         .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
     let depth_texture = raster_gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("Halcyon 3D Headless Private Reverse-Z Depth"),
-        size:            target.extent,
-        mip_level_count: 1,
-        sample_count:    target.sample_count,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          DEPTH_FORMAT,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats:    &[],
+        label:                          Some("Halcyon 3D Headless Private Reverse-Z Depth"),
+        size:                           target.extent,
+        mip_level_count:                1,
+        sample_count:                   target.sample_count,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         DEPTH_FORMAT,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
     let mut encoder = raster_gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {

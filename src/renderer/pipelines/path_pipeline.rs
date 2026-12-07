@@ -795,6 +795,7 @@ mod tests {
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             memory_hints:          Default::default(),
             trace:                 Default::default(),
+            default_queue:         Default::default(),
         }))
         .ok()?;
 
@@ -986,18 +987,19 @@ mod tests {
 
         // Create a texture to render into
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Test Texture"),
-            size:            wgpu::Extent3d {
+            label:                          Some("Test Texture"),
+            size:                           wgpu::Extent3d {
                 width:                 64,
                 height:                64,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          wgpu::TextureFormat::Bgra8UnormSrgb,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         wgpu::TextureFormat::Bgra8UnormSrgb,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -1071,18 +1073,19 @@ mod tests {
 
         // Create a texture to render into
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Test Texture"),
-            size:            wgpu::Extent3d {
+            label:                          Some("Test Texture"),
+            size:                           wgpu::Extent3d {
                 width:                 64,
                 height:                64,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          wgpu::TextureFormat::Bgra8UnormSrgb,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         wgpu::TextureFormat::Bgra8UnormSrgb,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 

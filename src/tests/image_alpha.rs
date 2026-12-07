@@ -43,6 +43,7 @@ fn create_sampled_texture(gpu: &GpuResources, width: u32, height: u32, format: w
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     gpu.queue.write_texture(
         wgpu::TexelCopyTextureInfo {

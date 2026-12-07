@@ -2489,18 +2489,19 @@ impl Context3D {
             self.core.limits.policy.max_resident_texture_bytes,
         )?;
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Halcyon 3D Appearance Texture"),
-            size:            wgpu::Extent3d {
+            label:                          Some("Halcyon 3D Appearance Texture"),
+            size:                           wgpu::Extent3d {
                 width:                 descriptor.width(),
                 height:                descriptor.height(),
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          descriptor.format().as_wgpu(),
-            usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         descriptor.format().as_wgpu(),
+            usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -4157,18 +4158,19 @@ impl Context3D {
                 .texture_gpu_accounting
                 .reserve_resident_bytes(bytes, raster.resident_texture_bytes(), self.limits().policy.max_resident_texture_bytes)?;
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("R024 qualified immutable material source"),
-            size:            wgpu::Extent3d {
+            label:                          Some("R024 qualified immutable material source"),
+            size:                           wgpu::Extent3d {
                 width:                 descriptor.width(),
                 height:                descriptor.height(),
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          descriptor.format().as_wgpu(),
-            usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         descriptor.format().as_wgpu(),
+            usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
         let texture = Arc::new(MaterializedTexture {

@@ -13,7 +13,7 @@ use crate::{
     },
     renderer::glyph_atlas::{GlyphKey, GlyphMetrics},
 };
-use glyphon::{FontSystem, SwashCache, fontdb};
+use cosmic_text::{FontSystem, SwashCache, fontdb};
 
 /// Glyphon-based implementation of `NativeFontBackend`.
 ///
@@ -49,7 +49,7 @@ impl GlyphonBackend {
         let db = self.font_system.db();
         if let Some(face_info) = db.faces().next() {
             if let Some((source, _index)) = db.face_source(face_info.id) {
-                use glyphon::fontdb::Source;
+                use cosmic_text::fontdb::Source;
                 match source {
                     Source::Binary(arc) => {
                         self.font_data = Some(arc.as_ref().as_ref().to_vec());
@@ -112,7 +112,7 @@ impl GlyphonBackend {
         // Build cache key for swash
         let weight = ttf_parser::Face::parse(self.font_data.as_deref()?, 0).ok()?.weight().to_number();
         let (cache_key, _, _) =
-            glyphon::CacheKey::new(font_id, glyph_id as u16, physical_size, (0.0, 0.0), glyphon::Weight(weight), glyphon::cosmic_text::CacheKeyFlags::empty());
+            cosmic_text::CacheKey::new(font_id, glyph_id as u16, physical_size, (0.0, 0.0), cosmic_text::Weight(weight), cosmic_text::CacheKeyFlags::empty());
 
         // Rasterize using swash cache
         let image = self.swash_cache.get_image_uncached(&mut self.font_system, cache_key)?;
@@ -120,15 +120,15 @@ impl GlyphonBackend {
         let (width, height) = (image.placement.width as u32, image.placement.height as u32);
 
         let bitmap = match image.content {
-            glyphon::SwashContent::Mask => image.data.clone(),
-            glyphon::SwashContent::Color => {
+            cosmic_text::SwashContent::Mask => image.data.clone(),
+            cosmic_text::SwashContent::Color => {
                 let mut grayscale = Vec::with_capacity((width * height) as usize);
                 for chunk in image.data.chunks(4) {
                     grayscale.push(chunk.get(3).copied().unwrap_or(255));
                 }
                 grayscale
             }
-            glyphon::SwashContent::SubpixelMask => {
+            cosmic_text::SwashContent::SubpixelMask => {
                 let mut grayscale = Vec::with_capacity((width * height) as usize);
                 for chunk in image.data.chunks(3) {
                     let avg = (chunk[0] as u32 + chunk[1] as u32 + chunk[2] as u32) / 3;

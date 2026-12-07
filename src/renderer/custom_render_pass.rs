@@ -126,6 +126,7 @@ pub enum CustomRenderPassError {
     ZeroSizedTexture { width: u32, height: u32 },
     Destroyed,
     ContentPinned,
+    SubmissionRejected,
 }
 
 impl std::fmt::Display for CustomRenderPassError {
@@ -134,6 +135,7 @@ impl std::fmt::Display for CustomRenderPassError {
             Self::ZeroSizedTexture { width, height } => write!(f, "custom render pass texture size must be non-zero, got {}x{}", width, height),
             Self::Destroyed => write!(f, "custom render pass has been destroyed"),
             Self::ContentPinned => write!(f, "custom render back texture has a live content lease"),
+            Self::SubmissionRejected => write!(f, "custom render submission was rejected by the GPU queue"),
         }
     }
 }
@@ -602,7 +604,10 @@ impl CustomRenderPass {
             work:       [self.unadmitted_preparation.clone(), frame.unadmitted_preparation.clone()],
             registered: false,
         };
-        self.gpu.queue.submit(std::iter::once(frame.finish()));
+        let submission = self.gpu.queue.submit(std::iter::once(frame.finish()));
+        if !cfg!(target_arch = "wasm32") && submission.is_none() {
+            return Err(CustomRenderPassError::SubmissionRejected);
+        }
         preparation.register(&self.gpu.queue);
         #[cfg(test)]
         audit::record_submission();
@@ -692,6 +697,7 @@ impl CustomRenderPass {
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     }
 

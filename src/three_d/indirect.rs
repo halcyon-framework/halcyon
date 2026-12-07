@@ -395,18 +395,19 @@ impl Context3D {
         let charge = self.reserve_shadow_texture_bytes(bytes)?;
         let staging = self.reserve_dynamic_storage(0, 0, 0, bytes + std::mem::size_of::<EnvironmentGpu3D>() as u64)?;
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("R026 immutable qualified float asset"),
-            size:            wgpu::Extent3d {
+            label:                          Some("R026 immutable qualified float asset"),
+            size:                           wgpu::Extent3d {
                 width:                 w,
                 height:                h,
                 depth_or_array_layers: layers,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          source.data.role.format(),
-            usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         source.data.role.format(),
+            usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats:                   &[],
+            texture_binding_view_dimension: Some(source.data.role.view()),
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(source.data.role.view()),

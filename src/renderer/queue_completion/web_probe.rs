@@ -169,18 +169,19 @@ pub async fn queue_completion_device_loss_probe(delay_observer: bool) -> Result<
     let release = delay_observer.then(|| delay_loss_observation(raw.as_ref(), &genuine_lost));
 
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("queue completion image-admission witness"),
-        size:            wgpu::Extent3d {
+        label:                          Some("queue completion image-admission witness"),
+        size:                           wgpu::Extent3d {
             width:                 1,
             height:                1,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          wgpu::TextureFormat::Rgba8Unorm,
-        usage:           wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         wgpu::TextureFormat::Rgba8Unorm,
+        usage:                          wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let texture_id = 42;
     renderer.register_image_texture(texture_id, texture);

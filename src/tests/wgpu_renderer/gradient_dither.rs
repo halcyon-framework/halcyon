@@ -159,6 +159,7 @@ fn render(
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label:              Some("gradient readback"),

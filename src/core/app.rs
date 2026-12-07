@@ -5942,7 +5942,6 @@ fn finish_compiled_app_attempt(
     compiled: crate::renderer::sdf_frame_custody::SdfCompiledFrame,
     attempt: &mut CompiledAppAttempt,
     window: &winit::window::Window,
-    #[cfg(target_os = "macos")] startup_presentation: &mut Option<crate::platform::native_startup_macos::NativeStartupPresentation>,
     base_surface_id: SurfaceId,
     primary_startup_complete: &mut bool,
     required_text_faults: &mut RequiredTextFaultGuard,
@@ -5971,29 +5970,14 @@ fn finish_compiled_app_attempt(
         recorder.compiled_frame(&compiled);
     }
     let render_start = Instant::now();
-    #[cfg(target_os = "macos")]
-    let mut primary_occluded = false;
-    #[cfg(not(target_os = "macos"))]
-    let primary_occluded = false;
     let outputs = startup
-        .require_success(
-            "Render failed",
-            renderer.render_sdf_frame(
-                compiled,
-                #[cfg(target_os = "macos")]
-                startup.required.then_some((base_surface_id, &mut primary_occluded)),
-            ),
-        )
+        .require_success("Render failed", renderer.render_sdf_frame(compiled))
         .unwrap_or_else(|error| {
             tracing::error!(?error, "SDF output custody failed; frame cancelled before submission");
             Vec::new()
         });
-    if primary_occluded {
-        tracing::debug!(target: "halcyon::native_startup", event = "primary_acquisition_occluded",
-            attempt = attempt.id.sequence(), surface_id = ?base_surface_id);
-    } else {
-        startup.require_primary(outputs.iter().map(|output| output.surface_id()));
-    }
+    startup.require_primary(outputs.iter().map(|output| output.surface_id()));
+    let no_outputs = outputs.is_empty();
     let render_us = render_start.elapsed().as_micros();
     resize_profiler::add_render_time_us(render_us as u64);
     let submit_start = Instant::now();
@@ -6031,11 +6015,13 @@ fn finish_compiled_app_attempt(
             if let Err(error) = startup.require_success(
                 "Startup submission failed",
                 renderer.submit_sdf_output_startup(output, || {
-                    #[cfg(not(target_os = "macos"))]
-                    window.set_visible(true);
                     #[cfg(target_os = "macos")]
                     tracing::debug!(target: "halcyon::native_startup", event = "primary_gpu_completed",
-                        attempt = attempt.id.sequence(), ?surface_id);
+                        attempt = attempt.id.sequence(), surface = surface_id.raw());
+                    window.set_visible(true);
+                    #[cfg(target_os = "macos")]
+                    tracing::debug!(target: "halcyon::native_startup", event = "primary_revealed",
+                        attempt = attempt.id.sequence(), surface = surface_id.raw());
                 }),
             ) {
                 tracing::error!(?error, "Startup Image custody validation failed; target not presented");
@@ -6043,11 +6029,8 @@ fn finish_compiled_app_attempt(
             }
             crate::platform::window::finish_startup_visibility(window);
             #[cfg(target_os = "macos")]
-            {
-                tracing::debug!(target: "halcyon::native_startup", event = "primary_present_called",
-                    attempt = attempt.id.sequence(), ?surface_id);
-                drop(startup_presentation.take());
-            }
+            tracing::debug!(target: "halcyon::native_startup", event = "primary_present_called",
+                attempt = attempt.id.sequence(), surface = surface_id.raw());
             *primary_startup_complete = true;
         } else if let Some(child) = child_windows
             .values_mut()
@@ -6114,7 +6097,7 @@ fn finish_compiled_app_attempt(
     }
     let submit_us = submit_start.elapsed().as_micros();
     resize_profiler::add_submit_time_us(submit_us as u64);
-    let completed_frame = !primary_occluded || submitted_output;
+    let completed_frame = no_outputs || submitted_output;
     if completed_frame {
         renderer.advance_frame();
     }

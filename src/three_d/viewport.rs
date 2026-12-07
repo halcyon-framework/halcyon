@@ -658,26 +658,28 @@ impl Viewport3DTargetResources {
             false,
         )?;
         let depth_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Halcyon 3D Viewport Private Reverse-Z Depth"),
-            size:            extent,
-            mip_level_count: 1,
-            sample_count:    target.sample_count(),
-            dimension:       wgpu::TextureDimension::D2,
-            format:          DEPTH_FORMAT,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            label:                          Some("Halcyon 3D Viewport Private Reverse-Z Depth"),
+            size:                           extent,
+            mip_level_count:                1,
+            sample_count:                   target.sample_count(),
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         DEPTH_FORMAT,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let multisample_texture = (target.sample_count() == 4).then(|| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label:           Some("Halcyon 3D Viewport Private MSAA Color"),
-                size:            extent,
-                mip_level_count: 1,
-                sample_count:    4,
-                dimension:       wgpu::TextureDimension::D2,
-                format:          target.format(),
-                usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats:    &[],
+                label:                          Some("Halcyon 3D Viewport Private MSAA Color"),
+                size:                           extent,
+                mip_level_count:                1,
+                sample_count:                   4,
+                dimension:                      wgpu::TextureDimension::D2,
+                format:                         target.format(),
+                usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats:                   &[],
+                texture_binding_view_dimension: None,
             })
         });
         let multisample_view = multisample_texture

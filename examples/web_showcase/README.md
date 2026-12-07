@@ -74,7 +74,8 @@ Safari may limit page rendering updates to near 60fps. For higher refresh rates,
 open Safari Settings > Advanced, enable Show features for web developers, then in
 Feature Flags disable Prefer Page Rendering Updates near 60fps and restart Safari.
 
-- Native macOS uses SystemUI/CoreText; WASM uses embedded Inter and Glyphon/Swash.
+- Native macOS uses SystemUI/CoreText. WASM uses embedded Inter with cosmic-text
+  and Swash.
   The shared shaping engine does not make these fonts or rasterizers identical.
 - Standalone and Dedicated expose 16 browser tabs with the original IDs and order.
   Plot, Plot x4 and Plot x20 are available on native builds. Native Standalone and

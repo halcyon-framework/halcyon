@@ -7,7 +7,7 @@ use crate::{
     platform::font_loader::load_inter_font,
     renderer::glyph_atlas::GlyphMetrics,
 };
-use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, fontdb};
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, fontdb};
 use std::{
     collections::{HashMap, VecDeque},
     hash::{Hash, Hasher},
@@ -92,7 +92,7 @@ impl GlyphonTextEngine {
         if let Some(face_info) = db.faces().next() {
             if let Some((source, _index)) = db.face_source(face_info.id) {
                 // Extract bytes from fontdb Source
-                use glyphon::fontdb::Source;
+                use cosmic_text::fontdb::Source;
                 match source {
                     Source::Binary(arc) => {
                         self.font_data = Some(arc.as_ref().as_ref().to_vec());
@@ -181,7 +181,7 @@ impl GlyphonTextEngine {
     pub fn rasterize_glyph(&mut self, glyph_id: u32, font_id: fontdb::ID, font_size: f32, scale_factor: f32) -> Option<(Vec<u8>, GlyphMetrics)> {
         // Build cache key for swash using the font_id from glyphon shaping
         let physical_size = font_size * scale_factor;
-        let (cache_key, _, _) = glyphon::CacheKey::new(font_id, glyph_id as u16, physical_size, (0.0, 0.0), glyphon::cosmic_text::CacheKeyFlags::empty());
+        let (cache_key, _, _) = cosmic_text::CacheKey::new(font_id, glyph_id as u16, physical_size, (0.0, 0.0), cosmic_text::CacheKeyFlags::empty());
 
         // Rasterize using swash cache
         let image = self.swash_cache.get_image_uncached(&mut self.font_system, cache_key)?;
@@ -190,11 +190,11 @@ impl GlyphonTextEngine {
         let (width, height) = (image.placement.width as u32, image.placement.height as u32);
 
         let mut bitmap = match image.content {
-            glyphon::SwashContent::Mask => {
+            cosmic_text::SwashContent::Mask => {
                 // Already grayscale - use directly
                 image.data.clone()
             }
-            glyphon::SwashContent::Color => {
+            cosmic_text::SwashContent::Color => {
                 // Convert RGBA to grayscale alpha
                 let mut grayscale = Vec::with_capacity((width * height) as usize);
                 for chunk in image.data.chunks(4) {
@@ -203,7 +203,7 @@ impl GlyphonTextEngine {
                 }
                 grayscale
             }
-            glyphon::SwashContent::SubpixelMask => {
+            cosmic_text::SwashContent::SubpixelMask => {
                 // Convert RGB subpixel to grayscale
                 let mut grayscale = Vec::with_capacity((width * height) as usize);
                 for chunk in image.data.chunks(3) {

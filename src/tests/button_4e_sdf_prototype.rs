@@ -289,18 +289,19 @@ fn retained_coverage_replacement(renderer: &mut WgpuRenderer, gpu: &GpuResources
     let surface = compositor.create_surface(0, bounds, SceneKey::BASE);
     renderer.register_headless_render_target(surface, (320, 80), 1.0).unwrap();
     let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("same retained coverage observation target"),
-        size:            wgpu::Extent3d {
+        label:                          Some("same retained coverage observation target"),
+        size:                           wgpu::Extent3d {
             width:                 320,
             height:                80,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          gpu.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         gpu.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let first = harness.frame(&mut tree, root, Constraints::tight(extent), &theme, renderer.text_engine_mut(), &icons);
     let owner_before = harness.local_fragment(owner_id).unwrap();
@@ -538,18 +539,19 @@ fn button_4e_sdf_prototype_renders_rest() {
             .expect("scene must satisfy DrawPlan Build admission");
         let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("complete Image composition");
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("4E production Image composition readback"),
-            size:            wgpu::Extent3d {
+            label:                          Some("4E production Image composition readback"),
+            size:                           wgpu::Extent3d {
                 width: preview_width,
                 height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let command = renderer.encode_compiled_target_for_test(&compiled, surface, &output.create_view(&Default::default()));
         let Some(command) = command else {
@@ -687,18 +689,19 @@ fn button_4e_sdf_generation_custody_waits_for_sampling_completion() {
         let surface = compositor.create_surface(0, rect, SceneKey::BASE);
         renderer.register_headless_render_target(surface, (LOGICAL_WIDTH, LOGICAL_HEIGHT), 1.0).unwrap();
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("generation custody sampling target"),
-            size:            wgpu::Extent3d {
+            label:                          Some("generation custody sampling target"),
+            size:                           wgpu::Extent3d {
                 width:                 LOGICAL_WIDTH,
                 height:                LOGICAL_HEIGHT,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let cpu = generation.acquire();
         let mut scene = SceneBuilder::with_scale_factor(1.0);

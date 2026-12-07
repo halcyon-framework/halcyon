@@ -737,7 +737,11 @@ fn inspect_source_types(module: &Module, source: &str) -> Result<(), Appearance3
                     )
             }
             TypeInner::Sampler { comparison } => *comparison,
-            TypeInner::AccelerationStructure { .. } | TypeInner::RayQuery { .. } | TypeInner::CooperativeMatrix { .. } | TypeInner::BindingArray { .. } => true,
+            TypeInner::AccelerationStructure { .. }
+            | TypeInner::RayQuery { .. }
+            | TypeInner::HitObject
+            | TypeInner::CooperativeMatrix { .. }
+            | TypeInner::BindingArray { .. } => true,
         };
         if forbidden {
             let rule = if type_uses_optional_extension(&ty.inner) {
@@ -1375,10 +1379,9 @@ fn append_fragment_wrapper(module: &mut Module, appearance: Handle<Function>) ->
     // Preserve the exact finite bound without decimal rounding in WGSL backends.
     let largest_finite = append_expression(
         &mut function,
-        Expression::As {
-            expr:    largest_finite_bits,
-            kind:    ScalarKind::Float,
-            convert: None,
+        Expression::Bitcast {
+            expr: largest_finite_bits,
+            ty:   f32_ty,
         },
     );
     let magnitude = append_expression(

@@ -297,18 +297,19 @@ fn hal375_zero_view_keeps_ordinary_clipped_pixels_and_schedule() {
     let surface = compositor.create_surface(0, rect, SceneKey::BASE);
     renderer.register_headless_render_target(surface, (w, h), 1.0).unwrap();
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("HAL375 ordinary registered Image"),
-        size:            wgpu::Extent3d {
+        label:                          Some("HAL375 ordinary registered Image"),
+        size:                           wgpu::Extent3d {
             width:                 1,
             height:                1,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          wgpu::TextureFormat::Rgba8Unorm,
-        usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         wgpu::TextureFormat::Rgba8Unorm,
+        usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     gpu.queue.write_texture(
         texture.as_image_copy(),
@@ -429,6 +430,7 @@ fn hal375_canonical_depth_sample_usage_n1_n4() {
             format,
             usage: usages,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = depth.create_view(&Default::default());
         let depth_type = if n == 1 { "texture_depth_2d" } else { "texture_depth_multisampled_2d" };
@@ -508,7 +510,7 @@ fn hal375_canonical_depth_sample_usage_n1_n4() {
         encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, size);
         let error = pollster::block_on(validation_scope.pop());
         assert!(error.is_none(), "N{n} depth usage/load refused: {error:?}");
-        let submission = gpu.queue.submit(Some(encoder.finish()));
+        let submission = gpu.queue.submit(Some(encoder.finish())).expect("native depth readback submission");
         let slice = readback.slice(..);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         slice.map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
@@ -3936,18 +3938,19 @@ fn render_compiled_surface_center_pixel(
     let descriptor = compiled.get_target(surface_id).expect("compiled target must exist");
     let (width, height) = descriptor.physical_size;
     let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("retained composition output"),
-        size:            wgpu::Extent3d {
+        label:                          Some("retained composition output"),
+        size:                           wgpu::Extent3d {
             width,
             height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          gpu.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         gpu.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
     let render = renderer

@@ -19,6 +19,7 @@ pub(super) enum SdfImageCustodyError {
     Retired,
     IdentityMismatch,
     QueueMismatch,
+    SubmissionRejected,
     Unavailable(ImageBindingFailure),
     Admission(ImageAdmissionError),
     CounterOverflow,
@@ -591,18 +592,19 @@ mod tests {
         assert_eq!(first.uses.cpu.load(Ordering::Acquire), 2);
         assert_eq!(first_binding.availability(), Ok(()));
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("custody sampling target"),
-            size:            wgpu::Extent3d {
+            label:                          Some("custody sampling target"),
+            size:                           wgpu::Extent3d {
                 width:                 16,
                 height:                16,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let SamplingFrame { compiled, cpu } = frame;
         let command = renderer
@@ -719,18 +721,19 @@ mod active_replacement_writer_tests {
         let first_plan = SdfFramePlan::new(draw.clone(), first_custody);
         let late_plan = SdfFramePlan::new(draw, late_custody);
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("real replacement sampling output"),
-            size:            wgpu::Extent3d {
+            label:                          Some("real replacement sampling output"),
+            size:                           wgpu::Extent3d {
                 width:                 16,
                 height:                16,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let first_sampling_hold = record.generation.hold_sampling_observation_for_test();
         let first = renderer

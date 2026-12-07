@@ -22,6 +22,7 @@ fn metal_backend_conformance_gate_requires_an_actual_default_profile_device() {
         memory_hints:          Default::default(),
         label:                 Some("SPEC-HAL-355 Metal Conformance Gate"),
         trace:                 Default::default(),
+        default_queue:         Default::default(),
     }))
     .expect("SPEC-HAL-355 Metal conformance requires the exact baseline device profile");
     assert_eq!(device.features(), wgpu::Features::empty());

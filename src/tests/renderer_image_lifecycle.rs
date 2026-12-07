@@ -41,18 +41,19 @@ fn image_and_text_plan(renderer: &mut WgpuRenderer) -> (SurfaceId, DrawPlan<Mult
 fn create_external_sampled_texture(renderer: &WgpuRenderer) -> wgpu::Texture {
     let gpu = renderer.gpu_resources();
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("SPEC-HAL-263B nearest registration"),
-        size:            wgpu::Extent3d {
+        label:                          Some("SPEC-HAL-263B nearest registration"),
+        size:                           wgpu::Extent3d {
             width:                 2,
             height:                1,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     gpu.queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -81,18 +82,19 @@ fn encode_surface(renderer: &WgpuRenderer, compiled: &MultiTargetDrawPlan, surfa
     let descriptor = compiled.get_target(surface_id).expect("compiled image lifecycle target");
     let (width, height) = descriptor.physical_size;
     let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("SPEC-HAL-263B output"),
-        size:            wgpu::Extent3d {
+        label:                          Some("SPEC-HAL-263B output"),
+        size:                           wgpu::Extent3d {
             width,
             height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          gpu.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         gpu.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let command = renderer
         .encode_compiled_target_for_test(compiled, surface_id, &output.create_view(&wgpu::TextureViewDescriptor::default()))

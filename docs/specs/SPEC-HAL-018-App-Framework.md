@@ -629,6 +629,44 @@ deferral branch has not been exercised at native runtime. Native checks, five
 focused startup tests, and the WASM library check passed. Windows native
 runtime has not been requalified for this dependency selection.
 
+### 16.2. Prepared primary-window startup on macOS with published wgpu
+
+**Status: Accepted / Binding.** Restores the primary-window visibility rule in
+section 16 on macOS, using the published wgpu 31.0.1 line with the Metal fix from
+gfx-rs/wgpu #10302. It supersedes section 16.1 only for macOS primary startup
+presentation, first drawable availability, and the 30.0.2 dependency pin.
+
+Canonical App::run creates that same primary window hidden on the active macOS
+event loop. Keep it hidden through ordinary preparation, including required
+resource and modal settlement. Admit the ordinary attached Metal surface and
+canonical startup frame while hidden. Do not install or reveal the native
+loading presentation for this primary window.
+
+Use section 16's existing ready-primary-output gate. The renderer submits the
+original output and completes that GPU work. Its existing startup callback then
+reveals the window exactly once, and the renderer immediately presents the same
+retained surface texture. The primary startup latch still records successful
+presentation, not window allocation, readiness alone, a secondary output or a
+queue attempt. A ready attempt with no qualifying primary output or a failed
+submission follows section 16's existing fatal diagnostic while still hidden.
+Do not suspend a hidden primary awaiting a visibility notification it cannot
+receive. This is a prepared first-visible-frame guarantee, not a physical
+scanout claim.
+
+Keep the existing native window creation, requested fullscreen, obtained extent,
+App phases, target identity, per-target output custody, Metal transaction
+presentation and batch settlement. No new window, surface, scheduler, polling,
+forced resize, or transport bypass is introduced. Visible low-level windows,
+secondary startup (including HAL-411 retained views), post-reveal occlusion,
+and non-macOS behavior retain their existing contracts.
+
+Qualification uses the published backend: observe windowed and fullscreen
+primary startup hidden through actual preparation and GPU completion, followed
+by reveal, real Present and ordinary successor output; verify two real native
+windows and continued output/retirement of secondary targets. Measure or report
+only the presentation facts actually observed. Record the dependency and
+behavior changes in the normal changelog.
+
 # 17. App-local UI Scale — Accepted Scoped Addition (2026-10-16)
 
 **Author:** JC. **Status:** Accepted / Binding; implementation proof pending.

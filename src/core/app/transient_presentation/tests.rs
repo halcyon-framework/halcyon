@@ -191,18 +191,19 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
     renderer.register_headless_render_target(surface, (800, 600), 1.0).unwrap();
     let device = renderer.device();
     let output = device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("Exchange execution acceptance"),
-        size:            wgpu::Extent3d {
+        label:                          Some("Exchange execution acceptance"),
+        size:                           wgpu::Extent3d {
             width:                 800,
             height:                600,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          renderer.surface_format(),
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         renderer.surface_format(),
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let view = output.create_view(&wgpu::TextureViewDescriptor::default());
     let mut fixture = Fixture::new(true);

@@ -416,18 +416,19 @@ fn fs_main() -> @location(0) vec4<f32> {
         }],
     });
     let sampled_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("custom render same-queue sampled output"),
-        size:            wgpu::Extent3d {
+        label:                          Some("custom render same-queue sampled output"),
+        size:                           wgpu::Extent3d {
             width:                 1,
             height:                1,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          gpu.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         gpu.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let sampled_view = sampled_texture.create_view(&wgpu::TextureViewDescriptor::default());
     let output = gpu.device.create_buffer(&wgpu::BufferDescriptor {

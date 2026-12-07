@@ -169,6 +169,7 @@ pub enum FrostedGlassCompileRefusal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RendererCompileError {
     Surface(crate::renderer::RendererSurfaceError),
+    StagingSubmissionRejected,
     FrostedGlass {
         surface_id: SurfaceId,
         node_key:   Option<SceneNodeKey>,
@@ -184,6 +185,7 @@ impl std::fmt::Display for RendererCompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Surface(e) => write!(f, "Surface Compile: {e}"),
+            Self::StagingSubmissionRejected => write!(f, "Renderer staging uploads were rejected by the GPU queue"),
             Self::FrostedGlass { surface_id, node_key, reason } => write!(f, "HAL385 Compile refused surface={surface_id:?} key={node_key:?}: {reason:?}"),
             Self::Bloom { surface_id, node_key, reason } => write!(f, "HAL395 Compile refused surface={surface_id:?} key={node_key:?}: {reason:?}"),
         }

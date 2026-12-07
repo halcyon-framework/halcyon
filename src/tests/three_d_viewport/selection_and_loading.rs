@@ -1444,7 +1444,7 @@ fn hal374_exclusive_output_one_rounded_clip_and_real_compiled_retirement_n1_n4()
         let clip = 1. - h * h * (3. - 2. * h);
         assert!(clip > 0. && clip < 1.);
         let encode = |v: f32| {
-            if gpu.format.is_srgb() {
+            if gpu.format != gpu.format.remove_srgb_suffix() {
                 if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1. / 2.4) - 0.055 }
             } else {
                 v
@@ -1775,18 +1775,19 @@ fn read_surface_pixels(
 ) -> Vec<[u8; 4]> {
     let gpu = renderer.gpu_resources();
     let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("HAL381 production UI endpoint readback"),
-        size:            wgpu::Extent3d {
+        label:                          Some("HAL381 production UI endpoint readback"),
+        size:                           wgpu::Extent3d {
             width:                 w,
             height:                h,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          gpu.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         gpu.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let render = encode(&output.create_view(&Default::default())).unwrap();
     let pitch = (w * 4).div_ceil(256) * 256;
@@ -1909,7 +1910,7 @@ fn hal381_one_clip_terminal_matches_true_front_at_fractional_rounded_edge_n1_n4(
         assert!(maximum <= 2, "N{n} endpoint channel difference {maximum}");
         let decode = |v: u8| {
             let v = f32::from(v) / 255.0;
-            if renderer.gpu_resources().format.is_srgb() {
+            if renderer.gpu_resources().format != renderer.gpu_resources().format.remove_srgb_suffix() {
                 if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
             } else {
                 v

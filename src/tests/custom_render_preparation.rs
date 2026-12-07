@@ -665,18 +665,19 @@ mod plot_resize_pending {
     fn plot_output_texture(renderer: &WgpuRenderer, label: &str) -> wgpu::Texture {
         let gpu = renderer.gpu_resources();
         gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some(label),
-            size:            wgpu::Extent3d {
+            label:                          Some(label),
+            size:                           wgpu::Extent3d {
                 width:                 640,
                 height:                240,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         })
     }
 

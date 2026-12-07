@@ -375,18 +375,19 @@ impl FrostPool {
             }
             let ((texture, view), qualification) = qualify_optional(device, || {
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
-                    label:           Some("HAL385 retained optical prefix"),
-                    size:            wgpu::Extent3d {
+                    label:                          Some("HAL385 retained optical prefix"),
+                    size:                           wgpu::Extent3d {
                         width:                 witness.size.0,
                         height:                witness.size.1,
                         depth_or_array_layers: 1,
                     },
-                    mip_level_count: 1,
-                    sample_count:    1,
-                    dimension:       wgpu::TextureDimension::D2,
-                    format:          witness.format,
-                    usage:           wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats:    &[],
+                    mip_level_count:                1,
+                    sample_count:                   1,
+                    dimension:                      wgpu::TextureDimension::D2,
+                    format:                         witness.format,
+                    usage:                          wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats:                   &[],
+                    texture_binding_view_dimension: None,
                 });
                 let view = texture.create_view(&Default::default());
                 (texture, view)

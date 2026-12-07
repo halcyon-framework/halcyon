@@ -105,19 +105,21 @@ impl EncodedTargetCommands {
         }
         Ok(())
     }
-    pub(in crate::renderer) fn submit(
-        self,
-        queue: &Arc<wgpu::Queue>,
-    ) -> Result<wgpu::SubmissionIndex, crate::renderer::sdf_image_generation_custody::SdfImageCustodyError> {
+    pub(in crate::renderer) fn submit(self, queue: &Arc<wgpu::Queue>) -> Result<(), crate::renderer::sdf_image_generation_custody::SdfImageCustodyError> {
         self.validate_submission(queue)?;
         let QueueHandoff { command, usage } = self.begin_handoff();
         // Unwinding or lost callback registration can never cancel/reclaim this
         // use: it became non-reclaimable before the command left our ownership.
-        let index = queue.submit(std::iter::once(command));
+        let submission = queue.submit(std::iter::once(command));
+        // WebGPU never returns an index. Its existing queue Promise owns
+        // completion. A rejected native submit must leave custody uncertain.
+        if !cfg!(target_arch = "wasm32") && submission.is_none() {
+            return Err(crate::renderer::sdf_image_generation_custody::SdfImageCustodyError::SubmissionRejected);
+        }
         if let Some(usage) = usage {
             usage.submitted(queue);
         }
-        Ok(index)
+        Ok(())
     }
     fn begin_handoff(mut self) -> QueueHandoff {
         let command = self.command.take().expect("INV-385-CUSTODY: owned original command");
@@ -617,6 +619,7 @@ impl FrostPool {
                     format,
                     usage,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 })
             };
             let accumulator = texture(
@@ -928,18 +931,19 @@ mod tests {
             )
             .unwrap();
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("HAL385 real sealed owner"),
-            size:            wgpu::Extent3d {
+            label:                          Some("HAL385 real sealed owner"),
+            size:                           wgpu::Extent3d {
                 width:                 40,
                 height:                32,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let view = target.create_view(&Default::default());
         let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
@@ -1013,6 +1017,17 @@ mod tests {
         }
         let next = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
         assert!(renderer.frosted_pool_for_test().0 > warm.0, "real uncertain backing cannot become reusable");
-        drop(next);
+
+        let rejected = renderer.encode_compiled_target_for_test(&next, surface, &view).unwrap();
+        let usage = rejected.frost_use.as_ref().unwrap();
+        let states: Vec<_> = usage.states().cloned().collect();
+        // Invalidate the real render destination after encoding. Native wgpu
+        // rejects the original command and provides no accepted submission.
+        target.destroy();
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        assert!(matches!(rejected.submit(&gpu.queue), Err(SdfImageCustodyError::SubmissionRejected)));
+        assert!(pollster::block_on(scope.pop()).is_some());
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert!(states.iter().all(|state| state.load(Ordering::Acquire) == SUBMISSION_UNCERTAIN));
     }
 }

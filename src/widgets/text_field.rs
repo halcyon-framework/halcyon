@@ -6242,6 +6242,7 @@ mod smooth_caret_tests {
                     format: gpu.format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 });
                 let encoded = renderer
                     .encode_compiled_target_for_test(&compiled, surface, &output.create_view(&Default::default()))

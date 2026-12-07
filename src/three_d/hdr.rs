@@ -600,14 +600,15 @@ impl HdrOutput3D {
         let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let textures = std::array::from_fn(|_| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label:           Some("Halcyon private R027 R/G/B/Coverage scene plane"),
-                size:            extent,
-                mip_level_count: 1,
-                sample_count:    samples,
-                dimension:       wgpu::TextureDimension::D2,
-                format:          SCENE_FORMAT,
-                usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats:    &[],
+                label:                          Some("Halcyon private R027 R/G/B/Coverage scene plane"),
+                size:                           extent,
+                mip_level_count:                1,
+                sample_count:                   samples,
+                dimension:                      wgpu::TextureDimension::D2,
+                format:                         SCENE_FORMAT,
+                usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats:                   &[],
+                texture_binding_view_dimension: None,
             })
         });
         let scene = HdrScene3D {
@@ -615,14 +616,15 @@ impl HdrOutput3D {
             _textures: textures,
         };
         let depth = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Halcyon private R027 reverse-Z depth"),
-            size:            extent,
-            mip_level_count: 1,
-            sample_count:    samples,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          DEPTH_FORMAT,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            label:                          Some("Halcyon private R027 reverse-Z depth"),
+            size:                           extent,
+            mip_level_count:                1,
+            sample_count:                   samples,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         DEPTH_FORMAT,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let depth_view = depth.create_view(&Default::default());
         let uniform = gpu.device.create_buffer(&wgpu::BufferDescriptor {

@@ -171,18 +171,19 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
             let gpu = self.renderer.gpu_resources();
             let (width, height) = ((240.0 * self.scale) as u32, (100.0 * self.scale) as u32);
             let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label:           Some("V2 real retained Button pixels"),
-                size:            wgpu::Extent3d {
+                label:                          Some("V2 real retained Button pixels"),
+                size:                           wgpu::Extent3d {
                     width,
                     height,
                     depth_or_array_layers: 1,
                 },
-                mip_level_count: 1,
-                sample_count:    1,
-                dimension:       wgpu::TextureDimension::D2,
-                format:          gpu.format,
-                usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats:    &[],
+                mip_level_count:                1,
+                sample_count:                   1,
+                dimension:                      wgpu::TextureDimension::D2,
+                format:                         gpu.format,
+                usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats:                   &[],
+                texture_binding_view_dimension: None,
             });
             let complete = compiled
                 .submit_headless_for_test(&self.renderer, self.surface, &output.create_view(&Default::default()))

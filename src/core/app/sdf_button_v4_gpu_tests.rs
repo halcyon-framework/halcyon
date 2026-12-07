@@ -467,7 +467,7 @@ fn canonical_button_sdf_champagne_v4_fractional_coverage_and_disabled_cta() {
         trial.scenes.get_mut(&trial.surface).unwrap().clear_color = crate::core::scene::Color::TRANSPARENT;
         trial.pixels(binding)
     };
-    let srgb = trial.renderer.gpu_resources().format.is_srgb();
+    let srgb = trial.renderer.gpu_resources().format != trial.renderer.gpu_resources().format.remove_srgb_suffix();
     let linear = |v: u8| {
         let value = f32::from(v) / 255.0;
         if srgb { crate::core::paint::srgb_to_linear(value) } else { value }

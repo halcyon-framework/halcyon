@@ -126,18 +126,19 @@ fn image_admission_deferred_request_is_not_evidence_before_renderer_drain() {
     let request = gpu.request_image_binding(IMAGE);
     assert_eq!(request.try_resolve().unwrap(), None);
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("Image admission deferred registration proof"),
-        size:            wgpu::Extent3d {
+        label:                          Some("Image admission deferred registration proof"),
+        size:                           wgpu::Extent3d {
             width:                 1,
             height:                1,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage:           wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage:                          wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     gpu.pending_registrations
         .lock()
@@ -274,18 +275,19 @@ fn image_admission_registration_mutation_retires_compiled_preparation() {
     let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
     let gpu = renderer.gpu_resources();
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("Image admission execution custody proof"),
-        size:            wgpu::Extent3d {
+        label:                          Some("Image admission execution custody proof"),
+        size:                           wgpu::Extent3d {
             width:                 32,
             height:                32,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          gpu.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         gpu.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     assert!(renderer.encode_compiled_target_for_test(&compiled, surface, &view).is_some());

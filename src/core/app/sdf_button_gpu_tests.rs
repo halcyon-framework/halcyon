@@ -309,18 +309,19 @@ fn canonical_button_sdf_gpu_frames_preserve_generation_custody() {
         assert_eq!(key.metrics().final_logical_viewport, tree.get_viewport(node).unwrap());
         assert_eq!(batch.clip_state.rect, bounds, "derived E inherits the root clip rather than clipping to F");
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("actual canonical Button scene output"),
-            size:            wgpu::Extent3d {
+            label:                          Some("actual canonical Button scene output"),
+            size:                           wgpu::Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let completed = sampled
             .submit_headless_for_test(&renderer, surface, &output.create_view(&Default::default()))
@@ -474,18 +475,19 @@ fn canonical_button_default_gpu_evidence() {
             renderer.register_headless_render_target(surface, (width, height), scale).unwrap();
             let target = renderer.custom_render_target_snapshot(surface).unwrap();
             let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label:           Some("ordinary default Button evidence"),
-                size:            wgpu::Extent3d {
+                label:                          Some("ordinary default Button evidence"),
+                size:                           wgpu::Extent3d {
                     width,
                     height,
                     depth_or_array_layers: 1,
                 },
-                mip_level_count: 1,
-                sample_count:    1,
-                dimension:       wgpu::TextureDimension::D2,
-                format:          gpu.format,
-                usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats:    &[],
+                mip_level_count:                1,
+                sample_count:                   1,
+                dimension:                      wgpu::TextureDimension::D2,
+                format:                         gpu.format,
+                usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats:                   &[],
+                texture_binding_view_dimension: None,
             });
             let mut contact = vec![[0_u8; 4]; (width * height * states.len() as u32 * 4) as usize];
             for (row, (density, density_name)) in [

@@ -293,7 +293,11 @@ impl WgpuRenderer {
                 }
                 if let Some(write) = entry.write.take() {
                     self.unregister_image(*id);
-                    self.queue.submit([write.command]);
+                    let submission = self.queue.submit([write.command]);
+                    if !cfg!(target_arch = "wasm32") && submission.is_none() {
+                        tracing::error!(image = *id, "Loading presence submission rejected");
+                        return true;
+                    }
                     let retained = write.retained;
                     crate::renderer::on_submitted_work_done(&self.queue, move || drop(retained));
                     self.register_image_from_view(*id, entry.generation.view.clone());

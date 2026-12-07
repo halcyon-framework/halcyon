@@ -497,18 +497,19 @@ impl GlyphAtlas {
         // SPEC-HAL-064 Phase 2: Use RGBA8 linear for LCD subpixel coverage
         // R-010: Linear format (not sRGB) for correct gamma-aware blending in shader
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("Glyph Atlas Texture"),
-            size:            wgpu::Extent3d {
+            label:                          Some("Glyph Atlas Texture"),
+            size:                           wgpu::Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          wgpu::TextureFormat::Rgba8Unorm,
-            usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         wgpu::TextureFormat::Rgba8Unorm,
+            usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

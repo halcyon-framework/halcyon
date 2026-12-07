@@ -172,7 +172,7 @@ fn glass_material_lab_crossing_matches_the_metal_coating_reference_1x_2x() {
     for scale in [1.0, 2.0] {
         let (mut renderer, compositor, id) = setup_with_size_and_scale(1280, 820, scale).expect("actual Metal required");
         assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
-        assert!(renderer.gpu_resources().format.is_srgb());
+        assert!(renderer.gpu_resources().format != renderer.gpu_resources().format.remove_srgb_suffix());
         renderer.text_engine_mut().set_scale(scale);
         let width = (1280.0 * scale) as usize;
         let mut endpoint = None;
@@ -264,7 +264,7 @@ fn bloom_read_hdr(gpu: &crate::renderer::wgpu_renderer::GpuResources, texture: &
         },
         texture.size(),
     );
-    let submission = gpu.queue.submit([copy.finish()]);
+    let submission = gpu.queue.submit([copy.finish()]).expect("native texture readback submission");
     let slice = buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     slice.map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
@@ -313,7 +313,7 @@ fn bloom_metal_matches_source_gaussian_and_screen_at_1x_2x() {
         let (mut renderer, compositor, id) = setup_with_size_and_scale(92, 68, scale).expect("HAL395 Metal");
         let gpu = renderer.gpu_resources();
         assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
-        assert!(gpu.format.is_srgb());
+        assert!(gpu.format != gpu.format.remove_srgb_suffix());
         renderer.text_engine_mut().set_scale(scale);
         let run = renderer.text_engine_mut().shape("A", 15.0);
         let dimensions = [(92.0 * scale) as u32, (68.0 * scale) as u32];
@@ -541,7 +541,7 @@ fn glass_material_lab_thin_film_angles_swap_on_metal_1x_2x() {
         let (mut renderer, compositor, id) = setup_with_size_and_scale(1280, 820, scale).expect("HAL394 requires actual Metal");
         let gpu = renderer.gpu_resources();
         assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
-        assert!(gpu.format.is_srgb());
+        assert!(gpu.format != gpu.format.remove_srgb_suffix());
         renderer.text_engine_mut().set_scale(scale);
         let (frames, faces, optics) = glass_material_lab_producer::tests::thin_film_frames(scale, renderer.text_engine_mut());
         let mut maximum_error = 0;
@@ -586,7 +586,7 @@ fn glass_material_lab_side_reflection_glint_real_metal_1x_2x() {
         let (mut renderer, compositor, id) = setup_with_size_and_scale(W as u32, H as u32, scale).expect("actual Metal required");
         let info = renderer.gpu_resources().adapter.get_info();
         assert_eq!(info.backend, wgpu::Backend::Metal);
-        assert!(renderer.gpu_resources().format.is_srgb());
+        assert!(renderer.gpu_resources().format != renderer.gpu_resources().format.remove_srgb_suffix());
         renderer.text_engine_mut().set_scale(scale);
         let width = (W as f32 * scale) as usize;
         let height = (H as f32 * scale) as usize;
@@ -1262,7 +1262,7 @@ fn analytic_surface_metal_reference_rim_alpha_clip_z_1x_2x() {
         let (mut renderer, compositor, id) = setup_with_size_and_scale(160, 120, scale).expect("HAL386 requires actual Metal");
         let gpu = renderer.gpu_resources();
         let info = gpu.adapter.get_info();
-        let srgb = gpu.format.is_srgb();
+        let srgb = gpu.format != gpu.format.remove_srgb_suffix();
         assert_eq!(info.backend, wgpu::Backend::Metal);
         println!(
             "HAL386 GPU {:?} {} scale={scale} format={:?}; encoded RGBA8 oracle tolerance=2 codes; subnormal values quantized to this target",
@@ -1450,7 +1450,7 @@ fn local_ambient_glow_gpu_reference_clip_z_and_1x_2x() {
         let info = gpu.adapter.get_info();
         assert_eq!(info.backend, wgpu::Backend::Metal);
         println!("HAL388 actual GPU {:?} {} scale={scale} format={:?}", info.backend, info.name, gpu.format);
-        let srgb = gpu.format.is_srgb();
+        let srgb = gpu.format != gpu.format.remove_srgb_suffix();
         let mut outputs = Vec::new();
         for (index, appearance) in cases.iter().copied().enumerate() {
             let mut scene = SceneBuilder::new();
@@ -2011,7 +2011,7 @@ const inputs = array({vectors});
         pass.dispatch_workgroups(inputs.len() as u32, 1, 1);
     }
     encoder.copy_buffer_to_buffer(&result, 0, &readback, 0, size);
-    let submission = gpu.queue.submit([encoder.finish()]);
+    let submission = gpu.queue.submit([encoder.finish()]).expect("native thin-film readback submission");
     let mapped = readback.slice(..);
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     mapped.map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
@@ -2106,7 +2106,7 @@ fn frosted_glass_thin_film_matches_smoked_and_reference_on_metal_1x_2x() {
         let (mut renderer, compositor, id) = setup_with_size_and_scale(96, 64, scale).expect("HAL394 requires actual Metal");
         let gpu = renderer.gpu_resources();
         assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
-        assert!(gpu.format.is_srgb());
+        assert!(gpu.format != gpu.format.remove_srgb_suffix());
         if scale == 1.0 {
             eprintln!("HAL394 Metal raw maximum reflectance error {}", measure_thin_film_shader(&gpu));
         }
@@ -2192,7 +2192,7 @@ fn frosted_glass_s2_metal_signed_lens_coating_emission_and_current_prefix_1x_2x(
         let (mut renderer, compositor, id) = setup_with_size_and_scale(72, 56, scale).expect("S2 requires real Metal");
         let info = renderer.gpu_resources().adapter.get_info();
         assert_eq!(info.backend, wgpu::Backend::Metal);
-        assert!(renderer.gpu_resources().format.is_srgb(), "this oracle declares its RGBA8 sRGB transfer");
+        assert!(renderer.gpu_resources().format != renderer.gpu_resources().format.remove_srgb_suffix(), "this oracle declares its RGBA8 sRGB transfer");
         let width = (72.0 * scale) as usize;
         let height = (56.0 * scale) as usize;
         let mut background = SceneBuilder::new();
@@ -2974,18 +2974,19 @@ fn frosted_glass_retained_prefix_exact_pixels_suffix_and_source_changes_on_metal
         renderer.register_image_rgba8_srgb(385_014, 2, 2, &image);
         let gpu = renderer.gpu_resources();
         let produced = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("HAL385 live suffix image"),
-            size:            wgpu::Extent3d {
+            label:                          Some("HAL385 live suffix image"),
+            size:                           wgpu::Extent3d {
                 width:                 2,
                 height:                2,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let produced_view = produced.create_view(&Default::default());
         let produce = |color| {
@@ -3102,18 +3103,19 @@ fn frosted_glass_retained_prefix_exact_pixels_suffix_and_source_changes_on_metal
         let compiled = compile(&mut renderer, scene(0.0, Color::BLACK));
         let size = compiled.get_target(id).unwrap().physical_size;
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("HAL385 direct command custody"),
-            size:            wgpu::Extent3d {
+            label:                          Some("HAL385 direct command custody"),
+            size:                           wgpu::Extent3d {
                 width:                 size.0,
                 height:                size.1,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          gpu.format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         let command = renderer
             .encode_compiled_target_for_test(&compiled, id, &target.create_view(&Default::default()))
@@ -3143,18 +3145,19 @@ fn frosted_glass_retained_prefix_exact_pixels_suffix_and_source_changes_on_metal
         assert_ne!(changed_image, read_compiled_surface(&mut renderer, &moved, id).unwrap());
         let gpu = renderer.gpu_resources();
         let external = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("HAL385 externally writable source rejection"),
-            size:            wgpu::Extent3d {
+            label:                          Some("HAL385 externally writable source rejection"),
+            size:                           wgpu::Extent3d {
                 width:                 2,
                 height:                2,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         renderer.register_image_texture(385_014, external.clone());
         for _ in 0..5 {
@@ -3474,7 +3477,7 @@ fn frosted_glass_metal_inward_feather_matches_current_prefix_at_logical_width() 
         let (mut renderer, compositor, id) = setup_with_size_and_scale(72, 56, scale).expect("HAL-385 feather requires Metal");
         let gpu = renderer.gpu_resources();
         assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
-        assert!(gpu.format.is_srgb());
+        assert!(gpu.format != gpu.format.remove_srgb_suffix());
         let width = (72.0 * scale) as usize;
         let height = (56.0 * scale) as usize;
         // The left edge goes through a pixel center at each admitted scale.
@@ -3759,18 +3762,19 @@ fn frosted_glass_raw_command_replacement_retains_unconfirmed_backing() {
     let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
     let gpu = renderer.gpu_resources();
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("HAL385 command provenance negative"),
-        size:            wgpu::Extent3d {
+        label:                          Some("HAL385 command provenance negative"),
+        size:                           wgpu::Extent3d {
             width:                 40,
             height:                32,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          gpu.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         gpu.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let original = renderer
         .encode_compiled_target_for_test(&compiled, id, &target.create_view(&Default::default()))
@@ -4010,18 +4014,19 @@ pub(super) fn read_compiled_surface(renderer: &WgpuRenderer, compiled: &crate::r
     let descriptor = compiled.get_target(surface_id).expect("compiled target descriptor");
     let (width, height) = descriptor.physical_size;
     let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("SPEC-HAL-359 output"),
-        size:            wgpu::Extent3d {
+        label:                          Some("SPEC-HAL-359 output"),
+        size:                           wgpu::Extent3d {
             width,
             height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          gpu.format,
-        usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         gpu.format,
+        usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     let render = renderer.encode_compiled_target_for_test(compiled, surface_id, &output.create_view(&wgpu::TextureViewDescriptor::default()))?;
 
@@ -4519,18 +4524,19 @@ fn surface_fill_registered_image_uses_existing_premultiplied_pipeline() {
     let (mut renderer, compositor, surface) = setup().expect("headless material test adapter");
     let gpu = renderer.gpu_resources();
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label:           Some("SurfaceFill current Image binding"),
-        size:            wgpu::Extent3d {
+        label:                          Some("SurfaceFill current Image binding"),
+        size:                           wgpu::Extent3d {
             width:                 1,
             height:                1,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
-        sample_count:    1,
-        dimension:       wgpu::TextureDimension::D2,
-        format:          wgpu::TextureFormat::Rgba16Float,
-        usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats:    &[],
+        mip_level_count:                1,
+        sample_count:                   1,
+        dimension:                      wgpu::TextureDimension::D2,
+        format:                         wgpu::TextureFormat::Rgba16Float,
+        usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats:                   &[],
+        texture_binding_view_dimension: None,
     });
     gpu.queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -5058,18 +5064,19 @@ fn combo_product_policy_and_contour_real_metal() {
         // All three existing rounded-clip consumers must use the same law.
         let gpu = renderer.gpu_resources();
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("rounded clip contour regression"),
-            size:            wgpu::Extent3d {
+            label:                          Some("rounded clip contour regression"),
+            size:                           wgpu::Extent3d {
                 width:                 1,
                 height:                1,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format:          wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats:    &[],
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage:                          wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
         });
         gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {

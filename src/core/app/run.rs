@@ -262,16 +262,8 @@ impl App {
                             app.config.height as u32,
                             app.config.fullscreen,
                         );
-                        let presentation = crate::platform::native_startup_macos::NativeStartupPresentation::install(&window.winit_window, &app.config.theme);
-                        window.winit_window.set_visible(true);
-                        tracing::debug!(target: "halcyon::native_startup", event = "loading_shown");
-                        match pollster::block_on(app.create_event_handler(
-                            screen,
-                            Arc::new(window.winit_window),
-                            event_loop_proxy.clone(),
-                            window.scale_factor,
-                            Some(presentation),
-                        )) {
+                        match pollster::block_on(app.create_event_handler(screen, Arc::new(window.winit_window), event_loop_proxy.clone(), window.scale_factor))
+                        {
                             Ok(handler) => event_handler = Some(handler),
                             Err(error) => {
                                 active.exit();
@@ -363,7 +355,6 @@ impl App {
         window: std::sync::Arc<winit::window::Window>,
         event_loop_proxy: winit::event_loop::EventLoopProxy<()>,
         #[cfg(not(target_arch = "wasm32"))] mut platform_density: f32,
-        #[cfg(target_os = "macos")] mut startup_presentation: Option<crate::platform::native_startup_macos::NativeStartupPresentation>,
     ) -> Result<impl FnMut(AppLoopEvent, Option<&winit::event_loop::ActiveEventLoop>) + 'static, AppStartupError> {
         use crate::{
             core::{
@@ -1026,8 +1017,6 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             if matches!(event, WinitEvent::LoopExiting) {
-                #[cfg(target_os = "macos")]
-                drop(startup_presentation.take());
                 cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
                 if let Some(mut staging) = retained_scene_cache.sdf_material_staging.take() {
                     // End retained scene custody while the staging and registrar are live.
@@ -1105,8 +1094,6 @@ impl App {
                                 frame,
                                 &mut waiting.attempt,
                                 window.as_ref(),
-                                #[cfg(target_os = "macos")]
-                                &mut startup_presentation,
                                 base_surface_id,
                                 &mut primary_startup_complete,
                                 &mut required_text_faults,
@@ -2812,8 +2799,6 @@ impl App {
                                 frame,
                                 &mut compile_attempt,
                                 window.as_ref(),
-                                #[cfg(target_os = "macos")]
-                                &mut startup_presentation,
                                 base_surface_id,
                                 &mut primary_startup_complete,
                                 &mut required_text_faults,
