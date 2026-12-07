@@ -1339,14 +1339,23 @@ mod tests {
             pending.extend(tree.children(id));
         };
         assert!(tree.node(button).unwrap().widget().as_any().is::<Button>());
-        let content = tree.parent(button).unwrap();
-        let buttons = tree.children(content);
+        let toast_row = tree.parent(button).unwrap();
+        let row_node = tree.node(toast_row).unwrap();
+        let row = row_node.widget().as_any().downcast_ref::<Flex>().expect("plain Toast command row");
+        assert_eq!(row_node.z_order, 2);
+        assert_eq!(row_node.flex, FlexParams::default());
+        assert_eq!(row.axis(), halcyon::core::layout::Axis::Horizontal);
+        assert_eq!(row.spacing(), 8.0);
+        let buttons = tree.children(toast_row);
         assert_eq!(buttons.len(), 4, "only the four toast commands remain visible");
-        let mut toolbar = content;
-        while !tree.node(toolbar).unwrap().widget().as_any().is::<halcyon::widgets::Toolbar>() {
-            toolbar = tree.parent(toolbar).unwrap();
+        for (&host, expected) in buttons.iter().zip(["Push Toast", "Action Toast", "Burst x5", "Dismiss"]) {
+            let button = tree.node(host).unwrap().widget().as_any().downcast_ref::<Button>().unwrap();
+            let [caption] = <[NodeId; 1]>::try_from(tree.children(host)).unwrap();
+            assert_eq!(button.child, Some(caption));
+            let label = tree.node(caption).unwrap().widget().as_any().downcast_ref::<Label>().unwrap();
+            assert_eq!(label.text, expected);
         }
-        let scroll = tree.children(toolbar)[0];
+
         for width in [900.0, 640.0, 1280.0] {
             EngineTicker::new(Instant::now()).begin_frame();
             build_scene_with_appearance(
@@ -1370,13 +1379,13 @@ mod tests {
                 &domains,
                 WindowId::PRIMARY,
             );
-            assert_eq!(tree.children(content), buttons, "wrapping retains command mounts");
-            let viewport = tree.get_absolute_paint_rect(scroll).unwrap();
-            assert!(viewport.x >= 0.0 && viewport.right() <= width, "the whole toolbar viewport stays inside the actual window: {viewport:?}");
+            assert_eq!(tree.children(toast_row), buttons, "wrapping retains command mounts");
+            let row_rect = tree.get_absolute_paint_rect(toast_row).unwrap();
+            assert!(row_rect.x >= 0.0 && row_rect.right() <= width, "the whole Toast row stays inside the actual window: {row_rect:?}");
             for &id in &buttons {
                 let rect = tree.get_absolute_paint_rect(id).unwrap();
-                assert!(rect.x >= viewport.x && rect.right() <= viewport.right() + 0.01);
-                assert!(rect.y >= viewport.y && rect.bottom() <= viewport.bottom() + 0.01);
+                assert!(rect.x >= row_rect.x && rect.right() <= row_rect.right() + 0.01);
+                assert!(rect.y >= row_rect.y && rect.bottom() <= row_rect.bottom() + 0.01);
                 assert_eq!(
                     tree.hit_test(rect.center().x, rect.center().y).unwrap().widget_id,
                     tree.widget_id_for_node(id).unwrap(),
@@ -1386,7 +1395,7 @@ mod tests {
             if width == 640.0 {
                 assert!(
                     tree.get_absolute_paint_rect(buttons[3]).unwrap().y > tree.get_absolute_paint_rect(buttons[0]).unwrap().y,
-                    "constrained commands wrap inside {viewport:?}: {:?}",
+                    "constrained commands wrap inside {row_rect:?}: {:?}",
                     buttons.iter().map(|&id| tree.get_absolute_paint_rect(id).unwrap()).collect::<Vec<_>>()
                 );
             }

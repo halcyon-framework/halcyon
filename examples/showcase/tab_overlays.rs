@@ -583,13 +583,7 @@ impl ShowcaseScreen {
         cx.tree
             .replace_widget_only(strict_button_host, Box::new(Button::new(strict_button_label).with_binding("overlay_open_strict_dialog", writer.clone())));
 
-        let button_row_b = cx.tree.add_child(overlay_buttons, Box::new(Flex::row().with_spacing(8.0)), None, 2);
-        let toast_row = halcyon::widgets::Toolbar::new()
-            .with_overflow(halcyon::widgets::ToolbarOverflow::Wrap)
-            .with_attached_edge(None)
-            .mount(cx.tree, button_row_b);
-        cx.tree.set_flex(toast_row.toolbar, FlexParams::flexible(1.0));
-        let toast_row = toast_row.content;
+        let toast_row = cx.tree.add_child(overlay_buttons, Box::new(Flex::row().with_spacing(8.0).with_wrap()), None, 2);
         let toast_button_host = cx.tree.add_child(toast_row, Box::new(Label::new("")), None, 0);
         let toast_button_label = cx.tree.add_child(toast_button_host, Box::new(Label::new("Push Toast")), None, 0);
         let toast = Button::new(toast_button_label);
