@@ -1467,3 +1467,104 @@ mounted relationship and ordinary routed activation, including the
 existing command-button geometry and focus witness and a normal
 native Showcase session. Compile the shared browser entry from the
 same source. Do not change any other button consumers.
+
+
+## 22. Closed two-pane SplitPane construction
+
+**Status: Binding, additive construction adapter (2026-12-07).** The
+Workbench Navigator and Workspace contain four nested ordinary SplitPanes.
+Each existing caller has to guess panel IDs and replace the SplitPane
+after installing its panes. A construction adapter owns these two
+structural roles without changing either panel, divider behavior, or
+the existing SplitPane and Screen APIs. HAL-267's adopted sections
+16–18 retain authority over interaction, layout and retained placement.
+
+In `halcyon::core::composition`:
+
+```rust
+pub struct SplitPaneRecipe<L: Mount, R: Mount> { /* private fields */ }
+pub struct CapturedSplitPaneRecipe<L: Mount, R: Mount> { /* private fields */ }
+
+pub fn split_pane<L: Mount, R: Mount>(
+    axis: Axis,
+    leading: L,
+    trailing: R,
+) -> SplitPaneRecipe<L, R>;
+
+impl<L: Mount, R: Mount> SplitPaneRecipe<L, R> {
+    pub fn initial_ratio(self, ratio: f32) -> Self;
+    pub fn leading_min(self, min: f32) -> Self;
+    pub fn trailing_min(self, min: f32) -> Self;
+    pub fn with_interaction_policy(self, policy: SplitPaneInteractionPolicy) -> Self;
+    pub fn with_compact_gutter(self, compact: bool) -> Self;
+    pub fn on_ratio_changed<F: FnMut(f32) + 'static>(self, callback: F) -> Self;
+    pub fn with_flex(self, params: FlexParams) -> Self;
+    pub fn with_z_order(self, z_order: i16) -> Self;
+    pub fn capture(self) -> CapturedSplitPaneRecipe<L, R>;
+}
+
+impl<L: Mount, R: Mount> CapturedSplitPaneRecipe<L, R> {
+    pub fn with_flex(self, params: FlexParams) -> Self;
+    pub fn with_z_order(self, z_order: i16) -> Self;
+}
+```
+
+Axis is the existing layout Axis. The default SplitPane for Horizontal
+is the ordinary expanded Right constructor, and for Vertical the ordinary
+expanded Bottom constructor. The recipe owns both inputs and its authored
+configuration. Use the existing constructor, setters, callback ownership
+and normalization. Unspecified settings preserve ordinary defaults;
+the last authored setting wins. Placement applies the ordinary flex and
+z-order to the host in its parent. Panel recipes retain their own placement.
+
+Both types implement the existing sealed Mount contract.
+The uncaptured Output is (L::Output, R::Output).
+The captured Output is (WidgetHandle<SplitPane>, (L::Output, R::Output)).
+The host handle is obtained through the existing checked capture only after
+both panels succeed. Nothing is implicitly captured or installed when
+building a recipe. Outputs do not own mounted Widgets.
+
+**INV-408-SPLIT-ROOTS.** At the section 11 structural boundary, WidgetTree
+reserves two distinct slots from its existing node allocator for the
+actual direct roots. Each reserved slot is a private, same-tree, single-use
+construction value. It is not a live widget, TreeWidgetId or concrete mount;
+it does not publish an index/parent link, allocate liveness storage, or
+enter Layout/Paint/Input. Create one ordinary SplitPane with those exact
+addresses. The sealed insertion context carries an optional explicit
+reserved root to the ordinary child insertion path. It installs each
+panel's real root in its supplied slot, leading then trailing. Captured
+wrappers forward the same slot; children of a panel use normal placement
+unless independently assigned a split's own root slot. The ordinary
+insertion remains the only owner of node publication, registration,
+on_mount and generation. No global or tree-wide implicit reservation,
+extra widget, guessed ID, sibling search, reparenting or replacement is
+introduced. No protocol promises numeric node ordering.
+
+**INV-408-SPLIT-BOUNDARY.** Both returned roots must be the exact distinct
+direct children, in original order, before returning output. Required
+roles already have their final owner-allocated addresses and are never
+rewired. The private synchronous installation cannot participate in
+Layout/Paint/Input before the roles are installed. This adds no deferred
+structural field or exception to HAL-154. Existing constructors and public
+leading/trailing fields remain source-compatible; this adapter gives no
+new role mutation authority. Preserve the existing HAL-087/HAL-407
+identity and lifetime semantics.
+
+**INV-408-SPLIT-FAILURE.** Preserve section 11 phase and parent refusal
+before allocation. On any returned panel error, ordinary removal retires
+the candidate SplitPane and every installed candidate descendant.
+Return the original error unchanged. Return any unconsumed slots to
+the same allocator exactly once without publishing a removal. A used
+slot is retired only by the ordinary remove path. No recovery from
+invariant panics or rollback of arbitrary external widget side effects.
+Pre-existing siblings and their concrete mounts remain intact.
+
+Migrate the four existing Workbench splits as one nested use. Preserve
+their orientation, ratios, minimums, visible divider policy, role and
+sibling order, genuine TreeView, preset ListView, Pipeline and Inspector,
+transform wall, toolbar, scrolling and edits. The sealed API is reusable
+with other ordinary single-root Mount recipes; no other existing
+consumer or runtime interaction is migrated. Verify ordinary geometry,
+nested binding, captured outputs and retirement, failure cleanup and
+slot reuse, and the actual Workbench at native runtime. Compile the
+ordinary shared Web entry.

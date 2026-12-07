@@ -34,7 +34,7 @@ follows the source and governing specifications.
 | Navigator | [tab_navigator.rs](tab_navigator.rs) mounts the existing asset grid through the shared vertical ScrollArea recipe. |
 | Overlays and Windows | [tab_overlays.rs](tab_overlays.rs) mounts the outer ScrollArea through shared composition and uses typed mounts for the live status grid and context-menu button anchor. |
 | HF Data | [tab_live_data.rs](tab_live_data.rs), consumed ListView and TreeView recipes with typed live updates |
-| Workbench | [tab_workbench.rs](tab_workbench.rs), shared recipes for the Source, Preset and Pipeline tables, the Inspector and the transform wall’s scroll area and tinted groups |
+| Workbench | [tab_workbench.rs](tab_workbench.rs), one nested recipe for the four splits, with shared recipes for the Source, Preset and Pipeline tables, the Inspector and the transform wall’s scroll area and tinted groups |
 | Node Graph | [tab_node_graph.rs](tab_node_graph.rs) |
 | Viewport 3D | [tab_viewport_3d.rs](tab_viewport_3d.rs) mounts and updates the live diagnostic readouts through typed handles. |
 | Bound Timeline | [temporal_demos/bound.rs](../temporal_demos/bound.rs) |

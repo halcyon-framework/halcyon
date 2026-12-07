@@ -50,6 +50,18 @@ impl PartialEq for WidgetTreeLifetimeToken {
 
 impl Eq for WidgetTreeLifetimeToken {}
 
+/// A vacant slot reserved for the root of one sealed composition recipe.
+pub(crate) struct ReservedCompositionRoot {
+    node:          NodeId,
+    tree_lifetime: WidgetTreeLifetimeToken,
+}
+
+impl ReservedCompositionRoot {
+    pub(crate) fn node_id(&self) -> NodeId {
+        self.node
+    }
+}
+
 /// Engine-only concrete mount identity. A tree ID alone does not qualify a Box.
 #[derive(Debug, Clone)]
 pub(crate) struct WidgetMountToken {
@@ -1926,6 +1938,24 @@ impl WidgetTree {
         }
     }
 
+    pub(crate) fn reserve_composition_root(&mut self) -> ReservedCompositionRoot {
+        ReservedCompositionRoot {
+            node:          self.alloc_node_id(),
+            tree_lifetime: self.tree_lifetime.clone(),
+        }
+    }
+
+    fn vacant_composition_slot(&self, root: ReservedCompositionRoot) -> NodeId {
+        assert!(self.tree_lifetime == root.tree_lifetime, "composition root belongs to another WidgetTree");
+        assert!(matches!(self.nodes.get(root.node.0), Some(None)), "composition root slot must be vacant");
+        root.node
+    }
+
+    pub(crate) fn release_composition_root(&mut self, root: ReservedCompositionRoot) {
+        let node = self.vacant_composition_slot(root);
+        self.free_list.push(node.0);
+    }
+
     /// Create root widget.
     ///
     /// SPEC-HAL-018 Stage 16: Examples should use `App::run()` which creates the root
@@ -2017,10 +2047,26 @@ impl WidgetTree {
 
     /// Add a child widget to a parent
     pub fn add_child(&mut self, parent_id: NodeId, widget: Box<dyn Widget>, key: Option<WidgetKey>, z_order: i16) -> NodeId {
+        self.insert_child(parent_id, widget, key, z_order, None)
+    }
+
+    pub(crate) fn add_child_in_composition_root(&mut self, parent_id: NodeId, root: ReservedCompositionRoot, widget: Box<dyn Widget>, z_order: i16) -> NodeId {
+        self.insert_child(parent_id, widget, None, z_order, Some(root))
+    }
+
+    fn insert_child(
+        &mut self,
+        parent_id: NodeId,
+        widget: Box<dyn Widget>,
+        key: Option<WidgetKey>,
+        z_order: i16,
+        root: Option<ReservedCompositionRoot>,
+    ) -> NodeId {
+        let reserved = root.map(|root| self.vacant_composition_slot(root));
         self.record_geometry_origin(parent_id);
         self.mark_layout_dirty(parent_id);
         let widget_id = self.alloc_widget_id();
-        let node_id = self.alloc_node_id();
+        let node_id = reserved.unwrap_or_else(|| self.alloc_node_id());
 
         // SPEC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
@@ -5800,6 +5846,56 @@ impl Widget for DummyWidget {
 mod tests {
     use super::*;
     use crate::core::rect_authority::LayoutAuthorityGuard;
+
+    #[test]
+    fn split_pane_composition_slots_are_vacant_until_consumed_or_returned() {
+        use crate::widgets::{flex::Flex, label::Label};
+
+        let mut tree = WidgetTree::new();
+        let parent = tree.create_root(Box::new(Flex::row()), None, 0);
+        let retired = tree.add_child(parent, Box::new(Label::new("retired")), None, 0);
+        tree.remove_node(retired);
+        assert_eq!(tree.drain_pending_removals().len(), 1);
+        assert_eq!(tree.pending_node_removals.pop(), Some(retired));
+
+        let generation = tree.structure_generation();
+        let next_widget = tree.next_widget_id;
+        let leading = tree.reserve_composition_root();
+        let trailing = tree.reserve_composition_root();
+        let leading_id = leading.node_id();
+        let trailing_id = trailing.node_id();
+        assert_eq!(leading_id, retired, "reservation uses a recycled vacant slot");
+        assert_ne!(leading_id, trailing_id);
+        assert!(tree.children(parent).is_empty());
+        assert_eq!(tree.structure_generation(), generation);
+        assert_eq!(tree.next_widget_id, next_widget);
+        for node in [leading_id, trailing_id] {
+            assert!(tree.node(node).is_none());
+            assert_eq!(tree.widget_handle::<Label>(node), Err(WidgetAccessError::NodeMissing));
+        }
+
+        let sibling = tree.add_child(parent, Box::new(Label::new("ordinary sibling")), None, 0);
+        assert!(![leading_id, trailing_id].contains(&sibling));
+        let mounted = tree.add_child_in_composition_root(parent, leading, Box::new(Label::new("leading")), 2);
+        assert_eq!(mounted, leading_id);
+        assert_eq!(tree.parent(mounted), Some(parent));
+        assert_eq!(tree.children(parent), [sibling, mounted]);
+        let handle = tree.widget_handle::<Label>(mounted).unwrap();
+        assert_eq!(tree.resolve_widget(&handle), Ok(mounted));
+
+        let generation = tree.structure_generation();
+        let next_widget = tree.next_widget_id;
+        tree.release_composition_root(trailing);
+        assert!(tree.node(trailing_id).is_none());
+        assert_eq!(tree.structure_generation(), generation);
+        assert_eq!(tree.next_widget_id, next_widget);
+        assert!(tree.drain_pending_removals().is_empty());
+        assert!(tree.pending_node_removals.is_empty());
+
+        let reused = tree.add_child(parent, Box::new(Label::new("reused")), None, 0);
+        assert_eq!(reused, trailing_id);
+        assert_eq!(tree.resolve_widget(&handle), Ok(mounted));
+    }
 
     #[test]
     fn widget_mount_tokens_survive_scoped_state_and_layout_restore() {

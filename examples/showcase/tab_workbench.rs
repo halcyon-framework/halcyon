@@ -7,8 +7,8 @@
 use halcyon::{
     core::{
         app::ScreenFrameContext,
-        composition::{flex, group_box, list_view, mount, property_editor, scroll_area, tree_view},
-        layout::FlexParams,
+        composition::{flex, group_box, list_view, mount, property_editor, scroll_area, split_pane, tree_view},
+        layout::{Axis, FlexParams},
         math::RectF,
         paint::Color,
         text_engine::GlyphRun,
@@ -21,7 +21,7 @@ use halcyon::{
         divider::Divider,
         list_view::{CellPainter, DefaultCellPainter, ListView},
         property_editor::{Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind, PropertyValue, RowArchetype},
-        split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy},
+        split_pane::{SplitPaneDividerVisibility, SplitPaneInteractionPolicy},
         tabular_view::{
             Column,
             column::{ColumnId, ColumnModel},
@@ -32,6 +32,9 @@ use halcyon::{
     },
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+#[cfg(test)]
+use halcyon::widgets::split_pane::SplitPane;
 
 use super::*;
 
@@ -717,33 +720,6 @@ impl ShowcaseScreen {
 
         cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 1);
 
-        // -- Main area (slot 2) — SplitPane: Navigator | Workspace --
-        let main_split = cx.tree.add_child(
-            outer,
-            Box::new(
-                SplitPane::horizontal(NodeId(0), NodeId(0))
-                    .initial_ratio(0.20)
-                    .leading_min(180.0)
-                    .trailing_min(360.0),
-            ),
-            None,
-            2,
-        );
-        cx.tree.set_flex(main_split, FlexParams::flexible(1.0));
-
-        // ── LEFT: Navigator — SplitPane vertical (source tree / presets) ──
-        let nav_split = cx.tree.add_child(
-            main_split,
-            Box::new(
-                SplitPane::vertical(NodeId(0), NodeId(0))
-                    .initial_ratio(0.6)
-                    .leading_min(120.0)
-                    .trailing_min(80.0),
-            ),
-            None,
-            0,
-        );
-
         // The mock source hierarchy fills the top Navigator pane.
         let mut source = TreeView::new();
         source.set_tree_data(workbench_source_tree());
@@ -757,55 +733,55 @@ impl ShowcaseScreen {
         source.set_column_title(tree_col_id, "Source");
         source.set_footer_height(0.0);
 
-        let source = mount(cx.tree, nav_split, tree_view(source).with_horizontal_scrollbar(true).capture()).expect("Showcase Workbench source tree");
-
         // The bottom Navigator pane lists the saved presets.
         let mut presets = ListView::new(PresetSource::new());
         let preset_col = presets.add_column_raw("Preset", Column::new(180.0).with_flex(1.0).with_min_width(160.0));
         presets.adapter_mut().source_mut().set_name_col(preset_col);
         presets.set_footer_height(0.0);
 
-        let presets =
-            mount(cx.tree, nav_split, list_view(presets).with_horizontal_scrollbar(true).with_z_order(1).capture()).expect("Showcase Workbench preset list");
+        let mut editor = PropertyEditor::new();
+        editor.add_name_column("Property");
+        let pe_value_col = editor.add_value_column("Value");
 
-        // Resolve the two installed hosts for the Navigator split's binding.
-        let source_id = cx.tree.resolve_widget(&source).expect("Showcase Workbench source host");
-        let presets_id = cx.tree.resolve_widget(presets.handle()).expect("Showcase Workbench preset host");
-        halcyon::replace_widget!(
-            cx.tree,
-            nav_split,
-            SplitPane::vertical(source_id, presets_id)
-                .with_interaction_policy(divider_policy)
-                .initial_ratio(0.6)
+        let pe_source = Rc::new(RefCell::new(WorkbenchInspectorSource::new(pe_value_col)));
+        editor.set_data_source(pe_source);
+
+        let navigator =
+            split_pane(Axis::Vertical, tree_view(source).with_horizontal_scrollbar(true), list_view(presets).with_horizontal_scrollbar(true).with_z_order(1))
+                .initial_ratio(0.60)
                 .leading_min(120.0)
                 .trailing_min(80.0)
-        );
+                .with_interaction_policy(divider_policy);
 
-        // ── RIGHT: Workspace — SplitPane horizontal (center | inspector) ──
-        let work_region = cx.tree.add_child(
-            main_split,
-            Box::new(
-                SplitPane::horizontal(NodeId(0), NodeId(0))
-                    .initial_ratio(0.74)
-                    .leading_min(420.0)
-                    .trailing_min(220.0),
-            ),
-            None,
-            1,
-        );
+        let pipeline_pane = flex(Flex::column().with_spacing(0.0), ()).capture();
+        let wall_column = Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(8.0));
+        let transform_wall = scroll_area(flex(wall_column, ()).capture()).with_z_order(1);
+        let center = split_pane(Axis::Vertical, pipeline_pane, transform_wall)
+            .initial_ratio(0.62)
+            .leading_min(160.0)
+            .trailing_min(120.0)
+            .with_interaction_policy(divider_policy);
 
-        // Center — SplitPane vertical (pipeline table / transform-panel wall).
-        let center_split = cx.tree.add_child(
-            work_region,
-            Box::new(
-                SplitPane::vertical(NodeId(0), NodeId(0))
-                    .initial_ratio(0.62)
-                    .leading_min(160.0)
-                    .trailing_min(120.0),
-            ),
-            None,
-            0,
-        );
+        let workspace = split_pane(Axis::Horizontal, center, property_editor(editor).with_z_order(1))
+            .initial_ratio(0.74)
+            .leading_min(420.0)
+            .trailing_min(220.0)
+            .with_interaction_policy(divider_policy)
+            .with_z_order(1);
+
+        let (((), ()), (center, ())) = mount(
+            cx.tree,
+            outer,
+            split_pane(Axis::Horizontal, navigator, workspace)
+                .initial_ratio(0.20)
+                .leading_min(180.0)
+                .trailing_min(360.0)
+                .with_interaction_policy(divider_policy)
+                .with_flex(FlexParams::flexible(1.0))
+                .with_z_order(2),
+        )
+        .expect("Showcase Workbench panes");
+        let ((pipeline_pane, ()), (wall_body, ())) = center;
 
         // The pipeline table uses six columns with custom Progress bars and Status pills.
         let pipe_source = PipelineSource::new();
@@ -827,7 +803,7 @@ impl ShowcaseScreen {
         }));
         pipeline.set_footer_height(0.0);
 
-        let pipe_pane = cx.tree.add_child(center_split, Box::new(Flex::column().with_spacing(0.0)), None, 0);
+        let pipe_pane = cx.tree.resolve_widget(&pipeline_pane).expect("Showcase Workbench pipeline pane");
         // Filter + summary toolbar over the table, so the pane reads as an
         // operable job console rather than a bare grid. The toolbar is natural
         // height; a divider separates it; the table takes the remaining space.
@@ -874,10 +850,6 @@ impl ShowcaseScreen {
         // Center bottom — transform-panel wall: a dense grid of image-pipeline
         // stage panels. The first three cards reflow within the vertical
         // ScrollArea when their controls need more than a third of the width.
-        let body = Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(8.0));
-        let (wall_body, ()) =
-            mount(cx.tree, center_split, scroll_area(flex(body, ()).capture()).with_z_order(1)).expect("Showcase Workbench transform wall scroll area");
-
         let wall_col = cx.tree.resolve_widget(&wall_body).expect("Showcase Workbench transform wall");
         let group_background = Color::from_srgb(0.0, 0.0, 0.0, 0.015);
 
@@ -1182,52 +1154,6 @@ impl ShowcaseScreen {
             .add_child(output_col, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Faststart")), None, 3);
         cx.tree
             .add_child(output_col, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Strip metadata")), None, 4);
-
-        // Close the center vertical split now that both panes exist.
-        let panel_wall = cx.tree.parent(wall_col).expect("Showcase Workbench transform wall scroll host");
-        halcyon::replace_widget!(
-            cx.tree,
-            center_split,
-            SplitPane::vertical(pipe_pane, panel_wall)
-                .with_interaction_policy(divider_policy)
-                .initial_ratio(0.62)
-                .leading_min(160.0)
-                .trailing_min(120.0)
-        );
-
-        // Mount the asset/job inspector directly in the workspace split's
-        // trailing slot so the editor receives a bounded height.
-        let mut editor = PropertyEditor::new();
-        editor.add_name_column("Property");
-        let pe_value_col = editor.add_value_column("Value");
-
-        let pe_source = Rc::new(RefCell::new(WorkbenchInspectorSource::new(pe_value_col)));
-        editor.set_data_source(pe_source);
-
-        let inspector = mount(cx.tree, work_region, property_editor(editor).with_z_order(1).capture()).expect("Showcase Workbench Inspector");
-
-        // Close the workspace horizontal split.
-        let inspector = cx.tree.resolve_widget(&inspector).expect("Showcase Workbench Inspector host");
-        halcyon::replace_widget!(
-            cx.tree,
-            work_region,
-            SplitPane::horizontal(center_split, inspector)
-                .with_interaction_policy(divider_policy)
-                .initial_ratio(0.74)
-                .leading_min(420.0)
-                .trailing_min(220.0)
-        );
-
-        // Bind the real child node ids into the split.
-        halcyon::replace_widget!(
-            cx.tree,
-            main_split,
-            SplitPane::horizontal(nav_split, work_region)
-                .with_interaction_policy(divider_policy)
-                .initial_ratio(0.20)
-                .leading_min(180.0)
-                .trailing_min(360.0)
-        );
 
         cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 3);
 

@@ -3,9 +3,10 @@
 use halcyon::{
     core::{
         composition::{
-            Mount, MountError, build, button, console, flex, group_box, list_view, modal_frame, mount, property_editor, scroll_area, tree_view, widget,
+            Mount, MountError, build, button, console, flex, group_box, list_view, modal_frame, mount, property_editor, scroll_area, split_pane, tree_view,
+            widget,
         },
-        layout::{Constraints, FlexParams, LayoutResult},
+        layout::{Axis, Constraints, FlexParams, LayoutResult},
         math::RectF,
         paint::Color,
         rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
@@ -25,6 +26,7 @@ use halcyon::{
         list_view::{ListView, ListViewBody, ListViewFooter},
         property_editor::{PropertyEditor, PropertyEditorBody, PropertyEditorFooter},
         scroll_area::ScrollArea,
+        split_pane::{SplitPaneDividerVisibility, SplitPaneInteractionPolicy, SplitPanePlacement, SplitPaneSide},
         tabular_view::{
             column::{Column, ColumnId, ColumnModel},
             data_adapter::{CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState},
@@ -1281,4 +1283,195 @@ fn scroll_area_recipe_retires_only_its_candidate_on_content_error() {
     assert_eq!(tree.drain_pending_removals().len(), 4);
     assert_eq!(tree.children(root), [tree.resolve_widget(&sibling).unwrap()]);
     assert_eq!(tree.read_widget(&sibling, |label| label.text.clone()).unwrap(), "Existing");
+}
+
+#[test]
+fn split_pane_recipe_installs_nested_roles_and_retires_the_original_mounts() {
+    use halcyon::{
+        core::{
+            app::{EngineTicker, build_scene_with_appearance},
+            event::{FusedInputEvent, InteractionDomains, PointerButton, PointerButtonsState, PointerDevice, WindowId},
+            event_router::EventRouter,
+            layout_transition::ActiveLayoutTransitions,
+            math::{Point, Size},
+            theme::Theme,
+            transition::TransitionLayer,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        runtime::binding_registry::BindingRegistry,
+        widgets::screen_host::ScreenHost,
+    };
+    use std::time::Instant;
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+    let probe = External::new();
+    let probe_id = probe.id();
+    let mounts = probe.mounts.clone();
+    let unmounts = probe.unmounts.clone();
+    let leading = flex(Flex::column(), (widget(probe).capture(),)).with_z_order(4).capture();
+    let trailing = split_pane(Axis::Vertical, widget(Label::new("Upper")).capture(), tree_view(configured_tree()).capture()).capture();
+    let superseded = Rc::new(Cell::new(false));
+    let invoked = superseded.clone();
+    let ratio = Rc::new(Cell::new(None));
+    let observed = ratio.clone();
+    let recipe = split_pane(Axis::Horizontal, leading, trailing)
+        .initial_ratio(0.8)
+        .initial_ratio(0.25)
+        .leading_min(180.0)
+        .trailing_min(200.0)
+        .with_compact_gutter(true)
+        .with_interaction_policy(SplitPaneInteractionPolicy {
+            divider_visibility: SplitPaneDividerVisibility::Always,
+        })
+        .on_ratio_changed(move |_| invoked.set(true))
+        .on_ratio_changed(move |ratio| observed.set(Some(ratio)))
+        .with_flex(FlexParams::fixed(50.0))
+        .with_z_order(-1)
+        .capture()
+        .with_flex(FlexParams::flexible(1.0))
+        .with_z_order(7);
+
+    assert_eq!(mounts.get(), 0);
+    assert_eq!(tree.node_count(), 1);
+    let (main, ((left, (probe,)), (stacked, (upper, lower)))) = mount(&mut tree, root, recipe).unwrap();
+    let main_node = tree.resolve_widget(&main).unwrap();
+    let left_node = tree.resolve_widget(&left).unwrap();
+    let stacked_node = tree.resolve_widget(&stacked).unwrap();
+    let upper_node = tree.resolve_widget(&upper).unwrap();
+    let lower_node = tree.resolve_widget(&lower).unwrap();
+    for (split, node, side, leading, trailing) in [
+        (&main, main_node, SplitPaneSide::Right, left_node, stacked_node),
+        (&stacked, stacked_node, SplitPaneSide::Bottom, upper_node, lower_node),
+    ] {
+        assert_eq!(
+            tree.read_widget(split, |split| (split.placement(), split.leading, split.trailing)),
+            Ok((SplitPanePlacement { side, collapsed: false }, leading, trailing))
+        );
+        assert_eq!(tree.children(node), [leading, trailing]);
+        assert_eq!(tree.parent(leading), Some(node));
+        assert_eq!(tree.parent(trailing), Some(node));
+    }
+    assert_eq!(tree.children(root), [main_node]);
+    assert_eq!(tree.children(left_node), [tree.resolve_widget(&probe).unwrap()]);
+    assert_eq!(tree.read_widget(&probe, Widget::id), Ok(probe_id));
+    assert_eq!(tree.read_widget(&stacked, |split| split.on_ratio_changed.is_none()), Ok(true));
+    assert_eq!(tree.node(main_node).unwrap().z_order, 7);
+    assert_eq!(tree.get_flex(main_node), FlexParams::flexible(1.0));
+    assert_eq!(tree.node(left_node).unwrap().z_order, 4);
+    assert_eq!(tree.get_flex(stacked_node), FlexParams::default());
+    assert_eq!(tree.node(stacked_node).unwrap().z_order, 0);
+    tree_topology(&tree, lower_node, ScrollAxis::Vertical);
+    assert_eq!(tree.node_count(), 10);
+    assert_eq!(mounts.get(), 1);
+
+    let mut text = FontManagerTextEngine::new_with_system_ui();
+    let mut domains = InteractionDomains::new();
+    EngineTicker::new(Instant::now()).begin_frame();
+    build_scene_with_appearance(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(600.0, 403.0)),
+        &Theme::light(),
+        &mut text,
+        &halcyon::core::icons::builtin_registry(),
+        0,
+        0.0,
+        &mut TransitionLayer::default(),
+        &mut ActiveLayoutTransitions::default(),
+        None,
+        1.0,
+        None,
+        None,
+        false,
+        &mut Vec::new(),
+        None,
+        &domains,
+        WindowId::PRIMARY,
+    );
+    let rect = |node| tree.get_absolute_paint_rect(node).unwrap();
+    let left_rect = rect(left_node);
+    assert_eq!(left_rect, RectF::new(0.0, 0.0, 180.0, 403.0));
+    assert_eq!(rect(stacked_node), RectF::new(180.0, 0.0, 420.0, 403.0));
+    assert_eq!(rect(upper_node), RectF::new(180.0, 0.0, 420.0, 200.0));
+    assert_eq!(rect(lower_node), RectF::new(180.0, 203.0, 420.0, 200.0));
+
+    let start = Point::new(left_rect.right(), 70.0);
+    let end = Point::new(start.x + 60.0, start.y);
+    let time = Instant::now();
+    let mut router = EventRouter::new();
+    let mut bindings = BindingRegistry::new();
+    for event in [
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time,
+            pos: start,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        },
+        FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time,
+            pos: end,
+            delta: (60.0, 0.0),
+            device: PointerDevice::Mouse,
+            buttons: PointerButtonsState {
+                primary: true,
+                ..Default::default()
+            },
+        },
+        FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time,
+            pos: end,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        },
+    ] {
+        router.route_input_event(&mut tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+    }
+    assert!(!superseded.get());
+    assert!((ratio.get().unwrap() - 0.35).abs() < 0.001);
+    assert!(!domains.primary_state().pointer_capture_manager.is_any_captured());
+
+    let mounts = [main.erase(), left.erase(), probe.erase(), stacked.erase(), upper.erase(), lower.erase()];
+    drop((main, left, probe, stacked, upper, lower));
+    assert_eq!(tree.resolve_widget(&mounts[0]), Ok(main_node));
+    tree.remove_node(main_node);
+    assert_eq!(tree.children(root), []);
+    assert_eq!(tree.node_count(), 1);
+    assert_eq!(unmounts.get(), 1);
+    for handle in mounts {
+        assert_eq!(tree.resolve_widget(&handle), Err(WidgetAccessError::RetiredMount));
+    }
+}
+
+#[test]
+fn split_pane_recipe_returns_the_original_panel_error_and_removes_only_the_candidate() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let sibling = mount(&mut tree, root, widget(Label::new("Existing sibling")).capture()).unwrap();
+    let sibling_node = tree.resolve_widget(&sibling).unwrap();
+    for leading_refused in [true, false] {
+        let valid = External::new();
+        let valid_lifetime = (valid.mounts.clone(), valid.unmounts.clone(), valid.drops.clone());
+        let mut refused = External::new();
+        refused.refused_adapter = Some(Label::new("Refused"));
+        let refused_lifetime = (refused.mounts.clone(), refused.unmounts.clone(), refused.drops.clone());
+        let expected = MountError::Access(WidgetAccessError::TypeMismatch {
+            expected: std::any::type_name::<External>(),
+            actual:   refused.debug_type_name(),
+        });
+        let (first, second) = if leading_refused { (refused, valid) } else { (valid, refused) };
+        let result = mount(&mut tree, root, split_pane(Axis::Horizontal, widget(first).capture(), widget(second).capture()).capture());
+        assert_eq!(result.err(), Some(expected));
+        assert_eq!((refused_lifetime.0.get(), refused_lifetime.1.get(), refused_lifetime.2.get()), (1, 1, 1));
+        let installed = usize::from(!leading_refused);
+        assert_eq!((valid_lifetime.0.get(), valid_lifetime.1.get(), valid_lifetime.2.get()), (installed, installed, 1));
+        assert_eq!(tree.drain_pending_removals().len(), 2 + installed);
+        assert_eq!(tree.children(root), [sibling_node]);
+        assert_eq!(tree.node_count(), 2);
+        assert_eq!(tree.resolve_widget(&sibling), Ok(sibling_node));
+    }
 }

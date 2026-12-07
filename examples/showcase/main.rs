@@ -1205,7 +1205,15 @@ mod tests {
                 transition::TransitionLayer,
             },
             platform::font_manager_text_engine::FontManagerTextEngine,
-            widgets::{Toolbar, screen_host::ScreenHost},
+            widgets::{
+                Toolbar,
+                divider::Divider,
+                property_editor::PropertyEditor,
+                screen_host::ScreenHost,
+                scroll_area::ScrollArea,
+                split_pane::{SplitPane, SplitPanePlacement, SplitPaneSide},
+                tree_view::TreeView,
+            },
         };
         let theme = Theme::light();
         let mut tree = WidgetTree::new();
@@ -1220,6 +1228,8 @@ mod tests {
         let mut layout_transitions = ActiveLayoutTransitions::default();
         let domains = InteractionDomains::new();
         let mut retained_summary = None;
+        let mut retained_panes = None;
+        let mut wide_allocations = None;
         for (width, height) in [(1480.0, 1000.0), (794.0, 900.0), (1480.0, 1000.0)] {
             EngineTicker::new(Instant::now()).begin_frame();
             build_scene_with_appearance(
@@ -1270,6 +1280,86 @@ mod tests {
             assert_eq!((clip.width, clip.height), (viewport.width, viewport.height), "natural fitted lines must not acquire a spurious scrollbar");
             assert!(summary_rect.x >= viewport.x && summary_rect.right() <= viewport.right() + 0.01);
             assert!(summary_rect.y >= viewport.y && summary_rect.bottom() <= viewport.bottom() + 0.01);
+
+            let pipe = tree.parent(parent).unwrap();
+            let center = tree.parent(pipe).unwrap();
+            let workspace = tree.parent(center).unwrap();
+            let main = tree.parent(workspace).unwrap();
+            let split_at = |node| tree.node(node).unwrap().widget().as_any().downcast_ref::<SplitPane>().unwrap();
+            let nav = split_at(main).leading;
+            let source = split_at(nav).leading;
+            let presets = split_at(nav).trailing;
+            let inspector = split_at(workspace).trailing;
+            let wall = split_at(center).trailing;
+            let [wall_body] = <[NodeId; 1]>::try_from(tree.children(wall)).unwrap();
+            let [toolbar, divider, pipeline] = <[NodeId; 3]>::try_from(tree.children(pipe)).unwrap();
+            assert_eq!(toolbar, parent);
+            assert!(tree.node(divider).unwrap().widget().as_any().is::<Divider>());
+            assert_eq!(tree.node(pipeline).unwrap().widget().debug_type_name(), "ListView");
+            assert_eq!(tree.node(presets).unwrap().widget().debug_type_name(), "ListView");
+            assert!(tree.node(source).unwrap().widget().as_any().is::<TreeView>());
+            assert!(tree.node(pipe).unwrap().widget().as_any().is::<Flex>());
+            assert!(tree.node(inspector).unwrap().widget().as_any().is::<PropertyEditor>());
+            let wall_scroll = tree.node(wall).unwrap().widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+            assert_eq!(wall_scroll.content(), wall_body);
+            assert!(tree.node(wall_body).unwrap().widget().as_any().is::<Flex>());
+
+            let panes = [main, nav, workspace, center, source, presets, inspector, pipe, pipeline, wall, wall_body];
+            let original = retained_panes.get_or_insert_with(|| panes.map(|node| tree.any_widget_handle(node).unwrap()));
+            for (handle, node) in original.iter().zip(panes) {
+                assert_eq!(tree.resolve_widget(handle), Ok(node));
+            }
+            assert_eq!(tree.children(tree.parent(main).unwrap())[2], main);
+            assert_eq!(tree.get_flex(main), FlexParams::flexible(1.0));
+            for (node, z_order) in [
+                (main, 2),
+                (nav, 0),
+                (workspace, 1),
+                (center, 0),
+                (source, 0),
+                (presets, 1),
+                (inspector, 1),
+                (pipe, 0),
+                (wall, 1),
+            ] {
+                assert_eq!(tree.node(node).unwrap().z_order, z_order);
+                if node != main {
+                    assert_eq!(tree.get_flex(node), FlexParams::default());
+                }
+            }
+
+            let rect = |node| tree.get_absolute_paint_rect(node).unwrap();
+            let near = |a: f32, b: f32| (a - b).abs() <= 0.02;
+            for (node, side, leading, trailing) in [
+                (main, SplitPaneSide::Right, nav, workspace),
+                (nav, SplitPaneSide::Bottom, source, presets),
+                (workspace, SplitPaneSide::Right, center, inspector),
+                (center, SplitPaneSide::Bottom, pipe, wall),
+            ] {
+                let split = split_at(node);
+                assert_eq!(split.placement(), SplitPanePlacement { side, collapsed: false });
+                assert_eq!([split.leading, split.trailing], [leading, trailing]);
+                assert_eq!(tree.children(node), [leading, trailing]);
+                assert_eq!(tree.parent(leading), Some(node));
+                assert_eq!(tree.parent(trailing), Some(node));
+
+                let (bounds, first, last) = (rect(node), rect(leading), rect(trailing));
+                for pane in [first, last] {
+                    assert!(pane.width.is_finite() && pane.width > 0.0 && pane.height.is_finite() && pane.height > 0.0);
+                    assert!(pane.x >= bounds.x - 0.02 && pane.right() <= bounds.right() + 0.02);
+                    assert!(pane.y >= bounds.y - 0.02 && pane.bottom() <= bounds.bottom() + 0.02);
+                }
+                assert!(near(first.x, bounds.x) && near(first.y, bounds.y));
+                if side == SplitPaneSide::Right {
+                    assert!(near(last.y, bounds.y) && near(last.x - first.right(), 3.0) && near(last.right(), bounds.right()));
+                } else {
+                    assert!(near(last.x, bounds.x) && near(last.y - first.bottom(), 3.0) && near(last.bottom(), bounds.bottom()));
+                }
+            }
+            if width == 1480.0 {
+                let allocations = [main, nav, workspace, center, source, presets, inspector, pipe, wall].map(rect);
+                assert_eq!(*wide_allocations.get_or_insert(allocations), allocations);
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-//! Consumed construction recipes for retained widgets, layouts, groups, scroll areas, tabular views, consoles and modal frames.
+//! Consumed construction recipes for retained widgets, layouts, split panes, groups, scroll areas, tabular views, consoles and modal frames.
 //!
 //! This unreleased source API uses the existing tree installation and layout
 //! owners. Recipes own configuration until [`mount`] consumes it. Explicit
@@ -29,11 +29,11 @@
 use crate::{
     core::{
         icon::IconId,
-        layout::FlexParams,
+        layout::{Axis, FlexParams},
         paint::Color,
         scroll_container::HorizontalScrollLink,
         widget::Widget,
-        widget_tree::{ControlSubtreePlacement, NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
+        widget_tree::{ControlSubtreePlacement, NodeId, ReservedCompositionRoot, WidgetAccessError, WidgetHandle, WidgetTree},
     },
     widgets::{
         button::Button,
@@ -44,6 +44,7 @@ use crate::{
         modal_frame::ModalFrame,
         property_editor::PropertyEditor,
         scroll_area::ScrollArea,
+        split_pane::{SplitPane, SplitPaneInteractionPolicy},
         tabular_view::data_adapter::DataSource,
         tree_view::{TreeView, TreeViewBody},
     },
@@ -587,7 +588,7 @@ impl<R: Mount> Mount for ButtonMountRecipe<R> {
 impl<R: Mount> private::Sealed for ButtonMountRecipe<R> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let host = private::insert(&mut cx, self.button, self.params, self.z_order);
-        match self.caption.install(private::Install { tree: cx.tree, parent: host }) {
+        match self.caption.install(private::Install::ordinary(cx.tree, host)) {
             Ok(caption) => {
                 let button = cx
                     .tree
@@ -691,7 +692,7 @@ impl<R: Mount> private::Sealed for GroupBoxMountRecipe<R> {
         }
 
         let host = private::insert(&mut cx, group, self.params, self.z_order);
-        match self.content.install(private::Install { tree: cx.tree, parent: host }) {
+        match self.content.install(private::Install::ordinary(cx.tree, host)) {
             Ok(content) => {
                 let group = cx
                     .tree
@@ -758,7 +759,7 @@ impl<R: Mount> Mount for ScrollAreaMountRecipe<R> {
 impl<R: Mount> private::Sealed for ScrollAreaMountRecipe<R> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let host = private::insert(&mut cx, ScrollArea::new_unwired(), self.params, self.z_order);
-        match self.content.install(private::Install { tree: cx.tree, parent: host }) {
+        match self.content.install(private::Install::ordinary(cx.tree, host)) {
             Ok(content) => {
                 cx.tree
                     .node_mut(host)
@@ -779,6 +780,148 @@ impl<R: Mount> private::Sealed for ScrollAreaMountRecipe<R> {
                 Err(error)
             }
         }
+    }
+}
+
+/// An ordinary SplitPane and its two ordered panel recipes (HAL-408 §22).
+pub struct SplitPaneRecipe<L: Mount, R: Mount> {
+    axis:               Axis,
+    leading:            L,
+    trailing:           R,
+    initial_ratio:      Option<f32>,
+    leading_min:        Option<f32>,
+    trailing_min:       Option<f32>,
+    interaction_policy: Option<SplitPaneInteractionPolicy>,
+    compact_gutter:     Option<bool>,
+    on_ratio_changed:   Option<Box<dyn FnMut(f32)>>,
+    params:             Option<FlexParams>,
+    z_order:            i16,
+}
+
+/// A SplitPane recipe that also captures the installed host after both panels.
+pub struct CapturedSplitPaneRecipe<L: Mount, R: Mount> {
+    recipe: SplitPaneRecipe<L, R>,
+}
+
+/// Prepare an ordinary SplitPane with one leading and one trailing root.
+///
+/// [`mount`] checks the structural phase and immediate parent first, then
+/// installs the host and its direct panels in leading, trailing order before
+/// first layout. Horizontal places the auxiliary pane on the right, and
+/// vertical places it below. Unspecified settings use the SplitPane defaults.
+/// Repeating a setting takes its last value, and each panel keeps its placement.
+///
+/// The result is `(L::Output, R::Output)`. Dropping it leaves the widgets mounted.
+/// A returned panel error removes the candidate subtree and preserves the
+/// original error and existing siblings. Construction invariant panics retain
+/// their existing contracts.
+pub fn split_pane<L: Mount, R: Mount>(axis: Axis, leading: L, trailing: R) -> SplitPaneRecipe<L, R> {
+    SplitPaneRecipe {
+        axis,
+        leading,
+        trailing,
+        initial_ratio: None,
+        leading_min: None,
+        trailing_min: None,
+        interaction_policy: None,
+        compact_gutter: None,
+        on_ratio_changed: None,
+        params: None,
+        z_order: 0,
+    }
+}
+
+impl<L: Mount, R: Mount> SplitPaneRecipe<L, R> {
+    /// Set the leading panel's initial share using the ordinary SplitPane ratio.
+    pub fn initial_ratio(mut self, ratio: f32) -> Self {
+        self.initial_ratio = Some(ratio);
+        self
+    }
+
+    /// Set the leading panel's minimum along the split axis.
+    pub fn leading_min(mut self, min: f32) -> Self {
+        self.leading_min = Some(min);
+        self
+    }
+
+    /// Set the trailing panel's minimum along the split axis.
+    pub fn trailing_min(mut self, min: f32) -> Self {
+        self.trailing_min = Some(min);
+        self
+    }
+
+    /// Set the divider's existing interaction policy.
+    pub fn with_interaction_policy(mut self, policy: SplitPaneInteractionPolicy) -> Self {
+        self.interaction_policy = Some(policy);
+        self
+    }
+
+    /// Select the ordinary zero-allocation compact gutter when enabled.
+    pub fn with_compact_gutter(mut self, compact: bool) -> Self {
+        self.compact_gutter = Some(compact);
+        self
+    }
+
+    /// Install the callback for ratio changes through the ordinary SplitPane.
+    pub fn on_ratio_changed<F: FnMut(f32) + 'static>(mut self, callback: F) -> Self {
+        self.on_ratio_changed = Some(Box::new(callback));
+        self
+    }
+
+    /// Set the SplitPane host's placement within its parent layout.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    /// Set the SplitPane host's outer z-order.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+
+    /// Return `(WidgetHandle<SplitPane>, (L::Output, R::Output))` from [`mount`].
+    ///
+    /// Capture checks the host after both panels succeed. A capture refusal
+    /// retires the candidate through ordinary removal. The handle owns only
+    /// mount identity and dropping it leaves the split installed.
+    pub fn capture(self) -> CapturedSplitPaneRecipe<L, R> {
+        CapturedSplitPaneRecipe { recipe: self }
+    }
+}
+
+impl<L: Mount, R: Mount> CapturedSplitPaneRecipe<L, R> {
+    /// Set the SplitPane host's placement within its parent layout.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.recipe = self.recipe.with_flex(params);
+        self
+    }
+
+    /// Set the SplitPane host's outer z-order.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.recipe = self.recipe.with_z_order(z_order);
+        self
+    }
+}
+
+impl<L: Mount, R: Mount> Mount for SplitPaneRecipe<L, R> {
+    type Output = (L::Output, R::Output);
+}
+
+impl<L: Mount, R: Mount> Mount for CapturedSplitPaneRecipe<L, R> {
+    type Output = (WidgetHandle<SplitPane>, (L::Output, R::Output));
+}
+
+impl<L: Mount, R: Mount> private::Sealed for SplitPaneRecipe<L, R> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        private::install_split_pane(&mut cx, self)
+    }
+}
+
+impl<L: Mount, R: Mount> private::Sealed for CapturedSplitPaneRecipe<L, R> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let installed = self.recipe.install(cx.reborrow())?;
+        private::capture::<SplitPane, _>(&mut cx, installed)
     }
 }
 
@@ -831,7 +974,7 @@ impl<R: Mount> Mount for ModalFrameRecipe<R> {
 impl<R: Mount> private::Sealed for ModalFrameRecipe<R> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let host = private::insert(&mut cx, ModalFrame::new(self.title, self.icon), self.params, 0);
-        match self.body.install(private::Install { tree: cx.tree, parent: host }) {
+        match self.body.install(private::Install::ordinary(cx.tree, host)) {
             Ok(body) => {
                 // NOTE: Fresh construction owns the host and its complete one-member child group.
                 cx.tree
@@ -960,7 +1103,7 @@ pub fn mount<R: Mount>(tree: &mut WidgetTree, parent: NodeId, recipe: R) -> Resu
     if tree.node(parent).is_none() {
         return Err(MountError::ParentMissing { parent });
     }
-    recipe.install(private::Install { tree, parent }).map(|installed| installed.output)
+    recipe.install(private::Install::ordinary(tree, parent)).map(|installed| installed.output)
 }
 
 // Neither the installer nor an installed-root result can be constructed or
@@ -969,9 +1112,45 @@ pub fn mount<R: Mount>(tree: &mut WidgetTree, parent: NodeId, recipe: R) -> Resu
 mod private {
     use super::*;
 
+    enum Root<'a> {
+        Ordinary,
+        Reserved(&'a mut Option<ReservedCompositionRoot>),
+    }
+
     pub struct Install<'a> {
         pub(super) tree:   &'a mut WidgetTree,
         pub(super) parent: NodeId,
+        root:              Root<'a>,
+    }
+
+    impl<'a> Install<'a> {
+        pub(super) fn ordinary(tree: &'a mut WidgetTree, parent: NodeId) -> Self {
+            Self {
+                tree,
+                parent,
+                root: Root::Ordinary,
+            }
+        }
+
+        fn reserved(tree: &'a mut WidgetTree, parent: NodeId, root: &'a mut Option<ReservedCompositionRoot>) -> Self {
+            Self {
+                tree,
+                parent,
+                root: Root::Reserved(root),
+            }
+        }
+
+        pub(super) fn reborrow(&mut self) -> Install<'_> {
+            let root = match &mut self.root {
+                Root::Ordinary => Root::Ordinary,
+                Root::Reserved(slot) => Root::Reserved(slot),
+            };
+            Install {
+                tree: self.tree,
+                parent: self.parent,
+                root,
+            }
+        }
     }
 
     pub struct Installed<O> {
@@ -992,7 +1171,14 @@ mod private {
     }
 
     pub(super) fn insert<W: Widget>(cx: &mut Install<'_>, widget: W, params: Option<FlexParams>, z_order: i16) -> NodeId {
-        let node = cx.tree.add_child(cx.parent, Box::new(widget), None, z_order);
+        let widget = Box::new(widget);
+        let node = match &mut cx.root {
+            Root::Ordinary => cx.tree.add_child(cx.parent, widget, None, z_order),
+            Root::Reserved(slot) => {
+                let root = slot.take().expect("HAL-408: reserved composition root already consumed");
+                cx.tree.add_child_in_composition_root(cx.parent, root, widget, z_order)
+            }
+        };
         if let Some(params) = params {
             cx.tree.set_flex(node, params);
         }
@@ -1012,6 +1198,64 @@ mod private {
         }
     }
 
+    pub(super) fn install_split_pane<L: Mount, R: Mount>(
+        cx: &mut Install<'_>,
+        recipe: SplitPaneRecipe<L, R>,
+    ) -> Result<Installed<(L::Output, R::Output)>, MountError> {
+        let leading_root = cx.tree.reserve_composition_root();
+        let trailing_root = cx.tree.reserve_composition_root();
+        let leading_id = leading_root.node_id();
+        let trailing_id = trailing_root.node_id();
+        let mut leading_slot = Some(leading_root);
+        let mut trailing_slot = Some(trailing_root);
+
+        let mut split = match recipe.axis {
+            Axis::Horizontal => SplitPane::horizontal(leading_id, trailing_id),
+            Axis::Vertical => SplitPane::vertical(leading_id, trailing_id),
+        };
+        if let Some(ratio) = recipe.initial_ratio {
+            split = split.initial_ratio(ratio);
+        }
+        if let Some(min) = recipe.leading_min {
+            split = split.leading_min(min);
+        }
+        if let Some(min) = recipe.trailing_min {
+            split = split.trailing_min(min);
+        }
+        if let Some(policy) = recipe.interaction_policy {
+            split = split.with_interaction_policy(policy);
+        }
+        if let Some(compact) = recipe.compact_gutter {
+            split = split.with_compact_gutter(compact);
+        }
+        if let Some(callback) = recipe.on_ratio_changed {
+            split.on_ratio_changed = Some(callback);
+        }
+
+        let host = insert(cx, split, recipe.params, recipe.z_order);
+        let panels = (|| {
+            let leading = recipe.leading.install(Install::reserved(cx.tree, host, &mut leading_slot))?;
+            let trailing = recipe.trailing.install(Install::reserved(cx.tree, host, &mut trailing_slot))?;
+
+            assert_ne!(leading_id, trailing_id);
+            assert_eq!(leading.node, leading_id);
+            assert_eq!(trailing.node, trailing_id);
+            assert_eq!(cx.tree.parent(leading_id), Some(host));
+            assert_eq!(cx.tree.parent(trailing_id), Some(host));
+            assert_eq!(cx.tree.children(host), [leading_id, trailing_id]);
+            Ok((leading.output, trailing.output))
+        })();
+
+        if panels.is_err() {
+            cx.tree.remove_node(host);
+            for root in [leading_slot, trailing_slot].into_iter().flatten() {
+                cx.tree.release_composition_root(root);
+            }
+        }
+
+        panels.map(|output| Installed { node: host, output })
+    }
+
     pub(super) fn install_list_view<S: DataSource + 'static>(cx: &mut Install<'_>, recipe: ListViewRecipe<S>) -> Installed<NodeId> {
         let mut list = recipe.list;
         let link = HorizontalScrollLink::new();
@@ -1025,17 +1269,9 @@ mod private {
         let body = list.create_body_widget();
         let footer = list.create_footer_widget();
         let root = insert(cx, list, recipe.params, recipe.z_order);
-        let scroll = insert(&mut Install { tree: cx.tree, parent: root }, scroll, None, 0);
-        let body = insert(
-            &mut Install {
-                tree:   cx.tree,
-                parent: scroll,
-            },
-            body,
-            None,
-            0,
-        );
-        insert(&mut Install { tree: cx.tree, parent: root }, footer, None, 0);
+        let scroll = insert(&mut Install::ordinary(cx.tree, root), scroll, None, 0);
+        let body = insert(&mut Install::ordinary(cx.tree, scroll), body, None, 0);
+        insert(&mut Install::ordinary(cx.tree, root), footer, None, 0);
         cx.tree
             .node_mut(scroll)
             .expect("new ListView ScrollArea")
@@ -1057,17 +1293,9 @@ mod private {
         let body = tree_view.create_body_widget();
         let footer = tree_view.create_footer_widget();
         let root = insert(cx, tree_view, recipe.params, recipe.z_order);
-        let scroll = insert(&mut Install { tree: cx.tree, parent: root }, scroll, None, 0);
-        let body = insert(
-            &mut Install {
-                tree:   cx.tree,
-                parent: scroll,
-            },
-            body,
-            None,
-            0,
-        );
-        insert(&mut Install { tree: cx.tree, parent: root }, footer, None, 0);
+        let scroll = insert(&mut Install::ordinary(cx.tree, root), scroll, None, 0);
+        let body = insert(&mut Install::ordinary(cx.tree, scroll), body, None, 0);
+        insert(&mut Install::ordinary(cx.tree, root), footer, None, 0);
         cx.tree
             .node_mut(scroll)
             .expect("new TreeView ScrollArea")
@@ -1086,18 +1314,10 @@ mod private {
         let footer = editor.has_footer_band().then(|| editor.create_footer_widget());
 
         let root = insert(cx, editor, recipe.params, recipe.z_order);
-        let scroll = insert(&mut Install { tree: cx.tree, parent: root }, scroll, None, 0);
-        let body = insert(
-            &mut Install {
-                tree:   cx.tree,
-                parent: scroll,
-            },
-            body,
-            None,
-            0,
-        );
+        let scroll = insert(&mut Install::ordinary(cx.tree, root), scroll, None, 0);
+        let body = insert(&mut Install::ordinary(cx.tree, scroll), body, None, 0);
         if let Some(footer) = footer {
-            insert(&mut Install { tree: cx.tree, parent: root }, footer, None, 0);
+            insert(&mut Install::ordinary(cx.tree, root), footer, None, 0);
         }
 
         cx.tree
@@ -1117,16 +1337,8 @@ mod private {
         let scroll = ScrollArea::new_unwired().enable_horizontal_scrollbar(console.uses_horizontal_scroll());
 
         let root = insert(cx, console, recipe.params, recipe.z_order);
-        let scroll = insert(&mut Install { tree: cx.tree, parent: root }, scroll, None, 0);
-        let body = insert(
-            &mut Install {
-                tree:   cx.tree,
-                parent: scroll,
-            },
-            body,
-            None,
-            0,
-        );
+        let scroll = insert(&mut Install::ordinary(cx.tree, root), scroll, None, 0);
+        let body = insert(&mut Install::ordinary(cx.tree, scroll), body, None, 0);
 
         cx.tree
             .node_mut(scroll)
@@ -1303,10 +1515,7 @@ impl<W: Widget> private::Sealed for WidgetRecipe<W> {
 
 impl<W: Widget> private::Sealed for CapturedWidgetRecipe<W> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
-        let installed = self.recipe.install(private::Install {
-            tree:   cx.tree,
-            parent: cx.parent,
-        })?;
+        let installed = self.recipe.install(cx.reborrow())?;
         private::capture::<W, _>(&mut cx, installed).map(|installed| private::Installed {
             node:   installed.node,
             output: installed.output.0,
@@ -1317,7 +1526,7 @@ impl<W: Widget> private::Sealed for CapturedWidgetRecipe<W> {
 impl<C: Children> private::Sealed for FlexRecipe<C> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let node = private::insert(&mut cx, self.layout, self.params, self.z_order);
-        match self.children.install_children(private::Install { tree: cx.tree, parent: node }) {
+        match self.children.install_children(private::Install::ordinary(cx.tree, node)) {
             Ok(output) => Ok(private::Installed { node, output }),
             Err(error) => {
                 cx.tree.remove_node(node);
@@ -1329,10 +1538,7 @@ impl<C: Children> private::Sealed for FlexRecipe<C> {
 
 impl<C: Children> private::Sealed for CapturedFlexRecipe<C> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
-        let installed = self.recipe.install(private::Install {
-            tree:   cx.tree,
-            parent: cx.parent,
-        })?;
+        let installed = self.recipe.install(cx.reborrow())?;
         private::capture::<Flex, _>(&mut cx, installed)
     }
 }
@@ -1374,7 +1580,7 @@ macro_rules! tuple_children {
             fn install_children(self, cx: private::Install<'_>) -> Result<<Self as Children>::Output, MountError> {
                 #[allow(non_snake_case)]
                 let ($($name,)+) = self;
-                Ok(($($name.install(private::Install { tree: cx.tree, parent: cx.parent })?.output,)+))
+                Ok(($($name.install(private::Install::ordinary(cx.tree, cx.parent))?.output,)+))
             }
         }
     };
