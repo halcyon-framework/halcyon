@@ -10,7 +10,7 @@ use std::cell::Cell;
 use crate::{
     core::{
         animation::{Animation, Easing, TransitionHandle},
-        event::{Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind},
+        event::{CancellationReason, CursorIcon, Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind, PointerId, PointerType},
         layout::{
             Constraints, ControlPartRequirement, ControlPartsRequest, ControlPartsRequirements, ControlSideRequirements, LayoutResult, ResolvedControlParts,
         },
@@ -43,6 +43,8 @@ pub enum RangeHandle {
 enum DragMode {
     /// Dragging a single handle (edge resize).
     Handle(RangeHandle),
+    /// Dragging a round endpoint with the primary mouse button.
+    RoundMouseHandle(RangeHandle),
     /// Dragging the entire range (center-drag). Stores the grab offset in domain units
     /// (distance from the pointer's domain value to `value.low` at grab time).
     CenterSlide { grab_offset: f32 },
@@ -435,7 +437,7 @@ impl RangeSlider {
     fn handle_is_active(&self, cx: &PaintContext, handle: RangeHandle) -> bool {
         !self.disabled
             && match self.drag_mode {
-                Some(DragMode::Handle(active)) => active == handle,
+                Some(DragMode::Handle(active) | DragMode::RoundMouseHandle(active)) => active == handle,
                 Some(DragMode::CenterSlide { .. }) => true,
                 None => cx.has_capture() && handle == self.focused_handle,
             }
@@ -545,7 +547,7 @@ impl RangeSlider {
 
         // Determine which handle is active/focused for z-ordering
         let active_or_focused = match self.drag_mode {
-            Some(DragMode::Handle(h)) => h,
+            Some(DragMode::Handle(h) | DragMode::RoundMouseHandle(h)) => h,
             _ => self.focused_handle,
         };
         let enlarge_thumbs = !self.disabled && (cx.has_capture() || self.drag_mode.is_some());
@@ -568,7 +570,8 @@ impl RangeSlider {
                 rest_accent.lerp(rest_hover, self.hover_t.get())
             };
 
-            let pressed = matches!(self.drag_mode, Some(DragMode::CenterSlide { .. })) || matches!(self.drag_mode, Some(DragMode::Handle(h)) if h == handle);
+            let pressed = matches!(self.drag_mode, Some(DragMode::CenterSlide { .. }))
+                || matches!(self.drag_mode, Some(DragMode::Handle(h) | DragMode::RoundMouseHandle(h)) if h == handle);
             paint_track_thumb(cx, painted_thumb, thumb_color, pressed, self.disabled, z);
 
             if cx.has_focus_cue() && !self.disabled && handle == active_or_focused {
@@ -853,12 +856,17 @@ impl Widget for RangeSlider {
             return false;
         }
 
-        if self.disabled {
+        let round_mouse_drag = matches!(self.drag_mode, Some(DragMode::RoundMouseHandle(_)));
+        // A disabled control still needs the terminal event for an admitted mouse drag.
+        if self.disabled && !(round_mouse_drag && matches!(event, Event::Pointer(pe) if pe.kind == PointerEventKind::Up)) {
             return false;
         }
 
         match event {
             Event::Pointer(pe) => {
+                let round_mouse = matches!(self.display_style, TrackDisplayStyle::Track | TrackDisplayStyle::Radial)
+                    && pe.pointer_type == PointerType::Mouse
+                    && pe.id == PointerId::MOUSE;
                 let pointer_travel = match self.display_style {
                     TrackDisplayStyle::Track | TrackDisplayStyle::Radial => self.cached_track_length - self.cached_thumb_diameter,
                     TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.cached_track_length,
@@ -885,7 +893,7 @@ impl Widget for RangeSlider {
                                     let raw = self.x_to_value(local_x);
                                     let snapped = self.snap_to_anchor(raw, local_x);
                                     self.set_handle_value(handle, snapped);
-                                    DragMode::Handle(handle)
+                                    if round_mouse { DragMode::RoundMouseHandle(handle) } else { DragMode::Handle(handle) }
                                 }
                                 TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
                                     let mode = self.hit_test_bar(local_x).unwrap_or(DragMode::Handle(RangeHandle::Low));
@@ -899,20 +907,24 @@ impl Widget for RangeSlider {
                                     mode
                                 }
                             };
-                            if let DragMode::Handle(handle) = mode {
+                            if let DragMode::Handle(handle) | DragMode::RoundMouseHandle(handle) = mode {
                                 self.focused_handle = handle;
                             }
                             self.drag_mode = Some(mode);
                             cx.capture_pointer(PointerButton::Primary);
-                            // Keep frame loop alive during drag
-                            let keep_alive = Animation {
-                                from:     0.0,
-                                to:       1.0,
-                                duration: 3600.0,
-                                easing:   Easing::Linear,
-                            };
-                            if let Some(handle) = cx.start_animation(keep_alive) {
-                                self.drag_anim.set(Some(handle));
+                            if round_mouse {
+                                cx.request_cursor(CursorIcon::Hidden);
+                            } else {
+                                // Keep frame loop alive during drag
+                                let keep_alive = Animation {
+                                    from:     0.0,
+                                    to:       1.0,
+                                    duration: 3600.0,
+                                    easing:   Easing::Linear,
+                                };
+                                if let Some(handle) = cx.start_animation(keep_alive) {
+                                    self.drag_anim.set(Some(handle));
+                                }
                             }
                             true
                         } else {
@@ -921,8 +933,11 @@ impl Widget for RangeSlider {
                     }
                     PointerEventKind::Move => {
                         if let Some(mode) = self.drag_mode {
+                            if round_mouse != round_mouse_drag || (round_mouse && !cx.has_pointer_capture()) {
+                                return false;
+                            }
                             match mode {
-                                DragMode::Handle(handle) => {
+                                DragMode::Handle(handle) | DragMode::RoundMouseHandle(handle) => {
                                     match self.display_style {
                                         TrackDisplayStyle::Track | TrackDisplayStyle::Radial => {
                                             let raw = self.x_to_value(local_x);
@@ -934,6 +949,9 @@ impl Widget for RangeSlider {
                                             let snapped = self.snap_to_anchor_bar(raw, local_x);
                                             self.set_handle_value(handle, snapped);
                                         }
+                                    }
+                                    if round_mouse {
+                                        cx.request_cursor(CursorIcon::Hidden);
                                     }
                                     true
                                 }
@@ -974,7 +992,7 @@ impl Widget for RangeSlider {
                         }
                     }
                     PointerEventKind::Up => {
-                        if pe.button != Some(PointerButton::Primary) {
+                        if pe.button != Some(PointerButton::Primary) || (round_mouse_drag && !round_mouse) {
                             return false;
                         }
                         if self.drag_mode.is_some() {
@@ -1115,6 +1133,12 @@ impl Widget for RangeSlider {
     fn on_mount(&mut self) {
         self.hover_t.set(0.0);
         self.hover_anim.set(None);
+    }
+
+    fn on_pointer_capture_cancel(&mut self, _cx: &mut EventContext, pointer: PointerId, _: CancellationReason) {
+        if pointer == PointerId::MOUSE && matches!(self.drag_mode, Some(DragMode::RoundMouseHandle(_))) {
+            self.drag_mode = None;
+        }
     }
 
     fn debug_type_name(&self) -> &'static str {

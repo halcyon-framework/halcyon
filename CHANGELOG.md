@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **RangeSlider drag cursor** - Hide the mouse cursor while dragging either round endpoint and restore it when the drag ends.
+
 - **wgpu 31 and prepared macOS startup** - Use published wgpu 31.0.1 and naga 31.0.1, complete the ready macOS primary frame on the GPU before reveal and presentation, and retain WASM text shaping and rasterization through cosmic-text. Consumers that use wgpu types directly must align with wgpu 31.
 
 - **Showcase Toast controls** - Keep the existing notification commands in a plain wrapping row without a toolbar background.

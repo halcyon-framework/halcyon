@@ -12,6 +12,7 @@ use crate::{
     utils::id::WidgetInternalId,
     widgets::{
         combo_box::ComboBox,
+        range_slider::{RangeSlider, RangeValue},
         screen_host::ScreenHost,
         slider::{Slider, ValueFieldSide},
         spin_box::SpinBox,
@@ -272,6 +273,184 @@ fn slider_track_cursor_follows_actual_mouse_capture_and_terminates() {
     assert!(state(&f).value > before);
     assert!(!f.output.iter().any(|(visibility, _)| *visibility == Some(false)));
 }
+
+#[test]
+fn range_slider_round_cursor_follows_actual_mouse_capture_and_terminates() {
+    use std::cell::RefCell;
+
+    use crate::core::event::{CancellationReason, TouchPhase};
+
+    for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Radial] {
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let observed = Rc::clone(&changes);
+        let mut f = Fixture::new(
+            Box::new(
+                RangeSlider::new(0.0, 100.0, 25.0, 75.0)
+                    .with_display_style(style)
+                    .with_step(5.0)
+                    .on_change(move |value| {
+                        observed.borrow_mut().push(value);
+                    }),
+            ),
+            UiInteractionPolicy::NavigationAndCapture,
+        );
+        let owner = f.tree.widget_id_for_node(f.root).unwrap();
+        let handle = f.tree.widget_handle::<RangeSlider>(f.root).unwrap();
+        let value = |f: &Fixture| f.tree.read_widget(&handle, RangeSlider::value).unwrap();
+        let capture = |f: &Fixture| f.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE);
+        let rect = f.rect();
+        let diameter = f.app.context.theme.geometry.slider.thumb_diameter;
+        let point = |percent| Point::new(rect.x + diameter * 0.5 + (rect.width - diameter) * percent / 100.0, rect.center().y);
+        let outside = Point::new(rect.right() + diameter, rect.center().y);
+        let pressed = |point| button(point, PointerButton::Primary, RawButtonState::Pressed);
+        let released = |point| button(point, PointerButton::Primary, RawButtonState::Released);
+
+        f.hover(point(25.0), CursorIcon::Default);
+        f.batch(vec![
+            button(point(25.0), PointerButton::Secondary, RawButtonState::Pressed),
+            button(point(25.0), PointerButton::Secondary, RawButtonState::Released),
+        ]);
+        assert!(f.visible);
+        assert_eq!(capture(&f), None);
+
+        for (start, end, expected) in [(25.0, 35.0, RangeValue::new(35.0, 75.0)), (75.0, 90.0, RangeValue::new(35.0, 90.0))] {
+            f.batch(vec![moved(point(start))]);
+            let before = value(&f);
+            f.route_batch(vec![pressed(point(start))], true);
+            assert_eq!(capture(&f), Some(owner));
+            assert!(!f.visible, "{style:?}: captured round endpoint press must hide the mouse cursor");
+            assert_eq!(value(&f), before);
+
+            if start == 25.0 {
+                f.batch(
+                    [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended]
+                        .into_iter()
+                        .map(|phase| RawInputEvent::Touch {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            contact_id: 7,
+                            phase,
+                            pos: point(50.0),
+                        })
+                        .collect(),
+                );
+                assert_eq!(capture(&f), Some(owner));
+                assert_eq!(value(&f), before);
+                assert!(!f.visible);
+            }
+
+            f.router.reset_continuous_frames_request();
+            f.route_batch(vec![moved(point(end))], true);
+            assert_eq!(value(&f), expected);
+            assert!(!f.visible);
+            assert!(!f.router.continuous_frames_requested());
+            assert_eq!(f.retained.transition_layer.timeline().active_count(), 0);
+
+            f.route_batch(vec![released(outside)], true);
+            assert!(f.visible && f.icon == CursorIcon::Default);
+            assert_eq!(capture(&f), None);
+            assert_eq!(value(&f), expected);
+        }
+
+        f.batch(vec![pressed(point(35.0)), moved(point(30.0))]);
+        assert_eq!(capture(&f), Some(owner));
+        assert!(!f.visible);
+        f.router
+            .cancel_pointer_session_with_tree(&mut f.tree, PointerId::MOUSE, CancellationReason::SystemCancel, f.domains.primary_state_mut());
+        f.settle(false, false);
+        assert!(f.visible && f.icon == CursorIcon::Default);
+        assert_eq!(capture(&f), None);
+        f.batch(vec![moved(point(45.0)), released(outside)]);
+        assert_eq!(value(&f), RangeValue::new(30.0, 90.0));
+
+        f.batch(vec![pressed(point(30.0))]);
+        assert_eq!(capture(&f), Some(owner));
+        assert!(!f.visible);
+        f.tree.update_widget(&handle, |slider, _| slider.set_disabled(true)).unwrap();
+        f.batch(vec![moved(point(40.0)), released(outside)]);
+        assert!(f.visible);
+        assert_eq!(capture(&f), None);
+        let output_at_release = f.output.len();
+        f.batch(vec![pressed(point(30.0))]);
+        assert_eq!(capture(&f), None);
+        f.batch(vec![released(point(30.0))]);
+        f.tree.update_widget(&handle, |slider, _| slider.set_disabled(false)).unwrap();
+        f.hover(point(45.0), CursorIcon::Default);
+        assert!(f.visible);
+        assert!(f.output[output_at_release..].iter().all(|(visible, _)| *visible != Some(false)));
+        assert_eq!(value(&f), RangeValue::new(30.0, 90.0));
+        assert_eq!(*changes.borrow(), [RangeValue::new(35.0, 75.0), RangeValue::new(35.0, 90.0), RangeValue::new(30.0, 90.0)]);
+    }
+}
+
+#[test]
+fn range_slider_excluded_inputs_keep_cursor_visible() {
+    use crate::core::event::{KeyboardAuthorityMode, TouchPhase};
+
+    let mut f = Fixture::new(Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0)), UiInteractionPolicy::NavigationAndCapture);
+    let owner = f.tree.widget_id_for_node(f.root).unwrap();
+    let handle = f.tree.widget_handle::<RangeSlider>(f.root).unwrap();
+    let point = f.rect().center();
+    f.batch(
+        [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended]
+            .into_iter()
+            .map(|phase| RawInputEvent::Touch {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                contact_id: 7,
+                phase,
+                pos: point,
+            })
+            .collect(),
+    );
+    assert!(f.visible);
+    assert_eq!(f.tree.read_widget(&handle, RangeSlider::value).unwrap(), RangeValue::new(25.0, 75.0));
+
+    f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+    f.router.enter_capture_for_widget(&mut f.tree, owner, f.root, f.domains.primary_state_mut());
+    assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+    f.batch(
+        [KeyState::Down, KeyState::Up]
+            .into_iter()
+            .map(|state| RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Right,
+                physical_key: PhysicalKeyCode::ArrowRight,
+                reservation: None,
+                state,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            })
+            .collect(),
+    );
+    let value = f.tree.read_widget(&handle, RangeSlider::value).unwrap();
+    assert!(value.low > 25.0);
+    assert_eq!(value.high, 75.0);
+    assert!(f.visible);
+    assert!(f.output.iter().all(|(visible, _)| *visible != Some(false)));
+
+    for style in [TrackDisplayStyle::Bar, TrackDisplayStyle::Pill] {
+        let mut f = Fixture::new(
+            Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_display_style(style).with_step(5.0)),
+            UiInteractionPolicy::NavigationAndCapture,
+        );
+        let owner = f.tree.widget_id_for_node(f.root).unwrap();
+        let handle = f.tree.widget_handle::<RangeSlider>(f.root).unwrap();
+        let rect = f.rect();
+        let point = |fraction| Point::new(rect.x + rect.width * fraction, rect.center().y);
+        for (start, end, expected) in [(0.5, 0.6, RangeValue::new(35.0, 85.0)), (0.35, 0.2, RangeValue::new(20.0, 85.0))] {
+            f.batch(vec![button(point(start), PointerButton::Primary, RawButtonState::Pressed)]);
+            assert_eq!(f.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
+            assert!(f.visible);
+            f.batch(vec![moved(point(end)), button(point(end), PointerButton::Primary, RawButtonState::Released)]);
+            assert_eq!(f.tree.read_widget(&handle, RangeSlider::value).unwrap(), expected);
+            assert!(f.visible);
+        }
+        assert!(f.output.iter().all(|(visible, _)| *visible != Some(false)));
+    }
+}
+
 fn moved(position: Point) -> RawInputEvent {
     RawInputEvent::PointerMoved {
         window_id: WindowId::PRIMARY,

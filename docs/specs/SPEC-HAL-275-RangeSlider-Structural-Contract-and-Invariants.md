@@ -196,3 +196,26 @@ Preserve existing capture/cancel/release semantics, overlap order,
 no-crossing, constraints, hit/value geometry and exact callback
 behavior. HAL-012 owns the new stock center-mark appearance. No
 adoption of remaining Draft clauses.
+
+
+## Round-thumb mouse drag cursor parity (2026-12-07)
+
+**Status: Adopted / Binding scoped correction.** An ordinary RangeSlider
+Track drag of either round endpoint, including its existing Radial-to-Track
+fallback, hides the mouse cursor for the admitted primary mouse pointer
+capture, just like the ordinary scalar Track. The eligible input is
+PointerType::Mouse with PointerId::MOUSE. Request CursorIcon::Hidden through
+the ordinary EventContext on the admitted press and on captured movement.
+The existing EventRouter capture-owner check alone authorizes publication.
+Do not hide for hover, touch, pen, or keyboard authority. Preserve the
+nonround Bar/Pill styles and center-slide behavior.
+
+Release, cancellation, and capture-owner retirement restore the cursor
+through the existing router and platform projection. An ended mouse
+drag must not apply later pointer motion. Settle the local drag on normal
+release or tree-aware mouse capture cancellation without changing the last
+value or emitting a new callback. Do not add a cursor state, pointer lock,
+warp, animation, or schedule requirement to hide or restore the cursor.
+Preserve both endpoint identities, existing hit geometry, mapping, clamping,
+snapping, callbacks, keyboard focus, and painting. No other Draft clause
+is adopted.
