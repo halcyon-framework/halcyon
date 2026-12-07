@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ScrollArea consumer API** - Build ordinary vertical scroll areas together with their content before first layout.
+
 - **GroupBox consumer API** - Build ordinary single-content groups and their content together without placeholder widget replacement.
 
 - **Showcase overlay handles** - Update the live status grid and resolve the context menu button anchor through the current typed mounts.

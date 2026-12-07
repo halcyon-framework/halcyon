@@ -2,7 +2,7 @@
 
 use halcyon::{
     core::{
-        composition::{Mount, MountError, build, console, flex, group_box, list_view, modal_frame, mount, property_editor, tree_view, widget},
+        composition::{Mount, MountError, build, console, flex, group_box, list_view, modal_frame, mount, property_editor, scroll_area, tree_view, widget},
         layout::{Constraints, FlexParams, LayoutResult},
         math::RectF,
         rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
@@ -1022,6 +1022,88 @@ fn group_box_recipe_content_error_retires_only_its_candidate() {
                 }),
             ),
         ),
+    );
+    assert!(matches!(result, Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))));
+    assert_eq!((lifetime.0.get(), lifetime.1.get(), lifetime.2.get()), (1, 1, 1));
+    assert_eq!(tree.drain_pending_removals().len(), 4);
+    assert_eq!(tree.children(root), [tree.resolve_widget(&sibling).unwrap()]);
+    assert_eq!(tree.read_widget(&sibling, |label| label.text.clone()).unwrap(), "Existing");
+}
+
+#[test]
+fn scroll_area_recipe_preserves_vertical_content_and_placement() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let () = mount(&mut tree, root, scroll_area(flex(Flex::column(), ()))).unwrap();
+
+    let body = Flex::column();
+    let body_id = body.id();
+    let body_flex = FlexParams::fixed(32.0);
+    let outer_flex = FlexParams::flexible(1.0);
+    let (body, ()) = mount(
+        &mut tree,
+        root,
+        scroll_area(flex(body, ()).with_flex(body_flex).with_z_order(3).capture())
+            .with_flex(FlexParams::fixed(50.0))
+            .with_flex(outer_flex)
+            .with_z_order(-1)
+            .with_z_order(7),
+    )
+    .unwrap();
+
+    let [default, configured] = <[NodeId; 2]>::try_from(tree.children(root)).unwrap();
+    let [default_body] = <[NodeId; 1]>::try_from(tree.children(default)).unwrap();
+    let body_node = tree.resolve_widget(&body).unwrap();
+    assert_eq!(tree.node_count(), 5);
+    for (host, child, outer_placement, outer_z, body_placement, body_z) in [
+        (default, default_body, FlexParams::default(), 0, FlexParams::default(), 0),
+        (configured, body_node, outer_flex, 7, body_flex, 3),
+    ] {
+        let host_node = tree.node(host).unwrap();
+        let scroll = host_node.widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+        assert_eq!(scroll.supported_scroll_axis(), ScrollAxis::Vertical);
+        assert_eq!(scroll.content(), child);
+        assert_eq!(host_node.flex, outer_placement);
+        assert_eq!(host_node.z_order, outer_z);
+        assert_eq!(tree.children(host), [child]);
+        assert_eq!(tree.parent(child), Some(host));
+
+        let child_node = tree.node(child).unwrap();
+        assert!(child_node.widget().as_any().is::<Flex>());
+        assert_eq!(child_node.flex, body_placement);
+        assert_eq!(child_node.z_order, body_z);
+    }
+    assert_eq!(tree.read_widget(&body, Widget::id), Ok(body_id));
+    let retained = body.clone();
+    drop(body);
+    assert_eq!(tree.resolve_widget(&retained), Ok(body_node));
+
+    tree.remove_node(configured);
+    assert_eq!(tree.resolve_widget(&retained), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.children(root), [default]);
+    assert_eq!(tree.children(default), [default_body]);
+}
+
+#[test]
+fn scroll_area_recipe_retires_only_its_candidate_on_content_error() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let sibling = mount(&mut tree, root, widget(Label::new("Existing")).capture()).unwrap();
+
+    let content = External::new();
+    let lifetime = (content.mounts.clone(), content.unmounts.clone(), content.drops.clone());
+    let mut refused = External::new();
+    refused.refused_adapter = Some(Label::new("Refused"));
+    let result = mount(
+        &mut tree,
+        root,
+        scroll_area(flex(
+            Flex::column(),
+            build(|scope| {
+                scope.mount(widget(content).capture())?;
+                scope.mount(widget(refused).capture())
+            }),
+        )),
     );
     assert!(matches!(result, Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))));
     assert_eq!((lifetime.0.get(), lifetime.1.get(), lifetime.2.get()), (1, 1, 1));

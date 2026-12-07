@@ -1,4 +1,4 @@
-//! Consumed construction recipes for retained widgets, layouts, groups, tabular views, consoles and modal frames.
+//! Consumed construction recipes for retained widgets, layouts, groups, scroll areas, tabular views, consoles and modal frames.
 //!
 //! This unreleased source API uses the existing tree installation and layout
 //! owners. Recipes own configuration until [`mount`] consumes it. Explicit
@@ -615,6 +615,71 @@ impl<R: Mount> private::Sealed for GroupBoxMountRecipe<R> {
                     .expect("HAL-408: GroupBox host type");
                 assert!(group.content.is_none(), "HAL-408: GroupBox content binds once during construction");
                 group.content = Some(content.node);
+
+                Ok(private::Installed {
+                    node:   host,
+                    output: content.output,
+                })
+            }
+            Err(error) => {
+                cx.tree.remove_node(host);
+                Err(error)
+            }
+        }
+    }
+}
+
+/// An ordinary vertical ScrollArea and its single content recipe (HAL-408 §19).
+pub struct ScrollAreaMountRecipe<R: Mount> {
+    content: R,
+    params:  Option<FlexParams>,
+    z_order: i16,
+}
+
+/// Prepare an ordinary vertical ScrollArea with one content root.
+///
+/// [`mount`] wires the installed content before first layout and returns the
+/// content recipe's owned output. Dropping the output leaves the area mounted.
+/// A returned content error removes the candidate area and its descendants.
+pub fn scroll_area<R: Mount>(content: R) -> ScrollAreaMountRecipe<R> {
+    ScrollAreaMountRecipe {
+        content,
+        params: None,
+        z_order: 0,
+    }
+}
+
+impl<R: Mount> ScrollAreaMountRecipe<R> {
+    /// Set the area's placement within its parent layout.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    /// Set the area's outer z-order.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+}
+
+impl<R: Mount> Mount for ScrollAreaMountRecipe<R> {
+    type Output = R::Output;
+}
+
+impl<R: Mount> private::Sealed for ScrollAreaMountRecipe<R> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let host = private::insert(&mut cx, ScrollArea::new_unwired(), self.params, self.z_order);
+        match self.content.install(private::Install { tree: cx.tree, parent: host }) {
+            Ok(content) => {
+                cx.tree
+                    .node_mut(host)
+                    .expect("HAL-408: installed ScrollArea host")
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<ScrollArea>()
+                    .expect("HAL-408: ScrollArea host type")
+                    .wire_content(content.node);
 
                 Ok(private::Installed {
                     node:   host,

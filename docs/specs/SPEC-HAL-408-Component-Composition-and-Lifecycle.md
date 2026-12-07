@@ -1290,3 +1290,86 @@ a real side-by-side width and a below-breakpoint width with the same
 content ownership and interaction behavior. Use the existing native
 Showcase section and build the shared WASM example from the same
 source. No other consumer migration or visual change is admitted here.
+
+
+## 19. Closed ordinary vertical ScrollArea construction
+
+**Status: Binding, additive construction adapter (2026-12-07).**
+
+Showcase Inputs and Controls and Overlays and Windows both mount a
+temporary ScrollArea with a guessed content ID, insert their actual
+content Flex and replace the ScrollArea. Both use the same ordinary
+vertically scrolling configuration. Let one consumed recipe install
+that actual ScrollArea and its content together without changing
+HAL-154's required content owner or first-layout seal.
+
+### 19.1 Public surface
+
+In the existing halcyon::core::composition module:
+
+```rust
+pub struct ScrollAreaMountRecipe<R: Mount> { /* private fields */ }
+
+pub fn scroll_area<R: Mount>(content: R) -> ScrollAreaMountRecipe<R>;
+
+impl<R: Mount> ScrollAreaMountRecipe<R> {
+    pub fn with_flex(self, params: FlexParams) -> Self;
+    pub fn with_z_order(self, z_order: i16) -> Self;
+}
+```
+
+ScrollAreaMountRecipe implements the existing sealed Mount contract
+with Output = R::Output. The content recipe is consumed by value.
+The only outer overrides are the existing flex and sibling z-order,
+with unchanged defaults of no flex override and zero z-order and the
+last-setting precedence of the other placement builders.
+
+### 19.2 Installation and ownership
+
+After the existing phase and immediate parent checks, install one
+ordinary ScrollArea::new_unwired under the supplied parent. Use its
+unchanged defaults for the vertical scrollbar, disabled horizontal
+scrollbar, normal content translation and all other policies. This
+adapter is for ordinary vertical content only. It adds no
+viewport, scrollbar, link, anchoring, retained update or geometry
+configuration. Other constructors and specialized widget assemblies
+remain unchanged.
+
+Install the supplied single Mount root as its direct content child
+using the existing private installer. Bind that actual node with
+the installed ScrollArea's existing wire_content exactly once in this
+structural mount and before first Layout. Return the content recipe's
+exact owned output afterward. Do not mount a placeholder, replace the
+ScrollArea, scan for a first child, expose a ScrollArea capture, use
+standalone empty mode, introduce another layout or alter the existing
+first-layout seal and HAL-154 lifetime. The content recipe keeps
+its own configured placement and descendants.
+
+If content installation returns Err, remove only the newly installed
+ScrollArea and its still-installed candidate descendants and return
+the original error. Existing sibling mounts remain. The ordinary
+section 11 phase, parent, publication and retirement rules apply.
+Removing the ScrollArea retires its descendant handles through normal
+subtree removal. Dropping the output does not unmount the ScrollArea.
+No rollback of arbitrary external side effects or recovery from
+invariant panic is promised.
+
+### 19.3 Real consumers and proof
+
+Convert only the existing outer form scroll wrapper of Showcase's
+Inputs and Controls and the existing outer page scroll wrapper of
+Showcase's Overlays and Windows. Keep their exact single content Flex,
+existing placement, padding and spacing, scroll behavior, descendant
+geometry, interaction and responsiveness. The consumers may capture
+the body Flex temporarily and resolve it only as an immediate mount
+parent for the existing sub-builders. No retained handles in the
+screen, other layout rewrites, restyling or changes to the Toolbar,
+the controls or other tabs are admitted.
+
+Qualify actual direct content binding, preserved axis and outer
+placement, exact owned content output and retirement. Qualify
+failures with a previously installed sibling intact and verify that
+the mounted scroll host keeps the ordinary HAL-154 first-layout
+seal. Exercise normal viewport resize and scrolling through the
+actual consumers with ordinary native input. Build the unchanged
+shared browser entry against the same source.

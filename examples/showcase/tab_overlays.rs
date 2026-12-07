@@ -13,7 +13,7 @@
 use halcyon::{
     core::{
         app::{ChildWindowAction, ChildWindowActionRegion, ChildWindowPaintContext, ChildWindowSceneState, ScreenContext, ScreenFrameContext},
-        composition::{mount, widget},
+        composition::{flex, mount, scroll_area, widget},
         event::{Event, EventPhase, FusedInputEvent, PointerButton},
         layout::{Constraints, EdgeInsets, FlexParams, LayoutResult},
         math::{RectF, Size, snap_to_physical},
@@ -122,6 +122,7 @@ mod tests {
     use halcyon::{
         core::{
             app::{AppContext, EngineTicker, ModalStack, ScreenStack, TooltipRenderState, build_scene, build_scene_with_appearance},
+            deferred_wiring::DeferredWiring,
             event::{InteractionDomains, KeyboardAuthorityMode, WindowId},
             layout_transition::ActiveLayoutTransitions,
             math::Point,
@@ -131,7 +132,7 @@ mod tests {
         },
         model::tooltip::{TooltipManager, TooltipTiming},
         platform::font_manager_text_engine::FontManagerTextEngine,
-        widgets::screen_host::ScreenHost,
+        widgets::{screen_host::ScreenHost, scroll_area::ScrollArea},
     };
 
     fn leaves(nodes: &[SceneNode]) -> impl Iterator<Item = &SceneNode> {
@@ -163,6 +164,14 @@ mod tests {
         let button = screen.overlay_menu_button.clone().unwrap();
         let grid_node = tree.resolve_widget(&grid).unwrap();
         let button_node = tree.resolve_widget(&button).unwrap();
+        let body = tree.parent(grid_node).expect("status grid has its content Flex parent");
+        assert!(tree.node(body).unwrap().widget().as_any().is::<Flex>());
+        let scroll_node = tree.parent(body).expect("content Flex has its ScrollArea parent");
+        let scroll = tree.widget_handle::<ScrollArea>(scroll_node).unwrap();
+        assert_eq!(tree.children(scroll_node), [body]);
+        assert_eq!(tree.read_widget(&scroll, ScrollArea::content), Ok(body));
+        assert_eq!(tree.read_widget(&scroll, DeferredWiring::is_sealed), Ok(false));
+
         assert_eq!(tree.node(grid_node).unwrap().flex, FlexParams::fixed(148.0));
         assert_eq!(tree.node(grid_node).unwrap().z_order, 9);
         assert_eq!(tree.children(tree.parent(button_node).unwrap())[0], button_node);
@@ -202,6 +211,8 @@ mod tests {
         };
         let has_text = |scene: &SceneGraph, expected: &str| leaves(&scene.root).any(|node| matches!(node, SceneNode::Text(label) if label.text == expected));
         let initial = draw(&mut tree);
+        assert_eq!(tree.read_widget(&scroll, DeferredWiring::is_sealed), Ok(true));
+        assert_eq!(tree.read_widget(&scroll, ScrollArea::content), Ok(body));
         assert!(has_text(&initial, "No overlay action yet"));
         let grid_rect = tree.get_absolute_paint_rect(grid_node).unwrap();
         let button_rect = tree.get_absolute_paint_rect(button_node).unwrap();
@@ -520,13 +531,10 @@ impl ShowcaseScreen {
         let toast_state = if toast_live { "active" } else { "idle" };
         self.overlay_toast_manager = Some(Rc::clone(&cx.app.toast_manager));
 
-        let scroll = cx.tree.add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
-        cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
-
-        let outer = cx
-            .tree
-            .add_child(scroll, Box::new(Flex::column().with_spacing(8.0).with_padding(EdgeInsets::new(12.0, 12.0, 28.0, 12.0))), None, 0);
-        halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(outer));
+        let body = Flex::column().with_spacing(8.0).with_padding(EdgeInsets::new(12.0, 12.0, 28.0, 12.0));
+        let recipe = scroll_area(flex(body, ()).capture()).with_flex(FlexParams::flexible(1.0));
+        let (body, ()) = mount(cx.tree, parent, recipe).expect("Overlays and Windows scroll area");
+        let outer = cx.tree.resolve_widget(&body).expect("newly mounted Overlays and Windows scroll content");
 
         cx.tree.add_child(outer, Box::new(SectionHeader::new("Overlays and Windows")), None, 0);
         cx.tree

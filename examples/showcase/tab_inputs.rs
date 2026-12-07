@@ -7,7 +7,7 @@
 use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
-        composition::{flex, group_box, mount},
+        composition::{flex, group_box, mount, scroll_area},
         event::FusedInputEvent,
         layout::{Alignment, ControlTrailingOrder, EdgeInsets, FlexParams},
         paint::Color,
@@ -35,7 +35,6 @@ use halcyon::{
         list_view::{CellPainter, DefaultCellPainter, ListView},
         panel::Panel,
         progress_bar::ProgressBar,
-        scroll_area::ScrollArea,
         slider::{SliderLabelSide, ValueFieldSide},
         sparkline::{Sparkline, SparklineConfig},
         tab_bar::{TabBar, TabId},
@@ -409,13 +408,10 @@ impl ShowcaseScreen {
     }
 
     pub(super) fn build_inputs_and_controls(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
-        let scroll = cx.tree.add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
-        cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
-
-        let col = cx
-            .tree
-            .add_child(scroll, Box::new(Flex::column().with_spacing(6.0).with_padding(EdgeInsets::new(10.0, 10.0, 10.0, 10.0))), None, 0);
-        halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(col));
+        let body = Flex::column().with_spacing(6.0).with_padding(EdgeInsets::new(10.0, 10.0, 10.0, 10.0));
+        let recipe = scroll_area(flex(body, ()).capture()).with_flex(FlexParams::flexible(1.0));
+        let (body, ()) = mount(cx.tree, parent, recipe).expect("Inputs and Controls scroll area");
+        let col = cx.tree.resolve_widget(&body).expect("newly mounted Inputs and Controls scroll content");
 
         let columns_row = cx.tree.add_child(col, Box::new(InputColumns { id: WidgetInternalId::new() }), None, 0);
         let col_left = cx
@@ -773,7 +769,7 @@ mod bounded_text_area_tests {
         },
         platform::font_manager_text_engine::FontManagerTextEngine,
         runtime::binding_registry::BindingRegistry,
-        widgets::{groupbox::GroupBox, screen_host::ScreenHost, text_area::TextArea},
+        widgets::{groupbox::GroupBox, screen_host::ScreenHost, scroll_area::ScrollArea, text_area::TextArea},
     };
 
     struct MountedForm {
