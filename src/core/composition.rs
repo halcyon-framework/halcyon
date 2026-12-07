@@ -1,4 +1,4 @@
-//! Consumed construction recipes for retained Widget/Flex/ListView/TreeView subtrees and modal frames.
+//! Consumed construction recipes for retained widgets, layouts, tabular views and modal frames.
 //!
 //! This unreleased source API uses the existing tree installation and layout
 //! owners. Recipes own configuration until [`mount`] consumes it. Explicit
@@ -38,6 +38,7 @@ use crate::{
         flex::Flex,
         list_view::{ListView, ListViewBody},
         modal_frame::ModalFrame,
+        property_editor::PropertyEditor,
         scroll_area::ScrollArea,
         tabular_view::data_adapter::DataSource,
         tree_view::{TreeView, TreeViewBody},
@@ -374,6 +375,83 @@ impl CapturedTreeViewMountRecipe {
     }
 }
 
+/// A configured, unassembled PropertyEditor and its ordinary closed assembly.
+pub struct PropertyEditorRecipe {
+    editor:               PropertyEditor,
+    horizontal_scrollbar: bool,
+    params:               Option<FlexParams>,
+    z_order:              i16,
+}
+
+/// A closed PropertyEditor recipe returning the actual host's mount identity.
+pub struct CapturedPropertyEditorRecipe {
+    recipe: PropertyEditorRecipe,
+}
+
+/// Prepare the existing PropertyEditor assembly (HAL-408 §16).
+///
+/// Supply the configured editor before creating its body or taking its footer.
+/// Its data source, columns and editor policy stay authoritative. A positive
+/// configured footer height includes the ordinary footer. Horizontal scrolling
+/// defaults to disabled.
+///
+/// `capture()` returns the host handle after wiring, and dropping it leaves
+/// the widgets mounted. A returned capture error removes the new subtree.
+/// Construction-invariant panics retain their existing contracts.
+pub fn property_editor(editor: PropertyEditor) -> PropertyEditorRecipe {
+    PropertyEditorRecipe {
+        editor,
+        horizontal_scrollbar: false,
+        params: None,
+        z_order: 0,
+    }
+}
+
+impl PropertyEditorRecipe {
+    /// Configure the body's ScrollArea. The last setting wins.
+    pub fn with_horizontal_scrollbar(mut self, enabled: bool) -> Self {
+        self.horizontal_scrollbar = enabled;
+        self
+    }
+
+    /// Apply ordinary root flex placement. The last setting wins.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    /// Forward the existing sibling z-order. The last setting wins.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+
+    /// Capture only the actual host after complete assembly and wiring.
+    pub fn capture(self) -> CapturedPropertyEditorRecipe {
+        CapturedPropertyEditorRecipe { recipe: self }
+    }
+}
+
+impl CapturedPropertyEditorRecipe {
+    /// Configure the body's ScrollArea, preserving capture and placement.
+    pub fn with_horizontal_scrollbar(mut self, enabled: bool) -> Self {
+        self.recipe.horizontal_scrollbar = enabled;
+        self
+    }
+
+    /// Apply ordinary root flex placement, preserving capture and scroll settings.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.recipe.params = Some(params);
+        self
+    }
+
+    /// Forward the existing sibling z-order, preserving capture.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.recipe.z_order = z_order;
+        self
+    }
+}
+
 /// Prepare an ordinary Widget for installation. This does not mount it or
 /// complete an externally unwired composite's required structural roles.
 pub fn widget<W: Widget>(widget: W) -> WidgetRecipe<W> {
@@ -690,6 +768,38 @@ mod private {
             .wire_content(body);
         Installed { node: root, output: body }
     }
+
+    pub(super) fn install_property_editor(cx: &mut Install<'_>, recipe: PropertyEditorRecipe) -> Installed<()> {
+        let mut editor = recipe.editor;
+        let scroll = ScrollArea::new_unwired().enable_horizontal_scrollbar(recipe.horizontal_scrollbar);
+        let body = editor.create_body_widget();
+        let footer = editor.has_footer_band().then(|| editor.create_footer_widget());
+
+        let root = insert(cx, editor, recipe.params, recipe.z_order);
+        let scroll = insert(&mut Install { tree: cx.tree, parent: root }, scroll, None, 0);
+        let body = insert(
+            &mut Install {
+                tree:   cx.tree,
+                parent: scroll,
+            },
+            body,
+            None,
+            0,
+        );
+        if let Some(footer) = footer {
+            insert(&mut Install { tree: cx.tree, parent: root }, footer, None, 0);
+        }
+
+        cx.tree
+            .node_mut(scroll)
+            .expect("new PropertyEditor ScrollArea")
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .expect("PropertyEditor ScrollArea type")
+            .wire_content(body);
+        Installed { node: root, output: () }
+    }
 }
 
 impl<W: Widget> Mount for WidgetRecipe<W> {
@@ -787,6 +897,30 @@ impl private::Sealed for CapturedTreeViewMountRecipe {
                 Err(MountError::Access(error))
             }
         }
+    }
+}
+
+impl Mount for PropertyEditorRecipe {
+    type Output = ();
+}
+
+impl Mount for CapturedPropertyEditorRecipe {
+    type Output = WidgetHandle<PropertyEditor>;
+}
+
+impl private::Sealed for PropertyEditorRecipe {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        Ok(private::install_property_editor(&mut cx, self))
+    }
+}
+
+impl private::Sealed for CapturedPropertyEditorRecipe {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let installed = private::install_property_editor(&mut cx, self.recipe);
+        private::capture::<PropertyEditor, _>(&mut cx, installed).map(|installed| private::Installed {
+            node:   installed.node,
+            output: installed.output.0,
+        })
     }
 }
 

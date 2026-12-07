@@ -2,7 +2,7 @@
 
 use halcyon::{
     core::{
-        composition::{Mount, MountError, build, flex, list_view, modal_frame, mount, tree_view, widget},
+        composition::{Mount, MountError, build, flex, list_view, modal_frame, mount, property_editor, tree_view, widget},
         layout::{Constraints, FlexParams, LayoutResult},
         math::RectF,
         rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
@@ -19,6 +19,7 @@ use halcyon::{
     engines::hierarchical::NodeMeta,
     widgets::{
         list_view::{ListView, ListViewBody, ListViewFooter},
+        property_editor::{PropertyEditor, PropertyEditorBody, PropertyEditorFooter},
         scroll_area::ScrollArea,
         tabular_view::{
             column::{Column, ColumnId, ColumnModel},
@@ -407,6 +408,103 @@ fn list_view_recipe_does_not_finalize_config_or_mutate_on_phase_and_parent_refus
     assert_eq!(loads.get(), 0, "recipe must not finalize configuration");
     tree.update_widget(list.handle(), |list, _| list.finalize_config()).unwrap();
     assert_eq!(loads.get(), 1, "existing explicit configuration API remains available");
+}
+
+fn assert_property_editor_roles(tree: &WidgetTree, host: NodeId, axis: ScrollAxis, has_footer: bool) {
+    assert!(tree.node(host).unwrap().widget().as_any().is::<PropertyEditor>());
+    let children = tree.children(host);
+    assert_eq!(children.len(), 1 + usize::from(has_footer));
+    let scroll = tree.node(children[0]).unwrap().widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+    assert_eq!(scroll.supported_scroll_axis(), axis);
+    let body = tree.children(children[0]);
+    assert_eq!(body.len(), 1);
+    assert_eq!(scroll.content(), body[0]);
+    assert!(tree.node(body[0]).unwrap().widget().as_any().is::<PropertyEditorBody>());
+    if has_footer {
+        assert!(tree.node(children[1]).unwrap().widget().as_any().is::<PropertyEditorFooter>());
+    }
+
+    for internal in children.into_iter().chain(body) {
+        assert_eq!(tree.node(internal).unwrap().z_order, 0);
+        assert_eq!(tree.node(internal).unwrap().flex, FlexParams::default());
+    }
+}
+
+#[test]
+fn property_editor_recipe_installs_closed_roles_with_the_configured_optional_footer() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let () = mount(&mut tree, root, property_editor(PropertyEditor::new())).unwrap();
+
+    let mut editor = PropertyEditor::new();
+    editor.add_name_column("Field");
+    editor.add_value_column("Value");
+    editor.set_footer_height(17.0);
+    let substrate = editor.hts_handle();
+    let id = editor.id();
+    let captured = mount(
+        &mut tree,
+        root,
+        property_editor(editor)
+            .with_horizontal_scrollbar(false)
+            .with_z_order(-1)
+            .with_flex(FlexParams::fixed(60.0))
+            .capture()
+            .with_horizontal_scrollbar(true)
+            .with_z_order(7)
+            .with_flex(FlexParams::flexible(1.0)),
+    )
+    .unwrap();
+
+    let hosts = tree.children(root);
+    assert_eq!(hosts.len(), 2);
+    assert_eq!(tree.node_count(), 8);
+    assert_property_editor_roles(&tree, hosts[0], ScrollAxis::Vertical, false);
+    assert_property_editor_roles(&tree, hosts[1], ScrollAxis::Both, true);
+    assert_eq!(tree.node(hosts[0]).unwrap().z_order, 0);
+    assert_eq!(tree.node(hosts[0]).unwrap().flex, FlexParams::default());
+    assert_eq!(tree.node(hosts[1]).unwrap().z_order, 7);
+    assert_eq!(tree.node(hosts[1]).unwrap().flex, FlexParams::flexible(1.0));
+    assert_eq!(tree.resolve_widget(&captured), Ok(hosts[1]));
+    assert_eq!(tree.read_widget(&captured, Widget::id), Ok(id));
+    assert!(tree.read_widget(&captured, |editor| Rc::ptr_eq(&editor.hts_handle(), &substrate)).unwrap());
+    drop(captured);
+    assert_property_editor_roles(&tree, hosts[1], ScrollAxis::Both, true);
+}
+
+#[test]
+fn property_editor_recipe_captures_the_host_without_rebinding_recycled_slots() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let missing = NodeId(usize::MAX);
+    {
+        let _phase = PaintAuthorityGuard::enter();
+        assert!(matches!(mount(&mut tree, missing, property_editor(PropertyEditor::new()).capture()), Err(MountError::WrongPhase)));
+    }
+    assert!(matches!(
+        mount(&mut tree, missing, property_editor(PropertyEditor::new())),
+        Err(MountError::ParentMissing { parent }) if parent == missing
+    ));
+    assert_eq!(tree.node_count(), 1);
+
+    let first = mount(&mut tree, root, property_editor(PropertyEditor::new()).capture()).unwrap();
+    let sibling = mount(&mut tree, root, property_editor(PropertyEditor::new()).capture()).unwrap();
+    let first_node = tree.resolve_widget(&first).unwrap();
+    let sibling_node = tree.resolve_widget(&sibling).unwrap();
+    let sibling_children = tree.children(sibling_node);
+    assert_eq!(tree.children(root), [first_node, sibling_node]);
+
+    tree.remove_node(first_node);
+    assert_eq!(tree.node_count(), 4);
+    assert_eq!(tree.resolve_widget(&first), Err(WidgetAccessError::RetiredMount));
+    let replacement = mount(&mut tree, root, property_editor(PropertyEditor::new()).capture()).unwrap();
+    let replacement_node = tree.resolve_widget(&replacement).unwrap();
+    assert!(tree.node(first_node).is_some(), "the original host slot was recycled");
+    assert_eq!(tree.resolve_widget(&first), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&sibling), Ok(sibling_node));
+    assert_eq!(tree.children(sibling_node), sibling_children);
+    assert_eq!(tree.children(root), [sibling_node, replacement_node]);
+    assert_eq!(tree.node_count(), 7);
 }
 
 struct External {

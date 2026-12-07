@@ -1,13 +1,13 @@
 // Showcase — Workbench tab: dense batch-processing / configuration console.
 //
 // The Navigator and Workspace split panes host the source tree, saved presets,
-// pipeline table, transform controls and inspector. The three tables use the
-// shared TreeView and ListView recipes.
+// pipeline table, transform controls and inspector. The Navigator, Pipeline
+// and Inspector use the shared TreeView, ListView and PropertyEditor recipes.
 
 use halcyon::{
     core::{
         app::ScreenFrameContext,
-        composition::{list_view, mount, tree_view},
+        composition::{list_view, mount, property_editor, tree_view},
         layout::FlexParams,
         math::RectF,
         paint::Color,
@@ -1153,10 +1153,8 @@ impl ShowcaseScreen {
                 .trailing_min(120.0)
         );
 
-        // Inspector — real PropertyEditor v2 (SPEC-HAL-260A) over the asset/job
-        // record. PE mounts DIRECTLY as the workspace split's trailing slot
-        // child so it gets a bounded max_height; an outer ScrollArea would
-        // starve the body. PE owns its own inner ScrollArea over the body.
+        // Mount the asset/job inspector directly in the workspace split's
+        // trailing slot so the editor receives a bounded height.
         let mut editor = PropertyEditor::new();
         editor.add_name_column("Property");
         let pe_value_col = editor.add_value_column("Value");
@@ -1164,22 +1162,10 @@ impl ShowcaseScreen {
         let pe_source = Rc::new(RefCell::new(WorkbenchInspectorSource::new(pe_value_col)));
         editor.set_data_source(pe_source);
 
-        let pe_body = editor.create_body_widget();
-
-        let inspector = cx.tree.add_child(work_region, Box::new(editor), None, 1);
-
-        let pe_scroll = ScrollArea::new_unwired();
-        let pe_scroll_id = cx.tree.add_child(inspector, Box::new(pe_scroll), None, 0);
-
-        let pe_body_id = cx.tree.add_child(pe_scroll_id, Box::new(pe_body), None, 0);
-
-        if let Some(node) = cx.tree.node_mut(pe_scroll_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(pe_body_id);
-            }
-        }
+        let inspector = mount(cx.tree, work_region, property_editor(editor).with_z_order(1).capture()).expect("Showcase Workbench Inspector");
 
         // Close the workspace horizontal split.
+        let inspector = cx.tree.resolve_widget(&inspector).expect("Showcase Workbench Inspector host");
         halcyon::replace_widget!(
             cx.tree,
             work_region,

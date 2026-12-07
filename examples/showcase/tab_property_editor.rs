@@ -1,41 +1,27 @@
 // Showcase — Property Editor tab content (SPEC-HAL-260A).
 //
-// Transplanted from examples/property_editor_v2.rs. Identical composition,
-// identical data fixture — adapted to the showcase tab pattern: the demo's
-// own `Screen` impl is replaced by a `build_property_editor` method that
-// adds PE + ScrollArea + body as children of the showcase's content_node.
-//
-// The standalone `examples/property_editor_v2.rs` is unchanged and remains
-// independently runnable. This file is the showcase-embedded view of the
-// same content.
-//
-// Structure (mirrors examples/property_editor_v2.rs:663-685):
-//   content_node (passed in by showcase Screen::build)
-//     └─ PropertyEditor (flex 1.0)
-//          └─ ScrollArea
-//               └─ PropertyEditorBody
-//
-// All four PE archetypes (Property tree column + Value/Default/Notes data
-// columns) are exercised. See examples/property_editor_v2.rs:1-76 for the
-// archetype contract documentation; not repeated here.
+// The shared recipe mounts the editor configured for the Property tree
+// column and the Value, Default and Notes columns. The standalone
+// examples/property_editor.rs also demonstrates this data fixture.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use super::ShowcaseScreen;
 use halcyon::{
-    core::{app::ScreenFrameContext, event::KeyCode, layout::FlexParams, paint::Color, widget_tree::NodeId},
+    core::{
+        app::ScreenFrameContext,
+        composition::{mount, property_editor},
+        event::KeyCode,
+        layout::FlexParams,
+        paint::Color,
+        widget_tree::NodeId,
+    },
     model::tabular::column::ColumnId,
-    prelude::*,
     runtime::{
         actions::{ActionId, Shortcut},
         binding_registry::{Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern},
     },
-    widgets::{
-        flex::Flex,
-        label::Label,
-        property_editor::{Cell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind, PropertyValue, RowArchetype},
-        scroll_area::ScrollArea,
-    },
+    widgets::property_editor::{Cell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind, PropertyValue, RowArchetype},
 };
 
 // =============================================================================
@@ -726,18 +712,7 @@ impl PropertyDataSource for DemoSource {
 }
 
 impl ShowcaseScreen {
-    /// Build the Property Editor tab content.
-    ///
-    /// Mirrors examples/property_editor_v2.rs:643-685 verbatim,
-    /// substituting `parent` (the showcase's content_node) for the demo's
-    /// `cx.mount_child(Box::new(Flex::column()))` root. Same column
-    /// configuration (Property + Value + Default + Notes), same DemoSource,
-    /// same PE → ScrollArea → body wiring.
-    ///
-    /// Called from `ShowcaseScreen::build` when `current_section ==
-    /// Section::PropertyEditor`. Rebuilt on every tab switch into Property
-    /// Editor — DemoSource is reconstructed from scratch each time. This
-    /// matches the cold-start behavior of the standalone demo.
+    /// Mount the Property Editor tab with a fresh demo source.
     pub(super) fn build_property_editor(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         // Construct PE empty and configure columns via SPEC-HAL-260A §7.2
         // builders. The Notes column carries free-text descriptions
@@ -757,20 +732,6 @@ impl ShowcaseScreen {
         let source = Rc::new(RefCell::new(DemoSource::new(value_col_id, default_col_id, notes_col_id)));
         editor.set_data_source(source);
 
-        let body_widget = editor.create_body_widget();
-
-        let editor_id = cx.tree.add_child(parent, Box::new(editor), None, 0);
-        cx.tree.set_flex(editor_id, FlexParams::flexible(1.0));
-
-        let scroll_area = ScrollArea::new_unwired().enable_horizontal_scrollbar(true);
-        let scroll_area_id = cx.tree.add_child(editor_id, Box::new(scroll_area), None, 0);
-
-        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
-
-        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(body_id);
-            }
-        }
+        mount(cx.tree, parent, property_editor(editor).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0))).expect("Showcase Property Editor");
     }
 }

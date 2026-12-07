@@ -26,7 +26,7 @@ follows the source and governing specifications.
 | Plot | [tab_plot.rs](tab_plot.rs) |
 | Plot x4 | [tab_plot_grids.rs](tab_plot_grids.rs) |
 | Plot x20 | [tab_plot_grids.rs](tab_plot_grids.rs) |
-| Property Editor | [tab_property_editor.rs](tab_property_editor.rs) |
+| Property Editor | [tab_property_editor.rs](tab_property_editor.rs), shared PropertyEditor recipe |
 | Tree View | [tab_tree_view.rs](tab_tree_view.rs), standard TreeView recipe with inline service Owner editing |
 | List View | [tab_list_view.rs](tab_list_view.rs) |
 | Event Log | [tab_event_log.rs](tab_event_log.rs), configured EventLog handoff with the shared ListView recipe |
@@ -34,7 +34,7 @@ follows the source and governing specifications.
 | Navigator | [tab_navigator.rs](tab_navigator.rs) |
 | Overlays and Windows | [tab_overlays.rs](tab_overlays.rs) |
 | HF Data | [tab_live_data.rs](tab_live_data.rs), consumed ListView and TreeView recipes with typed live updates |
-| Workbench | [tab_workbench.rs](tab_workbench.rs), shared recipes for the Source, Preset and Pipeline tables |
+| Workbench | [tab_workbench.rs](tab_workbench.rs), shared recipes for the Source, Preset and Pipeline tables and the Inspector |
 | Node Graph | [tab_node_graph.rs](tab_node_graph.rs) |
 | Viewport 3D | [tab_viewport_3d.rs](tab_viewport_3d.rs) |
 | Bound Timeline | [temporal_demos/bound.rs](../temporal_demos/bound.rs) |

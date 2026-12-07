@@ -565,6 +565,10 @@ impl PropertyEditor {
         self.footer_height = h;
     }
 
+    pub(crate) fn has_footer_band(&self) -> bool {
+        self.footer_height > 0.0
+    }
+
     /// I1: create the footer widget (`PropertyEditorFooter`).
     ///
     /// Call this before adding PE to the widget tree. Add the returned
@@ -643,7 +647,7 @@ impl Widget for PropertyEditor {
         // (b) a second child is present. When `footer_height == 0` any
         // second child is left un-laid-out, matching the "no footer"
         // contract of `set_footer_height(0.0)`.
-        if footer_h > 0.0 && children.len() >= 2 {
+        if self.has_footer_band() && children.len() >= 2 {
             let c = Constraints::new(w, w, footer_h, footer_h);
             cx.layout_child(children[1], c);
             cx.set_child_rect(children[1], RectF::new(0.0, header_h + body_h, w, footer_h));

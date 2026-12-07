@@ -1087,3 +1087,63 @@ must preserve the configuration and retain paint-only effects at their
 existing targets. The native output must continue to show both live tables
 and the status readouts before and after a tab remount. Build the unchanged
 shared browser entry against the same source.
+
+
+## 16. Closed PropertyEditor construction
+
+**Status: Binding, additive construction adapter (2026-12-07).**
+
+HAL-260A owns the existing PropertyEditor shape, data sovereignty and editing
+lifecycle. Both the Showcase Property Editor tab and Workbench Inspector
+configure an ordinary PropertyEditor but have to assemble its ScrollArea and
+body and wire the content themselves. Provide the same consumed construction
+boundary already used for ListView and TreeView without changing the widget's
+data or editor contracts.
+
+In halcyon::core::composition, property_editor(editor: PropertyEditor)
+returns PropertyEditorRecipe. PropertyEditorRecipe and
+CapturedPropertyEditorRecipe have private fields and implement the existing
+sealed Mount contract with Output = () and WidgetHandle<PropertyEditor>,
+respectively. Both offer consuming with_horizontal_scrollbar(bool),
+with_flex(FlexParams) and with_z_order(i16), with the ordinary defaults
+(false, no flex override and zero z-order) and last-setting precedence.
+PropertyEditorRecipe::capture(self) selects the captured output while
+retaining its placement and scroll configuration.
+
+The caller supplies the configured, unassembled PropertyEditor, before
+creating its body or taking its footer. After the ordinary shared phase and
+parent checks, obtain its actual PropertyEditorBody through the existing
+owner. Use one ordinary ScrollArea::new_unwired with the authored horizontal
+scrollbar option and other ScrollArea behavior unchanged. Insert the supplied
+PropertyEditor at the requested parent and placement, its ScrollArea as first
+direct child, and its body as the sole content of that ScrollArea. Wire the
+actual body once before first Layout using the existing owner and seal. Do
+not add horizontal link/freeze settings or change vertical translation.
+
+The optional PropertyEditorFooter is governed by the editor's existing
+configured footer height. If that height is positive at construction, take
+the ordinary footer once and install it as second direct child of the host.
+If the predicate is false, install no footer. Use the existing owner state
+and the same positive-height predicate as its layout. The recipe neither
+overrides that height nor adds another footer switch. Internal children use
+default flex and zero z-order. Subsequent use of existing presentation
+setters does not add, remove or rewire a role. Direct assembly, including its
+existing optional-footer choices, remains supported.
+
+Both outputs use one private installation. Only capture() returns the actual
+host's identity after complete wiring, under HAL-407. A returned capture
+error removes the new candidate subtree through the existing removal owner,
+propagates MountError::Access, and preserves unrelated mounts and siblings.
+The ordinary phase and parent refusals run before any role construction;
+existing construction-invariant panics retain their contracts. Dropping the
+output leaves the widgets mounted and never retargets a retired handle.
+
+No new body, footer, editor, data-source, layout or rewiring capability is
+exposed. Move the same configured host, retaining its data source, owned or
+shared substrate, columns, policy and footer settings. Preserve selection,
+disclosure, editing/permission and invalidation/settlement on their current
+owners. Qualify exact roles, both footer cases, placement and capture
+retirement. Qualify both actual Showcase consumers, including live ordinary
+editing on the Property Editor tab and the captured root at the existing
+Workbench split boundary. The unchanged shared browser entry must compile
+against the same source.
