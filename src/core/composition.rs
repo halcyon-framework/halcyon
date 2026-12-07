@@ -720,9 +720,10 @@ impl<R: Mount> private::Sealed for GroupBoxMountRecipe<R> {
 
 /// An ordinary vertical ScrollArea and its single content recipe (HAL-408 §19).
 pub struct ScrollAreaMountRecipe<R: Mount> {
-    content: R,
-    params:  Option<FlexParams>,
-    z_order: i16,
+    content:              R,
+    horizontal_scrollbar: bool,
+    params:               Option<FlexParams>,
+    z_order:              i16,
 }
 
 /// Prepare an ordinary vertical ScrollArea with one content root.
@@ -733,12 +734,22 @@ pub struct ScrollAreaMountRecipe<R: Mount> {
 pub fn scroll_area<R: Mount>(content: R) -> ScrollAreaMountRecipe<R> {
     ScrollAreaMountRecipe {
         content,
+        horizontal_scrollbar: false,
         params: None,
         z_order: 0,
     }
 }
 
 impl<R: Mount> ScrollAreaMountRecipe<R> {
+    /// Opt in to ordinary horizontal overflow scrolling (HAL-408 §23).
+    ///
+    /// The last setting wins. Horizontal scrolling defaults to disabled, and
+    /// vertical scrolling remains enabled. The bar appears only for overflow.
+    pub fn with_horizontal_scrollbar(mut self, enabled: bool) -> Self {
+        self.horizontal_scrollbar = enabled;
+        self
+    }
+
     /// Set the area's placement within its parent layout.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
@@ -758,7 +769,7 @@ impl<R: Mount> Mount for ScrollAreaMountRecipe<R> {
 
 impl<R: Mount> private::Sealed for ScrollAreaMountRecipe<R> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
-        let host = private::insert(&mut cx, ScrollArea::new_unwired(), self.params, self.z_order);
+        let host = private::insert(&mut cx, ScrollArea::new_unwired().enable_horizontal_scrollbar(self.horizontal_scrollbar), self.params, self.z_order);
         match self.content.install(private::Install::ordinary(cx.tree, host)) {
             Ok(content) => {
                 cx.tree

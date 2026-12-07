@@ -1568,3 +1568,47 @@ consumer or runtime interaction is migrated. Verify ordinary geometry,
 nested binding, captured outputs and retirement, failure cleanup and
 slot reuse, and the actual Workbench at native runtime. Compile the
 ordinary shared Web entry.
+
+
+## 23. Opt-in horizontal scrolling for closed ScrollArea construction
+
+**Status: Binding, additive construction option (2026-12-07).** The
+standalone SplitPane example's wide list uses ordinary ScrollArea horizontal
+scrolling in addition to its default vertical scrolling. Section 19's
+vertical-only construction adapter cannot currently express that existing
+configuration. Extend that same adapter with this one option. Sections
+19.1 and 19.2's original vertical-only limit is superseded only for the
+explicit horizontal scrollbar setting below. The default and all other
+limits remain.
+
+In the existing `halcyon::core::composition` module:
+
+```rust
+impl<R: Mount> ScrollAreaMountRecipe<R> {
+    pub fn with_horizontal_scrollbar(self, enabled: bool) -> Self;
+}
+```
+
+The last setting wins, with false as the default. Apply it to the actual
+configured ScrollArea through its existing `enable_horizontal_scrollbar`
+builder before ordinary insertion. It enables the existing horizontal
+overflow/scrollbar policy when true; it does not force the bar to be
+visible. Vertical scrolling remains enabled in both cases. There is no
+added viewport, vertical-disable, link, toolbar or sizing policy. Section
+19's content-root wiring, phase and failure rules, placement, returned
+content output and retirement all remain, as do the lower-level ScrollArea
+constructors and APIs.
+
+Adopt the existing Button, ScrollArea and SplitPane recipes in the complete
+standalone SplitPane example. Mount the original two splits, original
+buttons and scroll body roles once with their real children. Only the
+wide bottom-left list enables horizontal scrolling. The existing top
+and inspector remain vertically scrolling. Capture the outer SplitPane
+only for the existing placement commands, which retain their current
+settlement, child identity and collapse behavior under HAL-267 section 18.
+No interaction, appearance, widget/renderer owner, or other consumer
+changes. Qualify vertical default, horizontal opt-in/opt-out and their
+exact ordinary content roles. Exercise the demo's actual split resizing,
+wide-list scrolling and retained inspector placement and content on
+native. The browser check, if run, qualifies compilation of the library
+through the existing shared entry, not a new browser demo.

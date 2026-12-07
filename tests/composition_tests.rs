@@ -1258,6 +1258,50 @@ fn scroll_area_recipe_preserves_vertical_content_and_placement() {
 }
 
 #[test]
+fn scroll_area_recipe_horizontal_opt_in_preserves_vertical_scrolling_and_content_roles() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let configured_flex = FlexParams::flexible(1.0);
+    for (recipe, axis, placement, z_order) in [
+        (scroll_area(widget(Label::new("Default"))), ScrollAxis::Vertical, FlexParams::default(), 0),
+        (
+            scroll_area(widget(Label::new("Both")))
+                .with_horizontal_scrollbar(true)
+                .with_flex(configured_flex)
+                .with_z_order(2),
+            ScrollAxis::Both,
+            configured_flex,
+            2,
+        ),
+        (
+            scroll_area(widget(Label::new("Vertical again")))
+                .with_horizontal_scrollbar(true)
+                .with_horizontal_scrollbar(false),
+            ScrollAxis::Vertical,
+            FlexParams::default(),
+            0,
+        ),
+    ] {
+        let () = mount(&mut tree, root, recipe).unwrap();
+        let host = *tree.children(root).last().unwrap();
+        let node = tree.node(host).unwrap();
+        let scroll = node.widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+        let [content] = <[NodeId; 1]>::try_from(tree.children(host)).unwrap();
+        assert_eq!(scroll.supported_scroll_axis(), axis);
+        assert_eq!(scroll.content(), content);
+        assert_eq!(tree.parent(content), Some(host));
+        assert_eq!(node.flex, placement);
+        assert_eq!(node.z_order, z_order);
+        let child = tree.node(content).unwrap();
+        assert!(child.widget().as_any().is::<Label>());
+        assert_eq!(child.flex, FlexParams::default());
+        assert_eq!(child.z_order, 0);
+    }
+    assert_eq!(tree.children(root).len(), 3);
+    assert_eq!(tree.node_count(), 7);
+}
+
+#[test]
 fn scroll_area_recipe_retires_only_its_candidate_on_content_error() {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);

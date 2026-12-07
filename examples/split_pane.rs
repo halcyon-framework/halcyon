@@ -8,15 +8,13 @@ use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
         appearance::ButtonMaterialPolicy,
+        composition::{Mount, build, button, flex, mount, scroll_area, split_pane, widget},
+        layout::Axis,
         paint::Color,
-        widget_tree::{WidgetHandle, WidgetTree},
+        widget_tree::WidgetHandle,
     },
     prelude::*,
-    replace_widget,
-    widgets::{
-        scroll_area::ScrollArea,
-        split_pane::{SplitPane, SplitPaneSide},
-    },
+    widgets::split_pane::{SplitPane, SplitPaneSide},
 };
 
 fn main() {
@@ -60,10 +58,64 @@ impl SplitPaneDemoScreen {
     }
 }
 
-fn placement_button(tree: &mut WidgetTree, toolbar: NodeId, label: &str, action: impl FnMut() + 'static) {
-    let button = tree.add_child(toolbar, Box::new(Button::new(NodeId(0))), None, 0);
-    let label = tree.add_child(button, Box::new(Label::new(label)), None, 0);
-    replace_widget!(tree, button, Button::new(label).on_click(action));
+fn placement_button(label: &str, action: impl FnMut() + 'static) -> impl Mount<Output = ()> {
+    button(widget(Label::new(label))).on_click(action)
+}
+
+fn top_left_pane() -> impl Mount<Output = ()> {
+    scroll_area(flex(
+        Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(16.0)),
+        build(|scope| {
+            for i in 0..30 {
+                scope.mount(widget(Label::new(&format!("Top-Left Item {}", i + 1))).with_z_order(i))?;
+            }
+            Ok(())
+        }),
+    ))
+}
+
+fn bottom_left_pane() -> impl Mount<Output = ()> {
+    scroll_area(flex(
+        Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(16.0)),
+        build(|scope| {
+            for i in 0..15 {
+                scope.mount(
+                    widget(Label::new(&format!(
+                        "Bottom-Left Item {} — this label is intentionally wide to force horizontal scrolling when the panel is narrow",
+                        i + 1
+                    )))
+                    .with_z_order(i as i16),
+                )?;
+            }
+            Ok(())
+        }),
+    ))
+    .with_horizontal_scrollbar(true)
+    .with_z_order(1)
+}
+
+fn inspector_pane() -> impl Mount<Output = ()> {
+    scroll_area(flex(
+        Flex::column().with_spacing(12.0).with_padding(EdgeInsets::all(16.0)),
+        build(|scope| {
+            scope.mount(widget(Label::new("Inspector")))?;
+            scope.mount(widget(TextField::new().with_text("Retained note")))?;
+            scope.mount(widget(FixedSpacer::vertical(8.0)).with_z_order(1))?;
+
+            for i in 0..5i16 {
+                scope.mount(
+                    button(widget(Label::new(&format!("Button {}", i + 1)).with_color(Color::WHITE)))
+                        .on_click(move || println!("[CLICK] Button {}", i + 1))
+                        .with_z_order(10 + i),
+                )?;
+            }
+            for i in 1..=24 {
+                scope.mount(widget(Label::new(&format!("Inspector detail {i}"))))?;
+            }
+            Ok(())
+        }),
+    ))
+    .with_z_order(1)
 }
 
 impl Screen for SplitPaneDemoScreen {
@@ -79,97 +131,30 @@ impl Screen for SplitPaneDemoScreen {
             ("Expand", PlacementCommand::Collapse(false)),
         ] {
             let commands = Rc::clone(&self.placement_commands);
-            placement_button(tree, toolbar, label, move || commands.borrow_mut().push(command));
+            mount(tree, toolbar, placement_button(label, move || commands.borrow_mut().push(command))).expect("placement button");
         }
 
-        let outer_split = tree.add_child(body, Box::new(SplitPane::horizontal(NodeId(0), NodeId(0))), None, 0);
-        tree.set_flex(outer_split, FlexParams::flexible(1.0));
-
-        // ── Left side: nested vertical split (placeholder NodeIds) ──
-        let left_split = tree.add_child(
-            outer_split,
-            Box::new(
-                SplitPane::vertical(NodeId(0), NodeId(0))
+        let (split, _) = mount(
+            tree,
+            body,
+            split_pane(
+                Axis::Horizontal,
+                split_pane(Axis::Vertical, top_left_pane(), bottom_left_pane())
                     .initial_ratio(0.5)
                     .leading_min(80.0)
                     .trailing_min(80.0)
                     .on_ratio_changed(|r| println!("[SPLIT] Vertical ratio: {:.2}", r)),
-            ),
-            None,
-            0,
-        );
-
-        // ── Top-left content: vertical overflow for scroll testing ──
-        let top_left_scroll = tree.add_child(left_split, Box::new(ScrollArea::new(NodeId(0))), None, 0);
-        let top_left_col = tree.add_child(top_left_scroll, Box::new(Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(16.0))), None, 0);
-        for i in 0..30 {
-            tree.add_child(top_left_col, Box::new(Label::new(&format!("Top-Left Item {}", i + 1))), None, i);
-        }
-        // Fix up ScrollArea child reference
-        replace_widget!(tree, top_left_scroll, ScrollArea::new(top_left_col));
-
-        // ── Bottom-left content: horizontal overflow for scroll testing ──
-        let bottom_left_scroll = tree.add_child(left_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
-        let bottom_left_col = tree.add_child(bottom_left_scroll, Box::new(Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(16.0))), None, 0);
-        for i in 0..15 {
-            tree.add_child(
-                bottom_left_col,
-                Box::new(Label::new(&format!(
-                    "Bottom-Left Item {} — this label is intentionally wide to force horizontal scrolling when the panel is narrow",
-                    i + 1
-                ))),
-                None,
-                i as i16,
-            );
-        }
-        replace_widget!(tree, bottom_left_scroll, ScrollArea::new(bottom_left_col).enable_horizontal_scrollbar(true));
-
-        // Replace vertical split with correct child NodeIds
-        replace_widget!(
-            tree,
-            left_split,
-            SplitPane::vertical(top_left_scroll, bottom_left_scroll)
-                .initial_ratio(0.5)
-                .leading_min(80.0)
-                .trailing_min(80.0)
-                .on_ratio_changed(|r| println!("[SPLIT] Vertical ratio: {:.2}", r))
-        );
-
-        // The movable inspector owns a real editor and its ordinary scroll area.
-        let inspector = tree.add_child(outer_split, Box::new(ScrollArea::new_unwired()), None, 1);
-        let inspector_col = tree.add_child(inspector, Box::new(Flex::column().with_spacing(12.0).with_padding(EdgeInsets::all(16.0))), None, 0);
-        tree.add_child(inspector_col, Box::new(Label::new("Inspector")), None, 0);
-        tree.add_child(inspector_col, Box::new(TextField::new().with_text("Retained note")), None, 0);
-        tree.add_child(inspector_col, Box::new(FixedSpacer::vertical(8.0)), None, 1);
-
-        for i in 0..5i16 {
-            let btn = Button::new(NodeId(0));
-            let btn_id = tree.add_child(inspector_col, Box::new(btn), None, 10 + i);
-            let label_id = tree.add_child(btn_id, Box::new(Label::new(&format!("Button {}", i + 1)).with_color(Color::WHITE)), None, 0);
-            replace_widget!(
-                tree,
-                btn_id,
-                Button::new(label_id).on_click(move || {
-                    println!("[CLICK] Button {}", i + 1);
-                })
-            );
-        }
-        for i in 1..=24 {
-            tree.add_child(inspector_col, Box::new(Label::new(&format!("Inspector detail {i}"))), None, 0);
-        }
-        replace_widget!(tree, inspector, ScrollArea::new(inspector_col));
-
-        // Replace outer split with correct child NodeIds
-        replace_widget!(
-            tree,
-            outer_split,
-            SplitPane::horizontal(left_split, inspector)
-                .initial_ratio(0.4)
-                .leading_min(150.0)
-                .trailing_min(200.0)
-                .on_ratio_changed(|r| println!("[SPLIT] Primary ratio: {:.2}", r))
-        );
-        self.split = Some(tree.widget_handle(outer_split).expect("mounted SplitPane"));
+                inspector_pane(),
+            )
+            .initial_ratio(0.4)
+            .leading_min(150.0)
+            .trailing_min(200.0)
+            .on_ratio_changed(|r| println!("[SPLIT] Primary ratio: {:.2}", r))
+            .with_flex(FlexParams::flexible(1.0))
+            .capture(),
+        )
+        .expect("SplitPane composition");
+        self.split = Some(split);
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {

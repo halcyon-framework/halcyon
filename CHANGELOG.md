@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ScrollArea consumer API** - Opt in to horizontal scrolling in the shared recipe; the standalone SplitPane example uses it for the wide list and mounts its actual panels without replacement.
+
 - **SplitPane consumer API** - Mount two ordinary panels together through shared composition, used by all four nested Showcase Workbench splits.
 
 - **RangeSlider drag cursor** - Hide the mouse cursor while dragging either round endpoint and restore it when the drag ends.
