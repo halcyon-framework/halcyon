@@ -8,9 +8,12 @@ governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-018
   - SPEC-HAL-260A
+  - SPEC-HAL-267
   - SPEC-HAL-309
   - SPEC-HAL-353
   - SPEC-HAL-354
+  - SPEC-HAL-407
+  - SPEC-HAL-408
 ---
 
 # Application structure
@@ -28,6 +31,158 @@ The registry revision in this guide's metadata belongs to the historical
 qualification sections below. The canonical TODO example uses the current
 framework checkout, including its cell, menu, readout and popup implementation;
 those additions are not attributed to the immutable 0.272.0-beta registry archive.
+
+## Build a resizable workspace
+
+A counter fits in one view. A workspace usually has parts that should be
+designed separately, such as a browser on the left and an inspector on the
+right. Put each part in its own Rust function, then let `SplitPane` allocate
+space for the two parts and handle the divider.
+
+### Run the complete application
+
+This native walkthrough was verified against Halcyon source revision
+`370be7a969f43e377a82290928e7fe1bfa9f6957`.
+Run it from the checkout root. The published `halcyon-rs` `0.274.0-beta`
+archive does not contain the composition APIs used here.
+
+```sh
+cargo run --locked -p halcyon-rs --example split_pane
+```
+
+The [complete SplitPane application](../../examples/split_pane.rs) opens a
+window with two lists and an Inspector. Drag the divider between the lists,
+then drag the divider next to the Inspector. The bottom list has deliberately
+wide labels. Scroll it horizontally to read the rest of a line.
+
+Replace **Retained note** in the Inspector with a note of your own. Choose
+**Left**, **Bottom**, and **Right**, then **Collapse** and **Expand**. The note
+comes back in the same editor. This is a placement change within the running
+window, not persistence across application restarts.
+
+### Put the structure in `mount`
+
+A recipe is a Rust value that describes one installation. Creating it does
+not mount a widget. The demo builds its pane recipes in ordinary functions,
+then mounts the nested result in `Screen::mount`. It does not construct an
+empty split, look up its children or replace a widget after the children
+appear.
+
+This is the actual top-list function from the complete application. `flex`
+arranges its labels and `scroll_area` binds the resulting column as its only
+content root. The function can be used without knowing which split or Screen
+will host it.
+
+```rust
+fn top_left_pane() -> impl Mount<Output = ()> {
+    scroll_area(flex(
+        Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(16.0)),
+        build(|scope| {
+            for i in 0..30 {
+                scope.mount(widget(Label::new(&format!("Top-Left Item {}", i + 1))).with_z_order(i))?;
+            }
+            Ok(())
+        }),
+    ))
+}
+```
+
+In the same application's `Screen::mount`, `body` is the installed outer
+column and `tree` is the Screen's widget tree. After the toolbar is in place,
+one mount connects the three pane functions:
+
+```rust
+let (split, _) = mount(
+    tree,
+    body,
+    split_pane(
+        Axis::Horizontal,
+        split_pane(Axis::Vertical, top_left_pane(), bottom_left_pane())
+            .initial_ratio(0.5)
+            .leading_min(80.0)
+            .trailing_min(80.0)
+            .on_ratio_changed(|r| println!("[SPLIT] Vertical ratio: {:.2}", r)),
+        inspector_pane(),
+    )
+    .initial_ratio(0.4)
+    .leading_min(150.0)
+    .trailing_min(200.0)
+    .on_ratio_changed(|r| println!("[SPLIT] Primary ratio: {:.2}", r))
+    .with_flex(FlexParams::flexible(1.0))
+    .capture(),
+)
+.expect("SplitPane composition");
+self.split = Some(split);
+```
+
+The outer split is horizontal. Its first child is a vertical split containing
+the two lists. Its second child is the Inspector. As a flexible child below
+the toolbar, the outer split receives the rest of the Screen's height.
+`Axis::Horizontal` initially puts the second child on the right, and
+`Axis::Vertical` initially puts it below the first. The pane arguments name
+the original child roles. Moving the Inspector to the left changes where the
+second child appears, not its role or tree identity.
+
+Put things the pane needs, such as captions, controls and scrolling, in the
+pane recipe. Set the pane sizes and ratio on the parent split. Axis selection
+and scroll direction are independent. The wide list explicitly calls
+`with_horizontal_scrollbar(true)` on its `scroll_area` recipe. The other
+areas stay vertical-only. The option enables horizontal overflow handling
+when needed and leaves vertical scrolling enabled.
+
+### Capture only what the Screen uses later
+
+The outer split is captured because the toolbar changes its placement after
+mounting. A `WidgetHandle<SplitPane>` identifies that one mounted split. It is
+not a reference to the widget and does not keep it alive. The tree owns the
+split and its two real children. The lists and Inspector do not need to expose
+their widget IDs to the toolbar.
+
+The placement buttons send commands to the Screen. The Screen reads the
+current placement and calls `request_split_pane_placement` in
+`flush_pending_actions`, not inside a button callback or `update`. The
+placement owner settles the request without remounting either panel.
+Collapse excludes the Inspector from layout, painting and input while
+leaving its widgets mounted. Expand admits those widgets again.
+
+`mount` returns the outputs of the two pane recipes in their argument order.
+Capturing the split adds its handle alongside those outputs. A returned
+installation error removes the failed candidate subtree and keeps previously
+mounted siblings. The demo's `expect` checks a fixed construction invariant.
+It is not the error policy for an editor that may retire or be reopened.
+
+### Make one change
+
+In `examples/split_pane.rs`, change the initial ratio of the **outer** split
+from `0.4` to `0.5`. Leave the inner split and the panel minimums alone. Close
+the previous window and run the same command. More of the initial width now
+goes to the left workspace. The ratio expresses the first child's intended
+share, subject to the actual allocation and minimum sizes. A different ratio
+does not require changing either pane builder.
+
+The [Workbench](../../examples/showcase/tab_workbench.rs) uses this same
+construction for a TreeView, a ListView, a scrolling controls wall and an
+Inspector. To go beyond fixed pane roles and mount multiple independent
+copies of an application component, continue to
+[Independent components and a native consumer](#independent-components-and-a-native-consumer-current-source).
+
+### Source and evidence
+
+The construction and placement contracts are binding and implemented for
+this source path. See [HAL-408, two-pane construction](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md#22-closed-two-pane-splitpane-construction),
+[HAL-408, horizontal scrolling](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md#23-opt-in-horizontal-scrolling-for-closed-scrollarea-construction),
+and [HAL-267, retained placement](../specs/SPEC-HAL-267-SplitPane-Container-and-Resize-Invariants.md#18-retained-auxiliary-pane-placement-and-collapse).
+Use the [composition API](../../src/core/composition.rs) for signatures and
+the existing [typed widget access guide](data-and-update-patterns.md#current-source-update-a-mounted-widget)
+for what to do when a mount has retired.
+
+On 2026-12-07, an ordinary Cargo run on macOS 27.2 opened the demo and closed
+normally. A separate controlled native Rust test of the same Screen routed
+the divider drags, both scroll axes, the note edit and the five toolbar
+commands through the normal engine. It verified that the note and its
+original editor survived the placement changes and collapse/reopen. The
+interaction evidence is from the routing test, not desktop input. This
+walkthrough does not qualify browser, Windows or Linux runtime.
 
 ## Canonical application tree
 

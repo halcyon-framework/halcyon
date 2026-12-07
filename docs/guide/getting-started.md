@@ -300,8 +300,10 @@ cargo run --locked --bin halcyon-counter
 The greeting changes while the same Button/count flow still works. You now
 own the application source; the framework stays a dependency.
 
-For a reusable component and a larger Screen, continue with
-[Application structure](application-structure.md). For explicit typed access,
+For the next native exercise,
+[build a resizable workspace](application-structure.md#build-a-resizable-workspace).
+It shows how to mount independently authored panes with ordinary layouts and
+keep them mounted when their placement changes. For explicit typed access,
 dynamic retirement and owned editor values, use
 [Data and update patterns](data-and-update-patterns.md). The complete
 [Hosted TODO](../../examples/hosted_todo/README.md) shows the supported concrete
