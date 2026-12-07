@@ -1,13 +1,14 @@
 use halcyon::{
     core::{app::ScreenFrameContext, layout::FlexParams, paint::Color, widget_tree::NodeId},
-    model::order_book::{BookLevel, BookSide, LevelClassification},
     plot::{
-        BarPoint, BarSeries, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries, MarketDetailLink, Plot, PlotBezier, PlotCircle, PlotLine,
-        PlotLineStyle, PlotPath, PlotRegion, PlotStyledPath, PlotTag, PriceLevel, PriceLevelLine, RenderCandle, StyledSegment, TagAnchor, TagLine, ViewState,
+        BarPoint, BarSeries, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries, Plot, PlotBezier, PlotCircle, PlotLine, PlotLineStyle,
+        PlotPath, PlotRegion, PlotStyledPath, PlotTag, PriceLevel, PriceLevelLine, Probe, RenderCandle, StyledSegment, TagAnchor, TagLine, ViewState,
     },
-    widgets::{AlignedOrderBook, AlignedOrderBookRowLayout},
 };
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use super::*;
 
@@ -358,33 +359,6 @@ impl ShowcaseScreen {
         let live = LiveState::new();
         let view_state = live.view_state_for_latest();
         let _data_x_max = live.data_x_max();
-        let market_detail = MarketDetailLink::new(view_state.y_min, view_state.y_max);
-        let book_mid = live.price;
-        let book_tick = 0.005;
-        let bids = BookSide {
-            levels: (0..24)
-                .map(|index| BookLevel {
-                    price:          book_mid - book_tick * (index + 1) as f64,
-                    quantity:       0.05 + ((index * 37 % 101) as f64 / 33.0),
-                    cumulative:     0.0,
-                    order_count:    None,
-                    classification: LevelClassification::Normal,
-                    metadata:       vec![format!("bid source level {}", index + 1)],
-                })
-                .collect(),
-        };
-        let asks = BookSide {
-            levels: (0..24)
-                .map(|index| BookLevel {
-                    price:          book_mid + book_tick * (index + 1) as f64,
-                    quantity:       0.05 + ((index * 53 % 97) as f64 / 31.0),
-                    cumulative:     0.0,
-                    order_count:    None,
-                    classification: LevelClassification::Normal,
-                    metadata:       vec![format!("ask source level {}", index + 1)],
-                })
-                .collect(),
-        };
 
         let mut candle_series = CandleSeries::new();
         candle_series.set_candles(live.candles.clone());
@@ -413,7 +387,7 @@ impl ShowcaseScreen {
         let (plot, data_tx) = Plot::new()
             .with_gpu_resources(gpu)
             .with_view_state(view_state)
-            .with_market_detail_link(market_detail.clone())
+            .with_probe(Arc::new(Mutex::new(Probe::new())))
             .with_market_detail_reference_level(10)
             .with_data_bounds(DataBounds {
                 x_min: None,
@@ -588,18 +562,9 @@ impl ShowcaseScreen {
         self._plot_data_tx = Some(data_tx);
         self._plot_ticker_handle = Some(ticker_handle);
 
-        let row_id = cx.tree.add_child(parent, Box::new(Flex::row().with_spacing(1.0)), None, 0);
-        cx.tree.set_flex(row_id, FlexParams::flexible(1.0));
-
-        let plot_id = cx.tree.add_child(row_id, Box::new(plot), None, 0);
+        let plot_id = cx.tree.add_child(parent, Box::new(plot), None, 0);
         cx.tree.set_flex(plot_id, FlexParams::flexible(1.0));
 
         cx.register_action_provider(plot_id).expect("the live Plot owns its tools");
-
-        let ladder = AlignedOrderBook::new(market_detail)
-            .with_row_layout(AlignedOrderBookRowLayout::ReadableAnchored)
-            .with_book(bids, asks);
-        let ladder_id = cx.tree.add_child(row_id, Box::new(ladder), None, 0);
-        cx.tree.set_flex(ladder_id, FlexParams::fixed(300.0));
     }
 }

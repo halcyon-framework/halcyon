@@ -77,9 +77,9 @@ Feature Flags disable Prefer Page Rendering Updates near 60fps and restart Safar
 - Native macOS uses SystemUI/CoreText; WASM uses embedded Inter and Glyphon/Swash.
   The shared shaping engine does not make these fonts or rasterizers identical.
 - Standalone and Dedicated expose 16 browser tabs with the original IDs and order.
-  Plot, Plot x4, Plot x20 and Order Book are absent from browser navigation and
-  compilation. Native Showcase retains all 20 tabs; Hosted retains 15 on both
-  targets. Browser process CPU/memory metrics remain unavailable.
+  Plot, Plot x4 and Plot x20 are available on native builds. Native Standalone and
+  Dedicated have 19 tabs. Hosted has 15 tabs on both targets. Browser process
+  CPU/memory metrics are unavailable.
 - Bound Timeline, Timeline Strip and SpanTree use the shared synthetic
   demonstrations listed in the [Showcase source map](../showcase/README.md#source-map).
   Bound Timeline's Space+drag hand tool is available in the standalone

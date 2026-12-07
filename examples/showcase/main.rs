@@ -59,8 +59,6 @@ mod tab_list_view;
 mod tab_live_data;
 mod tab_navigator;
 mod tab_node_graph;
-#[cfg(not(target_arch = "wasm32"))]
-mod tab_order_book;
 mod tab_overlays;
 #[cfg(not(target_arch = "wasm32"))]
 mod tab_plot;
@@ -102,8 +100,7 @@ enum Section {
     LiveData,
     PlotQuad,
     PlotDashboard,
-    OrderBook,
-    Workbench,
+    Workbench = 14, // Keep TabId(15) after retiring TabId(14).
     NodeGraph,
     Viewport3D,
     BoundTimeline,
@@ -127,7 +124,6 @@ impl Section {
             Section::LiveData => "HF Data",
             Section::PlotQuad => "Plot x4",
             Section::PlotDashboard => "Plot x20",
-            Section::OrderBook => "Order Book",
             Section::Workbench => "Workbench",
             Section::NodeGraph => "Node Graph",
             Section::Viewport3D => "Viewport 3D",
@@ -156,7 +152,6 @@ impl Section {
             11 => Some(Section::LiveData),
             12 => Some(Section::PlotQuad),
             13 => Some(Section::PlotDashboard),
-            14 => Some(Section::OrderBook),
             15 => Some(Section::Workbench),
             16 => Some(Section::NodeGraph),
             17 => Some(Section::Viewport3D),
@@ -174,7 +169,6 @@ impl Section {
             Section::Plot,
             Section::PlotQuad,
             Section::PlotDashboard,
-            Section::OrderBook,
             Section::PropertyEditor,
             Section::TreeView,
             Section::ListView,
@@ -515,10 +509,10 @@ enum ShowcaseComposition {
 
 impl ShowcaseComposition {
     fn admits(self, section: Section) -> bool {
-        if cfg!(target_arch = "wasm32") && matches!(section, Section::Plot | Section::PlotQuad | Section::PlotDashboard | Section::OrderBook) {
+        if cfg!(target_arch = "wasm32") && matches!(section, Section::Plot | Section::PlotQuad | Section::PlotDashboard) {
             return false;
         }
-        self != Self::Hosted || !matches!(section, Section::Plot | Section::PlotQuad | Section::PlotDashboard | Section::OrderBook | Section::Viewport3D)
+        self != Self::Hosted || !matches!(section, Section::Plot | Section::PlotQuad | Section::PlotDashboard | Section::Viewport3D)
     }
 }
 
@@ -1074,11 +1068,9 @@ impl ShowcaseScreen {
             #[cfg(not(target_arch = "wasm32"))]
             Section::PlotDashboard => self.build_plot_dashboard(cx, content_node),
             #[cfg(target_arch = "wasm32")]
-            Section::Plot | Section::PlotQuad | Section::PlotDashboard | Section::OrderBook => {
+            Section::Plot | Section::PlotQuad | Section::PlotDashboard => {
                 unreachable!("native-only sections are refused before mounting")
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Section::OrderBook => self.build_order_book(cx, content_node),
             Section::Workbench => self.build_workbench(cx, content_node),
             Section::NodeGraph => self.build_node_graph(cx, content_node),
             Section::Overlays => self.build_overlays(cx, content_node),
@@ -1748,13 +1740,14 @@ mod tests {
 
     #[test]
     fn showcase_appends_temporal_sections_to_the_original_tab_ids() {
-        let ids = [1, 2, 3, 12, 13, 14, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 19, 20];
+        let ids = [1, 2, 3, 12, 13, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 19, 20];
         assert_eq!(Section::all().len(), ids.len());
         for (section, id) in Section::all().iter().copied().zip(ids) {
             assert_eq!(section.tab_id(), TabId(id));
             assert_eq!(Section::from_tab_id(TabId(id)), Some(section));
         }
-        assert_eq!(Section::all()[17..].iter().map(|section| section.label()).collect::<Vec<_>>(), ["Bound Timeline", "Timeline Strip", "SpanTree"],);
+        assert_eq!(Section::from_tab_id(TabId(14)), None);
+        assert_eq!(Section::all()[16..].iter().map(|section| section.label()).collect::<Vec<_>>(), ["Bound Timeline", "Timeline Strip", "SpanTree"],);
         assert_eq!(ShowcaseScreen::new().current_section, Section::InputsAndControls,);
     }
 
@@ -1870,7 +1863,7 @@ mod tests {
         use halcyon::core::app::{AppContext, ModalStack, ScreenStack};
 
         #[cfg(not(target_arch = "wasm32"))]
-        let full = [1, 2, 3, 12, 13, 14, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 19, 20];
+        let full = [1, 2, 3, 12, 13, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 19, 20];
         #[cfg(target_arch = "wasm32")]
         let full = [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 19, 20];
         let hosted = [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 18, 19, 20];
@@ -1910,7 +1903,7 @@ mod tests {
             screen.on_enter(&mut cx);
             assert_eq!(cx.app.menu_model_mut().is_some(), owns_window);
             screen.take_rebuild_flag();
-            for id in Section::all().iter().map(|section| section.tab_id().0) {
+            for id in Section::all().iter().map(|section| section.tab_id().0).chain([14]) {
                 let previous = screen.current_section;
                 let admitted = expected_ids.contains(&id);
                 screen.tab_sink.set(Some(TabId(id)));
@@ -1979,6 +1972,10 @@ mod tests {
             let mut pending = vec![panel];
             while let Some(id) = pending.pop() {
                 let node = tree.node(id).unwrap();
+                if section == Section::Plot {
+                    assert!(!node.widget().as_any().is::<halcyon::widgets::AlignedOrderBook>());
+                }
+
                 if node.widget().custom_render_admission().is_some() {
                     participants.push(node.id());
                 }

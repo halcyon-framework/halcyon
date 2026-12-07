@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase** - Remove the Order Book tab and the ladder beside the live Plot; retain all three Plot views and the standalone order-book example.
+
 - Project TODO Notes and Tags through retained typed widget properties.
 
 - Mount TODO's project tree through the standard consumed TreeView construction recipe.

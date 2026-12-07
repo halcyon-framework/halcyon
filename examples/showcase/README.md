@@ -1,6 +1,6 @@
 # Halcyon Showcase
 
-Showcase has 20 native tabs and 16 WASM tabs demonstrating Halcyon's widgets and application mechanics
+Showcase has 19 native tabs and 16 WASM tabs demonstrating Halcyon's widgets and application mechanics
 through an ordinary App and Screen.
 
 From the Halcyon source root:
@@ -26,7 +26,6 @@ follows the source and governing specifications.
 | Plot | [tab_plot.rs](tab_plot.rs) |
 | Plot x4 | [tab_plot_grids.rs](tab_plot_grids.rs) |
 | Plot x20 | [tab_plot_grids.rs](tab_plot_grids.rs) |
-| Order Book | [tab_order_book.rs](tab_order_book.rs) |
 | Property Editor | [tab_property_editor.rs](tab_property_editor.rs) |
 | Tree View | [tab_tree_view.rs](tab_tree_view.rs) |
 | List View | [tab_list_view.rs](tab_list_view.rs) |
@@ -41,6 +40,8 @@ follows the source and governing specifications.
 | Bound Timeline | [temporal_demos/bound.rs](../temporal_demos/bound.rs) |
 | Timeline Strip | [temporal_demos/strip.rs](../temporal_demos/strip.rs) |
 | SpanTree | [temporal_demos/span_tree.rs](../temporal_demos/span_tree.rs) |
+
+Run the standalone [`order_book` example](../order_book.rs) for the ladder demo.
 
 The three temporal tabs share their synthetic demonstrations with the standalone
 `timeline_bound`, `timeline_strip` and `span_tree` examples. Bound Timeline pairs
@@ -57,11 +58,10 @@ and call `mount(cx, parent)` during its ordinary Screen build. The including
 Screen keeps the live composition in its application tree and delegates the
 Showcase's Screen hooks. The host supplies the available area and its App theme.
 
-Hosted mode has 15 tabs on both targets. The three Plot tabs and Order Book
-are native-only; Viewport 3D remains available in standalone and dedicated mode
-on both targets. An including
+Hosted mode has 15 tabs on both targets. The three Plot tabs are native-only.
+Viewport 3D is available in Standalone and Dedicated on both targets. An including
 Screen can use `ShowcaseScreen::new_dedicated()` with the same `mount(cx, parent)`
-seam for the same 20 native or 16 WASM tabs. It starts on Inputs and Controls and
+seam for the same 19 native or 16 WASM tabs. It starts on Inputs and Controls and
 follows the platform boundaries of the standalone entries.
 
 Both composed modes wrap headers and status values within the available width.
