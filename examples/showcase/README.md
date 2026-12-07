@@ -29,7 +29,7 @@ follows the source and governing specifications.
 | Property Editor | [tab_property_editor.rs](tab_property_editor.rs) |
 | Tree View | [tab_tree_view.rs](tab_tree_view.rs), standard TreeView recipe with inline service Owner editing |
 | List View | [tab_list_view.rs](tab_list_view.rs) |
-| Event Log | [tab_event_log.rs](tab_event_log.rs) |
+| Event Log | [tab_event_log.rs](tab_event_log.rs), configured EventLog handoff with the shared ListView recipe |
 | Console | [tab_console.rs](tab_console.rs) |
 | Navigator | [tab_navigator.rs](tab_navigator.rs) |
 | Overlays and Windows | [tab_overlays.rs](tab_overlays.rs) |

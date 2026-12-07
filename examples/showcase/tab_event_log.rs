@@ -1,32 +1,19 @@
 // Showcase — Event Log tab content.
 //
-// Ports examples/eventlog.rs (the authoritative EventLog demo, SPEC-HAL-312)
-// into the showcase, substituting `parent` (the showcase's content_node) for
-// the standalone's root Flex column:
-//
-//   content_node (passed in by ShowcaseScreen::build)
-//     +- ListView (taken from EventLog, flex 1.0)
-//          +- ScrollArea (horizontal scrollbar enabled, scroll-link + freeze wired)
-//          |    +- ListViewBody
-//          +- ListViewFooter
-//
-// EventLog composes a ListView with four columns (Severity pinned, Time,
-// Source, Message), a severity painter, row selection, keyboard navigation,
-// Ctrl+C structured copy, and per-row expandable detail (Enter toggles the
-// detail panel; MultiExpand allows several open at once). 200 deterministic
-// entries span all six severity levels. Data is in-memory and reproducible.
-
-use std::{cell::Cell, rc::Rc};
+// EventLog configures pinned severity, Time, Source and Message columns for
+// 200 deterministic entries. The standard ListView recipe mounts that view.
+// Enter toggles the focused row's detail. MultiExpand lets other details stay open.
 
 use super::ShowcaseScreen;
 use halcyon::{
-    core::{app::ScreenFrameContext, layout::FlexParams, scroll_container::HorizontalScrollLink, widget_tree::NodeId},
-    model::tabular::row_expansion::ExpansionPolicy,
-    prelude::*,
-    widgets::{
-        event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel},
-        scroll_area::ScrollArea,
+    core::{
+        app::ScreenFrameContext,
+        composition::{list_view, mount},
+        layout::FlexParams,
+        widget_tree::NodeId,
     },
+    model::tabular::row_expansion::ExpansionPolicy,
+    widgets::event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel},
 };
 
 // Footer height (matches the standalone demo).
@@ -112,10 +99,7 @@ fn generate_entries(count: usize) -> Vec<EventLogEntry> {
 }
 
 impl ShowcaseScreen {
-    /// Build the Event Log tab content.
-    ///
-    /// Mirrors examples/eventlog.rs:138-211, substituting `parent` (the
-    /// showcase's content_node) for the standalone's root Flex column.
+    /// Mount the configured log in the supplied tab content.
     pub(super) fn build_event_log(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         // MultiExpand: several detail panels may be open at once.
         let mut config = EventLogConfig::default();
@@ -128,43 +112,13 @@ impl ShowcaseScreen {
 
         event_log.list_view_mut().set_footer_height(FOOTER_HEIGHT);
 
-        // Horizontal scroll link + freeze: header/body/footer move in lockstep.
-        let hscroll_link = HorizontalScrollLink::new();
-        let hscroll_freeze = Rc::new(Cell::new(false));
-        event_log
-            .list_view_mut()
-            .set_horizontal_scroll_link(hscroll_link.clone(), hscroll_freeze.clone());
-
-        // Body + footer share Rc state with the inner ListView -- create both
-        // before the ListView is taken and moved into the tree.
-        let body_widget = event_log.create_body_widget();
-        let footer_widget = event_log.create_footer_widget();
-
-        // EventLog hands off its inner ListView for tree insertion.
-        let list_view = event_log.take_list_view();
-        let list_view_id = cx.tree.add_child(parent, Box::new(list_view), None, 0);
-        cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
-
-        // ScrollArea is the first child of the ListView: horizontal scrollbar
-        // on, scroll link + freeze wired so the header/footer track body
-        // horizontal scroll.
-        let scroll_area = ScrollArea::new_unwired()
-            .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(hscroll_link)
-            .with_horizontal_freeze(hscroll_freeze);
-        let scroll_area_id = cx.tree.add_child(list_view_id, Box::new(scroll_area), None, 0);
-
-        // ListViewBody is the content of the ScrollArea.
-        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
-
-        // Wire ScrollArea to its content.
-        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(body_id);
-            }
-        }
-
-        // Footer is the second child of the ListView.
-        cx.tree.add_child(list_view_id, Box::new(footer_widget), None, 0);
+        mount(
+            cx.tree,
+            parent,
+            list_view(event_log.take_list_view())
+                .with_horizontal_scrollbar(true)
+                .with_flex(FlexParams::flexible(1.0)),
+        )
+        .expect("Showcase Event Log list");
     }
 }

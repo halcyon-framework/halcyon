@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase Event Log consumer API** - Mount the configured Event Log list through the shared ListView recipe and preserve expandable entry details.
+
 - **Workbench table consumer API** - Build the source tree, preset list, and pipeline table with the shared TreeView and ListView recipes.
 
 - **Showcase Tree View consumer API** - Mount the configured TreeView through its shared recipe while preserving the fleet demo and inline Owner editing.
