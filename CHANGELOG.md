@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase dashboard scrolling composition** - Mount the Gauges and Workbench transform wall with their actual vertical scroll content.
+
 - **Showcase 3D control targets** - Use typed mounts for the viewport and Fly camera switch in the existing update and focus paths.
 
 - **Showcase 3D readout widths** - Keep live diagnostics visible on the first layout and after switching tabs.

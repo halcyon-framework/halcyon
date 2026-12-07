@@ -4,7 +4,7 @@
 use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
-        composition::{build, flex, mount, widget},
+        composition::{build, flex, mount, scroll_area, widget},
         event::{Event, EventPhase, FusedInputEvent},
         layout::{Constraints, FlexParams, LayoutResult},
         math::{Point, RectF, Size},
@@ -29,7 +29,6 @@ use halcyon::{
         list_view::{CellPainter, DefaultCellPainter, ListView},
         panel::Panel,
         progress_bar::ProgressBar,
-        scroll_area::ScrollArea,
         sparkline::{Sparkline, SparklineConfig},
         tab_bar::{TabBar, TabId},
         tabular_view::{
@@ -58,14 +57,16 @@ mod tests {
         core::{
             app::{AppContext, EngineTicker, ModalStack, ScreenStack, build_scene},
             event::KeyboardAuthorityMode,
+            layout::Axis,
             layout_transition::ActiveLayoutTransitions,
             scene::{RadialGaugeNode, SceneGraph, SceneNode},
+            scroll_link::ScrollAxis,
             text_engine::TextEngine,
             transition::TransitionLayer,
             widget_tree::{WidgetAccessError, WidgetTree},
         },
         platform::font_manager_text_engine::FontManagerTextEngine,
-        widgets::screen_host::ScreenHost,
+        widgets::{screen_host::ScreenHost, scroll_area::ScrollArea},
     };
 
     fn scene_facts(nodes: &[SceneNode], gauges: &mut Vec<RadialGaugeNode>, text: &mut Vec<String>) {
@@ -163,7 +164,23 @@ mod tests {
         assert_eq!(tree.children(row2), nodes[3..]);
         let column = tree.parent(row1).unwrap();
         assert_eq!(tree.children(column), [row1, row2]);
-        assert!(tree.node(tree.parent(column).unwrap()).unwrap().widget().as_any().is::<GroupBox>());
+        let gauges_box = tree.parent(column).unwrap();
+        assert!(tree.node(gauges_box).unwrap().widget().as_any().is::<GroupBox>());
+        let dashboard = tree.parent(gauges_box).unwrap();
+        let scroll = tree.parent(dashboard).unwrap();
+        let scroll_node = tree.node(scroll).unwrap();
+        let area = scroll_node.widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+        assert_eq!(area.supported_scroll_axis(), ScrollAxis::Vertical);
+        assert_eq!(area.content(), dashboard);
+        assert_eq!(tree.children(scroll), [dashboard]);
+        assert_eq!(scroll_node.flex, FlexParams::flexible(1.0));
+        assert_eq!(scroll_node.z_order, 0);
+        let body_node = tree.node(dashboard).unwrap();
+        let body = body_node.widget().as_any().downcast_ref::<Flex>().unwrap();
+        assert_eq!(body.axis(), Axis::Vertical);
+        assert_eq!(body.spacing(), 4.0);
+        assert_eq!(body_node.flex, FlexParams::default());
+        assert_eq!(body_node.z_order, 0);
         for (node, z) in [(row1, 0), (row2, 1)] {
             assert_eq!(tree.node(node).unwrap().z_order, z);
             let layout = tree.node(node).unwrap().widget().as_any().downcast_ref::<Flex>().unwrap();
@@ -266,6 +283,10 @@ mod tests {
             )
         };
         let initial = frame(&mut tree, 780.0);
+        let gauges_box_rect = tree.get_rect(gauges_box).unwrap();
+        assert!(gauges_box_rect.width > 0.0 && gauges_box_rect.height > 0.0);
+        assert_eq!((gauges_box_rect.x, gauges_box_rect.y), (0.0, 0.0));
+
         let mut gauges = Vec::new();
         let mut labels = Vec::new();
         scene_facts(&initial.root, &mut gauges, &mut labels);
@@ -495,12 +516,11 @@ impl ShowcaseScreen {
         self.gauge_ids.clear();
         self.metric_cards.clear();
         self.status_bars.clear();
-        // ScrollArea → Flex::column (content is direct child of scroll)
-        let scroll = cx.tree.add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
-        cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
+        let body = Flex::column().with_spacing(4.0);
+        let (dashboard, ()) =
+            mount(cx.tree, parent, scroll_area(flex(body, ()).capture()).with_flex(FlexParams::flexible(1.0))).expect("Showcase Gauges scroll area");
 
-        let dashboard_col = cx.tree.add_child(scroll, Box::new(Flex::column().with_spacing(4.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(dashboard_col));
+        let dashboard_col = cx.tree.resolve_widget(&dashboard).expect("Showcase Gauges dashboard");
 
         // ─── Section: System Gauges ──────────────────────
         let gauges_box = cx.tree.add_child(dashboard_col, Box::new(GroupBox::new(NodeId(0), "System Gauges")), None, 0);

@@ -7,7 +7,7 @@
 use halcyon::{
     core::{
         app::ScreenFrameContext,
-        composition::{list_view, mount, property_editor, tree_view},
+        composition::{flex, list_view, mount, property_editor, scroll_area, tree_view},
         layout::FlexParams,
         math::RectF,
         paint::Color,
@@ -22,7 +22,6 @@ use halcyon::{
         groupbox::GroupBox,
         list_view::{CellPainter, DefaultCellPainter, ListView},
         property_editor::{Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind, PropertyValue, RowArchetype},
-        scroll_area::ScrollArea,
         split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy},
         tabular_view::{
             Column,
@@ -876,11 +875,11 @@ impl ShowcaseScreen {
         // Center bottom — transform-panel wall: a dense grid of image-pipeline
         // stage panels. The first three cards reflow within the vertical
         // ScrollArea when their controls need more than a third of the width.
-        let panel_wall = cx.tree.add_child(center_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
-        let wall_col = cx
-            .tree
-            .add_child(panel_wall, Box::new(Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(8.0))), None, 0);
-        halcyon::replace_widget!(cx.tree, panel_wall, ScrollArea::new(wall_col));
+        let body = Flex::column().with_spacing(8.0).with_padding(EdgeInsets::all(8.0));
+        let (wall_body, ()) =
+            mount(cx.tree, center_split, scroll_area(flex(body, ()).capture()).with_z_order(1)).expect("Showcase Workbench transform wall scroll area");
+
+        let wall_col = cx.tree.resolve_widget(&wall_body).expect("Showcase Workbench transform wall");
 
         // ── Row 1 ──
         // Reserve room for the Denoise selector's three natural segments and
@@ -1143,6 +1142,7 @@ impl ShowcaseScreen {
             .add_child(output_col, Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Strip metadata")), None, 4);
 
         // Close the center vertical split now that both panes exist.
+        let panel_wall = cx.tree.parent(wall_col).expect("Showcase Workbench transform wall scroll host");
         halcyon::replace_widget!(
             cx.tree,
             center_split,
@@ -1198,5 +1198,133 @@ impl ShowcaseScreen {
         cx.tree.add_child(status, Box::new(Label::new("Ready")), None, 2);
         let status_spacer = cx.tree.add_child(status, Box::new(FlexSpacer::new()), None, 3);
         cx.tree.set_flex(status_spacer, FlexParams::flexible(1.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halcyon::{
+        core::{
+            app::{AppContext, EngineTicker, build_scene},
+            event::KeyboardAuthorityMode,
+            layout::Axis,
+            layout_transition::ActiveLayoutTransitions,
+            scroll_link::ScrollAxis,
+            transition::TransitionLayer,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::{screen_host::ScreenHost, scroll_area::ScrollArea, split_pane::SplitPaneSide},
+    };
+
+    #[test]
+    fn workbench_transform_wall_mounts_as_the_trailing_scroll_pane() {
+        let theme = Theme::light();
+        let mut app = AppContext::new(theme.clone());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut screen = ShowcaseScreen::new();
+        screen.current_section = Section::Workbench;
+        Screen::mount(
+            &mut screen,
+            &mut ScreenFrameContext {
+                app:         &mut app,
+                tree:        &mut tree,
+                parent_node: root,
+            },
+        );
+
+        let shell = tree.children(root)[0];
+        let outer = tree.children(shell)[0];
+        let section = tree
+            .children(outer)
+            .iter()
+            .copied()
+            .find(|&node| tree.node(node).unwrap().z_order == 6)
+            .expect("Showcase tab content");
+        let layout = tree.children(section)[0];
+        let main_split = tree
+            .children(layout)
+            .iter()
+            .copied()
+            .find(|&node| tree.node(node).unwrap().widget().as_any().is::<SplitPane>())
+            .expect("Workbench Navigator and Workspace split");
+        let workspace = tree.children(main_split)[1];
+        let &[center, inspector] = tree.children(workspace).as_slice() else {
+            panic!("expected Workbench center and Inspector panes");
+        };
+        assert!(tree.node(inspector).unwrap().widget().as_any().is::<PropertyEditor>());
+        let split = tree.node(center).unwrap().widget().as_any().downcast_ref::<SplitPane>().unwrap();
+        assert_eq!(split.placement().side, SplitPaneSide::Bottom);
+        let &[pipeline, wall] = tree.children(center).as_slice() else {
+            panic!("expected Pipeline and transform wall panes");
+        };
+        assert!(
+            tree.children(pipeline)
+                .iter()
+                .any(|&node| tree.node(node).unwrap().widget().as_any().is::<ListView<PipelineSource>>())
+        );
+
+        let wall_node = tree.node(wall).unwrap();
+        let scroll = wall_node.widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+        assert_eq!(scroll.supported_scroll_axis(), ScrollAxis::Vertical);
+        assert_eq!(wall_node.flex, FlexParams::default());
+        assert_eq!(wall_node.z_order, 1);
+        let body = scroll.content();
+        assert_eq!(tree.children(wall), [body]);
+        assert_eq!(tree.parent(body), Some(wall));
+        let body_node = tree.node(body).unwrap();
+        let column = body_node.widget().as_any().downcast_ref::<Flex>().unwrap();
+        assert_eq!(column.axis(), Axis::Vertical);
+        assert_eq!(column.spacing(), 8.0);
+        assert_eq!(body_node.flex, FlexParams::default());
+        assert_eq!(body_node.z_order, 0);
+
+        EngineTicker::new(Instant::now()).begin_frame();
+        build_scene(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(1480.0, 900.0)),
+            &theme,
+            &mut FontManagerTextEngine::new_with_system_ui(),
+            &halcyon::core::icons::builtin_registry(),
+            0,
+            0.0,
+            &mut TransitionLayer::default(),
+            &mut ActiveLayoutTransitions::default(),
+            None,
+            1.0,
+            None,
+            None,
+            false,
+            &mut Vec::new(),
+            None,
+            None,
+            KeyboardAuthorityMode::Navigation,
+        );
+        let pipeline_rect = tree.get_rect(pipeline).unwrap();
+        let wall_rect = tree.get_rect(wall).unwrap();
+        assert!(pipeline_rect.height > 0.0 && wall_rect.height > 0.0);
+        assert_eq!((wall_rect.x, wall_rect.width), (pipeline_rect.x, pipeline_rect.width));
+        assert!(wall_rect.y > pipeline_rect.bottom());
+        assert!((wall_rect.bottom() - tree.get_rect(center).unwrap().height).abs() < 0.5);
+
+        let first_row = tree.children(body)[0];
+        let first_row_rect = tree.get_rect(first_row).unwrap();
+        assert_eq!((first_row_rect.x, first_row_rect.y), (8.0, 8.0));
+        assert!(tree.get_rect(body).unwrap().height > wall_rect.height);
+
+        let resize = tree.children(first_row)[0];
+        assert!(tree.node(resize).unwrap().widget().as_any().is::<GroupBox>());
+        let resize_col = tree.children(resize)[0];
+        let fit_controls = tree.children(resize_col)[0];
+        let fit_label = tree.children(fit_controls)[0];
+        let label = tree.node(fit_label).unwrap().widget().as_any().downcast_ref::<Label>().unwrap();
+        assert_eq!(label.text, "Fit mode");
+        let fit_rect = tree.get_absolute_paint_rect(fit_label).unwrap();
+        let viewport = tree.get_absolute_paint_rect(wall).unwrap();
+        assert!(fit_rect.width > 0.0 && fit_rect.height > 0.0);
+        assert!(fit_rect.x >= viewport.x && fit_rect.right() <= viewport.right());
+        assert!(fit_rect.y >= viewport.y && fit_rect.bottom() <= viewport.bottom());
     }
 }
