@@ -21,7 +21,7 @@ follows the source and governing specifications.
 
 | Showcase tab | Rust implementation |
 | --- | --- |
-| Inputs and Controls | [tab_inputs.rs](tab_inputs.rs) |
+| Inputs and Controls | [tab_inputs.rs](tab_inputs.rs) mounts each GroupBox with its content through shared composition. |
 | Gauges | [tab_display.rs](tab_display.rs) mounts System Metrics cards and System Status bars through shared composition and updates them through typed handles. |
 | Plot | [tab_plot.rs](tab_plot.rs) |
 | Plot x4 | [tab_plot_grids.rs](tab_plot_grids.rs) |

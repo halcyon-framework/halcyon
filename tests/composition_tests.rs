@@ -2,7 +2,7 @@
 
 use halcyon::{
     core::{
-        composition::{Mount, MountError, build, console, flex, list_view, modal_frame, mount, property_editor, tree_view, widget},
+        composition::{Mount, MountError, build, console, flex, group_box, list_view, modal_frame, mount, property_editor, tree_view, widget},
         layout::{Constraints, FlexParams, LayoutResult},
         math::RectF,
         rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
@@ -10,7 +10,7 @@ use halcyon::{
         widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
     utils::id::WidgetInternalId,
-    widgets::{button::Button, flex::Flex, label::Label},
+    widgets::{button::Button, flex::Flex, groupbox::GroupBox, label::Label},
 };
 use std::{any::Any, cell::Cell, rc::Rc};
 
@@ -945,4 +945,87 @@ fn public_modal_frame_helper_returns_the_real_external_widget_output() {
     let installed = tree.resolve_widget(&output).unwrap();
     drop(output);
     assert!(tree.node(installed).is_some(), "dropping output metadata does not unmount the form");
+}
+
+#[test]
+fn group_box_recipe_binds_one_content_root_and_returns_its_exact_output() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let () = mount(&mut tree, root, group_box("Default", widget(Label::new("Static")))).unwrap();
+    let value = Label::new("Value");
+    let value_id = value.id();
+    let (body, (value,)) = mount(
+        &mut tree,
+        root,
+        group_box("Configured", flex(Flex::row(), (widget(value).capture(),)).capture())
+            .with_padding(2.0)
+            .with_padding(6.0)
+            .with_label_size(9.0)
+            .with_label_size(13.0)
+            .with_flex(FlexParams::fixed(20.0))
+            .with_flex(FlexParams::fixed(80.0))
+            .with_z_order(-1)
+            .with_z_order(7),
+    )
+    .unwrap();
+
+    let [default, configured] = <[NodeId; 2]>::try_from(tree.children(root)).unwrap();
+    let [leaf] = <[NodeId; 1]>::try_from(tree.children(default)).unwrap();
+    let body_node = tree.resolve_widget(&body).unwrap();
+    for (node, content, label, placement, z_order, padding, size) in [
+        (default, leaf, "Default", FlexParams::default(), 0, 8.0, 14.0),
+        (configured, body_node, "Configured", FlexParams::fixed(80.0), 7, 6.0, 13.0),
+    ] {
+        let installed = tree.node(node).unwrap();
+        let group = installed.widget().as_any().downcast_ref::<GroupBox>().unwrap();
+        assert_eq!(group.label, label);
+        assert_eq!(group.content, Some(content));
+        assert_eq!(group.label_size, size);
+        assert_eq!([group.padding.left, group.padding.top, group.padding.right, group.padding.bottom], [padding; 4]);
+        assert_eq!(installed.flex, placement);
+        assert_eq!(installed.z_order, z_order);
+        assert_eq!(tree.children(node), [content]);
+        assert_eq!(tree.parent(content), Some(node));
+    }
+    let value_node = tree.resolve_widget(&value).unwrap();
+    assert_eq!(tree.children(body_node), [value_node]);
+    assert_eq!(tree.read_widget(&value, Widget::id).unwrap(), value_id);
+
+    let retained = body.clone();
+    drop((body, (value,)));
+    assert_eq!(tree.resolve_widget(&retained), Ok(body_node));
+
+    tree.remove_node(configured);
+    assert_eq!(tree.resolve_widget(&retained), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.children(root), [default]);
+}
+
+#[test]
+fn group_box_recipe_content_error_retires_only_its_candidate() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let sibling = mount(&mut tree, root, widget(Label::new("Existing")).capture()).unwrap();
+    let valid = External::new();
+    let lifetime = (valid.mounts.clone(), valid.unmounts.clone(), valid.drops.clone());
+    let mut bad = External::new();
+    bad.refused_adapter = Some(Label::new("Refused"));
+    let result = mount(
+        &mut tree,
+        root,
+        group_box(
+            "Candidate",
+            flex(
+                Flex::column(),
+                build(|scope| {
+                    scope.mount(widget(valid).capture())?;
+                    scope.mount(widget(bad).capture())
+                }),
+            ),
+        ),
+    );
+    assert!(matches!(result, Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))));
+    assert_eq!((lifetime.0.get(), lifetime.1.get(), lifetime.2.get()), (1, 1, 1));
+    assert_eq!(tree.drain_pending_removals().len(), 4);
+    assert_eq!(tree.children(root), [tree.resolve_widget(&sibling).unwrap()]);
+    assert_eq!(tree.read_widget(&sibling, |label| label.text.clone()).unwrap(), "Existing");
 }

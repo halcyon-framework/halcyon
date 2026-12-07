@@ -1205,3 +1205,88 @@ all renderer and event behavior. Qualify both scroll modes, placement,
 checked identity and retirement, and the real native live/review/resume and
 remount path. Build the unchanged shared browser entry against the same
 source.
+
+
+## 18. Closed single-content GroupBox construction
+
+**Status: Binding, additive construction adapter (2026-12-07).**
+
+The default Showcase Inputs and Controls tab repeats the same operation
+eleven times. It mounts a temporary GroupBox with a guessed content ID,
+installs its real content Flex, and replaces the GroupBox. The normal
+one-content GroupBox already owns the desired caption, layout, and
+propagation of the child LayoutResult content extent. GroupBox::empty
+with children left unbound takes the separate runtime stacking path.
+Switching to that path would not preserve the one-content contract.
+
+### 18.1 Public surface
+
+In the existing halcyon::core::composition module:
+
+```rust
+pub struct GroupBoxMountRecipe<R: Mount> { /* private fields */ }
+
+pub fn group_box<R: Mount>(
+    label: impl Into<String>,
+    content: R,
+) -> GroupBoxMountRecipe<R>;
+
+impl<R: Mount> GroupBoxMountRecipe<R> {
+    pub fn with_padding(self, padding: f32) -> Self;
+    pub fn with_label_size(self, size: f32) -> Self;
+    pub fn with_flex(self, params: FlexParams) -> Self;
+    pub fn with_z_order(self, z_order: i16) -> Self;
+}
+```
+
+GroupBoxMountRecipe implements the existing sealed Mount contract with
+Output = R::Output. The title and content recipe are consumed by value.
+There is no type-erased collection, generic third-party host protocol,
+implicit GroupBox capture, or separate owned content identity. The
+padding and label-size options use the existing GroupBox builders and
+their semantics. Their default is no override. Outer flex and z-order
+use the usual defaults (no flex override and zero z-order) and the
+last-setting precedence of the existing recipes.
+
+### 18.2 Installation and ownership
+
+After the shared phase and immediate parent checks, install one real
+ordinary GroupBox under the supplied parent. It has no published content
+during this synchronous construction. Install the supplied single
+Mount root as its direct child using the existing private installer.
+Bind that actual root as the installed GroupBox's existing explicit
+content once, before first Layout and before returning the content
+recipe's exact owned output. The private lowering uses GroupBox's
+existing content relation. Do not mount a fake node, replace the
+GroupBox, discover a first child by scanning, or leave this GroupBox in
+the runtime stacking path. There is no new public wiring operation,
+sealing policy, or mutation phase. The existing GroupBox constructors,
+explicit-content and runtime stacking behaviors, layout and paint
+remain unchanged. Existing ScrollArea content ownership is unaffected.
+
+If content installation returns Err, remove only the newly installed
+GroupBox and its still-installed candidate descendants and return the
+original error. Existing sibling mounts remain. The ordinary section 11
+phase, parent, published-output and retirement rules apply. Removing
+the GroupBox retires body handles through ordinary subtree removal.
+Dropping the result does not unmount the group. No rollback of arbitrary
+external side effects or recovery from invariant panic is promised.
+
+### 18.3 Real consumer and proof
+
+Convert all eleven existing group shells in Showcase Inputs and Controls.
+Keep their exact title, one actual content Flex, placement, 6.0 padding,
+13.0 legend size, contents, UI behaviors and construction order. Use the
+original body Flex configuration of each group. The consumer may capture
+its body Flex and resolve it only as an immediate mount-phase parent for
+the existing control-construction code. Do not retain those captures in
+the screen, alter the outer form scroll owner, rewrite the controls or
+change their focus, data, geometry or responsive column policy.
+
+Qualify the actual explicit content relationship, root configuration
+and placement, exact content output identity and lifetime, returned-error
+cleanup and ambient sibling preservation. Qualify the mounted form at
+a real side-by-side width and a below-breakpoint width with the same
+content ownership and interaction behavior. Use the existing native
+Showcase section and build the shared WASM example from the same
+source. No other consumer migration or visual change is admitted here.

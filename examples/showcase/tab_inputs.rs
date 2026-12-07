@@ -7,12 +7,13 @@
 use halcyon::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        composition::{flex, group_box, mount},
         event::FusedInputEvent,
         layout::{Alignment, ControlTrailingOrder, EdgeInsets, FlexParams},
         paint::Color,
         scroll_container::HorizontalScrollLink,
         widget::Widget,
-        widget_tree::NodeId,
+        widget_tree::{NodeId, WidgetTree},
     },
     model::{
         breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink},
@@ -30,7 +31,6 @@ use halcyon::{
         divider::Divider,
         flow_grid::FlowGrid,
         gauge::{Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone},
-        groupbox::GroupBox,
         linear_gauge::{LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge},
         list_view::{CellPainter, DefaultCellPainter, ListView},
         panel::Panel,
@@ -385,8 +385,18 @@ impl ShowcaseScreen {
         );
     }
 
-    fn compact_input_groupbox(content: NodeId, label: &str) -> GroupBox {
-        GroupBox::new(content, label).with_padding(6.0).with_label_size(13.0)
+    fn mount_input_group(tree: &mut WidgetTree, parent: NodeId, z_order: i16, label: &str, content: Flex) -> NodeId {
+        let (body, ()) = mount(
+            tree,
+            parent,
+            group_box(label, flex(content, ()).capture())
+                .with_padding(6.0)
+                .with_label_size(13.0)
+                .with_z_order(z_order),
+        )
+        .expect("mount Showcase input group");
+
+        tree.resolve_widget(&body).expect("newly mounted input group content")
     }
 
     /// SPEC-HAL-226A: wrap `widget` in a `Tip` carrying `tip`, add it under
@@ -432,9 +442,7 @@ impl ShowcaseScreen {
         );
 
         // ─── GroupBox: Runtime Endpoint ───
-        let num_box = cx.tree.add_child(col_left, Box::new(GroupBox::new(NodeId(0), "Runtime Endpoint")), None, 0);
-        let num_col = cx.tree.add_child(num_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, num_box, Self::compact_input_groupbox(num_col, "Runtime Endpoint"));
+        let num_col = Self::mount_input_group(cx.tree, col_left, 0, "Runtime Endpoint", Flex::column().with_spacing(5.0));
 
         // SpinBox
         let sb = halcyon::widgets::spin_box::SpinBox::new()
@@ -453,9 +461,7 @@ impl ShowcaseScreen {
         cx.tree.add_child(node_col, Box::new(node_cb), None, 1);
 
         // ─── GroupBox: Execution Flags ───
-        let sel_box = cx.tree.add_child(col_left, Box::new(GroupBox::new(NodeId(0), "Execution Flags")), None, 1);
-        let sel_col = cx.tree.add_child(sel_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, sel_box, Self::compact_input_groupbox(sel_col, "Execution Flags"));
+        let sel_col = Self::mount_input_group(cx.tree, col_left, 1, "Execution Flags", Flex::column().with_spacing(5.0));
 
         // Checkbox row
         let check_row = cx.tree.add_child(sel_col, Box::new(Flex::row().with_spacing(12.0).with_wrap()), None, 0);
@@ -487,14 +493,10 @@ impl ShowcaseScreen {
         Self::add_tipped(cx, sel_col, 2, "Execution mode for the session", Box::new(sc));
 
         // ─── GroupBox: Envelope ───
-        let range_box = cx.tree.add_child(col_left, Box::new(GroupBox::new(NodeId(0), "Envelope")), None, 2);
-        let range_host = cx
-            .tree
-            .add_child(range_box, Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
+        let range_host = Self::mount_input_group(cx.tree, col_left, 2, "Envelope", Flex::column().with_align_items(Alignment::Stretch));
         let range_col = cx
             .tree
             .add_child(range_host, Box::new(ControlAlignmentGroup::column().with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, range_box, Self::compact_input_groupbox(range_host, "Envelope"));
 
         // Slider
         let sl = halcyon::widgets::slider::Slider::new(0.0, 1.0).with_label("Throttle").with_value(0.7);
@@ -545,9 +547,7 @@ impl ShowcaseScreen {
         cx.tree.set_control_alignment_member(host, true);
 
         // ─── GroupBox: Commands ───
-        let btn_box = cx.tree.add_child(col_left, Box::new(GroupBox::new(NodeId(0), "Commands")), None, 3);
-        let btn_col = cx.tree.add_child(btn_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, btn_box, Self::compact_input_groupbox(btn_col, "Commands"));
+        let btn_col = Self::mount_input_group(cx.tree, col_left, 3, "Commands", Flex::column().with_spacing(5.0));
 
         // Button row
         let btn_row = cx.tree.add_child(btn_col, Box::new(Flex::row().with_spacing(6.0).with_wrap()), None, 0);
@@ -555,9 +555,7 @@ impl ShowcaseScreen {
         Self::add_command_buttons(cx, btn_row);
 
         // ─── GroupBox: Routing ───
-        let dp_box = cx.tree.add_child(col_left, Box::new(GroupBox::new(NodeId(0), "Routing")), None, 4);
-        let dp_col = cx.tree.add_child(dp_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, dp_box, Self::compact_input_groupbox(dp_col, "Routing"));
+        let dp_col = Self::mount_input_group(cx.tree, col_left, 4, "Routing", Flex::column().with_spacing(5.0));
 
         // Environment (Label + ComboBox in a column)
         let env_col = Self::add_tipped(cx, dp_col, 0, "Fleet the job is dispatched to", Box::new(Flex::column().with_spacing(1.0)));
@@ -572,9 +570,7 @@ impl ShowcaseScreen {
         cx.tree.add_child(env_col, Box::new(cb), None, 1);
 
         // ─── GroupBox: Priority ───
-        let rt_box = cx.tree.add_child(col_right, Box::new(GroupBox::new(NodeId(0), "Priority")), None, 2);
-        let rt_col = cx.tree.add_child(rt_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, rt_box, Self::compact_input_groupbox(rt_col, "Priority"));
+        let rt_col = Self::mount_input_group(cx.tree, col_right, 2, "Priority", Flex::column().with_spacing(5.0));
 
         // RadioGroup — Size selection
         let rg_options = [
@@ -587,11 +583,7 @@ impl ShowcaseScreen {
         Self::add_tipped(cx, rt_col, 0, "Execution priority", Box::new(rg));
 
         // ─── GroupBox: Calibration ───
-        let sla_box = cx.tree.add_child(col_right, Box::new(GroupBox::new(NodeId(0), "Calibration")), None, 0);
-        let sla_host = cx
-            .tree
-            .add_child(sla_box, Box::new(Flex::column().with_align_items(Alignment::Stretch).with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, sla_box, Self::compact_input_groupbox(sla_host, "Calibration"));
+        let sla_host = Self::mount_input_group(cx.tree, col_right, 0, "Calibration", Flex::column().with_align_items(Alignment::Stretch).with_spacing(5.0));
         for (title, order, side) in [
             ("Slider · value · label", ControlTrailingOrder::ValueThenLabel, SliderLabelSide::Right),
             ("Label · slider · value", ControlTrailingOrder::LabelThenValue, SliderLabelSide::Left),
@@ -620,9 +612,7 @@ impl ShowcaseScreen {
         }
 
         // ─── GroupBox: Connection Profile ───
-        let text_box = cx.tree.add_child(col_right, Box::new(GroupBox::new(NodeId(0), "Connection Profile")), None, 1);
-        let text_col = cx.tree.add_child(text_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, text_box, Self::compact_input_groupbox(text_col, "Connection Profile"));
+        let text_col = Self::mount_input_group(cx.tree, col_right, 1, "Connection Profile", Flex::column().with_spacing(5.0));
 
         let tf = halcyon::widgets::text_field::TextField::new()
             .with_text("edge-router-07.ops.local")
@@ -650,9 +640,7 @@ impl ShowcaseScreen {
         Self::add_tipped(cx, text_col, 5, "Session profile (TOML)", Box::new(ta));
 
         // ─── GroupBox: Schedule & Identity ───
-        let pickers_box = cx.tree.add_child(col_left, Box::new(GroupBox::new(NodeId(0), "Schedule & Identity")), None, 5);
-        let pickers_col = cx.tree.add_child(pickers_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, pickers_box, Self::compact_input_groupbox(pickers_col, "Schedule & Identity"));
+        let pickers_col = Self::mount_input_group(cx.tree, col_left, 5, "Schedule & Identity", Flex::column().with_spacing(5.0));
 
         // Single row: Start Date | Schedule Time | Theme Color
         // (Environment ComboBox column dropped — ComboBox stays in Inputs.)
@@ -714,9 +702,7 @@ impl ShowcaseScreen {
         }
 
         // ─── GroupBox: Classification ───
-        let tags_box = cx.tree.add_child(col_right, Box::new(GroupBox::new(NodeId(0), "Classification")), None, 3);
-        let tags_col = cx.tree.add_child(tags_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, tags_box, Self::compact_input_groupbox(tags_col, "Classification"));
+        let tags_col = Self::mount_input_group(cx.tree, col_right, 3, "Classification", Flex::column().with_spacing(5.0));
 
         // TagInput — copy of tab_inputs.rs:399-434
         let tag_items = vec![
@@ -755,9 +741,7 @@ impl ShowcaseScreen {
         Self::add_tipped(cx, tags_col, 0, "Classification tags applied to the run", Box::new(ti));
 
         // ─── GroupBox: Validation ───
-        let hs_box = cx.tree.add_child(col_right, Box::new(GroupBox::new(NodeId(0), "Validation")), None, 4);
-        let hs_col = cx.tree.add_child(hs_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, hs_box, Self::compact_input_groupbox(hs_col, "Validation"));
+        let hs_col = Self::mount_input_group(cx.tree, col_right, 4, "Validation", Flex::column().with_spacing(5.0));
 
         // SectionHeader — copy of tab_inputs.rs:483-485
         let sh = halcyon::widgets::section_header::SectionHeader::new("Ready for dry run").with_secondary("3 checks passed, 1 warning acknowledged");
@@ -789,7 +773,7 @@ mod bounded_text_area_tests {
         },
         platform::font_manager_text_engine::FontManagerTextEngine,
         runtime::binding_registry::BindingRegistry,
-        widgets::{screen_host::ScreenHost, text_area::TextArea},
+        widgets::{groupbox::GroupBox, screen_host::ScreenHost, text_area::TextArea},
     };
 
     struct MountedForm {
@@ -1088,6 +1072,23 @@ mod bounded_text_area_tests {
         let edited = form.widget::<TextField>(editor).text().to_owned();
         assert!(edited.contains('x'));
 
+        let group_order: [&[(&str, i16)]; 2] = [
+            &[
+                ("Runtime Endpoint", 0),
+                ("Execution Flags", 1),
+                ("Envelope", 2),
+                ("Commands", 3),
+                ("Routing", 4),
+                ("Schedule & Identity", 5),
+            ],
+            &[
+                ("Priority", 2),
+                ("Calibration", 0),
+                ("Connection Profile", 1),
+                ("Classification", 3),
+                ("Validation", 4),
+            ],
+        ];
         for size in [
             Size::new(320.0, 430.0),
             Size::new(390.0, 844.0),
@@ -1112,8 +1113,26 @@ mod bounded_text_area_tests {
                 assert!((right.width - width).abs() < 0.01);
                 assert!((right.y - left.bottom() - 10.0).abs() < 0.01);
             }
-            for &column in &children {
-                for pair in form.tree.children(column).windows(2) {
+            for (&column, expected) in children.iter().zip(group_order) {
+                let groups = form.tree.children(column);
+                assert_eq!(groups.len(), expected.len());
+                for (&node, &(label, z_order)) in groups.iter().zip(expected) {
+                    let group = form.widget::<GroupBox>(node);
+                    assert_eq!(group.label, label);
+                    assert_eq!(group.label_size, 13.0);
+                    assert_eq!(form.tree.node(node).unwrap().z_order, z_order);
+                    assert_eq!(form.tree.parent(node), Some(column));
+
+                    let content = group.content.expect("explicit group content");
+                    assert_eq!(form.tree.children(node), [content]);
+                    assert_eq!(form.tree.parent(content), Some(node));
+                    form.widget::<Flex>(content);
+
+                    let rect = form.tree.get_rect(content).unwrap();
+                    assert_eq!(rect.x, 6.0);
+                    assert!((rect.width - (form.rect(node).width - 12.0)).abs() < 0.01);
+                }
+                for pair in groups.windows(2) {
                     let first = form.rect(pair[0]);
                     let second = form.rect(pair[1]);
                     assert!(second.y >= first.bottom(), "groups overlap at {size:?}");

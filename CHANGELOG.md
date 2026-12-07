@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **GroupBox consumer API** - Build ordinary single-content groups and their content together without placeholder widget replacement.
+
 - **Showcase overlay handles** - Update the live status grid and resolve the context menu button anchor through the current typed mounts.
 
 - **Showcase metric readouts** - Keep changing metric values fully visible in their existing cards without triggering layout on each update.

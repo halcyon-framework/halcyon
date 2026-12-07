@@ -1,4 +1,4 @@
-//! Consumed construction recipes for retained widgets, layouts, tabular views, consoles and modal frames.
+//! Consumed construction recipes for retained widgets, layouts, groups, tabular views, consoles and modal frames.
 //!
 //! This unreleased source API uses the existing tree installation and layout
 //! owners. Recipes own configuration until [`mount`] consumes it. Explicit
@@ -37,6 +37,7 @@ use crate::{
     widgets::{
         console::Console,
         flex::Flex,
+        groupbox::GroupBox,
         list_view::{ListView, ListViewBody},
         modal_frame::ModalFrame,
         property_editor::PropertyEditor,
@@ -532,6 +533,99 @@ pub fn flex<C: Children>(layout: Flex, children: C) -> FlexRecipe<C> {
         children,
         params: None,
         z_order: 0,
+    }
+}
+
+/// An ordinary GroupBox and its single content recipe (HAL-408 §18).
+pub struct GroupBoxMountRecipe<R: Mount> {
+    label:      String,
+    content:    R,
+    padding:    Option<f32>,
+    label_size: Option<f32>,
+    params:     Option<FlexParams>,
+    z_order:    i16,
+}
+
+/// Prepare a GroupBox that binds its content root during [`mount`].
+///
+/// The result is the content recipe's owned output. Dropping it leaves the
+/// group mounted. A returned content error removes the candidate group and
+/// its descendants while preserving existing siblings.
+pub fn group_box<R: Mount>(label: impl Into<String>, content: R) -> GroupBoxMountRecipe<R> {
+    GroupBoxMountRecipe {
+        label: label.into(),
+        content,
+        padding: None,
+        label_size: None,
+        params: None,
+        z_order: 0,
+    }
+}
+
+impl<R: Mount> GroupBoxMountRecipe<R> {
+    /// Set the group's uniform content padding.
+    pub fn with_padding(mut self, padding: f32) -> Self {
+        self.padding = Some(padding);
+        self
+    }
+
+    /// Set the legend's font size in logical units.
+    pub fn with_label_size(mut self, size: f32) -> Self {
+        self.label_size = Some(size);
+        self
+    }
+
+    /// Set the group's placement within its parent layout.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    /// Set the group's outer z-order.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+}
+
+impl<R: Mount> Mount for GroupBoxMountRecipe<R> {
+    type Output = R::Output;
+}
+
+impl<R: Mount> private::Sealed for GroupBoxMountRecipe<R> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let mut group = GroupBox::empty(self.label);
+        if let Some(padding) = self.padding {
+            group = group.with_padding(padding);
+        }
+        if let Some(size) = self.label_size {
+            group = group.with_label_size(size);
+        }
+
+        let host = private::insert(&mut cx, group, self.params, self.z_order);
+        match self.content.install(private::Install { tree: cx.tree, parent: host }) {
+            Ok(content) => {
+                let group = cx
+                    .tree
+                    .node_mut(host)
+                    .expect("HAL-408: installed GroupBox host")
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<GroupBox>()
+                    .expect("HAL-408: GroupBox host type");
+                assert!(group.content.is_none(), "HAL-408: GroupBox content binds once during construction");
+                group.content = Some(content.node);
+
+                Ok(private::Installed {
+                    node:   host,
+                    output: content.output,
+                })
+            }
+            Err(error) => {
+                cx.tree.remove_node(host);
+                Err(error)
+            }
+        }
     }
 }
 
