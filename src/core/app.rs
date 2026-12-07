@@ -5941,13 +5941,13 @@ fn finish_compiled_app_attempt(
     renderer: &mut WgpuRenderer,
     compiled: crate::renderer::sdf_frame_custody::SdfCompiledFrame,
     attempt: &mut CompiledAppAttempt,
-    window: &winit::window::Window,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] window: &winit::window::Window,
     base_surface_id: SurfaceId,
     primary_startup_complete: &mut bool,
     required_text_faults: &mut RequiredTextFaultGuard,
     retained_scene_cache: &mut RetainedSceneCache,
     context: &mut AppContext,
-    child_windows: &mut HashMap<winit::window::WindowId, window_views::RuntimeChildWindow>,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] child_windows: &mut HashMap<winit::window::WindowId, window_views::RuntimeChildWindow>,
 ) -> bool {
     let startup = attempt.native_startup_output(*primary_startup_complete, base_surface_id);
     let compile_us = attempt.compile_started.elapsed().as_micros();
@@ -6010,7 +6010,9 @@ fn finish_compiled_app_attempt(
         if let Some(recorder) = &mut attempt.recorder {
             recorder.output_produced(surface_id);
         }
-        if !*primary_startup_complete && attempt.startup_ready && surface_id == base_surface_id {
+        let completes_primary_startup = !*primary_startup_complete && attempt.startup_ready && surface_id == base_surface_id;
+        #[cfg(not(target_arch = "wasm32"))]
+        let ordinary_output = if completes_primary_startup {
             crate::platform::window::prepare_startup_visibility(window);
             if let Err(error) = startup.require_success(
                 "Startup submission failed",
@@ -6031,7 +6033,7 @@ fn finish_compiled_app_attempt(
             #[cfg(target_os = "macos")]
             tracing::debug!(target: "halcyon::native_startup", event = "primary_present_called",
                 attempt = attempt.id.sequence(), surface = surface_id.raw());
-            *primary_startup_complete = true;
+            None
         } else if let Some(child) = child_windows
             .values_mut()
             .find(|child| child.surface_id == surface_id && child.retained.is_some())
@@ -6071,9 +6073,20 @@ fn finish_compiled_app_attempt(
             if let Some(runtime) = &mut view.cache.presentation {
                 runtime.submitted(attempt.id, surface_id, renderer.frame_epoch());
             }
-        } else if let Err(error) = renderer.submit_sdf_output(output) {
+            None
+        } else {
+            Some(output)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let ordinary_output = Some(output);
+        if let Some(output) = ordinary_output
+            && let Err(error) = renderer.submit_sdf_output(output)
+        {
             tracing::error!(?error, ?surface_id, "SDF submission rejected; target not presented");
             continue;
+        }
+        if completes_primary_startup {
+            *primary_startup_complete = true;
         }
         submitted_output = true;
         required_text_faults.submitted_and_presented(attempt.id, surface_id);

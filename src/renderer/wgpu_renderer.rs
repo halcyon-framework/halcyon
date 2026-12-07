@@ -3159,6 +3159,7 @@ impl WgpuRenderer {
         self.submit_and_present_after(output, custody, Vec::new(), None, || {})
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[allow(dead_code, reason = "Retained startup submission entry with first-frame completion and reveal ordering")]
     pub(crate) fn submit_and_present_startup(&self, output: MultiTargetRenderOutput, reveal: impl FnOnce()) {
         if let Err(error) = self.submit_and_present_startup_with_sdf_custody(output, Vec::new(), reveal) {
@@ -3166,6 +3167,7 @@ impl WgpuRenderer {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[allow(dead_code, reason = "Retained startup submission entry with first-frame completion and reveal ordering")]
     fn submit_and_present_startup_with_sdf_custody(
         &self,
@@ -3174,7 +3176,6 @@ impl WgpuRenderer {
         reveal: impl FnOnce(),
     ) -> Result<(), SdfImageCustodyError> {
         self.submit_and_present_after(output, custody, Vec::new(), None, || {
-            #[cfg(not(target_arch = "wasm32"))]
             self.device
                 .poll(wgpu::PollType::wait_indefinitely())
                 .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
@@ -3187,11 +3188,9 @@ impl WgpuRenderer {
             .map_err(Into::into)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn submit_sdf_output_startup(&self, output: SdfRenderOutput, reveal: impl FnOnce()) -> Result<(), SdfFrameCustodyError> {
         self.submit_and_present_after(output.output, output.custody, output.presence, output.companion, || {
-            // WebGPU completion follows the existing queue Promise. Its canvas
-            // does not require the native window's blocking wait before reveal.
-            #[cfg(not(target_arch = "wasm32"))]
             self.device
                 .poll(wgpu::PollType::wait_indefinitely())
                 .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
