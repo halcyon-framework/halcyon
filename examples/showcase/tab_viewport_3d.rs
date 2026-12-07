@@ -1,6 +1,7 @@
 use halcyon::{
     core::{
         animation::{Animation, AnimationDescriptor, AnimationSample, Easing, Playback, RepeatCount, TransitionHandle},
+        composition::{build, flex},
         event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind},
         math::RectF,
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
@@ -1247,28 +1248,36 @@ impl ShowcaseScreen {
             None,
             5,
         );
-        let mut mount_readout = |text, z_order| {
-            mount(cx.tree, outer, widget(Label::new(text).with_size(11.0)).with_z_order(z_order).capture()).expect("Showcase Viewport 3D diagnostic readout")
-        };
 
-        let target = mount_readout("target: waiting for first custom-render preparation", 6);
-        let revision = mount_readout("requested: —  |  committed: —", 7);
-        let lifecycle = mount_readout("lifecycle: uninitialized · controller: ok", 8);
-        #[cfg(feature = "render-audit")]
-        let cadence = [
-            (9, "cadence/s: admitted update 99999.9 · model revision 99999.9 · custom prepare 99999.9 · encode 99999.9"),
-            (10, "cadence/s: submit 99999.9 · swap 99999.9 · front publish 99999.9 · surface present call 99999.9 · renderer advance 99999.9"),
-            (11, "audit window: 9999 ms · unchanged 999999 · inactive 999999 · failed 999999 · equal model samples 999999"),
-        ]
-        .map(|(z_order, text)| mount_readout(text, z_order));
+        let readouts = flex(
+            Flex::column().with_spacing(6.0).with_align_items(Alignment::Stretch),
+            build(|scope| {
+                let mut mount_readout = |text, z_order| scope.mount(widget(Label::new(text).with_size(11.0)).with_z_order(z_order).capture());
+                let target = mount_readout("target: waiting for first custom-render preparation", 6)?;
+                let revision = mount_readout("requested: —  |  committed: —", 7)?;
+                let lifecycle = mount_readout("lifecycle: uninitialized · controller: ok", 8)?;
+                #[cfg(feature = "render-audit")]
+                let cadence = [
+                    mount_readout("cadence/s: admitted update 99999.9 · model revision 99999.9 · custom prepare 99999.9 · encode 99999.9", 9)?,
+                    mount_readout(
+                        "cadence/s: submit 99999.9 · swap 99999.9 · front publish 99999.9 · surface present call 99999.9 · renderer advance 99999.9",
+                        10,
+                    )?,
+                    mount_readout("audit window: 9999 ms · unchanged 999999 · inactive 999999 · failed 999999 · equal model samples 999999", 11)?,
+                ];
 
-        self.viewport_3d_readouts = Some(ViewportReadouts {
-            target,
-            revision,
-            lifecycle,
-            #[cfg(feature = "render-audit")]
-            cadence,
-        });
+                Ok(ViewportReadouts {
+                    target,
+                    revision,
+                    lifecycle,
+                    #[cfg(feature = "render-audit")]
+                    cadence,
+                })
+            }),
+        )
+        .with_z_order(6);
+
+        self.viewport_3d_readouts = Some(mount(cx.tree, outer, readouts).expect("Showcase Viewport 3D diagnostic column"));
     }
 
     pub(super) fn update_viewport_3d(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
@@ -1762,6 +1771,7 @@ mod tests {
                 app::{EngineTicker, build_scene},
                 event::KeyboardAuthorityMode,
                 layout_transition::ActiveLayoutTransitions,
+                text_engine::TextEngine,
                 transition::TransitionLayer,
             },
             widgets::screen_host::ScreenHost,
@@ -1786,42 +1796,30 @@ mod tests {
         };
 
         mount_section(&mut screen, &mut app, &mut tree);
-        let mounted: Vec<_> = handles(&screen).cloned().collect();
-        let nodes: Vec<_> = mounted.iter().map(|handle| tree.resolve_widget(handle).unwrap()).collect();
-        let outer = tree.parent(nodes[0]).unwrap();
-        let roles = [
-            "target:",
-            "requested:",
-            "lifecycle:",
+        let samples = [
+            ("target:", "target: SurfaceId(1) · 1524x999 px · DPR 2.00 · active · targets 1"),
+            ("requested:", "requested: #4902 v1 s2 m4903 1x  |  committed: #4902 v1 s2 m4903 1x"),
+            ("lifecycle:", "lifecycle: Committed · error: none · controller: ok · mode: Fly · camera: (0.00, 0.00, 0.80) · held: 0"),
             #[cfg(feature = "render-audit")]
-            "cadence/s: admitted update",
+            ("cadence/s: admitted update", "cadence/s: admitted update  144.0 · model revision  144.0 · custom prepare  144.0 · encode  144.0"),
             #[cfg(feature = "render-audit")]
-            "cadence/s: submit",
+            ("cadence/s: submit", "cadence/s: submit  144.0 · swap  144.0 · front publish  144.0 · surface present call  144.0 · renderer advance  144.0"),
             #[cfg(feature = "render-audit")]
-            "audit window:",
+            ("audit window:", "audit window: 250 ms · unchanged 0 · inactive 0 · failed 0 · equal model samples 0"),
         ];
-        let readout_nodes: Vec<_> = tree.children(outer).into_iter().filter(|&node| tree.node(node).unwrap().z_order >= 6).collect();
-        assert_eq!(nodes, readout_nodes);
-        assert_eq!(nodes.len(), roles.len());
-        for (index, ((handle, &node), role)) in mounted.iter().zip(&nodes).zip(roles).enumerate() {
-            let entry = tree.node(node).unwrap();
-            assert_eq!(tree.parent(node), Some(outer));
-            assert_eq!(entry.z_order, 6 + index as i16);
-            assert_eq!(entry.flex, FlexParams::default());
-            assert!(tree.read_widget(handle, |label| label.text.starts_with(role)).unwrap());
-        }
 
         let mut text_engine = FontManagerTextEngine::new_with_system_ui();
+        let text_widths = samples.map(|(_, text)| text_engine.shape_styled(text, None, 11.0).unwrap().width);
         let icons = halcyon::core::icons::builtin_registry();
         let mut transitions = TransitionLayer::default();
         let mut active = ActiveLayoutTransitions::default();
         let mut ticker = EngineTicker::new(web_time::Instant::now());
-        let mut frame = |tree: &mut WidgetTree| {
+        let mut frame = |tree: &mut WidgetTree, width| {
             ticker.begin_frame();
             build_scene(
                 tree,
                 root,
-                Constraints::tight(Size::new(1200.0, 900.0)),
+                Constraints::tight(Size::new(width, 900.0)),
                 &theme,
                 &mut text_engine,
                 &icons,
@@ -1841,25 +1839,88 @@ mod tests {
             );
         };
 
-        frame(&mut tree);
-        let texts = roles.map(|role| format!("{role} mounted projection"));
-        for (index, ((handle, &node), text)) in mounted.iter().zip(&nodes).zip(&texts).enumerate() {
-            let entry = tree.node(node).unwrap();
-            assert!(!entry.dirty_layout && !entry.dirty_paint);
-            update_label(&mut tree, handle, text).unwrap();
-            assert!(tree.read_widget(handle, |label| label.text == *text).unwrap());
-            let entry = tree.node(node).unwrap();
-            assert!(!entry.dirty_layout && entry.dirty_paint);
-            assert!(nodes[index + 1..].iter().all(|&sibling| !tree.node(sibling).unwrap().dirty_paint));
-            assert!(!tree.node(outer).unwrap().dirty_paint);
-        }
+        let mut check_layout_and_projection = |tree: &mut WidgetTree, width, mounted: &[WidgetHandle<Label>]| {
+            let nodes: Vec<_> = mounted.iter().map(|handle| tree.resolve_widget(handle).unwrap()).collect();
+            assert_eq!(nodes.len(), samples.len());
+            let group = tree.parent(nodes[0]).unwrap();
+            let outer = tree.parent(group).unwrap();
+            assert_eq!(tree.children(group), nodes);
+            let [_, _, _, transform_controls, underlay, caption, diagnostic_column]: [NodeId; 7] = tree.children(outer).try_into().unwrap();
+            assert_eq!(diagnostic_column, group);
+            for (node, z_order, flex) in [
+                (underlay, 4, FlexParams::flexible(1.0)),
+                (caption, 5, FlexParams::default()),
+                (group, 6, FlexParams::default()),
+            ] {
+                let entry = tree.node(node).unwrap();
+                assert_eq!(entry.z_order, z_order);
+                assert_eq!(entry.flex, flex);
+            }
 
-        frame(&mut tree);
-        for ((handle, &node), text) in mounted.iter().zip(&nodes).zip(&texts) {
-            update_label(&mut tree, handle, text).unwrap();
-            let entry = tree.node(node).unwrap();
-            assert!(!entry.dirty_layout && !entry.dirty_paint);
-        }
+            assert!(tree.node(underlay).unwrap().widget().as_any().is::<Panel>());
+            assert!(tree.node(caption).unwrap().widget().as_any().is::<Label>());
+            assert!(tree.node(group).unwrap().widget().as_any().is::<Flex>());
+            for (index, ((handle, &node), (role, _))) in mounted.iter().zip(&nodes).zip(samples).enumerate() {
+                let entry = tree.node(node).unwrap();
+                assert_eq!(tree.parent(node), Some(group));
+                assert_eq!(entry.z_order, 6 + index as i16);
+                assert_eq!(entry.flex, FlexParams::default());
+                assert!(tree.read_widget(handle, |label| label.text.starts_with(role)).unwrap());
+            }
+
+            frame(tree, width);
+            let rect = |tree: &WidgetTree, node| tree.get_absolute_paint_rect(node).unwrap();
+            let page = rect(tree, outer);
+            let siblings = [transform_controls, underlay, caption, group];
+            let outside = siblings.map(|node| rect(tree, node));
+            let [_, underlay_rect, caption_rect, group_rect] = outside;
+            assert_eq!(group_rect.x, page.x + 8.0);
+            assert_eq!(group_rect.width, page.width - 16.0);
+            assert!(group_rect.right() <= width);
+            assert_eq!(underlay_rect.x, group_rect.x);
+            assert_eq!(caption_rect.x, group_rect.x);
+            assert!(underlay_rect.height > 0.0);
+            assert!(caption_rect.width < group_rect.width);
+            for pair in outside.windows(2) {
+                assert!((pair[1].y - pair[0].bottom() - 6.0).abs() < 0.01);
+            }
+
+            let rows: Vec<_> = nodes.iter().map(|&node| rect(tree, node)).collect();
+            assert_eq!(rows[0].y, group_rect.y);
+            assert!((rows.last().unwrap().bottom() - group_rect.bottom()).abs() < 0.01);
+            for pair in rows.windows(2) {
+                assert!((pair[1].y - pair[0].bottom() - 6.0).abs() < 0.01);
+            }
+
+            for (index, (&node, handle)) in nodes.iter().zip(mounted).enumerate() {
+                let (_, text) = samples[index];
+                assert_eq!(rows[index].x, group_rect.x);
+                assert_eq!(rows[index].width, group_rect.width);
+                assert!(text_widths[index] <= rows[index].width, "readout clips at {width} logical pixels: {text}");
+                let entry = tree.node(node).unwrap();
+                assert!(!entry.dirty_layout && !entry.dirty_paint);
+                update_label(tree, handle, text).unwrap();
+                assert!(tree.read_widget(handle, |label| label.text == text).unwrap());
+                let entry = tree.node(node).unwrap();
+                assert!(!entry.dirty_layout && entry.dirty_paint);
+                assert!(nodes[index + 1..].iter().all(|&sibling| !tree.node(sibling).unwrap().dirty_paint));
+                assert!(!tree.node(group).unwrap().dirty_paint);
+                assert!(!tree.node(outer).unwrap().dirty_paint);
+            }
+
+            frame(tree, width);
+            assert_eq!(siblings.map(|node| rect(tree, node)), outside);
+            for (((handle, &node), (_, text)), before) in mounted.iter().zip(&nodes).zip(samples).zip(rows) {
+                assert_eq!(rect(tree, node), before);
+                update_label(tree, handle, text).unwrap();
+                assert_eq!(rect(tree, node), before);
+                let entry = tree.node(node).unwrap();
+                assert!(!entry.dirty_layout && !entry.dirty_paint);
+            }
+        };
+
+        let mounted: Vec<_> = handles(&screen).cloned().collect();
+        check_layout_and_projection(&mut tree, 780.0, &mounted);
 
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
@@ -1874,14 +1935,15 @@ mod tests {
             assert_eq!(screen.viewport_3d_readouts.is_some(), section == Section::Viewport3D);
         }
 
-        for ((old, fresh), text) in mounted.iter().zip(handles(&screen)).zip(&texts) {
+        let fresh: Vec<_> = handles(&screen).cloned().collect();
+        for ((old, fresh), (_, text)) in mounted.iter().zip(&fresh).zip(samples) {
             assert_ne!(old, fresh);
             let initial = tree.read_widget(fresh, |label| label.text.clone()).unwrap();
             assert_eq!(update_label(&mut tree, old, text), Err(WidgetAccessError::RetiredMount));
             assert!(tree.read_widget(fresh, |label| label.text == initial).unwrap());
-            update_label(&mut tree, fresh, text).unwrap();
-            assert!(tree.read_widget(fresh, |label| label.text == *text).unwrap());
         }
+
+        check_layout_and_projection(&mut tree, 717.0, &fresh);
     }
 
     #[test]

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase 3D readout widths** - Keep live diagnostics visible on the first layout and after switching tabs.
+
 - **Showcase 3D diagnostic handles** - Mount and update the live Viewport 3D readouts through typed handles.
 
 - **Showcase Navigator composition** - Mount the existing asset grid through the shared vertical scroll-area API.
