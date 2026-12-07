@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **HF Data consumer API** - Capture the mounted TreeView body for scoped paint updates and compose the HF Data demo with typed retained handles.
+
 - **Showcase consumer API** - Mount the shared screen directly and use typed retained access for the tab strip and live status readouts.
 
 - **Showcase** - Remove the Order Book tab and the ladder beside the live Plot; retain all three Plot views and the standalone order-book example.

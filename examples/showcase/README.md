@@ -33,7 +33,7 @@ follows the source and governing specifications.
 | Console | [tab_console.rs](tab_console.rs) |
 | Navigator | [tab_navigator.rs](tab_navigator.rs) |
 | Overlays and Windows | [tab_overlays.rs](tab_overlays.rs) |
-| HF Data | [tab_live_data.rs](tab_live_data.rs) |
+| HF Data | [tab_live_data.rs](tab_live_data.rs), consumed ListView and TreeView recipes with typed live updates |
 | Workbench | [tab_workbench.rs](tab_workbench.rs) |
 | Node Graph | [tab_node_graph.rs](tab_node_graph.rs) |
 | Viewport 3D | [tab_viewport_3d.rs](tab_viewport_3d.rs) |

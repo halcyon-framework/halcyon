@@ -1,9 +1,9 @@
 //! Consumed construction recipes for retained Widget/Flex/ListView/TreeView subtrees and modal frames.
 //!
 //! This unreleased source API uses the existing tree installation and layout
-//! owners. Recipes own configuration until [`mount`] consumes it. Only an
-//! explicit `capture()` creates a typed mount handle; dropping the output does
-//! not remove the installed widgets. Construct at an existing lawful structural
+//! owners. Recipes own configuration until [`mount`] consumes it. Explicit
+//! capture creates typed mount handles. Dropping the output leaves the widgets
+//! mounted. Construct at an existing lawful structural
 //! boundary, such as [`Screen::mount`](crate::core::app::Screen::mount) or
 //! the compatible legacy [`Screen::build`](crate::core::app::Screen::build).
 //!
@@ -40,7 +40,7 @@ use crate::{
         modal_frame::ModalFrame,
         scroll_area::ScrollArea,
         tabular_view::data_adapter::DataSource,
-        tree_view::TreeView,
+        tree_view::{TreeView, TreeViewBody},
     },
 };
 use std::{cell::Cell, fmt, marker::PhantomData, rc::Rc};
@@ -256,14 +256,43 @@ pub struct CapturedTreeViewRecipe {
     recipe: TreeViewRecipe,
 }
 
+/// A closed TreeView recipe returning the actual host and body identities.
+pub struct CapturedTreeViewMountRecipe {
+    recipe: TreeViewRecipe,
+}
+
+/// Qualified identity of one installed TreeView assembly (HAL-408 §15.1).
+/// Dropping this value leaves the assembly mounted. Body mutation and wiring
+/// remain with their existing owners.
+pub struct TreeViewMount {
+    host: WidgetHandle<TreeView>,
+    body: WidgetHandle<TreeViewBody>,
+}
+
+impl TreeViewMount {
+    /// Borrow the actual host's concrete-mount handle for checked scoped access.
+    pub fn handle(&self) -> &WidgetHandle<TreeView> {
+        &self.host
+    }
+
+    /// Resolve the original host first, then its original body, for immediate
+    /// invalidation or geometry observation. The node slot is recyclable and
+    /// must be resolved again after structural changes or callback reentry.
+    pub fn body_node(&self, tree: &WidgetTree) -> Result<NodeId, WidgetAccessError> {
+        tree.resolve_widget(&self.host)?;
+        tree.resolve_widget(&self.body)
+    }
+}
+
 /// Prepare a configured TreeView's existing ScrollArea/body/footer assembly
 /// (HAL-408 §15). Supply an unassembled view before taking its body or footer.
 /// Hierarchy, columns, expansion, selection and substrate configuration remain
 /// unchanged, including an explicitly shared substrate and the existing scroll
 /// link/freeze. The horizontal scrollbar defaults to false.
 ///
-/// Only `capture()` requests a host handle; dropping that handle does not remove
-/// widgets. Returned capture errors remove the whole new candidate subtree.
+/// `capture()` returns the host handle. `capture_with_body()` also captures the
+/// body identity. Dropping either output leaves the widgets mounted. Returned
+/// capture errors remove the whole new candidate subtree.
 /// Existing construction-invariant panics retain their contracts; the recipe
 /// does not catch them or roll back arbitrary mounting effects.
 pub fn tree_view(tree: TreeView) -> TreeViewRecipe {
@@ -298,9 +327,34 @@ impl TreeViewRecipe {
     pub fn capture(self) -> CapturedTreeViewRecipe {
         CapturedTreeViewRecipe { recipe: self }
     }
+
+    /// Capture the actual host and body after complete assembly and wiring.
+    pub fn capture_with_body(self) -> CapturedTreeViewMountRecipe {
+        CapturedTreeViewMountRecipe { recipe: self }
+    }
 }
 
 impl CapturedTreeViewRecipe {
+    /// Configure the real body ScrollArea, preserving capture and placement.
+    pub fn with_horizontal_scrollbar(mut self, enabled: bool) -> Self {
+        self.recipe.horizontal_scrollbar = enabled;
+        self
+    }
+
+    /// Apply ordinary root placement, preserving capture and scroll settings.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.recipe.params = Some(params);
+        self
+    }
+
+    /// Forward existing sibling z_order unchanged, preserving capture.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.recipe.z_order = z_order;
+        self
+    }
+}
+
+impl CapturedTreeViewMountRecipe {
     /// Configure the real body ScrollArea, preserving capture and placement.
     pub fn with_horizontal_scrollbar(mut self, enabled: bool) -> Self {
         self.recipe.horizontal_scrollbar = enabled;
@@ -605,7 +659,7 @@ mod private {
         Installed { node: root, output: body }
     }
 
-    pub(super) fn install_tree_view(cx: &mut Install<'_>, recipe: TreeViewRecipe) -> Installed<()> {
+    pub(super) fn install_tree_view(cx: &mut Install<'_>, recipe: TreeViewRecipe) -> Installed<NodeId> {
         let mut tree_view = recipe.tree;
         let scroll = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(recipe.horizontal_scrollbar)
@@ -634,7 +688,7 @@ mod private {
             .downcast_mut::<ScrollArea>()
             .expect("TreeView ScrollArea type")
             .wire_content(body);
-        Installed { node: root, output: () }
+        Installed { node: root, output: body }
     }
 }
 
@@ -694,9 +748,17 @@ impl Mount for CapturedTreeViewRecipe {
     type Output = WidgetHandle<TreeView>;
 }
 
+impl Mount for CapturedTreeViewMountRecipe {
+    type Output = TreeViewMount;
+}
+
 impl private::Sealed for TreeViewRecipe {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
-        Ok(private::install_tree_view(&mut cx, self))
+        let installed = private::install_tree_view(&mut cx, self);
+        Ok(private::Installed {
+            node:   installed.node,
+            output: (),
+        })
     }
 }
 
@@ -707,6 +769,24 @@ impl private::Sealed for CapturedTreeViewRecipe {
             node:   installed.node,
             output: installed.output.0,
         })
+    }
+}
+
+impl private::Sealed for CapturedTreeViewMountRecipe {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let installed = private::install_tree_view(&mut cx, self.recipe);
+        let output = cx.tree.widget_handle::<TreeView>(installed.node).and_then(|host| {
+            let body = cx.tree.widget_handle::<TreeViewBody>(installed.output)?;
+            Ok(TreeViewMount { host, body })
+        });
+
+        match output {
+            Ok(output) => Ok(private::Installed { node: installed.node, output }),
+            Err(error) => {
+                cx.tree.remove_node(installed.node);
+                Err(MountError::Access(error))
+            }
+        }
     }
 }
 

@@ -1041,3 +1041,49 @@ existing siblings. Construction invariant panics keep their current contracts.
 The output retains identity only; dropping it does not remove any widget.
 Legacy direct construction remains supported and the body/footer acquire no
 new public extension capability.
+
+
+### 15.1 Capture the mounted TreeView body
+
+**Status: Binding, additive retained interoperation (2026-12-07).**
+
+The Showcase HF Data tab refreshes live TreeView values and invalidates the
+body's paint without invalidating layout or the other roles. It currently
+assembles and wires the closed tree just to keep the body's identity. Bind the
+same narrow interoperation as the ListView mount result in section 13.4. The
+existing tree_view recipe and capture() remain unchanged for their callers.
+
+In halcyon::core::composition, TreeViewRecipe::capture_with_body(self) returns
+CapturedTreeViewMountRecipe. This recipe implements the existing sealed Mount
+contract with Output = TreeViewMount and offers the same consuming
+with_horizontal_scrollbar(bool), with_flex(FlexParams), and with_z_order(i16)
+methods, defaults and precedence as CapturedTreeViewRecipe.
+
+TreeViewMount has private WidgetHandle<TreeView> and
+WidgetHandle<TreeViewBody> fields. Its public operations are
+handle(&self) -> &WidgetHandle<TreeView> and
+body_node(&self, tree: &WidgetTree) -> Result<NodeId, WidgetAccessError>.
+body_node validates the original host first, then the original body. The
+returned slot is an immediate observation for existing narrow
+invalidation/geometry operations; it is not retained or used across structural
+changes. It never searches the current topology or substitutes a successor.
+The result owns neither widget and exposes no body mutation, child-extension,
+editor-access or rewiring capability.
+
+All three recipe outputs use the same section 15 installation. Only
+capture_with_body captures both actual typed mounts, after complete assembly
+and wiring. A returned capture error removes the single newly installed
+subtree through the existing removal owner and propagates MountError::Access;
+unrelated mounts and siblings remain. The uncaptured recipe and capture()
+retain their existing unit and host-only outputs and do not capture the body.
+No change to the sealed topology, source, scrolling, selection, layout or
+paint behaviours is admitted.
+
+Qualify independent captures, placement, exact host/body role binding, and
+refusal after retirement/reuse, while retaining the existing tree recipe
+coverage. Qualify the actual Showcase HF Data tab using the named TreeView
+and ListView mount results and checked typed projections. Live data updates
+must preserve the configuration and retain paint-only effects at their
+existing targets. The native output must continue to show both live tables
+and the status readouts before and after a tab remount. Build the unchanged
+shared browser entry against the same source.

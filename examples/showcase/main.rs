@@ -13,7 +13,6 @@ use halcyon::{
         layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult},
         math::{RectF, Size},
         paint::Color,
-        scroll_container::HorizontalScrollLink,
         signal_bus::{SignalPayload, SignalSource},
         theme::Theme,
         widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
@@ -31,7 +30,6 @@ use halcyon::{
         breadcrumbs::{Breadcrumbs, CrumbId},
         divider::Divider,
         gauge::Gauge,
-        list_view::ListView,
         panel::Panel,
         switch::{LabelSide, Switch},
         tab_bar::{TabBar, TabId},
@@ -80,6 +78,7 @@ mod temporal_span_tree;
 mod temporal_strip;
 
 use chrome::MountedChrome;
+use tab_live_data::MountedLiveData;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -527,13 +526,7 @@ pub(crate) struct ShowcaseScreen {
     spark_value_label_ids:          Vec<NodeId>,
     progress_ids:                   Vec<NodeId>,
     live_data_frame:                u64,
-    live_data_session_grid_id:      Option<NodeId>,
-    live_data_readout_table_id:     Option<NodeId>,
-    live_data_probe_grid_id:        Option<NodeId>,
-    live_data_list_id:              Option<NodeId>,
-    live_data_body_id:              Option<NodeId>,
-    live_data_tree_id:              Option<NodeId>,
-    live_data_tree_body_id:         Option<NodeId>,
+    live_data:                      Option<MountedLiveData>,
     live_data_tree_revision:        Rc<Cell<u64>>,
     /// Latest process CPU/mem sample, written by the `sysinfo` sampler thread,
     /// read during `Screen::update`. The thread never touches the
@@ -621,13 +614,7 @@ impl ShowcaseScreen {
             spark_value_label_ids: Vec::new(),
             progress_ids: Vec::new(),
             live_data_frame: 0,
-            live_data_session_grid_id: None,
-            live_data_readout_table_id: None,
-            live_data_probe_grid_id: None,
-            live_data_list_id: None,
-            live_data_body_id: None,
-            live_data_tree_id: None,
-            live_data_tree_body_id: None,
+            live_data: None,
             live_data_tree_revision: Rc::new(Cell::new(0)),
             proc_metrics,
             console_id: None,
@@ -799,13 +786,7 @@ impl ShowcaseScreen {
         self.sparkline_ids.clear();
         self.spark_value_label_ids.clear();
         self.progress_ids.clear();
-        self.live_data_session_grid_id = None;
-        self.live_data_readout_table_id = None;
-        self.live_data_probe_grid_id = None;
-        self.live_data_list_id = None;
-        self.live_data_body_id = None;
-        self.live_data_tree_id = None;
-        self.live_data_tree_body_id = None;
+        self.live_data = None;
         self.overlay_status_grid_id = None;
         self.overlay_toast_manager = None;
         self.overlay_menu_button_id = None;

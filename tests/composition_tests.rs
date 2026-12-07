@@ -199,6 +199,58 @@ fn tree_view_recipe_preserves_configured_views_shared_substrate_and_retirement()
     tree_topology(&tree, right_node, ScrollAxis::Vertical);
 }
 
+#[test]
+fn tree_view_recipe_captures_original_body_and_rejects_recycled_slots() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let first = mount(
+        &mut tree,
+        root,
+        tree_view(configured_tree())
+            .with_horizontal_scrollbar(false)
+            .with_z_order(-1)
+            .with_flex(FlexParams::fixed(60.0))
+            .capture_with_body()
+            .with_horizontal_scrollbar(true)
+            .with_z_order(7)
+            .with_flex(FlexParams::fixed(180.0)),
+    )
+    .unwrap();
+    let second = mount(&mut tree, root, tree_view(configured_tree()).capture_with_body()).unwrap();
+
+    let first_host = tree.resolve_widget(first.handle()).unwrap();
+    let first_body = first.body_node(&tree).unwrap();
+    let second_host = tree.resolve_widget(second.handle()).unwrap();
+    let second_body = second.body_node(&tree).unwrap();
+    assert_eq!(tree.children(root), [first_host, second_host]);
+    assert_ne!(first_body, second_body);
+    assert_eq!(tree.node_count(), 9);
+    for (host, body, axis) in [(first_host, first_body, ScrollAxis::Both), (second_host, second_body, ScrollAxis::Vertical)] {
+        tree_topology(&tree, host, axis);
+        let scroll = tree.children(host)[0];
+        assert_eq!(tree.children(scroll), [body]);
+    }
+
+    assert_eq!(tree.node(first_host).unwrap().z_order, 7);
+    assert_eq!(tree.node(first_host).unwrap().flex, FlexParams::fixed(180.0));
+    assert_eq!(tree.node(second_host).unwrap().flex, FlexParams::default());
+    assert_eq!(second.body_node(&WidgetTree::new()), Err(WidgetAccessError::WrongTree));
+
+    tree.remove_node(first_host);
+    assert_eq!(first.body_node(&tree), Err(WidgetAccessError::RetiredMount));
+    let replacement = mount(&mut tree, root, tree_view(configured_tree()).capture_with_body()).unwrap();
+    let replacement_host = tree.resolve_widget(replacement.handle()).unwrap();
+    let replacement_body = replacement.body_node(&tree).unwrap();
+    assert!(tree.node(first_host).is_some(), "the original host slot was recycled");
+    assert!(tree.node(first_body).is_some(), "the original body slot was recycled");
+    assert_eq!(tree.resolve_widget(first.handle()), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(first.body_node(&tree), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(second.handle()), Ok(second_host));
+    assert_eq!(second.body_node(&tree), Ok(second_body));
+    assert_eq!(tree.children(tree.children(replacement_host)[0]), [replacement_body]);
+    assert_eq!(tree.node_count(), 9);
+}
+
 struct ListSource(Vec<RowId>);
 impl DataSource for ListSource {
     fn row_ids(&self) -> &[RowId] {

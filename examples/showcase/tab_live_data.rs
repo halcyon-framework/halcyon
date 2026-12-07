@@ -9,9 +9,10 @@ use std::{
 use halcyon::{
     core::{
         app::ScreenFrameContext,
+        composition::{ListViewMount, TreeViewMount, list_view, mount, tree_view, widget},
         layout::{Alignment, EdgeInsets, FlexParams},
         text_selection::TextSelectionPolicy,
-        widget_tree::NodeId,
+        widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
     engines::{
         cell_source::{Cell as SourceCell, CellSource, PropertyValue, Severity},
@@ -19,7 +20,7 @@ use halcyon::{
     },
     widgets::{
         ReadoutCell, ReadoutColumn, ReadoutTable, StatusGrid, StatusGridCell, StatusGridMetric, StatusGridWideRow,
-        scroll_area::ScrollArea,
+        list_view::ListView,
         section_header::SectionHeader,
         tabular_view::{
             column::{Column as TreeColumn, ColumnModel},
@@ -30,6 +31,21 @@ use halcyon::{
 };
 
 use super::*;
+
+pub(super) struct MountedLiveData {
+    session_grid:  WidgetHandle<StatusGrid>,
+    list:          ListViewMount<LiveDataSource>,
+    readout_table: WidgetHandle<ReadoutTable>,
+    probe_grid:    WidgetHandle<StatusGrid>,
+    tree:          TreeViewMount,
+}
+
+fn check_projection(result: Result<(), WidgetAccessError>, context: &str) {
+    match result {
+        Ok(()) | Err(WidgetAccessError::RetiredMount) => {}
+        Err(error) => panic!("Showcase HF Data {context}: {error}"),
+    }
+}
 
 struct LiveTreeSource {
     revision:     Rc<StdCell<u64>>,
@@ -426,76 +442,63 @@ impl ShowcaseScreen {
     }
 
     fn refresh_status_grid(
-        tree: &mut halcyon::core::widget_tree::WidgetTree,
-        node_id: Option<NodeId>,
+        tree: &mut WidgetTree,
+        handle: &WidgetHandle<StatusGrid>,
         cells: Vec<StatusGridCell>,
         wide_rows: Vec<StatusGridWideRow>,
         metrics: Vec<StatusGridMetric>,
+        context: &str,
     ) {
-        if let Some(node_id) = node_id {
-            let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(grid) = node.widget_mut().as_any_mut().downcast_mut::<StatusGrid>() {
-                    grid.set_readout(cells, wide_rows, metrics);
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            if updated {
-                tree.mark_paint_dirty(node_id);
-            }
-        }
+        check_projection(
+            tree.update_widget(handle, |grid, invalidation| {
+                grid.set_readout(cells, wide_rows, metrics);
+                invalidation.invalidate_paint();
+            }),
+            context,
+        );
     }
 
-    fn refresh_readout_table(tree: &mut halcyon::core::widget_tree::WidgetTree, node_id: Option<NodeId>, rows: Vec<Vec<ReadoutCell>>) {
-        if let Some(node_id) = node_id {
-            let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(table) = node.widget_mut().as_any_mut().downcast_mut::<ReadoutTable>() {
-                    table.set_rows(rows);
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            if updated {
-                tree.mark_paint_dirty(node_id);
-            }
-        }
-    }
-
-    pub(super) fn refresh_live_data_table(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+    pub(super) fn refresh_live_data_table(&mut self, tree: &mut WidgetTree) {
         self.live_data_frame = self.live_data_frame.wrapping_add(1);
         self.live_data_tree_revision.set(self.live_data_frame);
-        Self::refresh_status_grid(tree, self.live_data_session_grid_id, self.live_data_session_cells(), Vec::new(), Vec::new());
-        let (cells, wide_rows, metrics) = self.live_data_probe_readout();
-        Self::refresh_status_grid(tree, self.live_data_probe_grid_id, cells, wide_rows, metrics);
-        Self::refresh_readout_table(tree, self.live_data_readout_table_id, self.live_data_readout_rows());
-        let Some(list_id) = self.live_data_list_id else {
+        let Some(mounted) = &self.live_data else {
             return;
         };
-        if let Some(node) = tree.node_mut(list_id) {
-            if let Some(list_view) = node.widget_mut().as_any_mut().downcast_mut::<ListView<LiveDataSource>>() {
-                list_view.adapter_mut().source_mut().update_from_engine(&self.engine, self.live_data_frame);
-                list_view.refresh_visible_cells();
-            }
-        }
-        if let Some(body_id) = self.live_data_body_id {
-            tree.mark_paint_dirty(body_id);
-        }
-        if let Some(tree_id) = self.live_data_tree_id {
-            if let Some(node) = tree.node_mut(tree_id) {
-                if let Some(tree_view) = node.widget_mut().as_any_mut().downcast_mut::<TreeView>() {
-                    tree_view.refresh_visible_cells();
-                }
-            }
-        }
-        if let Some(body_id) = self.live_data_tree_body_id {
-            tree.mark_paint_dirty(body_id);
-        }
+
+        Self::refresh_status_grid(tree, &mounted.session_grid, self.live_data_session_cells(), Vec::new(), Vec::new(), "session grid");
+        let (cells, wide_rows, metrics) = self.live_data_probe_readout();
+        Self::refresh_status_grid(tree, &mounted.probe_grid, cells, wide_rows, metrics, "probe grid");
+        check_projection(
+            tree.update_widget(&mounted.readout_table, |table, invalidation| {
+                table.set_rows(self.live_data_readout_rows());
+                invalidation.invalidate_paint();
+            }),
+            "readout table",
+        );
+
+        let list_update = tree.update_widget(mounted.list.handle(), |list, _| {
+            list.adapter_mut().source_mut().update_from_engine(&self.engine, self.live_data_frame);
+            list.refresh_visible_cells();
+        });
+
+        check_projection(
+            list_update.and_then(|()| {
+                let body = mounted.list.body_node(tree)?;
+                tree.mark_paint_dirty(body);
+                Ok(())
+            }),
+            "list cells",
+        );
+
+        let tree_update = tree.update_widget(mounted.tree.handle(), |view, _| view.refresh_visible_cells());
+        check_projection(
+            tree_update.and_then(|()| {
+                let body = mounted.tree.body_node(tree)?;
+                tree.mark_paint_dirty(body);
+                Ok(())
+            }),
+            "tree cells",
+        );
     }
 
     pub(super) fn build_live_data(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
@@ -512,83 +515,74 @@ impl ShowcaseScreen {
         );
 
         self.live_data_tree_revision.set(self.live_data_frame);
-        let session_grid = cx.tree.add_child(
+        let session_grid = mount(
+            cx.tree,
             root,
-            Box::new(
+            widget(
                 StatusGrid::new(self.live_data_session_cells())
                     .with_columns(5)
                     .with_selection_policy(TextSelectionPolicy::Enabled),
-            ),
-            None,
-            1,
-        );
-        self.live_data_session_grid_id = Some(session_grid);
-        cx.tree.set_flex(session_grid, FlexParams::fixed(54.0));
+            )
+            .with_z_order(1)
+            .with_flex(FlexParams::fixed(54.0))
+            .capture(),
+        )
+        .expect("Showcase HF Data session grid");
 
-        let mut list_view = ListView::new(LiveDataSource::new(&self.engine, self.live_data_frame));
-        let col_lane = list_view.add_column_raw("Lane", Column::new(150.0).with_flex(1.0));
-        let col_value = list_view.add_column("Value", 88.0);
-        let col_rate = list_view.add_column("Rate", 92.0);
-        let col_latency = list_view.add_column("Latency", 86.0);
-        let col_state = list_view.add_column("State", 78.0);
-        list_view
-            .adapter_mut()
+        let mut list = ListView::new(LiveDataSource::new(&self.engine, self.live_data_frame));
+        let col_lane = list.add_column_raw("Lane", Column::new(150.0).with_flex(1.0));
+        let col_value = list.add_column("Value", 88.0);
+        let col_rate = list.add_column("Rate", 92.0);
+        let col_latency = list.add_column("Latency", 86.0);
+        let col_state = list.add_column("State", 78.0);
+        list.adapter_mut()
             .source_mut()
             .set_columns(col_lane, col_value, col_rate, col_latency, col_state);
 
-        let hscroll_link = HorizontalScrollLink::new();
-        let hscroll_freeze = Rc::new(Cell::new(false));
-        list_view.set_horizontal_scroll_link(hscroll_link.clone(), hscroll_freeze.clone());
-
-        let body_widget = list_view.create_body_widget();
-        let footer_widget = list_view.create_footer_widget();
-        let list_id = cx.tree.add_child(root, Box::new(list_view), None, 2);
-        cx.tree.set_flex(list_id, FlexParams::flexible(1.0));
-        self.live_data_list_id = Some(list_id);
-
-        let scroll_area = ScrollArea::new_unwired()
-            .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(hscroll_link)
-            .with_horizontal_freeze(hscroll_freeze);
-        let sa_id = cx.tree.add_child(list_id, Box::new(scroll_area), None, 0);
-        let body_id = cx.tree.add_child(sa_id, Box::new(body_widget), None, 0);
-        self.live_data_body_id = Some(body_id);
-        if let Some(node) = cx.tree.node_mut(sa_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(body_id);
-            }
-        }
-        cx.tree.add_child(list_id, Box::new(footer_widget), None, 0);
+        let list = mount(
+            cx.tree,
+            root,
+            list_view(list)
+                .with_horizontal_scrollbar(true)
+                .with_z_order(2)
+                .with_flex(FlexParams::flexible(1.0))
+                .capture(),
+        )
+        .expect("Showcase HF Data list");
 
         let lower_row = cx
             .tree
             .add_child(root, Box::new(Flex::row().with_spacing(8.0).with_align_items(Alignment::Start)), None, 3);
         cx.tree.set_flex(lower_row, FlexParams::fixed(208.0));
 
-        let readout_table = cx
-            .tree
-            .add_child(lower_row, Box::new(live_data_readout_table(self.live_data_readout_rows())), None, 0);
-        self.live_data_readout_table_id = Some(readout_table);
-        cx.tree.set_flex(readout_table, FlexParams::fixed(390.0));
+        let readout_table = mount(
+            cx.tree,
+            lower_row,
+            widget(live_data_readout_table(self.live_data_readout_rows()))
+                .with_flex(FlexParams::fixed(390.0))
+                .capture(),
+        )
+        .expect("Showcase HF Data readout table");
 
         let (probe_cells, probe_wide_rows, probe_metrics) = self.live_data_probe_readout();
-        let probe_grid = cx.tree.add_child(
+        let probe_grid = mount(
+            cx.tree,
             lower_row,
-            Box::new(
+            widget(
                 StatusGrid::new(probe_cells)
                     .with_columns(3)
                     .with_wide_rows(probe_wide_rows)
                     .with_metrics(probe_metrics)
                     .with_selection_policy(TextSelectionPolicy::Enabled),
-            ),
-            None,
-            1,
-        );
-        self.live_data_probe_grid_id = Some(probe_grid);
-        cx.tree.set_flex(probe_grid, FlexParams::fixed(330.0));
+            )
+            .with_z_order(1)
+            .with_flex(FlexParams::fixed(330.0))
+            .capture(),
+        )
+        .expect("Showcase HF Data probe grid");
 
-        let mut tree_view = TreeView::new();
-        tree_view.set_row_height(22.0);
+        let mut topology = TreeView::new();
+        topology.set_row_height(22.0);
         let tree_nodes = build_live_tree_topology();
         let mut tree_columns = ColumnModel::new();
         let tree_col = TreeColumn::new(172.0);
@@ -612,15 +606,15 @@ impl ShowcaseScreen {
         tree_columns.push(rate_col);
         tree_columns.push(lag_col);
         tree_columns.push(state_col);
-        tree_view.set_columns(tree_columns);
-        tree_view.set_tree_column(tree_col_id);
-        tree_view.set_column_title(tree_col_id, "Topology");
-        tree_view.set_column_title(type_col_id, "Type");
-        tree_view.set_column_title(rev_col_id, "Rev");
-        tree_view.set_column_title(load_col_id, "Load");
-        tree_view.set_column_title(rate_col_id, "Rate");
-        tree_view.set_column_title(lag_col_id, "Lag");
-        tree_view.set_column_title(state_col_id, "State");
+        topology.set_columns(tree_columns);
+        topology.set_tree_column(tree_col_id);
+        topology.set_column_title(tree_col_id, "Topology");
+        topology.set_column_title(type_col_id, "Type");
+        topology.set_column_title(rev_col_id, "Rev");
+        topology.set_column_title(load_col_id, "Load");
+        topology.set_column_title(rate_col_id, "Rate");
+        topology.set_column_title(lag_col_id, "Lag");
+        topology.set_column_title(state_col_id, "State");
         let tree_source: Rc<RefCell<dyn CellSource>> = Rc::new(RefCell::new(LiveTreeSource::new(
             Rc::clone(&self.live_data_tree_revision),
             type_col_id,
@@ -631,29 +625,26 @@ impl ShowcaseScreen {
             state_col_id,
             &tree_nodes,
         )));
-        tree_view.set_cell_source(Some(tree_source));
-        tree_view.set_tree_data(tree_nodes);
-        tree_view.set_footer_height(22.0);
-        let tree_scroll_link = tree_view.horizontal_scroll_link();
-        let tree_scroll_freeze = tree_view.horizontal_scroll_freeze();
-        let tree_body_widget = tree_view.create_body_widget();
-        let tree_footer_widget = tree_view.create_footer_widget();
-        let tree_id = cx.tree.add_child(root, Box::new(tree_view), None, 4);
-        self.live_data_tree_id = Some(tree_id);
-        cx.tree.set_flex(tree_id, FlexParams::fixed(178.0));
-        let tree_scroll_area = ScrollArea::new_unwired()
-            .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(tree_scroll_link)
-            .with_horizontal_freeze(tree_scroll_freeze)
-            .with_content_owned_vertical_translation();
-        let tree_scroll_id = cx.tree.add_child(tree_id, Box::new(tree_scroll_area), None, 0);
-        let tree_body_id = cx.tree.add_child(tree_scroll_id, Box::new(tree_body_widget), None, 0);
-        self.live_data_tree_body_id = Some(tree_body_id);
-        if let Some(node) = cx.tree.node_mut(tree_scroll_id) {
-            if let Some(scroll_area) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                scroll_area.wire_content(tree_body_id);
-            }
-        }
-        cx.tree.add_child(tree_id, Box::new(tree_footer_widget), None, 0);
+        topology.set_cell_source(Some(tree_source));
+        topology.set_tree_data(tree_nodes);
+        topology.set_footer_height(22.0);
+        let tree = mount(
+            cx.tree,
+            root,
+            tree_view(topology)
+                .with_horizontal_scrollbar(true)
+                .with_z_order(4)
+                .with_flex(FlexParams::fixed(178.0))
+                .capture_with_body(),
+        )
+        .expect("Showcase HF Data tree");
+
+        self.live_data = Some(MountedLiveData {
+            session_grid,
+            list,
+            readout_table,
+            probe_grid,
+            tree,
+        });
     }
 }
