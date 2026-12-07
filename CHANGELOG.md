@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Workbench table consumer API** - Build the source tree, preset list, and pipeline table with the shared TreeView and ListView recipes.
+
 - **Showcase Tree View consumer API** - Mount the configured TreeView through its shared recipe while preserving the fleet demo and inline Owner editing.
 
 - **HF Data consumer API** - Capture the mounted TreeView body for scoped paint updates and compose the HF Data demo with typed retained handles.

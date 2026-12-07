@@ -1,14 +1,19 @@
 // Showcase — Workbench tab: dense batch-processing / configuration console.
 //
-// SCAFFOLD SHELL ONLY. Establishes the region skeleton:
-//   profile strip  ->  SplitPane(Navigator | Workspace)  ->  console status strip
-// Region interiors (source tree, presets, pipeline table, transform-panel
-// wall, inspector) are filled by subsequent tasks. Placeholders mark each region.
+// The Navigator and Workspace split panes host the source tree, saved presets,
+// pipeline table, transform controls and inspector. The three tables use the
+// shared TreeView and ListView recipes.
 
 use halcyon::{
     core::{
-        app::ScreenFrameContext, layout::FlexParams, math::RectF, paint::Color, scroll_container::HorizontalScrollLink, text_engine::GlyphRun,
-        widget::PaintContext, widget_tree::NodeId,
+        app::ScreenFrameContext,
+        composition::{list_view, mount, tree_view},
+        layout::FlexParams,
+        math::RectF,
+        paint::Color,
+        text_engine::GlyphRun,
+        widget::PaintContext,
+        widget_tree::NodeId,
     },
     engines::hierarchical::NodeMeta,
     prelude::*,
@@ -28,11 +33,7 @@ use halcyon::{
         tree_view::TreeView,
     },
 };
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use super::*;
 
@@ -745,85 +746,37 @@ impl ShowcaseScreen {
             0,
         );
 
-        // Navigator top — real TreeView over the mock source hierarchy.
-        // Capture body + footer + scroll-link BEFORE moving TreeView into a
-        // Box. TreeView mounts directly under nav_split — a single-child Panel
-        // wrap breaks the SPEC-HAL-154
-        // seal path.
-        let mut tree_view = TreeView::new();
-        tree_view.set_tree_data(workbench_source_tree());
+        // The mock source hierarchy fills the top Navigator pane.
+        let mut source = TreeView::new();
+        source.set_tree_data(workbench_source_tree());
 
         let mut col_model = ColumnModel::new();
         let tree_col = Column::new(180.0).with_flex(1.0).with_min_width(180.0);
         let tree_col_id = tree_col.id;
         col_model.push(tree_col);
-        tree_view.set_columns(col_model);
-        tree_view.set_tree_column(tree_col_id);
-        tree_view.set_column_title(tree_col_id, "Source");
-        tree_view.set_footer_height(0.0);
+        source.set_columns(col_model);
+        source.set_tree_column(tree_col_id);
+        source.set_column_title(tree_col_id, "Source");
+        source.set_footer_height(0.0);
 
-        let hscroll_link = tree_view.horizontal_scroll_link();
-        let hscroll_freeze = tree_view.horizontal_scroll_freeze();
-        let tree_body = tree_view.create_body_widget();
-        let tree_footer = tree_view.create_footer_widget();
+        let source = mount(cx.tree, nav_split, tree_view(source).with_horizontal_scrollbar(true).capture()).expect("Showcase Workbench source tree");
 
-        let tv_id = cx.tree.add_child(nav_split, Box::new(tree_view), None, 0);
-
-        let tv_scroll = ScrollArea::new_unwired()
-            .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(hscroll_link)
-            .with_horizontal_freeze(hscroll_freeze)
-            .with_content_owned_vertical_translation();
-        let tv_scroll_id = cx.tree.add_child(tv_id, Box::new(tv_scroll), None, 0);
-
-        let tv_body_id = cx.tree.add_child(tv_scroll_id, Box::new(tree_body), None, 0);
-
-        if let Some(node) = cx.tree.node_mut(tv_scroll_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(tv_body_id);
-            }
-        }
-
-        cx.tree.add_child(tv_id, Box::new(tree_footer), None, 1);
-
-        // Navigator bottom — real ListView of saved presets (single "Preset"
-        // column, virtualized, selectable). Same mount pattern as the List View
-        // tab: ListView -> ScrollArea(body) -> footer, content wired explicitly.
+        // The bottom Navigator pane lists the saved presets.
         let mut presets = ListView::new(PresetSource::new());
         let preset_col = presets.add_column_raw("Preset", Column::new(180.0).with_flex(1.0).with_min_width(160.0));
         presets.adapter_mut().source_mut().set_name_col(preset_col);
         presets.set_footer_height(0.0);
 
-        let preset_hscroll_link = HorizontalScrollLink::new();
-        let preset_hscroll_freeze = Rc::new(Cell::new(false));
-        presets.set_horizontal_scroll_link(preset_hscroll_link.clone(), preset_hscroll_freeze.clone());
+        let presets =
+            mount(cx.tree, nav_split, list_view(presets).with_horizontal_scrollbar(true).with_z_order(1).capture()).expect("Showcase Workbench preset list");
 
-        let preset_body = presets.create_body_widget();
-        let preset_footer = presets.create_footer_widget();
-
-        let presets_id = cx.tree.add_child(nav_split, Box::new(presets), None, 1);
-
-        let preset_scroll = ScrollArea::new_unwired()
-            .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(preset_hscroll_link)
-            .with_horizontal_freeze(preset_hscroll_freeze);
-        let preset_scroll_id = cx.tree.add_child(presets_id, Box::new(preset_scroll), None, 0);
-
-        let preset_body_id = cx.tree.add_child(preset_scroll_id, Box::new(preset_body), None, 0);
-
-        if let Some(node) = cx.tree.node_mut(preset_scroll_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(preset_body_id);
-            }
-        }
-
-        cx.tree.add_child(presets_id, Box::new(preset_footer), None, 1);
-
-        // Close the vertical Navigator split now that both panes exist.
+        // Resolve the two installed hosts for the Navigator split's binding.
+        let source_id = cx.tree.resolve_widget(&source).expect("Showcase Workbench source host");
+        let presets_id = cx.tree.resolve_widget(presets.handle()).expect("Showcase Workbench preset host");
         halcyon::replace_widget!(
             cx.tree,
             nav_split,
-            SplitPane::vertical(tv_id, presets_id)
+            SplitPane::vertical(source_id, presets_id)
                 .with_interaction_policy(divider_policy)
                 .initial_ratio(0.6)
                 .leading_min(120.0)
@@ -856,10 +809,7 @@ impl ShowcaseScreen {
             0,
         );
 
-        // Center top — DENSE pipeline table. Six columns; Progress renders an
-        // inline bar, Status a colored pill (WorkbenchPipelinePainter). Same
-        // mount pattern as the presets list: ListView -> ScrollArea(body) ->
-        // footer, content wired explicitly.
+        // The pipeline table uses six columns with custom Progress bars and Status pills.
         let pipe_source = PipelineSource::new();
         let pipe_summary = pipe_source.summary_line();
         let mut pipeline = ListView::new(pipe_source);
@@ -878,13 +828,6 @@ impl ShowcaseScreen {
             status_col:   col_status,
         }));
         pipeline.set_footer_height(0.0);
-
-        let pipe_hscroll_link = HorizontalScrollLink::new();
-        let pipe_hscroll_freeze = Rc::new(Cell::new(false));
-        pipeline.set_horizontal_scroll_link(pipe_hscroll_link.clone(), pipe_hscroll_freeze.clone());
-
-        let pipe_body = pipeline.create_body_widget();
-        let pipe_footer = pipeline.create_footer_widget();
 
         let pipe_pane = cx.tree.add_child(center_split, Box::new(Flex::column().with_spacing(0.0)), None, 0);
         // Filter + summary toolbar over the table, so the pane reads as an
@@ -920,24 +863,15 @@ impl ShowcaseScreen {
         cx.tree.set_flex(pipe_toolbar_spacer, FlexParams::flexible(1.0));
         cx.tree.add_child(pipe_toolbar, Box::new(Label::new(pipe_summary).with_size(11.0)), None, 2);
         cx.tree.add_child(pipe_pane, Box::new(Divider::horizontal()), None, 1);
-        let pipe_id = cx.tree.add_child(pipe_pane, Box::new(pipeline), None, 2);
-        cx.tree.set_flex(pipe_id, FlexParams::flexible(1.0));
-
-        let pipe_scroll = ScrollArea::new_unwired()
-            .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(pipe_hscroll_link)
-            .with_horizontal_freeze(pipe_hscroll_freeze);
-        let pipe_scroll_id = cx.tree.add_child(pipe_id, Box::new(pipe_scroll), None, 0);
-
-        let pipe_body_id = cx.tree.add_child(pipe_scroll_id, Box::new(pipe_body), None, 0);
-
-        if let Some(node) = cx.tree.node_mut(pipe_scroll_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(pipe_body_id);
-            }
-        }
-
-        cx.tree.add_child(pipe_id, Box::new(pipe_footer), None, 1);
+        mount(
+            cx.tree,
+            pipe_pane,
+            list_view(pipeline)
+                .with_horizontal_scrollbar(true)
+                .with_z_order(2)
+                .with_flex(FlexParams::flexible(1.0)),
+        )
+        .expect("Showcase Workbench pipeline table");
 
         // Center bottom — transform-panel wall: a dense grid of image-pipeline
         // stage panels. The first three cards reflow within the vertical

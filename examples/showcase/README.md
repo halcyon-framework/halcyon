@@ -34,7 +34,7 @@ follows the source and governing specifications.
 | Navigator | [tab_navigator.rs](tab_navigator.rs) |
 | Overlays and Windows | [tab_overlays.rs](tab_overlays.rs) |
 | HF Data | [tab_live_data.rs](tab_live_data.rs), consumed ListView and TreeView recipes with typed live updates |
-| Workbench | [tab_workbench.rs](tab_workbench.rs) |
+| Workbench | [tab_workbench.rs](tab_workbench.rs), shared recipes for the Source, Preset and Pipeline tables |
 | Node Graph | [tab_node_graph.rs](tab_node_graph.rs) |
 | Viewport 3D | [tab_viewport_3d.rs](tab_viewport_3d.rs) |
 | Bound Timeline | [temporal_demos/bound.rs](../temporal_demos/bound.rs) |
