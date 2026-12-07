@@ -283,8 +283,8 @@ mod tests {
         host:     Option<WidgetHandle<ListView<DemoDataSource>>>,
     }
     impl Screen for ObservedList {
-        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-            self.screen.build(cx)
+        fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+            Screen::mount(&mut self.screen, cx);
         }
         fn take_rebuild_flag(&mut self) -> bool {
             self.screen.take_rebuild_flag()

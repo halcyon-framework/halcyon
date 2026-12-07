@@ -8,6 +8,7 @@ use halcyon::{
     core::{
         app::{App, AppConfig, ChildWindowPaintContext, ChildWindowSceneState, Screen, ScreenContext, ScreenFrameContext},
         appearance::ButtonMaterialPolicy,
+        composition::{mount, widget},
         event::{FusedInputEvent, WindowId},
         layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult},
         math::{RectF, Size},
@@ -50,6 +51,7 @@ use std::{
 };
 use web_time::{Duration, Instant};
 
+mod chrome;
 mod menu;
 mod tab_console;
 mod tab_display;
@@ -76,6 +78,8 @@ mod temporal_bound;
 mod temporal_span_tree;
 #[path = "../temporal_demos/strip.rs"]
 mod temporal_strip;
+
+use chrome::MountedChrome;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -420,66 +424,6 @@ fn proc_status_text(_metrics: &Mutex<ProcSample>) -> String {
     "Process CPU/MEM unavailable in browser".to_string()
 }
 
-// ─── LiveStat (status-bar live metric) ───────────────────
-//
-// SPEC-HAL-354: telemetry needs update ticks, not continuous paint. The screen
-// invalidates this owner only when set_text reports a changed readout.
-// Rendering and pointer transparency remain the same as an ordinary Label.
-struct LiveStat {
-    inner: Label,
-}
-
-impl LiveStat {
-    fn new(text: impl Into<String>) -> Self {
-        Self { inner: Label::new(text) }
-    }
-
-    fn set_text(&mut self, text: impl Into<String>) -> bool {
-        let text = text.into();
-        if self.inner.text == text {
-            false
-        } else {
-            self.inner.set_text(text);
-            true
-        }
-    }
-}
-
-impl WidgetDowncast for LiveStat {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for LiveStat {
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
-        self.inner.layout(cx, constraints, children)
-    }
-
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
-        self.inner.paint(cx, rect, children);
-    }
-
-    fn id(&self) -> WidgetInternalId {
-        self.inner.id()
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn debug_type_name(&self) -> &'static str {
-        "LiveStat"
-    }
-
-    fn needs_update(&self) -> bool {
-        true
-    }
-}
-
 // ─── Screen ──────────────────────────────────────────────
 
 enum ActiveTemporalDemo {
@@ -560,7 +504,6 @@ impl Widget for HostedSectionExtent {
 
 pub(crate) struct ShowcaseScreen {
     composition:                    ShowcaseComposition,
-    placeholder:                    Label,
     current_section:                Section,
     active_temporal_demo:           Option<ActiveTemporalDemo>,
     tab_sink:                       TabBarSink,
@@ -572,9 +515,8 @@ pub(crate) struct ShowcaseScreen {
     last_update_rate_sample:        Instant,
     updates_per_second:             f64,
     needs_rebuild:                  bool,
-    /// Retained TabBar node + its last-known horizontal scroll, persisted across
-    /// the rebuild a tab selection triggers (the strip is recreated each build()).
-    tab_bar_id:                     Option<NodeId>,
+    chrome:                         Option<MountedChrome>,
+    /// Application-owned scroll restored when a tab switch mounts a new strip.
     tab_scroll_x:                   f32,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
     fmt_val:                        Arc<dyn Fn(f64) -> String>,
@@ -593,11 +535,8 @@ pub(crate) struct ShowcaseScreen {
     live_data_tree_id:              Option<NodeId>,
     live_data_tree_body_id:         Option<NodeId>,
     live_data_tree_revision:        Rc<Cell<u64>>,
-    update_rate_label_id:           Option<NodeId>,
-    uptime_label_id:                Option<NodeId>,
-    proc_label_id:                  Option<NodeId>,
     /// Latest process CPU/mem sample, written by the `sysinfo` sampler thread,
-    /// read during `Screen::update` by `refresh_proc_label`. The thread never touches the
+    /// read during `Screen::update`. The thread never touches the
     /// widget tree (SPEC-HAL-002 Pillars B/F).
     proc_metrics:                   Option<Arc<Mutex<ProcSample>>>,
     // Console tab streaming state (SPEC-HAL-305). `console_id` is the live
@@ -663,7 +602,6 @@ impl ShowcaseScreen {
         });
         Self {
             composition,
-            placeholder: Label::new(""),
             current_section: Section::InputsAndControls,
             active_temporal_demo: None,
             tab_sink: tab_bar_sink(),
@@ -674,7 +612,7 @@ impl ShowcaseScreen {
             last_update_rate_sample: Instant::now(),
             updates_per_second: 0.0,
             needs_rebuild: true,
-            tab_bar_id: None,
+            chrome: None,
             tab_scroll_x: 0.0,
             fmt_val: Arc::new(|v: f64| format!("{:.1}", v)),
             gauge_ids: Vec::new(),
@@ -691,9 +629,6 @@ impl ShowcaseScreen {
             live_data_tree_id: None,
             live_data_tree_body_id: None,
             live_data_tree_revision: Rc::new(Cell::new(0)),
-            update_rate_label_id: None,
-            uptime_label_id: None,
-            proc_label_id: None,
             proc_metrics,
             console_id: None,
             console_seed: 0xDEAD_BEEF,
@@ -844,70 +779,9 @@ impl ShowcaseScreen {
         }
     }
 
-    /// Refresh the update-rate and uptime labels during `Screen::update`.
-    /// Both exist on every tab, independently of the Display-only `gauge_ids`
-    /// gate used by `update_values`, like the process label.
-    fn refresh_clock_labels(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
-        if let Some(node_id) = self.update_rate_label_id {
-            let text = format!("{:>3.0} screen updates/s", self.updates_per_second);
-            let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(label) = node.widget_mut().as_any_mut().downcast_mut::<Label>() {
-                    if label.text == text {
-                        false
-                    } else {
-                        label.set_text(text);
-                        true
-                    }
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            if updated {
-                tree.mark_paint_dirty(node_id);
-            }
-        }
-
-        if let Some(node_id) = self.uptime_label_id {
-            let uptime = self.engine.uptime();
-            let text = format!("uptime: {:02}:{:02}:{:02}", uptime.as_secs() / 3600, (uptime.as_secs() % 3600) / 60, uptime.as_secs() % 60,);
-            let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(label) = node.widget_mut().as_any_mut().downcast_mut::<Label>() {
-                    if label.text == text {
-                        false
-                    } else {
-                        label.set_text(text);
-                        true
-                    }
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            if updated {
-                tree.mark_paint_dirty(node_id);
-            }
-        }
-    }
-
-    fn refresh_proc_label(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
-        if let (Some(node_id), Some(metrics)) = (self.proc_label_id, self.proc_metrics.as_deref()) {
-            let text = proc_status_text(metrics);
-            let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(stat) = node.widget_mut().as_any_mut().downcast_mut::<LiveStat>() {
-                    stat.set_text(text)
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            if updated {
-                tree.mark_paint_dirty(node_id);
-            }
-        }
+    fn uptime_text(&self) -> String {
+        let uptime = self.engine.uptime().as_secs();
+        format!("uptime: {:02}:{:02}:{:02}", uptime / 3600, (uptime % 3600) / 60, uptime % 60)
     }
 
     pub(crate) fn mount(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) -> NodeId {
@@ -932,9 +806,6 @@ impl ShowcaseScreen {
         self.live_data_body_id = None;
         self.live_data_tree_id = None;
         self.live_data_tree_body_id = None;
-        self.update_rate_label_id = None;
-        self.uptime_label_id = None;
-        self.proc_label_id = None;
         self.overlay_status_grid_id = None;
         self.overlay_toast_manager = None;
         self.overlay_menu_button_id = None;
@@ -1006,8 +877,7 @@ impl ShowcaseScreen {
         // Restore the scroll captured before the last rebuild so selecting a tab
         // does not snap the strip back to the start (layout re-clamps).
         tab_bar.set_scroll_x(self.tab_scroll_x);
-        let tab_bar_node = cx.tree.add_child(outer, Box::new(tab_bar), None, 3);
-        self.tab_bar_id = Some(tab_bar_node);
+        let tab_bar = mount(cx.tree, outer, widget(tab_bar).with_z_order(3).capture()).expect("Showcase tab bar");
 
         // slot 4: divider
         cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 4);
@@ -1095,58 +965,13 @@ impl ShowcaseScreen {
         cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 7);
 
         // slot 8: status bar row
-        let uptime = self.engine.uptime();
-        let uptime_str = format!("uptime: {:02}:{:02}:{:02}", uptime.as_secs() / 3600, (uptime.as_secs() % 3600) / 60, uptime.as_secs() % 60,);
+        let uptime = self.uptime_text();
         let update_rate = format!("{:.0} screen updates/s", self.updates_per_second);
-
-        let mut status = Flex::row()
-            .with_spacing(10.0)
-            .with_align_items(Alignment::Center)
-            .with_padding(EdgeInsets::new(3.0, 0.0, 3.0, 0.0));
-        if embedded {
-            status = status.with_wrap();
-        }
-        let status_row = cx.tree.add_child(outer, Box::new(status), None, 8);
-        // Bar height = text line-height + symmetric vertical padding → a compact bar
-        // with vertically-centered content. (Label paints at the TOP of its box, so
-        // equal top/bottom padding is what actually centers the text.)
-        let status_spacer = cx.tree.add_child(status_row, Box::new(FlexSpacer::new()), None, 0);
-        cx.tree.set_flex(status_spacer, FlexParams::flexible(1.0));
-        let (update_rate_id, update_rate_slot) = {
-            #[cfg(target_arch = "wasm32")]
-            {
-                let host = cx
-                    .tree
-                    .add_child(status_row, Box::new(tip::Tip::new("Safari may prefer 60fps. See README.")), None, 1);
-                let label = cx.tree.add_child(host, Box::new(Label::new(&update_rate)), None, 0);
-                (label, host)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let label = cx.tree.add_child(status_row, Box::new(Label::new(&update_rate)), None, 1);
-                (label, label)
-            }
-        };
-        self.update_rate_label_id = Some(update_rate_id);
-        // Fixed-width status slots: values update in place, so the cluster never
-        // reflows/slides and never clips. Widths are generous for worst-case text
-        // at the 13px UI font.
-        cx.tree.set_flex(update_rate_slot, FlexParams::fixed(136.0));
-        cx.tree.add_child(status_row, Box::new(Divider::vertical()), None, 2);
-        let uptime_id = cx.tree.add_child(status_row, Box::new(Label::new(&uptime_str)), None, 3);
-        self.uptime_label_id = Some(uptime_id);
-        cx.tree.set_flex(uptime_id, FlexParams::fixed(144.0));
-        cx.tree.add_child(status_row, Box::new(Divider::vertical()), None, 4);
-        let gpu_id = cx.tree.add_child(status_row, Box::new(Label::new("GPU: active")), None, 5);
-        cx.tree.set_flex(gpu_id, FlexParams::fixed(96.0));
-        cx.tree.add_child(status_row, Box::new(Divider::vertical()), None, 6);
-        let proc_text = self
+        let process = self
             .proc_metrics
             .as_deref()
             .map_or_else(|| "Process metrics unavailable".to_string(), proc_status_text);
-        let proc_id = cx.tree.add_child(status_row, Box::new(LiveStat::new(&proc_text)), None, 7);
-        self.proc_label_id = Some(proc_id);
-        cx.tree.set_flex(proc_id, FlexParams::fixed(216.0));
+        self.chrome = Some(MountedChrome::mount(cx.tree, outer, tab_bar, embedded, update_rate, uptime, process));
 
         panel_node
     }
@@ -1205,9 +1030,8 @@ impl Screen for ShowcaseScreen {
         ActionOutcome::Handled
     }
 
-    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        self.mount(cx, cx.parent_node);
-        &mut self.placeholder
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        ShowcaseScreen::mount(self, cx, cx.parent_node);
     }
 
     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
@@ -1352,20 +1176,14 @@ impl Screen for ShowcaseScreen {
         if self.current_section == Section::LiveData {
             self.refresh_live_data_table(tree);
         }
-        // Status-bar widgets (process CPU/MEM, screen updates/s, uptime) live on every tab.
-        // Each Screen::update refreshes them, independently of gauge_ids and the
-        // Display-only gauge/sparkline updates.
-        self.refresh_proc_label(tree);
-        self.refresh_clock_labels(tree);
+        if let Some(chrome) = &self.chrome {
+            if let Some(metrics) = self.proc_metrics.as_deref() {
+                chrome.project_process(tree, proc_status_text(metrics));
+            }
 
-        // Persist the tab strip's horizontal scroll so it survives the rebuild a
-        // tab selection triggers. Read from the live bar every frame; restored in
-        // build().
-        if let Some(id) = self.tab_bar_id {
-            if let Some(node) = tree.node_mut(id) {
-                if let Some(tb) = node.widget_mut().as_any_mut().downcast_mut::<TabBar>() {
-                    self.tab_scroll_x = tb.scroll_x();
-                }
+            chrome.project_clocks(tree, format!("{:>3.0} screen updates/s", self.updates_per_second), self.uptime_text());
+            if let Some(scroll) = chrome.tab_scroll_x(tree) {
+                self.tab_scroll_x = scroll;
             }
         }
 
@@ -1775,6 +1593,7 @@ mod tests {
                 assert_eq!(roots.len(), 1);
                 tree.remove_node(roots[0]);
                 assert!(tree.find_node_by_widget_id(id).is_none());
+                assert_eq!(screen.chrome.as_ref().unwrap().tab_scroll_x(&tree), None);
             }
 
             screen.current_section = section;
@@ -1783,7 +1602,7 @@ mod tests {
                 tree:        &mut tree,
                 parent_node: parent,
             };
-            screen.build(&mut cx);
+            Screen::mount(&mut screen, &mut cx);
             screen.update(&mut tree);
 
             let mut nodes = tree.children(parent);
@@ -1848,7 +1667,8 @@ mod tests {
                 let outer = tree.children(panel)[0];
                 let outer_rect = tree.get_rect(outer).unwrap();
                 let header = tree.get_rect(tree.children(outer)[0]).unwrap();
-                let tabs = tree.get_rect(screen.tab_bar_id.unwrap()).unwrap();
+                let tab_bar = tree.resolve_widget(&screen.chrome.as_ref().unwrap().tab_bar).unwrap();
+                let tabs = tree.get_rect(tab_bar).unwrap();
                 assert_eq!((header.x, header.y), (inset, inset));
                 assert_eq!(tabs.x, inset);
                 assert_eq!(tabs.width, outer_rect.width - 2.0 * inset);

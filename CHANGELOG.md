@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase consumer API** - Mount the shared screen directly and use typed retained access for the tab strip and live status readouts.
+
 - **Showcase** - Remove the Order Book tab and the ladder beside the live Plot; retain all three Plot views and the standalone order-book example.
 
 - Project TODO Notes and Tags through retained typed widget properties.

@@ -818,11 +818,14 @@ mod bounded_text_area_tests {
             let mut app = AppContext::new(config.theme.clone());
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
-            screen.build(&mut ScreenFrameContext {
-                app:         &mut app,
-                tree:        &mut tree,
-                parent_node: root,
-            });
+            Screen::mount(
+                &mut screen,
+                &mut ScreenFrameContext {
+                    app:         &mut app,
+                    tree:        &mut tree,
+                    parent_node: root,
+                },
+            );
             let now = Instant::now();
             let mut ticker = EngineTicker::new(now);
             let mut text = FontManagerTextEngine::new_with_system_ui();

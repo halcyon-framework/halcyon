@@ -73,7 +73,9 @@ unavailable in these modes, and the parent App owns its main menu.
 ## Existing integration examples
 
 - [main.rs](main.rs): application lifecycle, tab placement/switching and status
-  bar; start here to follow how a tab is mounted and updated.
+  values; start here to follow how a tab is mounted and updated.
+- [chrome.rs](chrome.rs): mounted tab strip and status readout handles, status
+  row composition, and retained projection.
 - [menu.rs](menu.rs): Showcase `MenuModel` and Action System binding.
   [tab_overlays.rs](tab_overlays.rs): modals, toasts, context menus and windows.
 - [tab_workbench.rs](tab_workbench.rs): composition of `SplitPane`,
