@@ -3,8 +3,8 @@
 use halcyon::{
     core::{
         composition::{
-            Mount, MountError, ReplaceError, build, button, console, flex, group_box, list_view, modal_frame, mount, property_editor, replace_single_child,
-            scroll_area, split_pane, tree_view, try_mount_flex, try_mount_flex_under, widget,
+            Mount, MountError, ReplaceError, build, button, console, flex, group_box, list_view, modal_frame, mount, property_editor, remove_mounted_flex,
+            replace_single_child, scroll_area, split_pane, tree_view, try_mount_flex, try_mount_flex_under, widget,
         },
         layout::{Axis, Constraints, FlexParams, LayoutResult},
         math::RectF,
@@ -639,6 +639,108 @@ enum ConstructionFailure {
     Mount(MountError),
     Access(WidgetAccessError),
     Service(String),
+}
+
+#[test]
+fn remove_mounted_flex_refuses_phase_and_wrong_tree_without_effects() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let probe = External::new();
+    let lifetime = (probe.mounts.clone(), probe.unmounts.clone(), probe.drops.clone());
+    let (target, (label, child)) = mount(&mut tree, root, component("Target", probe)).unwrap();
+    let peer = mount(&mut tree, root, widget(Label::new("Peer")).capture()).unwrap();
+    let (retired, ()) = mount(&mut tree, root, flex(Flex::row(), ()).capture()).unwrap();
+    remove_mounted_flex(&mut tree, &retired).unwrap();
+    let mut other = WidgetTree::new();
+    let other_root = other.create_root(Box::new(Flex::column()), None, 0);
+    let (foreign, ()) = mount(&mut other, other_root, flex(Flex::row(), ()).capture()).unwrap();
+    assert_eq!(tree.resolve_widget(&target).unwrap(), other.resolve_widget(&foreign).unwrap());
+    let nodes: Vec<_> = tree.iter_nodes().map(|(node, _)| node).collect();
+    for node in nodes {
+        let state = tree.node_mut(node).unwrap();
+        state.dirty_layout = false;
+        state.dirty_paint = false;
+        state.dirty_composition = false;
+    }
+    tree.drain_pending_removals();
+    let baseline: Vec<_> = tree
+        .iter_nodes()
+        .map(|(node, value)| (node, value.widget().id(), value.dirty_layout, value.dirty_paint, value.dirty_composition))
+        .collect();
+    let child_order = tree.children(root);
+    for paint in [false, true] {
+        for handle in [&target, &foreign, &retired] {
+            let result = if paint {
+                let _paint = PaintAuthorityGuard::enter();
+                remove_mounted_flex(&mut tree, handle)
+            } else {
+                let _layout = LayoutAuthorityGuard::enter();
+                remove_mounted_flex(&mut tree, handle)
+            };
+            assert_eq!(result, Err(WidgetAccessError::WrongPhase));
+        }
+    }
+    assert_eq!(remove_mounted_flex(&mut other, &target), Err(WidgetAccessError::WrongTree));
+    assert_eq!(remove_mounted_flex(&mut tree, &foreign), Err(WidgetAccessError::WrongTree));
+    assert_eq!(remove_mounted_flex(&mut tree, &retired), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(
+        tree.iter_nodes()
+            .map(|(node, value)| (node, value.widget().id(), value.dirty_layout, value.dirty_paint, value.dirty_composition))
+            .collect::<Vec<_>>(),
+        baseline
+    );
+    assert_eq!(tree.children(root), child_order);
+    assert!(tree.resolve_widget(&target).is_ok());
+    assert!(tree.resolve_widget(&label).is_ok());
+    assert!(tree.resolve_widget(&child).is_ok());
+    assert_eq!(tree.read_widget(&peer, |label| label.text.clone()).unwrap(), "Peer");
+    assert!(other.resolve_widget(&foreign).is_ok());
+    assert_eq!((lifetime.0.get(), lifetime.1.get(), lifetime.2.get()), (1, 0, 0));
+    assert!(tree.drain_pending_removals().is_empty());
+    assert!(other.drain_pending_removals().is_empty());
+}
+
+#[test]
+fn remove_mounted_flex_retires_once_without_targeting_a_recycled_slot() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let probe = External::new();
+    let lifetime = (probe.mounts.clone(), probe.unmounts.clone(), probe.drops.clone());
+    let (target, (label, child)) = mount(&mut tree, root, component("Target", probe)).unwrap();
+    let peer = mount(&mut tree, root, widget(Label::new("Peer")).capture()).unwrap();
+    let target_node = tree.resolve_widget(&target).unwrap();
+    let peer_node = tree.resolve_widget(&peer).unwrap();
+    let retired_ids: Vec<_> = [target_node, tree.resolve_widget(&label).unwrap(), tree.resolve_widget(&child).unwrap()]
+        .into_iter()
+        .map(|node| tree.widget_id_for_node(node).unwrap())
+        .collect();
+    tree.drain_pending_removals();
+    remove_mounted_flex(&mut tree, &target).unwrap();
+    assert_eq!(tree.resolve_widget(&target), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&label), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&child), Err(WidgetAccessError::RetiredMount));
+    assert_eq!((lifetime.0.get(), lifetime.1.get(), lifetime.2.get()), (1, 1, 1));
+    assert_eq!(tree.children(root), [peer_node]);
+    let removed = tree.drain_pending_removals();
+    assert_eq!(removed.len(), 3);
+    assert_eq!(removed.into_iter().collect::<std::collections::HashSet<_>>(), retired_ids.into_iter().collect());
+    assert_eq!(remove_mounted_flex(&mut tree, &target), Err(WidgetAccessError::RetiredMount));
+    let mut fresh = Vec::new();
+    for _ in 0..3 {
+        fresh.push(mount(&mut tree, root, flex(Flex::column(), ()).capture()).unwrap().0);
+    }
+    let replacement = fresh.iter().find(|handle| tree.resolve_widget(handle).unwrap() == target_node).unwrap();
+    assert_ne!(replacement, &target);
+    let before = tree.children(root);
+    assert_eq!(remove_mounted_flex(&mut tree, &target), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.children(root), before);
+    for handle in fresh {
+        assert!(tree.resolve_widget(&handle).is_ok());
+    }
+    assert_eq!(tree.resolve_widget(&peer), Ok(peer_node));
+    assert_eq!(tree.read_widget(&peer, |label| label.text.clone()).unwrap(), "Peer");
+    assert_eq!((lifetime.0.get(), lifetime.1.get(), lifetime.2.get()), (1, 1, 1));
+    assert!(tree.drain_pending_removals().is_empty());
 }
 
 impl From<MountError> for ConstructionFailure {

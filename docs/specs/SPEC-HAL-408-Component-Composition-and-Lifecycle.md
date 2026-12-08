@@ -1807,3 +1807,47 @@ before the body, normal child mounting beneath a live existing parent and
 returned-error cleanup with the parent and established peers still resident.
 Exercise the real host's Add, Remove, Reopen and service-refusal path without
 recreating the Screen or the ScrollArea content. No new input or visual policy.
+
+## 27. Checked removal of an ordinary mounted Flex subtree
+
+**Status: Binding, additive composition operation (2026-12-08).** Composition's
+ordinary mounted subtree owners already retain the concrete Flex handles they
+need for construction and projection. Retiring one of those subtrees must not
+require resolving a transient NodeId at the consumer, or lose mutation-phase
+admission by treating a structural change as a read.
+
+In the existing `halcyon::core::composition` module:
+
+```rust
+pub fn remove_mounted_flex(
+    tree: &mut WidgetTree,
+    root: &WidgetHandle<Flex>,
+) -> Result<(), WidgetAccessError>;
+```
+
+The ordinary structural owner may call this operation for its mounted Flex
+subtree at its existing lawful structural boundary. Use HAL-407's checked
+mutation resolution. Layout or Paint returns `WrongPhase` first. Otherwise
+validate the supplied exact concrete mount against this tree and propagate
+the existing access result unchanged, including a foreign tree, retired mount
+or a temporarily unavailable mount. A handle for a retired mount cannot
+remove a new widget in a reused slot. An access refusal cannot change the
+tree or run unmount behavior.
+
+After successful access, use the existing WidgetTree removal operation once
+on the admitted concrete node. It owns descendant and handle retirement,
+unmount effects, and the normal structural invalidations. Keep established
+peers installed. Do not expose a NodeId to the consumer, repeat retirement,
+or catch an invariant panic. This operation creates no authority for a tree
+root, a required role, a foreign owner's subtree or a prohibited application
+stage. Existing structural and specialized role restrictions remain in
+force. A handle or its drop owns neither widgets nor application resources.
+
+Use the operation for the current Composition consumer's Summary and
+DocumentEditor component removal and the host's readout removal and existing
+post-binding-failure cleanup. Application session retirement, cancellation and
+policy for already-retired members remain with the current owners and preserve
+their existing behavior. Keep the existing raw WidgetTree compatibility
+surface and all mounting and replacement contracts. Qualify wrong phase,
+wrong tree, exact retirement despite slot reuse, and intact descendants on
+refusal and peers on normal removal, and the actual host's remove and reopen.

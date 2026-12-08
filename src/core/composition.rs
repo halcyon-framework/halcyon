@@ -1135,6 +1135,17 @@ pub fn mount<R: Mount>(tree: &mut WidgetTree, parent: NodeId, recipe: R) -> Resu
     recipe.install(private::Install::ordinary(tree, parent)).map(|installed| installed.output)
 }
 
+/// Retire an ordinary mounted Flex subtree under HAL-408 section 27.
+///
+/// The existing structural owner must call at its lawful boundary. A retained
+/// handle or its drop grants no removal, required-role or application-resource
+/// authority. Checked mutation access precedes ordinary subtree retirement.
+pub fn remove_mounted_flex(tree: &mut WidgetTree, root: &WidgetHandle<Flex>) -> Result<(), WidgetAccessError> {
+    let node = tree.resolve_widget_for_mutation(root)?;
+    tree.remove_node(node);
+    Ok(())
+}
+
 /// Build an ordinary Flex with application-typed failure under HAL-408 section 25.
 pub fn try_mount_flex<O, E>(
     tree: &mut WidgetTree,

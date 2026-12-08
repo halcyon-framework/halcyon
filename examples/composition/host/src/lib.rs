@@ -10,7 +10,7 @@ use halcyon::{
             ActionBindingError, AppConfig, AppContext, Screen, ScreenContext, ScreenFrameContext, UiWakeHandle, WindowOptions, WindowViewHandle,
             WindowViewStatus,
         },
-        composition::{build, flex, scroll_area, try_mount_flex_under, widget},
+        composition::{build, flex, remove_mounted_flex, scroll_area, try_mount_flex_under, widget},
         layout::{Alignment, EdgeInsets, FlexParams},
         widget_tree::{WidgetAccessError, WidgetHandle, WidgetTree},
     },
@@ -251,8 +251,7 @@ impl CompositionScreen {
                         &remove,
                         ActionExposure::new(components::REMOVE.request(session.serial()), ActionTarget::contextual()),
                     ) {
-                        let node = tree.resolve_widget(&root)?;
-                        tree.remove_node(node);
+                        remove_mounted_flex(tree, &root)?;
                         return Err(match error {
                             ActionBindingError::Access(error) => components::OpenError::Access(error),
                             ActionBindingError::Refused(error) => components::OpenError::Action(error),
@@ -304,9 +303,8 @@ impl CompositionScreen {
                 kind
             }
             Member::Readout { root, document, .. } => {
-                match tree.resolve_widget(root) {
-                    Ok(node) => tree.remove_node(node),
-                    Err(WidgetAccessError::RetiredMount) => (),
+                match remove_mounted_flex(tree, root) {
+                    Ok(()) | Err(WidgetAccessError::RetiredMount) => (),
                     Err(error) => return Err(error.to_string()),
                 }
                 Kind::Summary(*document)

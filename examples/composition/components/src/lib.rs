@@ -20,7 +20,7 @@ pub use documents::*;
 use halcyon::{
     core::{
         app::{ActionBindingError, AppContext, ScreenContext},
-        composition::{MountError, MountScope, ReplaceError, flex, replace_single_child, try_mount_flex, try_mount_flex_under, widget},
+        composition::{MountError, MountScope, ReplaceError, flex, remove_mounted_flex, replace_single_child, try_mount_flex, try_mount_flex_under, widget},
         layout::{Alignment, EdgeInsets},
         widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
@@ -105,9 +105,7 @@ impl Summary {
 
     /// A checked refusal preserves this owner so the correct tree can retry.
     pub fn remove(&mut self, tree: &mut WidgetTree) -> Result<(), WidgetAccessError> {
-        let root = tree.resolve_widget(&self.root)?;
-        tree.remove_node(root);
-        Ok(())
+        remove_mounted_flex(tree, &self.root)
     }
 }
 
@@ -464,9 +462,7 @@ impl DocumentEditor {
     /// The caller retires the service session and its view-owned work separately.
     /// A checked refusal keeps this object and all of its cleanup ownership.
     pub fn remove(&mut self, tree: &mut WidgetTree) -> Result<(), WidgetAccessError> {
-        let root = tree.resolve_widget(&self.root)?;
-        tree.remove_node(root);
-        Ok(())
+        remove_mounted_flex(tree, &self.root)
     }
 }
 
