@@ -130,9 +130,13 @@ fn cancel_restores_actual_oversized_widget_input_without_truncating_the_refused_
     let mut tree = WidgetTree::new();
     let parent = tree.create_root(Box::new(Flex::column()), None, 0);
     let mut editor = DocumentEditor::mount(&mut tree, parent, &documents, DraftKey::new(0).unwrap(), DocumentId::A).unwrap();
+    let input = match &editor.input {
+        TextPresentation::Editable(input) => input.clone(),
+        TextPresentation::Published(_) => panic!("fresh document is editable"),
+    };
     let original = documents.snapshot(DocumentId::A);
     let too_large = "x".repeat(TEXT_LIMIT + 1);
-    tree.update_widget(&editor.input, |input, effects| {
+    tree.update_widget(&input, |input, effects| {
         input.set_text(&too_large);
         effects.invalidate_layout();
     })
@@ -147,14 +151,14 @@ fn cancel_restores_actual_oversized_widget_input_without_truncating_the_refused_
         validation:  "Too large".into(),
     };
     editor.project(&mut tree, &value).unwrap();
-    assert_eq!(tree.read_widget(&editor.input, |input| input.text().to_owned()).unwrap(), too_large);
+    assert_eq!(tree.read_widget(&input, |input| input.text().to_owned()).unwrap(), too_large);
     assert_eq!(documents.snapshot(DocumentId::A), original);
     documents.cancel(editor.session()).unwrap();
     value.input_error = None;
     value.validation.clear();
     value.draft = documents.draft(editor.session()).unwrap();
     editor.project(&mut tree, &value).unwrap();
-    assert_eq!(tree.read_widget(&editor.input, |input| input.text().to_owned()).unwrap(), original.text.as_ref());
+    assert_eq!(tree.read_widget(&input, |input| input.text().to_owned()).unwrap(), original.text.as_ref());
     clean(&mut tree);
     editor.project(&mut tree, &value).unwrap();
     assert!(tree.iter_nodes().all(|(_, node)| !node.dirty_layout && !node.dirty_paint));

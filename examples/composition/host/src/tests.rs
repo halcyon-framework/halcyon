@@ -156,6 +156,243 @@ fn paired() -> (CompositionScreen, CompositionScreen, AppContext, WidgetTree) {
 }
 
 #[test]
+fn schema_publication_retires_only_fields_and_refuses_old_work() {
+    use components::{DocumentError, DraftOutput, TextSchema};
+    use halcyon::{core::rect_authority::PaintAuthorityGuard, prelude::TextField};
+
+    fn descendants(tree: &WidgetTree, root: &WidgetHandle<Flex>) -> Vec<halcyon::core::widget_tree::NodeId> {
+        let mut nodes = tree.children(tree.resolve_widget(root).unwrap());
+        let mut index = 0;
+        while index < nodes.len() {
+            nodes.extend(tree.children(nodes[index]));
+            index += 1;
+        }
+        nodes
+    }
+
+    fn field(tree: &WidgetTree, root: &WidgetHandle<Flex>) -> WidgetHandle<TextField> {
+        let fields: Vec<_> = descendants(tree, root)
+            .into_iter()
+            .filter_map(|node| tree.widget_handle::<TextField>(node).ok())
+            .collect();
+        assert_eq!(fields.len(), 1);
+        fields[0].clone()
+    }
+
+    let (mut primary, mut secondary, mut app, mut tree) = paired();
+    assert_eq!(command(&mut primary, &mut app, &mut tree, ADD_B.request(())), ActionOutcome::Handled);
+    let (wake, notified) = mpsc::channel();
+    *primary.runtime.transport.borrow_mut() = Some(Rc::new(Transport::prepare(move || wake.send(()).is_ok()).unwrap()));
+    let route = primary.runtime.route().unwrap();
+    let documents = primary.runtime.documents.clone();
+    let original = documents.snapshot(DocumentId::A);
+    let original_b = documents.snapshot(DocumentId::B);
+    let (session, input, key, editor_root) = match &primary.members[0].member {
+        Member::Editor(editor) => (editor.session(), editor.input(), editor.draft_key(), editor.root().clone()),
+        _ => unreachable!(),
+    };
+    let (b_session, b_input, b_root) = match &primary.members[3].member {
+        Member::Editor(editor) => (editor.session(), editor.input(), editor.root().clone()),
+        _ => unreachable!(),
+    };
+    let text_field = field(&tree, &editor_root);
+    let text_node = tree.resolve_widget(&text_field).unwrap();
+    let slot = tree.widget_handle::<Flex>(tree.parent(text_node).unwrap()).unwrap();
+    let b_field = field(&tree, &b_root);
+    let draft_text = format!("SRW retained note λ\n{}", "é".repeat(150));
+    input.emit(draft_text.clone());
+    b_input.emit("independent B draft".into());
+    context(&mut primary, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    let draft = documents.draft(session).unwrap();
+    let b_draft = documents.draft(b_session).unwrap();
+    assert_eq!(draft.text, draft_text);
+    assert_eq!(tree.read_widget(&text_field, |field| field.text().to_owned()).unwrap(), draft_text);
+    let apply = components::APPLY.request(session.serial());
+    let apply_subject = match primary.evaluate_action(&apply, None) {
+        ActionClaim::Present { subject, facts, .. } => {
+            assert_eq!(facts.availability, ActionAvailability::Enabled);
+            subject
+        }
+        other => panic!("expected a live enabled Apply: {other:?}"),
+    };
+    input.emit("an emission held before publication".into());
+    let old_output = context(&mut primary, &mut app, &mut tree, |screen, cx| match &mut screen.members[0].member {
+        Member::Editor(editor) => editor.drain(cx).unwrap(),
+        _ => unreachable!(),
+    });
+    assert_eq!(command(&mut primary, &mut app, &mut tree, components::PREVIEW.request(session.serial())), ActionOutcome::Handled);
+    assert_eq!(command(&mut primary, &mut app, &mut tree, components::ANALYZE.request(DocumentId::A as u64)), ActionOutcome::Handled);
+    let old_preview = transport::tests::take(&route);
+    let old_job = transport::tests::take(&route);
+    assert_eq!(old_preview.completion.ticket.owner, Owner::Preview(session));
+    assert_eq!(old_preview.completion.ticket.revision, original.revision);
+    assert_eq!(old_job.completion.ticket.owner, Owner::Document(DocumentId::A));
+    assert_eq!(old_job.completion.ticket.revision, original.revision);
+
+    let publication = PUBLISH_A.request(());
+    assert_eq!(primary.evaluate_action(&publication, None), ActionClaim::Absent);
+    assert_eq!(CompositionScreen::new().evaluate_action(&publication, None), ActionClaim::Absent);
+    assert_eq!(secondary.evaluate_action(&publication, Some(&ActionSubject::new(DocumentId::B))), ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime));
+    match secondary.evaluate_action(&publication, None) {
+        ActionClaim::Present { subject, facts, .. } => {
+            assert_eq!(subject, ActionSubject::new(DocumentId::A));
+            assert_eq!(facts.availability, ActionAvailability::Enabled);
+        }
+        other => panic!("expected secondary publication admission: {other:?}"),
+    }
+
+    let old_a_fields: Vec<_> = [&primary, &secondary]
+        .into_iter()
+        .flat_map(|screen| screen.members.iter())
+        .filter_map(|slot| match &slot.member {
+            Member::Editor(editor) if editor.document() == DocumentId::A => Some(field(&tree, editor.root()).erase()),
+            _ => None,
+        })
+        .collect();
+    let before: Vec<_> = tree.iter_nodes().map(|(node, _)| (node, tree.any_widget_handle(node).unwrap())).collect();
+    let registrations = documents.registrations();
+    let drafts = documents.draft_count();
+    assert_eq!(command(&mut secondary, &mut app, &mut tree, publication.clone()), ActionOutcome::Handled);
+    let published = documents.snapshot(DocumentId::A);
+    assert_eq!(published.revision, original.revision + 1);
+    assert_eq!(published.text, original.text);
+    assert_eq!(documents.text_schema(DocumentId::A), TextSchema::Published);
+    assert_eq!(documents.text_schema(DocumentId::B), TextSchema::Editable);
+    assert_eq!(documents.snapshot(DocumentId::B), original_b);
+    assert_eq!(documents.draft(session).unwrap(), draft);
+    assert_eq!(documents.draft(b_session).unwrap(), b_draft);
+    assert_eq!(documents.registrations(), registrations);
+    assert_eq!(documents.draft_count(), drafts);
+    assert!(tree.resolve_widget(&text_field).is_ok(), "secondary never rewrites primary's field");
+
+    primary.update(&mut tree);
+    assert_eq!(primary.members[0].member.revision(), Some(original.revision), "property projection cannot claim an unreconciled schema");
+    let resident = tree.iter_nodes().count();
+    {
+        let _paint = PaintAuthorityGuard::enter();
+        let Member::Editor(editor) = &mut primary.members[0].member else {
+            unreachable!()
+        };
+        assert!(matches!(editor.reconcile_text_schema(&mut tree, TextSchema::Published, &published), Err(components::OpenError::Mount(_))));
+    }
+    assert_eq!(tree.iter_nodes().count(), resident);
+    assert!(tree.resolve_widget(&text_field).is_ok());
+    let field_slot = tree.resolve_widget(&slot).unwrap();
+    let extra = mount(&mut tree, field_slot, widget(Label::new("Schema topology witness")).capture()).unwrap();
+    context(&mut primary, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    let expected = format!("Field reconciliation refused for session {}: InvalidFieldSlot", session.serial());
+    let status = &primary.mounted.as_ref().unwrap().status;
+    assert_eq!(tree.read_widget(status, |label| label.text.clone()).unwrap(), expected);
+    assert_eq!(tree.resolve_widget(&text_field), Ok(text_node));
+    assert_eq!(primary.members[0].member.session(), session);
+    assert!(documents.current(session));
+    assert_eq!(documents.draft(session).unwrap(), draft);
+    assert_eq!(primary.members[0].member.revision(), Some(original.revision));
+    let extra_node = tree.resolve_widget(&extra).unwrap();
+    tree.remove_node(extra_node);
+    context(&mut primary, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert_eq!(primary.members[0].member.session(), session);
+    assert_eq!(primary.members[0].member.root(), &editor_root);
+    assert_eq!(primary.members[0].member.revision(), Some(published.revision));
+    assert!(documents.current(session));
+    assert_eq!(tree.resolve_widget(&text_field), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.iter_nodes().count(), before.len(), "only one field per affected editor is replaced");
+    for (node, handle) in &before {
+        if old_a_fields.contains(handle) {
+            assert_eq!(tree.resolve_widget(handle), Err(WidgetAccessError::RetiredMount));
+        } else {
+            assert_eq!(tree.resolve_widget(handle), Ok(*node), "editor, Summary, Buttons and all peers keep their exact mounts");
+        }
+    }
+
+    let children = tree.children(tree.resolve_widget(&slot).unwrap());
+    assert_eq!(children.len(), 1);
+    let label = tree.widget_handle::<Label>(children[0]).unwrap();
+    assert_eq!(tree.read_widget(&label, |label| label.text.clone()).unwrap(), format!("Published text: {}", original.text));
+    assert_eq!(tree.read_widget(&b_field, |field| field.text().to_owned()).unwrap(), b_draft.text);
+    let validation: Vec<_> = descendants(&tree, &editor_root)
+        .into_iter()
+        .filter_map(|node| tree.widget_handle::<Label>(node).ok())
+        .map(|handle| tree.read_widget(&handle, |label| label.text.clone()).unwrap())
+        .filter(|text| text.starts_with("Unsaved draft (base r1): "))
+        .collect();
+    assert_eq!(validation.len(), 1);
+    assert!(validation[0].starts_with(&format!("Unsaved draft (base r1): {}…", draft_text.chars().take(120).collect::<String>())));
+    assert_eq!(documents.accept(old_output), Err(DocumentError::SchemaReadOnly));
+    assert_eq!(
+        documents.accept(DraftOutput {
+            session,
+            document: DocumentId::B,
+            key,
+            text: "wrong subject".into()
+        }),
+        Err(DocumentError::WrongSubject)
+    );
+    input.emit("late old writer".into());
+    context(&mut primary, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert_eq!(documents.draft(session).unwrap(), draft);
+    assert_eq!(documents.apply(session), Err(DocumentError::SchemaReadOnly));
+    let old_apply = context(&mut primary, &mut app, &mut tree, |screen, cx| screen.execute_action(cx, &apply, &apply_subject));
+    assert!(matches!(old_apply, ActionOutcome::Rejected(ActionRefusal::Disabled(_))));
+    assert_eq!(documents.draft(session).unwrap(), draft);
+    assert_eq!(documents.snapshot(DocumentId::A), published);
+    assert!(matches!(command(&mut secondary, &mut app, &mut tree, publication), ActionOutcome::Rejected(ActionRefusal::Disabled(_))));
+    assert_eq!(documents.publish_text_schema(DocumentId::A), Err(DocumentError::SchemaReadOnly));
+    assert_eq!(documents.snapshot(DocumentId::A), published);
+
+    old_preview.publish();
+    context(&mut primary, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert_eq!(primary.notice, format!("Request {}: StaleRevision", old_preview.completion.ticket.serial));
+    assert_eq!(primary.runtime.ledger.borrow().outstanding(), 1);
+    assert!(primary.runtime.ledger.borrow().describe(session, DocumentId::A).contains("Preview none"));
+    old_job.publish();
+    context(&mut primary, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert_eq!(primary.runtime.ledger.borrow().jobs[0], Some(old_job.completion));
+    assert!(
+        primary
+            .runtime
+            .ledger
+            .borrow()
+            .describe(session, DocumentId::A)
+            .contains(&format!("Document job #{} @r1:", old_job.completion.ticket.serial))
+    );
+    assert_eq!(command(&mut primary, &mut app, &mut tree, components::PREVIEW.request(session.serial())), ActionOutcome::Handled);
+    let fresh = transport::tests::take(&route);
+    assert_eq!(fresh.completion.ticket.owner, Owner::Preview(session));
+    assert_eq!(fresh.completion.ticket.revision, published.revision);
+    fresh.publish();
+    context(&mut primary, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert_eq!(primary.notice, format!("Request {}: Accepted", fresh.completion.ticket.serial));
+    assert!(
+        primary
+            .runtime
+            .ledger
+            .borrow()
+            .describe(session, DocumentId::A)
+            .contains(&format!("Preview #{} @r2:", fresh.completion.ticket.serial))
+    );
+    assert_eq!(documents.draft(session).unwrap(), draft);
+    assert_eq!(documents.draft(b_session).unwrap(), b_draft);
+
+    assert_eq!(command(&mut primary, &mut app, &mut tree, components::CANCEL.request(session.serial())), ActionOutcome::Handled);
+    assert_eq!(documents.draft(session).unwrap().text, published.text.as_ref());
+    assert_eq!(documents.draft(session).unwrap().base_revision, published.revision);
+    assert!(tree.resolve_widget(&label).is_ok(), "Cancel never remounts the published field");
+    old_preview.finish();
+    old_job.finish();
+    fresh.finish();
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    context(&mut primary, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert_eq!(primary.runtime.ledger.borrow().outstanding(), 0);
+    assert!(primary.runtime.leases.borrow().is_empty());
+    assert_eq!(primary.runtime.ledger.borrow().remembered(), 3);
+    assert!(tree.resolve_widget(&b_root).is_ok());
+    assert_eq!(documents.draft(b_session).unwrap(), b_draft);
+    drop(route);
+    transport::tests::stop(Rc::try_unwrap(primary.runtime.transport.borrow_mut().take().unwrap()).ok().unwrap());
+}
+
+#[test]
 fn shared_windows_keep_distinct_forms_conflicts_and_global_component_slots() {
     let (mut primary, mut secondary, mut app, mut tree) = paired();
     assert!(Rc::ptr_eq(&primary.runtime, &secondary.runtime));

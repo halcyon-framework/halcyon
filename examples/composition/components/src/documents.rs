@@ -11,6 +11,12 @@ pub enum DocumentId {
     B,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextSchema {
+    Editable,
+    Published,
+}
+
 impl DocumentId {
     pub fn other(self) -> Self {
         match self {
@@ -80,6 +86,7 @@ pub enum DocumentError {
     Exhausted,
     Retired,
     WrongSubject,
+    SchemaReadOnly,
     TooLarge,
     Conflict { expected: u64, current: u64 },
 }
@@ -95,6 +102,9 @@ impl std::error::Error for DocumentError {}
 pub trait DocumentPort {
     fn open(&self, key: DraftKey, document: DocumentId) -> Result<EditorSession, DocumentError>;
     fn retire(&self, session: SessionId);
+    fn text_schema(&self, _: DocumentId) -> TextSchema {
+        TextSchema::Editable
+    }
 }
 
 /// An actual unavailable service implementation, usable by an ordinary caller.
@@ -116,6 +126,7 @@ struct Registration {
 
 struct State {
     documents: [Snapshot; 2],
+    schemas:   [TextSchema; 2],
     drafts:    BTreeMap<(DraftKey, DocumentId), Draft>,
     sessions:  BTreeMap<SessionId, Registration>,
     errors:    BTreeMap<SessionId, DocumentError>,
@@ -147,6 +158,7 @@ impl Documents {
                     text:     "Document B: a separate committed document.".into(),
                 },
             ],
+            schemas:   [TextSchema::Editable; 2],
             drafts:    BTreeMap::new(),
             sessions:  BTreeMap::new(),
             errors:    BTreeMap::new(),
@@ -156,6 +168,19 @@ impl Documents {
 
     pub fn snapshot(&self, document: DocumentId) -> Snapshot {
         self.0.borrow().documents[document as usize].clone()
+    }
+
+    pub fn publish_text_schema(&self, document: DocumentId) -> Result<Snapshot, DocumentError> {
+        let mut state = self.0.borrow_mut();
+        let index = document as usize;
+        if state.schemas[index] == TextSchema::Published {
+            return Err(DocumentError::SchemaReadOnly);
+        }
+
+        let revision = state.documents[index].revision.checked_add(1).ok_or(DocumentError::Exhausted)?;
+        state.documents[index].revision = revision;
+        state.schemas[index] = TextSchema::Published;
+        Ok(state.documents[index].clone())
     }
 
     fn register(state: &mut State, document: DocumentId, key: Option<DraftKey>) -> Result<SessionId, DocumentError> {
@@ -202,6 +227,9 @@ impl Documents {
         if entry.document != output.document || entry.key != Some(output.key) {
             return Err(DocumentError::WrongSubject);
         }
+        if state.schemas[output.document as usize] == TextSchema::Published {
+            return Err(DocumentError::SchemaReadOnly);
+        }
         if output.text.len() > TEXT_LIMIT {
             state.errors.insert(output.session, DocumentError::TooLarge);
             return Err(DocumentError::TooLarge);
@@ -214,11 +242,15 @@ impl Documents {
 
     pub fn apply(&self, session: SessionId) -> Result<Snapshot, DocumentError> {
         let mut state = self.0.borrow_mut();
+        let entry = *state.sessions.get(&session).ok_or(DocumentError::Retired)?;
+        let key = entry.key.ok_or(DocumentError::WrongSubject)?;
+        if state.schemas[entry.document as usize] == TextSchema::Published {
+            return Err(DocumentError::SchemaReadOnly);
+        }
+
         if let Some(error) = state.errors.get(&session) {
             return Err(*error);
         }
-        let entry = *state.sessions.get(&session).ok_or(DocumentError::Retired)?;
-        let key = entry.key.ok_or(DocumentError::WrongSubject)?;
         let draft = state.drafts[&(key, entry.document)].clone();
         let current = &state.documents[entry.document as usize];
         if draft.base_revision != current.revision {
@@ -261,6 +293,10 @@ impl Documents {
 }
 
 impl DocumentPort for Documents {
+    fn text_schema(&self, document: DocumentId) -> TextSchema {
+        self.0.borrow().schemas[document as usize]
+    }
+
     fn open(&self, key: DraftKey, document: DocumentId) -> Result<EditorSession, DocumentError> {
         let mut state = self.0.borrow_mut();
         let id = Self::register(&mut state, document, Some(key))?;

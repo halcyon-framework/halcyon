@@ -112,6 +112,7 @@ pub enum OpenError {
     Service(DocumentError),
     Access(WidgetAccessError),
     Action(ActionRefusal),
+    InvalidFieldSlot,
 }
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -158,12 +159,18 @@ struct Candidate {
     opening: WidgetHandle<Label>,
 }
 
+enum TextPresentation {
+    Editable(WidgetHandle<TextField>),
+    Published(WidgetHandle<Label>),
+}
+
 /// A document editor contains a Summary composition object; neither exposes
 /// private child handles. The host owns the document port and action provider.
 pub struct DocumentEditor {
     root:            WidgetHandle<Flex>,
     summary:         Summary,
-    input:           WidgetHandle<TextField>,
+    text_slot:       WidgetHandle<Flex>,
+    input:           TextPresentation,
     status:          WidgetHandle<Label>,
     validation:      WidgetHandle<Label>,
     buttons:         Vec<(WidgetHandle<Button>, ActionKey<u64>, u64)>,
@@ -221,7 +228,8 @@ impl DocumentEditor {
         };
         let heading = tree.resolve_widget(&opening)?;
         tree.remove_node(heading);
-        let result = Self::install(tree, node, root, session.clone());
+        let schema = port.text_schema(document);
+        let result = Self::install(tree, node, root, session.clone(), schema);
         if result.is_err() {
             port.retire(session.id);
             tree.remove_node(node);
@@ -229,7 +237,7 @@ impl DocumentEditor {
         result
     }
 
-    fn install(tree: &mut WidgetTree, node: NodeId, root: WidgetHandle<Flex>, session: EditorSession) -> Result<Self, OpenError> {
+    fn install(tree: &mut WidgetTree, node: NodeId, root: WidgetHandle<Flex>, session: EditorSession, schema: TextSchema) -> Result<Self, OpenError> {
         let summary = Summary::mount(
             tree,
             node,
@@ -238,10 +246,20 @@ impl DocumentEditor {
         )?;
         let binder = FormBinder::new();
         let text = binder.slot();
-        let input_port = DraftInput { writer: text.writer() };
-        let mut input = TextField::new().with_text(&session.draft.text);
-        input.set_on_change(move |value| input_port.emit(value.to_owned()));
-        let input = mount(tree, node, widget(input).capture())?;
+        let (text_slot, ()) = mount(tree, node, flex(Flex::column().with_align_items(Alignment::Stretch), ()).capture())?;
+        let slot = tree.resolve_widget(&text_slot)?;
+        let (input, displayed) = match schema {
+            TextSchema::Editable => {
+                let input_port = DraftInput { writer: text.writer() };
+                let mut input = TextField::new().with_text(&session.draft.text);
+                input.set_on_change(move |value| input_port.emit(value.to_owned()));
+                (TextPresentation::Editable(mount(tree, slot, widget(input).capture())?), session.draft.text.clone())
+            }
+            TextSchema::Published => {
+                let caption = format!("Published text: {}", session.snapshot.text);
+                (TextPresentation::Published(mount(tree, slot, widget(Label::new(&caption)).capture())?), caption)
+            }
+        };
         let (_, buttons) = mount(
             tree,
             node,
@@ -268,11 +286,11 @@ impl DocumentEditor {
         let status_text = "Ready · independent local draft".to_owned();
         let status = mount(tree, node, widget(Label::new(&status_text)).capture())?;
         let validation = mount(tree, node, widget(Label::new("")).capture())?;
-        let displayed = session.draft.text.clone();
 
         Ok(Self {
             root,
             summary,
+            text_slot,
             input,
             status,
             validation,
@@ -316,6 +334,57 @@ impl DocumentEditor {
         DraftInput { writer: self.text.writer() }
     }
 
+    pub fn text_schema(&self) -> TextSchema {
+        match self.input {
+            TextPresentation::Editable(_) => TextSchema::Editable,
+            TextPresentation::Published(_) => TextSchema::Published,
+        }
+    }
+
+    pub fn reconcile_text_schema(&mut self, tree: &mut WidgetTree, schema: TextSchema, snapshot: &Snapshot) -> Result<bool, OpenError> {
+        if snapshot.document != self.document() {
+            return Err(OpenError::Service(DocumentError::WrongSubject));
+        }
+        if schema == self.text_schema() {
+            return Ok(false);
+        }
+
+        let TextPresentation::Editable(previous) = &self.input else {
+            return Err(OpenError::Service(DocumentError::SchemaReadOnly));
+        };
+        let root = tree.resolve_widget(&self.root)?;
+        let slot = tree.resolve_widget(&self.text_slot)?;
+        let old = tree.resolve_widget(previous)?;
+        if tree.parent(slot) != Some(root) || tree.parent(old) != Some(slot) || tree.children(slot) != [old] {
+            return Err(OpenError::InvalidFieldSlot);
+        }
+
+        let caption = format!("Published text: {}", snapshot.text);
+        let candidate = mount(tree, slot, widget(Label::new(&caption)).capture())?;
+        let commit = (|| {
+            let root = tree.resolve_widget(&self.root)?;
+            let slot = tree.resolve_widget(&self.text_slot)?;
+            let old = tree.resolve_widget(previous)?;
+            let next = tree.resolve_widget(&candidate)?;
+            if tree.parent(slot) != Some(root) || tree.parent(old) != Some(slot) || tree.parent(next) != Some(slot) || tree.children(slot) != [old, next] {
+                return Err(OpenError::InvalidFieldSlot);
+            }
+
+            tree.remove_node(old);
+            Ok(())
+        })();
+        if let Err(error) = commit {
+            let next = tree.resolve_widget(&candidate)?;
+            tree.remove_node(next);
+            return Err(error);
+        }
+
+        self.input = TextPresentation::Published(candidate);
+        self.displayed = caption;
+        self.input_dirty = false;
+        Ok(true)
+    }
+
     pub fn drain(&mut self, cx: &ScreenContext<'_>) -> Option<DraftOutput> {
         let mut pending = None;
         // NOTE: The slot and writer belong to this incarnation's own binder.
@@ -334,14 +403,28 @@ impl DocumentEditor {
         let title = format!("Editor {} · {:?} · draft {}", self.session.id.serial(), self.session.document, self.session.key.slot());
         self.summary
             .project(tree, &title, &format!("Committed r{} · draft base r{}", value.snapshot.revision, value.draft.base_revision))?;
-        if value.input_error.is_none() && (self.input_dirty || self.displayed != value.draft.text) {
-            tree.update_widget(&self.input, |input, effects| {
+        if let TextPresentation::Editable(input) = &self.input
+            && value.input_error.is_none()
+            && (self.input_dirty || self.displayed != value.draft.text)
+        {
+            tree.update_widget(input, |input, effects| {
                 if input.text() != value.draft.text {
                     input.set_text(&value.draft.text);
                     effects.invalidate_layout();
                 }
             })?;
             self.displayed = value.draft.text.clone();
+            self.input_dirty = false;
+        }
+        if let TextPresentation::Published(label) = &self.input {
+            let caption = format!("Published text: {}", value.snapshot.text);
+            if self.displayed != caption {
+                tree.update_widget(label, |label, effects| {
+                    label.set_text(&caption);
+                    effects.invalidate_layout();
+                })?;
+                self.displayed = caption;
+            }
             self.input_dirty = false;
         }
         if self.status_text != value.status {
@@ -351,12 +434,20 @@ impl DocumentEditor {
             })?;
             self.status_text = value.status.clone();
         }
-        if self.validation_text != value.validation {
+        let validation = if self.text_schema() == TextSchema::Published && value.draft.text != value.snapshot.text.as_ref() {
+            let mut chars = value.draft.text.chars();
+            let preview: String = chars.by_ref().take(120).collect();
+            let ellipsis = if chars.next().is_some() { "…" } else { "" };
+            format!("Unsaved draft (base r{}): {preview}{ellipsis}{}", value.draft.base_revision, value.validation)
+        } else {
+            value.validation.clone()
+        };
+        if self.validation_text != validation {
             tree.update_widget(&self.validation, |label, effects| {
-                label.set_text(&value.validation);
+                label.set_text(&validation);
                 effects.invalidate_layout();
             })?;
-            self.validation_text = value.validation.clone();
+            self.validation_text = validation;
         }
         self.revision = Some(value.snapshot.revision);
         Ok(())

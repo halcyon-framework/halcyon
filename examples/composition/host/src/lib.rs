@@ -19,7 +19,7 @@ use halcyon::{
     widgets::scroll_area::ScrollArea,
 };
 use halcyon_composition_components::{
-    self as components, DocumentEditor, DocumentId, DocumentPort, DraftKey, EditorProjection, SessionId, Summary, UnavailableDocuments, VIEW_LIMIT,
+    self as components, DocumentEditor, DocumentId, DocumentPort, DraftKey, EditorProjection, SessionId, Summary, TextSchema, UnavailableDocuments, VIEW_LIMIT,
 };
 use model::Refusal;
 use runtime::Runtime;
@@ -33,6 +33,7 @@ const REOPEN: ActionKey<()> = ActionKey::unit(ActionId(7224));
 const THEME: ActionKey<()> = ActionKey::unit(ActionId(7225));
 const OPEN_WINDOW: ActionKey<()> = ActionKey::unit(ActionId(7226));
 const CLOSE_WINDOW: ActionKey<()> = ActionKey::unit(ActionId(7227));
+const PUBLISH_A: ActionKey<()> = ActionKey::unit(ActionId(7228));
 const HOST_ACTIONS: &[ActionDefinition] = &[
     ADD_A.definition("composition.add-a", "Add A", "Add an independent editor for A", "Composition"),
     ADD_B.definition("composition.add-b", "Add B", "Add an independent editor for B", "Composition"),
@@ -42,6 +43,7 @@ const HOST_ACTIONS: &[ActionDefinition] = &[
     THEME.definition("composition.theme", "Light / Dark", "Toggle the enclosing application's theme", "Composition"),
     OPEN_WINDOW.definition("composition.open-window", "Open window", "Open the retained secondary composition", "Composition"),
     CLOSE_WINDOW.definition("composition.close-window", "Close window", "Close this secondary or the primary's retained secondary", "Composition"),
+    PUBLISH_A.definition("composition.publish-a", "Publish A as read-only", "Publish document A's text schema without discarding drafts", "Composition"),
 ];
 
 enum Member {
@@ -417,6 +419,19 @@ impl CompositionScreen {
         true
     }
 
+    fn reconcile_fields(&mut self, tree: &mut WidgetTree) {
+        for slot in &mut self.members {
+            if let Member::Editor(editor) = &mut slot.member {
+                let schema = self.runtime.documents.text_schema(editor.document());
+                let snapshot = self.runtime.documents.snapshot(editor.document());
+                match editor.reconcile_text_schema(tree, schema, &snapshot) {
+                    Ok(changed) => self.actions_dirty |= changed,
+                    Err(error) => self.notice = format!("Field reconciliation refused for session {}: {error}", editor.session().serial()),
+                }
+            }
+        }
+    }
+
     fn project(&mut self, tree: &mut WidgetTree) {
         if let Some(mounted) = &self.mounted
             && let Err(error) = tree.resolve_widget(&mounted.root)
@@ -430,6 +445,11 @@ impl CompositionScreen {
                 continue;
             }
             let document = slot.member.document();
+            if let Member::Editor(editor) = &slot.member
+                && editor.text_schema() != self.runtime.documents.text_schema(document)
+            {
+                continue;
+            }
             let snapshot = self.runtime.documents.snapshot(document);
             let session = slot.member.session();
             let result = match &mut slot.member {
@@ -571,6 +591,9 @@ impl Screen for CompositionScreen {
                                 if self.role == Role::Primary {
                                     buttons.push((scope.mount(widget(Button::with_text("Open window")).capture())?, OPEN_WINDOW));
                                 }
+                                if self.role == Role::Secondary {
+                                    buttons.push((scope.mount(widget(Button::with_text("Publish A as read-only")).capture())?, PUBLISH_A));
+                                }
                                 if self.role != Role::Single {
                                     buttons.push((scope.mount(widget(Button::with_text("Close window")).capture())?, CLOSE_WINDOW));
                                 }
@@ -643,17 +666,22 @@ impl Screen for CompositionScreen {
                 return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
             }
             let refusal = if components::PREVIEW.arguments(request).is_some() {
-                self.capacity()
-                    .err()
-                    .map(|e| format!("{e:?}"))
-                    .or_else(|| self.runtime.documents.input_error(session).map(|e| e.to_string()))
-            } else if components::APPLY.arguments(request).is_some() {
-                self.runtime.documents.input_error(session).map(|e| e.to_string()).or_else(|| {
-                    self.runtime.documents.draft(session).ok().and_then(|draft| {
-                        (draft.base_revision != self.runtime.documents.snapshot(member.document()).revision)
-                            .then(|| "Draft revision conflict; Cancel restores current committed text".into())
-                    })
+                self.capacity().err().map(|e| format!("{e:?}")).or_else(|| {
+                    (self.runtime.documents.text_schema(member.document()) == TextSchema::Editable)
+                        .then(|| self.runtime.documents.input_error(session).map(|e| e.to_string()))
+                        .flatten()
                 })
+            } else if components::APPLY.arguments(request).is_some() {
+                if self.runtime.documents.text_schema(member.document()) == TextSchema::Published {
+                    Some("Published text is read-only; Apply cannot commit this draft".into())
+                } else {
+                    self.runtime.documents.input_error(session).map(|e| e.to_string()).or_else(|| {
+                        self.runtime.documents.draft(session).ok().and_then(|draft| {
+                            (draft.base_revision != self.runtime.documents.snapshot(member.document()).revision)
+                                .then(|| "Draft revision conflict; Cancel restores current committed text".into())
+                        })
+                    })
+                }
             } else if (components::REMOVE.arguments(request).is_some() || components::RETARGET.arguments(request).is_some())
                 && (self.pending.len() >= 16
                     || self
@@ -678,6 +706,15 @@ impl Screen for CompositionScreen {
                 .map(|e| format!("{e:?}"))
                 .or_else(|| (!self.runtime.ledger.borrow().job_available(document)).then(|| "A document job is already pending".into()));
             (ActionSubject::new(document), refusal)
+        } else if PUBLISH_A.arguments(request).is_some() {
+            if self.role != Role::Secondary {
+                return ActionClaim::Absent;
+            }
+
+            (
+                ActionSubject::new(DocumentId::A),
+                (self.runtime.documents.text_schema(DocumentId::A) == TextSchema::Published).then(|| "A's text schema is already published".into()),
+            )
         } else if HOST_ACTIONS.iter().any(|definition| definition.id == request.id()) {
             let refusal = if OPEN_WINDOW.arguments(request).is_some() {
                 if self.role != Role::Primary {
@@ -772,6 +809,12 @@ impl Screen for CompositionScreen {
                     }
                 })
                 .map_err(|error| format!("{error:?}"))
+        } else if PUBLISH_A.arguments(request).is_some() {
+            self.runtime
+                .documents
+                .publish_text_schema(DocumentId::A)
+                .map(|snapshot| self.notice = format!("Published A text as read-only at r{}; local fields reconcile at settlement", snapshot.revision))
+                .map_err(|error| error.to_string())
         } else if OPEN_WINDOW.arguments(request).is_some() {
             let screen = Self::with_runtime(Rc::clone(&self.runtime), Role::Secondary);
             match cx.open_window(WindowOptions::new("Composition - secondary", 820, 640), screen) {
@@ -812,6 +855,13 @@ impl Screen for CompositionScreen {
         };
         self.actions_dirty = true;
         self.runtime.changed();
+        if PUBLISH_A.arguments(request).is_some() && result.is_ok() {
+            match self.receipt_wake.as_ref().map(UiWakeHandle::wake) {
+                Some(Ok(())) => (),
+                Some(Err(error)) => self.notice.push_str(&format!("; peer wake refused: {error}")),
+                None => self.notice.push_str("; peer wake unavailable"),
+            }
+        }
         match result {
             Ok(()) => ActionOutcome::Handled,
             Err(error) => {
@@ -832,6 +882,7 @@ impl Screen for CompositionScreen {
             self.actions_dirty = true;
         }
         if let Some(tree) = cx.tree.as_deref_mut() {
+            self.reconcile_fields(tree);
             self.project(tree);
         }
         self.publish_actions(cx);
