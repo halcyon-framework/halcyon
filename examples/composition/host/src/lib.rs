@@ -6,8 +6,11 @@ mod transport;
 
 use halcyon::{
     core::{
-        app::{ActionBindingError, AppConfig, Screen, ScreenContext, ScreenFrameContext, UiWakeHandle, WindowOptions, WindowViewHandle, WindowViewStatus},
-        composition::{build, flex, scroll_area, try_mount_flex, widget},
+        app::{
+            ActionBindingError, AppConfig, AppContext, Screen, ScreenContext, ScreenFrameContext, UiWakeHandle, WindowOptions, WindowViewHandle,
+            WindowViewStatus,
+        },
+        composition::{build, flex, scroll_area, try_mount_flex_under, widget},
         layout::{Alignment, EdgeInsets, FlexParams},
         widget_tree::{WidgetAccessError, WidgetHandle, WidgetTree},
     },
@@ -211,16 +214,16 @@ impl CompositionScreen {
         }
     }
 
-    fn install(&mut self, cx: &mut ScreenFrameContext<'_>, index: u8, kind: Kind) -> Result<(), String> {
+    fn install(&mut self, app: &mut AppContext, tree: &mut WidgetTree, parent: &WidgetHandle<Flex>, index: u8, kind: Kind) -> Result<(), String> {
         if !self.role.slots().contains(&index) || self.members.iter().any(|slot| slot.index == index) {
             return Err("Component capacity reached".into());
         }
         let member = match kind {
             Kind::Editor(document) => {
                 let key = DraftKey::new(index).map_err(|error| error.to_string())?;
-                let mut editor = DocumentEditor::mount(cx.tree, cx.parent_node, &self.runtime.documents, key, document).map_err(|error| error.to_string())?;
-                if let Err(error) = editor.bind_actions(cx.app, cx.tree) {
-                    return Err(match editor.remove(cx.tree) {
+                let mut editor = DocumentEditor::mount_under(tree, parent, &self.runtime.documents, key, document).map_err(|error| error.to_string())?;
+                if let Err(error) = editor.bind_actions(app, tree) {
+                    return Err(match editor.remove(tree) {
                         Ok(()) | Err(WidgetAccessError::RetiredMount) => {
                             self.runtime.documents.retire(editor.session());
                             format!("Action binding refused: {error:?}")
@@ -231,23 +234,25 @@ impl CompositionScreen {
                 Member::Editor(editor)
             }
             Kind::Summary(document) => {
-                let session = self.runtime.documents.open_summary(document).map_err(|error| error.to_string())?;
+                let mut admitted = None;
                 let result = (|| {
-                    let (root, summary, remove) =
-                        try_mount_flex(cx.tree, cx.parent_node, Flex::column().with_spacing(6.0).with_padding(EdgeInsets::all(10.0)), |scope, root| {
+                    let (root, summary, remove, session) =
+                        try_mount_flex_under(tree, parent, Flex::column().with_spacing(6.0).with_padding(EdgeInsets::all(10.0)), |scope, root| {
+                            let session = self.runtime.documents.open_summary(document).map_err(components::OpenError::Service)?;
+                            admitted = Some(session);
                             let summary =
                                 Summary::mount_in(scope, &format!("Summary {} · {document:?}", session.serial()), "Waiting for committed projection")?;
                             let remove = scope.mount(widget(Button::with_text("Remove summary")).capture())?;
-                            Ok::<_, components::OpenError>((root, summary, remove))
+                            Ok::<_, components::OpenError>((root, summary, remove, session))
                         })?;
 
-                    if let Err(error) = cx.app.bind_action_button_handle(
-                        cx.tree,
+                    if let Err(error) = app.bind_action_button_handle(
+                        tree,
                         &remove,
                         ActionExposure::new(components::REMOVE.request(session.serial()), ActionTarget::contextual()),
                     ) {
-                        let node = cx.tree.resolve_widget(&root)?;
-                        cx.tree.remove_node(node);
+                        let node = tree.resolve_widget(&root)?;
+                        tree.remove_node(node);
                         return Err(match error {
                             ActionBindingError::Access(error) => components::OpenError::Access(error),
                             ActionBindingError::Refused(error) => components::OpenError::Action(error),
@@ -264,7 +269,9 @@ impl CompositionScreen {
                 match result {
                     Ok(member) => member,
                     Err(error) => {
-                        self.runtime.documents.retire(session);
+                        if let Some(session) = admitted {
+                            self.runtime.documents.retire(session);
+                        }
                         return Err(error.to_string());
                     }
                 }
@@ -335,12 +342,13 @@ impl CompositionScreen {
             Structural::Fail => {
                 let index = self.free_slot().ok_or_else(|| "Seven components are already mounted".to_owned())?;
                 let tree = cx.tree.as_deref_mut().ok_or_else(|| "No structural tree".to_owned())?;
-                let parent = tree
-                    .resolve_widget(&self.mounted.as_ref().ok_or_else(|| "Not mounted".to_owned())?.content)
-                    .map_err(|e| e.to_string())?;
-                match DocumentEditor::mount(tree, parent, &UnavailableDocuments, DraftKey::new(index).map_err(|e| e.to_string())?, DocumentId::A) {
+                let parent = self.mounted.as_ref().ok_or_else(|| "Not mounted".to_owned())?.content.clone();
+                match DocumentEditor::mount_under(tree, &parent, &UnavailableDocuments, DraftKey::new(index).map_err(|e| e.to_string())?, DocumentId::A) {
                     Err(error) => {
-                        self.notice = format!("Open refused after candidate installation: {error}");
+                        self.notice = match error {
+                            components::OpenError::Service(_) => format!("Open refused after candidate installation: {error}"),
+                            _ => format!("Open refused: {error}"),
+                        };
                         return Ok(());
                     }
                     Ok(mut editor) => {
@@ -353,18 +361,8 @@ impl CompositionScreen {
             }
         };
         let tree = cx.tree.as_deref_mut().ok_or_else(|| "No structural tree".to_owned())?;
-        let parent = tree
-            .resolve_widget(&self.mounted.as_ref().ok_or_else(|| "Not mounted".to_owned())?.content)
-            .map_err(|e| e.to_string())?;
-        self.install(
-            &mut ScreenFrameContext {
-                app: cx.app,
-                tree,
-                parent_node: parent,
-            },
-            index,
-            kind,
-        )
+        let parent = self.mounted.as_ref().ok_or_else(|| "Not mounted".to_owned())?.content.clone();
+        self.install(cx.app, tree, &parent, index, kind)
     }
 
     fn capacity(&self) -> Result<(), Refusal> {
@@ -608,10 +606,9 @@ impl Screen for CompositionScreen {
                 .bind_action_button_handle(cx.tree, &button, ActionExposure::new(key.request(()), ActionTarget::contextual()))
                 .expect("ordinary toolbar action Button");
         }
-        let content_node = cx.tree.resolve_widget(&content).expect("new dynamic parent");
         self.mounted = Some(Mounted {
             root,
-            content,
+            content: content.clone(),
             status,
             metrics,
             projected_status: "Ready".into(),
@@ -619,15 +616,7 @@ impl Screen for CompositionScreen {
         });
         let views = self.runtime.selection(self.role);
         for (index, kind) in views {
-            let result = self.install(
-                &mut ScreenFrameContext {
-                    app:         cx.app,
-                    tree:        cx.tree,
-                    parent_node: content_node,
-                },
-                index,
-                kind,
-            );
+            let result = self.install(cx.app, cx.tree, &content, index, kind);
             if let Err(error) = result {
                 self.notice = error;
             }

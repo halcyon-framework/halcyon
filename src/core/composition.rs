@@ -1108,10 +1108,15 @@ impl std::error::Error for MountError {
     }
 }
 
-fn check_mount_admission(tree: &WidgetTree, parent: NodeId) -> Result<(), MountError> {
+fn check_mount_phase() -> Result<(), MountError> {
     if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
         return Err(MountError::WrongPhase);
     }
+    Ok(())
+}
+
+fn check_mount_admission(tree: &WidgetTree, parent: NodeId) -> Result<(), MountError> {
+    check_mount_phase()?;
     if tree.node(parent).is_none() {
         return Err(MountError::ParentMissing { parent });
     }
@@ -1141,6 +1146,37 @@ where
     E: From<MountError>,
 {
     check_mount_admission(tree, parent).map_err(E::from)?;
+    install_fallible_flex(tree, parent, layout, body)
+}
+
+/// Construct beneath the exact live Flex under HAL-408 section 26.
+///
+/// Layout/Paint refusal precedes checked parent access, and both precede the
+/// body. Candidate cleanup and application-owned results match [`try_mount_flex`].
+/// The caller still owns the lawful structural boundary and child placement.
+pub fn try_mount_flex_under<O, E>(
+    tree: &mut WidgetTree,
+    parent: &WidgetHandle<Flex>,
+    layout: Flex,
+    body: impl FnOnce(&mut MountScope<'_>, WidgetHandle<Flex>) -> Result<O, E>,
+) -> Result<O, E>
+where
+    E: From<MountError> + From<WidgetAccessError>,
+{
+    check_mount_phase().map_err(E::from)?;
+    let parent = tree.resolve_widget(parent).map_err(E::from)?;
+    install_fallible_flex(tree, parent, layout, body)
+}
+
+fn install_fallible_flex<O, E>(
+    tree: &mut WidgetTree,
+    parent: NodeId,
+    layout: Flex,
+    body: impl FnOnce(&mut MountScope<'_>, WidgetHandle<Flex>) -> Result<O, E>,
+) -> Result<O, E>
+where
+    E: From<MountError>,
+{
     let installed = private::Sealed::install(flex(layout, ()).capture(), private::Install::ordinary(tree, parent)).map_err(E::from)?;
     let result = body(&mut MountScope { tree, parent: installed.node }, installed.output.0);
     if result.is_err() {

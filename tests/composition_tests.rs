@@ -4,7 +4,7 @@ use halcyon::{
     core::{
         composition::{
             Mount, MountError, ReplaceError, build, button, console, flex, group_box, list_view, modal_frame, mount, property_editor, replace_single_child,
-            scroll_area, split_pane, tree_view, try_mount_flex, widget,
+            scroll_area, split_pane, tree_view, try_mount_flex, try_mount_flex_under, widget,
         },
         layout::{Axis, Constraints, FlexParams, LayoutResult},
         math::RectF,
@@ -637,6 +637,7 @@ fn component(caption: &str, external: External) -> impl Mount<Output = Component
 #[derive(Debug, PartialEq, Eq)]
 enum ConstructionFailure {
     Mount(MountError),
+    Access(WidgetAccessError),
     Service(String),
 }
 
@@ -644,6 +645,112 @@ impl From<MountError> for ConstructionFailure {
     fn from(error: MountError) -> Self {
         Self::Mount(error)
     }
+}
+
+impl From<WidgetAccessError> for ConstructionFailure {
+    fn from(error: WidgetAccessError) -> Self {
+        Self::Access(error)
+    }
+}
+
+#[test]
+fn try_mount_flex_under_retains_parent_peers_and_typed_failure() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let (parent, (peer,)) = mount(&mut tree, root, flex(Flex::column(), (widget(Label::new("Peer")).capture(),)).capture()).unwrap();
+    let parent_node = tree.resolve_widget(&parent).unwrap();
+    let peer_node = tree.resolve_widget(&peer).unwrap();
+    let calls = Cell::new(0);
+    let (candidate, (nested, (label,))) = try_mount_flex_under(&mut tree, &parent, Flex::row(), |scope, root| {
+        calls.set(calls.get() + 1);
+        let nested = scope.mount(flex(Flex::column(), (widget(Label::new("Ready")).capture(),)).capture())?;
+        Ok::<_, ConstructionFailure>((root, nested))
+    })
+    .unwrap();
+    let candidate_node = tree.resolve_widget(&candidate).unwrap();
+    assert_eq!(calls.get(), 1);
+    assert_eq!(tree.children(parent_node), [peer_node, candidate_node]);
+    assert_eq!(tree.children(candidate_node), [tree.resolve_widget(&nested).unwrap()]);
+    assert_eq!(tree.children(tree.resolve_widget(&nested).unwrap()), [tree.resolve_widget(&label).unwrap()]);
+    assert_eq!(tree.read_widget(&label, |label| label.text.clone()).unwrap(), "Ready");
+
+    let probe = External::new();
+    let lifetime = (probe.mounts.clone(), probe.unmounts.clone(), probe.drops.clone());
+    let mut failed_root = None;
+    let mut failed_leaf = None;
+    let residents = tree.node_count();
+    tree.drain_pending_removals();
+    let failure = try_mount_flex_under(&mut tree, &parent, Flex::row(), |scope, root| {
+        calls.set(calls.get() + 1);
+        failed_root = Some(root);
+        failed_leaf = Some(scope.mount(widget(probe).capture())?);
+        Err::<(), _>(ConstructionFailure::Service("Original live-parent refusal".into()))
+    });
+    assert_eq!(failure, Err(ConstructionFailure::Service("Original live-parent refusal".into())));
+    assert_eq!(calls.get(), 2);
+    assert_eq!(tree.resolve_widget(&failed_root.unwrap()), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&failed_leaf.unwrap()), Err(WidgetAccessError::RetiredMount));
+    assert_eq!((lifetime.0.get(), lifetime.1.get(), lifetime.2.get()), (1, 1, 1));
+    let removed = tree.drain_pending_removals();
+    assert_eq!(removed.len(), 2);
+    assert_ne!(removed[0], removed[1]);
+    assert_eq!(tree.node_count(), residents);
+    assert_eq!(tree.resolve_widget(&parent), Ok(parent_node));
+    assert_eq!(tree.resolve_widget(&peer), Ok(peer_node));
+    assert_eq!(tree.children(parent_node), [peer_node, candidate_node]);
+    assert_eq!(tree.read_widget(&peer, |label| label.text.clone()).unwrap(), "Peer");
+    assert_eq!(tree.read_widget(&label, |label| label.text.clone()).unwrap(), "Ready");
+}
+
+#[test]
+fn try_mount_flex_under_qualifies_phase_tree_and_recycled_parent_before_body() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let (parent, ()) = mount(&mut tree, root, flex(Flex::column(), ()).capture()).unwrap();
+    let parent_node = tree.resolve_widget(&parent).unwrap();
+    let mut other = WidgetTree::new();
+    let other_root = other.create_root(Box::new(Flex::column()), None, 0);
+    let (foreign, ()) = mount(&mut other, other_root, flex(Flex::column(), ()).capture()).unwrap();
+    assert_eq!(other.resolve_widget(&foreign).unwrap(), parent_node);
+    let (retired, ()) = mount(&mut tree, root, flex(Flex::row(), ()).capture()).unwrap();
+    let retired_node = tree.resolve_widget(&retired).unwrap();
+    tree.remove_node(retired_node);
+    let (successor, (leaf,)) = mount(&mut tree, root, flex(Flex::column(), (widget(Label::new("Successor peer")).capture(),)).capture()).unwrap();
+    assert_eq!(tree.resolve_widget(&successor), Ok(retired_node));
+    let baseline: Vec<_> = tree.iter_nodes().map(|(node, widget)| (node, widget.widget().id())).collect();
+    let other_count = other.node_count();
+    let calls = Cell::new(0);
+    tree.drain_pending_removals();
+    for paint in [false, true] {
+        let body = |_: &mut halcyon::core::composition::MountScope<'_>, _| {
+            calls.set(calls.get() + 1);
+            Ok::<_, ConstructionFailure>(())
+        };
+        let result = if paint {
+            let _paint = PaintAuthorityGuard::enter();
+            try_mount_flex_under(&mut tree, &foreign, Flex::column(), body)
+        } else {
+            let _layout = LayoutAuthorityGuard::enter();
+            try_mount_flex_under(&mut tree, &foreign, Flex::column(), body)
+        };
+        assert_eq!(result, Err(ConstructionFailure::Mount(MountError::WrongPhase)));
+    }
+    for (handle, error) in [(&foreign, WidgetAccessError::WrongTree), (&retired, WidgetAccessError::RetiredMount)] {
+        assert_eq!(
+            try_mount_flex_under(&mut tree, handle, Flex::row(), |_, _| {
+                calls.set(calls.get() + 1);
+                Ok::<_, ConstructionFailure>(())
+            }),
+            Err(ConstructionFailure::Access(error))
+        );
+    }
+    assert_eq!(calls.get(), 0, "no application body or service admission");
+    assert_eq!(tree.iter_nodes().map(|(node, widget)| (node, widget.widget().id())).collect::<Vec<_>>(), baseline);
+    assert_eq!(other.node_count(), other_count);
+    assert!(tree.drain_pending_removals().is_empty());
+    assert_eq!(tree.resolve_widget(&parent), Ok(parent_node));
+    assert_eq!(tree.resolve_widget(&successor), Ok(retired_node));
+    assert_eq!(tree.read_widget(&leaf, |label| label.text.clone()).unwrap(), "Successor peer");
 }
 
 #[test]

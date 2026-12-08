@@ -1753,3 +1753,57 @@ session compensation on later construction failure. Qualify through
 real nested typed refusal, a successful nested construction with least
 scope, pre-body admission refusal, and the original SRW failure and
 recovery with established peers intact.
+
+## 26. Application-typed Flex construction beneath a live Flex handle
+
+**Status: Binding, additive composition operation (2026-12-08).** The separate
+Composition host already captures the ordinary Flex inside its ScrollArea.
+Adding and reopening independently constructed children in that existing
+container must not require the consumer to translate the parent handle into
+a recyclable NodeId or manufacture a screen construction context.
+
+In the existing `halcyon::core::composition` module:
+
+```rust
+pub fn try_mount_flex_under<O, E>(
+    tree: &mut WidgetTree,
+    parent: &WidgetHandle<Flex>,
+    layout: Flex,
+    body: impl FnOnce(&mut MountScope<'_>, WidgetHandle<Flex>) -> Result<O, E>,
+) -> Result<O, E>
+where
+    E: From<MountError> + From<WidgetAccessError>;
+```
+
+Refuse Layout or Paint first, reporting the existing `MountError::WrongPhase`
+through `E::from`. Then resolve the exact parent handle through HAL-407 on
+this tree and convert any actual access refusal through `E::from`. A
+foreign, retired, replaced or unavailable parent never creates a candidate
+or invokes the body. No successor occupying a recycled node slot is admitted
+through the original handle. The caller still owns the lawful structural
+boundary and the ordinary dynamic child placement. A handle confers no
+extra frame phase, interaction-domain, window or required-role authority.
+
+Reuse section 25's ordinary captured Flex installation, synchronous limited
+MountScope, candidate removal and return behavior on the checked direct
+parent. The parent and all pre-existing children remain in place. Do not
+replace an existing child, expose a NodeId, publish an unqualified candidate,
+or grant arbitrary tree access from the body. The caller's successful owned
+output or returned application error is preserved unchanged. Ordinary tree
+removal owns only the failed candidate subtree. The framework never retires
+an application resource, compensates an external effect or catches a panic.
+The existing NodeId entry and nested scope entry retain their contracts.
+
+Use this entry for the current Composition host's initial and later dynamic
+editor and readout construction, including the existing unavailable-service
+witness. Preserve the existing editor constructor's callers by retaining its
+NodeId entry and using the same body in its checked-parent entry. A failed
+parent qualification must not enter the application service for either
+component. Keep app-owned compensation, action binding, attach, publication,
+retirement and draft/session semantics with their existing owners.
+
+Qualify phase precedence, wrong-tree and retired/recycled-parent refusal
+before the body, normal child mounting beneath a live existing parent and
+returned-error cleanup with the parent and established peers still resident.
+Exercise the real host's Add, Remove, Reopen and service-refusal path without
+recreating the Screen or the ScrollArea content. No new input or visual policy.

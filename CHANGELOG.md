@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Mounting beneath retained Flex handles** - Construct SRW children through a checked live parent while preserving application errors, existing peers and resource ownership.
+
 - **Application-typed composition failures** - Build a Flex through a scoped fallible mount, preserving the caller's error and retiring only its failed candidate. The Composition editor uses it for real document service admission.
 
 - **Checked single-child replacement** - Replace one mounted child in an ordinary Flex using typed handles and a shared composition recipe. Keep the old child on refusal, retire it on success, and return the new recipe's owned result.
