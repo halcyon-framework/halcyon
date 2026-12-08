@@ -61,21 +61,56 @@ fn actual_candidate_has_a_child_before_service_failure_and_cleans_only_itself() 
     let neighbor = Summary::mount(&mut tree, parent, "Neighbor", "retained").unwrap();
     let baseline: Vec<_> = tree.iter_nodes().map(|(id, node)| (id, node.widget().id())).collect();
 
-    // Pause between the two private stages used by the public constructor.
-    let candidate = DocumentEditor::begin(&mut tree, parent).unwrap();
-    let root = candidate.root.clone();
-    let child = candidate.opening.clone();
-    assert!(tree.resolve_widget(&child).is_ok());
-    assert_eq!(tree.iter_nodes().count(), baseline.len() + 2);
-    let failed = DocumentEditor::finish(&mut tree, &UnavailableDocuments, DraftKey::new(0).unwrap(), DocumentId::A, candidate);
+    tree.drain_pending_removals();
+    let failed = DocumentEditor::mount(&mut tree, parent, &UnavailableDocuments, DraftKey::new(0).unwrap(), DocumentId::A);
     assert!(matches!(failed, Err(OpenError::Service(DocumentError::Unavailable))));
-    assert_eq!(tree.resolve_widget(&root), Err(WidgetAccessError::RetiredMount));
-    assert_eq!(tree.resolve_widget(&child), Err(WidgetAccessError::RetiredMount));
+    let removed = tree.drain_pending_removals();
+    assert_eq!(removed.len(), 2, "the actual editor and actual Summary roots");
+    assert_ne!(removed[0], removed[1]);
+    assert!(removed.iter().all(|id| tree.find_by_id(*id).is_none()));
     assert_eq!(tree.iter_nodes().map(|(id, node)| (id, node.widget().id())).collect::<Vec<_>>(), baseline);
     assert_eq!(documents.registrations(), 0);
     assert!(tree.resolve_widget(neighbor.root()).is_ok());
-    assert!(DocumentEditor::mount(&mut tree, parent, &UnavailableDocuments, DraftKey::new(0).unwrap(), DocumentId::A).is_err());
+    assert!(matches!(
+        DocumentEditor::mount(&mut tree, parent, &UnavailableDocuments, DraftKey::new(0).unwrap(), DocumentId::A),
+        Err(OpenError::Service(DocumentError::Unavailable))
+    ));
     assert_eq!(tree.iter_nodes().count(), baseline.len());
+    let removed = tree.drain_pending_removals();
+    assert_eq!(removed.len(), 2);
+    assert_ne!(removed[0], removed[1]);
+    assert!(removed.iter().all(|id| tree.find_by_id(*id).is_none()));
+    assert_eq!(tree.iter_nodes().map(|(id, node)| (id, node.widget().id())).collect::<Vec<_>>(), baseline);
+    assert_eq!(documents.registrations(), 0);
+    assert!(tree.resolve_widget(neighbor.root()).is_ok());
+}
+
+#[test]
+fn pending_session_retires_only_untransferred_admission() {
+    let documents = Documents::new();
+    let key = DraftKey::new(0).unwrap();
+    let session = documents.open(key, DocumentId::A).unwrap();
+    let retired = session.id;
+    {
+        let pending = PendingSession::new(&documents, session);
+        assert_eq!(pending.session().id, retired);
+        assert_eq!(documents.registrations(), 1);
+    }
+    assert_eq!(documents.registrations(), 0);
+    assert_eq!(documents.draft(retired), Err(DocumentError::Retired));
+    assert_eq!(documents.draft_count(), 1, "session retirement does not discard the owned draft");
+
+    let mut tree = WidgetTree::new();
+    let parent = tree.create_root(Box::new(Flex::column()), None, 0);
+    let mut editor = DocumentEditor::mount(&mut tree, parent, &documents, key, DocumentId::A).unwrap();
+    assert_ne!(editor.session(), retired);
+    assert_eq!(documents.registrations(), 1, "the real constructor transferred its session");
+    assert!(documents.draft(editor.session()).is_ok());
+    assert!(tree.resolve_widget(editor.root()).is_ok());
+    documents.retire(editor.session());
+    editor.remove(&mut tree).unwrap();
+    assert_eq!(documents.registrations(), 0);
+    assert_eq!(tree.iter_nodes().count(), 1);
 }
 
 #[test]

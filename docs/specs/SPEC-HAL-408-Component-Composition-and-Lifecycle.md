@@ -1684,3 +1684,72 @@ Qualify refusal before installation, partial installation cleanup,
 success with retained owner and peers, and ordinary old-mount retirement.
 Exercise the existing native two-window publication through presentation
 in the inactive primary without input in that window.
+
+## 25. Application-typed failure in a scoped Flex mount
+
+**Status: Binding, additive composition operation (2026-12-08).** The
+independent DocumentEditor must be able to fail service admission after
+its real candidate and an actual child exist. The existing scoped
+construction can roll back its own MountError, but the application must
+not translate a service refusal into a fake tree error or manually
+remove the candidate to preserve its typed error.
+
+In the existing `halcyon::core::composition` module:
+
+```rust
+pub fn try_mount_flex<O, E>(
+    tree: &mut WidgetTree,
+    parent: NodeId,
+    layout: Flex,
+    body: impl FnOnce(&mut MountScope<'_>, WidgetHandle<Flex>) -> Result<O, E>,
+) -> Result<O, E>
+where
+    E: From<MountError>;
+
+impl MountScope<'_> {
+    pub fn try_mount_flex<O, E>(
+        &mut self,
+        layout: Flex,
+        body: impl FnOnce(&mut MountScope<'_>, WidgetHandle<Flex>) -> Result<O, E>,
+    ) -> Result<O, E>
+    where
+        E: From<MountError>;
+}
+```
+
+This is a construction entry for an ordinary configured Flex with the
+existing default placement, not another tree, role-rebinding operation,
+registry or phase capability. As with `mount`, refuse Layout/Paint
+first and an absent parent second, before invoking the body. The caller
+still owns the lawful structural phase. Use ordinary captured Flex
+installation and its real candidate root. Convert an admission or
+capture refusal through `E::from` without invoking the body.
+
+After successful installation and capture, invoke the body once and
+synchronously with the same temporary child-only MountScope as in
+section 12 and the owned typed root handle. Section 12's construction
+source restriction is extended only to this entry. The nested method
+delegates to the same entry using its actual scoped parent. There is
+no tree access, scope escape, second installer, lifetime extension,
+new required-role policy, implicit capture of children or future
+re-execution. Child recipes and errors retain their ordinary meaning.
+
+Return the body's owned output unchanged on success. On a returned
+body error, remove the actual candidate root and its remaining
+descendants once through ordinary removal and return that same `E`.
+A nested refusal may be handled by its caller; then only that candidate
+is removed. Propagating the refusal also removes the enclosing failed
+candidate. Do not publish a candidate prematurely. Application-owned
+sessions and external effects retain their existing owners; this
+operation does not compensate them, catch panics or undo arbitrary
+effects.
+
+Use this operation at both the ordinary DocumentEditor root and its
+actual Summary child before the existing document service accepts or
+refuses. Preserve every final child role, order, appearance, publication
+and action binding. Remove the temporary opening Label and manual tree
+cleanup from the normal constructor while retaining application-owned
+session compensation on later construction failure. Qualify through
+real nested typed refusal, a successful nested construction with least
+scope, pre-body admission refusal, and the original SRW failure and
+recovery with established peers intact.

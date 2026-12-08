@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Application-typed composition failures** - Build a Flex through a scoped fallible mount, preserving the caller's error and retiring only its failed candidate. The Composition editor uses it for real document service admission.
+
 - **Checked single-child replacement** - Replace one mounted child in an ordinary Flex using typed handles and a shared composition recipe. Keep the old child on refusal, retire it on success, and return the new recipe's owned result.
 
 - **ScrollArea consumer API** - Opt in to horizontal scrolling in the shared recipe; the standalone SplitPane example uses it for the wide list and mounts its actual panels without replacement.

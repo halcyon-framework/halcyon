@@ -69,7 +69,7 @@ pub trait Children: private::SealedChildren {
 
 /// Temporary construction access to the actual containing Flex.
 ///
-/// Supplied only to [`build`], with no public tree access or constructor. Its
+/// Supplied to [`build`] and [`try_mount_flex`], with no public tree access or constructor. Its
 /// borrow cannot escape in the construction result:
 ///
 /// ```compile_fail
@@ -93,6 +93,14 @@ impl MountScope<'_> {
     /// the ordinary checked installation and candidate cleanup operation.
     pub fn mount<R: Mount>(&mut self, recipe: R) -> Result<R::Output, MountError> {
         mount(self.tree, self.parent, recipe)
+    }
+
+    /// Delegate an application-typed Flex construction under this actual scope.
+    pub fn try_mount_flex<O, E>(&mut self, layout: Flex, body: impl FnOnce(&mut MountScope<'_>, WidgetHandle<Flex>) -> Result<O, E>) -> Result<O, E>
+    where
+        E: From<MountError>,
+    {
+        try_mount_flex(self.tree, self.parent, layout, body)
     }
 }
 
@@ -1100,6 +1108,16 @@ impl std::error::Error for MountError {
     }
 }
 
+fn check_mount_admission(tree: &WidgetTree, parent: NodeId) -> Result<(), MountError> {
+    if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
+        return Err(MountError::WrongPhase);
+    }
+    if tree.node(parent).is_none() {
+        return Err(MountError::ParentMissing { parent });
+    }
+    Ok(())
+}
+
 /// Consume a recipe beneath the immediate current parent.
 ///
 /// Refuses Layout/Paint first, then an absent parent, before any installation.
@@ -1108,13 +1126,27 @@ impl std::error::Error for MountError {
 /// On a returned capture/child error, ordinary removal retires exactly this
 /// candidate and its descendants. Existing siblings remain installed.
 pub fn mount<R: Mount>(tree: &mut WidgetTree, parent: NodeId, recipe: R) -> Result<R::Output, MountError> {
-    if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
-        return Err(MountError::WrongPhase);
-    }
-    if tree.node(parent).is_none() {
-        return Err(MountError::ParentMissing { parent });
-    }
+    check_mount_admission(tree, parent)?;
     recipe.install(private::Install::ordinary(tree, parent)).map(|installed| installed.output)
+}
+
+/// Build an ordinary Flex with application-typed failure under HAL-408 section 25.
+pub fn try_mount_flex<O, E>(
+    tree: &mut WidgetTree,
+    parent: NodeId,
+    layout: Flex,
+    body: impl FnOnce(&mut MountScope<'_>, WidgetHandle<Flex>) -> Result<O, E>,
+) -> Result<O, E>
+where
+    E: From<MountError>,
+{
+    check_mount_admission(tree, parent).map_err(E::from)?;
+    let installed = private::Sealed::install(flex(layout, ()).capture(), private::Install::ordinary(tree, parent)).map_err(E::from)?;
+    let result = body(&mut MountScope { tree, parent: installed.node }, installed.output.0);
+    if result.is_err() {
+        tree.remove_node(installed.node);
+    }
+    result
 }
 
 /// A checked replacement refusal under HAL-408 section 24.
@@ -1200,7 +1232,7 @@ pub fn replace_single_child<P: Widget, W: Widget, R: Mount>(
 
 // Neither the installer nor an installed-root result can be constructed or
 // obtained by external callers. The sealed lowering has no unchecked public
-// entry point; all ordinary use goes through mount's owner/phase checks.
+// entry point; all ordinary use goes through the checked composition operations.
 mod private {
     use super::*;
 

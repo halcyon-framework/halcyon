@@ -4,7 +4,7 @@ use halcyon::{
     core::{
         composition::{
             Mount, MountError, ReplaceError, build, button, console, flex, group_box, list_view, modal_frame, mount, property_editor, replace_single_child,
-            scroll_area, split_pane, tree_view, widget,
+            scroll_area, split_pane, tree_view, try_mount_flex, widget,
         },
         layout::{Axis, Constraints, FlexParams, LayoutResult},
         math::RectF,
@@ -632,6 +632,157 @@ fn component(caption: &str, external: External) -> impl Mount<Output = Component
     flex(Flex::column().with_spacing(7.0), (widget(Label::new(caption)).capture().with_flex(FlexParams::fixed(23.0)), widget(external).capture()))
         .capture()
         .with_flex(FlexParams::flexible(1.0))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ConstructionFailure {
+    Mount(MountError),
+    Service(String),
+}
+
+impl From<MountError> for ConstructionFailure {
+    fn from(error: MountError) -> Self {
+        Self::Mount(error)
+    }
+}
+
+#[test]
+fn try_mount_flex_admission_precedes_root_and_body() {
+    let mut tree = WidgetTree::new();
+    let parent = tree.create_root(Box::new(Flex::column()), None, 0);
+    let missing = NodeId(usize::MAX);
+    let calls = Cell::new(0);
+    let mounts = Rc::new(Cell::new(0));
+    for paint in [false, true] {
+        let body = |scope: &mut halcyon::core::composition::MountScope<'_>, _| {
+            calls.set(calls.get() + 1);
+            let mut probe = External::new();
+            probe.mounts = mounts.clone();
+            scope.mount(widget(probe))?;
+            Ok::<_, ConstructionFailure>(())
+        };
+        let result = if paint {
+            let _paint = PaintAuthorityGuard::enter();
+            try_mount_flex(&mut tree, missing, Flex::row(), body)
+        } else {
+            let _layout = LayoutAuthorityGuard::enter();
+            try_mount_flex(&mut tree, parent, Flex::row(), body)
+        };
+        assert_eq!(result, Err(ConstructionFailure::Mount(MountError::WrongPhase)));
+    }
+    assert_eq!(
+        try_mount_flex(&mut tree, missing, Flex::column(), |_, _| {
+            calls.set(calls.get() + 1);
+            Ok::<_, ConstructionFailure>(())
+        }),
+        Err(ConstructionFailure::Mount(MountError::ParentMissing { parent: missing }))
+    );
+    assert_eq!((calls.get(), mounts.get()), (0, 0));
+    assert_eq!(tree.node_count(), 1);
+    assert!(tree.children(parent).is_empty());
+    assert!(tree.drain_pending_removals().is_empty());
+}
+
+#[test]
+fn try_mount_flex_nested_typed_refusal_can_propagate_or_be_handled() {
+    struct Output {
+        root:  WidgetHandle<Flex>,
+        label: WidgetHandle<Label>,
+        probe: WidgetHandle<External>,
+    }
+    let mut tree = WidgetTree::new();
+    let parent = tree.create_root(Box::new(Flex::column()), None, 0);
+    let peer = mount(&mut tree, parent, widget(Label::new("Peer")).capture()).unwrap();
+    let peer_node = tree.resolve_widget(&peer).unwrap();
+    let baseline = tree.node_count();
+    for propagate in [true, false] {
+        let outer = External::new();
+        let outer_lifetime = (outer.mounts.clone(), outer.unmounts.clone(), outer.drops.clone());
+        let inner = External::new();
+        let inner_lifetime = (inner.mounts.clone(), inner.unmounts.clone(), inner.drops.clone());
+        let mut outer_root = None;
+        let mut inner_root = None;
+        let mut inner_leaf = None;
+        let outer_calls = Cell::new(0);
+        let inner_calls = Cell::new(0);
+        let result = try_mount_flex(&mut tree, parent, Flex::column().with_spacing(9.0), |scope, root| {
+            outer_calls.set(outer_calls.get() + 1);
+            outer_root = Some(root.clone());
+            let probe = scope.mount(widget(outer).capture())?;
+            let refused = scope.try_mount_flex(Flex::row(), |scope, root| {
+                inner_calls.set(inner_calls.get() + 1);
+                inner_root = Some(root);
+                inner_leaf = Some(scope.mount(widget(inner).capture())?);
+                Err::<(), _>(ConstructionFailure::Service("Original owned refusal".into()))
+            });
+            if propagate {
+                refused?;
+            } else {
+                assert_eq!(refused, Err(ConstructionFailure::Service("Original owned refusal".into())));
+            }
+            let label = scope.mount(widget(Label::new("Ready")).capture())?;
+            Ok::<_, ConstructionFailure>(Output { root, label, probe })
+        });
+        assert_eq!((outer_calls.get(), inner_calls.get()), (1, 1));
+        assert_eq!(tree.resolve_widget(&inner_root.unwrap()), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&inner_leaf.unwrap()), Err(WidgetAccessError::RetiredMount));
+        assert_eq!((inner_lifetime.0.get(), inner_lifetime.1.get(), inner_lifetime.2.get()), (1, 1, 1));
+        let removed = tree.drain_pending_removals();
+        assert_eq!(removed.len(), if propagate { 4 } else { 2 });
+        assert_eq!(removed.iter().collect::<std::collections::HashSet<_>>().len(), removed.len());
+        if propagate {
+            assert_eq!(result.err(), Some(ConstructionFailure::Service("Original owned refusal".into())));
+            assert_eq!(tree.resolve_widget(&outer_root.unwrap()), Err(WidgetAccessError::RetiredMount));
+            assert_eq!((outer_lifetime.0.get(), outer_lifetime.1.get(), outer_lifetime.2.get()), (1, 1, 1));
+            assert_eq!(tree.children(parent), [peer_node]);
+            assert_eq!(tree.node_count(), baseline);
+        } else {
+            let output = result.ok().unwrap();
+            assert_eq!(Some(output.root.clone()), outer_root);
+            let root = tree.resolve_widget(&output.root).unwrap();
+            assert_eq!(tree.children(parent), [peer_node, root]);
+            assert_eq!(tree.children(root), [tree.resolve_widget(&output.probe).unwrap(), tree.resolve_widget(&output.label).unwrap()]);
+            assert_eq!(tree.read_widget(&output.label, |label| label.text.clone()).unwrap(), "Ready");
+            assert_eq!((outer_lifetime.0.get(), outer_lifetime.1.get(), outer_lifetime.2.get()), (1, 0, 0));
+            tree.remove_node(root);
+            assert_eq!((outer_lifetime.0.get(), outer_lifetime.1.get(), outer_lifetime.2.get()), (1, 1, 1));
+            assert_eq!(tree.drain_pending_removals().len(), 3);
+        }
+        assert_eq!(tree.resolve_widget(&peer), Ok(peer_node));
+        assert_eq!(tree.read_widget(&peer, |label| label.text.clone()).unwrap(), "Peer");
+    }
+}
+
+#[test]
+fn try_mount_flex_converts_child_capture_failure_and_cleans_once() {
+    let mut tree = WidgetTree::new();
+    let parent = tree.create_root(Box::new(Flex::row()), None, 0);
+    let peer = mount(&mut tree, parent, widget(Label::new("Peer")).capture()).unwrap();
+    let valid = External::new();
+    let valid_lifetime = (valid.mounts.clone(), valid.unmounts.clone(), valid.drops.clone());
+    let mut invalid = External::new();
+    invalid.refused_adapter = Some(Label::new("Refused"));
+    let invalid_lifetime = (invalid.mounts.clone(), invalid.unmounts.clone(), invalid.drops.clone());
+    let mut outer_root = None;
+    let mut leaf = None;
+    let result = try_mount_flex(&mut tree, parent, Flex::column(), |scope, root| {
+        outer_root = Some(root);
+        leaf = Some(scope.mount(widget(valid).capture())?);
+        scope.mount(flex(Flex::row(), (widget(invalid).capture(),)).capture())?;
+        Ok::<_, ConstructionFailure>(())
+    });
+    assert!(matches!(result, Err(ConstructionFailure::Mount(MountError::Access(WidgetAccessError::TypeMismatch { .. })))));
+    assert_eq!(tree.resolve_widget(&outer_root.unwrap()), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&leaf.unwrap()), Err(WidgetAccessError::RetiredMount));
+    for (mounted, unmounted, dropped) in [valid_lifetime, invalid_lifetime] {
+        assert_eq!((mounted.get(), unmounted.get(), dropped.get()), (1, 1, 1));
+    }
+    let removed = tree.drain_pending_removals();
+    assert_eq!(removed.len(), 4);
+    assert_eq!(removed.iter().collect::<std::collections::HashSet<_>>().len(), 4);
+    assert_eq!(tree.children(parent), [tree.resolve_widget(&peer).unwrap()]);
+    assert_eq!(tree.node_count(), 2);
+    assert_eq!(tree.read_widget(&peer, |label| label.text.clone()).unwrap(), "Peer");
 }
 
 #[test]

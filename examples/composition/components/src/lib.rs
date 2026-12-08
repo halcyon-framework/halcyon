@@ -20,7 +20,7 @@ pub use documents::*;
 use halcyon::{
     core::{
         app::{AppContext, ScreenContext},
-        composition::{MountError, ReplaceError, flex, mount, replace_single_child, widget},
+        composition::{MountError, MountScope, ReplaceError, flex, replace_single_child, try_mount_flex, widget},
         layout::{Alignment, EdgeInsets},
         widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
@@ -63,15 +63,16 @@ pub struct Summary {
 
 impl Summary {
     pub fn mount(tree: &mut WidgetTree, parent: NodeId, title: &str, value: &str) -> Result<Self, MountError> {
-        let (root, (heading, detail)) = mount(
-            tree,
-            parent,
-            flex(
-                Flex::column().with_spacing(4.0).with_align_items(Alignment::Stretch),
-                (widget(Label::new(title)).capture(), widget(Label::new(value)).capture()),
-            )
-            .capture(),
-        )?;
+        try_mount_flex(tree, parent, Self::layout(), |scope, root| Self::mount_values(scope, root, title, value))
+    }
+
+    fn layout() -> Flex {
+        Flex::column().with_spacing(4.0).with_align_items(Alignment::Stretch)
+    }
+
+    fn mount_values(scope: &mut MountScope<'_>, root: WidgetHandle<Flex>, title: &str, value: &str) -> Result<Self, MountError> {
+        let heading = scope.mount(widget(Label::new(title)).capture())?;
+        let detail = scope.mount(widget(Label::new(value)).capture())?;
         Ok(Self {
             root,
             title: heading,
@@ -164,14 +165,41 @@ impl DraftInput {
     }
 }
 
-struct Candidate {
-    root:    WidgetHandle<Flex>,
-    opening: WidgetHandle<Label>,
-}
-
 enum TextPresentation {
     Editable(WidgetHandle<TextField>),
     Published(WidgetHandle<Label>),
+}
+
+struct PendingSession<'a, P: DocumentPort> {
+    port:    &'a P,
+    session: Option<EditorSession>,
+}
+
+impl<'a, P: DocumentPort> PendingSession<'a, P> {
+    fn new(port: &'a P, session: EditorSession) -> Self {
+        Self { port, session: Some(session) }
+    }
+
+    fn session(&self) -> &EditorSession {
+        self.session.as_ref().expect("admitted session not yet transferred")
+    }
+
+    fn into_session(mut self) -> EditorSession {
+        self.session.take().expect("admitted session transferred exactly once")
+    }
+}
+
+impl<P: DocumentPort> Drop for PendingSession<'_, P> {
+    fn drop(&mut self) {
+        if let Some(session) = self.session.take() {
+            self.port.retire(session.id);
+        }
+    }
+}
+
+struct AdmittedSummary<'a, P: DocumentPort> {
+    summary: Summary,
+    pending: PendingSession<'a, P>,
 }
 
 /// A document editor contains a Summary composition object; neither exposes
@@ -196,124 +224,91 @@ pub struct DocumentEditor {
 
 impl DocumentEditor {
     pub fn mount(tree: &mut WidgetTree, parent: NodeId, port: &impl DocumentPort, key: DraftKey, document: DocumentId) -> Result<Self, OpenError> {
-        let candidate = Self::begin(tree, parent)?;
-        Self::finish(tree, port, key, document, candidate)
-    }
-
-    fn begin(tree: &mut WidgetTree, parent: NodeId) -> Result<Candidate, OpenError> {
-        let (root, ()) = mount(
+        try_mount_flex(
             tree,
             parent,
-            flex(
-                Flex::column()
-                    .with_spacing(7.0)
-                    .with_padding(EdgeInsets::all(10.0))
-                    .with_align_items(Alignment::Stretch),
-                (),
-            )
-            .capture(),
-        )?;
-        let node = tree.resolve_widget(&root)?;
-        let opening = match mount(tree, node, widget(Label::new("Document editor")).capture()) {
-            Ok(opening) => opening,
-            Err(error) => {
-                tree.remove_node(node);
-                return Err(error.into());
-            }
-        };
-        Ok(Candidate { root, opening })
-    }
+            Flex::column()
+                .with_spacing(7.0)
+                .with_padding(EdgeInsets::all(10.0))
+                .with_align_items(Alignment::Stretch),
+            |scope, root| {
+                let AdmittedSummary { summary, pending } = scope.try_mount_flex(Summary::layout(), |summary_scope, summary_root| {
+                    let pending = PendingSession::new(port, port.open(key, document).map_err(OpenError::Service)?);
+                    let session = pending.session();
+                    let summary = Summary::mount_values(
+                        summary_scope,
+                        summary_root,
+                        &format!("Editor {} · {:?} · draft {}", session.id.serial(), session.document, session.key.slot()),
+                        &format!("Committed revision {}", session.snapshot.revision),
+                    )?;
+                    Ok::<_, OpenError>(AdmittedSummary { summary, pending })
+                })?;
+                let session = pending.session();
+                let schema = port.text_schema(document);
+                let binder = FormBinder::new();
+                let text = binder.slot();
+                let (text_slot, (input, displayed)) = scope.mount(
+                    flex(
+                        Flex::column().with_align_items(Alignment::Stretch),
+                        halcyon::core::composition::build(|text_scope| match schema {
+                            TextSchema::Editable => {
+                                let input_port = DraftInput { writer: text.writer() };
+                                let mut input = TextField::new().with_text(&session.draft.text);
+                                input.set_on_change(move |value| input_port.emit(value.to_owned()));
+                                Ok((TextPresentation::Editable(text_scope.mount(widget(input).capture())?), session.draft.text.clone()))
+                            }
+                            TextSchema::Published => {
+                                let caption = format!("Published text: {}", session.snapshot.text);
+                                Ok((TextPresentation::Published(text_scope.mount(widget(Label::new(&caption)).capture())?), caption))
+                            }
+                        }),
+                    )
+                    .capture(),
+                )?;
+                let (_, buttons) = scope.mount(
+                    flex(
+                        Flex::row().with_spacing(6.0).with_wrap(),
+                        halcyon::core::composition::build(|buttons_scope| {
+                            let mut buttons = Vec::new();
+                            for (caption, key) in [
+                                ("Apply", APPLY),
+                                ("Cancel", CANCEL),
+                                ("Preview", PREVIEW),
+                                ("Analyze document", ANALYZE),
+                                ("Retarget", RETARGET),
+                                ("Remove", REMOVE),
+                            ] {
+                                let argument = if key.id() == ANALYZE.id() { session.document as u64 } else { session.id.serial() };
+                                buttons.push((buttons_scope.mount(widget(Button::with_text(caption)).capture())?, key, argument));
+                            }
+                            Ok(buttons)
+                        }),
+                    )
+                    .capture(),
+                )?;
+                let status_text = "Ready · independent local draft".to_owned();
+                let status = scope.mount(widget(Label::new(&status_text)).capture())?;
+                let validation = scope.mount(widget(Label::new("")).capture())?;
 
-    fn finish(tree: &mut WidgetTree, port: &impl DocumentPort, key: DraftKey, document: DocumentId, candidate: Candidate) -> Result<Self, OpenError> {
-        let Candidate { root, opening } = candidate;
-        let node = tree.resolve_widget(&root)?;
-
-        // NOTE: Service admission is fallible after the candidate really exists.
-        let session = match port.open(key, document) {
-            Ok(session) => session,
-            Err(error) => {
-                tree.remove_node(node);
-                return Err(OpenError::Service(error));
-            }
-        };
-        let heading = tree.resolve_widget(&opening)?;
-        tree.remove_node(heading);
-        let schema = port.text_schema(document);
-        let result = Self::install(tree, node, root, session.clone(), schema);
-        if result.is_err() {
-            port.retire(session.id);
-            tree.remove_node(node);
-        }
-        result
-    }
-
-    fn install(tree: &mut WidgetTree, node: NodeId, root: WidgetHandle<Flex>, session: EditorSession, schema: TextSchema) -> Result<Self, OpenError> {
-        let summary = Summary::mount(
-            tree,
-            node,
-            &format!("Editor {} · {:?} · draft {}", session.id.serial(), session.document, session.key.slot()),
-            &format!("Committed revision {}", session.snapshot.revision),
-        )?;
-        let binder = FormBinder::new();
-        let text = binder.slot();
-        let (text_slot, ()) = mount(tree, node, flex(Flex::column().with_align_items(Alignment::Stretch), ()).capture())?;
-        let slot = tree.resolve_widget(&text_slot)?;
-        let (input, displayed) = match schema {
-            TextSchema::Editable => {
-                let input_port = DraftInput { writer: text.writer() };
-                let mut input = TextField::new().with_text(&session.draft.text);
-                input.set_on_change(move |value| input_port.emit(value.to_owned()));
-                (TextPresentation::Editable(mount(tree, slot, widget(input).capture())?), session.draft.text.clone())
-            }
-            TextSchema::Published => {
-                let caption = format!("Published text: {}", session.snapshot.text);
-                (TextPresentation::Published(mount(tree, slot, widget(Label::new(&caption)).capture())?), caption)
-            }
-        };
-        let (_, buttons) = mount(
-            tree,
-            node,
-            flex(
-                Flex::row().with_spacing(6.0).with_wrap(),
-                halcyon::core::composition::build(|scope| {
-                    let mut buttons = Vec::new();
-                    for (caption, key) in [
-                        ("Apply", APPLY),
-                        ("Cancel", CANCEL),
-                        ("Preview", PREVIEW),
-                        ("Analyze document", ANALYZE),
-                        ("Retarget", RETARGET),
-                        ("Remove", REMOVE),
-                    ] {
-                        let argument = if key.id() == ANALYZE.id() { session.document as u64 } else { session.id.serial() };
-                        buttons.push((scope.mount(widget(Button::with_text(caption)).capture())?, key, argument));
-                    }
-                    Ok(buttons)
-                }),
-            )
-            .capture(),
-        )?;
-        let status_text = "Ready · independent local draft".to_owned();
-        let status = mount(tree, node, widget(Label::new(&status_text)).capture())?;
-        let validation = mount(tree, node, widget(Label::new("")).capture())?;
-
-        Ok(Self {
-            root,
-            summary,
-            text_slot,
-            input,
-            status,
-            validation,
-            buttons,
-            session,
-            binder,
-            text,
-            displayed,
-            input_dirty: false,
-            status_text,
-            validation_text: String::new(),
-            revision: None,
-        })
+                Ok(Self {
+                    root,
+                    summary,
+                    text_slot,
+                    input,
+                    status,
+                    validation,
+                    buttons,
+                    session: pending.into_session(),
+                    binder,
+                    text,
+                    displayed,
+                    input_dirty: false,
+                    status_text,
+                    validation_text: String::new(),
+                    revision: None,
+                })
+            },
+        )
     }
 
     /// Bind the ordinary component commands before publishing its construction.
