@@ -20,7 +20,7 @@ pub use documents::*;
 use halcyon::{
     core::{
         app::{AppContext, ScreenContext},
-        composition::{MountError, flex, mount, widget},
+        composition::{MountError, ReplaceError, flex, mount, replace_single_child, widget},
         layout::{Alignment, EdgeInsets},
         widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
@@ -128,6 +128,16 @@ impl From<MountError> for OpenError {
 impl From<WidgetAccessError> for OpenError {
     fn from(e: WidgetAccessError) -> Self {
         Self::Access(e)
+    }
+}
+
+impl From<ReplaceError> for OpenError {
+    fn from(e: ReplaceError) -> Self {
+        match e {
+            ReplaceError::Access(e) => Self::Access(e),
+            ReplaceError::InvalidSlot => Self::InvalidFieldSlot,
+            ReplaceError::Mount(e) => Self::Mount(e),
+        }
     }
 }
 
@@ -352,32 +362,8 @@ impl DocumentEditor {
         let TextPresentation::Editable(previous) = &self.input else {
             return Err(OpenError::Service(DocumentError::SchemaReadOnly));
         };
-        let root = tree.resolve_widget(&self.root)?;
-        let slot = tree.resolve_widget(&self.text_slot)?;
-        let old = tree.resolve_widget(previous)?;
-        if tree.parent(slot) != Some(root) || tree.parent(old) != Some(slot) || tree.children(slot) != [old] {
-            return Err(OpenError::InvalidFieldSlot);
-        }
-
         let caption = format!("Published text: {}", snapshot.text);
-        let candidate = mount(tree, slot, widget(Label::new(&caption)).capture())?;
-        let commit = (|| {
-            let root = tree.resolve_widget(&self.root)?;
-            let slot = tree.resolve_widget(&self.text_slot)?;
-            let old = tree.resolve_widget(previous)?;
-            let next = tree.resolve_widget(&candidate)?;
-            if tree.parent(slot) != Some(root) || tree.parent(old) != Some(slot) || tree.parent(next) != Some(slot) || tree.children(slot) != [old, next] {
-                return Err(OpenError::InvalidFieldSlot);
-            }
-
-            tree.remove_node(old);
-            Ok(())
-        })();
-        if let Err(error) = commit {
-            let next = tree.resolve_widget(&candidate)?;
-            tree.remove_node(next);
-            return Err(error);
-        }
+        let candidate = replace_single_child(tree, &self.root, &self.text_slot, previous, widget(Label::new(&caption)).capture())?;
 
         self.input = TextPresentation::Published(candidate);
         self.displayed = caption;

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Checked single-child replacement** - Replace one mounted child in an ordinary Flex using typed handles and a shared composition recipe. Keep the old child on refusal, retire it on success, and return the new recipe's owned result.
+
 - **ScrollArea consumer API** - Opt in to horizontal scrolling in the shared recipe; the standalone SplitPane example uses it for the wide list and mounts its actual panels without replacement.
 
 - **SplitPane consumer API** - Mount two ordinary panels together through shared composition, used by all four nested Showcase Workbench splits.

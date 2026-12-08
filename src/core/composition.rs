@@ -1117,6 +1117,87 @@ pub fn mount<R: Mount>(tree: &mut WidgetTree, parent: NodeId, recipe: R) -> Resu
     recipe.install(private::Install::ordinary(tree, parent)).map(|installed| installed.output)
 }
 
+/// A checked replacement refusal under HAL-408 section 24.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplaceError {
+    Access(WidgetAccessError),
+    InvalidSlot,
+    Mount(MountError),
+}
+
+impl fmt::Display for ReplaceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Access(error) => write!(f, "replacement access failed: {error}"),
+            Self::InvalidSlot => f.write_str("replacement requires an ordinary single-child Flex beneath its owner"),
+            Self::Mount(error) => write!(f, "replacement installation failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ReplaceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Access(error) => Some(error),
+            Self::Mount(error) => Some(error),
+            Self::InvalidSlot => None,
+        }
+    }
+}
+
+/// Replace the only child of an ordinary retained Flex through its structural owner.
+///
+/// HAL-408 section 24 and HAL-407 require exact owner, slot and previous mounts.
+/// Layout/Paint refusal precedes resolution and installation; the caller still
+/// owns the lawful post-route boundary and any required-role restrictions.
+/// The previous subtree remains installed until the ordinary recipe succeeds
+/// and the same relationships are requalified. Refusal cleans only the candidate;
+/// success retires the previous subtree and returns the recipe's owned output,
+/// whether or not its root was captured. No widget state or focus is transferred.
+pub fn replace_single_child<P: Widget, W: Widget, R: Mount>(
+    tree: &mut WidgetTree,
+    owner: &WidgetHandle<P>,
+    slot: &WidgetHandle<Flex>,
+    previous: &WidgetHandle<W>,
+    recipe: R,
+) -> Result<R::Output, ReplaceError> {
+    if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
+        return Err(ReplaceError::Mount(MountError::WrongPhase));
+    }
+
+    let qualify = |tree: &WidgetTree| {
+        let owner = tree.resolve_widget(owner).map_err(ReplaceError::Access)?;
+        let slot = tree.resolve_widget(slot).map_err(ReplaceError::Access)?;
+        let previous = tree.resolve_widget(previous).map_err(ReplaceError::Access)?;
+        if tree.parent(slot) != Some(owner) || tree.parent(previous) != Some(slot) {
+            return Err(ReplaceError::InvalidSlot);
+        }
+        Ok((slot, previous))
+    };
+    let (slot_node, previous_node) = qualify(tree)?;
+    if tree.children(slot_node) != [previous_node] {
+        return Err(ReplaceError::InvalidSlot);
+    }
+
+    let installed = recipe.install(private::Install::ordinary(tree, slot_node)).map_err(ReplaceError::Mount)?;
+    let commit = qualify(tree).and_then(|(slot, previous)| {
+        if slot != slot_node || previous != previous_node || tree.parent(installed.node) != Some(slot) || tree.children(slot) != [previous, installed.node] {
+            return Err(ReplaceError::InvalidSlot);
+        }
+        Ok(previous)
+    });
+    match commit {
+        Ok(previous) => {
+            tree.remove_node(previous);
+            Ok(installed.output)
+        }
+        Err(error) => {
+            tree.remove_node(installed.node);
+            Err(error)
+        }
+    }
+}
+
 // Neither the installer nor an installed-root result can be constructed or
 // obtained by external callers. The sealed lowering has no unchecked public
 // entry point; all ordinary use goes through mount's owner/phase checks.

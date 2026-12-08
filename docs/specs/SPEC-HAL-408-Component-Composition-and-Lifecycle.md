@@ -1612,3 +1612,75 @@ exact ordinary content roles. Exercise the demo's actual split resizing,
 wide-list scrolling and retained inspector placement and content on
 native. The browser check, if run, qualifies compilation of the library
 through the existing shared entry, not a new browser demo.
+
+## 24. Checked replacement in an ordinary single-child Flex
+
+**Status: Binding, additive composition operation (2026-12-08).** An
+independently authored DocumentEditor in the Composition example already
+uses a retained, ordinary Flex to present one editable or published text
+child. Its schema transition needs ordinary candidate protection and
+retirement without exposing raw tree topology to the application. This is
+a structural operation alongside `mount`, not state-only widget update.
+
+In the existing `halcyon::core::composition` module:
+
+```rust
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplaceError {
+    Access(WidgetAccessError),
+    InvalidSlot,
+    Mount(MountError),
+}
+
+pub fn replace_single_child<P: Widget, W: Widget, R: Mount>(
+    tree: &mut WidgetTree,
+    owner: &WidgetHandle<P>,
+    slot: &WidgetHandle<Flex>,
+    previous: &WidgetHandle<W>,
+    recipe: R,
+) -> Result<R::Output, ReplaceError>;
+```
+
+`ReplaceError` implements Display and Error. Access reports a checked
+handle refusal, InvalidSlot an inconsistent immediate owner, slot or
+child relationship, and Mount the original admission or installation
+refusal. Wrapped errors remain available through Error::source.
+
+The caller is the legitimate existing structural owner, for example in
+Screen post-route settlement. This function confers no additional phase,
+interaction-domain or window ownership. Refuse Layout and Paint before
+resolution or installation, as Mount(WrongPhase). Otherwise resolve the
+owner, slot and previous handles in that order through HAL-407. The slot
+must be a direct child of the owner and previous its one and only direct
+child. A failed validation does not start installation. This admits an
+ordinary Flex child slot, not rewriting any required wired role of a
+surviving composite, nor replacing a Screen or tree root.
+
+Consume the existing sealed recipe through ordinary installation beneath
+the qualified slot while the old child remains mounted. The private
+installed root identifies the candidate independently of whether capture
+was requested. Existing recipe cleanup owns any installation failure.
+Before retiring the old child, requalify the same handles and require the
+same slot with exactly its old child followed by the installed candidate
+as direct children. On a returned qualification failure, retire only
+this candidate through ordinary removal and return the actual refusal.
+On success, retire the previous subtree once through ordinary removal
+and return the installed recipe's unchanged owned Output.
+
+The existing owner, slot and unrelated mounts keep their identities.
+The previous subtree's handles retire on success, including replacement
+by the same Rust type. On failure it remains mounted and no candidate
+subtree remains. A captured successor owns fresh handle metadata. The
+recipe's placement remains authoritative, and no widget-local focus,
+state or identity is transferred by this operation. Ordinary invalidation
+and retirement bookkeeping still apply. This is not a rollback of
+arbitrary application side effects, an invariant panic recovery policy,
+or a relaxation of required-role sealing.
+
+Keep application schema, draft and revision semantics in the existing
+Composition owners. Its live editable-to-published transition uses this
+operation after routing and keeps its existing field-slot refusal.
+Qualify refusal before installation, partial installation cleanup,
+success with retained owner and peers, and ordinary old-mount retirement.
+Exercise the existing native two-window publication through presentation
+in the inactive primary without input in that window.

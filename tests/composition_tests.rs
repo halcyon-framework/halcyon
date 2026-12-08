@@ -3,8 +3,8 @@
 use halcyon::{
     core::{
         composition::{
-            Mount, MountError, build, button, console, flex, group_box, list_view, modal_frame, mount, property_editor, scroll_area, split_pane, tree_view,
-            widget,
+            Mount, MountError, ReplaceError, build, button, console, flex, group_box, list_view, modal_frame, mount, property_editor, replace_single_child,
+            scroll_area, split_pane, tree_view, widget,
         },
         layout::{Axis, Constraints, FlexParams, LayoutResult},
         math::RectF,
@@ -632,6 +632,232 @@ fn component(caption: &str, external: External) -> impl Mount<Output = Component
     flex(Flex::column().with_spacing(7.0), (widget(Label::new(caption)).capture().with_flex(FlexParams::fixed(23.0)), widget(external).capture()))
         .capture()
         .with_flex(FlexParams::flexible(1.0))
+}
+
+#[test]
+fn replace_single_child_keeps_old_until_install_and_returns_composite_outputs() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let old = External::new();
+    let old_lifetime = (old.mounts.clone(), old.unmounts.clone(), old.drops.clone());
+    let (owner, (peer, (slot, (previous, (old_label, old_probe))))) = mount(
+        &mut tree,
+        root,
+        flex(Flex::row(), (widget(Label::new("Peer")).capture(), flex(Flex::column(), build(|scope| scope.mount(component("Old", old)))).capture())).capture(),
+    )
+    .unwrap();
+    let owner_node = tree.resolve_widget(&owner).unwrap();
+    let slot_node = tree.resolve_widget(&slot).unwrap();
+    let peer_node = tree.resolve_widget(&peer).unwrap();
+    let owner_order = tree.children(owner_node);
+    let old_node = tree.resolve_widget(&previous).unwrap();
+    let old_children = tree.children(old_node);
+    let next = External::new();
+    let next_lifetime = (next.mounts.clone(), next.unmounts.clone(), next.drops.clone());
+    let construction = Cell::new(0);
+    let (body, (label, probe)) = replace_single_child(
+        &mut tree,
+        &owner,
+        &slot,
+        &previous,
+        scroll_area(
+            flex(
+                Flex::column(),
+                build(|scope| {
+                    assert_eq!((old_lifetime.0.get(), old_lifetime.1.get(), old_lifetime.2.get()), (1, 0, 0));
+                    let label = scope.mount(widget(Label::new("Successor")).capture())?;
+                    let probe = scope.mount(widget(next).capture())?;
+                    assert_eq!((old_lifetime.0.get(), old_lifetime.1.get(), old_lifetime.2.get()), (1, 0, 0));
+                    construction.set(construction.get() + 1);
+                    Ok((label, probe))
+                }),
+            )
+            .capture(),
+        )
+        .with_flex(FlexParams::fixed(123.0))
+        .with_z_order(4),
+    )
+    .unwrap();
+
+    assert_eq!(construction.get(), 1);
+    assert_eq!((old_lifetime.0.get(), old_lifetime.1.get(), old_lifetime.2.get()), (1, 1, 1));
+    assert_eq!(tree.resolve_widget(&previous), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&old_label), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&old_probe), Err(WidgetAccessError::RetiredMount));
+    assert!(old_children.iter().all(|node| tree.node(*node).is_none()));
+    assert_eq!(tree.resolve_widget(&owner), Ok(owner_node));
+    assert_eq!(tree.resolve_widget(&slot), Ok(slot_node));
+    assert_eq!(tree.resolve_widget(&peer), Ok(peer_node));
+    assert_eq!(tree.children(root), [owner_node]);
+    assert_eq!(tree.children(owner_node), owner_order);
+    assert_eq!(tree.read_widget(&peer, |label| label.text.clone()).unwrap(), "Peer");
+    let [successor] = <[NodeId; 1]>::try_from(tree.children(slot_node)).unwrap();
+    let body_node = tree.resolve_widget(&body).unwrap();
+    let scroll = tree.node(successor).unwrap().widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+    assert_eq!(scroll.content(), body_node);
+    assert_eq!(tree.children(successor), [body_node]);
+    assert_eq!(tree.children(body_node), [tree.resolve_widget(&label).unwrap(), tree.resolve_widget(&probe).unwrap()]);
+    assert_eq!(tree.read_widget(&label, |label| label.text.clone()).unwrap(), "Successor");
+    assert_eq!(tree.node(successor).unwrap().flex, FlexParams::fixed(123.0));
+    assert_eq!(tree.node(successor).unwrap().z_order, 4);
+    assert_eq!(tree.node_count(), 8, "the replacement has no intermediate wrapper");
+    assert_eq!(tree.drain_pending_removals().len(), 3, "only the old Flex and its two leaves retired once");
+
+    let successor_handle = tree.widget_handle::<ScrollArea>(successor).unwrap();
+    let () = replace_single_child(&mut tree, &owner, &slot, &successor_handle, scroll_area(widget(Label::new("Uncaptured")))).unwrap();
+    assert_eq!(tree.resolve_widget(&successor_handle), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&body), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&label), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&probe), Err(WidgetAccessError::RetiredMount));
+    assert_eq!((next_lifetime.0.get(), next_lifetime.1.get(), next_lifetime.2.get()), (1, 1, 1));
+    assert_eq!(tree.children(slot_node).len(), 1);
+    assert!(tree.node(tree.children(slot_node)[0]).unwrap().widget().as_any().is::<ScrollArea>());
+    assert_eq!(tree.children(owner_node), owner_order);
+    assert_eq!(tree.resolve_widget(&peer), Ok(peer_node));
+    assert_eq!(tree.drain_pending_removals().len(), 4, "same-type replacement also retires exactly the previous assembly");
+}
+
+#[test]
+fn replace_single_child_refuses_phase_identity_and_topology_before_hooks() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let (owner, ((slot, (previous,)), peer)) = mount(
+        &mut tree,
+        root,
+        flex(Flex::row(), (flex(Flex::column(), (widget(Label::new("Old")).capture(),)).capture(), widget(Label::new("Peer")).capture())).capture(),
+    )
+    .unwrap();
+    let owner_node = tree.resolve_widget(&owner).unwrap();
+    let slot_node = tree.resolve_widget(&slot).unwrap();
+    let root_handle = tree.widget_handle::<Flex>(root).unwrap();
+    let (stale_slot, (stale_previous,)) = mount(&mut tree, root, flex(Flex::column(), (widget(Label::new("Retired")).capture(),)).capture()).unwrap();
+    tree.remove_node(tree.resolve_widget(&stale_slot).unwrap());
+    tree.drain_pending_removals();
+    let (other_slot, ()) = mount(&mut tree, root, flex(Flex::column(), ()).capture()).unwrap();
+    let mut foreign = WidgetTree::new();
+    let foreign_root = foreign.create_root(Box::new(Flex::column()), None, 0);
+    let (foreign_owner, ((foreign_slot, (foreign_previous,)), _)) = mount(
+        &mut foreign,
+        foreign_root,
+        flex(Flex::row(), (flex(Flex::column(), (widget(Label::new("Foreign")).capture(),)).capture(), widget(Label::new("Foreign peer")).capture())).capture(),
+    )
+    .unwrap();
+    assert_eq!(foreign.resolve_widget(&foreign_owner), Ok(owner_node));
+    assert_eq!(foreign.resolve_widget(&foreign_slot), Ok(slot_node));
+    assert_eq!(foreign.resolve_widget(&foreign_previous), tree.resolve_widget(&previous));
+    let hooks = Rc::new(Cell::new(0));
+    let recipe = || {
+        let mut external = External::new();
+        external.mounts = hooks.clone();
+        widget(external).capture()
+    };
+
+    for paint in [false, true] {
+        let before = tree.node_count();
+        let result = if paint {
+            let _paint = PaintAuthorityGuard::enter();
+            replace_single_child(&mut tree, &foreign_owner, &stale_slot, &foreign_previous, recipe())
+        } else {
+            let _layout = LayoutAuthorityGuard::enter();
+            replace_single_child(&mut tree, &foreign_owner, &stale_slot, &foreign_previous, recipe())
+        };
+        assert_eq!(result.err(), Some(ReplaceError::Mount(MountError::WrongPhase)));
+        assert_eq!(tree.node_count(), before);
+    }
+
+    let refuse = |tree: &mut WidgetTree, owner: &WidgetHandle<Flex>, target: &WidgetHandle<Flex>, old: &WidgetHandle<Label>, expected| {
+        let count = tree.node_count();
+        let owner_order = tree.children(owner_node);
+        let slot_order = tree.children(slot_node);
+        assert_eq!(replace_single_child(tree, owner, target, old, recipe()).err(), Some(expected));
+        assert_eq!(hooks.get(), 0);
+        assert_eq!(tree.node_count(), count);
+        assert_eq!(tree.children(owner_node), owner_order);
+        assert_eq!(tree.children(slot_node), slot_order);
+        assert_eq!(tree.read_widget(&previous, |label| label.text.clone()).unwrap(), "Old");
+        assert_eq!(tree.read_widget(&peer, |label| label.text.clone()).unwrap(), "Peer");
+        assert!(tree.drain_pending_removals().is_empty());
+    };
+    refuse(&mut tree, &foreign_owner, &stale_slot, &stale_previous, ReplaceError::Access(WidgetAccessError::WrongTree));
+    refuse(&mut tree, &owner, &foreign_slot, &stale_previous, ReplaceError::Access(WidgetAccessError::WrongTree));
+    refuse(&mut tree, &owner, &slot, &foreign_previous, ReplaceError::Access(WidgetAccessError::WrongTree));
+    refuse(&mut tree, &stale_slot, &foreign_slot, &foreign_previous, ReplaceError::Access(WidgetAccessError::RetiredMount));
+    refuse(&mut tree, &owner, &stale_slot, &foreign_previous, ReplaceError::Access(WidgetAccessError::RetiredMount));
+    refuse(&mut tree, &owner, &slot, &stale_previous, ReplaceError::Access(WidgetAccessError::RetiredMount));
+    refuse(&mut tree, &root_handle, &slot, &previous, ReplaceError::InvalidSlot);
+    refuse(&mut tree, &owner, &other_slot, &previous, ReplaceError::InvalidSlot);
+    refuse(&mut tree, &owner, &slot, &peer, ReplaceError::InvalidSlot);
+    let extra = mount(&mut tree, slot_node, widget(Label::new("Extra")).capture()).unwrap();
+    refuse(&mut tree, &owner, &slot, &previous, ReplaceError::InvalidSlot);
+    tree.remove_node(tree.resolve_widget(&extra).unwrap());
+    assert_eq!(hooks.get(), 0);
+
+    use std::error::Error;
+    assert!(ReplaceError::Access(WidgetAccessError::WrongTree).source().unwrap().is::<WidgetAccessError>());
+    assert!(ReplaceError::Mount(MountError::WrongPhase).source().unwrap().is::<MountError>());
+    assert!(ReplaceError::InvalidSlot.source().is_none());
+    assert!(
+        ReplaceError::Access(WidgetAccessError::WrongTree)
+            .to_string()
+            .contains(&WidgetAccessError::WrongTree.to_string())
+    );
+}
+
+#[test]
+fn replace_single_child_partial_capture_failure_retires_only_candidate_once() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::row()), None, 0);
+    let old = External::new();
+    let old_lifetime = (old.mounts.clone(), old.unmounts.clone(), old.drops.clone());
+    let (owner, ((slot, (previous, (old_label, old_probe))), peer)) = mount(
+        &mut tree,
+        root,
+        flex(Flex::column(), (flex(Flex::column(), build(|scope| scope.mount(component("Old", old)))).capture(), widget(Label::new("Peer")).capture()))
+            .capture(),
+    )
+    .unwrap();
+    let slot_node = tree.resolve_widget(&slot).unwrap();
+    let previous_node = tree.resolve_widget(&previous).unwrap();
+    let owner_node = tree.resolve_widget(&owner).unwrap();
+    let order = tree.children(owner_node);
+    let count = tree.node_count();
+    let valid = External::new();
+    let valid_lifetime = (valid.mounts.clone(), valid.unmounts.clone(), valid.drops.clone());
+    let mut invalid = External::new();
+    invalid.refused_adapter = Some(Label::new("Refused"));
+    let invalid_lifetime = (invalid.mounts.clone(), invalid.unmounts.clone(), invalid.drops.clone());
+    let mut intermediate = None;
+    let result = replace_single_child(
+        &mut tree,
+        &owner,
+        &slot,
+        &previous,
+        scroll_area(flex(
+            Flex::column(),
+            build(|scope| {
+                let handle = scope.mount(widget(valid).capture())?;
+                intermediate = Some(handle.clone());
+                scope.mount(flex(Flex::row(), (widget(invalid).capture(),)).capture())?;
+                Ok(handle)
+            }),
+        )),
+    );
+    assert!(matches!(result, Err(ReplaceError::Mount(MountError::Access(WidgetAccessError::TypeMismatch { .. })))));
+    for (mounted, unmounted, dropped) in [valid_lifetime, invalid_lifetime] {
+        assert_eq!((mounted.get(), unmounted.get(), dropped.get()), (1, 1, 1));
+    }
+    assert_eq!(tree.resolve_widget(&intermediate.unwrap()), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&owner), Ok(owner_node));
+    assert_eq!(tree.resolve_widget(&slot), Ok(slot_node));
+    assert_eq!(tree.resolve_widget(&previous), Ok(previous_node));
+    assert_eq!(tree.read_widget(&old_label, |label| label.text.clone()).unwrap(), "Old");
+    assert_eq!(tree.read_widget(&old_probe, Widget::id).is_ok(), true);
+    assert_eq!((old_lifetime.0.get(), old_lifetime.1.get(), old_lifetime.2.get()), (1, 0, 0));
+    assert_eq!(tree.read_widget(&peer, |label| label.text.clone()).unwrap(), "Peer");
+    assert_eq!(tree.children(owner_node), order);
+    assert_eq!(tree.children(slot_node), [previous_node]);
+    assert_eq!(tree.node_count(), count);
+    assert_eq!(tree.drain_pending_removals().len(), 5, "only ScrollArea, two Flex and two candidate leaves retire");
 }
 
 #[test]
