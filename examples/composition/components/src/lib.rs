@@ -19,7 +19,7 @@ pub use documents::*;
 
 use halcyon::{
     core::{
-        app::{AppContext, ScreenContext},
+        app::{ActionBindingError, AppContext, ScreenContext},
         composition::{MountError, MountScope, ReplaceError, flex, replace_single_child, try_mount_flex, widget},
         layout::{Alignment, EdgeInsets},
         widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
@@ -64,6 +64,10 @@ pub struct Summary {
 impl Summary {
     pub fn mount(tree: &mut WidgetTree, parent: NodeId, title: &str, value: &str) -> Result<Self, MountError> {
         try_mount_flex(tree, parent, Self::layout(), |scope, root| Self::mount_values(scope, root, title, value))
+    }
+
+    pub fn mount_in(scope: &mut MountScope<'_>, title: &str, value: &str) -> Result<Self, MountError> {
+        scope.try_mount_flex(Self::layout(), |scope, root| Self::mount_values(scope, root, title, value))
     }
 
     fn layout() -> Flex {
@@ -314,8 +318,11 @@ impl DocumentEditor {
     /// Bind the ordinary component commands before publishing its construction.
     pub fn bind_actions(&self, app: &mut AppContext, tree: &mut WidgetTree) -> Result<(), ActionRefusal> {
         for (handle, key, argument) in &self.buttons {
-            let node = tree.resolve_widget(handle).map_err(|_| ActionRefusal::ObsoleteLifetime)?;
-            app.bind_action_button(tree, node, ActionExposure::new(key.request(*argument), ActionTarget::contextual()))?;
+            app.bind_action_button_handle(tree, handle, ActionExposure::new(key.request(*argument), ActionTarget::contextual()))
+                .map_err(|error| match error {
+                    ActionBindingError::Access(_) => ActionRefusal::ObsoleteLifetime,
+                    ActionBindingError::Refused(error) => error,
+                })?;
         }
         Ok(())
     }

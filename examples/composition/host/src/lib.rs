@@ -6,8 +6,8 @@ mod transport;
 
 use halcyon::{
     core::{
-        app::{AppConfig, Screen, ScreenContext, ScreenFrameContext, UiWakeHandle, WindowOptions, WindowViewHandle, WindowViewStatus},
-        composition::{build, flex, mount, widget},
+        app::{ActionBindingError, AppConfig, Screen, ScreenContext, ScreenFrameContext, UiWakeHandle, WindowOptions, WindowViewHandle, WindowViewStatus},
+        composition::{build, flex, scroll_area, try_mount_flex, widget},
         layout::{Alignment, EdgeInsets, FlexParams},
         widget_tree::{WidgetAccessError, WidgetHandle, WidgetTree},
     },
@@ -16,7 +16,6 @@ use halcyon::{
         ActionAvailability, ActionClaim, ActionDefinition, ActionExposure, ActionFacts, ActionId, ActionKey, ActionOutcome, ActionRefusal, ActionRequest,
         ActionSubject, ActionTarget,
     },
-    widgets::scroll_area::ScrollArea,
 };
 use halcyon_composition_components::{
     self as components, DocumentEditor, DocumentId, DocumentPort, DraftKey, EditorProjection, SessionId, Summary, TextSchema, UnavailableDocuments, VIEW_LIMIT,
@@ -234,30 +233,25 @@ impl CompositionScreen {
             Kind::Summary(document) => {
                 let session = self.runtime.documents.open_summary(document).map_err(|error| error.to_string())?;
                 let result = (|| {
-                    let (root, ()) = mount(cx.tree, cx.parent_node, flex(Flex::column().with_spacing(6.0).with_padding(EdgeInsets::all(10.0)), ()).capture())?;
-                    let parent = cx.tree.resolve_widget(&root)?;
-                    let summary =
-                        match Summary::mount(cx.tree, parent, &format!("Summary {} · {document:?}", session.serial()), "Waiting for committed projection") {
-                            Ok(summary) => summary,
-                            Err(error) => {
-                                cx.tree.remove_node(parent);
-                                return Err(components::OpenError::Mount(error));
-                            }
-                        };
-                    let remove = match mount(cx.tree, parent, widget(Button::with_text("Remove summary")).capture()) {
-                        Ok(button) => button,
-                        Err(error) => {
-                            cx.tree.remove_node(parent);
-                            return Err(components::OpenError::Mount(error));
-                        }
-                    };
-                    let node = cx.tree.resolve_widget(&remove)?;
-                    if let Err(error) =
-                        cx.app
-                            .bind_action_button(cx.tree, node, ActionExposure::new(components::REMOVE.request(session.serial()), ActionTarget::contextual()))
-                    {
-                        cx.tree.remove_node(parent);
-                        return Err(components::OpenError::Action(error));
+                    let (root, summary, remove) =
+                        try_mount_flex(cx.tree, cx.parent_node, Flex::column().with_spacing(6.0).with_padding(EdgeInsets::all(10.0)), |scope, root| {
+                            let summary =
+                                Summary::mount_in(scope, &format!("Summary {} · {document:?}", session.serial()), "Waiting for committed projection")?;
+                            let remove = scope.mount(widget(Button::with_text("Remove summary")).capture())?;
+                            Ok::<_, components::OpenError>((root, summary, remove))
+                        })?;
+
+                    if let Err(error) = cx.app.bind_action_button_handle(
+                        cx.tree,
+                        &remove,
+                        ActionExposure::new(components::REMOVE.request(session.serial()), ActionTarget::contextual()),
+                    ) {
+                        let node = cx.tree.resolve_widget(&root)?;
+                        cx.tree.remove_node(node);
+                        return Err(match error {
+                            ActionBindingError::Access(error) => components::OpenError::Access(error),
+                            ActionBindingError::Refused(error) => components::OpenError::Action(error),
+                        });
                     }
                     Ok(Member::Readout {
                         root,
@@ -558,7 +552,7 @@ impl Screen for CompositionScreen {
     }
 
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
-        let (root, (_, buttons, status, metrics, scroll)) = cx
+        let (root, (_, buttons, status, metrics, (content, ()))) = cx
             .mount(
                 flex(
                     Flex::column()
@@ -602,27 +596,19 @@ impl Screen for CompositionScreen {
                         ),
                         widget(Label::new("Ready")).capture(),
                         widget(Label::new("")).capture(),
-                        widget(ScrollArea::new_unwired()).with_flex(FlexParams::flexible(1.0)).capture(),
+                        scroll_area(flex(Flex::column().with_spacing(12.0).with_align_items(Alignment::Stretch), ()).capture())
+                            .with_flex(FlexParams::flexible(1.0)),
                     ),
                 )
                 .capture(),
             )
             .expect("authored host root recipes");
         for (button, key) in buttons {
-            let node = cx.tree.resolve_widget(&button).expect("new toolbar Button");
-            cx.bind_action_button(node, ActionExposure::new(key.request(()), ActionTarget::contextual()))
+            cx.app
+                .bind_action_button_handle(cx.tree, &button, ActionExposure::new(key.request(()), ActionTarget::contextual()))
                 .expect("ordinary toolbar action Button");
         }
-        let scroll_node = cx.tree.resolve_widget(&scroll).expect("new ScrollArea");
-        let (content, ()) = mount(cx.tree, scroll_node, flex(Flex::column().with_spacing(12.0).with_align_items(Alignment::Stretch), ()).capture())
-            .expect("authored dynamic parent");
         let content_node = cx.tree.resolve_widget(&content).expect("new dynamic parent");
-        cx.tree
-            .update_widget(&scroll, |scroll, effects| {
-                scroll.wire_content(content_node);
-                effects.invalidate_layout();
-            })
-            .expect("fresh content-role wiring");
         self.mounted = Some(Mounted {
             root,
             content,

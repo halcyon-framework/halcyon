@@ -1,8 +1,14 @@
 use super::*;
 use components::Documents;
-use halcyon::core::{
-    app::{AppContext, ModalStack, ScreenStack},
-    theme::Theme,
+use halcyon::{
+    core::{
+        app::{AppContext, ModalStack, ScreenStack},
+        composition::mount,
+        layout::Axis,
+        scroll_link::ScrollAxis,
+        theme::Theme,
+    },
+    widgets::scroll_area::ScrollArea,
 };
 use model::{Admission, Completion, Ledger, Owner, Work};
 use std::{sync::mpsc, time::Duration};
@@ -54,6 +60,146 @@ fn clean(tree: &mut WidgetTree) {
         node.dirty_paint = false;
         node.dirty_composition = false;
     }
+}
+
+#[test]
+fn sealed_scroll_body_retains_peers_through_summary_add_remove_and_reopen() {
+    fn readout(
+        screen: &CompositionScreen,
+        tree: &WidgetTree,
+        session: SessionId,
+    ) -> (WidgetHandle<Flex>, WidgetHandle<Flex>, WidgetHandle<Button>, [WidgetHandle<Label>; 2]) {
+        let Member::Readout {
+            root,
+            summary,
+            document,
+            revision,
+            ..
+        } = screen.member(session.serial()).unwrap()
+        else {
+            panic!("expected the actual Summary member")
+        };
+        let card = tree.resolve_widget(root).unwrap();
+        let body = tree.resolve_widget(summary.root()).unwrap();
+        let children = tree.children(card);
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0], body);
+        let remove = tree.widget_handle::<Button>(children[1]).unwrap();
+        assert_eq!(tree.read_widget(&remove, |button| button.text.clone()).unwrap().as_deref(), Some("Remove summary"));
+        assert!(tree.children(children[1]).is_empty());
+        assert_eq!(tree.read_widget(root, |card| (card.axis(), card.spacing())).unwrap(), (Axis::Vertical, 6.0));
+        assert_eq!(tree.read_widget(summary.root(), |body| (body.axis(), body.spacing())).unwrap(), (Axis::Vertical, 4.0));
+        let labels = tree.children(body);
+        assert_eq!(labels.len(), 2);
+        let labels = [tree.widget_handle::<Label>(labels[0]).unwrap(), tree.widget_handle::<Label>(labels[1]).unwrap()];
+        let snapshot = screen.runtime.documents.snapshot(*document);
+        assert_eq!(*revision, Some(snapshot.revision));
+        assert_eq!(
+            tree.read_widget(&labels[0], |label| label.text.clone()).unwrap(),
+            format!("Summary {} · {document:?} · committed r{}", session.serial(), snapshot.revision)
+        );
+        assert_eq!(
+            tree.read_widget(&labels[1], |label| label.text.clone()).unwrap(),
+            format!("{} bytes · {}", snapshot.text.len(), screen.runtime.ledger.borrow().describe(session, *document))
+        );
+        (root.clone(), summary.root().clone(), remove, labels)
+    }
+
+    let (mut screen, mut app, mut tree) = mounted();
+    let mounted = screen.mounted.as_ref().unwrap();
+    let root = mounted.root.clone();
+    let content = mounted.content.clone();
+    let root_node = tree.resolve_widget(&root).unwrap();
+    let content_node = tree.resolve_widget(&content).unwrap();
+    let area_node = tree.node(content_node).unwrap().parent().unwrap();
+    let area = tree.widget_handle::<ScrollArea>(area_node).unwrap();
+    let root_children = tree.children(root_node);
+    assert_eq!(root_children.len(), 5);
+    assert_eq!(root_children[4], area_node);
+    assert_eq!(tree.children(area_node), [content_node]);
+    assert_eq!(tree.read_widget(&area, |area| (area.content(), area.supported_scroll_axis())).unwrap(), (content_node, ScrollAxis::Vertical));
+    let placement = tree.node(area_node).unwrap().flex;
+    let expected = FlexParams::flexible(1.0);
+    assert_eq!((placement.grow, placement.shrink, placement.basis.to_bits()), (expected.grow, expected.shrink, expected.basis.to_bits()));
+    assert_eq!(tree.node(area_node).unwrap().z_order, 0);
+    assert_eq!(tree.node(content_node).unwrap().z_order, 0);
+    assert_eq!(tree.read_widget(&content, |body| (body.axis(), body.spacing())).unwrap(), (Axis::Vertical, 12.0));
+    let peers: Vec<_> = screen.members.iter().map(|slot| (slot.member.root().clone(), slot.member.session())).collect();
+    let peer_nodes: Vec<_> = peers.iter().map(|(root, _)| tree.resolve_widget(root).unwrap()).collect();
+    assert_eq!(tree.children(content_node), peer_nodes);
+    let residents: Vec<_> = tree.iter_nodes().map(|(id, node)| (id, node.widget().id())).collect();
+    let registrations = screen.runtime.documents.registrations();
+    assert_eq!(registrations, 3);
+    let Member::Editor(peer) = &screen.members[1].member else { unreachable!() };
+    let peer_session = peer.session();
+    peer.input().emit("retained peer draft λ".into());
+
+    assert_eq!(command(&mut screen, &mut app, &mut tree, ADD_SUMMARY.request(())), ActionOutcome::Handled);
+    let added = screen.members.last().unwrap();
+    assert_eq!(added.index, 3);
+    assert_eq!(added.member.document(), DocumentId::A);
+    let session = added.member.session();
+    assert!(peers.iter().all(|(_, peer)| *peer != session));
+    let (card, summary, remove, labels) = readout(&screen, &tree, session);
+    let card_node = tree.resolve_widget(&card).unwrap();
+    let remove_node = tree.resolve_widget(&remove).unwrap();
+    assert!(app.set_action_button_gate(&tree, remove_node, true), "actual existing semantic Button binding");
+    let mut expected_order = peer_nodes.clone();
+    expected_order.push(card_node);
+    assert_eq!(tree.children(content_node), expected_order);
+    assert_eq!(tree.iter_nodes().count(), residents.len() + 5);
+    assert_eq!(screen.runtime.documents.registrations(), registrations + 1);
+    assert_eq!(screen.runtime.documents.draft(peer_session).unwrap().text, "retained peer draft λ");
+    let removed_ids: Vec<_> = [
+        card_node,
+        tree.resolve_widget(&summary).unwrap(),
+        tree.resolve_widget(&labels[0]).unwrap(),
+        tree.resolve_widget(&labels[1]).unwrap(),
+        remove_node,
+    ]
+    .into_iter()
+    .map(|node| tree.widget_id_for_node(node).unwrap())
+    .collect();
+    tree.drain_pending_removals();
+
+    assert_eq!(command(&mut screen, &mut app, &mut tree, components::REMOVE.request(session.serial())), ActionOutcome::Handled);
+    assert_eq!(tree.resolve_widget(&card), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&summary), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&remove), Err(WidgetAccessError::RetiredMount));
+    for label in &labels {
+        assert_eq!(tree.resolve_widget(label), Err(WidgetAccessError::RetiredMount));
+    }
+    let removed = tree.drain_pending_removals();
+    assert_eq!(removed.len(), 5);
+    assert_eq!(removed.into_iter().collect::<std::collections::HashSet<_>>(), removed_ids.into_iter().collect());
+    assert!(!screen.runtime.documents.current(session));
+    assert_eq!(screen.runtime.documents.registrations(), registrations);
+    assert_eq!(tree.children(content_node), peer_nodes);
+    assert_eq!(tree.iter_nodes().count(), residents.len());
+
+    assert_eq!(command(&mut screen, &mut app, &mut tree, REOPEN.request(())), ActionOutcome::Handled);
+    let fresh_session = screen.members.last().unwrap().member.session();
+    assert_ne!(fresh_session, session);
+    let (fresh_card, fresh_summary, fresh_remove, _) = readout(&screen, &tree, fresh_session);
+    assert_ne!(fresh_card, card);
+    assert_ne!(fresh_summary, summary);
+    assert_ne!(fresh_remove, remove);
+    assert!(app.set_action_button_gate(&tree, tree.resolve_widget(&fresh_remove).unwrap(), true));
+    assert_eq!(screen.runtime.documents.registrations(), registrations + 1);
+    for ((handle, session), node) in peers.iter().zip(&peer_nodes) {
+        assert_eq!(tree.resolve_widget(handle), Ok(*node));
+        assert!(screen.runtime.documents.current(*session));
+    }
+    for (node, id) in residents {
+        assert_eq!(tree.node(node).unwrap().widget().id(), id);
+    }
+    assert_eq!(tree.resolve_widget(&root), Ok(root_node));
+    assert_eq!(tree.resolve_widget(&content), Ok(content_node));
+    assert_eq!(tree.resolve_widget(&area), Ok(area_node));
+    assert_eq!(tree.children(root_node), root_children);
+    assert_eq!(tree.children(area_node), [content_node]);
+    assert_eq!(tree.read_widget(&area, ScrollArea::content).unwrap(), content_node);
+    assert_eq!(screen.runtime.documents.draft(peer_session).unwrap().text, "retained peer draft λ");
 }
 
 #[test]
