@@ -448,16 +448,16 @@ All examples and tests have been migrated to use Flex-based layouts with proper 
 
 ### **14.3 Future Work**
 
-Tier-2 and Tier-3 components:
+The historical Tier-2/Tier-3 follow-on list named ListView, TreeView,
+menus/toolbars, TextField, splitters/tabs and windows/layers. It is not a
+per-component tier assignment or an implementation inventory. The active
+SPECs for those capabilities determine their status and semantics.
 
-* ListView
-* TreeView
-* Menu / Toolbar
-* TextField (multi-SPEC system)
-* Splitters / Tabs
-* Windows / Layers
-
-These depend on the Tier-1 foundation.
+[HAL-413](SPEC-HAL-413-Business-and-Professional-UI-Capability-Tiers.md)
+is the separate Draft of the broader business/professional consumer map,
+including Tier 0 and the custom-surface qualification boundary. It does
+not change section 4's canonical Tier-1 set or FlowGrid's existing
+Tier-2 placement.
 
 ---
 

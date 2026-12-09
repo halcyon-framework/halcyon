@@ -3,6 +3,13 @@
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** Floating windows, dock layout, splitters, tabs, persistence.
+
+The [HAL-413](SPEC-HAL-413-Business-and-Professional-UI-Capability-Tiers.md)
+consumer map treats Docking as an optional Tier 3 workspace surface. A
+fixed layout built with TabBar and SplitPane remains ordinary composition.
+It can use the separate [HAL-412](SPEC-HAL-412-Work-Session-Restoration.md)
+session proposal without adopting Docking. These Drafts do not admit
+automatic live widget migration or native-window placement.
 **Primary Use-Case:** Trading workspaces: chart + ladder + blotter + misc tools in one controllable surface.
 
 Depends on:
