@@ -397,12 +397,7 @@ impl DocumentEditor {
             && value.input_error.is_none()
             && (self.input_dirty || self.displayed != value.draft.text)
         {
-            tree.update_widget(input, |input, effects| {
-                if input.text() != value.draft.text {
-                    input.set_text(&value.draft.text);
-                    effects.invalidate_layout();
-                }
-            })?;
+            tree.set_text_field_text(input, &value.draft.text)?;
             self.displayed = value.draft.text.clone();
             self.input_dirty = false;
         }

@@ -2815,22 +2815,35 @@ impl TextField {
 
     /// Replace the entire text content programmatically.
     pub fn set_text(&mut self, text: &str) {
-        self.snap_smooth_caret();
         let text = self.clamp_text_to_max_len(text);
-        self.state.document.set_text(&text);
+        self.replace_programmatic_text(text);
+    }
+
+    pub(crate) fn set_text_if_changed(&mut self, text: &str) -> bool {
+        let text = self.clamp_text_to_max_len(text);
+        if self.state.document.text() == text {
+            return false;
+        }
+        self.replace_programmatic_text(text);
+        true
+    }
+
+    fn replace_programmatic_text(&mut self, text: &str) {
+        self.snap_smooth_caret();
+        self.state.document.set_text(text);
         self.state.cursor.pos = text.len();
         self.state.selection = Selection::at(text.len());
         self.state.layout_cache.mark_stale();
         self.layout_dirty.set(true);
     }
 
-    fn clamp_text_to_max_len(&self, text: &str) -> String {
+    fn clamp_text_to_max_len<'a>(&self, text: &'a str) -> &'a str {
         match self.config.max_len_bytes {
             Some(max_len) if text.len() > max_len => {
                 let end = utf8_floor_boundary(text, max_len);
-                text[..end].to_string()
+                &text[..end]
             }
-            _ => text.to_string(),
+            _ => text,
         }
     }
 
@@ -4740,6 +4753,91 @@ impl TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hal407_text_field_projection_preserves_equal_effective_editing_state() {
+        use crate::{
+            core::{app::RetainedSceneTestHarness, icons::builtin_registry, theme::Theme, widget_tree::WidgetTree},
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::flex::Flex,
+        };
+        use std::rc::Rc;
+
+        fn field(tree: &WidgetTree, node: NodeId) -> &TextField {
+            tree.node(node).unwrap().widget.as_any().downcast_ref().unwrap()
+        }
+
+        for (enabled, read_only) in [(true, false), (false, true)] {
+            let changes = Rc::new(Cell::new(0));
+            let observed = changes.clone();
+            let mut control = TextField::new()
+                .with_max_len(Some(3))
+                .with_text("é")
+                .with_enabled(enabled)
+                .with_read_only(read_only);
+            control.set_on_change(move |_| observed.set(observed.get() + 1));
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let node = tree.add_child(root, Box::new(control), None, 0);
+            let handle = tree.widget_handle::<TextField>(node).unwrap();
+            let mut harness = RetainedSceneTestHarness::new();
+            let mut text = FontManagerTextEngine::new();
+            let theme = Theme::default();
+            let mut frame = |tree: &mut WidgetTree| {
+                harness.frame(tree, root, Constraints::tight(Size::new(360.0, 90.0)), &theme, &mut text, &builtin_registry());
+            };
+            frame(&mut tree);
+            tree.update_widget(&handle, |field, _| {
+                field.state.cursor.pos = 0;
+                field.state.selection = Selection { anchor: 2, head: 0 };
+            })
+            .unwrap();
+            assert!(!field(&tree, node).layout_dirty.get());
+            let buffer = field(&tree, node).state.document.text().as_ptr();
+            let version = field(&tree, node).state.document.version();
+            let boundaries = field(&tree, node).state.layout_cache.boundaries().as_ptr();
+            let dirty = {
+                let node = tree.node(node).unwrap();
+                (node.dirty_layout, node.dirty_paint, node.dirty_composition)
+            };
+
+            assert_eq!(tree.set_text_field_text(&handle, "éλ"), Ok(false));
+            assert_eq!(field(&tree, node).text(), "é");
+            assert_eq!(field(&tree, node).state.document.text().as_ptr(), buffer);
+            assert_eq!(field(&tree, node).state.document.version(), version);
+            assert_eq!((field(&tree, node).state.cursor.pos, field(&tree, node).state.selection.anchor, field(&tree, node).state.selection.head), (0, 2, 0));
+            assert_eq!(field(&tree, node).state.layout_cache.boundaries().as_ptr(), boundaries);
+            assert!(!field(&tree, node).layout_dirty.get());
+            let current = tree.node(node).unwrap();
+            assert_eq!((current.dirty_layout, current.dirty_paint, current.dirty_composition), dirty);
+
+            assert_eq!(tree.set_text_field_text(&handle, "Ωλ"), Ok(true));
+            assert_eq!(field(&tree, node).text(), "Ω");
+            assert_eq!(field(&tree, node).state.document.version(), version + 1);
+            assert_eq!((field(&tree, node).state.cursor.pos, field(&tree, node).state.selection.anchor, field(&tree, node).state.selection.head), (2, 2, 2));
+            assert!(field(&tree, node).layout_dirty.get());
+            assert!(tree.node(node).unwrap().dirty_layout && tree.node(node).unwrap().dirty_paint);
+            assert_eq!(tree.resolve_widget(&handle), Ok(node));
+            assert_eq!((field(&tree, node).config.is_enabled, field(&tree, node).config.is_read_only), (enabled, read_only));
+            assert!(!field(&tree, node).focused);
+            assert_eq!(changes.get(), 0);
+
+            frame(&mut tree);
+            let version = field(&tree, node).state.document.version();
+            tree.update_widget(&handle, |field, effects| {
+                field.state.cursor.pos = 0;
+                field.state.selection = Selection { anchor: 2, head: 0 };
+                field.set_text("Ωλ");
+                effects.invalidate_layout();
+            })
+            .unwrap();
+            assert_eq!(field(&tree, node).text(), "Ω");
+            assert_eq!(field(&tree, node).state.document.version(), version + 1, "legacy identical replacement is unconditional");
+            assert_eq!((field(&tree, node).state.cursor.pos, field(&tree, node).state.selection.anchor, field(&tree, node).state.selection.head), (2, 2, 2));
+            assert!(field(&tree, node).layout_dirty.get());
+            assert_eq!(changes.get(), 0, "programmatic replacement never emits the installed change output");
+        }
+    }
 
     #[test]
     fn text_field_ime_change_native_and_browser_commit_once_by_content() {

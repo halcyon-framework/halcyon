@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Checked TextField values** - Project text through `WidgetTree::set_text_field_text`, preserving editing state and clean retained controls when the effective UTF-8 value is unchanged.
+
 - **Checked Label text projection** - Update retained captions from borrowed or owned text without duplicate caption state or work for equal text.
 
 - **Retarget refusal retention** - Keep the Composition editor, unsaved draft and pending preview when opening its next document refuses; successful retargeting retains the seven-view limit.

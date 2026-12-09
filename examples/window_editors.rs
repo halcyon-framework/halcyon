@@ -333,21 +333,9 @@ impl Screen for ExperimentEditor {
             .second
             .as_ref()
             .map_or_else(|| "Second editor: not requested".into(), |handle| format!("Second editor {}: {:?}", handle.window_id().0, handle.status()));
-        tree.update_widget(&mounted.name, |field, effects| {
-            if field.text() != self.draft.name {
-                field.set_text(&self.draft.name);
-                effects.invalidate_layout();
-            }
-        })
-        .expect("current editor name mount");
+        tree.set_text_field_text(&mounted.name, &self.draft.name).expect("current editor name mount");
         for (handle, text) in [(&mounted.committed, summary), (&mounted.status, status), (&mounted.window, window)] {
-            tree.update_widget(handle, |label, effects| {
-                if label.text != text {
-                    label.set_text(text);
-                    effects.invalidate_layout();
-                }
-            })
-            .expect("current editor readout mount");
+            tree.set_label_text(handle, text).expect("current editor readout mount");
         }
     }
     fn window_close_requested(&mut self, cx: &mut ScreenContext<'_>) -> WindowCloseDecision {

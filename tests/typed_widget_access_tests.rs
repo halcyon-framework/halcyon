@@ -8,7 +8,7 @@ use halcyon::{
         widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
     utils::id::WidgetInternalId,
-    widgets::{button::Button, flex::Flex, label::Label},
+    widgets::{button::Button, flex::Flex, label::Label, text_field::TextField},
 };
 use std::{any::Any, cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
 
@@ -39,6 +39,46 @@ impl Widget for ExternalWidget {
         LayoutResult::zero()
     }
     fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
+}
+
+#[test]
+fn hal407_text_field_projection_clamps_before_comparing_and_retains_mount_scope() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let node = tree.add_child(root, Box::new(TextField::new().with_max_len(Some(3)).with_text("é")), None, 0);
+    let handle = tree.widget_handle::<TextField>(node).unwrap();
+    let owner = tree.widget_id_for_node(node).unwrap();
+    let peer = tree.add_child(root, Box::new(Label::new("Peer")), None, 0);
+    let peer_handle = tree.widget_handle::<Label>(peer).unwrap();
+    for node in [root, node, peer] {
+        let node = tree.node_mut(node).unwrap();
+        node.dirty_layout = false;
+        node.dirty_paint = false;
+        node.dirty_composition = false;
+    }
+    let buffer = tree.read_widget(&handle, |field| field.text().as_ptr() as usize).unwrap();
+    assert_eq!(tree.set_text_field_text(&handle, "éλ"), Ok(false));
+    assert_eq!(tree.read_widget(&handle, |field| field.text().as_ptr() as usize).unwrap(), buffer);
+    for node in [root, node, peer] {
+        let node = tree.node(node).unwrap();
+        assert!(!node.dirty_layout && !node.dirty_paint && !node.dirty_composition);
+    }
+    assert_eq!(tree.set_text_field_text(&handle, "Ωλ"), Ok(true));
+    assert_eq!(tree.read_widget(&handle, |field| field.text().to_owned()).unwrap(), "Ω");
+    assert!(tree.node(node).unwrap().dirty_layout && tree.node(node).unwrap().dirty_paint);
+    assert!(tree.node(root).unwrap().dirty_layout);
+    assert!(!tree.node(peer).unwrap().dirty_layout && !tree.node(peer).unwrap().dirty_paint);
+    assert_eq!(tree.widget_handle::<TextField>(node).unwrap(), handle);
+    assert_eq!(tree.widget_id_for_node(node), Some(owner));
+    let mut other = WidgetTree::new();
+    assert_eq!(other.set_text_field_text(&handle, "Ω"), Err(WidgetAccessError::WrongTree));
+    tree.replace_widget_only(node, Box::new(TextField::new().with_text("Ω")));
+    let successor = tree.widget_handle::<TextField>(node).unwrap();
+    assert_ne!(successor, handle);
+    assert_eq!(tree.set_text_field_text(&handle, "Ω"), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.read_widget(&successor, |field| field.text().to_owned()).unwrap(), "Ω");
+    assert_eq!(tree.resolve_widget(&peer_handle), Ok(peer));
+    assert_eq!(tree.read_widget(&peer_handle, |label| label.text.clone()).unwrap(), "Peer");
 }
 
 #[test]

@@ -619,3 +619,61 @@ change to editable TextField/form policy, schema replacement, worker admission,
 mount/retirement or visual design. Qualify equal/changed retained scene
 behavior, existing selectable-label behavior, checked adverse boundaries, and
 a real external consumer before advertising availability.
+
+## 14. Checked projection of ordinary TextField value - 2026-12-09
+
+**Status: Binding, additive operation.** The current Composition editor and
+Experiment Editors each compare an owned application value with a mounted
+TextField, call the ordinary setter, and report layout. Comparing the raw
+request is insufficient when the existing TextField byte limit truncates
+it. A value that will not change the document can otherwise reset the caret
+and selection and dirty layout.
+
+In the existing `halcyon::core::widget_tree::WidgetTree`:
+
+```rust
+pub fn set_text_field_text(
+    &mut self,
+    handle: &WidgetHandle<TextField>,
+    text: &str,
+) -> Result<bool, WidgetAccessError>;
+```
+
+The caller still selects the value and the lawful time to apply it. Reuse
+`update_widget` once for the exact mounted field, including phase, tree,
+concrete lifetime, lease, owner-role and type checks before any widget
+action, even for an equal value. A registered internal composite editor
+is refused with `OwnerContextRequired`; its owning context remains the
+only admitted path. An ordinary disabled, read-only or unfocused field
+retains its existing programmatic replacement eligibility.
+
+After admission, use the TextField owner's existing byte-limit policy.
+Take the longest UTF-8 prefix within the configured maximum, or the full
+input when there is no limit. Compare that effective borrowed text with
+the field's actual document bytes. Do not copy it just to compare. If the
+bytes are equal, return `Ok(false)` without running the setter. The text
+buffer, caret, selection, editing state, local layout cache and retained
+dirty/cache state at the call are unchanged. Report no effects.
+
+If the bytes differ, install the effective text once through the same
+owner-local replacement as `TextField::set_text`. Use the existing
+caret/smooth-presentation snap, end-of-text cursor and collapsed selection,
+stale local layout cache, and layout-dirty flag. Report local layout with
+the existing scoped effects mechanism and return `Ok(true)`. Layout
+covers paint and ordinary upward geometry dependencies. Do not emit user
+edit callbacks or FormBinder writes, fabricate input or focus, start
+animation/frame work, remount the field, or report unrelated subtree effects.
+
+The ordinary public `TextField::set_text` remains an explicit replacement,
+including its existing reset semantics for identical input. The two
+operations share the TextField owner's byte-limit and replacement code.
+No new text normalization, session inference, observer, dirty flag, owner
+lease, required-role escape, frame rule, or TextArea API is introduced.
+
+Adopt the operation in the ordinary editable projection of Composition
+and in Experiment Editors. Preserve the Composition editor's existing
+`input_error`, pending-draft and projection-admission gates. Leave all
+scratch storage, service authority, focus/IME rules and published-schema
+replacement in their existing owners. Qualify equal clamped UTF-8,
+changed clamped text, direct-setter compatibility, retained effects,
+silent programmatic updates and the checked refusal boundaries.

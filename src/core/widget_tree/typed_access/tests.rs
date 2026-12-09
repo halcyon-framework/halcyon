@@ -188,6 +188,35 @@ fn hal407_lease_and_phase_errors_preserve_exact_mount_and_validation_order() {
 }
 
 #[test]
+fn hal407_text_field_projection_uses_shared_phase_lease_and_type_admission() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let node = tree.add_child(root, Box::new(TextField::new().with_text("equal")), None, 0);
+    let handle = tree.widget_handle::<TextField>(node).unwrap();
+    let (widget, _, rect) = tree.take_widget(node).unwrap();
+    assert_eq!(tree.set_text_field_text(&handle, "equal"), Err(WidgetAccessError::TemporarilyUnavailable));
+    let mut other = WidgetTree::new();
+    {
+        let _layout = LayoutAuthorityGuard::enter();
+        assert_eq!(tree.set_text_field_text(&handle, "equal"), Err(WidgetAccessError::WrongPhase));
+        assert_eq!(other.set_text_field_text(&handle, "equal"), Err(WidgetAccessError::WrongPhase));
+        tree.restore_widget(node, widget, rect);
+    }
+    {
+        let _paint = PaintAuthorityGuard::enter();
+        assert_eq!(tree.set_text_field_text(&handle, "equal"), Err(WidgetAccessError::WrongPhase));
+    }
+    assert_eq!(tree.set_text_field_text(&handle, "equal"), Ok(false));
+    let label = tree.add_child(root, Box::new(Label::new("equal")), None, 0);
+    let wrong = WidgetHandle::<TextField> {
+        mount:       tree.widget_handle::<Label>(label).unwrap().mount,
+        widget_type: PhantomData,
+    };
+    assert!(matches!(tree.set_text_field_text(&wrong, "equal"), Err(WidgetAccessError::TypeMismatch { .. })));
+    assert_eq!(tree.read_widget(&handle, |field| field.text().to_owned()).unwrap(), "equal");
+}
+
+#[test]
 fn hal407_protected_editor_refuses_before_type_and_qualified_owner_still_updates() {
     use crate::core::{composite_text_edit::CompositeEditorOwnerContext, event_router::EventRouter};
     let mut tree = WidgetTree::new();
@@ -200,6 +229,7 @@ fn hal407_protected_editor_refuses_before_type_and_qualified_owner_still_updates
     let calls = Cell::new(0);
     assert_eq!(tree.read_widget(&handle, |_| calls.set(1)), Err(WidgetAccessError::OwnerContextRequired));
     assert_eq!(tree.update_widget(&handle, |_, _| calls.set(1)), Err(WidgetAccessError::OwnerContextRequired));
+    assert_eq!(tree.set_text_field_text(&handle, "ordinary projection"), Err(WidgetAccessError::OwnerContextRequired));
     // Private construction tests precedence even if concrete type is inconsistent.
     let wrong = WidgetHandle::<Label> {
         mount:       handle.mount.clone(),
@@ -218,6 +248,9 @@ fn hal407_protected_editor_refuses_before_type_and_qualified_owner_still_updates
         text_engine:   &mut text,
         frame_time_ms: 0,
     };
+    let original = cx.snapshot(&id).unwrap().text;
+    assert_eq!(cx.tree.set_text_field_text(&handle, &original), Err(WidgetAccessError::OwnerContextRequired));
+    assert_eq!(cx.snapshot(&id).unwrap().text, original, "even an equal value cannot access a protected editor");
     assert!(cx.replace_text(&id, "owner update".into()).applied());
     assert_eq!(cx.snapshot(&id).unwrap().text, "owner update");
 }

@@ -7,6 +7,7 @@ use crate::{
     widgets::{
         label::Label,
         split_pane::{SplitPane, SplitPanePlacement, SplitPanePlacementError},
+        text_field::TextField,
     },
 };
 use std::{
@@ -494,6 +495,27 @@ impl WidgetTree {
             label.set_text(text.into_owned());
             effects.invalidate_layout();
             true
+        })
+    }
+
+    /// Project a value into this exact ordinary TextField (HAL-407 section 14).
+    ///
+    /// Uses the normal checked update, including phase, lifetime, lease and owner
+    /// role admission even for equal text. A protected composite editor still
+    /// requires its owning context; this grants no focus or interaction authority.
+    /// After admission, compare the field's borrowed UTF-8 prefix within its byte
+    /// limit. Equal document bytes return false without replacement or effects,
+    /// preserving caret, selection, editing state and caches. Changed bytes use
+    /// the existing programmatic replacement, report local layout and return true.
+    /// Neither path emits user-edit callbacks or requests a frame. Disabled,
+    /// read-only and unfocused ordinary fields retain programmatic eligibility.
+    pub fn set_text_field_text(&mut self, handle: &WidgetHandle<TextField>, text: &str) -> Result<bool, WidgetAccessError> {
+        self.update_widget(handle, |field, effects| {
+            let changed = field.set_text_if_changed(text);
+            if changed {
+                effects.invalidate_layout();
+            }
+            changed
         })
     }
 
