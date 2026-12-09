@@ -143,7 +143,11 @@ fn child_clip_source_nested_scroll_offscreen_retention_visible_and_hit_parity() 
         .downcast_mut::<ScrollArea>()
         .unwrap()
         .scroll_to(0.0, 20.0);
+    // Direct test-owned scroll mutations need the scrollers' narrow paint effect.
+    tree.mark_paint_dirty(outer);
+    tree.mark_paint_dirty(inner);
     let f = frame(&mut tree, &mut harness);
+    assert!(f.scene_built, "missing scroll-only retained scene after nested ScrollArea mutations");
     assert!(Arc::ptr_eq(&before, &harness.local_fragment(tree.node(leaf).unwrap().id()).unwrap()));
     assert!(Arc::ptr_eq(&visible_before, &harness.local_fragment(tree.node(overflow).unwrap().id()).unwrap()));
     assert_eq!(tree.get_absolute_paint_rect(host), Some(raw));
