@@ -9,6 +9,7 @@ governing-specs:
   - SPEC-HAL-007
   - SPEC-HAL-031
   - SPEC-HAL-188
+  - SPEC-HAL-263B
   - SPEC-HAL-354
   - SPEC-HAL-407
   - SPEC-HAL-414
@@ -369,11 +370,19 @@ not replace the view or switch its parent's input or focus behavior.
 The application decides which request is still current. When an earlier
 selection is no longer wanted, do not apply its late result. Clearing the
 view does not unregister an asset, and holding a content value is not a GPU
-lease. While a scene is using a registration, keep it live. For a replacement
-that keeps the previous picture visible during upload, admit the new asset
-under a distinct registration and then select the new binding. Reusing the
-same raw ID revokes the previous generation. It is not a live ImageView
-replacement operation.
+lease.
+
+If an upload reuses the same registration number, it issues a new binding
+and revokes the old one. The mounted ImageView does not follow the number.
+It stops drawing the old binding. Resolve the new request and project that
+binding from a later normal Screen update. Keep the slot sized and show an
+ordinary pending message if the image is not ready yet.
+
+For a replacement that keeps the previous picture visible during upload,
+keep the old registration live, admit the new asset under a distinct number
+and then select the new binding. This is the path used by the example.
+[HAL-263B §7](../specs/SPEC-HAL-263B-Image-Registration-Lifetime-Correction.md#7-app-frame-image-publication-cutoff-2026-12-09)
+defines when the canonical App services the existing publication queue.
 
 The example keeps its two fixed assets app-owned and reuses their exact
 admissions. The implementation and proof scope are in
