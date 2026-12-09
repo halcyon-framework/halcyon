@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Relative pointer cancellation** - Drop buffered relative motion before focus-loss settlement, without changing ordinary pointer and touch ordering.
+
 - **App Image publication** - Settle queued registrations before Paint so same-number replacements and withdrawals keep exact generation validation and the live ImageView mount.
 
 - **Still ImageView** - Present admitted images as contained detail or cropped thumbnails, and project content through checked handles while preserving resource generation and retained layout ownership.

@@ -876,6 +876,9 @@ impl InputFusion {
             focused: false,
         } = &raw
         {
+            if relative_gate.is_some_and(|gate| gate.suppresses_absolute(*window_id, PointerId::MOUSE)) {
+                self.discard_pending_relative_pointer();
+            }
             self.flush_impl(out);
             self.cancel_touch_contacts(*window_id, *time, out);
         }
@@ -894,7 +897,6 @@ impl InputFusion {
                 time,
                 focused: false,
             } if relative_gate.is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) => {
-                self.pending_relative_pointer = None;
                 self.flush_impl(out);
                 self.current_window_id = window_id;
                 self.pointer_state.active_drag = None;
