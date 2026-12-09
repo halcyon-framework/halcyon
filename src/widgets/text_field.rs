@@ -6044,17 +6044,32 @@ mod smooth_caret_tests {
                 })
                 .collect();
             assert_eq!(gradients.len(), 1);
-            assert!(!old.iter().any(|node| matches!(node, SceneNode::GradientRect(_))));
             let g = gradients[0];
-            let old_face = old
+            let old_shell = old
                 .iter()
                 .find_map(|node| match node {
-                    SceneNode::RoundedRect(r) if r.z_index == LAYER_CONTENT => Some(r),
+                    SceneNode::RoundedRect(r) if r.z_index == LAYER_CONTENT + 1 => Some(r),
                     _ => None,
                 })
                 .unwrap();
-            assert_eq!(g.rect, old_face.rect);
-            assert_eq!(old_face.radius, 2.0);
+            assert_eq!(g.rect, old_shell.rect);
+            assert_eq!(old_shell.radius, 2.0);
+            let stock_style = plain.theme.ordinary_input_chrome(ControlChromeState::Captured);
+            let stock_recipe = plain.theme.text_editor_surface_recipe(&stock_style, ControlChromeState::Captured).unwrap();
+            assert_eq!(old.iter().filter(|node| matches!(node, SceneNode::GradientRect(_))).count(), 2);
+            for (layer, definition) in [(LAYER_CONTENT + 2, &stock_recipe.inner_edge), (LAYER_CONTENT + 3, &stock_recipe.face)] {
+                let stock_gradient = old
+                    .iter()
+                    .find_map(|node| match node {
+                        SceneNode::GradientRect(g) if g.z_index == layer => Some(g),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(&stock_gradient.gradient, definition);
+                assert!(stock_gradient.rect.width > 0.0 && stock_gradient.rect.height > 0.0);
+                assert!(stock_gradient.rect.x > old_shell.rect.x && stock_gradient.rect.y > old_shell.rect.y);
+                assert!(stock_gradient.rect.right() < old_shell.rect.right() && stock_gradient.rect.bottom() < old_shell.rect.bottom());
+            }
             assert_eq!(g.radius, 64.0_f32.min(g.rect.width * 0.5).min(g.rect.height * 0.5));
             assert!(g.radius > 2.0);
             assert_eq!(&g.gradient, appearance.surface().definition());
