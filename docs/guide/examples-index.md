@@ -39,6 +39,16 @@ See [Showcase](../../examples/showcase/README.md) for tab navigation and modal o
 
 For same-surface Z order, run `cargo run --locked -p halcyon-rs --example compositor_surface_order`. Its tests cover the two- and three-rectangle paint cases. [Source](../../examples/compositor_surface_order.rs)
 
+## Current source: Form Field (2026-12-09)
+
+Run `cargo run --locked --example form_field` in the source checkout.
+The complete [Form Field example](../../examples/form_field.rs) puts
+application-owned validation beside a retained TextField. See
+[the field composition and feedback flow](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field)
+for the verified source revision and API availability. The example uses
+the source-only API from `7792d8cb619a8dc32694c872299d05838dd8052e`. This does not update
+the historical inventory counts or certify a published package.
+
 The detailed inventory below is a **historical snapshot**, pinned to 2026-07-24. Its counts and individual build failures must not be read as current diagnostics.
 
 ## Historical examples inventory (2026-07-24)

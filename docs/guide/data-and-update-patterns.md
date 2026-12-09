@@ -11,6 +11,7 @@ governing-specs:
   - SPEC-HAL-188
   - SPEC-HAL-354
   - SPEC-HAL-407
+  - SPEC-HAL-414
 ---
 
 # Data and Update Patterns
@@ -197,6 +198,59 @@ Typed access grants state/property access only. It cannot replace a widget Box,
 rewire sealed roles, mutate Layout/Paint, or bypass a composite host's qualified
 editor operations. Internal editor snapshots and changes continue through
 `ScreenContext::with_composite_editors` and `CompositeEditorOwnerContext`.
+
+## Current source: show validation beside a retained field
+
+Start with the complete [Form Field example](../../examples/form_field.rs).
+Enter fewer than three characters, press Save, then edit the same input and
+press Save again. The error appears beside the title field and clears when
+the application accepts the corrected value. The field stays mounted between
+submissions.
+
+**Availability.** Unreleased source API from `7792d8cb619a8dc32694c872299d05838dd8052e`
+under [HAL-414 section 7](../specs/SPEC-HAL-414-Form-Field-Composition.md#7-adopted-first-profile---todo-field-composition-2026-12-09).
+The exact example was checked in the source checkout and compiled as an
+independent Rust application using the public library dependency. This does
+not add the API to the published `0.274.0-beta` package.
+
+```sh
+cargo run --locked --example form_field
+```
+
+This is the field expression in that example's ordinary Flex composition:
+
+```rust
+form_field("Title", widget(input))
+    .with_help("Use at least three characters.")
+    .with_spacing(4.0)
+    .with_align_items(Alignment::Stretch)
+    .with_feedback(&self.error)
+```
+
+The recipe uses the input you supply. Without `with_feedback`, it returns
+the input recipe's own output and mounts no error block. With feedback,
+the output is a pair containing that same control output and a
+`FormFieldFeedback`. In the standalone example the control output is
+unit because the app already receives typed values from the input. If
+you supply `widget(input).capture()` instead, the control output is
+the usual checked `WidgetHandle<TextField>`. The
+[TODO New Task dialog](../../examples/todo/screens/overlays.rs) uses
+that capture, and the [TODO inspector](../../examples/todo/views/inspector.rs)
+uses plain fields around existing choice and date controls.
+
+The Save callback only records a request. The Screen handles that request
+alongside its current owned values, decides whether the title is valid and
+puts the result in its error text. Its ordinary update then calls
+`feedback.set_error(tree, self.error.as_str())`. No direct control
+mutation or layout invalidation call is required for the message. An empty
+string clears it. A changed message follows normal wrapping and layout.
+An equal message leaves the retained state and effects untouched.
+
+The feedback handle addresses the mounted message, not the current
+application draft. If validation is asynchronous, check that the answer
+still belongs to the field and value revision before calling `set_error`.
+Checked widget access then independently refuses a retired message or wrong
+tree. Neither check supplies the other.
 
 ## Current source: receive owned form values
 
