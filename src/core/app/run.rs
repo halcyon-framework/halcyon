@@ -2316,41 +2316,54 @@ impl App {
                     #[cfg(target_arch = "wasm32")]
                     let mut retained_window_scenes: HashMap<SurfaceId, SceneBuildOutcome> = HashMap::new();
                     #[cfg(target_arch = "wasm32")]
-                    let scene_outcome = build_canonical_scene_reusing(
-                        &mut widget_tree,
-                        active_root,
-                        constraints,
-                        &theme,
-                        &mut renderer,
-                        &icon_registry,
-                        frame_time_ms,
-                        frame_dt,
-                        &mut transition_layer,
-                        &mut active_layout_transitions,
-                        pending_focus_reveal,
-                        scene_scale_factor,
-                        custom_render_target,
-                        presentation_frame.preparation(),
-                        Some(&mut app_root.context.signals),
-                        active_drag,
-                        any_pointer_captured,
-                        &mut tooltip_triggers,
-                        tooltip_render,
-                        focused_widget,
-                        keyboard_mode,
-                        None,
-                        !runtime_child_windows.is_empty(),
-                        &mut recycled_primary_scene,
-                        &mut retained_scene_cache,
-                        Some(GestureSceneAccess {
-                            domains: &mut interaction_domains,
-                            window:  WindowId::PRIMARY,
-                            router:  &mut event_router,
-                            fusion:  &mut input_fusion,
-                        }),
-                        Some(prepare_canonical_sdf_materials),
-                        app_root.context.flat_viewport3d_transfers.as_deref_mut().map(|owner| (owner, Some(attempt_id))),
-                    );
+                    let scene_outcome = {
+                        let continuation = prepare_scene_paint(
+                            &mut widget_tree,
+                            active_root,
+                            constraints,
+                            &theme,
+                            renderer.text_engine_mut(),
+                            frame_time_ms,
+                            frame_dt,
+                            &mut transition_layer,
+                            &mut active_layout_transitions,
+                            pending_focus_reveal,
+                            scene_scale_factor,
+                            custom_render_target,
+                            presentation_frame.preparation(),
+                            Some(&mut app_root.context.signals),
+                            active_drag,
+                            any_pointer_captured,
+                            focused_widget,
+                            keyboard_mode,
+                            None,
+                            !runtime_child_windows.is_empty(),
+                            &mut retained_scene_cache,
+                            Some(GestureSceneAccess {
+                                domains: &mut interaction_domains,
+                                window:  WindowId::PRIMARY,
+                                router:  &mut event_router,
+                                fusion:  &mut input_fusion,
+                            }),
+                            app_root.context.flat_viewport3d_transfers.as_deref_mut().map(|owner| (owner, Some(attempt_id))),
+                        );
+                        // The text-engine borrow ends before the ordinary image
+                        // publication cutoff; Paint and Compile never drain again.
+                        renderer.drain_pending_image_registrations();
+                        finish_canonical_scene(
+                            continuation,
+                            &mut widget_tree,
+                            &theme,
+                            &mut renderer,
+                            &icon_registry,
+                            &transition_layer,
+                            &mut tooltip_triggers,
+                            tooltip_render,
+                            &mut recycled_primary_scene,
+                            &mut retained_scene_cache,
+                            Some(prepare_canonical_sdf_materials),
+                        )
+                    };
                     resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
                     // HAL354 §4.1: a Layout manifest requests the next legal
                     // Phase 2; it does not invalidate this completed scene.
@@ -2551,9 +2564,6 @@ impl App {
                     let mut completed_frame = should_present;
                     let should_compile =
                         should_present || scene_outcome.material_pending || retained_window_scenes.values().any(|outcome| outcome.material_pending);
-                    if !should_compile {
-                        drain_requested_images_for_reused_scene(&mut renderer);
-                    }
                     if should_compile {
                         if primary_output_ready && scene_outcome.scene.is_some() && renderer.target_has_active_extent(base_surface_id) {
                             app_root
@@ -2709,11 +2719,6 @@ impl App {
                             };
                             surface_scenes.insert(surface_desc.id, surface_scene);
                         }
-
-                        // SPEC-HAL-295: Process deferred texture registrations.
-                        // Admitted producers queue them through their declared publication
-                        // lifecycle. Drain before compile so the renderer knows about new textures.
-                        renderer.drain_pending_image_registrations();
 
                         let admitted_surfaces: HashSet<_> = surface_scenes
                             .keys()

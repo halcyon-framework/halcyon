@@ -1743,6 +1743,9 @@ pub(super) fn build_native_window_scenes(
     );
     let geometry: Vec<_> = targets.iter().map(|target| target.allocation.clone()).collect();
     drop(targets);
+    // HAL-263B §7: one shared publication cutoff after all target preparation,
+    // before any Paint consumes current registrations (including deferred targets).
+    renderer.drain_pending_image_registrations();
     let mut continuations = continuations.into_iter();
     renderer.text_engine_mut().set_scale(primary_scale);
     let primary_outcome = finish_canonical_scene(

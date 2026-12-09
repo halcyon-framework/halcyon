@@ -6,6 +6,7 @@
 //! --run-spatial-hud-zero-view-native [--inactive-context] observes the ordinary Plot/Label path.
 //! --run-arch-floor-native [--samples-one] measures a flat PBR floor on the macOS 2x target.
 //! Each mode uses canonical App::run.
+//! --run-same-id-image-native observes ordinary ImageView replacement and withdrawal.
 //! The normal test suite builds it without opening OS windows.
 
 use halcyon::{
@@ -41,6 +42,10 @@ mod native_quit;
 #[cfg(target_os = "macos")]
 #[path = "app_frame_realization_native/startup_error.rs"]
 mod startup_error;
+
+#[cfg(target_os = "macos")]
+#[path = "app_frame_realization_native/image_admission_cutoff.rs"]
+mod image_admission_cutoff;
 
 #[cfg(all(target_os = "macos", feature = "test-harness"))]
 #[path = "app_frame_realization_native/arch_floor.rs"]
@@ -3903,6 +3908,13 @@ mod native_layout_transition_pacer {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--run-same-id-image-native") {
+        #[cfg(target_os = "macos")]
+        image_admission_cutoff::run();
+        #[cfg(not(target_os = "macos"))]
+        panic!("same-ID Image presentation proof requires macOS owned-window capture");
+        return;
+    }
     if args.get(1).is_some_and(|arg| arg == "font_startup_errors_child") {
         #[cfg(target_os = "macos")]
         startup_error::run_child(args.get(2).expect("font startup case"));

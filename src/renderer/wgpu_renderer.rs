@@ -4968,9 +4968,12 @@ impl WgpuRenderer {
 
     /// SPEC-HAL-295: Drain pending texture registrations.
     ///
-    /// Called by the frame loop between build_scene and compile_multi.
-    /// Processes all registrations queued by widgets during layout without
-    /// converting their premultiplied-linear sampled content.
+    /// Canonical App calls this once after all target Update/Layout and custom
+    /// preparation, before any Paint consumes ordinary Image registrations
+    /// (HAL-263B §7). Deferred and reused scenes share that same cutoff.
+    /// Direct renderer callers remain responsible for draining before consuming
+    /// the registrations, so a later mutation cannot revoke their assembled scene.
+    /// Preserves the queued producers' premultiplied-linear sampled content.
     pub fn drain_pending_image_registrations(&mut self) {
         self.drain_loading_presence();
         // Validate one locked mutation batch before taking any entries. In

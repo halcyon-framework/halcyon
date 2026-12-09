@@ -236,3 +236,64 @@ contract is implied.
 ## Coordinated sampled-content equality boundary (HAL-403, 2026-11-30)
 
 [HAL-403](SPEC-HAL-403-Damage-Aware-Retained-Surface-Composition.md) sections 3.3 and 7 distinguish the existing current Image registration generation from proof of the actual immutable content it presents. The existing ImageTextureEntry/current admission owner may carry private exact CPU-upload or qualified current-producer provenance. Authenticate it at actual surviving direct/deferred registration; raw registration, replacement, withdrawal, escaping writer or device/target incompatibility revokes suitability. Same-device bind-group revalidation neither changes actual admitted content nor manufactures new evidence. A public view, texture_id, registration serial or caller revision alone cannot prove equality. Unqualified occurrences conservatively contribute damage on an otherwise admitted comparison; ordinary Image rendering, sampling, current lookup and failure behavior remain unchanged. No historical Image registration, source snapshot registry or additional sampled capability is introduced.
+
+## 7. App frame image publication cutoff (2026-12-09)
+
+**Status:** Adopted / binding and implemented for canonical `App::run`.
+Ordinary native replacement and withdrawal are qualified on macOS, with Web
+compile coverage. This refines the scheduling of `SPEC-HAL-263 §5.3`, not
+its registration, content, alpha, retirement, registry, wake or Compile authority.
+
+An ordinary app can select an admitted `ImageView`, request another RGBA8
+upload under the same texture number while that binding is visible, and
+receive a new exact generation after the renderer processes the request.
+The observed debug App built a scene using the then-current old generation,
+replaced it in the later queue drain and hit `INV-IMG-005` before present.
+The renderer's refusal was correct. App must not submit a scene it diagnosed
+as stale by its own subsequent publication. See [PM-032](SPEC-PM-032-Image-Revocation-After-Scene-Assembly.md).
+
+**INV-263B-APP-IMAGE-CUTOFF.** In each genuinely admitted canonical frame
+attempt, `App` services the existing deferred Image registration and
+admission drain once, after normal Update, Layout and the existing
+per-target custom preparation that queues ordinary Image publications,
+and before any of the attempt's Paint consumes those ordinary registrations.
+Native uses one shared cutoff after preparation for all admitted primary and
+retained secondary targets and before painting any of them. The canonical
+Web path uses the same boundary between its preparation and Paint.
+Legacy frame-owned child scene callbacks run after this same cutoff.
+Do not repeat the drain after Paint, before Compile, or from the branch
+that reuses a scene. A later enqueue not selected by this drain is handled at
+the next lawful attempt through existing wake and producer scheduling. A
+suspended Compile resumes or retires its own attempt before this cutoff can
+run for a new one. Do not start a fresh Update or wake without work.
+
+Service does not depend on constructing a new scene, compiling, or presenting.
+An empty or reused scene, and a prepared attempt with deferred geometry,
+still service the queue. Registrations from legal target preparation remain
+available to that attempt. Keep the existing renderer's one drain, order
+and protected/private custody checks, including eligible loading presence,
+ordinary unregistrations, low-level front registrations, paired RGBA8 FIFO
+responses, and legacy admission. Do not move or reinterpret separately
+authenticated SDF and historical generation owners. Direct renderer callers
+outside `App::run` retain the existing explicit drain contract.
+
+Registration and response emission do not run callbacks or project widget
+values. A response first received by the app belongs to a later legal
+Update. Revoked old content is invalidated via the existing event-driven
+retained Image dependency owners before Paint. Its fragments stop emitting
+that binding. Other generations, layouts and unrelated retained work remain
+untouched. No retention lease for an old binding, raw number substitution,
+partial-scene repair, new ingress queue or global Image traversal is allowed.
+An application that wants the previous image to stay usable while a different
+one is pending can keep a separately registered binding alive.
+
+**Proof.** In the ordinary canonical native app, actually present an admitted
+image, then queue a same-number replacement while the same live display still
+selects the old binding and other ordinary content makes a new scene. Preserve
+the baseline failure and show a subsequent actual native presentation of the
+new distinct generation through the same mounted view. Emission or
+substitution of an obsolete generation after the cutoff is not permitted.
+Qualify deferred withdrawal, currentness, FIFO receipts, retained unchanged
+scene servicing, startup and normal custom preparation/presentation. Verify
+that direct malformed/stale DrawPlan inputs still get `INV-IMG-005`. Record
+the actual runtime targets separately from compile coverage.

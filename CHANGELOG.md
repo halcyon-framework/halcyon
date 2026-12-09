@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **App Image publication** - Settle queued registrations before Paint so same-number replacements and withdrawals keep exact generation validation and the live ImageView mount.
+
 - **Still ImageView** - Present admitted images as contained detail or cropped thumbnails, and project content through checked handles while preserving resource generation and retained layout ownership.
 
 - **Anchored Popover composition** - Open ordinary retained controls beside a checked native primary-window anchor, with application-owned drafts, scoped dismissal and exact occurrence lifetimes.

@@ -5845,6 +5845,7 @@ impl RetainedSceneCache {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn drain_requested_images_for_reused_scene(renderer: &mut WgpuRenderer) {
     if renderer.has_pending_image_admissions() || renderer.has_pending_image_unregistrations() {
         renderer.drain_pending_image_registrations();
