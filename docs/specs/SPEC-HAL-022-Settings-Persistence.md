@@ -2,19 +2,18 @@
 **Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
-**Scope:** App settings, UI layout persistence, widget configuration storage, profile system, JSON/TOML schema, autosave/restore.
-**Purpose:** Make Halcyon apps *stateful*, persistent, and user-friendly without turning the system into a bloated “mega framework.”
+**Scope:** Application settings, profiles and candidate storage mechanisms. This
+Draft does not own semantic work-session restoration.
+**Purpose:** Persist explicitly selected settings without making controls depend
+on a settings system.
 
-This SPEC defines the **entire persistence layer** Halcyon needs so that:
-
-* your trading workspace
-* chart layout
-* ladder configuration
-* window positions
-* theme
-* hotkeys
-* app settings
-  all survive between launches.
+Preferences such as theme, keybindings and user-authored defaults remain
+distinct from where the user last worked. A common application storage adapter
+can store both, with separately owned data and keys. The proposed restore
+contract, including unavailable destinations and partial recovery, is
+[HAL-412](SPEC-HAL-412-Work-Session-Restoration.md). A saved layout or last
+workspace value here is not a command, runtime identity or guarantee of exact
+reconstruction. The sketches below are not an implemented Halcyon API.
 
 ---
 
@@ -284,17 +283,17 @@ If another change happens inside that window, timer resets.
 
 ### Model:
 
-```rust
-settings_manager.load_profile("scalping");
-```
+A profile change is an explicit application operation. Checkpoint the old
+scope according to its owner policy, load the chosen profile's preferences
+as data, and apply them through normal retained updates and scoped
+composition. A profile change neither implies clearing the widget tree nor
+authorizes replacement of the user's current destination.
 
-Triggers:
-
-1. save old profile
-2. clear widget tree
-3. reload app state
-4. rebuild layout
-5. render new workspace
+If the application elects to resume a different profile's working context,
+load that profile's separate session record and admit it through
+[HAL-412 section 5](SPEC-HAL-412-Work-Session-Restoration.md#5-startup-resolution).
+Do not transfer the old profile's pending restore, native handles or
+application data to the new profile.
 
 ---
 
@@ -324,55 +323,33 @@ fn migrate_v1_to_v2(json: &mut Value) {
 
 # 10. Integration With Halcyon Runtime
 
-### AppRunner owns:
+An application may use a settings/profile service to load its own preferences
+and supply values to the current App, Screen and view owners. Neither the
+`SettingsManager` sketch nor its storage or profile API is adopted into App
+startup by this Draft. It is not a second navigation owner or a required
+application shell.
 
-```rust
-pub struct HalcyonRuntime {
-    settings: SettingsManager,
-    timeline: Timeline,
-    widget_tree: WidgetTree,
-    platform: PlatformBackend,
-    renderer: RendererWgpu,
-    app: A,
-}
-```
-
-On startup:
-
-```
-runtime.settings.load_profile("default")
-app.init_from_settings(&runtime.settings)
-runtime.restore_layout()
-```
-
-On exit:
-
-```
-runtime.settings.save_profile()
-```
+A candidate storage service can also publish separate owned session checkpoints
+for the app's chosen scope. It must not apply them from storage callbacks or
+infer that a profile switch, settings import or old workspace key is a request
+to restore a prior view. [HAL-412](SPEC-HAL-412-Work-Session-Restoration.md)
+describes the proposed startup, admission and fallback boundary.
 
 ---
 
 # 11. Widget & Settings Interaction
 
-Each widget can:
+Widgets and view components can export declared configuration values through
+the ordinary owner boundary. They consume values supplied by the current
+app/view during lawful construction or update. Persistent keys refer to
+semantic application/configuration slots, not the widget's current internal
+ID, pointer or tree position.
 
-### Load
-
-```rust
-if let Some(cfg) = settings.load_widget::<MyConfig>(self.id) {
-    self.state.apply_config(cfg);
-}
-```
-
-### Save
-
-```rust
-settings.save_widget(self.id, &self.state.to_config());
-```
-
-Widgets decide *what* to persist.
-Halcyon just stores the blob.
+The application owns the mapping from scoped keys to current consumers and
+the persistence operation. A widget does not keep a SettingsManager handle,
+read or write storage during a widget callback, or choose a route at load
+time. Configuration retains its declared scope independently of transient
+live interaction state.
 
 ---
 
@@ -410,7 +387,10 @@ Halcyon must persist:
 * risk settings
 * routing settings
 
-Everything must be instantly restorable.
+These are candidate preferences and session values, not an exact restart
+guarantee. Application or domain settings retain their own owners. Recovery of
+an outdated route or layout uses the appropriate current owner and the
+proposed [HAL-412](SPEC-HAL-412-Work-Session-Restoration.md) boundary.
 
 ---
 
@@ -424,31 +404,21 @@ Everything must be instantly restorable.
 
 ---
 
-# 14. Implementation Checklist (Claude Code)
+# 14. Draft Implementation Checklist
 
-### SettingsManager
+This checklist tracks candidate settings work. It adopts no API and is not
+evidence of session restoration.
 
-* [ ] Implement load/save for profiles
-* [ ] Implement versioning
-* [ ] Implement widget config load/save
-* [ ] Use serde_json
-
-### Layout Persistence
-
-* [ ] Record window positions
-* [ ] Record panel sizes
-* [ ] Serialize to layout.json
-
-### Widget Integration
-
-* [ ] Add widget-type identifier
-* [ ] Implement to_config / apply_config pattern
-
-### App Integration
-
-* [ ] App::init_from_settings() in main app trait
-* [ ] Add save on exit
-* [ ] Add profile switching API
+- Define application-owned profile keys, storage schema versions and explicit
+  migration for preferences. Choose the backing format at that boundary.
+- Supply approved settings to the current owners through their normal
+  configuration or update paths. Do not store values by runtime widget ID.
+- Verify ordinary startup, profile isolation, valid legacy settings and
+  corrupt/missing storage outcomes.
+- If the same adapter stores sessions, verify complete publication and separate
+  scope/ownership against the proposed
+  [HAL-412 storage contract](SPEC-HAL-412-Work-Session-Restoration.md#8-capture-and-storage).
+  Settings round-tripping alone is not session qualification.
 
 ---
 

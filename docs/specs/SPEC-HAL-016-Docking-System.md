@@ -286,69 +286,59 @@ Inside Stack nodes:
 
 # 5. Persistence (Layouts)
 
-You must be able to save / restore layout for workspace(s).
+This Draft describes the docking layout contribution to work-session
+restoration. It neither supplies a storage service nor decides what the user
+was doing inside a panel. A fixed layout without Docking uses the same
+proposed session contract in
+[HAL-412](SPEC-HAL-412-Work-Session-Restoration.md).
 
 ### 5.1 Serializable State
 
-Define a serializable representation:
+The conceptual `WorkspaceLayout` records the settled dock tree and supported
+floating layout preferences. No binary or JSON schema is selected here. The
+structures described below are design data, not current public APIs.
 
-```rust
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct WorkspaceLayout {
-    pub root_dock: DockNodeLayout,
-    pub floating_windows: Vec<FloatingWindowLayout>,
-}
+| Part | Durable description |
+| --- | --- |
+| Split | Axis, preferred split ratio, ordered child descriptions. |
+| Stack | Ordered logical window descriptions and an optional active window key. |
+| Window layout | A stable application-supplied logical window key, ordered panel instance keys and an optional active panel key. |
+| Floating window | Window layout and supported desired placement, extent and order in this workspace. The current platform and window owners validate its applicability. |
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub enum DockNodeLayout {
-    Split {
-        axis: SplitAxis,
-        split_ratio: f32,
-        children: [Box<DockNodeLayout>; 2],
-    },
-    Stack {
-        windows: Vec<WindowLayout>,
-        active_index: usize,
-    },
-}
+Use an app-supplied stable `PanelId` for each logically independent restorable
+panel. A repeated kind of tool can have more than one declared panel instance.
+Give a logical window a durable layout key if it can be selected or placed
+independently. Neither key is a native/window-domain/mount identity. The
+current application must map keys to authorized panel recipes.
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct WindowLayout {
-    pub panels: Vec<PanelId>,   // stable panel IDs from app
-    pub active_panel_index: usize,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct FloatingWindowLayout {
-    pub window: WindowLayout,
-    pub rect: RectF,
-    pub z_order: u32,
-}
-```
-
-App-level `PanelId` must be stable across runs.
-The app is responsible for mapping `PanelId` → actual widget construction on restore.
+Active keys identify a choice across edits and restarts. Array indices in the
+live tree are derived after validating the current ordered members. Dropping
+or moving an unavailable member must not turn its former index into selecting
+another window or panel. Capture only settled topology. A drag preview,
+transient surface, command or old interaction token is not layout data.
 
 ### 5.2 Integration with AppState
 
-App keeps active workspace layout in its state:
+The docking owner captures its installed topology and committed layout
+choices, and can apply validated description values through the normal
+composition and layout owners. The application supplies scoped keys,
+authorization, panel recipes and any documented defaults. The session
+authority persists its owned copy of the layout contribution. No panel gains
+access to the store or another panel because it appears in the same snapshot.
 
-```rust
-struct TradingAppState {
-    workspace_layout: WorkspaceLayout,
-    // ... other state
-}
-```
+On restore, resolve logical windows and panels against current recipes before
+constructing them. Retain the admissible layout; remove empty branches by the
+declared docking layout rule. An absent, no-longer-admitted, or failed panel
+candidate does not erase unrelated admitted panes or cause reuse of its old
+mount. When active membership cannot be restored, report it to the host. Its
+session policy chooses a surviving context or a declared default under
+[HAL-412 section 5](SPEC-HAL-412-Work-Session-Restoration.md#5-startup-resolution).
+No order-based substitution or restoration of commands is implied.
 
-On startup:
-
-* load layout from disk (JSON/TOML/bincode),
-* reconstruct `WorkspaceState` from `WorkspaceLayout`.
-
-On shutdown or explicit “save layout”:
-
-* build `WorkspaceLayout` from `WorkspaceState` and panel registry,
-* serialize to disk.
+The concrete in-process docking registry may still use ordinary window/node
+identities and live indices. The saved representation must not expose them
+as across-process identities or promise features deferred by
+[HAL-082A section 9](SPEC-HAL-082A-Multi-Window-Architecture-Amendment.md#9-explicit-non-goals).
 
 ---
 
@@ -505,9 +495,11 @@ Concrete tasks:
 
 7. **Persistence**
 
-    * `fn to_layout(state: &WorkspaceState) -> WorkspaceLayout`
-    * `fn from_layout(layout: &WorkspaceLayout, panel_registry: &PanelRegistry) -> WorkspaceState`
-    * `PanelRegistry` is app-level mapping `PanelId → PanelDescriptor` / builder.
+    * Export one settled layout description without runtime IDs or indices as
+      durable selection.
+    * Resolve a layout against the current app panel registry, retaining
+      admitted panes and distinguishing unavailable or refused entries as
+      described in section 5. The registry maps stable panel keys to recipes.
 
 8. **Integration Hooks for App**
 
@@ -525,7 +517,10 @@ Concrete tasks:
     * Single stack with two windows: tab switching works.
     * Vertical split with two stacks: splitter drag modifies `split_ratio` correctly.
     * Dragging from docked to floating and back: layout remains valid.
-    * Serializing layout and restoring: same window/panel arrangement.
+    * With the same valid recipes, restoring a saved layout reproduces its
+      committed panel arrangement and active keys. With a recipe removed,
+      preserve admitted peers and report the absent active member without an
+      index-based substitution.
 
 ---
 
