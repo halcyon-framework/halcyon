@@ -2,8 +2,9 @@
 
 - **Date:** 2026-12-09
 - **Authority status:** Binding for the adopted first profile in section 7. Other proposed behavior remains Draft.
-- **Implementation status:** No stock field assembly implementing this Draft.
-  The constituent controls and owner paths below exist separately.
+- **Implementation status:** Implemented in current source for the adopted
+  first profile in §7. This does not claim broader semantic associations,
+  browser runtime, or a published package.
 - **Layer:** Reusable Tier 2 composition over ordinary input widgets. This is
   not a validity engine, a mandatory form model, or a new reactive runtime.
 
@@ -139,9 +140,11 @@ and accessibility evidence remain separate.
 
 ## 7. Adopted first profile - TODO field composition (2026-12-09)
 
-**Status:** Binding for the source unit defined here. Implementation and
-consumer qualification are open. Sections 1-6 remain Draft except where
-this section expressly adopts their obligations for this profile.
+**Status:** Binding for the source unit defined here. The exact profile is
+implemented in current source at `7792d8cb619a8dc32694c872299d05838dd8052e`,
+with TODO New Task and Inspector consumers, tests and an independently
+compiled public example. Sections 1–6 remain Draft except where this
+section expressly adopts their obligations for this profile.
 
 ### 7.1 Consumer API
 
@@ -232,8 +235,8 @@ remain Draft.
 
 ### 7.3 First consumers and acceptance
 
-Adopt the exact seam in TODO New Task's title field, which currently
-mounts a separate Label for the failure message and manually projects it.
+Adopt the exact seam in TODO New Task's title field, replacing the baseline
+separate Label and manual projection of its failure message.
 Give the actual Name field its retained feedback, keep Project, Buttons,
 creation, error strings, draft/binder and close/navigation policy, and
 preserve the existing feedback size choice. Consolidate the existing
