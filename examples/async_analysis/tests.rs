@@ -447,13 +447,54 @@ fn mounted_cancel_close_and_fresh_reopen_preserve_document_results_and_refuse_ol
     fresh.update(&mut tree);
     primary.update(&mut tree);
 
-    let fresh_labels = &fresh.mounted.as_ref().unwrap().readouts;
+    let fresh_labels = fresh.mounted.as_ref().unwrap().readouts.clone();
     for (slot, work) in [(3, &a), (4, &b)] {
         let expected = format!("{:?} r{}: {}", work.ticket.owner, work.ticket.revision.0, complete(work).result.unwrap());
         assert_eq!(tree.read_widget(&fresh_labels[slot], |label| label.text.clone()).unwrap(), expected);
         assert_eq!(tree.read_widget(&primary_labels[slot], |label| label.text.clone()).unwrap(), expected);
     }
     assert!(primary_labels.iter().all(|handle| tree.resolve_widget(handle).is_ok()));
+    assert_eq!(shared.borrow().model.live_views(), 2);
+
+    let mounts: Vec<_> = fresh_labels
+        .iter()
+        .map(|handle| {
+            let node = tree.resolve_widget(handle).unwrap();
+            (node, tree.widget_id_for_node(node).unwrap())
+        })
+        .collect();
+    for (node, _) in &mounts {
+        let node = tree.node_mut(*node).unwrap();
+        node.dirty_layout = false;
+        node.dirty_paint = false;
+        node.dirty_composition = false;
+    }
+    fresh.update(&mut tree);
+    for (handle, (node, id)) in fresh_labels.iter().zip(&mounts) {
+        assert_eq!(tree.resolve_widget(handle), Ok(*node));
+        assert_eq!(tree.widget_id_for_node(*node), Some(*id));
+        let node = tree.node(*node).unwrap();
+        assert!(!node.dirty_layout && !node.dirty_paint && !node.dirty_composition);
+    }
+
+    tree.remove_node(mounts[1].0);
+    shared.borrow_mut().notice = "Live notice after readout retirement".into();
+    fresh.update(&mut tree);
+    assert_eq!(tree.resolve_widget(&fresh_labels[1]), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(fresh.projection_error.as_deref(), Some(WidgetAccessError::RetiredMount.to_string().as_str()));
+    assert_eq!(tree.resolve_widget(&fresh_labels[5]), Ok(mounts[5].0));
+    assert_eq!(tree.widget_id_for_node(mounts[5].0), Some(mounts[5].1));
+    assert_eq!(tree.read_widget(&fresh_labels[5], |label| label.text.clone()).unwrap(), "Live notice after readout retirement");
+    assert!(tree.node(mounts[5].0).unwrap().dirty_layout && tree.node(mounts[5].0).unwrap().dirty_paint);
+    for (slot, work) in [(3, &a), (4, &b)] {
+        let expected = format!("{:?} r{}: {}", work.ticket.owner, work.ticket.revision.0, complete(work).result.unwrap());
+        assert_eq!(tree.read_widget(&fresh_labels[slot], |label| label.text.clone()).unwrap(), expected);
+        assert_eq!(tree.read_widget(&primary_labels[slot], |label| label.text.clone()).unwrap(), expected);
+        assert_eq!(tree.resolve_widget(&fresh_labels[slot]), Ok(mounts[slot].0));
+    }
+    assert_eq!(shared.borrow().model.jobs[0].last, Some(complete(&a)));
+    assert_eq!(shared.borrow().model.jobs[1].last, Some(complete(&b)));
+    assert!(shared.borrow().model.view(fresh_view).unwrap().preview.is_none());
     assert_eq!(shared.borrow().model.live_views(), 2);
 
     let request = JOBS.request(());

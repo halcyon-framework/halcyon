@@ -616,12 +616,7 @@ impl Screen for AnalysisScreen {
             return;
         };
         for (handle, value) in mounted.readouts.iter().zip(values) {
-            if let Err(error) = tree.update_widget(handle, |label, effects| {
-                if label.text != value {
-                    label.set_text(value);
-                    effects.invalidate_layout();
-                }
-            }) {
+            if let Err(error) = tree.set_label_text(handle, value) {
                 // A retired projection does not roll back admission or replay its siblings.
                 let error = error.to_string();
                 if self.projection_error.as_ref() != Some(&error) {
