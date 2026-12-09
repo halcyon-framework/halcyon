@@ -482,6 +482,11 @@ Image primitives use a dedicated vertex/index buffer stream. Image batches never
 * Animated textures
 * Image widget semantics
 
+[HAL-416](SPEC-HAL-416-Image-View-and-Animated-Image-Presentation.md)
+proposes a separate content view and animated-image boundary. It does not
+adopt any of these non-goals into HAL-263 or change registration, sampling,
+lifetime, custody or retained-damage authority.
+
 ---
 
 # **15. Result**
