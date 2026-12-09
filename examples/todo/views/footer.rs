@@ -122,13 +122,86 @@ impl FooterView {
             (&self.matches, if matching == 1 { "1 matching task".into() } else { format!("{matching} matching tasks") }),
             (&self.status, selection),
         ] {
-            tree.update_widget(handle, |label, effects| {
-                if label.text != text {
-                    label.set_text(text);
-                    effects.invalidate_layout();
-                }
-            })
-            .expect("current TODO footer caption mount");
+            tree.set_label_text(handle, text).expect("current TODO footer caption mount");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_footer_labels_retain_mounts_and_leave_equal_captions_clean() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let view = FooterView::mount(&mut tree, root, 12.0);
+        let captions = [view.completion.clone(), view.matches.clone(), view.status.clone()];
+        let progress = view.progress.clone();
+        let readouts = view.counts.clone();
+        let caption_nodes = captions.each_ref().map(|handle| tree.resolve_widget(handle).unwrap());
+        let progress_node = tree.resolve_widget(&progress).unwrap();
+        let readout_nodes = readouts.each_ref().map(|handle| tree.resolve_widget(handle).unwrap());
+        let nodes = caption_nodes.into_iter().chain([progress_node]).chain(readout_nodes).collect::<Vec<_>>();
+        let assert_mounts = |tree: &WidgetTree| {
+            for (handle, node) in captions.iter().zip(caption_nodes) {
+                assert_eq!(tree.resolve_widget(handle), Ok(node));
+            }
+            assert_eq!(tree.resolve_widget(&progress), Ok(progress_node));
+            for (handle, node) in readouts.iter().zip(readout_nodes) {
+                assert_eq!(tree.resolve_widget(handle), Ok(node));
+            }
+        };
+        let caption_text = |tree: &WidgetTree| captions.each_ref().map(|handle| tree.read_widget(handle, |label| label.text.clone()).unwrap());
+        let readout_values = |tree: &WidgetTree| {
+            readouts
+                .each_ref()
+                .map(|handle| tree.read_widget(handle, |readout| readout.value().to_owned()).unwrap())
+        };
+        let counts = Counts {
+            total:     4,
+            today:     2,
+            overdue:   1,
+            completed: 1,
+        };
+
+        view.project(&mut tree, counts, 3, 1, "saved");
+        assert_eq!(caption_text(&tree), ["1/4 completed · 25%", "3 matching tasks", "1 task selected · saved"]);
+        assert_eq!(tree.read_widget(&progress, |progress| progress.value()), Ok(0.25));
+        assert_eq!(readout_values(&tree), ["4", "2", "1", "1"]);
+        assert_mounts(&tree);
+
+        // Reset only fixture dirtiness; projection must leave equal controls clean.
+        for &node in &nodes {
+            let node = tree.node_mut(node).unwrap();
+            node.dirty_layout = false;
+            node.dirty_paint = false;
+            node.dirty_composition = false;
+        }
+        view.project(&mut tree, counts, 3, 1, "saved");
+        assert_eq!(caption_text(&tree), ["1/4 completed · 25%", "3 matching tasks", "1 task selected · saved"]);
+        assert_mounts(&tree);
+        for &node in &nodes {
+            let node = tree.node(node).unwrap();
+            assert!(!node.dirty_layout && !node.dirty_paint && !node.dirty_composition);
+        }
+
+        view.project(&mut tree, Counts { completed: 2, ..counts }, 0, 2, "");
+        assert_eq!(caption_text(&tree), ["2/4 completed · 50%", "0 matching tasks", "2 tasks selected · No tasks match"]);
+        assert_eq!(tree.read_widget(&progress, |progress| progress.value()), Ok(0.5));
+        assert_eq!(readout_values(&tree), ["4", "2", "1", "2"]);
+        assert_mounts(&tree);
+        for node in caption_nodes {
+            let node = tree.node(node).unwrap();
+            assert!(node.dirty_layout && node.dirty_paint);
+        }
+        let progress = tree.node(progress_node).unwrap();
+        assert!(!progress.dirty_layout && progress.dirty_paint);
+        for node in &readout_nodes[..3] {
+            let node = tree.node(*node).unwrap();
+            assert!(!node.dirty_layout && !node.dirty_paint);
+        }
+        let completed = tree.node(readout_nodes[3]).unwrap();
+        assert!(completed.dirty_layout && completed.dirty_paint);
     }
 }
