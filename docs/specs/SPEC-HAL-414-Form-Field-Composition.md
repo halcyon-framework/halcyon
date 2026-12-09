@@ -1,7 +1,7 @@
 # SPEC-HAL-414: Form Field Composition
 
 - **Date:** 2026-12-09
-- **Authority status:** Draft - proposed consumer composition contract.
+- **Authority status:** Binding for the adopted first profile in section 7. Other proposed behavior remains Draft.
 - **Implementation status:** No stock field assembly implementing this Draft.
   The constituent controls and owner paths below exist separately.
 - **Layer:** Reusable Tier 2 composition over ordinary input widgets. This is
@@ -136,3 +136,119 @@ This proposal does not add a Form container that owns every field's data,
 schema-generated forms, a domain validation library, editable-cell changes,
 new gestures or a release. Draft, implementation, executable qualification
 and accessibility evidence remain separate.
+
+## 7. Adopted first profile - TODO field composition (2026-12-09)
+
+**Status:** Binding for the source unit defined here. Implementation and
+consumer qualification are open. Sections 1-6 remain Draft except where
+this section expressly adopts their obligations for this profile.
+
+### 7.1 Consumer API
+
+The first profile adopts the caption/control/help assembly, explicit app
+diagnostic projection and unchanged value-control ownership in sections
+3-5. The public entry and mounted projection are in
+`halcyon::core::composition` and use the existing sealed `Mount` boundary.
+
+```rust
+pub fn form_field<R: Mount>(
+    caption: impl Into<String>,
+    control: R,
+) -> FormFieldRecipe<R>;
+
+impl<R: Mount> FormFieldRecipe<R> {
+    pub fn with_help(self, text: impl Into<String>) -> Self;
+    pub fn with_spacing(self, spacing: f32) -> Self;
+    pub fn with_align_items(self, alignment: Alignment) -> Self;
+    pub fn with_flex(self, params: FlexParams) -> Self;
+    pub fn with_feedback(
+        self,
+        initial_error: impl Into<String>,
+    ) -> FormFieldWithFeedbackRecipe<R>;
+}
+
+impl<R: Mount> FormFieldWithFeedbackRecipe<R> {
+    pub fn with_error_size(self, size: f32) -> Self;
+}
+
+impl FormFieldFeedback {
+    pub fn set_error<'a>(
+        &self,
+        tree: &mut WidgetTree,
+        text: impl Into<Cow<'a, str>>,
+    ) -> Result<bool, WidgetAccessError>;
+}
+```
+
+These declarations are a contract, not a standalone program. A plain recipe
+returns `R::Output`. An explicit feedback recipe returns
+`(R::Output, FormFieldFeedback)`. Thus a captured TextField yields its usual
+`WidgetHandle<TextField>`, without a downcast, new capture type or private
+node lookup. A plain field need not create a feedback node. Empty help
+does not create an instructional input/target. A feedback field may retain
+its empty message block with normal layout participation. It must paint
+no error text for the empty value.
+
+Use one ordinary vertical Flex and the existing scoped guarded Flex
+installer for both modes. Initial spacing and alignment are ordinary
+`Flex::column()` default values unless configured. Explicit flex placement
+affects only the assembly root. Optional help and feedback are nonselectable
+wrapping display text using the existing TextBlock pipeline and current
+theme's muted/error colors. The caption uses ordinary Label. Error size
+overrides only feedback text size. Preserve the existing TextBlock behavior
+for non-field consumers, including the legacy LayoutContext text setter.
+No new layout engine, theme token, capture policy, access path, tree or
+frame phase is admitted.
+
+**INV-414-MOUNT.** Install caption, the supplied control once, optional help
+and the feedback block when requested. Scope and propagate construction
+failure through the existing Flex rollback owner. An installed control's
+typed output goes directly to its caller. The feedback object retains only
+a checked internal message handle. Dropping output does not retire the
+mount. Normal removal retires its handles. No public raw feedback-node
+getter, global registry or second field value is added.
+
+### 7.2 Error projection
+
+**INV-414-PROJECT.** `set_error` enters existing checked update admission
+for the exact feedback mount before reading or comparing text. Borrowed and
+owned input compare current bytes before capture/ownership conversion.
+Equality returns `Ok(false)` with no replacement or invalidation. Changed
+text, including clearing with the empty string, moves or copies the new
+bytes through one TextBlock-owner replacement and requests its existing
+layout effect locally. Preserve the non-message TextBlock mutation and
+selection behavior. On access refusal return the existing typed error
+without mutation, input event, layout effect or fallback target.
+
+Message appearance resolves current theme at the established text
+owner. This is display text, not an interactive child or a validation
+engine. It does not update the actual control at all. The app supplies
+diagnostic text after normal owner settlement. Active focus/caret/selection,
+read-only/disabled policy, choice admission and submission remain outside
+the assembly. The text is readable at supported narrow widths via TextBlock
+wrapping. Semantic relations beyond the existing qualified accessibility
+path, dynamic caption/help projection, and a field-group rejection policy
+remain Draft.
+
+### 7.3 First consumers and acceptance
+
+Adopt the exact seam in TODO New Task's title field, which currently
+mounts a separate Label for the failure message and manually projects it.
+Give the actual Name field its retained feedback, keep Project, Buttons,
+creation, error strings, draft/binder and close/navigation policy, and
+preserve the existing feedback size choice. Consolidate the existing
+ordinary labeled Project/Priority and Due date/Estimate/Color columns in
+the TODO inspector with the plain construction, keeping consumer
+alignment, wrapping, placement, hints, callbacks and accepted values.
+The New Task Project caption/control pair uses the same plain path.
+Do not add field wrappers to unrelated controls.
+
+Use the real New Task refusal and accepted-create paths and the inspector's
+current typed owner tests. Add a complete minimal example using this API
+to show app-supplied error alongside a retained TextField. Qualify checked
+equal/changed/clear projection including resize and long feedback wrapping,
+peer controls, wrong-phase/foreign-tree/retirement refusal, candidate
+failure cleanup, and an independent public consumer. The actual field
+behavior, rendered scene checks, compilation and platform/runtime
+evidence remain separate. Update the public guide only after the
+source/API and runnable consumer have been verified.

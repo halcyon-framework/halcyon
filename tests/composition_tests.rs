@@ -3,10 +3,10 @@
 use halcyon::{
     core::{
         composition::{
-            Mount, MountError, ReplaceError, build, button, console, flex, group_box, list_view, modal_frame, mount, property_editor, remove_mounted_flex,
-            replace_single_child, scroll_area, split_pane, tree_view, try_mount_flex, try_mount_flex_under, widget,
+            FormFieldFeedback, Mount, MountError, ReplaceError, build, button, console, flex, form_field, group_box, list_view, modal_frame, mount,
+            property_editor, remove_mounted_flex, replace_single_child, scroll_area, split_pane, tree_view, try_mount_flex, try_mount_flex_under, widget,
         },
-        layout::{Axis, Constraints, FlexParams, LayoutResult},
+        layout::{Alignment, Axis, Constraints, FlexParams, LayoutResult},
         math::RectF,
         paint::Color,
         rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
@@ -14,7 +14,7 @@ use halcyon::{
         widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
     utils::id::WidgetInternalId,
-    widgets::{button::Button, flex::Flex, groupbox::GroupBox, label::Label},
+    widgets::{button::Button, flex::Flex, groupbox::GroupBox, label::Label, text_block::TextBlock, text_field::TextField},
 };
 use std::{any::Any, cell::Cell, rc::Rc};
 
@@ -36,6 +36,262 @@ use halcyon::{
         tree_view::{TreeView, TreeViewBody, TreeViewFooter},
     },
 };
+
+#[test]
+fn form_field_outputs_and_feedback_preserve_live_control_state() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let () = mount(&mut tree, root, form_field("Plain", widget(Label::new("Body"))).with_help("")).unwrap();
+    let plain = tree.children(root)[0];
+    assert_eq!(tree.children(plain).len(), 2, "plain fields have no hidden help or feedback block");
+    let changes = Rc::new(Cell::new(0));
+    let observed = changes.clone();
+    let mut field = TextField::new().with_text("Draft");
+    field.set_on_change(move |_| observed.set(observed.get() + 1));
+    let (input, feedback): (WidgetHandle<TextField>, FormFieldFeedback) = mount(
+        &mut tree,
+        root,
+        form_field("Name", widget(field).with_flex(FlexParams::fixed(30.0)).capture())
+            .with_help("A short instruction")
+            .with_spacing(3.0)
+            .with_align_items(Alignment::Stretch)
+            .with_flex(FlexParams::flexible(2.0))
+            .with_feedback("")
+            .with_error_size(12.0),
+    )
+    .unwrap();
+    let input_node = tree.resolve_widget(&input).unwrap();
+    let field_root = tree.parent(input_node).unwrap();
+    assert_eq!(tree.get_flex(field_root), FlexParams::flexible(2.0));
+    assert_eq!(tree.get_flex(input_node), FlexParams::fixed(30.0));
+    let children = tree.children(field_root).to_vec();
+    assert_eq!(children.len(), 4);
+    assert_eq!(children[1], input_node);
+    let message = tree.widget_handle::<TextBlock>(children[3]).unwrap();
+    for node in [children[2], children[3]] {
+        let block = tree.node(node).unwrap().widget();
+        assert!(!block.hit_testable() && !block.focusable() && !block.capture_eligible());
+    }
+    let peer = mount(&mut tree, root, form_field("Name", widget(TextField::new().with_text("Peer")).capture())).unwrap();
+    tree.set_text_field_text(&input, "Edited λ").unwrap();
+    tree.update_widget(&input, |input, _| input.select_all()).unwrap();
+    let snapshot = |tree: &WidgetTree| {
+        tree.read_widget(&input, |input| {
+            let state = input.capture_edit_handoff().unwrap();
+            (state.text().to_owned(), state.cursor_byte(), state.selection_anchor_byte(), state.selection_head_byte(), input.text().as_ptr() as usize)
+        })
+        .unwrap()
+    };
+    let before = snapshot(&tree);
+    assert_eq!((before.2, before.3), (0, "Edited λ".len()));
+    let clean = |tree: &mut WidgetTree| {
+        let nodes: Vec<_> = tree.iter_nodes().map(|(node, _)| node).collect();
+        for node in nodes {
+            let node = tree.node_mut(node).unwrap();
+            node.dirty_layout = false;
+            node.dirty_paint = false;
+            node.dirty_composition = false;
+        }
+    };
+    clean(&mut tree);
+    assert_eq!(feedback.set_error(&mut tree, ""), Ok(false));
+    assert!(tree.iter_nodes().all(|(_, node)| !node.dirty_layout && !node.dirty_paint));
+    let error = String::from("An app error λ");
+    let buffer = error.as_ptr() as usize;
+    assert_eq!(feedback.set_error(&mut tree, error), Ok(true));
+    assert_eq!(tree.read_widget(&message, |block| block.text().as_ptr() as usize), Ok(buffer));
+    assert!(tree.node(children[3]).unwrap().dirty_layout && tree.node(children[3]).unwrap().dirty_paint);
+    assert!(!tree.node(input_node).unwrap().dirty_layout && !tree.node(tree.resolve_widget(&peer).unwrap()).unwrap().dirty_paint);
+    assert_eq!(snapshot(&tree), before);
+    clean(&mut tree);
+    assert_eq!(feedback.set_error(&mut tree, String::from("An app error λ")), Ok(false));
+    assert_eq!(tree.read_widget(&message, |block| block.text().as_ptr() as usize), Ok(buffer));
+    assert!(tree.iter_nodes().all(|(_, node)| !node.dirty_layout && !node.dirty_paint));
+    assert_eq!(feedback.set_error(&mut tree, ""), Ok(true));
+    assert_eq!(tree.read_widget(&message, |block| block.text().to_owned()), Ok(String::new()));
+    assert_eq!(snapshot(&tree), before);
+    assert_eq!(tree.read_widget(&peer, |peer| peer.text().to_owned()).unwrap(), "Peer");
+    assert_eq!(changes.get(), 0);
+    drop(feedback.clone());
+    assert_eq!(tree.resolve_widget(&input), Ok(input_node));
+}
+
+#[test]
+fn form_field_feedback_refuses_foreign_phase_and_retired_mounts() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let (input, old) = mount(&mut tree, root, form_field("Name", widget(TextField::new()).capture()).with_feedback("")).unwrap();
+    let peer = mount(&mut tree, root, form_field("Choice", widget(halcyon::widgets::combo_box::ComboBox::simple(vec!["One".into()])).capture())).unwrap();
+    let mut foreign = WidgetTree::new();
+    assert_eq!(old.set_error(&mut foreign, ""), Err(WidgetAccessError::WrongTree));
+    {
+        let _phase = LayoutAuthorityGuard::enter();
+        assert_eq!(old.set_error(&mut foreign, ""), Err(WidgetAccessError::WrongPhase));
+        assert_eq!(old.set_error(&mut tree, ""), Err(WidgetAccessError::WrongPhase));
+    }
+    {
+        let _phase = PaintAuthorityGuard::enter();
+        assert_eq!(old.set_error(&mut tree, ""), Err(WidgetAccessError::WrongPhase));
+    }
+    assert_eq!(old.set_error(&mut tree, ""), Ok(false));
+    let field_root = tree.parent(tree.resolve_widget(&input).unwrap()).unwrap();
+    let owner = tree.widget_handle::<Flex>(field_root).unwrap();
+    remove_mounted_flex(&mut tree, &owner).unwrap();
+    let (fresh, current) = mount(&mut tree, root, form_field("Name", widget(TextField::new().with_text("Fresh")).capture()).with_feedback("")).unwrap();
+    assert_eq!(old.set_error(&mut tree, ""), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(old.set_error(&mut tree, "Late error"), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(current.set_error(&mut tree, ""), Ok(false));
+    assert_eq!(tree.read_widget(&fresh, |field| field.text().to_owned()).unwrap(), "Fresh");
+    assert!(tree.resolve_widget(&peer).is_ok());
+}
+
+#[test]
+fn form_field_construction_failure_uses_existing_flex_cleanup() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let peer = mount(&mut tree, root, widget(Label::new("Peer")).capture()).unwrap();
+    let baseline = tree.node_count();
+    let probe = External::new();
+    let hooks = probe.mounts.clone();
+    {
+        let _phase = PaintAuthorityGuard::enter();
+        assert!(matches!(mount(&mut tree, NodeId(usize::MAX), form_field("Name", widget(probe).capture()).with_feedback("")), Err(MountError::WrongPhase)));
+    }
+    assert_eq!(hooks.get(), 0);
+    assert!(matches!(mount(&mut tree, NodeId(usize::MAX), form_field("Name", widget(Label::new("Value")))), Err(MountError::ParentMissing { .. })));
+    let good = External::new();
+    let good_counts = (good.mounts.clone(), good.unmounts.clone(), good.drops.clone());
+    let mut bad = External::new();
+    bad.refused_adapter = Some(Label::new("Refused capture"));
+    let bad_counts = (bad.mounts.clone(), bad.unmounts.clone(), bad.drops.clone());
+    let result = mount(
+        &mut tree,
+        root,
+        form_field("Name", flex(Flex::column(), (widget(good).capture(), widget(bad).capture())))
+            .with_help("Help")
+            .with_feedback("Error"),
+    );
+    assert!(matches!(result, Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))));
+    for (mounts, unmounts, drops) in [good_counts, bad_counts] {
+        assert_eq!((mounts.get(), unmounts.get(), drops.get()), (1, 1, 1));
+    }
+    assert_eq!(tree.node_count(), baseline);
+    assert_eq!(tree.read_widget(&peer, |peer| peer.text.clone()).unwrap(), "Peer");
+}
+
+#[test]
+fn form_field_messages_wrap_and_follow_current_theme_without_new_targets() {
+    use halcyon::{
+        core::{
+            app::{EngineTicker, build_scene_with_appearance},
+            event::{InteractionDomains, WindowId},
+            layout_transition::ActiveLayoutTransitions,
+            math::Size,
+            scene::{SceneNode, TextNode},
+            theme::Theme,
+            transition::TransitionLayer,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+    };
+    use std::time::Instant;
+    fn texts<'a>(nodes: &'a [SceneNode], output: &mut Vec<&'a TextNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => output.push(text),
+                SceneNode::RetainedFragment(fragment) => texts(&fragment.children, output),
+                SceneNode::Clip(clip) => texts(&clip.children, output),
+                SceneNode::Layer(layer) => texts(&layer.children, output),
+                SceneNode::Scroll(scroll) => texts(&scroll.children, output),
+                _ => {}
+            }
+        }
+    }
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let (input, feedback) = mount(
+        &mut tree,
+        root,
+        form_field("Title", widget(TextField::new().with_text("Draft")).capture())
+            .with_help("Helpful guidance")
+            .with_spacing(3.0)
+            .with_align_items(Alignment::Stretch)
+            .with_feedback("")
+            .with_error_size(12.0),
+    )
+    .unwrap();
+    feedback
+        .set_error(&mut tree, "An application supplied message that wraps across several lines at a narrow width.")
+        .unwrap();
+    let input_node = tree.resolve_widget(&input).unwrap();
+    let field_root = tree.parent(input_node).unwrap();
+    let message = tree.children(field_root)[3];
+    let mut engine = FontManagerTextEngine::new_with_system_ui();
+    let mut frame = |tree: &mut WidgetTree, width: f32, theme: &Theme| {
+        EngineTicker::new(Instant::now()).begin_frame();
+        build_scene_with_appearance(
+            tree,
+            root,
+            Constraints::tight(Size::new(width, 800.0)),
+            theme,
+            &mut engine,
+            &halcyon::core::icons::builtin_registry(),
+            0,
+            0.0,
+            &mut TransitionLayer::default(),
+            &mut ActiveLayoutTransitions::default(),
+            None,
+            1.0,
+            None,
+            None,
+            false,
+            &mut Vec::new(),
+            None,
+            &InteractionDomains::new(),
+            WindowId::PRIMARY,
+        )
+    };
+    let light = Theme::light();
+    let scene = frame(&mut tree, 360.0, &light);
+    let wide = tree.get_absolute_paint_rect(message).unwrap();
+    let mut visible = Vec::new();
+    texts(&scene.root, &mut visible);
+    assert!(
+        visible
+            .iter()
+            .any(|text| !text.text.is_empty() && text.color == light.colors.typography.muted.into())
+    );
+    assert!(
+        visible
+            .iter()
+            .any(|text| !text.text.is_empty() && text.color == light.colors.semantic.error.into() && text.font_size == 12.0)
+    );
+    let dark = Theme::dark();
+    let scene = frame(&mut tree, 120.0, &dark);
+    let narrow = tree.get_absolute_paint_rect(message).unwrap();
+    assert!(narrow.width.is_finite() && narrow.height.is_finite() && narrow.width <= 120.0 && narrow.height > wide.height);
+    let mut visible = Vec::new();
+    texts(&scene.root, &mut visible);
+    assert!(
+        visible
+            .iter()
+            .any(|text| !text.text.is_empty() && text.color == dark.colors.typography.muted.into())
+    );
+    assert!(
+        visible
+            .iter()
+            .any(|text| !text.text.is_empty() && text.color == dark.colors.semantic.error.into() && text.font_size == 12.0)
+    );
+    assert_eq!(tree.resolve_widget(&input), Ok(input_node));
+    feedback.set_error(&mut tree, "").unwrap();
+    let scene = frame(&mut tree, 120.0, &dark);
+    let mut visible = Vec::new();
+    texts(&scene.root, &mut visible);
+    assert!(
+        !visible
+            .iter()
+            .any(|text| !text.text.is_empty() && text.color == dark.colors.semantic.error.into())
+    );
+}
 
 fn configured_tree() -> TreeView {
     let mut view = TreeView::new();

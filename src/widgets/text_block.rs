@@ -10,12 +10,20 @@ use crate::{
         paragraph::{LayoutParams, LineWithSource, Paragraph, ParagraphLayoutEngine, Run, TextAlign, TextStyle},
         text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError},
         text_selection::{ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans},
+        theme::Theme,
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
     platform::font_manager::FontFaceCatalog,
     utils::id::WidgetInternalId,
 };
+use std::borrow::Cow;
+
+#[derive(Clone, Copy)]
+pub(crate) enum FormFieldMessageRole {
+    Help,
+    Error,
+}
 
 /// Multi-line text widget with wrapping and alignment.
 ///
@@ -27,6 +35,7 @@ pub struct TextBlock {
     font_size:           f32,
     /// Text color. None = use theme.colors.typography.primary (default).
     color:               Option<Color>,
+    form_message_role:   Option<FormFieldMessageRole>,
     align:               TextAlign,
     wrap:                bool,
     lines:               Vec<LineWithSource>,
@@ -49,6 +58,7 @@ impl TextBlock {
             text:                text.into(),
             font_size:           18.0,
             color:               None, // Default: use theme.colors.typography.primary
+            form_message_role:   None,
             align:               TextAlign::Left,
             wrap:                true,
             lines:               Vec::new(),
@@ -85,6 +95,21 @@ impl TextBlock {
         self
     }
 
+    pub(crate) fn with_form_message_role(mut self, role: FormFieldMessageRole) -> Self {
+        self.form_message_role = Some(role);
+        self.text_selection = None;
+        self.wrap = true;
+        self
+    }
+
+    fn text_color(&self, theme: &Theme) -> Color {
+        match self.form_message_role {
+            Some(FormFieldMessageRole::Help) => theme.colors.typography.muted,
+            Some(FormFieldMessageRole::Error) => theme.colors.semantic.error,
+            None => self.color.unwrap_or(theme.colors.typography.primary),
+        }
+    }
+
     pub(crate) fn set_font_size(&mut self, size: f32) {
         if (self.font_size - size).abs() > f32::EPSILON {
             self.font_size = size;
@@ -102,10 +127,23 @@ impl TextBlock {
     /// Caller must provide the NodeId so tree invalidation is enforced atomically.
     /// This makes it impossible to mutate layout-affecting state without propagation.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut LayoutContext, node_id: crate::core::widget_tree::NodeId) {
-        self.text = text.into();
-        self.invalidate_cache();
+        self.replace_text(text.into());
         // SPEC-HAL-158 INV-DIRTY-1: Automatic tree invalidation (enforced, not caller-responsible)
         cx.tree.mark_layout_dirty(node_id);
+    }
+
+    pub(crate) fn project_text<'a>(&mut self, text: impl Into<Cow<'a, str>>) -> bool {
+        let text = text.into();
+        if self.text == text.as_ref() {
+            return false;
+        }
+        self.replace_text(text.into_owned());
+        true
+    }
+
+    fn replace_text(&mut self, text: String) {
+        self.text = text;
+        self.invalidate_cache();
         // INV-315-4: A replacement retires the old source selection.
         if let Some(ref mut sel) = self.text_selection {
             sel.set_text(self.text.clone());
@@ -276,7 +314,7 @@ impl Widget for TextBlock {
             };
 
             // Build paragraph with uniform styling
-            let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
+            let color = self.text_color(cx.theme);
             let paragraph = Paragraph::from_plain_text(self.text.clone(), self.font_size, color);
 
             // Use ParagraphLayoutEngine with the TextEngine's shaper
@@ -316,7 +354,7 @@ impl Widget for TextBlock {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let container_width = rect.width;
-        let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
+        let color = self.text_color(cx.theme);
         let mut cumulative_y = 0.0_f32;
 
         // Selection range (if any).
@@ -556,6 +594,21 @@ mod line_sequence_tests {
     };
 
     const TEXT: &str = "The left half of the image is visible. Its right half is covered by an orange rectangle.";
+
+    #[test]
+    fn hal414_shared_text_replacement_preserves_existing_selection_policy() {
+        let mut block = TextBlock::new("Source λ").with_selection_policy(TextSelectionPolicy::Enabled);
+        block.text_selection.as_mut().unwrap().select_all();
+        let buffer = block.text.as_ptr();
+        assert!(!block.project_text("Source λ"));
+        assert_eq!(block.text.as_ptr(), buffer);
+        assert!(block.text_selection.as_ref().unwrap().has_selection());
+        assert!(block.project_text(String::from("Changed λ")));
+        assert!(!block.text_selection.as_ref().unwrap().has_selection());
+        block.text_selection.as_mut().unwrap().select_all();
+        block.replace_text("Changed λ".into());
+        assert!(block.text_selection.as_ref().unwrap().has_selection(), "the shared legacy replacement keeps equal-source selection semantics");
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

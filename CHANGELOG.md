@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Form field composition** - Compose a caption, retained control and optional wrapping help with checked application-supplied feedback. TODO and a standalone example use the shared recipe.
+
 - **Checked TextField values** - Project text through `WidgetTree::set_text_field_text`, preserving editing state and clean retained controls when the effective UTF-8 value is unchanged.
 
 - **Checked Label text projection** - Update retained captions from borrowed or owned text without duplicate caption state or work for equal text.

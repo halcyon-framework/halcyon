@@ -2,7 +2,7 @@ use super::super::model::{Planner, ProjectId, SortField, Task, TaskId};
 use halcyon::{
     core::{
         app::{Screen, ScreenContext, ScreenFrameContext},
-        composition::{build, flex, modal_frame, widget},
+        composition::{FormFieldFeedback, build, flex, form_field, modal_frame, widget},
         event::FusedInputEvent,
         icon::IconId,
         layout::{Alignment, FlexParams},
@@ -17,7 +17,7 @@ use halcyon::{
         menu_item::{MenuItem, MenuItemId},
         selection_resolver::{CommittedValue, OptionId},
     },
-    prelude::{Button, Flex, Label, TextField},
+    prelude::{Button, Flex, TextField},
     runtime::actions::{ActionDefinition, ActionExposure, ActionId, ActionKey, ActionProviderId, ActionRequest, ActionSchema, ActionSubject, ActionTarget},
     widgets::{
         combo_box::ComboBox,
@@ -503,7 +503,7 @@ enum FormAction {
 
 struct NewTaskFields {
     name:  WidgetHandle<TextField>,
-    error: WidgetHandle<Label>,
+    error: FormFieldFeedback,
 }
 
 struct NewTaskForm {
@@ -567,7 +567,6 @@ impl Screen for NewTask {
             }
         });
 
-        let error_color = cx.app.theme.colors.semantic.error;
         let action = Rc::clone(&self.action);
 
         let fields = cx
@@ -580,21 +579,15 @@ impl Screen for NewTask {
                             let fields = form.mount(flex(
                                 Flex::column().with_align_items(Alignment::Stretch).with_spacing(8.0),
                                 build(|fields| {
-                                    let ((), name) = fields.mount(flex(
-                                        Flex::column().with_align_items(Alignment::Stretch).with_spacing(4.0),
-                                        (widget(Label::new("Task name")), widget(name).capture()),
-                                    ))?;
-
-                                    fields.mount(flex(
-                                        Flex::column().with_align_items(Alignment::Stretch).with_spacing(4.0),
-                                        (widget(Label::new("Project")), widget(project)),
-                                    ))?;
-
-                                    let error = fields.mount(
-                                        widget(Label::new("").with_size(12.0).with_color(error_color))
-                                            .with_flex(FlexParams::fixed(18.0))
-                                            .capture(),
+                                    let (name, error) = fields.mount(
+                                        form_field("Task name", widget(name).capture())
+                                            .with_align_items(Alignment::Stretch)
+                                            .with_spacing(4.0)
+                                            .with_feedback("")
+                                            .with_error_size(12.0),
                                     )?;
+
+                                    fields.mount(form_field("Project", widget(project)).with_align_items(Alignment::Stretch).with_spacing(4.0))?;
 
                                     Ok(NewTaskFields { name, error })
                                 }),
@@ -674,13 +667,7 @@ impl Screen for NewTask {
                     }
                     Err(error) => {
                         if let Some(tree) = cx.tree.as_deref_mut() {
-                            tree.update_widget(&form.fields.error, |label, effects| {
-                                if label.text != error {
-                                    label.set_text(error);
-                                    effects.invalidate_layout();
-                                }
-                            })
-                            .expect("current new-task validation caption");
+                            form.fields.error.set_error(tree, error).expect("current new-task validation caption");
                         }
                     }
                 }
@@ -702,7 +689,7 @@ impl Screen for NewTask {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use halcyon::core::math::RectF;
+    use halcyon::{core::math::RectF, prelude::Label};
 
     #[test]
     fn new_task_typed_values_settle_before_commands_and_do_not_cross_mounts() {
@@ -728,16 +715,22 @@ mod tests {
         });
         let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
 
+        assert_eq!(modal.form.as_ref().unwrap().fields.error.set_error(cx.tree.as_deref_mut().unwrap(), ""), Ok(false));
+
         modal.action.set(Some(FormAction::Create));
         modal.flush_pending_actions(&mut cx);
         assert_eq!(model.borrow().counts().total, initial);
         assert_eq!(created.get(), 0);
-        assert!(
-            !cx.tree
-                .as_deref()
+        assert_eq!(
+            modal
+                .form
+                .as_ref()
                 .unwrap()
-                .read_widget(&modal.form.as_ref().unwrap().fields.error, |error| error.text.is_empty())
-                .unwrap()
+                .fields
+                .error
+                .set_error(cx.tree.as_deref_mut().unwrap(), "Enter a task name."),
+            Ok(false),
+            "the admitted error is already displayed without another projection",
         );
 
         let form = modal.form.as_ref().unwrap();
@@ -767,6 +760,7 @@ mod tests {
         let old_name = predecessor.name.writer();
         let old_project = predecessor.project.writer();
         let old_handle = predecessor.fields.name.clone();
+        let old_error = predecessor.fields.error.clone();
         let tree = cx.tree.as_deref_mut().unwrap();
         for child in tree.children(root).to_vec() {
             tree.remove_node(child);
@@ -784,6 +778,11 @@ mod tests {
         assert_eq!(replacement.name, "", "retired receiver is refused before domain validation");
         assert_eq!(replacement.project, ProjectId::Home);
         assert!(cx.tree.as_deref().unwrap().resolve_widget(&old_handle).is_err());
+        assert_eq!(
+            old_error.set_error(cx.tree.as_deref_mut().unwrap(), "Retired validation"),
+            Err(halcyon::core::widget_tree::WidgetAccessError::RetiredMount),
+        );
+        assert_eq!(replacement.form.as_ref().unwrap().fields.error.set_error(cx.tree.as_deref_mut().unwrap(), ""), Ok(false));
 
         replacement.form.as_ref().unwrap().name.writer().set("Canceled new task".into());
         replacement.action.set(Some(FormAction::Cancel));

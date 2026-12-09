@@ -29,7 +29,7 @@
 use crate::{
     core::{
         icon::IconId,
-        layout::{Axis, FlexParams},
+        layout::{Alignment, Axis, FlexParams},
         paint::Color,
         scroll_container::HorizontalScrollLink,
         widget::Widget,
@@ -40,16 +40,18 @@ use crate::{
         console::Console,
         flex::Flex,
         groupbox::GroupBox,
+        label::Label,
         list_view::{ListView, ListViewBody},
         modal_frame::ModalFrame,
         property_editor::PropertyEditor,
         scroll_area::ScrollArea,
         split_pane::{SplitPane, SplitPaneInteractionPolicy},
         tabular_view::data_adapter::DataSource,
+        text_block::{FormFieldMessageRole, TextBlock},
         tree_view::{TreeView, TreeViewBody},
     },
 };
-use std::{cell::Cell, fmt, marker::PhantomData, rc::Rc};
+use std::{borrow::Cow, cell::Cell, fmt, marker::PhantomData, rc::Rc};
 
 /// A consumed, sealed construction recipe with an owned result.
 ///
@@ -147,6 +149,97 @@ pub struct FlexRecipe<C: Children> {
 /// A Flex recipe returning its own typed handle and its children's outputs.
 pub struct CapturedFlexRecipe<C: Children> {
     recipe: FlexRecipe<C>,
+}
+
+/// A persistent caption, one supplied control and optional wrapping help.
+/// Its result is exactly the supplied control recipe's owned output.
+pub struct FormFieldRecipe<R: Mount> {
+    caption: String,
+    control: R,
+    help:    Option<String>,
+    layout:  Flex,
+    params:  Option<FlexParams>,
+}
+
+/// A field with an explicitly requested, independently checked error message.
+pub struct FormFieldWithFeedbackRecipe<R: Mount> {
+    field:         FormFieldRecipe<R>,
+    initial_error: String,
+    error_size:    Option<f32>,
+}
+
+/// Identity of one mounted display message; the application owns its relevance.
+/// Cloning or dropping this metadata neither replaces nor removes any control.
+#[derive(Clone)]
+pub struct FormFieldFeedback {
+    message: WidgetHandle<TextBlock>,
+}
+
+/// Prepare an ordinary field without adding a form model or focus target.
+/// Caption, control, optional help and requested feedback use one vertical Flex.
+pub fn form_field<R: Mount>(caption: impl Into<String>, control: R) -> FormFieldRecipe<R> {
+    FormFieldRecipe {
+        caption: caption.into(),
+        control,
+        help: None,
+        layout: Flex::column(),
+        params: None,
+    }
+}
+
+impl<R: Mount> FormFieldRecipe<R> {
+    pub fn with_help(mut self, text: impl Into<String>) -> Self {
+        self.help = Some(text.into());
+        self
+    }
+
+    pub fn with_spacing(mut self, spacing: f32) -> Self {
+        self.layout = self.layout.with_spacing(spacing);
+        self
+    }
+
+    pub fn with_align_items(mut self, alignment: Alignment) -> Self {
+        self.layout = self.layout.with_align_items(alignment);
+        self
+    }
+
+    /// Apply ordinary placement to the assembly root only.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    pub fn with_feedback(self, initial_error: impl Into<String>) -> FormFieldWithFeedbackRecipe<R> {
+        FormFieldWithFeedbackRecipe {
+            field:         self,
+            initial_error: initial_error.into(),
+            error_size:    None,
+        }
+    }
+}
+
+impl<R: Mount> FormFieldWithFeedbackRecipe<R> {
+    /// Override only the feedback text size, retaining wrapping and theme role.
+    pub fn with_error_size(mut self, size: f32) -> Self {
+        self.error_size = Some(size);
+        self
+    }
+}
+
+impl FormFieldFeedback {
+    /// Project an app-admitted error into this exact message mount.
+    /// Normal phase/tree/lifetime admission precedes comparison, even for equal
+    /// text. Equality preserves state and dirtiness; change or clear reports
+    /// local layout. The value control, focus and callbacks are never accessed.
+    pub fn set_error<'a>(&self, tree: &mut WidgetTree, text: impl Into<Cow<'a, str>>) -> Result<bool, WidgetAccessError> {
+        tree.update_widget(&self.message, |message, effects| {
+            let changed = message.project_text(text);
+            if changed {
+                effects.invalidate_layout();
+            }
+            changed
+        })
+    }
 }
 
 /// A configured, unassembled ListView and its ordinary closed assembly.
@@ -1543,6 +1636,12 @@ impl<C: Children> Mount for FlexRecipe<C> {
 impl<C: Children> Mount for CapturedFlexRecipe<C> {
     type Output = (WidgetHandle<Flex>, C::Output);
 }
+impl<R: Mount> Mount for FormFieldRecipe<R> {
+    type Output = R::Output;
+}
+impl<R: Mount> Mount for FormFieldWithFeedbackRecipe<R> {
+    type Output = (R::Output, FormFieldFeedback);
+}
 impl<S: DataSource + 'static> Mount for ListViewRecipe<S> {
     type Output = ();
 }
@@ -1704,6 +1803,68 @@ impl<C: Children> private::Sealed for FlexRecipe<C> {
                 Err(error)
             }
         }
+    }
+}
+
+fn install_form_field<R: Mount, O>(
+    field: FormFieldRecipe<R>,
+    feedback: impl FnOnce(&mut MountScope<'_>) -> Result<O, MountError>,
+    cx: private::Install<'_>,
+) -> Result<private::Installed<(R::Output, O)>, MountError> {
+    let FormFieldRecipe {
+        caption,
+        control,
+        help,
+        layout,
+        params,
+    } = field;
+    let mut recipe = flex(
+        layout,
+        build(|scope| {
+            scope.mount(widget(Label::new(caption)))?;
+            let control = scope.mount(control)?;
+            if let Some(help) = help.filter(|text| !text.is_empty()) {
+                scope.mount(widget(TextBlock::new(help).with_form_message_role(FormFieldMessageRole::Help)))?;
+            }
+            let feedback = feedback(scope)?;
+            Ok((control, feedback))
+        }),
+    );
+    if let Some(params) = params {
+        recipe = recipe.with_flex(params);
+    }
+    private::Sealed::install(recipe, cx)
+}
+
+impl<R: Mount> private::Sealed for FormFieldRecipe<R> {
+    fn install(self, cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let installed = install_form_field(self, |_| Ok(()), cx)?;
+        Ok(private::Installed {
+            node:   installed.node,
+            output: installed.output.0,
+        })
+    }
+}
+
+impl<R: Mount> private::Sealed for FormFieldWithFeedbackRecipe<R> {
+    fn install(self, cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let Self {
+            field,
+            initial_error,
+            error_size,
+        } = self;
+        install_form_field(
+            field,
+            |scope| {
+                let mut message = TextBlock::new(initial_error).with_form_message_role(FormFieldMessageRole::Error);
+                if let Some(size) = error_size {
+                    message = message.with_size(size);
+                }
+                let message = scope.mount(widget(message).capture())?;
+                Ok(FormFieldFeedback { message })
+            },
+            cx,
+        )
     }
 }
 

@@ -4,7 +4,7 @@ use halcyon::{
     core::{
         app::ScreenContext,
         composite_text_edit::CompositeEditOutcome,
-        composition::{flex, mount, widget},
+        composition::{flex, form_field, mount, widget},
         layout::{Alignment, EdgeInsets, FlexParams},
         paint::Color,
         popup::{PopupInteractionPolicy, PopupWidthPolicy},
@@ -311,22 +311,18 @@ impl Fields {
         mount(tree, root, widget(Label::new("Name"))).expect("TODO name caption");
         let name = mount(tree, root, widget(name).capture()).expect("TODO name field");
 
-        let (((), project), ((), priority)) = mount(
+        let (project, priority) = mount(
             tree,
             root,
             flex(
                 Flex::row().with_spacing(8.0).with_align_items(Alignment::Center).with_wrap(),
                 (
-                    flex(Flex::column().with_spacing(3.0), (widget(Label::new("Project")), widget(project).capture())).with_flex(FlexParams::new(
-                        1.0,
-                        1.0,
-                        MIN_FIELD_COLUMN_WIDTH,
-                    )),
-                    flex(Flex::column().with_spacing(3.0), (widget(Label::new("Priority")), widget(priority).capture())).with_flex(FlexParams::new(
-                        1.0,
-                        1.0,
-                        MIN_FIELD_COLUMN_WIDTH,
-                    )),
+                    form_field("Project", widget(project).capture())
+                        .with_spacing(3.0)
+                        .with_flex(FlexParams::new(1.0, 1.0, MIN_FIELD_COLUMN_WIDTH)),
+                    form_field("Priority", widget(priority).capture())
+                        .with_spacing(3.0)
+                        .with_flex(FlexParams::new(1.0, 1.0, MIN_FIELD_COLUMN_WIDTH)),
                 ),
             ),
         )
@@ -340,16 +336,19 @@ impl Fields {
         }
 
         // Reserve each schedule control's natural width, then wrap whole fields.
-        let (((), date), ((), estimate), ((), color)) = mount(
+        let (date, estimate, color) = mount(
             tree,
             root,
             flex(
                 Flex::row().with_spacing(8.0).with_align_items(Alignment::Center).with_wrap(),
                 (
-                    flex(Flex::column().with_spacing(3.0), (widget(Label::new("Due date")), widget(date).capture())).with_flex(FlexParams::new(1.0, 0.0, 0.0)),
-                    flex(Flex::column().with_spacing(3.0), (widget(Label::new("Estimate (min)")), widget(estimate).capture()))
+                    form_field("Due date", widget(date).capture())
+                        .with_spacing(3.0)
                         .with_flex(FlexParams::new(1.0, 0.0, 0.0)),
-                    flex(Flex::column().with_spacing(3.0), (widget(Label::new("Color")), widget(color).capture())),
+                    form_field("Estimate (min)", widget(estimate).capture())
+                        .with_spacing(3.0)
+                        .with_flex(FlexParams::new(1.0, 0.0, 0.0)),
+                    form_field("Color", widget(color).capture()).with_spacing(3.0),
                 ),
             ),
         )
