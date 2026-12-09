@@ -1,6 +1,12 @@
 //! Explicit in-memory document/draft owner, independent of mounted widgets.
 
-use std::{cell::RefCell, collections::BTreeMap, fmt, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    fmt,
+    rc::Rc,
+    sync::Arc,
+};
 
 pub const TEXT_LIMIT: usize = 16 * 1024;
 pub const VIEW_LIMIT: usize = 7;
@@ -137,6 +143,98 @@ struct State {
 #[derive(Clone)]
 pub struct Documents(Rc<RefCell<State>>);
 
+/// One construction attempt for the other document of an exact live editor.
+/// Its open reserves owned values and a serial, never a live registration.
+pub struct RetargetPort<'a> {
+    documents: &'a Documents,
+    previous:  SessionId,
+    key:       DraftKey,
+    document:  DocumentId,
+    opened:    Cell<bool>,
+    prepared:  RefCell<Option<EditorSession>>,
+}
+
+/// Ready only for synchronous publication after the host retires the predecessor.
+pub struct PreparedRetarget<'a> {
+    documents: &'a Documents,
+    previous:  SessionId,
+    session:   EditorSession,
+}
+
+impl<'a> RetargetPort<'a> {
+    pub fn ready(self, candidate: SessionId) -> Result<PreparedRetarget<'a>, DocumentError> {
+        let session = self.prepared.into_inner().ok_or(DocumentError::Retired)?;
+        if session.id != candidate {
+            return Err(DocumentError::WrongSubject);
+        }
+
+        let state = self.documents.0.borrow();
+        Documents::qualify_retarget(&state, self.previous, self.key, self.document)?;
+        let current = Documents::editor_session(&state, session.id, self.key, self.document);
+        if current.snapshot != session.snapshot || current.draft != session.draft {
+            return Err(DocumentError::WrongSubject);
+        }
+
+        Ok(PreparedRetarget {
+            documents: self.documents,
+            previous: self.previous,
+            session,
+        })
+    }
+}
+
+impl DocumentPort for RetargetPort<'_> {
+    fn open(&self, key: DraftKey, document: DocumentId) -> Result<EditorSession, DocumentError> {
+        if self.opened.replace(true) || key != self.key || document != self.document {
+            return Err(DocumentError::WrongSubject);
+        }
+
+        let session = {
+            let mut state = self.documents.0.borrow_mut();
+            Documents::qualify_retarget(&state, self.previous, key, document)?;
+            let id = Documents::next_session(&mut state)?;
+            Documents::editor_session(&state, id, key, document)
+        };
+        *self.prepared.borrow_mut() = Some(session.clone());
+        Ok(session)
+    }
+
+    fn retire(&self, session: SessionId) {
+        let mut prepared = self.prepared.borrow_mut();
+        if prepared.as_ref().is_some_and(|candidate| candidate.id == session) {
+            prepared.take();
+        }
+    }
+
+    fn text_schema(&self, document: DocumentId) -> TextSchema {
+        self.documents.text_schema(document)
+    }
+}
+
+impl PreparedRetarget<'_> {
+    pub fn publish(self) {
+        let mut state = self.documents.0.borrow_mut();
+        // Readiness, UI retirement and publication share one non-reentrant host
+        // settlement. These are protocol invariants, not a second service open.
+        assert!(!state.sessions.contains_key(&self.previous), "retire the prepared predecessor before publication");
+        assert!(state.sessions.len() < VIEW_LIMIT, "prepared retarget preserves the seven-session bound");
+        assert!(
+            !state
+                .sessions
+                .values()
+                .any(|entry| entry.document == self.session.document && entry.key == Some(self.session.key))
+        );
+        state.sessions.insert(
+            self.session.id,
+            Registration {
+                document: self.session.document,
+                key:      Some(self.session.key),
+            },
+        );
+        state.drafts.entry((self.session.key, self.session.document)).or_insert(self.session.draft);
+    }
+}
+
 impl Default for Documents {
     fn default() -> Self {
         Self::new()
@@ -190,11 +288,52 @@ impl Documents {
         if key.is_some() && state.sessions.values().any(|entry| entry.document == document && entry.key == key) {
             return Err(DocumentError::Capacity);
         }
-        let next = state.serial.checked_add(1).ok_or(DocumentError::Exhausted)?;
-        let id = SessionId(next);
-        state.serial = next;
+        let id = Self::next_session(state)?;
         state.sessions.insert(id, Registration { document, key });
         Ok(id)
+    }
+
+    fn next_session(state: &mut State) -> Result<SessionId, DocumentError> {
+        let next = state.serial.checked_add(1).ok_or(DocumentError::Exhausted)?;
+        state.serial = next;
+        Ok(SessionId(next))
+    }
+
+    fn editor_session(state: &State, id: SessionId, key: DraftKey, document: DocumentId) -> EditorSession {
+        let snapshot = state.documents[document as usize].clone();
+        let draft = state.drafts.get(&(key, document)).cloned().unwrap_or_else(|| Draft {
+            base_revision: snapshot.revision,
+            text:          snapshot.text.to_string(),
+        });
+        EditorSession {
+            id,
+            document,
+            key,
+            snapshot,
+            draft,
+        }
+    }
+
+    fn qualify_retarget(state: &State, previous: SessionId, key: DraftKey, document: DocumentId) -> Result<(), DocumentError> {
+        let entry = state.sessions.get(&previous).ok_or(DocumentError::Retired)?;
+        if entry.key != Some(key) || entry.document.other() != document {
+            return Err(DocumentError::WrongSubject);
+        }
+        if state.sessions.values().any(|entry| entry.document == document && entry.key == Some(key)) {
+            return Err(DocumentError::Capacity);
+        }
+        Ok(())
+    }
+
+    pub fn retarget(&self, previous: SessionId, key: DraftKey, document: DocumentId) -> RetargetPort<'_> {
+        RetargetPort {
+            documents: self,
+            previous,
+            key,
+            document,
+            opened: Cell::new(false),
+            prepared: RefCell::new(None),
+        }
     }
 
     pub fn open_summary(&self, document: DocumentId) -> Result<SessionId, DocumentError> {
@@ -300,22 +439,9 @@ impl DocumentPort for Documents {
     fn open(&self, key: DraftKey, document: DocumentId) -> Result<EditorSession, DocumentError> {
         let mut state = self.0.borrow_mut();
         let id = Self::register(&mut state, document, Some(key))?;
-        let snapshot = state.documents[document as usize].clone();
-        let draft = state
-            .drafts
-            .entry((key, document))
-            .or_insert_with(|| Draft {
-                base_revision: snapshot.revision,
-                text:          snapshot.text.to_string(),
-            })
-            .clone();
-        Ok(EditorSession {
-            id,
-            document,
-            key,
-            snapshot,
-            draft,
-        })
+        let session = Self::editor_session(&state, id, key, document);
+        state.drafts.entry((key, document)).or_insert_with(|| session.draft.clone());
+        Ok(session)
     }
 
     fn retire(&self, session: SessionId) {
@@ -345,6 +471,95 @@ impl AnalysisStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retarget_preparation_never_admits_an_eighth_session_or_publishes_abandoned_values() {
+        let documents = Documents::new();
+        let key = DraftKey::new(0).unwrap();
+        let old = documents.open(key, DocumentId::A).unwrap();
+        documents
+            .accept(DraftOutput {
+                session: old.id,
+                document: DocumentId::A,
+                key,
+                text: "retained A draft λ".into(),
+            })
+            .unwrap();
+        assert_eq!(
+            documents.accept(DraftOutput {
+                session: old.id,
+                document: DocumentId::A,
+                key,
+                text: "x".repeat(TEXT_LIMIT + 1)
+            }),
+            Err(DocumentError::TooLarge)
+        );
+        for _ in 1..VIEW_LIMIT {
+            documents.open_summary(DocumentId::A).unwrap();
+        }
+        let original = documents.draft(old.id).unwrap();
+        let snapshot = documents.snapshot(DocumentId::B);
+        let port = documents.retarget(old.id, key, DocumentId::B);
+        let abandoned = port.open(key, DocumentId::B).unwrap();
+        assert_eq!(documents.registrations(), VIEW_LIMIT);
+        assert!(!documents.current(abandoned.id));
+        assert_eq!(documents.draft_count(), 1);
+        assert_eq!(documents.0.borrow().drafts.get(&(key, DocumentId::B)), None);
+        assert_eq!(documents.draft(old.id).unwrap(), original);
+        assert_eq!(documents.input_error(old.id), Some(DocumentError::TooLarge));
+        assert_eq!(documents.open(key, DocumentId::B).err(), Some(DocumentError::Capacity));
+        assert_eq!(port.open(key, DocumentId::B).err(), Some(DocumentError::WrongSubject));
+        port.retire(old.id);
+        assert!(documents.current(old.id));
+        port.retire(abandoned.id);
+        assert_eq!(port.ready(abandoned.id).err(), Some(DocumentError::Retired));
+        assert_eq!(documents.registrations(), VIEW_LIMIT);
+        assert_eq!(documents.input_error(old.id), Some(DocumentError::TooLarge));
+
+        let port = documents.retarget(old.id, key, DocumentId::B);
+        let fresh = port.open(key, DocumentId::B).unwrap();
+        assert!(fresh.id.serial() > abandoned.id.serial(), "abandoned serial is never reused");
+        let ready = port.ready(fresh.id).unwrap();
+        assert!(!documents.current(fresh.id));
+        assert_eq!(documents.registrations(), VIEW_LIMIT);
+        documents.retire(old.id);
+        assert_eq!(documents.registrations(), VIEW_LIMIT - 1);
+        ready.publish();
+        assert_eq!(documents.registrations(), VIEW_LIMIT);
+        assert!(documents.current(fresh.id));
+        assert!(!documents.current(old.id));
+        assert_eq!(documents.snapshot(DocumentId::B), snapshot);
+        assert_eq!(documents.draft(fresh.id).unwrap(), fresh.draft);
+        assert_eq!(documents.0.borrow().drafts[&(key, DocumentId::A)], original);
+    }
+
+    #[test]
+    fn retarget_qualifies_the_original_registration_and_rechecks_target_before_publication() {
+        let documents = Documents::new();
+        let key = DraftKey::new(0).unwrap();
+        let old = documents.open(key, DocumentId::A).unwrap();
+        let same = documents.retarget(old.id, key, DocumentId::A);
+        assert_eq!(same.open(key, DocumentId::A).err(), Some(DocumentError::WrongSubject));
+        let wrong_key = DraftKey::new(1).unwrap();
+        assert_eq!(documents.retarget(old.id, wrong_key, DocumentId::B).open(wrong_key, DocumentId::B).err(), Some(DocumentError::WrongSubject));
+        let summary = documents.open_summary(DocumentId::A).unwrap();
+        assert_eq!(documents.retarget(summary, key, DocumentId::B).open(key, DocumentId::B).err(), Some(DocumentError::WrongSubject));
+        let port = documents.retarget(old.id, key, DocumentId::B);
+        let candidate = port.open(key, DocumentId::B).unwrap();
+        let reservation = documents.open(key, DocumentId::B).unwrap();
+        assert_eq!(port.ready(candidate.id).err(), Some(DocumentError::Capacity));
+        assert!(documents.current(old.id));
+        assert!(documents.current(reservation.id));
+        assert!(!documents.current(candidate.id));
+        assert_eq!(documents.registrations(), 3);
+        documents.retire(reservation.id);
+        let port = documents.retarget(old.id, key, DocumentId::B);
+        let candidate = port.open(key, DocumentId::B).unwrap();
+        documents.retire(old.id);
+        assert_eq!(port.ready(candidate.id).err(), Some(DocumentError::Retired));
+        assert!(!documents.current(candidate.id));
+        assert_eq!(documents.registrations(), 1);
+    }
 
     #[test]
     fn utf8_limit_conflict_retired_output_and_checked_identity_exhaustion_are_ordinary_refusals() {

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Retarget refusal retention** - Keep the Composition editor, unsaved draft and pending preview when opening its next document refuses; successful retargeting retains the seven-view limit.
+
 - **Checked composition retirement** - Remove an ordinary mounted Flex through its typed handle with phase and lifetime checks, preserving application-owned session retirement.
 
 - **Mounting beneath retained Flex handles** - Construct SRW children through a checked live parent while preserving application errors, existing peers and resource ownership.

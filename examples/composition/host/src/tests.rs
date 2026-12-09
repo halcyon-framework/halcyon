@@ -1040,6 +1040,243 @@ fn eight_leases_require_receipt_and_terminal_with_shared_four_record_retirement_
 }
 
 #[test]
+fn retarget_refusal_keeps_the_live_editor() {
+    let (mut screen, mut app, mut tree) = mounted();
+    let (wake, notified) = mpsc::channel();
+    *screen.runtime.transport.borrow_mut() = Some(Rc::new(Transport::prepare(move || wake.send(()).is_ok()).unwrap()));
+    let documents = screen.runtime.documents.clone();
+    let (session, key, root, input) = match &screen.members[0].member {
+        Member::Editor(editor) => (editor.session(), editor.draft_key(), editor.root().clone(), editor.input()),
+        _ => unreachable!(),
+    };
+    let peer = screen.members[1].member.root().clone();
+    let peer_session = screen.members[1].member.session();
+    let reservation = documents.open(key, DocumentId::B).unwrap();
+    documents
+        .accept(components::DraftOutput {
+            session: reservation.id,
+            document: DocumentId::B,
+            key,
+            text: "independent reserved B draft".into(),
+        })
+        .unwrap();
+    let reserved_draft = documents.draft(reservation.id).unwrap();
+    let snapshot = documents.snapshot(DocumentId::A);
+    input.emit("A draft before Preview".into());
+    assert_eq!(command(&mut screen, &mut app, &mut tree, components::PREVIEW.request(session.serial())), ActionOutcome::Handled);
+    let preview = transport::tests::take(screen.runtime.route().as_deref().unwrap());
+    assert_eq!(preview.completion.ticket.owner, Owner::Preview(session));
+    let pending = screen.runtime.ledger.borrow().describe(session, DocumentId::A);
+    let residents: Vec<_> = tree.iter_nodes().map(|(node, value)| (node, value.widget().id())).collect();
+    let registrations = documents.registrations();
+    let drafts = documents.draft_count();
+    let node = tree.resolve_widget(&root).unwrap();
+    let peer_node = tree.resolve_widget(&peer).unwrap();
+    let text_slot = tree.children(node)[1];
+    let field = tree.widget_handle::<halcyon::prelude::TextField>(tree.children(text_slot)[0]).unwrap();
+    let field_node = tree.resolve_widget(&field).unwrap();
+    let selection = screen.runtime.selection(screen.role);
+    let retired = screen.retired;
+    tree.drain_pending_removals();
+    input.emit("A draft retained after refused retarget λ".into());
+
+    assert_eq!(command(&mut screen, &mut app, &mut tree, components::RETARGET.request(session.serial())), ActionOutcome::Handled);
+    assert_eq!(tree.resolve_widget(&root), Ok(node), "Retarget refusal must keep the original A mount");
+    assert!(documents.current(session));
+    assert_eq!(screen.member(session.serial()).unwrap().document(), DocumentId::A);
+    assert_eq!(documents.draft(session).unwrap().text, "A draft retained after refused retarget λ");
+    assert_eq!(documents.snapshot(DocumentId::A), snapshot);
+    assert!(documents.current(reservation.id));
+    assert_eq!(documents.draft(reservation.id).unwrap(), reserved_draft);
+    assert_eq!(documents.registrations(), registrations);
+    assert_eq!(documents.draft_count(), drafts);
+    assert_eq!(tree.resolve_widget(&peer), Ok(peer_node));
+    assert!(documents.current(peer_session));
+    assert_eq!(tree.iter_nodes().map(|(node, value)| (node, value.widget().id())).collect::<Vec<_>>(), residents);
+    assert_eq!(screen.notice, "Construction refused: Service(Capacity)");
+    let removed = tree.drain_pending_removals();
+    assert_eq!(removed.len(), 2, "the real candidate editor and Summary were installed and cleaned");
+    assert_ne!(removed[0], removed[1]);
+    let resident_ids: std::collections::HashSet<_> = residents.iter().map(|(node, _)| tree.widget_id_for_node(*node).unwrap()).collect();
+    assert!(removed.iter().all(|id| !resident_ids.contains(id)));
+    assert_eq!(tree.resolve_widget(&field), Ok(field_node));
+    assert_eq!(tree.read_widget(&field, |field| field.text().to_owned()).unwrap(), "A draft retained after refused retarget λ");
+    assert_eq!(screen.runtime.selection(screen.role), selection);
+    assert_eq!(screen.retired, retired);
+    assert_eq!(screen.runtime.ledger.borrow().describe(session, DocumentId::A), pending);
+    assert!(screen.runtime.ledger.borrow().is_pending(preview.completion.ticket));
+    assert!(!screen.runtime.ledger.borrow().should_cancel(preview.completion.ticket));
+    preview.publish();
+    context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert!(screen.notice.contains("Accepted"));
+    assert!(screen.runtime.ledger.borrow().describe(session, DocumentId::A).contains("@r1"));
+    input.emit("same surviving A input".into());
+    context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert_eq!(documents.draft(session).unwrap().text, "same surviving A input");
+    assert_eq!(documents.draft(reservation.id).unwrap(), reserved_draft);
+    preview.finish();
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert!(screen.runtime.leases.borrow().is_empty());
+    documents.retire(reservation.id);
+    transport::tests::stop(Rc::try_unwrap(screen.runtime.transport.borrow_mut().take().unwrap()).ok().unwrap());
+}
+
+#[test]
+fn retarget_at_seven_views_retires_only_the_predecessor_and_restores_both_drafts() {
+    let (mut screen, mut app, mut tree) = mounted();
+    let (wake, notified) = mpsc::channel();
+    *screen.runtime.transport.borrow_mut() = Some(Rc::new(Transport::prepare(move || wake.send(()).is_ok()).unwrap()));
+    let documents = screen.runtime.documents.clone();
+    let (old, key, root, input) = match &screen.members[0].member {
+        Member::Editor(editor) => (editor.session(), editor.draft_key(), editor.root().clone(), editor.input()),
+        _ => unreachable!(),
+    };
+    let b = documents.open(key, DocumentId::B).unwrap();
+    documents
+        .accept(components::DraftOutput {
+            session: b.id,
+            document: DocumentId::B,
+            key,
+            text: "durable B draft λ".into(),
+        })
+        .unwrap();
+    let b_draft = documents.draft(b.id).unwrap();
+    documents.retire(b.id);
+    while screen.members.len() < VIEW_LIMIT {
+        assert_eq!(command(&mut screen, &mut app, &mut tree, ADD_A.request(())), ActionOutcome::Handled);
+    }
+    assert_eq!(documents.registrations(), VIEW_LIMIT);
+    let mounted_root = screen.mounted.as_ref().unwrap().root.clone();
+    let content = screen.mounted.as_ref().unwrap().content.clone();
+    let content_node = tree.resolve_widget(&content).unwrap();
+    let area_node = tree.parent(content_node).unwrap();
+    let area = tree.widget_handle::<ScrollArea>(area_node).unwrap();
+    let root_node = tree.resolve_widget(&root).unwrap();
+    let text_slot = tree.children(root_node)[1];
+    let field = tree.widget_handle::<halcyon::prelude::TextField>(tree.children(text_slot)[0]).unwrap();
+    let mut previous_nodes = vec![root_node];
+    let mut index = 0;
+    while index < previous_nodes.len() {
+        previous_nodes.extend(tree.children(previous_nodes[index]));
+        index += 1;
+    }
+    let previous_ids: std::collections::HashSet<_> = previous_nodes.iter().map(|node| tree.widget_id_for_node(*node).unwrap()).collect();
+    let peers: Vec<_> = screen
+        .members
+        .iter()
+        .skip(1)
+        .map(|slot| (slot.index, slot.member.session(), slot.member.root().clone()))
+        .collect();
+    let residents: Vec<_> = tree
+        .iter_nodes()
+        .filter(|(node, _)| !previous_nodes.contains(node))
+        .map(|(node, value)| (node, value.widget().id()))
+        .collect();
+    let before_count = tree.iter_nodes().count();
+    let expected_order: Vec<_> = tree.children(content_node).into_iter().filter(|node| *node != root_node).collect();
+    if let Member::Editor(peer) = &screen.members[1].member {
+        peer.input().emit("full-capacity peer draft".into());
+    }
+    input.emit("A draft before work".into());
+    assert_eq!(command(&mut screen, &mut app, &mut tree, components::PREVIEW.request(old.serial())), ActionOutcome::Handled);
+    assert_eq!(command(&mut screen, &mut app, &mut tree, components::ANALYZE.request(DocumentId::A as u64)), ActionOutcome::Handled);
+    let preview = transport::tests::take(screen.runtime.route().as_deref().unwrap());
+    let job = transport::tests::take(screen.runtime.route().as_deref().unwrap());
+    assert_eq!(job.completion.ticket.owner, Owner::Document(DocumentId::A));
+    let old_apply = components::APPLY.request(old.serial());
+    let ActionClaim::Present { subject, .. } = screen.evaluate_action(&old_apply, None) else {
+        unreachable!()
+    };
+    input.emit("latest A draft settled before retarget λ".into());
+    tree.drain_pending_removals();
+
+    assert_eq!(command(&mut screen, &mut app, &mut tree, components::RETARGET.request(old.serial())), ActionOutcome::Handled);
+    let fresh = screen.members.last().unwrap();
+    assert_eq!(fresh.index, key.slot());
+    assert_eq!(fresh.member.document(), DocumentId::B);
+    let fresh_session = fresh.member.session();
+    let fresh_root = fresh.member.root().clone();
+    let fresh_node = tree.resolve_widget(&fresh_root).unwrap();
+    let fresh_slot = tree.children(fresh_node)[1];
+    let fresh_field = tree.widget_handle::<halcyon::prelude::TextField>(tree.children(fresh_slot)[0]).unwrap();
+    assert_ne!(fresh_session, old);
+    assert_ne!(fresh_root, root);
+    assert_ne!(fresh_field, field);
+    assert_eq!(tree.resolve_widget(&root), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&field), Err(WidgetAccessError::RetiredMount));
+    let removed = tree.drain_pending_removals();
+    assert_eq!(removed.len(), previous_ids.len());
+    assert_eq!(removed.into_iter().collect::<std::collections::HashSet<_>>(), previous_ids);
+    assert!(!documents.current(old));
+    assert!(documents.current(fresh_session));
+    assert_eq!(documents.registrations(), VIEW_LIMIT);
+    assert_eq!(screen.members.len(), VIEW_LIMIT);
+    assert_eq!(tree.iter_nodes().count(), before_count);
+    assert_eq!(documents.draft(fresh_session).unwrap(), b_draft);
+    assert_eq!(tree.read_widget(&fresh_field, |field| field.text().to_owned()).unwrap(), b_draft.text);
+    let mut order = expected_order;
+    order.push(tree.resolve_widget(&fresh_root).unwrap());
+    assert_eq!(tree.children(content_node), order);
+    assert_eq!(screen.retired, Some((key.slot(), Kind::Editor(DocumentId::A))));
+    for (node, id) in residents {
+        assert_eq!(tree.node(node).unwrap().widget().id(), id);
+    }
+    for (index, session, root) in &peers {
+        let peer = screen.members.iter().find(|slot| slot.index == *index).unwrap();
+        assert_eq!(peer.member.session(), *session);
+        assert_eq!(peer.member.root(), root);
+        assert!(tree.resolve_widget(root).is_ok());
+    }
+    assert_eq!(documents.draft(peers[0].1).unwrap().text, "full-capacity peer draft");
+    assert!(screen.runtime.ledger.borrow().should_cancel(preview.completion.ticket));
+    assert!(!screen.runtime.ledger.borrow().should_cancel(job.completion.ticket));
+    input.emit("late retired A writer".into());
+    context(&mut screen, &mut app, &mut tree, |screen, cx| {
+        assert_eq!(screen.execute_action(cx, &old_apply, &subject), ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime));
+        screen.flush_pending_actions(cx);
+    });
+    assert_eq!(documents.draft(fresh_session).unwrap(), b_draft);
+    assert_eq!(tree.read_widget(&fresh_field, |field| field.text().to_owned()).unwrap(), b_draft.text);
+    preview.publish();
+    context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert!(screen.notice.contains("Retired"));
+    assert!(screen.runtime.ledger.borrow().describe(fresh_session, DocumentId::B).contains("Preview none"));
+    job.publish();
+    context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert_eq!(screen.runtime.ledger.borrow().jobs[0], Some(job.completion));
+    assert!(screen.notice.contains("Accepted"));
+    preview.finish();
+    job.finish();
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    context(&mut screen, &mut app, &mut tree, |screen, cx| screen.flush_pending_actions(cx));
+    assert!(screen.runtime.leases.borrow().is_empty());
+
+    assert_eq!(command(&mut screen, &mut app, &mut tree, components::RETARGET.request(fresh_session.serial())), ActionOutcome::Handled);
+    let returned = screen.members.last().unwrap();
+    assert_eq!(returned.index, key.slot());
+    assert_eq!(returned.member.document(), DocumentId::A);
+    assert_eq!(documents.draft(returned.member.session()).unwrap().text, "latest A draft settled before retarget λ");
+    assert_eq!(documents.draft(returned.member.session()).unwrap().base_revision, 1);
+    assert_eq!(tree.resolve_widget(&fresh_root), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(screen.retired, Some((key.slot(), Kind::Editor(DocumentId::B))));
+    assert_eq!(documents.registrations(), VIEW_LIMIT);
+    assert!(documents.draft_count() <= VIEW_LIMIT * 2);
+    assert!(tree.resolve_widget(&mounted_root).is_ok());
+    assert_eq!(tree.resolve_widget(&content), Ok(content_node));
+    assert_eq!(tree.resolve_widget(&area), Ok(area_node));
+    assert_eq!(tree.read_widget(&area, ScrollArea::content).unwrap(), content_node);
+    for (index, session, root) in &peers {
+        let peer = screen.members.iter().find(|slot| slot.index == *index).unwrap();
+        assert_eq!(peer.member.session(), *session);
+        assert_eq!(peer.member.root(), root);
+        assert!(tree.resolve_widget(root).is_ok());
+    }
+    assert_eq!(documents.draft(peers[0].1).unwrap().text, "full-capacity peer draft");
+    transport::tests::stop(Rc::try_unwrap(screen.runtime.transport.borrow_mut().take().unwrap()).ok().unwrap());
+}
+
+#[test]
 fn retarget_settles_original_subject_conflict_cancel_and_repeated_lifetimes_stay_bounded() {
     let (mut screen, mut app, mut tree) = mounted();
     let first = screen.members[0].member.session();

@@ -221,17 +221,7 @@ impl CompositionScreen {
         let member = match kind {
             Kind::Editor(document) => {
                 let key = DraftKey::new(index).map_err(|error| error.to_string())?;
-                let mut editor = DocumentEditor::mount_under(tree, parent, &self.runtime.documents, key, document).map_err(|error| error.to_string())?;
-                if let Err(error) = editor.bind_actions(app, tree) {
-                    return Err(match editor.remove(tree) {
-                        Ok(()) | Err(WidgetAccessError::RetiredMount) => {
-                            self.runtime.documents.retire(editor.session());
-                            format!("Action binding refused: {error:?}")
-                        }
-                        Err(cleanup) => format!("Action binding refused: {error:?}; cleanup refused: {cleanup}"),
-                    });
-                }
-                Member::Editor(editor)
+                Member::Editor(Self::construct_editor(app, tree, parent, &self.runtime.documents, key, document)?)
             }
             Kind::Summary(document) => {
                 let mut admitted = None;
@@ -276,11 +266,75 @@ impl CompositionScreen {
                 }
             }
         };
+        self.publish_member(index, member);
+        Ok(())
+    }
+
+    fn construct_editor(
+        app: &mut AppContext,
+        tree: &mut WidgetTree,
+        parent: &WidgetHandle<Flex>,
+        port: &impl DocumentPort,
+        key: DraftKey,
+        document: DocumentId,
+    ) -> Result<DocumentEditor, String> {
+        let mut editor = DocumentEditor::mount_under(tree, parent, port, key, document).map_err(|error| error.to_string())?;
+        if let Err(error) = editor.bind_actions(app, tree) {
+            return Err(match editor.remove(tree) {
+                Ok(()) | Err(WidgetAccessError::RetiredMount) => {
+                    port.retire(editor.session());
+                    format!("Action binding refused: {error:?}")
+                }
+                Err(cleanup) => format!("Action binding refused: {error:?}; cleanup refused: {cleanup}"),
+            });
+        }
+        Ok(editor)
+    }
+
+    fn publish_member(&mut self, index: u8, member: Member) {
         self.runtime.attach(member.session(), member.document());
         self.members.push(Slot { index, member });
         self.save_selection();
         self.notice = format!("Mounted component in slot {index}; established neighbors retained");
         self.actions_dirty = true;
+    }
+
+    fn retarget(&mut self, cx: &mut ScreenContext<'_>, session: SessionId) -> Result<(), String> {
+        self.drain_values(cx);
+        let (index, key, document, previous) = self
+            .members
+            .iter()
+            .find_map(|slot| match &slot.member {
+                Member::Editor(editor) if editor.session() == session => {
+                    Some((slot.index, editor.draft_key(), editor.document().other(), editor.root().clone()))
+                }
+                _ => None,
+            })
+            .ok_or_else(|| "Retired editor".to_owned())?;
+        let documents = self.runtime.documents.clone();
+        let port = documents.retarget(session, key, document);
+        let parent = self.mounted.as_ref().ok_or_else(|| "Not mounted".to_owned())?.content.clone();
+        let mut candidate = {
+            let tree = cx.tree.as_deref_mut().ok_or_else(|| "No structural tree".to_owned())?;
+            Self::construct_editor(cx.app, tree, &parent, &port, key, document)?
+        };
+        let result: Result<(), String> = (|| {
+            let tree = cx.tree.as_deref().ok_or_else(|| "No structural tree".to_owned())?;
+            tree.resolve_widget(&previous).map_err(|error| error.to_string())?;
+            tree.resolve_widget(candidate.root()).map_err(|error| error.to_string())?;
+            let prepared = port.ready(candidate.session()).map_err(|error| error.to_string())?;
+            self.remove(cx, session)?;
+            prepared.publish();
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let tree = cx.tree.as_deref_mut().ok_or_else(|| "No structural tree for candidate cleanup".to_owned())?;
+            return Err(match candidate.remove(tree) {
+                Ok(()) | Err(WidgetAccessError::RetiredMount) => error,
+                Err(cleanup) => format!("{error}; candidate cleanup refused: {cleanup}"),
+            });
+        }
+        self.publish_member(index, Member::Editor(candidate));
         Ok(())
     }
 
@@ -326,14 +380,7 @@ impl CompositionScreen {
                 return Ok(());
             }
             Structural::Retarget(session) => {
-                let (index, kind) = self.remove(cx, session)?;
-                (
-                    index,
-                    match kind {
-                        Kind::Editor(document) => Kind::Editor(document.other()),
-                        Kind::Summary(document) => Kind::Summary(document.other()),
-                    },
-                )
+                return self.retarget(cx, session);
             }
             Structural::Reopen => self.retired.ok_or_else(|| "No retired component".to_owned())?,
             Structural::Add(kind) => (self.free_slot().ok_or_else(|| "Seven components are already mounted".to_owned())?, kind),
