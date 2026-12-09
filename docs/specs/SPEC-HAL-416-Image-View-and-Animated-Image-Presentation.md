@@ -1,9 +1,12 @@
 # SPEC-HAL-416: Image View and Animated Image Presentation
 
 - **Date:** 2026-12-09
-- **Authority status:** Draft - proposed image widget and presentation boundary.
-- **Implementation status:** No stock ImageView or animated image profile is
-  delivered by this Draft. Existing image submission and sampling are separate.
+- **Authority status:** Accepted / binding for the first still-image profile
+  in §7. Animated sources and the wider delivery plan remain Draft.
+- **Implementation status:** Implemented in current source for the still-image
+  profile in §7. Ordinary native macOS presentation, Metal readback and the
+  independent public consumer are qualified. No animated source, decoder,
+  or published-package support is claimed.
 - **Layer:** Tier 1 image display with optional animated-image sources.
 
 ## 1. Consumer outcome
@@ -157,8 +160,125 @@ unpresented sample.
 | Rapid replacement and many assets | Measure or assert bounds on data/queue/custody for the particular handoff. Unchanged admitted content stays quiet, and genuine new pixels do not disappear behind false equality evidence. |
 
 The first consumer profile is static ImageView and still Thumbnail.
-Animated GIF is the next deliberately small proof of changing image samples.
-Actual video needs a distinct media timing and frame-handoff contract
-subject to separate adoption. This Draft does not implement any format, loader,
-widget, playback system, texture streaming, new data model or platform
-support claim.
+Animated GIF is the next deliberately small proof of changing image samples,
+but remains a Draft. Actual video needs a separate media timing and frame
+handoff contract. No media backend or platform support follows from this
+scope.
+
+## 7. Adopted first still-image profile — 2026-12-09
+
+### 7.1 Public values and construction
+
+Add `widgets::image_view` with one ordinary retained `ImageView` and its
+`ImageContent`, `ImageFit`, `ImageAlign` and `InvalidImageSize` value/API
+types. `ImageContent::new(binding: ImageBinding, logical_size: Size) ->
+Result<ImageContent, InvalidImageSize>` validates strictly positive, finite
+logical dimensions. These are supplied by the asset owner and express
+intrinsic aspect and logical size. Do not recover dimensions from a raw
+numeric ID or infer a density. The value carries the existing exact
+`ImageBinding` and those checked layout facts. It may clone the binding
+evidence, but does not own pixels, extend GPU lifetime or authorize
+another binding generation. Renderer admission or revocation is independent
+of validating an intrinsic size.
+
+`ImageView::new()` (also the default) is empty, with Contain and centered
+alignment. Its ordinary builder methods `with_content(ImageContent)`,
+`with_fit(ImageFit)` and `with_alignment(ImageAlign, ImageAlign)` set initial
+content, fit and horizontal/vertical alignment. `ImageFit` is Contain or
+Cover. Both axes accept Start, Center and End. Use ordinary Flex/ScrollArea
+recipes for sizing and placement. An empty view has zero preferred size
+before parent constraints. A parent can reserve a slot and attach ordinary
+text describing pending, unavailable or failed content. ImageView does not
+introduce a file/source error policy, visual placeholder widget, action,
+accessibility role or focus target. If the image conveys information, the
+host supplies the meaningful text through its ordinary composition.
+
+Both a photograph and its thumbnail are `widget(ImageView::new()...)`.
+The thumbnail uses the same content evidence in a smaller ordinary
+allocation and can choose Cover. Do not add a Thumbnail or ImageSurface
+primitive, a raw texture-ID entry, global image pool, custom render target,
+or decoding/download operation in the widget. The public still-image
+example uses existing application-owned decoded RGBA8 and the actual
+`AppContext::gpu_resources().queue_image_rgba8_srgb(...)` admission and
+`ImageBindingRequest::try_resolve()`. A lower-level renderer-only proof
+cannot substitute for that ordinary consumer.
+
+### 7.2 Layout and sampled presentation
+
+Use current ordinary parent `Constraints` and assign only the view's size
+through Layout. For positive intrinsic size, the preferred scale is 1.
+Choose that scale within the uniform-scale interval permitted by both
+axes, growing to the minimum or shrinking to the maximum when necessary.
+If the parent requires an aspect that cannot fit that interval, fit down
+to the upper scale and constrain both axes as the final allocation. This
+may leave free space inside the allocated rectangle or a rectangle with
+another aspect. It does not stretch sampled content. Empty content
+constrains zero preferred size. Never return nonfinite extents for admitted
+finite layout facts. When an axis maximum is unbounded, it supplies no
+upper scale limit. Ratio/intermediate arithmetic must not overflow on
+admitted finite dimensions.
+
+For Contain, preserve aspect and draw the largest scaled rectangle inside
+the final allocation, positioned on each axis by the requested alignment.
+Use the full normalized source domain. For Cover, fill the allocation
+with the aspect-preserving cropped image. A normalized source crop inside
+the admitted full UV domain is the equivalent bounded implementation.
+Place the unused source extent according to alignment and never use an
+out-of-domain UV or draw past the rectangle. Both fits keep all ordinary
+ancestor clip/scroll and coordinate semantics. No local geometry mutation
+from Paint. Skip empty, nonfinite or unrepresentable projected rectangles
+without inventing a source or a pixel.
+
+Present directly through existing admitted Image primitives with the
+actual `ImageBinding`, normal local order and untinted white. Keep
+HAL-263A's alpha/color behavior and HAL-263B's sampler, current generation,
+device and retirement facts. The retained scene registers the exact
+sample dependency through existing `push_admitted_image`. Continue using
+the current resource invalidation and renderer admission path. A revoked
+binding emits no image, without substituting a later registration or
+changing layout merely because it was revoked. It does not become a
+writable surface or a renderer key chosen by application layout code.
+
+### 7.3 Checked projection, ownership and proof
+
+Add `WidgetTree::set_image_view_content(&mut self, &WidgetHandle<ImageView>,
+Option<ImageContent>) -> Result<bool, WidgetAccessError>`. Use the existing
+HAL-407 `update_widget` path, validating phase, tree, concrete mount, role
+and lease even when the new content is equal. Return false on equal
+content and report no effects. A distinct exact binding with unchanged
+intrinsic size invalidates paint only. Changed intrinsic size, including a
+transition to or from empty, invalidates the ordinary layout needed to
+allocate the view. It consequently paints with current geometry. These
+are projection effects, not automatic new frame, source lookup, model
+callback, application state or whole-subtree invalidation. Availability
+invalidation remains the existing resource owner's separate retained
+projection. Do not interpret equal projection values or stable raw
+registration as evidence of equal current pixels from a live producer.
+
+The application owns current asset/request identity, current decode
+result and choices about retaining or clearing pending content. The
+renderer owns normalization and current registration. Replacing an
+asset or a mounted destination rejects stale application completions
+through the existing value and widget lifetime checks. Neither the
+content value nor a dropped/retained view handle registers, unregisters
+or retires the asset for a different view.
+
+Qualify `examples/image_view.rs` through a real ordinary Screen and
+`App::run`, not a renderer-only demo. Use a wide or tall decoded reference
+with visibly asymmetric regions. Show the same content as a contained
+detail and bounded covering thumbnails, including an alternate alignment.
+Show meaningful empty or withdrawn state and an actual same-dimensions
+replacement, without remounting the views. Keep app attention on
+existing resource admission, exact lifetime and typed projection. Prove
+actual normalized crop and containment, independent clipping/resizing and
+parent input untouched, changed/equal/clear effects, absent or revoked
+generation, same-ID replacement, accepted real native paint and current
+sample lifetime with the existing scene/renderer tests. Require actual
+GPU readback for the placement/crop witness and state what native
+interaction and targets actually ran. Verify the complete public example
+also compiles as an independent library consumer before documentation.
+
+GIF composition/timing, video/audio, a new sampled-content producer,
+texture streaming, OS image picking, assigned accessible image relationships,
+remote loading and multi-platform runtime certification are outside this
+adoption.

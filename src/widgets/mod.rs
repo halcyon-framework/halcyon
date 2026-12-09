@@ -51,6 +51,7 @@ pub mod flex_spacer;
 pub mod flow_grid;
 pub mod gauge;
 pub mod groupbox;
+pub mod image_view;
 pub mod keybind_editor;
 pub mod label;
 pub mod linear_gauge;

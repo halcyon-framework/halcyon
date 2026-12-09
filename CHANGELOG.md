@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Still ImageView** - Present admitted images as contained detail or cropped thumbnails, and project content through checked handles while preserving resource generation and retained layout ownership.
+
 - **Anchored Popover composition** - Open ordinary retained controls beside a checked native primary-window anchor, with application-owned drafts, scoped dismissal and exact occurrence lifetimes.
 
 - **Form field composition** - Compose a caption, retained control and optional wrapping help with checked application-supplied feedback. TODO and a standalone example use the shared recipe.

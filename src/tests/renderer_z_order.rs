@@ -3,6 +3,7 @@
 mod cell_seams;
 mod compact_readout;
 mod compound_fill;
+mod image_view;
 #[cfg(target_os = "macos")]
 mod input_perimeters;
 mod modal_composition;

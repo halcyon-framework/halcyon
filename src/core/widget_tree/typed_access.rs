@@ -5,6 +5,7 @@ use super::{NodeId, WidgetMountToken, WidgetNode, WidgetTree};
 use crate::{
     core::widget::Widget,
     widgets::{
+        image_view::{ContentChange, ImageContent, ImageView},
         label::Label,
         split_pane::{SplitPane, SplitPanePlacement, SplitPanePlacementError},
         text_field::TextField,
@@ -498,6 +499,28 @@ impl WidgetTree {
         })
     }
 
+    /// Project still-image content into the exact ordinary ImageView (HAL-416).
+    ///
+    /// All normal phase, tree, concrete lifetime, lease, role and type guards
+    /// apply even for equal or revoked content. Equal values return false without
+    /// effects. A distinct binding with the same intrinsic size paints only;
+    /// changed size or empty/nonempty transition uses ordinary local layout.
+    /// Resource admission/revocation remains independent. This neither uploads
+    /// pixels nor requests a frame, callback, focus or subtree invalidation.
+    pub fn set_image_view_content(&mut self, handle: &WidgetHandle<ImageView>, content: Option<ImageContent>) -> Result<bool, WidgetAccessError> {
+        self.update_widget(handle, |view, effects| match view.project_content(content) {
+            ContentChange::Unchanged => false,
+            ContentChange::Paint => {
+                effects.invalidate_paint();
+                true
+            }
+            ContentChange::Layout => {
+                effects.invalidate_layout();
+                true
+            }
+        })
+    }
+
     /// Project a value into this exact ordinary TextField (HAL-407 section 14).
     ///
     /// Uses the normal checked update, including phase, lifetime, lease and owner
@@ -552,3 +575,54 @@ impl WidgetTree {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod image_view_projection_tests {
+    use super::*;
+    use crate::{
+        core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
+        widgets::{combo_box::ComboBox, flex::Flex},
+    };
+
+    #[test]
+    fn image_view_checked_empty_projection_keeps_shared_admission_and_exact_lifetime() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let node = tree.add_child(root, Box::new(ImageView::new()), None, 0);
+        let handle = tree.widget_handle::<ImageView>(node).unwrap();
+        let (widget, _, rect) = tree.take_widget(node).unwrap();
+        assert_eq!(tree.set_image_view_content(&handle, None), Err(WidgetAccessError::TemporarilyUnavailable));
+        let mut other = WidgetTree::new();
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            assert_eq!(tree.set_image_view_content(&handle, None), Err(WidgetAccessError::WrongPhase));
+            assert_eq!(other.set_image_view_content(&handle, None), Err(WidgetAccessError::WrongPhase));
+            tree.restore_widget(node, widget, rect);
+        }
+        {
+            let _paint = PaintAuthorityGuard::enter();
+            assert_eq!(tree.set_image_view_content(&handle, None), Err(WidgetAccessError::WrongPhase));
+        }
+        assert_eq!(other.set_image_view_content(&handle, None), Err(WidgetAccessError::WrongTree));
+        assert_eq!(tree.set_image_view_content(&handle, None), Ok(false));
+        let label = tree.add_child(root, Box::new(Label::new("peer")), None, 0);
+        let wrong = WidgetHandle::<ImageView> {
+            mount:       tree.widget_handle::<Label>(label).unwrap().mount,
+            widget_type: PhantomData,
+        };
+        assert!(matches!(tree.set_image_view_content(&wrong, None), Err(WidgetAccessError::TypeMismatch { .. })));
+        let combo = tree.add_child(root, Box::new(ComboBox::simple(vec!["one".into()])), None, 0);
+        let id = tree.composite_editor_id(tree.widget_id_for_node(combo).unwrap()).unwrap();
+        let child = tree.composite_child(&id).unwrap();
+        let protected = WidgetHandle::<ImageView> {
+            mount:       tree.widget_handle::<TextField>(child).unwrap().mount,
+            widget_type: PhantomData,
+        };
+        assert_eq!(tree.set_image_view_content(&protected, None), Err(WidgetAccessError::OwnerContextRequired));
+        tree.remove_node(node);
+        let successor = tree.add_child(root, Box::new(ImageView::new()), None, 0);
+        let next = tree.widget_handle::<ImageView>(successor).unwrap();
+        assert_eq!(tree.set_image_view_content(&handle, None), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.set_image_view_content(&next, None), Ok(false));
+    }
+}
