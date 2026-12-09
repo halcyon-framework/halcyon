@@ -137,15 +137,17 @@ impl ImageScreen {
         };
         let center = sample(f64::from(rect.x + rect.width * 0.5), f64::from(rect.y + rect.height * 0.5));
         let background = sample(5.0, f64::from(rect.y + rect.height * 0.5));
+        let has_color_class = |pixel: [u8; 3], channel: usize| (0..3).filter(|&i| i != channel).all(|i| pixel[channel].saturating_sub(pixel[i]) >= 64);
         match expected_channel {
             // Native captures carry the monitor profile. Observe distinct source
             // colors and measured components, not unconverted upload bytes.
             Some(channel) => assert!(
-                (0..3).filter(|&i| i != channel).all(|i| center[channel] > center[i]),
-                "{stage}: actual pixel {center:?} lacks expected dominant channel {channel}"
+                has_color_class(center, channel),
+                "{stage}: actual pixel {center:?} lacks 64-level dominance of channel {channel} over both other channels"
             ),
             None => {
                 assert!(center.into_iter().zip(background).all(|(a, b)| a.abs_diff(b) <= 2), "withdrawn image must show the ordinary background");
+                assert!(!has_color_class(center, 0) && !has_color_class(center, 1), "withdrawn center must reject both image color classes");
                 assert_ne!(Some(center), self.original_pixel);
                 assert_ne!(Some(center), self.replacement_pixel);
             }
