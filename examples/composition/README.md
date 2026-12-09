@@ -40,8 +40,11 @@ editing/selection policy. The surrounding scroll area accommodates seven views.
    its Apply action is refused. **Cancel** restores the current committed text.
 2. Use **Add A**, **Add B** and **Add summary** to mix component types, up to seven.
    Existing neighbors keep their mounts and independent local state.
-3. **Retarget** an editor. Its old document's draft is settled and preserved;
-   the other document opens with a fresh session and its own appropriate draft.
+3. **Retarget** an editor. The screen settles its current draft, then prepares
+   the other document's editor. If the open is refused, the same editor,
+   draft and pending preview stay active. On success, the old document's
+   draft is preserved and the other document opens with a fresh session in
+   the same logical slot. The new editor appears at the end of the list.
 4. **Remove** an editor, then try **Unavailable service**. That is the same
    production constructor using a genuinely unavailable service implementation.
    It refuses after candidate installation and removes only that candidate.
@@ -67,9 +70,12 @@ The host calls only the library's documented public operations:
 
 - `Summary::mount/project/remove` and `Summary::root`: a two-widget readout
   usable without documents, workers or the host's runtime enum.
-- `DocumentEditor::mount` receives the actual tree/parent, a `DocumentPort`,
-  durable `DraftKey` and `DocumentId`. Its private `Summary` supplies the third
-  composition level: host → editor → summary. The component owns its descendants.
+- `DocumentEditor::mount_under` receives the live parent Flex handle, a
+  `DocumentPort`, durable `DraftKey` and `DocumentId`. Its private `Summary`
+  supplies the third composition level: host → editor → summary. The
+  component defines the assembly. The widget tree owns the widgets. Use
+  `DocumentEditor::mount` when you have the immediate parent node in the
+  current structural context.
 - `bind_actions` binds its real Buttons to the library's explicit semantic
   action definitions. The host supplies the ordinary Screen operation owner;
   no second business `on_click` handler is installed.
@@ -94,6 +100,13 @@ The host never downcasts a private descendant.
 The scroll area's sealed content root, toolbar, Screen root and unrelated
 components survive dynamic changes. All structural work occurs in `mount` or
 `flush_pending_actions`; `Screen::update` only projects retained values.
+
+Retarget uses the same construction, button binding and removal as ordinary
+Add and Remove. It prepares the new editor using the document service without
+publishing another live session. Only a ready replacement retires the previous
+editor and takes its logical slot. No eighth live registration is needed.
+See [replace an editor without losing the one that is open](../../docs/guide/application-structure.md#replace-an-editor-without-losing-the-one-that-is-open)
+for the visible sequence and the focused refusal test.
 
 AppRoot's ordinary Screen push/pop callbacks have no tree. On leave, the Screen
 settles its emitted form values, retires all view sessions/previews and drops old

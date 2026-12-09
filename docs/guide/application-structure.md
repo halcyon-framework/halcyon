@@ -14,6 +14,7 @@ governing-specs:
   - SPEC-HAL-354
   - SPEC-HAL-407
   - SPEC-HAL-408
+  - SPEC-HAL-409
 ---
 
 # Application structure
@@ -183,6 +184,98 @@ commands through the normal engine. It verified that the note and its
 original editor survived the placement changes and collapse/reopen. The
 interaction evidence is from the routing test, not desktop input. This
 walkthrough does not qualify browser, Windows or Linux runtime.
+
+## Replace an editor without losing the one that is open
+
+Suppose a user is editing document A and chooses to open document B in the
+same area of the window. Opening B can fail. The user should still be able to
+edit A afterward, without reopening it or recovering the draft. The source
+example below shows how to get that behavior while leaving the other open
+editors alone.
+
+### Try it with the current source
+
+Run this from the Halcyon checkout. The command uses the example workspace's
+lockfile and requires its dependencies in the local Cargo cache.
+
+```sh
+cargo run --locked --offline --manifest-path examples/composition/Cargo.toml -p halcyon-composition-host --example window_composition
+```
+
+The [native entry](../../examples/composition/host/examples/window_composition.rs)
+starts a normal `App::run`. It opens two editors for A and one summary for B.
+An editor's draft is the text you typed but have not committed with **Apply**.
+Each editor has its own draft even when two editors show the same document.
+
+1. Type a different draft in each A editor without applying either.
+2. Click **Retarget** in the first editor. In this example the button switches
+   between A and B. The replacement shows B and appears at the end of the
+   list. Scroll down if you do not see it. The second A editor stays open
+   with the text you typed into it.
+3. Click **Retarget** in the B editor. It opens A again and shows the draft
+   from step 1. That is a new attachment for the same document, not a reuse
+   of its old input field or callbacks.
+
+This is a native example built against the checked-out Halcyon source. It is
+not a browser example or a guarantee about the published `0.274.0-beta`.
+The [complete example and its commands](../../examples/composition/README.md)
+also show how to open a second native window.
+
+### Put the decision in the code that owns the open editors
+
+The [reusable editor](../../examples/composition/components/src/lib.rs) knows
+how to build an editor for a supplied document service and how to bind its
+own buttons. It does not choose which editor to replace. The
+[screen that arranges the editors](../../examples/composition/host/src/lib.rs)
+owns the **Retarget** command and makes that choice. The
+[document service](../../examples/composition/components/src/documents.rs)
+owns saved text, drafts and live editor sessions.
+
+In the screen's existing `flush_pending_actions` pass, settle pending text
+against A before opening B. Use `DocumentEditor::mount_under` to build B beneath
+the existing content handle, then `bind_actions` to connect its controls.
+The screen supplies a `DocumentPort`. On **Add**, it uses the usual document
+service. On **Retarget**, it uses a port that prepares B without registering
+another live session. Both use the same editor constructor.
+
+The editor uses `halcyon::core::composition::try_mount_flex_under` for
+construction. That operation checks the live parent and cleans up its own
+subtree on a returned construction error. A later binding failure uses the
+candidate's checked removal. Neither step removes A.
+
+Only after B is ready does the screen remove A and publish B. Preparing B
+does not consume another place, so the switch can succeed even when all seven
+places are in use. A failed open does not retire A's session or publish B.
+On success, A's draft stays with A and its old preview cannot target the new
+editor. Work owned by the document is separate.
+
+The screen calls the same editor constructor and removal operations it uses
+for ordinary **Add** and **Remove**. It does not reach into the editor to
+find text fields or rewrite the widget tree. That is what makes this a
+reusable part. Halcyon gives the screen a way to build or remove a particular
+mounted subtree. The application decides when to replace it and what to do
+with its data. A handle identifies the current mount. It does not own it or
+remove it when its Rust value is dropped.
+
+### Check the refusal path
+
+Run the focused Host test from the same checkout.
+
+```sh
+cargo test --locked --offline --manifest-path examples/composition/Cargo.toml -p halcyon-composition-host retarget_refusal_keeps_the_live_editor
+```
+
+The test takes B's target draft location before requesting the switch, so the
+real document service refuses to open B. It drives the same **Retarget**
+action and checks that A remains usable. The example's separate **Unavailable
+service** button demonstrates a failed add, not a failed retarget.
+
+This walkthrough was verified against code revision `978b3d442a5619b5fb3a8e94a6b24878dae70eb8`.
+It is a current-source workflow under [HAL-408](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md)
+and [HAL-409](../specs/SPEC-HAL-409-Application-State-and-Communication.md).
+The native example opened and closed normally. The replacement and refusal
+checks use the actual screen's action and settlement in controlled tests.
+This does not qualify desktop input, physical HID or browser runtime.
 
 ## Canonical application tree
 
