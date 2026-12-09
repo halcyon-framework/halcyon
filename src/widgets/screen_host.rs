@@ -171,6 +171,14 @@ impl Widget for ScreenHost {
             if Some(child_id) == self.menu_bar_child {
                 continue;
             }
+            if cx
+                .current_node()
+                .is_some_and(|host| crate::core::app::anchored_popover::body_child(cx.tree, host, child_id))
+            {
+                let measured = cx.layout_child(child_id, Constraints::loose(size));
+                cx.set_child_rect(child_id, RectF::new(0.0, 0.0, measured.width, measured.height));
+                continue;
+            }
             let child_size = cx.layout_child(child_id, child_constraints);
             cx.set_child_rect(child_id, RectF::new(0.0, strip_height, child_size.width, child_size.height));
         }

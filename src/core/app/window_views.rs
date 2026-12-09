@@ -1532,9 +1532,28 @@ pub(super) fn layout_window_topology(
     renderer: &mut WgpuRenderer,
     signals: &mut SignalStore,
 ) {
+    let allocated = layout_window_allocations(tree, topology, allocations, |tree, allocation| {
+        renderer.text_engine_mut().set_scale(allocation.scale);
+        let mut cx = LayoutContext::new_with_signals(tree, renderer.text_engine_mut(), theme, signals);
+        let size = cx.layout_child(allocation.root, allocation.constraints);
+        cx.set_child_rect(allocation.root, RectF::new(0.0, 0.0, size.width, size.height));
+    });
+    if allocated && let Some(primary) = allocations.iter().find(|allocation| allocation.window == WindowId::PRIMARY) {
+        renderer.text_engine_mut().set_scale(primary.scale);
+    }
+}
+
+/// Shared native allocation traversal; the existing target owner supplies its
+/// text backend/scale and ordinary LayoutContext child dispatcher.
+pub(super) fn layout_window_allocations(
+    tree: &mut WidgetTree,
+    topology: NodeId,
+    allocations: &[WindowAllocation],
+    mut allocate: impl FnMut(&mut WidgetTree, &WindowAllocation),
+) -> bool {
     let roots: Vec<_> = allocations.iter().map(|allocation| allocation.root).collect();
     if tree.node(topology).is_some_and(|node| !node.dirty_layout) && tree.reusable_layout_transition_allocations(topology, &roots) {
-        return;
+        return false;
     }
     let count = layout_tree_call_enter();
     assert_eq!(count, 1, "INV-411-FRAME: more than one global Layout");
@@ -1549,12 +1568,7 @@ pub(super) fn layout_window_topology(
         if !dirty {
             continue;
         }
-        renderer.text_engine_mut().set_scale(allocation.scale);
-        {
-            let mut cx = LayoutContext::new_with_signals(tree, renderer.text_engine_mut(), theme, signals);
-            let size = cx.layout_child(allocation.root, allocation.constraints);
-            cx.set_child_rect(allocation.root, RectF::new(0.0, 0.0, size.width, size.height));
-        }
+        allocate(tree, allocation);
     }
     let zero = Constraints::tight(Size::zero());
     tree.set_rect(topology, RectF::zero());
@@ -1576,9 +1590,7 @@ pub(super) fn layout_window_topology(
     for allocation in allocations {
         tree.compute_viewports(allocation.root);
     }
-    if let Some(primary) = allocations.iter().find(|allocation| allocation.window == WindowId::PRIMARY) {
-        renderer.text_engine_mut().set_scale(primary.scale);
-    }
+    true
 }
 
 pub(super) struct WindowFrameTarget<'a> {
@@ -2069,6 +2081,9 @@ pub(super) fn prepare_window_frames(
             }
         }
         post_layout_sync_scroll_to_lists_in_roots(tree, Some(&admitted_roots));
+        for allocation in &allocations {
+            super::anchored_popover::settle_geometry(tree, allocation.root, allocation.scale);
+        }
     }
     #[cfg(debug_assertions)]
     crate::core::animation::debug_mark_layout_ended();
@@ -2084,6 +2099,7 @@ pub(super) fn prepare_window_frames(
     let presentation = targets.iter().find_map(|target| target.cache.presentation.as_deref());
     let interpolated =
         prepare_layout_transition_projection_scoped(tree, topology, transitions, transition_layer, false, presentation, &captured, Some(&admitted_roots));
+    super::anchored_popover::qualify_interpolation(tree, &interpolated);
     let mut output = Vec::with_capacity(targets.len());
     for (target, (_, appearance, _)) in targets.iter_mut().zip(appearances) {
         let allocation = &target.allocation;
@@ -2097,7 +2113,10 @@ pub(super) fn prepare_window_frames(
             }));
             continue;
         }
-        if tree.has_pending_widget_availability_in_root(allocation.root) || tree.node(allocation.root).is_some_and(|node| node.dirty_layout) {
+        if tree.has_pending_widget_availability_in_root(allocation.root)
+            || tree.node(allocation.root).is_some_and(|node| node.dirty_layout)
+            || super::anchored_popover::pending_publication(tree, allocation.root)
+        {
             output.push(SceneBuildContinuation::Deferred(SceneBuildOutcome {
                 scene:            None,
                 visual_changed:   false,

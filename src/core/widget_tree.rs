@@ -599,6 +599,7 @@ struct PendingTextHandoff {
 /// }
 /// ```
 pub struct WidgetTree {
+    pub(crate) anchored_popover:               crate::core::app::anchored_popover::State,
     modal_composition:                         HashMap<NodeId, crate::core::app::ModalCompositionDeclaration>,
     /// HAL-411: admitted host-local geometry inputs, not window ownership.
     host_allocations:                          Vec<(WidgetMountToken, Constraints, f32)>,
@@ -863,7 +864,7 @@ impl WidgetTree {
     }
 
     pub(crate) fn participates_in_frame(&self, node: NodeId) -> bool {
-        self.split_pane_participation_revision(node).is_some()
+        self.split_pane_participation_revision(node).is_some() && crate::core::app::anchored_popover::branch_participates(self, node)
     }
 
     pub(crate) fn retire_split_pane_child_exposures(&mut self, auxiliary: NodeId) {
@@ -1802,6 +1803,7 @@ impl WidgetTree {
 
     pub fn new() -> Self {
         Self {
+            anchored_popover:                          Default::default(),
             modal_composition:                         HashMap::new(),
             host_allocations:                          Vec::new(),
             tree_lifetime:                             WidgetTreeLifetimeToken(Arc::new(())),
@@ -2137,6 +2139,7 @@ impl WidgetTree {
     /// for EventRouter to clean up gesture/capture state. Call drain_pending_removals()
     /// after tree modifications to get the list and notify EventRouter.
     pub fn remove_node(&mut self, node_id: NodeId) {
+        crate::core::app::anchored_popover::removing(self, node_id);
         self.invalidate_hit_test_grid_for(node_id);
         let removal_host = self
             .allocated_host(node_id)
@@ -2425,7 +2428,7 @@ impl WidgetTree {
         self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut())
     }
 
-    fn invalidate_hit_test_grid_for(&mut self, source: NodeId) {
+    pub(crate) fn invalidate_hit_test_grid_for(&mut self, source: NodeId) {
         self.hit_test_grid = None;
         if let Some(owner) = self.allocated_host(source).and_then(|host| self.node(host)).map(|host| host.id) {
             self.host_hit_test_grids.remove(&owner);
@@ -3872,7 +3875,7 @@ impl WidgetTree {
     }
 
     pub(crate) fn modal_root_band(&self, owner: TreeWidgetId) -> Option<crate::core::paint::ModalPaintBand> {
-        self.modal_composition.values().find_map(|declaration| declaration.direct_band(owner))
+        self.modal_composition.values().find_map(|declaration| declaration.direct_band(self, owner))
     }
 
     pub fn mark_paint_dirty(&mut self, node_id: NodeId) {
@@ -4203,7 +4206,7 @@ impl WidgetTree {
     fn current_overlay_hit_region(&self, entry: &OverlayHitEntry, point: Point) -> Option<OverlayHitRegion> {
         let mut region = entry.region;
         let owner = self.find_node_by_widget_id(region.widget_id)?;
-        if !self.participates_in_frame(owner) {
+        if !self.participates_in_frame(owner) || !crate::core::app::anchored_popover::branch_visible(self, owner) {
             return None;
         }
         if entry.combo_popup.is_some() {
@@ -4448,7 +4451,10 @@ impl WidgetTree {
     /// Canonical presented containment shared by DFS and conservative grid collection.
     fn hit_test_regions(&self, node_id: NodeId, scroll: (f32, f32), inherited_clip: Option<RectF>) -> Option<(RectF, RectF)> {
         let node = self.node(node_id)?;
-        if self.is_collapsed_split_child(node_id) || !self.composite_choice_input_ready(node) {
+        if !self.participates_in_frame(node_id)
+            || !crate::core::app::anchored_popover::branch_visible(self, node_id)
+            || !self.composite_choice_input_ready(node)
+        {
             return None;
         }
         let abs = node.absolute_paint_rect;
@@ -4821,11 +4827,42 @@ impl WidgetTree {
 
     pub(crate) fn hit_test_for_routing_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<(HitTestResult, PointerRouteOrigin)> {
         self.assert_control_subtree_orders_current();
+        if let Some(hit) = crate::core::app::anchored_popover::priority_hit(self, x, y, root) {
+            return Some(hit);
+        }
         if let Some(hit) = self.hit_test_overlay_in_root(x, y, root) {
             return Some((hit, PointerRouteOrigin::Overlay));
         }
 
         self.hit_test_regular_in_root(x, y, root).map(|hit| (hit, PointerRouteOrigin::Regular))
+    }
+
+    pub(crate) fn anchored_popover_priority_hit(&self, host: NodeId, body: NodeId, x: f32, y: f32) -> Option<(HitTestResult, PointerRouteOrigin)> {
+        for root in self.children(host).into_iter().rev().filter(|id| {
+            self.node(*id)
+                .is_some_and(|n| self.modal_root_band(n.id) == Some(crate::core::paint::ModalPaintBand::WindowForeground))
+        }) {
+            if let Some(hit) = self.hit_test_overlay_in_root(x, y, Some(root)) {
+                return Some((hit, PointerRouteOrigin::Overlay));
+            }
+            if let Some(hit) = self.hit_test_regular_in_root(x, y, Some(root)) {
+                return Some((hit, PointerRouteOrigin::Regular));
+            }
+        }
+        self.hit_test_overlay_in_root(x, y, Some(body))
+            .map(|hit| (hit, PointerRouteOrigin::Overlay))
+            .or_else(|| self.hit_test_regular_in_root(x, y, Some(body)).map(|hit| (hit, PointerRouteOrigin::Regular)))
+    }
+
+    pub(crate) fn anchored_popover_stock_owner(&self, body: NodeId) -> Option<TreeWidgetId> {
+        self.overlay_hit_regions.iter().rev().find_map(|entry| {
+            let id = self.find_by_id(entry.region.widget_id)?;
+            let node = self.node(id)?;
+            (self.is_descendant_or_same(id, body)
+                && self.participates_in_frame(id)
+                && (self.qualified_combo_popup(entry).is_some() || crate::core::app::date_time_window_popup_open(node.widget.as_ref())))
+            .then_some(node.id)
+        })
     }
 
     fn hit_test_overlay(&self, x: f32, y: f32) -> Option<HitTestResult> {

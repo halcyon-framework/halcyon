@@ -53,6 +53,22 @@ use crate::{
 };
 use std::{borrow::Cow, cell::Cell, fmt, marker::PhantomData, rc::Rc};
 
+pub use crate::core::app::anchored_popover::{PopoverCloseReason, PopoverHandle, PopoverOpenError, PopoverStatus};
+
+/// Mount one retained anchored body during the attached native primary base
+/// Screen's `update`. Other windows, modal hosts and arbitrary tree access do
+/// not authorize this operation. The ordinary recipe output is unchanged.
+/// Pending means mounted, not yet visibly placed or focused. The application
+/// owns draft/Apply/Cancel policy; the returned occurrence owns only its close.
+/// This first profile requires finite rectangular settled anchor geometry and
+/// admits no nested generic Popover or body presentation-layout animation.
+/// A refused request preserves the anchor and peers. Recipe failure uses the
+/// ordinary candidate cleanup; dropping the returned output does not unmount it.
+/// Closing and tree retirement invalidate that occurrence's captured children.
+pub fn open_popover<W: Widget, R: Mount>(tree: &mut WidgetTree, anchor: &WidgetHandle<W>, body: R) -> Result<(PopoverHandle, R::Output), PopoverOpenError> {
+    crate::core::app::anchored_popover::open(tree, anchor, body)
+}
+
 /// A consumed, sealed construction recipe with an owned result.
 ///
 /// Compose ordinary external widgets with [`widget`] and nested layouts with

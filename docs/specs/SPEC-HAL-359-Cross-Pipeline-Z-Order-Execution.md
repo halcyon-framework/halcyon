@@ -493,3 +493,50 @@ Compile owns the one immutable final per-surface schedule. Preserve the existing
 Repair the actual AppRoot/retained composition and existing DrawPlan/Compile/Execute owner seams. Use existing WidgetTree mount identity, ScreenHost root and modal declaration; existing retained Arc wrapper and EffectivePaintOrder; existing cross-pipeline schedule and range-aware encoder. Do not convert NewTask into a hand-painted Dialog, elevate individual Panel/Label/child Z, change application modal geometry to avoid overlap, create a second window/canvas, introduce arbitrary Z intervals, or alter ordinary controls' input/lifecycle. Preserve existing overlay/hit sidecars with their actual owner and current input-root qualification, modal open/close/backdrop behavior, focus restoration, Escape and pointer cancellation. No additional modal authority from a renderer. Preserve the current DateTimePicker containment and ListView editor corrections.
 
 Required proof: actual AppRoot opens ordinary opaque Panel containing real labels, text editor, ComboBox, buttons over a real ListView (including text, image/path and a higher original-Z base overlay); no underlying ink crosses its opaque area, all ordinary children visible and usable. Two stacked modal roots, including the existing self-rendering Dialog, must obey stack order irrespective of local Z and retain only legitimate current popup/hit ownership. Actual DateTimePicker popup above its own ordinary modal controls but below a later modal; open/close/resize/rebuild/retire, correct input confinement and existing focus restoration, no stale lower-owner overlay. Test the same immutable order in fresh/retained, batch/path/text/marker command streams, no-modal equivalence, actual GPU readback at DPR1/2, and existing affected effect-order regression cases. Qualify the real Task Planner New task form, blank validation, create, Cancel, ordinary controls, existing Delete Dialog, and actual visible full modal; report observed limits and exact source identity. This authorizes the selected owner-local framework correction, not further overlay-system redesign or publication. Do not reopen the previously established failure investigation.
+
+
+### 2.6.4 HAL-415 anchored Popover window band — 2026-12-09
+
+Accepted / binding only for the first native profile in
+[HAL-415 §7](SPEC-HAL-415-Anchored-Popover-Composition.md#7-adopted-first-native-profile--2026-12-09).
+The source implements this closed profile. Native macOS presentation and
+1×/2× Metal readback are qualified. The no-modal equivalence in §2.6.1 and
+§2.6.2 continues to apply when there is no admitted Popover.
+
+AppRoot may publish one additional closed role for the current attached,
+visible primary `ScreenHost`: its single completed HAL-415 Popover body
+branch. AppRoot validates exact window, host, base, anchor and body mount
+qualification. A reserved, pending, hidden, retired or detached body is
+never published in the base band. The Popover role and modal roots cannot
+coexist in this first profile. ModalStack membership, modal-rank assignment,
+stack parity, toast/window ownership and all previous modal schedule behavior
+are unchanged. The accepted primary declaration has complete exact direct
+membership, including any parked member that must emit nothing. Application
+code cannot request a band for an arbitrary widget, occurrence, window or
+renderer source.
+
+When the Popover is admitted, the strict same-surface order is:
+
+```text
+base Main -> base Overlay
+-> anchored Popover Main -> anchored Popover Overlay
+-> admitted existing window-level foreground
+```
+
+Carry this bounded rank in the existing closed window-band prefix, immutable
+retained-fragment wrapper and effective comparison. The prefix has the same
+protection as a modal band against coalescing, equal-Z ties, materials/prefix
+barriers and secondary ordering. Each primitive keeps its original local Z,
+renderer scope, existing clip and resource identity. The branch mounts under
+its actual host; it is not a new unclip/export facility. Existing eligible
+window-popup exports from descendants retain the branch's band exactly once.
+No new GPU surface, intermediate target, separate sort/encode path, user rank
+arithmetic, render pass ABI or compositor route. Existing base-only and modal
+orders are unchanged at the same source inputs if this role is absent.
+
+The retained scene and fresh traversal use the same declaration. Prove an
+ordinary opaque body above overlapping earlier base text, shape and higher
+local-Z output. Prove the eligible live child popup above the body and below
+the existing independent foreground. Require actual Compile/encode/readback
+using the existing owner tests, and current-hit/body lifetime cases under
+HAL-415, without granting input rights from a GPU marker.

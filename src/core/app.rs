@@ -2432,6 +2432,10 @@ impl AppInputDelivery<'_> {
                 }
             };
 
+            app_root.reconcile_anchored_popover(widget_tree, event_router, domain_state, text_engine);
+            if anchored_popover::consume_sequence_tail(widget_tree, event_router, domain_state, &qualified) {
+                continue;
+            }
             if !prepare_session_input_for_app(widget_tree, event_router, domain_state, &qualified) {
                 continue;
             }
@@ -3018,6 +3022,10 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
     animation: Option<crate::core::animation::AnimationContext<'_>>,
     relative_facts: Option<crate::core::event_router::RelativePointerWindowFacts>,
 ) -> SessionAppInputDispatch {
+    app.reconcile_anchored_popover(tree, router, state, text_engine);
+    if anchored_popover::consume_sequence_tail(tree, router, state, input) {
+        return true.into();
+    }
     if !prepare_session_input_for_app(tree, router, state, input) {
         return true.into();
     }
@@ -3143,11 +3151,13 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
             None
         };
         let structural = action.is_some_and(|action| router.handle_engine_action(tree, action, Some(app.active_input_root_node()), state, text_engine, None));
+        let popover_dismissed = !structural && anchored_popover::escape(tree, router, state, input, text_engine);
         let focused_dismissed = !structural
+            && !popover_dismissed
             && app.modals.is_empty()
             && app.overlay_root.is_empty()
             && router.settle_focused_residual_escape(tree, input, app.active_input_root_node(), state, text_engine, animation, relative_facts);
-        if !structural && !focused_dismissed {
+        if !structural && !popover_dismissed && !focused_dismissed {
             app.handle_fused_input_modal_first(input.event(), tree);
         }
         // Escape has completed its structural and Screen/App path. Do not
@@ -3163,6 +3173,12 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
     // the existing router still settles availability and every input phase.
     // Reservations, physical capture and modal/overlay routes above retain
     // their original precedence. Only this exact normal target is deferred.
+    if let Some(consumed) = anchored_popover::pointer_input(app, tree, state, input) {
+        if consumed {
+            input.finish_delivery(true);
+        }
+        return consumed.into();
+    }
     if app.modals.is_empty() && app.overlay_root.is_empty() {
         let root = app.active_input_root_node();
         if let Some(target) = crate::core::event_router::CapturedAppKeyTarget::qualify(tree, state, input, root) {
@@ -5144,7 +5160,7 @@ struct DateTimeWindowPopup {
     nodes: Arc<[SceneNode]>,
 }
 
-fn date_time_window_popup_open(widget: &dyn crate::core::widget::Widget) -> bool {
+pub(crate) fn date_time_window_popup_open(widget: &dyn crate::core::widget::Widget) -> bool {
     crate::widgets::menu_surface::window_popup_open(widget)
         || widget
             .as_any()
@@ -6276,7 +6292,10 @@ struct RetainedPaintEnvironment<'a> {
 impl RetainedPaintEnvironment<'_> {
     fn build_fragment(&mut self, node_id: NodeId) -> Option<RetainedWidgetScene> {
         let node = self.tree.node(node_id)?;
-        if self.tree.is_collapsed_split_child(node_id) || !self.tree.composite_presentation_visible(node_id) {
+        if !self.tree.participates_in_frame(node_id)
+            || !anchored_popover::branch_visible(self.tree, node_id)
+            || !self.tree.composite_presentation_visible(node_id)
+        {
             return None;
         }
 
@@ -8286,6 +8305,7 @@ pub use window_views::{
 };
 mod modal_composition;
 pub(crate) use modal_composition::ModalCompositionDeclaration;
+pub(crate) mod anchored_popover;
 
 #[cfg(test)]
 #[path = "../tests/app/app_root_toast_tests.rs"]

@@ -7,11 +7,21 @@ pub(crate) struct ModalCompositionDeclaration {
     host:     WidgetMountToken,
     members:  Vec<(WidgetMountToken, Option<ModalPaintBand>)>,
     overlays: Vec<crate::core::overlay_root::OverlayId>,
+    popover:  Option<WidgetMountToken>,
 }
 
 impl ModalCompositionDeclaration {
-    pub(crate) fn direct_band(&self, owner: TreeWidgetId) -> Option<ModalPaintBand> {
-        self.members.iter().find(|(mount, _)| mount.owner() == owner).and_then(|(_, band)| *band)
+    fn effective_band(&self, tree: &WidgetTree, band: Option<ModalPaintBand>) -> Option<ModalPaintBand> {
+        band.filter(|band| *band != ModalPaintBand::WindowForeground || !self.overlays.is_empty() || super::anchored_popover::admitted(tree))
+    }
+    pub(crate) fn direct_band(&self, tree: &WidgetTree, owner: TreeWidgetId) -> Option<ModalPaintBand> {
+        if self.popover.as_ref().is_some_and(|mount| mount.owner() == owner) {
+            return super::anchored_popover::admitted(tree).then_some(ModalPaintBand::AnchoredPopover);
+        }
+        self.members
+            .iter()
+            .find(|(mount, _)| mount.owner() == owner)
+            .and_then(|(_, band)| self.effective_band(tree, *band))
     }
     pub(crate) fn assert_current(&self, tree: &WidgetTree) {
         let host = tree.find_by_id(self.host.owner()).expect("INV-359-MODAL-HOST");
@@ -30,8 +40,11 @@ impl ModalCompositionDeclaration {
         let mut node = tree.find_by_id(owner)?;
         loop {
             let stored = tree.node(node)?;
+            if self.popover.as_ref().is_some_and(|mount| mount.owner() == stored.id) {
+                return super::anchored_popover::admitted(tree).then_some(ModalPaintBand::AnchoredPopover);
+            }
             if let Some((_, band)) = self.members.iter().find(|(mount, _)| mount.owner() == stored.id) {
-                return *band;
+                return self.effective_band(tree, *band);
             }
             node = stored.parent?;
         }
@@ -40,7 +53,8 @@ impl ModalCompositionDeclaration {
 
 impl AppRoot {
     pub(super) fn publish_modal_composition(&self, tree: &mut WidgetTree) {
-        if self.modals.is_empty() {
+        let popover = super::anchored_popover::body_declaration(tree, self.root_node);
+        if self.modals.is_empty() && popover.is_none() {
             tree.set_modal_composition(None, self.root_node);
             return;
         }
@@ -70,7 +84,13 @@ impl AppRoot {
             members.push((mount(root), Some(ModalPaintBand::Modal(rank))));
         }
         if let Some(toast) = self.toast_widget_node {
-            members.push((mount(toast), Some(ModalPaintBand::WindowForeground)));
+            let band = (!self.modals.is_empty() || super::anchored_popover::admitted(tree)).then_some(ModalPaintBand::WindowForeground);
+            members.push((mount(toast), band));
+        }
+        if let Some(body) = &popover {
+            // Exact parked membership is recorded even before admission. Only
+            // completed geometry/focus can produce its effective prefix.
+            members.push((body.clone(), None));
         }
         let declaration = ModalCompositionDeclaration {
             host: tree
@@ -78,6 +98,7 @@ impl AppRoot {
                 .expect("ScreenHost mount"),
             members,
             overlays,
+            popover,
         };
         declaration.assert_current(tree);
         tree.set_modal_composition(Some(declaration), self.root_node);

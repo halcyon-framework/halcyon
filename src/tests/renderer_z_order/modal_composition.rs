@@ -419,3 +419,117 @@ fn app_root_modal_composition_date_export_dialog_and_window_foreground_1x_2x() {
         );
     }
 }
+
+struct PopoverOverlay {
+    id: WidgetInternalId,
+}
+impl WidgetDowncast for PopoverOverlay {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+impl Widget for PopoverOverlay {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+    fn layout(&mut self, _: &mut LayoutContext, _: Constraints, _: &[NodeId]) -> LayoutResult {
+        LayoutResult::fit(Size::new(1.0, 1.0))
+    }
+    fn paint(&self, cx: &mut crate::core::widget::PaintContext, _: RectF, _: &[NodeId]) {
+        cx.scene
+            .push_rect(RectF::new(20.0, 50.0, 12.0, 12.0), crate::core::paint::Color::from_srgb(0.0, 0.8, 0.0, 1.0), 0, None);
+    }
+    fn paint_overlay(&self, cx: &mut crate::core::widget::PaintContext, _: RectF, _: crate::utils::id::TreeWidgetId) {
+        cx.scene
+            .push_rect(RectF::new(20.0, 50.0, 12.0, 12.0), crate::core::paint::Color::from_srgb(0.0, 0.0, 0.8, 1.0), LAYER_OVERLAY + 9, None);
+    }
+}
+
+#[test]
+fn anchored_popover_mixed_pipeline_stock_export_and_foreground_gpu_1x_2x() {
+    use crate::core::app::app_root_overlay_input_tests::anchored_popover_tests::gpu_witness;
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(640, 480, scale).expect("actual GPU required for anchored Popover");
+        renderer.register_image_rgba8_srgb(359_260, 1, 1, &[210, 0, 0, 255]);
+        let witness = gpu_witness(scale, Box::new(BaseOverlay { id: WidgetInternalId::new() }), Box::new(PopoverOverlay { id: WidgetInternalId::new() }));
+        let render = |renderer: &mut WgpuRenderer, frame: &crate::core::app::RetainedSceneTestFrame| {
+            let plan = DrawPlanBuilder::new()
+                .build_multi(&HashMap::from([(surface, scene(frame))]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
+                .unwrap();
+            let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("anchored Popover Compile");
+            let data = compiled.surface_compiled_data(surface).unwrap();
+            assert!(data.draw_commands.windows(2).all(|p| p[0].order() <= p[1].order()));
+            let pixels = read_compiled_surface(renderer, &compiled, surface).expect("actual Popover GPU submission and readback");
+            (compiled, pixels)
+        };
+        let (baseline, base) = render(&mut renderer, &witness.base);
+        let original_order: Vec<_> = baseline
+            .surface_compiled_data(surface)
+            .unwrap()
+            .draw_commands
+            .iter()
+            .map(|command| (command.order(), command.z_index()))
+            .collect();
+        for (frame, name) in [(&witness.denied, "placement denial"), (&witness.withdrawn, "pending withdrawal")] {
+            let (compiled, pixels) = render(&mut renderer, frame);
+            let order: Vec<_> = compiled
+                .surface_compiled_data(surface)
+                .unwrap()
+                .draw_commands
+                .iter()
+                .map(|command| (command.order(), command.z_index()))
+                .collect();
+            assert_eq!(original_order, order, "{name} preserves the original no-popup command sequence");
+            assert_same_pixels(&base, &pixels, scale, name);
+        }
+        let (compiled, body) = render(&mut renderer, &witness.body);
+        let commands = &compiled.surface_compiled_data(surface).unwrap().draw_commands;
+        let base_overlay = commands.iter().rposition(|c| c.order().modal_band().is_none() && c.z_index() == 4003).unwrap();
+        let first_body = commands
+            .iter()
+            .position(|c| c.order().modal_band() == Some(ModalPaintBand::AnchoredPopover))
+            .unwrap();
+        let last_body = commands
+            .iter()
+            .rposition(|c| c.order().modal_band() == Some(ModalPaintBand::AnchoredPopover))
+            .unwrap();
+        let foreground = commands
+            .iter()
+            .position(|c| c.order().modal_band() == Some(ModalPaintBand::WindowForeground))
+            .unwrap();
+        assert!(base_overlay < first_body && last_body < foreground);
+        let rgb = |bytes: &[u8], x: f32, y: f32| {
+            let i = (((y * scale) as usize) * (640.0 * scale) as usize + (x * scale) as usize) * 4;
+            bytes[i..i + 3].to_vec()
+        };
+        let r = witness.body_rect;
+        let sample = (r.x + r.width.min(290.0) - 4.0, r.y + 4.0);
+        assert_ne!(rgb(&base, sample.0, sample.1), rgb(&body, sample.0, sample.1));
+        assert!(rgb(&body, sample.0, sample.1).iter().all(|v| *v > 220), "ordinary opaque body covers the mixed base Overlay");
+        let top = rgb(&body, 24.0, 54.0);
+        assert!(top[2] > 150 && top[0] < 30 && top[1] < 30, "Popover Overlay follows its own Main and every base family: {top:?}");
+        let (compiled, popup) = render(&mut renderer, &witness.popup);
+        let commands = &compiled.surface_compiled_data(surface).unwrap().draw_commands;
+        assert!(
+            commands
+                .iter()
+                .any(|c| c.order().modal_band() == Some(ModalPaintBand::AnchoredPopover) && c.z_index() >= LAYER_OVERLAY)
+        );
+        let last_body = commands
+            .iter()
+            .rposition(|c| c.order().modal_band() == Some(ModalPaintBand::AnchoredPopover))
+            .unwrap();
+        let foreground = commands
+            .iter()
+            .position(|c| c.order().modal_band() == Some(ModalPaintBand::WindowForeground))
+            .unwrap();
+        assert!(last_body < foreground);
+        assert_ne!(body, popup, "the real stock export was encoded and read back");
+        let (_, fresh_cache) = render(&mut renderer, &witness.fresh);
+        assert_same_pixels(&popup, &fresh_cache, scale, "fresh and retained caches with the same appearance share the Popover prefix");
+        println!("anchored Popover DPR {scale}: actual adapter {:?}, {} readback bytes", renderer.gpu_resources().adapter.get_info(), popup.len());
+    }
+}

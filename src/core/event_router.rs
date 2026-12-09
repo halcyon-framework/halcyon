@@ -3319,6 +3319,54 @@ impl EventRouter {
         }
     }
 
+    pub(crate) fn retire_anchored_popover_interaction(
+        &mut self,
+        tree: &mut WidgetTree,
+        body: NodeId,
+        state: &mut InteractionDomainState,
+        text: &mut dyn crate::core::text_engine::TextEngine,
+    ) {
+        let mut pending = vec![body];
+        let mut owners = Vec::new();
+        while let Some(node) = pending.pop() {
+            if let Some(stored) = tree.node(node) {
+                owners.push(stored.id);
+                pending.extend(tree.children(node));
+            }
+        }
+        for owner in owners {
+            self.cancel_widget_interaction(tree, owner, state, true);
+        }
+        if state.focus_manager.focused().is_some_and(|id| tree.is_descendant_of_node(id, body)) {
+            self.clear_focus_with_text_engine(tree, state, Some(text));
+        }
+        if state.hovered_widget.is_some_and(|id| tree.is_descendant_of_node(id, body)) {
+            self.clear_hover(tree, state);
+        }
+    }
+
+    pub(crate) fn offer_anchored_popover_child_escape(
+        &mut self,
+        tree: &mut WidgetTree,
+        owner: TreeWidgetId,
+        key: crate::core::event::KeyEvent,
+        state: &mut InteractionDomainState,
+        text: &mut dyn crate::core::text_engine::TextEngine,
+    ) -> bool {
+        self.enter_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "anchored_popover_child_escape");
+        let handled = self.dispatch_to_widget(
+            tree,
+            owner,
+            &Event::Key(key),
+            EventPhase::Target,
+            Some(text as *mut dyn crate::core::text_engine::TextEngine),
+            state,
+            None,
+        );
+        self.exit_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "anchored_popover_child_escape");
+        handled
+    }
+
     /// SPEC-HAL-128 Stage 5 INV-PC6: Validate capture target before dispatch.
     ///
     /// If the captured widget no longer exists in the tree, cancels the capture.
@@ -3547,7 +3595,10 @@ impl EventRouter {
         mut text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
         if tree.find_node_by_widget_id(widget_id).is_some_and(|node| {
-            if !tree.participates_in_frame(node) {
+            if crate::core::app::anchored_popover::contains(tree, node) && !crate::core::app::anchored_popover::focus_admissible(tree, node) {
+                return true;
+            }
+            if !tree.participates_in_frame(node) && !crate::core::app::anchored_popover::focus_admissible(tree, node) {
                 return true;
             }
             let widget = tree.node(node).unwrap().widget.as_ref();

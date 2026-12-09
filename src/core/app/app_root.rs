@@ -479,7 +479,11 @@ impl AppRoot {
                 tracing::debug!(target: "halcyon::core::app", "rebuild_active_view: base screen SKIPPED (no rebuild needed)");
             }
             // Per-frame data update (runs even when tree is not rebuilt)
-            entry.screen.update(tree);
+            if let Some(base) = self.base_screen_node {
+                super::anchored_popover::update_base(self, tree, base, |tree| entry.screen.update(tree));
+            } else {
+                entry.screen.update(tree);
+            }
 
             // Put entry back
             self.screens.push_entry(entry);

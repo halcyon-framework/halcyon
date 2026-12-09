@@ -504,6 +504,8 @@ impl App {
         let mut frame_attempts = AppFrameAttempts::new();
         let mut required_text_faults = RequiredTextFaultGuard::default();
         let mut app_root = AppRoot::new(app_context, screen_host);
+        #[cfg(not(target_arch = "wasm32"))]
+        super::anchored_popover::register_native_primary(&mut widget_tree, screen_host);
 
         app_root.attach_ordinary_menu_host(&mut widget_tree);
 
@@ -2005,7 +2007,19 @@ impl App {
                     );
 
                     // Rebuild active view
+                    app_root.reconcile_anchored_popover(
+                        &mut widget_tree,
+                        &mut event_router,
+                        interaction_domains.primary_state_mut(),
+                        renderer.text_engine_mut(),
+                    );
                     app_root.rebuild_active_view(&mut widget_tree);
+                    app_root.reconcile_anchored_popover(
+                        &mut widget_tree,
+                        &mut event_router,
+                        interaction_domains.primary_state_mut(),
+                        renderer.text_engine_mut(),
+                    );
 
                     // SPEC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
                     //

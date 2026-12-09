@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Anchored Popover composition** - Open ordinary retained controls beside a checked native primary-window anchor, with application-owned drafts, scoped dismissal and exact occurrence lifetimes.
+
 - **Form field composition** - Compose a caption, retained control and optional wrapping help with checked application-supplied feedback. TODO and a standalone example use the shared recipe.
 
 - **Checked TextField values** - Project text through `WidgetTree::set_text_field_text`, preserving editing state and clean retained controls when the effective UTF-8 value is unchanged.

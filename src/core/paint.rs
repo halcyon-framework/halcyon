@@ -413,6 +413,7 @@ pub struct ControlSubtreeMember {
 /// Closed AppRoot composition prefix. It never changes a producer's local Z.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum ModalPaintBand {
+    AnchoredPopover,
     Modal(usize),
     WindowForeground,
 }
