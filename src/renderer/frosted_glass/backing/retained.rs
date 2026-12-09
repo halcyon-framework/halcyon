@@ -65,6 +65,14 @@ fn qualify_optional<T>(device: &wgpu::Device, allocate: impl FnOnce() -> T) -> (
 }
 
 impl FrostPool {
+    /// Maintain a retained observation without acquiring one, even after device failure.
+    pub fn maintain_observed_device(&mut self) -> bool {
+        if self.device_lifetime.is_none() {
+            return false;
+        }
+        self.maintain_prefixes();
+        true
+    }
     pub fn observe_device(&mut self, lifetime: crate::renderer::wgpu_renderer::DeviceLifetimeObservation) {
         self.device_lifetime.get_or_insert(lifetime);
         self.maintain_prefixes();

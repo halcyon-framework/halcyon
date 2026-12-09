@@ -6897,8 +6897,7 @@ impl WgpuRenderer {
         };
         let mut frosted_surfaces = HashMap::new();
         let mut prefix_actions = HashMap::new();
-        let device_lifetime = self.gpu_resources().observe_device_lifetime();
-        self.frosted_glass.observe_device(device_lifetime);
+        let mut optical_device_observed = self.frosted_glass.maintain_observed_device();
         let mut optical_bytes = 0_u64;
         for target in &target_descriptors {
             let id = target.surface_id;
@@ -6964,6 +6963,11 @@ impl WgpuRenderer {
             };
             if occurrences.is_empty() && bloom.is_none() {
                 continue;
+            }
+            if !optical_device_observed {
+                let device_lifetime = self.gpu_resources().observe_device_lifetime();
+                self.frosted_glass.observe_device(device_lifetime);
+                optical_device_observed = true;
             }
             let optical_error = |reason| {
                 if let Some(source) = &scene.bloom {
