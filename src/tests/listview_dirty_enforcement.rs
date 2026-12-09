@@ -774,7 +774,11 @@ fn listview_dirty_policy_invalidation_preserves_resident_choice_identity() {
         assert!(mounted.list().test_realized_row_projections().iter().any(|p| p.row_id == row));
         assert_eq!(mounted.cells().get(&row_value), Some(&owner));
         assert!(!scene_contains(&successor.scene_root, &old_fragment));
-        assert!(!scene_has_text(&successor, &row_value), "the cell stays claimed without fallback");
+        assert!(!mounted.tree.composite_editor_ready(&target));
+        let body_owner = mounted.tree.node(mounted.body).unwrap().id;
+        let body = mounted.frames.local_fragment(body_owner).unwrap();
+        assert!(scene_contains(&body, &|node| matches!(node, SceneNode::Text(run) if run.text == row_value)), "the ordinary body paints the readable value");
+        assert!(scene_has_text(&successor, &row_value), "the visible successor contains the readable caption");
         assert!(!scene_has_text(&successor, PICKED), "no stale popup in the composed scene");
         assert!(scene_has_text(&successor, &peer_value), "the ready sibling still paints");
         assert!(mounted.tree.combo_popup_input_geometry(owner).is_none());
