@@ -222,9 +222,9 @@ fn native_paint_settlement_gate_follows_screen_flush() {
     let gate = source.rfind("if should_throttle_native_frame(").unwrap();
     let flush = source[..gate].rfind("app_root.flush_pending_actions_with_composite_editors(").unwrap();
     assert!(flush < gate);
-    assert!(source[gate..].starts_with(
-            "if should_throttle_native_frame(\n                            &ticker,\n                            frame_time.now,\n                            &widget_tree,\n                            app_root.active_root_node(),\n                        )"
-        ));
+    let condition: String = source[gate..].split_once('{').unwrap().0.split_whitespace().collect();
+    let arguments = condition.strip_prefix("ifshould_throttle_native_frame(").unwrap().strip_suffix(')').unwrap();
+    assert_eq!(arguments.strip_suffix(',').unwrap_or(arguments), "&ticker,frame_time.now,&widget_tree,app_root.active_root_node()");
 }
 
 #[test]
@@ -233,12 +233,12 @@ fn native_ui_wake_actual_user_event_owner_notifies_before_about_to_wait() {
     // ticker and real App::run regression. This grants no scheduler policy.
     let source = include_str!("../../core/app/run.rs");
     let arm = source
-        .rsplit_once("\n                    WinitEvent::UserEvent(()) => {")
+        .rsplit_once("WinitEvent::UserEvent(()) => {")
         .unwrap()
         .1
-        .split("WinitEvent::AboutToWait => {")
-        .next()
-        .unwrap();
+        .split_once("WinitEvent::AboutToWait => {")
+        .unwrap()
+        .0;
     assert!(arm.contains("pending_render = true;"));
     assert!(
         arm.contains("ticker.notify_reason(FrameReason::Forced);"),
