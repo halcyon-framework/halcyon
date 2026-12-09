@@ -67,6 +67,9 @@ architecture and never silently resolves contradictions.
 - **Place interactive content beside a toolbar button.** [Current-source Popover](input-events-focus-and-actions.md#current-source-open-a-filter-panel-beside-its-button)
   shows a scroll-clipped trigger, ordinary filter controls and Apply without
   leaking outside clicks to the list.
+- **Show a full image and thumbnails.** [Current-source ImageView](data-and-update-patterns.md#current-source-show-a-still-image-and-a-thumbnail)
+  shows one application-owned image as a contained detail and two aligned
+  crops, then replaces and clears content without replacing the views.
 - **Build a resizable workspace:** [Split panes in Application structure](application-structure.md#build-a-resizable-workspace)
   starts from the complete native example and shows independent pane recipes,
   scrolling, and how to move an inspector without remounting it.

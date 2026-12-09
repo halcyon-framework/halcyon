@@ -12,6 +12,7 @@ governing-specs:
   - SPEC-HAL-354
   - SPEC-HAL-407
   - SPEC-HAL-414
+  - SPEC-HAL-416
 ---
 
 # Data and Update Patterns
@@ -323,6 +324,63 @@ and reports narrow paint/layout effects; qualified ComboBox synchronization
 still uses `with_composite_editors`. Structural form/action-row changes happen
 at settlement, never in `Screen::update`, and neither input path polls widgets
 to obtain application values.
+
+## Current source: show a still image and a thumbnail
+
+**Availability.** Unreleased source API from `673dc699995ab4c9bd8ae02bd70bcfebb14ca768`.
+The exact example compiles as an independent public-library consumer. The
+ordinary window workflow ran on macOS, and geometry was checked by Metal
+readback at 1× and 2×. These checks do not certify a published package or
+browser runtime.
+
+Run the complete
+[Still Image View example](../../examples/image_view.rs) on a native desktop.
+
+```sh
+cargo run --locked --example image_view
+```
+
+The example has one full image and two thumbnails of the same pixels. The
+detail view uses `Contain`, which shows the complete image without stretching.
+The thumbnails use `Cover`, which fills the allocated slot and crops the
+source. `ImageAlign::Start` and `ImageAlign::End` pick which end to keep.
+Use the parent layout to reserve each slot. There is no separate thumbnail
+widget or thumbnail renderer.
+
+1. Supply decoded straight-sRGB RGBA8 bytes from the application and queue
+   them with `GpuResources::queue_image_rgba8_srgb`. An accepted queue
+   operation does not mean the pixels are ready to sample.
+2. Resolve the exact `ImageBindingRequest` and build
+   `ImageContent::new(binding, logical_size)` from the accepted binding and
+   positive finite logical dimensions. The upload dimensions describe the
+   pixels. The logical dimensions define the preferred size and aspect in
+   layout. The application supplies both.
+3. Mount `widget(ImageView::new())` once and capture its typed handle. To
+   show a different admitted asset, project its content with
+   `WidgetTree::set_image_view_content` inside the normal Screen update.
+   To show nothing in the reserved slot, project `None`. Ordinary label
+   text can tell the user why the slot is empty.
+
+Projecting equal content does no layout or paint work. A different binding
+with the same logical dimensions invalidates paint only. Changed dimensions
+or a transition to or from empty invalidates layout. These operations do
+not replace the view or switch its parent's input or focus behavior.
+
+The application decides which request is still current. When an earlier
+selection is no longer wanted, do not apply its late result. Clearing the
+view does not unregister an asset, and holding a content value is not a GPU
+lease. While a scene is using a registration, keep it live. For a replacement
+that keeps the previous picture visible during upload, admit the new asset
+under a distinct registration and then select the new binding. Reusing the
+same raw ID revokes the previous generation. It is not a live ImageView
+replacement operation.
+
+The example keeps its two fixed assets app-owned and reuses their exact
+admissions. The implementation and proof scope are in
+[HAL-416 §7](../specs/SPEC-HAL-416-Image-View-and-Animated-Image-Presentation.md#7-adopted-first-still-image-profile--2026-12-09).
+ImageView is a display control. It does not open files, decode GIFs, pull
+network data, play media, or supply an accessible description on its own.
+Compose the text that explains what an informative image represents.
 
 ## 1. The Consumer Contract
 

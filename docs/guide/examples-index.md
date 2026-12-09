@@ -59,6 +59,16 @@ visible matching rows. Cancel, Escape and outside dismissal do not.
 explains the public recipe, frame and input boundary, and the verified
 source revision. This does not update the historical inventory below.
 
+## Current source: Still Image View (2026-12-09)
+
+Run `cargo run --locked --example image_view` in the source checkout.
+The complete [Still Image View example](../../examples/image_view.rs)
+shows one contained detail and two different crops of the same admitted
+pixels. Replace, Clear and Load act on the same live image views. The
+[image guide](data-and-update-patterns.md#current-source-show-a-still-image-and-a-thumbnail)
+walks through admission, placement and replacement. This does not update
+the historical inventory below.
+
 The detailed inventory below is a **historical snapshot**, pinned to 2026-07-24. Its counts and individual build failures must not be read as current diagnostics.
 
 ## Historical examples inventory (2026-07-24)
