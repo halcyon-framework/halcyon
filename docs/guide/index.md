@@ -64,6 +64,9 @@ architecture and never silently resolves contradictions.
   retirement using the complete Hello World counter and retained editors.
 - **Show a validation error beside an input.** [Current-source form field](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field)
   uses a complete standalone example for a caption, wrapping help and checked feedback without replacing the input.
+- **Place interactive content beside a toolbar button.** [Current-source Popover](input-events-focus-and-actions.md#current-source-open-a-filter-panel-beside-its-button)
+  shows a scroll-clipped trigger, ordinary filter controls and Apply without
+  leaking outside clicks to the list.
 - **Build a resizable workspace:** [Split panes in Application structure](application-structure.md#build-a-resizable-workspace)
   starts from the complete native example and shows independent pane recipes,
   scrolling, and how to move an inspector without remounting it.

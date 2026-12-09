@@ -409,3 +409,60 @@ by Complete realization of the updated counter, submitted and presented.
 Long-press selection, double-tap recognition, pan/scroll and pinch recognition
 remain absent from this scoped implementation; HAL-128's Touch+Select
 restriction is unchanged.
+
+## Current source: open a filter panel beside its button
+
+Start with the complete [Filter Popover example](../../examples/filter_popover.rs).
+It opens two date fields, a checkbox, and Apply and Cancel next to a
+toolbar button. The toolbar can scroll and clip its own content. The open
+panel is still part of the same window and its ordinary controls remain
+usable above the list.
+
+```sh
+cargo run --locked --example filter_popover
+```
+
+Open Filters and check Include completed items. The list still shows the
+15 open activities. Press Apply and it shows 30 matching rows, including
+completed activities. Reopen, clear the checkbox and dismiss with Cancel,
+Escape or an outside click. The applied list stays the same. An outside
+click is consumed through its release, so it does not select a row under
+the panel. Wheel input outside the panel does not scroll the list behind
+it. You can scroll the toolbar before opening the panel.
+
+The screen captures its ordinary Button's checked handle when mounting the
+toolbar. The click callback records an action. In the attached base
+`Screen::update`, the screen calls `open_popover(tree, &trigger, body)` from
+`core::composition` with the live handle and an ordinary `Mount` recipe.
+The output is the occurrence's `PopoverHandle` and the recipe's ordinary
+output. In this example the latter is the retained `FormFieldFeedback`
+for the end-date field. No window coordinates or z values go into the
+application code.
+
+The screen owns which dates and checkbox value are drafts. Only accepted
+Apply changes the applied model and the matching rows. The occurrence
+handle does not own those values or turn a dismissal into Apply. The
+example keeps the list's ScrollArea and containing layout while replacing
+its matching row batch when the actual set changes.
+
+A returned occurrence starts `Pending`. It does not own input while
+Halcyon measures and places it. The normal frame path opens it after its
+first eligible focus can be assigned. Keep its handle if the screen needs
+to observe `Open` or `Closed(reason)`, or to request close from the same
+screen update. A fully clipped or retired anchor or a body that cannot
+fit does not leave a live panel. A closed handle cannot close a later
+occurrence. An eligible stock child keeps its own input contract. Escape
+dismisses the eligible child before it dismisses the parent. The panel
+does not introduce a modal input root or a focus trap.
+
+**Availability.** This is an unreleased source API at
+`85a01f940b9d6ec066a0295038fd06d2ceccfe19` under
+[HAL-415 section 7](../specs/SPEC-HAL-415-Anchored-Popover-Composition.md#7-adopted-first-native-profile--2026-12-09).
+The first profile admits one anchored body in the attached native primary
+screen. It does not claim browser runtime, secondary-window anchors,
+modal-contained Popovers or nested generic Popovers. The example compiled
+in a separate application against the public library dependency. The
+macOS window workflow was exercised with controlled OS input, and native
+placement, focus, stock selection, input lifetime and Metal readback have
+separate owner tests. This is not a claim about the published
+`0.274.0-beta` package.

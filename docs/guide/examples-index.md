@@ -49,6 +49,16 @@ for the verified source revision and API availability. The example uses
 the source-only API from `7792d8cb619a8dc32694c872299d05838dd8052e`. This does not update
 the historical inventory counts or certify a published package.
 
+## Current source: Filter Popover (2026-12-09)
+
+Run `cargo run --locked --example filter_popover` in the source checkout.
+The complete [Filter Popover example](../../examples/filter_popover.rs)
+anchors ordinary form controls to a toolbar Button. Apply changes the
+visible matching rows. Cancel, Escape and outside dismissal do not.
+[The Popover guide](input-events-focus-and-actions.md#current-source-open-a-filter-panel-beside-its-button)
+explains the public recipe, frame and input boundary, and the verified
+source revision. This does not update the historical inventory below.
+
 The detailed inventory below is a **historical snapshot**, pinned to 2026-07-24. Its counts and individual build failures must not be read as current diagnostics.
 
 ## Historical examples inventory (2026-07-24)
