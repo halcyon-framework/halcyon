@@ -10,6 +10,7 @@ governing-specs:
   - SPEC-HAL-031
   - SPEC-HAL-188
   - SPEC-HAL-354
+  - SPEC-HAL-407
 ---
 
 # Data and Update Patterns
@@ -50,11 +51,12 @@ command or a rollback of an independently submitted job.
 
 ## Current source: update a mounted widget
 
-**Availability: unreleased source API, added under HAL-407 on 2026-12-04.**
-`WidgetHandle` and the operations below are not in the published
-`0.274.0-beta` crate. This section describes the current source implementation;
-the revision-pinned historical sections below retain their original scope.
-The [published-package starter](getting-started.md) remains a separate recipe.
+This section describes the unreleased source at `946ead8c47fe8c95b875b21ca23359f1ee2029bb`.
+The typed update path and the Label text helper are not part of the published
+`0.274.0-beta` crate. The revision-pinned historical sections below retain
+their original scope. The
+[published-package starter](getting-started.md#published-package-native-and-web)
+remains a separate recipe.
 
 Start with the complete [Hello World counter](../../examples/hello_world.rs):
 
@@ -63,9 +65,10 @@ cargo run --locked -p halcyon-rs --example hello_world
 ```
 
 Click **Click me** to change the displayed count. The Screen owns that count.
-The Button callback records pending activations in an instance-local sink;
-`flush_pending_actions` consumes the exact pending count once. `Screen::update`
-then projects a changed count onto the mounted Label. Equal counts do no work.
+The Button callback records pending activations in an instance-local sink.
+`flush_pending_actions` consumes the pending count once. `Screen::update`
+then passes a changed count's caption to the mounted Label. Equal counts
+return before formatting.
 
 The Screen stores `Option<WidgetHandle<Label>>`, not a Label reference. WidgetTree
 owns the Label. Construction captures its handle immediately after installing
@@ -100,30 +103,48 @@ self.status = Some(status);
 Import `flex` and `widget` from `halcyon::core::composition`. This additive
 unreleased API is also absent from the published `0.274.0-beta` crate. Existing
 constructors and `mount_child` still work. Construction itself introduces no
-automatic property observation: the counter's update and settlement below
-are unchanged. [TODO's complete footer](../../examples/todo/screens/home.rs)
-likewise uses recipes to return only its eight actual mutable handles. It
-compares each caption/readout before reporting layout, and progress before
-reporting paint. Equal values report no effect; the mounts stay installed.
+automatic property observation. The [TODO footer](../../examples/todo/views/footer.rs)
+similarly captures just eight handles for later updates. It uses
+`set_label_text` for its three plain Labels. The four `LabelValueReadout`
+values still report layout on change, while the ProgressBar still reports
+only paint on change. These controls all stay mounted.
 
-The projection in that example is a focused usage excerpt at the retained
-`Screen::update` boundary:
+For plain text on an existing Label, pass the desired value through the
+checked property operation. At the counter's `Screen::update` boundary it
+looks like this.
 
 ```rust
-tree.update_widget(status, |label, effects| {
-    effects.invalidate_layout();
-    label.set_text(text);
-}).expect("current HelloWorld status mount");
+tree.set_label_text(status, text).expect("current HelloWorld status mount");
 ```
 
-Here `status` borrows the stored handle and `text` is the owned changed caption.
-Text can change intrinsic measurement, so this operation reports layout, which
-includes paint. A known paint-only property change uses `invalidate_paint`.
-Inherited dependencies may use `invalidate_paint_subtree` or
-`invalidate_layout_subtree`; they are not a reason to dirty an unrelated view.
-The helper does not infer a setter's effects or schedule a frame. Its collector
-starts empty and applies reported effects after the widget borrow ends, even if
-the application returns an inner `Err` or unwinds. It supplies no rollback.
+`status` identifies this particular mounted Label and `text` is the finished
+caption. The caller chooses that value explicitly. The operation accepts
+borrowed text such as `"Ready"` or an owned `String` such as the caption above.
+Equal text returns `Ok(false)` without replacing the value or invalidating
+layout or paint. Changed text returns `Ok(true)` and records local layout
+invalidation, which includes paint. The helper passes an owned `String` to the
+existing Label setter without a second copy. The call does not request a frame.
+
+The Screen still chooses the caption. If a second action changes the count,
+it updates the same application state. `Screen::update` is still the one
+place that passes the resulting text to this Label.
+
+The helper uses the same phase, role and lifetime checks as `update_widget`.
+Even an equal caption is refused if the handle is from the wrong tree or an
+old mount. Selectable Labels keep their selection for equal source bytes.
+Changed source follows the existing Label setter's selection rules.
+
+In the [Composition example](../../examples/composition/components/src/lib.rs),
+`Summary::project` receives its title and detail as `&str`. It projects each
+into its existing Label without keeping an extra copy just for comparison.
+
+For other properties or a custom Widget, use `update_widget` and explicitly
+report the effects. Use `invalidate_paint` for a known paint-only change.
+Use `invalidate_paint_subtree` or `invalidate_layout_subtree` when descendants
+inherit the affected property. The collector starts empty and applies the
+reported effects after the widget borrow ends, even if the application
+returns an inner `Err` or unwinds. It supplies no rollback and does not infer
+a setter's effects.
 
 Read owned observations with `tree.read_widget(&handle, |label| label.text.clone())`.
 Neither a read nor an update can return a reference into the widget. Read/no-op

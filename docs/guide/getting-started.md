@@ -2,8 +2,8 @@
 doc-id: halcyon-guide-getting-started
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: d89987d5e6547d90bd27696e40a4e2678e0f9112
-verified-at: 2026-12-04
+halcyon-revision: f575c417d5898663a3dee9a4c16c23c5ba872501
+verified-at: 2026-12-09
 governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-011
@@ -26,11 +26,11 @@ remains a separate native and Web application pinned to `0.272.0-beta`.
 
 ## Current source: your first native application
 
-**Availability:** this section uses the source API at
-`d89987d5e6547d90bd27696e40a4e2678e0f9112`, including typed widget handles,
-composition recipes and `Screen::mount`. Those additions are not part of the
+This section uses the checked-out source at `f575c417d5898663a3dee9a4c16c23c5ba872501`.
+It uses typed widget handles, composition recipes, `Screen::mount` and
+`WidgetTree::set_label_text`. These source additions are not part of the
 published `0.274.0-beta` crate. A matching version string in a local manifest
-does not make the published package contain these source changes.
+does not make the published package contain them.
 
 From the Halcyon checkout root, run the complete
 [Hello World example](../../examples/hello_world.rs):
@@ -104,33 +104,36 @@ command; your separate application's command is `cargo run --locked --bin halcyo
 //! A small example of a native screen and a button that updates a counter.
 //! Run with `cargo run --example hello_world`.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::appearance::ButtonMaterialPolicy;
-use halcyon::core::composition::{flex, widget};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::{EdgeInsets, FlexParams};
-use halcyon::core::widget_tree::{WidgetHandle, WidgetTree};
-use halcyon::prelude::{Button, Flex, Label};
-use std::cell::Cell;
-use std::rc::Rc;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        appearance::ButtonMaterialPolicy,
+        composition::{flex, widget},
+        event::FusedInputEvent,
+        layout::{EdgeInsets, FlexParams},
+        widget_tree::{WidgetHandle, WidgetTree},
+    },
+    prelude::{Button, Flex, Label},
+};
+use std::{cell::Cell, rc::Rc};
 
 fn main() {
     let mut config = AppConfig::new("Halcyon - Hello World").with_size(440.0, 260.0);
     config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
     App::new(config).run(HelloWorld {
-        rebuild: true,
-        clicks: 0,
-        pending_clicks: Rc::new(Cell::new(0)),
-        status: None,
+        rebuild:          true,
+        clicks:           0,
+        pending_clicks:   Rc::new(Cell::new(0)),
+        status:           None,
         displayed_clicks: 0,
     });
 }
 
 struct HelloWorld {
-    rebuild: bool,
-    clicks: u64,
-    pending_clicks: Rc<Cell<u64>>,
-    status: Option<WidgetHandle<Label>>,
+    rebuild:          bool,
+    clicks:           u64,
+    pending_clicks:   Rc<Cell<u64>>,
+    status:           Option<WidgetHandle<Label>>,
     displayed_clicks: u64,
 }
 
@@ -138,19 +141,12 @@ impl Screen for HelloWorld {
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         let pending_clicks = Rc::clone(&self.pending_clicks);
         let button = Button::with_text("Click me").on_click(move || {
-            pending_clicks.set(
-                pending_clicks
-                    .get()
-                    .checked_add(1)
-                    .expect("pending click count overflow"),
-            );
+            pending_clicks.set(pending_clicks.get().checked_add(1).expect("pending click count overflow"));
         });
         self.displayed_clicks = self.clicks;
         let ((), (), status) = cx
             .mount(flex(
-                Flex::column()
-                    .with_padding(EdgeInsets::all(20.0))
-                    .with_spacing(12.0),
+                Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0),
                 (
                     widget(Label::new("Hello, world!")).with_flex(FlexParams::fixed(24.0)),
                     widget(button).with_flex(FlexParams::fixed(42.0)),
@@ -169,10 +165,7 @@ impl Screen for HelloWorld {
 
     fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
         let pending = self.pending_clicks.replace(0);
-        self.clicks = self
-            .clicks
-            .checked_add(pending)
-            .expect("click count overflow");
+        self.clicks = self.clicks.checked_add(pending).expect("click count overflow");
     }
 
     fn update(&mut self, tree: &mut WidgetTree) {
@@ -184,11 +177,7 @@ impl Screen for HelloWorld {
             return;
         };
         let text = format!("Clicks: {clicks}");
-        tree.update_widget(status, |label, effects| {
-            effects.invalidate_layout();
-            label.set_text(text);
-        })
-        .expect("current HelloWorld status mount");
+        tree.set_label_text(status, text).expect("current HelloWorld status mount");
         self.displayed_clicks = clicks;
     }
 
@@ -212,7 +201,7 @@ a callback handoff and an identity for a mounted control:
 | `clicks: u64` | The application count. |
 | `pending_clicks: Rc<Cell<u64>>` | An instance-local count of Button activations awaiting the Screen's normal settlement hook. The callback and Screen share this sink. |
 | `status: Option<WidgetHandle<Label>>` | The identity of the installed status Label; `None` before mounting. |
-| `displayed_clicks: u64` | The value already projected into the Label, used to skip unchanged updates. |
+| `displayed_clicks: u64` | The count already projected into the Label. This skips formatting when the count has not changed. |
 | `rebuild: bool` | Whether the Screen needs its structure mounted again. |
 
 **The Screen does not own the Label through `status`, and the handle is not a
@@ -245,26 +234,26 @@ automatic property observation.
    adds it to `clicks`. Recording an activation and applying it to the model
    are separate operations.
 5. **`update` projects that state into the existing Label.** Equal counts
-   return immediately. A changed count borrows the stored handle and changes
-   the current Label through `tree.update_widget`. It does not remount the
-   column or Button.
+   return before formatting. With a changed count, the Screen formats the
+   caption and passes it to `tree.set_label_text`. The column and Button
+   stay mounted.
 
 `Screen::mount` returns `()` because its job is to install the Screen's
 structure. The separate `cx.mount(...)` operation returns the recipe's captured
 values, which the Screen stores for later use. The legacy `Screen::build`
 bridge remains supported; this example needs no placeholder Widget.
 
-`update` receives `&mut WidgetTree` so it can resolve the stored identity
-at the update boundary. The closure receives a temporary `&mut Label`
-and an effects collector. It cannot return a borrow into the widget.
-The collector lets the caller describe the change without taking another
-mutable borrow of the tree while the Label is borrowed.
+`update` receives `&mut WidgetTree` so it can resolve the stored identity.
+`set_label_text` checks that the handle still names this Label, then compares
+its current text with the requested caption. Equal text returns `Ok(false)`.
+For changed text the call moves the formatted String into the Label, records
+layout invalidation (which includes paint), and returns `Ok(true)`. The
+normal frame performs the necessary layout and paint. The call does not
+subscribe to `clicks` or request a new frame.
 
-The changed text may change intrinsic measurement, so this example calls
-`effects.invalidate_layout()`, which also covers paint. The helper applies
-reported effects after the widget borrow ends; it does not infer a setter's
-effects, roll back mutations or independently schedule a frame.
-`displayed_clicks` changes only after the update succeeds.
+You do not need a second copy of the Label text. `displayed_clicks` avoids
+formatting a String when the count has not changed. It advances only after
+the checked call succeeds.
 
 The explicit rebuild flag matters: `mark_rebuild` sets it and
 `take_rebuild_flag` consumes it. Ordinary count changes use retained update.
@@ -313,19 +302,26 @@ or retained child-window attachment.
 
 ### Source contract and qualification scope
 
-The source contract below is **binding / implemented** at
-`d89987d5e6547d90bd27696e40a4e2678e0f9112`.
-The complete program is owned by [Hello World](../../examples/hello_world.rs);
-the displayed copy is checked against that file, not maintained as a separate
-implementation.
+The contracts below are **binding / implemented** at `f575c417d5898663a3dee9a4c16c23c5ba872501`.
+The complete program is owned by [Hello World](../../examples/hello_world.rs).
+The displayed copy is checked against that file and is not maintained as a
+separate implementation.
 
 | Contract | Governing source | Implementation |
 | --- | --- | --- |
-| Checked access to a particular installed widget and explicit effects | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Typed access](../../src/core/widget_tree/typed_access.rs) |
+| Checked access to a particular installed widget, explicit effects and Label text updates | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Typed access](../../src/core/widget_tree/typed_access.rs) |
 | Consumed recipes and captured child handles | [HAL-408](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md) | [Composition](../../src/core/composition.rs) |
 | Screen construction, settlement and retained update | [HAL-410](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md) | [Screen](../../src/core/app.rs) and [AppRoot](../../src/core/app/app_root.rs) |
 
-On 2026-12-04, a separate Cargo workspace using the manifest above resolved its
+On 2026-12-09, a separate Cargo workspace using the manifest above resolved its
+own lockfile offline and passed `cargo check --locked` with the exact current
+program. The canonical `hello_world` example built and presented its initial
+window on native macOS. Tests verified that changed text reached the render
+scene and equal text left the scene unchanged. This check did not drive a
+Button click in the current native binary or run a browser.
+
+At `d89987d5e6547d90bd27696e40a4e2678e0f9112` on 2026-12-04, a separate
+Cargo workspace using the manifest above resolved its
 own lockfile and passed a locked native build on Apple Silicon macOS 27.2 with
 Rust/Cargo 1.100.1 and Xcode. Ordinary `cargo run --locked --bin halcyon-counter`
 opened the unmodified copy with **Clicks: 0**, then opened the greeting-edited

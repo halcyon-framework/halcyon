@@ -59,9 +59,9 @@ architecture and never silently resolves contradictions.
   application and an explanation of its state, mount, callback settlement and
   retained update. The [published-package recipe](getting-started.md#published-package-native-and-web)
   retains its pinned crates.io dependency and native/Web commands.
-- **Update a mounted control in current source:** [Typed widget access](data-and-update-patterns.md#current-source-update-a-mounted-widget)
-  connects the unreleased HAL-407 API to the complete Hello World counter,
-  scoped effects and dynamic target retirement.
+- **Update a mounted control in current source.** [Typed widget access](data-and-update-patterns.md#current-source-update-a-mounted-widget)
+  shows checked Label text updates, scoped effects and dynamic target retirement
+  using the complete Hello World counter and other retained examples.
 - **Build a resizable workspace:** [Split panes in Application structure](application-structure.md#build-a-resizable-workspace)
   starts from the complete native example and shows independent pane recipes,
   scrolling, and how to move an inspector without remounting it.
@@ -93,10 +93,10 @@ architecture and never silently resolves contradictions.
   `audits/contradictions.md`. Private historical audit sources are not distributed.
 
 The index navigation and FAQ retain their original Halcyon 0.270.2-beta
-source pins from 2026-11-22. The current-source first-application path added
-on 2026-12-04 uses `d89987d5e6547d90bd27696e40a4e2678e0f9112`;
+source pins from 2026-11-22. The current-source first-application path uses
+`f575c417d5898663a3dee9a4c16c23c5ba872501` for the checked Label text update.
 [Getting started](getting-started.md#source-contract-and-qualification-scope)
-records its native consumer scope separately.
+records the 2026-12-09 verification and the earlier native input run separately.
 
 Getting Started also preserves the original 0.268.2-beta runtime source pin
 and the 0.270.2-beta source build and 0.270.3-beta release qualifications
@@ -116,10 +116,10 @@ reverification before supporting current implementation claims.
 
 | Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
-| `index.md` | first-class | source pin retained with scoped registry and current-source reading paths | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22; 2026-11-29 (registry path); 2026-12-04 (current-source path) | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
+| `index.md` | first-class | source pin retained with scoped registry and current-source reading paths | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22, 2026-11-29 (registry path), 2026-12-09 (current-source path) | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
 | `design-rationale.md` | first-class | rationale verified against governing sources; no full implementation requalification | `51beb5c3e5a1c86b3cc7b75e1c94cb4b4c9f6c71` | 2026-11-24 | SPEC-HAL-000/001/002/002A/010/018/266A/295/295A/309/354, SPEC-PM-000/001/027 | Original goals, design rationale, Constitution, extension boundaries, engineering lessons, and trade-offs |
-| `getting-started.md` | first-class | current-source native recipe; historical source and registry qualifications retained separately | `d89987d5e6547d90bd27696e40a4e2678e0f9112` (current source); `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` (historical runtime); `85202ba1d138eca028c3ecdb363799c27cdceaeb` (registry scope) | 2026-12-04 (current source); 2026-11-22, 2026-11-24 and 2026-11-29 (historical scopes) | SPEC-HAL-002/011/018/309/398/400/406/407/408/410 | Complete native counter using current source, with the published native/Web starter preserved |
+| `getting-started.md` | first-class | current-source native recipe, with separate historical qualifications | `f575c417d5898663a3dee9a4c16c23c5ba872501` (current source), `d89987d5e6547d90bd27696e40a4e2678e0f9112` (earlier native consumer), `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` (historical runtime), `85202ba1d138eca028c3ecdb363799c27cdceaeb` (registry scope) | 2026-12-09 (current source), 2026-12-04 (earlier consumer), 2026-11-22, 2026-11-24 and 2026-11-29 (historical scopes) | SPEC-HAL-002/011/018/309/398/400/406/407/408/410 | Complete native counter with checked text updates, with the published native/Web starter preserved |
 | `application-structure.md` | first-class | Scoped native split-pane and editor-replacement walkthroughs alongside canonical TODO and historical registry evidence | `370be7a969f43e377a82290928e7fe1bfa9f6957` (split panes); `978b3d442a5619b5fb3a8e94a6b24878dae70eb8` (editor replacement); `85202ba1d138eca028c3ecdb363799c27cdceaeb` (historical registry scope) | 2026-12-07 (split panes); 2026-12-09 (editor replacement); 2026-11-29 (registry) | SPEC-HAL-002/018/260A/267/309/353/354/407/408/409 | Split panes, safe editor replacement, provider order, drafts, shared native/Web source and parent mounting; Starter Kits deferred |
 | `multi-window-editors.md` | first-class | current unreleased working source; contract base and qualification scope distinguished in the document | `5f0c51ec7e4f1b13c97dfc5b46e67687e9cac0b7` plus the retained-window implementation unit | 2026-12-05 | SPEC-HAL-002/020/087/148/151/154/161/162/163/207/248/309/328/354/406/407/408/409/410/411 | Complete native Experiment Editors, shared committed data and local retained drafts/lifecycle |
 | `faq.md` | first-class | source pin retained with updated registry guidance | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22, 2026-11-24 and 2026-11-29 (registry guidance) | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309; additional topic sources cited in FAQ | Common questions, project history, design rationale, founder and AI workflow, participation, sponsorship, licensing, security reporting, limitations and verification boundaries |
@@ -129,7 +129,7 @@ reverification before supporting current implementation claims.
 | `input-events-focus-and-actions.md` | first-class | stale §§1–8; current §9 | §§1–8: `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`; §9: `15040b309cbcb425f970e3e440e88c08362bbdfd` | §§1–8: 2026-07-24; §9: 2026-10-21 | SPEC-HAL-002/009/020/033/112/128/151/176 | Event routing, focus/capture, actions, input fusion; separately verified native-contact continuation |
 | `text-and-typography.md` | first-class | current-source API and source-owner review; bounded native consumer qualification recorded in the guide | `55494f082ce85c31d2f002aab3f0e6feb53b62d7` | 2026-12-05 | SPEC-HAL-002/018/048/049/051/066/085A/309/354/360/406/408/410 | Complete typography and startup-error programs, font admission/resolution, shaping and text realization |
 | `theming-and-density.md` | first-class | current-source API and source-owner review; bounded native consumer qualification recorded in the guide | `870160ac68c2703bd0c02f254fab45886714de79` | 2026-12-05 | SPEC-HAL-002/012/018/309/406/408/410 | Complete Light/Dark application, density, appearance authority and retained theme propagation |
-| `data-and-update-patterns.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/007/031/188/354 | Channels, polling, update-only invalidation |
+| `data-and-update-patterns.md` | first-class | scoped typed Label update, with other evidence retained | `946ead8c47fe8c95b875b21ca23359f1ee2029bb` (typed Label update and TODO adoption), `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` (original guide) | 2026-12-09 (typed Label update), 2026-07-24 (original guide) | SPEC-HAL-002/007/031/188/354/407 | Checked Label text projection, channels, polling, update-only invalidation |
 | `widget-catalog.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` +4 dirty files | 2026-07-24 | SPEC-HAL-011/309 | Public widgets in coherent families; 81-module inventory (working-tree provenance noted in doc) |
 | `tabular-and-hierarchical-views.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-164/179/188/189/259/262 | TabularSubstrate, engines, ListView, TreeView |
 | `plot-and-market-detail.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` +4 dirty files | 2026-07-24 | SPEC-HAL-296/303 | Plot subsystem and market-detail composition (working-tree provenance noted in doc) |
