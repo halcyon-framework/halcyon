@@ -7,6 +7,12 @@
 **Bound By:** SPEC-HAL-002 §3.11 (No Interpretive Intent Resolution), §4.11 (Explicit Commit Authority)
 **Non-Goals:** Widget-owned search logic, widget-owned async fetching, hierarchical popup structures, multi-column popup layouts
 
+The separate generic interactive-content proposal is
+[HAL-415](SPEC-HAL-415-Anchored-Popover-Composition.md). That Draft uses the
+existing overlay, keyboard and lifecycle owners and does not adopt the
+unqualified capture proposal below or extend the scoped outside-press
+exception for existing stock selectors.
+
 ---
 
 ## 0. Purpose
