@@ -8,6 +8,7 @@ governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-020
   - SPEC-HAL-087
+  - SPEC-HAL-101
   - SPEC-HAL-148
   - SPEC-HAL-151
   - SPEC-HAL-154
@@ -42,10 +43,11 @@ cargo test --locked --example window_editors
 ```
 
 These are **unreleased source APIs**, absent from published `0.274.0-beta`.
-The metadata identifies the adopted-contract base. That base alone contains
-the contract, not this implementation: this page describes it together with
-the retained-window implementation unit. It does not invent a future commit
-identity or advance the older guides' registry/runtime qualifications.
+The header retains the adopted window contract base. The checked text
+projection described below is binding under [HAL-407 §14](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md)
+and implemented at `3b3af11f4ccee84d1b92a55609d9801162b5c64d`.
+Native window lifecycle evidence from its implementation remains separate from
+the checked projection's qualification below.
 
 ## The complete entry
 
@@ -82,12 +84,22 @@ owned values, then changes this editor's draft outside that borrow. Apply,
 Reload and the close decision drain first as well. Several pending field
 values therefore reach the operation together without polling widgets.
 
-`update` reads the pure committed record, releases its borrow, and projects
-current draft/readout values through checked `update_widget` calls. Equal
-projections report no effect. Text/caption changes report layout invalidation.
-Reload's sealed ComboBox synchronization uses the existing qualified composite
-editor owner at post-route settlement. Static frames need no polling timer or
-continuous frame request.
+`update` reads the pure committed record and releases its borrow. It passes
+this Screen's draft name to `set_text_field_text`, then passes its three
+finished readouts to `set_label_text` on the existing mounts.
+
+```rust
+tree.set_text_field_text(&mounted.name, &self.draft.name).expect("current editor name mount");
+```
+
+An equal effective field value leaves the caret and selection in place.
+Changed text records layout invalidation without submitting a form value or
+requesting a frame.
+
+Reload decides what goes in the draft. Projection then shows that value on
+this existing TextField. The sealed ComboBox still uses its separate qualified
+owner operation at post-route settlement. B's commit still changes A's
+committed readout without replacing A's draft.
 
 ## Open is an owned request
 
@@ -192,9 +204,16 @@ the dedicated headless UI worker return `UnsupportedRuntime`; another canvas
 or worker is not presented as a native window. Existing standalone native/Web
 TODO and Hosted TODO remain their own bounded consumer paths.
 
-The source unit's qualification separates engine-owner fixtures, actual native
-output/input, and browser compatibility. Injected AppKit/CDP events are not
-physical HID or scanout. Target-metric fixtures cover scale combinations that
+On 2026-12-09, the checked projection passed the retained-field tests and the
+Experiment Editors and Composition test suites. A separate controlled consumer
+mounted both actual Experiment Editors and verified peer commit, conflict and
+explicit Reload on the same field and readout mounts. The repeated equal
+projection left those controls clean. This did not open native windows or
+requalify desktop input, presentation or browser behavior.
+
+The original native-window qualification separates engine-owner fixtures,
+actual native output/input, and browser compatibility. Injected AppKit/CDP
+events are not physical HID or scanout. Target-metric fixtures cover scale combinations that
 were not observed on physical multi-monitor hardware. No Windows/Linux runtime,
 OS IME automation, subjective visual acceptance or full Workbench claim follows
 from this example. The native workflow and final source-bound receipts must be

@@ -44,6 +44,12 @@ eight-request/sixteen-envelope/four-drain bounds and the exact UTF-8/counting
 semantics; the example-local tests exercise refusals, races and actual public
 lifecycle-checked signal delivery.
 
+At `5f1c38f78852888c7eea8f768f7defa51c2b7fe0`, Async Analysis passes its
+chosen readout strings to `set_label_text`. The application still decides
+which completion to accept. Equal text leaves the mounted readout alone.
+A retired readout refuses the update without undoing admission or preventing
+later live readouts from updating in the same pass.
+
 A request lease remains occupied until both model admission and worker terminal
 publication have completed. Model registration is command acceptance; later
 dispatch failure belongs to that accepted ticket, rather than a false rejected
@@ -51,10 +57,10 @@ command or a rollback of an independently submitted job.
 
 ## Current source: update a mounted widget
 
-This section describes the unreleased source at `946ead8c47fe8c95b875b21ca23359f1ee2029bb`.
-The typed update path and the Label text helper are not part of the published
-`0.274.0-beta` crate. The revision-pinned historical sections below retain
-their original scope. The
+This section describes the unreleased source at `3b3af11f4ccee84d1b92a55609d9801162b5c64d`.
+The typed access and checked Label and TextField operations are not part of
+the published `0.274.0-beta` crate. The revision-pinned historical sections
+below retain their original scope. The
 [published-package starter](getting-started.md#published-package-native-and-web)
 remains a separate recipe.
 
@@ -137,6 +143,21 @@ Changed source follows the existing Label setter's selection rules.
 In the [Composition example](../../examples/composition/components/src/lib.rs),
 `Summary::project` receives its title and detail as `&str`. It projects each
 into its existing Label without keeping an extra copy just for comparison.
+
+For a mounted ordinary TextField, use `set_text_field_text` with the value the
+application has already chosen. It compares the bytes the field can hold.
+For example, a field with a three-byte UTF-8 limit that already holds `é`
+keeps its text and selection if asked to show `éλ`. Only `é` fits, so the call
+returns `Ok(false)`. A changed effective value returns `Ok(true)`, uses the
+normal programmatic replacement, and invalidates layout. It does not fire a
+user edit callback. The direct `TextField::set_text` setter retains its
+existing reset behavior even for identical text.
+
+In [Experiment Editors](multi-window-editors.md#three-different-kinds-of-state),
+the Screen passes its own draft name to the field. The operation does not choose
+between the local draft and the shared committed record. An internal TextField
+owned by a composite editor still requires that editor's qualified owner
+operation.
 
 For other properties or a custom Widget, use `update_widget` and explicitly
 report the effects. Use `invalidate_paint` for a known paint-only change.
