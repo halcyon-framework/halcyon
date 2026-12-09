@@ -563,3 +563,59 @@ qualified by this document.
 Implementation completion requires the full public path, error behavior,
 documentation and the relevant witnesses above in one ordinary runtime.
 Neither this adopted design nor a short rewritten counter closes issues #8-#12.
+
+## 13. Checked updates of ordinary Label text - 2026-12-09
+
+**Status: Binding, additive operation.** The current-source Hello World counter
+and reusable Composition readouts explicitly project captions to retained
+Labels. Consumers should not have to store a second copy of already available
+displayed text or repeatedly account for the same Label layout dependency.
+
+In the existing `halcyon::core::widget_tree::WidgetTree`:
+
+```rust
+pub fn set_label_text<'a>(
+    &mut self,
+    handle: &WidgetHandle<Label>,
+    text: impl Into<Cow<'a, str>>,
+) -> Result<bool, WidgetAccessError>;
+```
+
+This updates one ordinary, already mounted Label and does not change its
+concrete identity. Execute synchronously at an existing lawful construction,
+deferred settlement or retained-update boundary. Reuse `update_widget` once,
+including its phase, tree, concrete mount, temporary lease, owner-role, type
+and effects admission in the same order **even for equal text**. A refusal
+preserves the widget, selections and all existing dirty/cache state. An
+identity handle itself grants no additional context.
+
+After admission, convert the input once into an ordinary `std::borrow::Cow<str>`.
+Compare the resulting UTF-8 bytes with the current Label text. `Ok(false)`
+means those bytes were already present: do not call the setter, allocate or
+copy a replacement string, or report effects. Preserve current selection,
+drag state and dirtiness. `Ok(true)` means the changed bytes have been
+installed through the existing `Label::set_text` once, applying its existing
+HAL-315 selection behavior (clear selection and end a drag on changed source).
+Report layout on the target through the current scoped effect collector,
+including paint and ordinary upward geometry dependencies. Changed text can
+change intrinsic measurement. Do not separately report unrelated subtree
+effects, call layout or paint, or request a new frame.
+
+Accept a borrowed `&str` or owned `String` without requiring callers to name
+`Cow`. For ordinary borrowed input, obtain owned text only after observing
+changed bytes. For an owned `String`, move the value into the existing Label
+setter on change without a second copy, preserving its selection text handling.
+Caller conversions themselves are not constrained or retained. There
+is no observation, subscription, queue, data-source ownership, notification
+or additional retained state. Do not change `Label::set_text`, its field
+compatibility, allowed callers, or arbitrary `update_widget` inference.
+Other widget/property operations retain their existing semantic owners.
+
+Use the operation in the real counter and the ordinary Composition Label
+readouts. The counter may retain its numeric guard to avoid even formatting
+an unchanged count. Consumers that already have a plain text value can use
+the Label's current text and need no mirrored caption for comparison. No
+change to editable TextField/form policy, schema replacement, worker admission,
+mount/retirement or visual design. Qualify equal/changed retained scene
+behavior, existing selectable-label behavior, checked adverse boundaries, and
+a real external consumer before advertising availability.

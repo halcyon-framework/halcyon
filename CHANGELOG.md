@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Checked Label text projection** - Update retained captions from borrowed or owned text without duplicate caption state or work for equal text.
+
 - **Retarget refusal retention** - Keep the Composition editor, unsaved draft and pending preview when opening its next document refuses; successful retargeting retains the seven-view limit.
 
 - **Checked composition retirement** - Remove an ordinary mounted Flex through its typed handle with phase and lifetime checks, preserving application-owned session retirement.

@@ -17,6 +17,145 @@ use crate::{
 use std::cell::Cell;
 
 #[test]
+fn hal407_label_text_validates_before_conversion_in_the_normal_refusal_order() {
+    struct Input<'a>(&'a Cell<usize>);
+    impl<'a> From<Input<'a>> for Cow<'a, str> {
+        fn from(input: Input<'a>) -> Self {
+            input.0.set(input.0.get() + 1);
+            Cow::Borrowed("original λ")
+        }
+    }
+
+    let calls = Cell::new(0);
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let node = tree.add_child(root, Box::new(Label::new("original λ")), None, 0);
+    let handle = tree.widget_handle::<Label>(node).unwrap();
+    let retired_node = tree.add_child(root, Box::new(Label::new("original λ")), None, 0);
+    let retired = tree.widget_handle::<Label>(retired_node).unwrap();
+    tree.remove_node(retired_node);
+    let mut other = WidgetTree::new();
+    let (widget, _, rect) = tree.take_widget(node).unwrap();
+    let before: Vec<_> = tree
+        .iter_nodes()
+        .map(|(node, value)| (node, value.dirty_layout, value.dirty_paint, value.dirty_composition))
+        .collect();
+    for paint in [false, true] {
+        if paint {
+            let _paint = PaintAuthorityGuard::enter();
+            assert_eq!(tree.set_label_text(&handle, Input(&calls)), Err(WidgetAccessError::WrongPhase));
+            assert_eq!(other.set_label_text(&handle, Input(&calls)), Err(WidgetAccessError::WrongPhase));
+            assert_eq!(tree.set_label_text(&retired, Input(&calls)), Err(WidgetAccessError::WrongPhase));
+        } else {
+            let _layout = LayoutAuthorityGuard::enter();
+            assert_eq!(tree.set_label_text(&handle, Input(&calls)), Err(WidgetAccessError::WrongPhase));
+            assert_eq!(other.set_label_text(&handle, Input(&calls)), Err(WidgetAccessError::WrongPhase));
+            assert_eq!(tree.set_label_text(&retired, Input(&calls)), Err(WidgetAccessError::WrongPhase));
+        }
+    }
+    assert_eq!(tree.set_label_text(&handle, Input(&calls)), Err(WidgetAccessError::TemporarilyUnavailable));
+    assert_eq!(other.set_label_text(&handle, Input(&calls)), Err(WidgetAccessError::WrongTree));
+    assert_eq!(tree.set_label_text(&retired, Input(&calls)), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(
+        tree.iter_nodes()
+            .map(|(node, value)| (node, value.dirty_layout, value.dirty_paint, value.dirty_composition))
+            .collect::<Vec<_>>(),
+        before
+    );
+    {
+        let _layout = LayoutAuthorityGuard::enter();
+        tree.restore_widget(node, widget, rect);
+    }
+    let host = tree.add_child(root, Box::new(ComboBox::simple(vec!["one".into()])), None, 0);
+    let id = tree.composite_editor_id(tree.widget_id_for_node(host).unwrap()).unwrap();
+    let child = tree.widget_handle::<TextField>(tree.composite_child(&id).unwrap()).unwrap();
+    let protected = WidgetHandle::<Label> {
+        mount:       child.mount.clone(),
+        widget_type: PhantomData,
+    };
+    assert_eq!(tree.set_label_text(&protected, Input(&calls)), Err(WidgetAccessError::OwnerContextRequired));
+    let wrong_type = WidgetHandle::<Label> {
+        mount:       tree.widget_handle::<Flex>(root).unwrap().mount,
+        widget_type: PhantomData,
+    };
+    assert!(matches!(tree.set_label_text(&wrong_type, Input(&calls)), Err(WidgetAccessError::TypeMismatch { .. })));
+    assert_eq!(calls.get(), 0, "refused access never converts the input");
+    assert_eq!(tree.set_label_text(&handle, Input(&calls)), Ok(false));
+    assert_eq!(calls.get(), 1, "one conversion after successful admission");
+    assert_eq!(tree.read_widget(&handle, |label| label.text.clone()).unwrap(), "original λ");
+}
+
+#[test]
+fn hal407_label_text_keeps_equal_frames_idle_and_layouts_a_changed_caption() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let group = tree.add_child(root, Box::new(Flex::column()), None, 0);
+    let node = tree.add_child(group, Box::new(Label::new("Clicks: 0")), None, 0);
+    let peer = tree.add_child(root, Box::new(Label::new("Peer")), None, 0);
+    // Populate ordinary peers to exercise the real accelerated hit-cache owner.
+    for _ in tree.node_count()..crate::core::widget_tree::HIT_TEST_ACCEL_THRESHOLD {
+        tree.add_child(root, Box::new(Label::new("Grid peer")), None, 0);
+    }
+    let handle = tree.widget_handle::<Label>(node).unwrap();
+    let peer_handle = tree.widget_handle::<Label>(peer).unwrap();
+    let owner = tree.widget_id_for_node(node).unwrap();
+    let peer_owner = tree.widget_id_for_node(peer).unwrap();
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new();
+    let icons = crate::core::icons::builtin_registry();
+    let theme = Theme::light();
+    let mut frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness| {
+        harness.frame(tree, root, Constraints::tight(Size::new(300.0, 200.0)), &theme, &mut text, &icons)
+    };
+    frame(&mut tree, &mut harness);
+    let first = harness.local_fragment(owner).unwrap();
+    let peer_first = harness.local_fragment(peer_owner).unwrap();
+    tree.rebuild_hit_test_grid(RectF::new(0.0, 0.0, 300.0, 200.0));
+    assert!(tree.has_current_hit_test_grid());
+    // The ordinary frame update acquires every widget's animation mount and
+    // evicts hit grids independently of caption projection. Establish that
+    // control before checking the new operation's own cache/effect boundary.
+    let control = frame(&mut tree, &mut harness);
+    assert!(!control.scene_built && !control.visual_changed && !control.needs_next_frame);
+    assert!(!tree.has_current_hit_test_grid());
+    tree.rebuild_hit_test_grid(RectF::new(0.0, 0.0, 300.0, 200.0));
+    let cache = tree.hit_test_grid.as_ref().unwrap() as *const _;
+    let buffer = tree.read_widget(&handle, |label| label.text.as_ptr() as usize).unwrap();
+    assert_eq!(tree.set_label_text(&handle, "Clicks: 0"), Ok(false));
+    assert_eq!(tree.read_widget(&handle, |label| label.text.as_ptr() as usize).unwrap(), buffer);
+    assert!(tree.has_current_hit_test_grid());
+    assert_eq!(tree.hit_test_grid.as_ref().unwrap() as *const _, cache);
+    assert!(!tree.node(node).unwrap().dirty_layout && !tree.node(node).unwrap().dirty_paint);
+    assert!(!tree.node(group).unwrap().dirty_composition);
+    let quiet = frame(&mut tree, &mut harness);
+    assert!(!quiet.scene_built && !quiet.visual_changed && !quiet.needs_next_frame);
+    assert!(Arc::ptr_eq(&first, &harness.local_fragment(owner).unwrap()));
+    assert!(Arc::ptr_eq(&peer_first, &harness.local_fragment(peer_owner).unwrap()));
+    assert!(!tree.has_current_hit_test_grid(), "same ordinary update bookkeeping as the control frame");
+    tree.rebuild_hit_test_grid(RectF::new(0.0, 0.0, 300.0, 200.0));
+    assert!(tree.has_current_hit_test_grid());
+    assert_eq!(tree.set_label_text(&handle, String::from("Clicks: 100 — changed λ")), Ok(true));
+    assert!(tree.node(node).unwrap().dirty_layout && tree.node(node).unwrap().dirty_paint);
+    assert!(tree.node(group).unwrap().dirty_layout);
+    assert!(!tree.node(peer).unwrap().dirty_layout && !tree.node(peer).unwrap().dirty_paint);
+    // The existing collector records geometry dirtiness; the normal frame owns
+    // hit-grid refresh, rather than a separate eager eviction by this property.
+    let changed = frame(&mut tree, &mut harness);
+    assert!(changed.scene_built && changed.visual_changed);
+    assert!(text_in_scene(&changed.scene_root, "Clicks: 100 — changed λ"));
+    assert!(!tree.node(node).unwrap().dirty_layout && !tree.node(node).unwrap().dirty_paint);
+    assert_eq!(tree.widget_handle::<Label>(node).unwrap(), handle);
+    assert_eq!(tree.widget_id_for_node(node), Some(owner));
+    assert_eq!(tree.resolve_widget(&peer_handle), Ok(peer));
+    assert_eq!(tree.read_widget(&peer_handle, |label| label.text.clone()).unwrap(), "Peer");
+    // Existing unrelated dirtiness is neither cleared nor expanded by equality.
+    tree.update_widget(&handle, |_, effects| effects.invalidate_paint()).unwrap();
+    assert_eq!(tree.set_label_text(&handle, "Clicks: 100 — changed λ"), Ok(false));
+    assert!(tree.node(node).unwrap().dirty_paint && !tree.node(node).unwrap().dirty_layout);
+    assert!(!tree.node(peer).unwrap().dirty_layout && !tree.node(peer).unwrap().dirty_paint);
+}
+
+#[test]
 fn hal407_lease_and_phase_errors_preserve_exact_mount_and_validation_order() {
     let mut tree = WidgetTree::new();
     let node = tree.create_root(Box::new(Label::new("original")), None, 0);

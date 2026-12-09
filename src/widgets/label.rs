@@ -481,6 +481,68 @@ mod tests {
     }
 
     #[test]
+    fn hal407_label_text_retains_equal_unicode_selection_and_ends_drag_on_change() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(
+                Label::new("λ café selection")
+                    .with_size(20.0)
+                    .with_selection_policy(TextSelectionPolicy::Enabled),
+            ),
+            None,
+            0,
+        );
+        let handle = tree.widget_handle::<Label>(root).unwrap();
+        let mut text = FontManagerTextEngine::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        harness.frame(&mut tree, root, Constraints::loose(Size::new(400.0, 100.0)), &Theme::light(), &mut text, &IconRegistry::new(&[]));
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        let mut bindings = BindingRegistry::new();
+        for event in [
+            FusedInputEvent::PointerDown {
+                window_id:   WindowId::PRIMARY,
+                time:        Instant::now(),
+                pos:         Point::new(1.0, 5.0),
+                device:      PointerDevice::Mouse,
+                button:      PointerButton::Primary,
+                click_count: 1,
+            },
+            FusedInputEvent::PointerMove {
+                window_id: WindowId::PRIMARY,
+                time:      Instant::now(),
+                pos:       Point::new(80.0, 5.0),
+                delta:     (79.0, 0.0),
+                device:    PointerDevice::Mouse,
+                buttons:   PointerButtonsState::new(),
+            },
+        ] {
+            router.route_input_event(&mut tree, event, Some(root), &mut text, None, &mut state, &mut bindings);
+        }
+        assert!(selection(&tree, root).is_dragging() && selection(&tree, root).has_selection());
+        let selected = selection(&tree, root).range();
+        let capture = state.pointer_capture_manager.current_capture(PointerId::MOUSE);
+        let focused = state.focus_manager.focused();
+        harness.frame(&mut tree, root, Constraints::loose(Size::new(400.0, 100.0)), &Theme::light(), &mut text, &IconRegistry::new(&[]));
+        let buffer = tree.read_widget(&handle, |label| label.text.as_ptr() as usize).unwrap();
+        assert_eq!(tree.set_label_text(&handle, "λ café selection"), Ok(false));
+        assert_eq!(tree.read_widget(&handle, |label| label.text.as_ptr() as usize).unwrap(), buffer);
+        assert_eq!(selection(&tree, root).range(), selected);
+        assert!(selection(&tree, root).is_dragging());
+        assert!(!tree.node(root).unwrap().dirty_layout && !tree.node(root).unwrap().dirty_paint);
+        assert_eq!(tree.set_label_text(&handle, String::from("é changed source")), Ok(true));
+        assert!(!selection(&tree, root).has_selection());
+        assert!(!selection(&tree, root).is_dragging());
+        assert_eq!(selection(&tree, root).policy(), TextSelectionPolicy::Enabled);
+        assert_eq!(tree.widget_handle::<Label>(root).unwrap(), handle);
+        assert_eq!(state.pointer_capture_manager.current_capture(PointerId::MOUSE), capture);
+        assert_eq!(state.focus_manager.focused(), focused);
+        assert!(tree.node(root).unwrap().dirty_layout && tree.node(root).unwrap().dirty_paint);
+        router.cancel_pointer_session_with_tree(&mut tree, PointerId::MOUSE, CancellationReason::OverlayTakeover, &mut state);
+        assert_eq!(state.pointer_capture_manager.current_capture(PointerId::MOUSE), None);
+    }
+
+    #[test]
     fn text_selection_palette_label_paints_selected_characters() {
         use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
 

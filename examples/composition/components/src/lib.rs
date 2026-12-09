@@ -55,10 +55,9 @@ pub const ACTIONS: &[ActionDefinition] = &[
 
 /// A two-widget readout. It requires no document service, registry or worker.
 pub struct Summary {
-    root:      WidgetHandle<Flex>,
-    title:     WidgetHandle<Label>,
-    value:     WidgetHandle<Label>,
-    projected: (String, String),
+    root:  WidgetHandle<Flex>,
+    title: WidgetHandle<Label>,
+    value: WidgetHandle<Label>,
 }
 
 impl Summary {
@@ -81,7 +80,6 @@ impl Summary {
             root,
             title: heading,
             value: detail,
-            projected: (title.into(), value.into()),
         })
     }
 
@@ -91,15 +89,8 @@ impl Summary {
 
     pub fn project(&mut self, tree: &mut WidgetTree, title: &str, value: &str) -> Result<(), WidgetAccessError> {
         tree.resolve_widget(&self.root)?;
-        for (handle, old, next) in [(&self.title, &mut self.projected.0, title), (&self.value, &mut self.projected.1, value)] {
-            if old != next {
-                tree.update_widget(handle, |label, effects| {
-                    label.set_text(next);
-                    effects.invalidate_layout();
-                })?;
-                *old = next.into();
-            }
-        }
+        tree.set_label_text(&self.title, title)?;
+        tree.set_label_text(&self.value, value)?;
         Ok(())
     }
 
@@ -207,21 +198,19 @@ struct AdmittedSummary<'a, P: DocumentPort> {
 /// A document editor contains a Summary composition object; neither exposes
 /// private child handles. The host owns the document port and action provider.
 pub struct DocumentEditor {
-    root:            WidgetHandle<Flex>,
-    summary:         Summary,
-    text_slot:       WidgetHandle<Flex>,
-    input:           TextPresentation,
-    status:          WidgetHandle<Label>,
-    validation:      WidgetHandle<Label>,
-    buttons:         Vec<(WidgetHandle<Button>, ActionKey<u64>, u64)>,
-    session:         EditorSession,
-    binder:          FormBinder,
-    text:            ValueSlot<String>,
-    displayed:       String,
-    input_dirty:     bool,
-    status_text:     String,
-    validation_text: String,
-    revision:        Option<u64>,
+    root:        WidgetHandle<Flex>,
+    summary:     Summary,
+    text_slot:   WidgetHandle<Flex>,
+    input:       TextPresentation,
+    status:      WidgetHandle<Label>,
+    validation:  WidgetHandle<Label>,
+    buttons:     Vec<(WidgetHandle<Button>, ActionKey<u64>, u64)>,
+    session:     EditorSession,
+    binder:      FormBinder,
+    text:        ValueSlot<String>,
+    displayed:   String,
+    input_dirty: bool,
+    revision:    Option<u64>,
 }
 
 impl DocumentEditor {
@@ -282,7 +271,7 @@ impl DocumentEditor {
                     }
                     TextSchema::Published => {
                         let caption = format!("Published text: {}", session.snapshot.text);
-                        Ok((TextPresentation::Published(text_scope.mount(widget(Label::new(&caption)).capture())?), caption))
+                        Ok((TextPresentation::Published(text_scope.mount(widget(Label::new(caption)).capture())?), String::new()))
                     }
                 }),
             )
@@ -309,8 +298,7 @@ impl DocumentEditor {
             )
             .capture(),
         )?;
-        let status_text = "Ready · independent local draft".to_owned();
-        let status = scope.mount(widget(Label::new(&status_text)).capture())?;
+        let status = scope.mount(widget(Label::new("Ready · independent local draft")).capture())?;
         let validation = scope.mount(widget(Label::new("")).capture())?;
 
         Ok(Self {
@@ -326,8 +314,6 @@ impl DocumentEditor {
             text,
             displayed,
             input_dirty: false,
-            status_text,
-            validation_text: String::new(),
             revision: None,
         })
     }
@@ -382,10 +368,9 @@ impl DocumentEditor {
             return Err(OpenError::Service(DocumentError::SchemaReadOnly));
         };
         let caption = format!("Published text: {}", snapshot.text);
-        let candidate = replace_single_child(tree, &self.root, &self.text_slot, previous, widget(Label::new(&caption)).capture())?;
+        let candidate = replace_single_child(tree, &self.root, &self.text_slot, previous, widget(Label::new(caption)).capture())?;
 
         self.input = TextPresentation::Published(candidate);
-        self.displayed = caption;
         self.input_dirty = false;
         Ok(true)
     }
@@ -423,36 +408,18 @@ impl DocumentEditor {
         }
         if let TextPresentation::Published(label) = &self.input {
             let caption = format!("Published text: {}", value.snapshot.text);
-            if self.displayed != caption {
-                tree.update_widget(label, |label, effects| {
-                    label.set_text(&caption);
-                    effects.invalidate_layout();
-                })?;
-                self.displayed = caption;
-            }
+            tree.set_label_text(label, caption)?;
             self.input_dirty = false;
         }
-        if self.status_text != value.status {
-            tree.update_widget(&self.status, |label, effects| {
-                label.set_text(&value.status);
-                effects.invalidate_layout();
-            })?;
-            self.status_text = value.status.clone();
-        }
-        let validation = if self.text_schema() == TextSchema::Published && value.draft.text != value.snapshot.text.as_ref() {
+        tree.set_label_text(&self.status, value.status.as_str())?;
+        if self.text_schema() == TextSchema::Published && value.draft.text != value.snapshot.text.as_ref() {
             let mut chars = value.draft.text.chars();
             let preview: String = chars.by_ref().take(120).collect();
             let ellipsis = if chars.next().is_some() { "…" } else { "" };
-            format!("Unsaved draft (base r{}): {preview}{ellipsis}{}", value.draft.base_revision, value.validation)
+            let validation = format!("Unsaved draft (base r{}): {preview}{ellipsis}{}", value.draft.base_revision, value.validation);
+            tree.set_label_text(&self.validation, validation)?;
         } else {
-            value.validation.clone()
-        };
-        if self.validation_text != validation {
-            tree.update_widget(&self.validation, |label, effects| {
-                label.set_text(&validation);
-                effects.invalidate_layout();
-            })?;
-            self.validation_text = validation;
+            tree.set_label_text(&self.validation, value.validation.as_str())?;
         }
         self.revision = Some(value.snapshot.revision);
         Ok(())

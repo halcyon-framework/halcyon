@@ -132,12 +132,10 @@ impl Role {
 }
 
 struct Mounted {
-    root:              WidgetHandle<Flex>,
-    content:           WidgetHandle<Flex>,
-    status:            WidgetHandle<Label>,
-    metrics:           WidgetHandle<Label>,
-    projected_status:  String,
-    projected_metrics: String,
+    root:    WidgetHandle<Flex>,
+    content: WidgetHandle<Flex>,
+    status:  WidgetHandle<Label>,
+    metrics: WidgetHandle<Label>,
 }
 
 /// Application owner. Runtime selection is this host's enum, not a component API.
@@ -530,19 +528,9 @@ impl CompositionScreen {
                 self.notice = format!("Projection refused for session {}: {error}", session.serial());
             }
         }
-        let text = self.notice.clone();
-        if let Some(mounted) = &mut self.mounted
-            && mounted.projected_status != text
-        {
-            if tree
-                .update_widget(&mounted.status, |label, effects| {
-                    label.set_text(&text);
-                    effects.invalidate_layout();
-                })
-                .is_ok()
-            {
-                mounted.projected_status = text;
-            }
+        if let Some(mounted) = &self.mounted {
+            // Readout refusal remains non-fatal; the source notice stays for retry.
+            let _ = tree.set_label_text(&mounted.status, self.notice.as_str());
         }
         let current = self
             .members
@@ -550,18 +538,8 @@ impl CompositionScreen {
             .filter(|slot| slot.member.revision() == Some(self.runtime.documents.snapshot(slot.member.document()).revision))
             .count();
         let metrics = self.runtime.metrics(self.members.len(), self.role.slots().len(), current);
-        if let Some(mounted) = &mut self.mounted
-            && mounted.projected_metrics != metrics
-        {
-            if tree
-                .update_widget(&mounted.metrics, |label, effects| {
-                    label.set_text(&metrics);
-                    effects.invalidate_layout();
-                })
-                .is_ok()
-            {
-                mounted.projected_metrics = metrics;
-            }
+        if let Some(mounted) = &self.mounted {
+            let _ = tree.set_label_text(&mounted.metrics, metrics);
         }
     }
 
@@ -656,8 +634,6 @@ impl Screen for CompositionScreen {
             content: content.clone(),
             status,
             metrics,
-            projected_status: "Ready".into(),
-            projected_metrics: String::new(),
         });
         let views = self.runtime.selection(self.role);
         for (index, kind) in views {

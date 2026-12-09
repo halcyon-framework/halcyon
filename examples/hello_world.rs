@@ -74,11 +74,7 @@ impl Screen for HelloWorld {
             return;
         };
         let text = format!("Clicks: {clicks}");
-        tree.update_widget(status, |label, effects| {
-            effects.invalidate_layout();
-            label.set_text(text);
-        })
-        .expect("current HelloWorld status mount");
+        tree.set_label_text(status, text).expect("current HelloWorld status mount");
         self.displayed_clicks = clicks;
     }
 

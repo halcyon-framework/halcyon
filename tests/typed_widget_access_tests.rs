@@ -42,6 +42,50 @@ impl Widget for ExternalWidget {
 }
 
 #[test]
+fn hal407_label_text_accepts_borrowed_and_owned_values_without_reviving_old_mounts() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let node = tree.add_child(root, Box::new(Label::new("borrowed λ")), None, 0);
+    let label = tree.widget_handle::<Label>(node).unwrap();
+    let owner = tree.widget_id_for_node(node).unwrap();
+    let peer = tree.add_child(root, Box::new(Label::new("Peer")), None, 0);
+    let peer_handle = tree.widget_handle::<Label>(peer).unwrap();
+    let original_buffer = tree.read_widget(&label, |label| label.text.as_ptr() as usize).unwrap();
+    assert_eq!(tree.set_label_text(&label, "borrowed λ"), Ok(false));
+    assert_eq!(tree.read_widget(&label, |label| label.text.as_ptr() as usize).unwrap(), original_buffer);
+    assert_eq!(tree.set_label_text(&label, "changed borrowed é"), Ok(true));
+    let owned = String::from("moved owned λ");
+    let owned_buffer = owned.as_ptr() as usize;
+    assert_eq!(tree.set_label_text(&label, owned), Ok(true));
+    assert_eq!(tree.read_widget(&label, |label| label.text.as_ptr() as usize).unwrap(), owned_buffer, "owned String buffer transfers without a second copy");
+    assert_eq!(tree.set_label_text(&label, String::from("moved owned λ")), Ok(false));
+    assert_eq!(tree.read_widget(&label, |label| label.text.as_ptr() as usize).unwrap(), owned_buffer);
+    assert_eq!(tree.widget_handle::<Label>(node).unwrap(), label);
+    assert_eq!(tree.widget_id_for_node(node), Some(owner));
+    let mut other = WidgetTree::new();
+    let other_node = other.create_root(Box::new(Label::new("moved owned λ")), None, 0);
+    let other_handle = other.widget_handle::<Label>(other_node).unwrap();
+    assert_eq!(other.set_label_text(&label, "moved owned λ"), Err(WidgetAccessError::WrongTree));
+    assert_eq!(other.read_widget(&other_handle, |label| label.text.clone()).unwrap(), "moved owned λ");
+
+    tree.replace_widget_only(node, Box::new(Label::new("moved owned λ")));
+    let replacement = tree.widget_handle::<Label>(node).unwrap();
+    assert_ne!(replacement, label);
+    assert_eq!(tree.set_label_text(&label, "moved owned λ"), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.set_label_text(&label, String::from("stale")), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.read_widget(&replacement, |label| label.text.clone()).unwrap(), "moved owned λ");
+    tree.remove_node(node);
+    let reused = tree.add_child(root, Box::new(Label::new("recycled é")), None, 0);
+    assert_eq!(reused, node);
+    let successor = tree.widget_handle::<Label>(reused).unwrap();
+    assert_eq!(tree.set_label_text(&replacement, "recycled é"), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.set_label_text(&label, "recycled é"), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.read_widget(&successor, |label| label.text.clone()).unwrap(), "recycled é");
+    assert_eq!(tree.resolve_widget(&peer_handle), Ok(peer));
+    assert_eq!(tree.read_widget(&peer_handle, |label| label.text.clone()).unwrap(), "Peer");
+}
+
+#[test]
 fn hal407_external_widget_and_label_use_checked_public_access() {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);

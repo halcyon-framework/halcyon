@@ -4,10 +4,14 @@
 use super::{NodeId, WidgetMountToken, WidgetNode, WidgetTree};
 use crate::{
     core::widget::Widget,
-    widgets::split_pane::{SplitPane, SplitPanePlacement, SplitPanePlacementError},
+    widgets::{
+        label::Label,
+        split_pane::{SplitPane, SplitPanePlacement, SplitPanePlacementError},
+    },
 };
 use std::{
     any::{TypeId, type_name},
+    borrow::Cow,
     fmt,
     hash::{Hash, Hasher},
     marker::PhantomData,
@@ -463,6 +467,34 @@ impl WidgetTree {
         let result = update(widget, &mut operation.effects);
         drop(operation);
         Ok(result)
+    }
+
+    /// Project text into this exact mounted Label (HAL-407 section 13).
+    ///
+    /// Uses the ordinary checked update: Layout/Paint, tree, concrete lifetime,
+    /// temporary lease, owner role and type are validated even for equal text.
+    /// A handle grants no extra phase or ownership; retirement never targets a
+    /// successor. Refusal leaves the Label, selection and caches unchanged.
+    ///
+    /// Converts the input once after admission. Equal UTF-8 bytes return false
+    /// without calling the setter, replacing text or reporting effects, retaining
+    /// selection/drag and dirtiness. Changed bytes return true after the existing
+    /// setter clears selection/drag and local layout (including paint and upward
+    /// geometry dependencies) is invalidated. No frame or subtree is requested.
+    ///
+    /// Ordinary borrowed text is copied only on change; an owned String moves
+    /// into the setter without a second copy. The setter retains its existing
+    /// selection-text costs. Custom input conversions may have their own costs.
+    pub fn set_label_text<'a>(&mut self, handle: &WidgetHandle<Label>, text: impl Into<Cow<'a, str>>) -> Result<bool, WidgetAccessError> {
+        self.update_widget(handle, |label, effects| {
+            let text = text.into();
+            if label.text.as_str() == text.as_ref() {
+                return false;
+            }
+            label.set_text(text.into_owned());
+            effects.invalidate_layout();
+            true
+        })
     }
 
     fn capture_widget_node(&self, node: NodeId) -> Result<&WidgetNode, WidgetAccessError> {
