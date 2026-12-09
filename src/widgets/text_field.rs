@@ -956,7 +956,7 @@ impl TextField {
         Some(SmoothCaretSpace {
             typography_revision: self.state.layout_cache.typography_revision(),
             geometry,
-            facts,
+            facts: facts.without_keyboard_focus_cue(),
             delegation: self
                 .composite_delegation
                 .map(|facts| (facts.relation, facts.session, facts.presentation_revision)),

@@ -570,6 +570,14 @@ impl FrameworkAppearanceFacts {
         self.scroll_captured
     }
 
+    /// Caret-space identity excludes only this decorative cue.
+    pub(crate) fn without_keyboard_focus_cue(self) -> Self {
+        Self {
+            keyboard_focus_cue: false,
+            ..self
+        }
+    }
+
     /// Synthetic values for pure contract tests; not an authority receipt.
     #[cfg(feature = "test-harness")]
     pub fn for_test(
