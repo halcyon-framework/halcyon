@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Local Debian package build** - Construct and inspect an amd64 development archive from an explicit existing GNU ELF and declared resources, with typed dependencies, a bound descriptor and no installation.
+
 - **Local authenticated update staging** - Add explicit protected TUF trust and revision checkpoints, local signed-release selection and content staging, with separate native package clearance and no installation or restart.
 
 - **Local macOS package build** - Construct and inspect an unsigned arm64 development installer from explicit existing application files, with a bound artifact descriptor and no installation or publication.

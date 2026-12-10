@@ -6,7 +6,7 @@ fn main() {
             println!("{}", halcyon_application_tooling::HELP);
             println!("adopt <root> --placement main --package <package> --bin <binary> [--plan] [--rust 1.100.1] [--halcyon 0.280.0-beta] [--offline]");
             println!("adopt <root> --placement member --package <new-package> --member <relative-path> [--profile desktop|web] [--default-member <existing-path>]... [--plan] [--rust 1.100.1] [--halcyon 0.280.0-beta] [--offline]");
-            println!("package <build-record.json> --output <new-directory>\nBuilds an unsigned local-system macOS arm64 development package from existing files; never builds, launches or installs app code.");
+            println!("package <build-record.json> --output <new-directory>\nBuilds an unsigned local-system macOS arm64 or Debian 13 amd64 development package from existing files; never builds, launches or installs app code.");
             Ok(())
         }
         Command::Package(options) => {

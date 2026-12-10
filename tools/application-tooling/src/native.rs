@@ -253,14 +253,38 @@ pub(crate) fn publish(source: &Directory, name: &str, destination: &Directory, f
             format!("kernel no-replace publication refused: {}", std::io::Error::last_os_error()),
         ));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let source_name = CString::new(name).map_err(|e| Error::new(Kind::Publication, Some(source.path.clone()), e.to_string()))?;
+        let destination_name = CString::new(final_name.as_bytes()).map_err(|e| Error::new(Kind::Publication, Some(destination.path.clone()), e.to_string()))?;
+        // Linux RENAME_NOREPLACE is the only admitted publication operation; no rename fallback.
+        if unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                source.file.as_raw_fd(),
+                source_name.as_ptr(),
+                destination.file.as_raw_fd(),
+                destination_name.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        } == 0
+        {
+            return Ok(());
+        }
+        Err(Error::new(
+            Kind::Publication,
+            Some(destination.path.join(final_name)),
+            format!("kernel no-replace publication refused: {}", std::io::Error::last_os_error()),
+        ))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (source, name, destination, final_name);
-        Err(Error::new(Kind::Host, None, "Darwin no-replace primitive unavailable"))
+        Err(Error::new(Kind::Host, None, "native no-replace primitive unavailable"))
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
     use std::ffi::OsStr;

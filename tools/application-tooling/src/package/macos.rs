@@ -1,15 +1,14 @@
 //! Native construction and read-only inspection of a macOS development package.
 //! Input custody and exclusive publication belong to the common package owner.
 
-use super::{Entry, FileStamp, Tree};
+use super::{Built, Entry, FileStamp, Tree, copy_new, sha, write_new};
 use crate::native::{Directory, Identity};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
-    fs::{self, File, OpenOptions},
-    io,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    fs::{self, File},
+    os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
     process::Command,
 };
@@ -53,12 +52,6 @@ pub(super) struct MacosBuild {
     pub install_scope:       String,
     pub executable:          PathBuf,
     pub resources:           Vec<(PathBuf, PathBuf)>,
-}
-pub(super) struct Built {
-    pub output:              PathBuf,
-    pub descriptor:          Vec<u8>,
-    pub descriptor_identity: Identity,
-    pub ownership:           Tree,
 }
 
 fn one_name(value: &str, name: &str) -> Result<()> {
@@ -124,33 +117,6 @@ fn native(tool: &str) -> Command {
     Command::new(Path::new(directory).join(tool))
 }
 
-fn copy_new(input: &Path, output: &Path, permissions: u32, expected: &FileStamp) -> Result<FileStamp> {
-    let mut source = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(input)?;
-    let metadata = source.metadata()?;
-    if !metadata.is_file() || Identity::of(&metadata) != expected.identity || metadata.len() != expected.length {
-        return Err(format!("{} is not an ordinary input file", input.display()).into());
-    }
-    let mut dest = OpenOptions::new().create_new(true).write(true).mode(permissions).open(output)?;
-    io::copy(&mut source, &mut dest)?;
-    dest.set_permissions(fs::Permissions::from_mode(permissions))?;
-    dest.sync_all()?;
-    let metadata = dest.metadata()?;
-    Ok(FileStamp {
-        identity: Identity::of(&metadata),
-        length:   metadata.len(),
-        sha256:   expected.sha256.clone(),
-    })
-}
-
-pub(super) fn sha(path: &Path) -> Result<String> {
-    let text = run(native("shasum").args(["-a", "256"]).arg(path))?;
-    let sum = text.split_whitespace().next().unwrap_or_default();
-    if sum.len() != 64 || !sum.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        return Err("invalid SHA-256 from the platform tool".into());
-    }
-    Ok(sum.into())
-}
-
 fn xml(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -159,19 +125,6 @@ fn xml(value: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
 }
-fn write_new(path: &Path, bytes: &[u8]) -> Result<Identity> {
-    use std::io::Write;
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o644)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    Ok(Identity::of(&file.metadata()?))
-}
-
 fn plist(work: &Path, output: &Path, value: Value) -> Result<FileStamp> {
     let input = work.join("plist-in.json");
     let bytes = serde_json::to_vec(&value)?;

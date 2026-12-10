@@ -1,3 +1,4 @@
+mod debian;
 mod macos;
 
 use crate::{
@@ -9,8 +10,9 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
-    fs::{self, File},
-    io::{Read, Write},
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
@@ -60,6 +62,96 @@ struct Resource {
     destination: PathBuf,
 }
 
+type AdapterResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+struct Built {
+    output:              PathBuf,
+    descriptor:          Vec<u8>,
+    descriptor_identity: Identity,
+    ownership:           Tree,
+}
+#[derive(Deserialize)]
+struct TargetSelector {
+    target: String,
+}
+enum Build {
+    Macos(macos::MacosBuild),
+    Debian(debian::DebianBuild),
+}
+impl Build {
+    fn parse(text: &str, path: &Path) -> Result<Self> {
+        let target: TargetSelector = serde_json::from_str(text).map_err(|e| error(Kind::Arguments, path, e.to_string()))?;
+        match target.target.as_str() {
+            "aarch64-apple-darwin" => {
+                let record: Record = serde_json::from_str(text).map_err(|e| error(Kind::Arguments, path, e.to_string()))?;
+                Ok(Self::Macos(macos::MacosBuild {
+                    application_id:      record.application_id,
+                    application_version: record.application_version,
+                    installer_revision:  record.installer_revision,
+                    display_name:        record.display_name,
+                    install_basename:    record.install_basename,
+                    entry_name:          record.entry_name,
+                    target:              record.target,
+                    install_scope:       record.install_scope,
+                    executable:          record.executable,
+                    resources:           record.resources.into_iter().map(|r| (r.source, r.destination)).collect(),
+                }))
+            }
+            "x86_64-unknown-linux-gnu" => debian::DebianBuild::parse(text)
+                .map(Self::Debian)
+                .map_err(|e| error(Kind::Arguments, path, e.to_string())),
+            _ => Err(error(Kind::Arguments, path, "unsupported explicit package target; no fallback")),
+        }
+    }
+    fn admit(&self, path: &Path) -> Result<()> {
+        match self {
+            Self::Macos(b) => {
+                if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                    return Err(error(Kind::Host, path, "requires the native Apple Silicon macOS package host"));
+                }
+                macos::check_inputs(b).map_err(|e| error(Kind::Arguments, path, e.to_string()))?;
+                macos::prerequisites().map_err(|e| error(Kind::Packaging, path, e.to_string()))
+            }
+            Self::Debian(b) => {
+                debian::check_inputs(b).map_err(|e| error(Kind::Arguments, path, e.to_string()))?;
+                debian::prerequisites().map_err(|e| error(Kind::Host, path, e.to_string()))
+            }
+        }
+    }
+    fn executable(&self) -> &Path {
+        match self {
+            Self::Macos(b) => &b.executable,
+            Self::Debian(b) => &b.executable,
+        }
+    }
+    fn resources(&self) -> &[(PathBuf, PathBuf)] {
+        match self {
+            Self::Macos(b) => &b.resources,
+            Self::Debian(b) => &b.resources,
+        }
+    }
+    fn verify_executable(&self) -> AdapterResult<()> {
+        match self {
+            Self::Macos(b) => macos::verify_macos_executable(&b.executable),
+            Self::Debian(b) => debian::inspect_executable(&b.executable, &b.dependencies).map(|_| ()),
+        }
+    }
+    fn stage(&self, work: &Directory, expected: &BTreeMap<PathBuf, FileStamp>) -> AdapterResult<Built> {
+        match self {
+            Self::Macos(b) => macos::stage_development(b, work, expected),
+            Self::Debian(b) => debian::stage_development(b, work, expected),
+        }
+    }
+    fn descriptor_identity(&self) -> (Value, usize) {
+        match self {
+            Self::Macos(b) => (
+                serde_json::json!({"schema_version":1,"application_id":b.application_id,"application_version":b.application_version,"installer_revision":b.installer_revision,"bundle_id":b.application_id,"receipt_id":format!("{}.installer",b.application_id),"install_basename":b.install_basename,"entry_name":b.entry_name,"target":b.target,"format":"macos-pkg","install_scope":"local-system","archive_filename":format!("{}-{}-r{}-arm64-development.pkg",b.application_id,b.application_version,b.installer_revision)}),
+                15,
+            ),
+            Self::Debian(b) => debian::descriptor_identity(b),
+        }
+    }
+}
+
 fn error(kind: Kind, path: &Path, message: impl Into<String>) -> Error {
     Error::new(kind, Some(path.to_path_buf()), message)
 }
@@ -106,16 +198,14 @@ fn digest_output(output: Output) -> Result<String> {
     Ok(digest.into())
 }
 pub(crate) fn digest_file(file: File) -> Result<String> {
-    let output = Command::new("/usr/bin/shasum")
-        .args(["-a", "256"])
+    let output = digest_command()
         .stdin(Stdio::from(file))
         .output()
         .map_err(|e| Error::new(Kind::Packaging, None, e.to_string()))?;
     digest_output(output)
 }
 pub(crate) fn digest_bytes(bytes: &[u8]) -> Result<String> {
-    let mut child = Command::new("/usr/bin/shasum")
-        .args(["-a", "256"])
+    let mut child = digest_command()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -129,6 +219,46 @@ pub(crate) fn digest_bytes(bytes: &[u8]) -> Result<String> {
     let output = child.wait_with_output().map_err(|e| Error::new(Kind::Packaging, None, e.to_string()))?;
     result.map_err(|e| Error::new(Kind::Packaging, None, e.to_string()))?;
     digest_output(output)
+}
+fn digest_command() -> Command {
+    if cfg!(target_os = "linux") {
+        Command::new("/usr/bin/sha256sum")
+    } else {
+        let mut command = Command::new("/usr/bin/shasum");
+        command.args(["-a", "256"]);
+        command
+    }
+}
+fn sha(path: &Path) -> AdapterResult<String> {
+    Ok(digest_file(File::open(path)?)?)
+}
+fn copy_new(input: &Path, output: &Path, permissions: u32, expected: &FileStamp) -> AdapterResult<FileStamp> {
+    let mut source = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(input)?;
+    let metadata = source.metadata()?;
+    if !metadata.is_file() || Identity::of(&metadata) != expected.identity || metadata.len() != expected.length {
+        return Err(format!("{} is not an ordinary input file", input.display()).into());
+    }
+    let mut dest = OpenOptions::new().create_new(true).write(true).mode(permissions).open(output)?;
+    io::copy(&mut source, &mut dest)?;
+    dest.set_permissions(fs::Permissions::from_mode(permissions))?;
+    dest.sync_all()?;
+    let metadata = dest.metadata()?;
+    Ok(FileStamp {
+        identity: Identity::of(&metadata),
+        length:   metadata.len(),
+        sha256:   expected.sha256.clone(),
+    })
+}
+fn write_new(path: &Path, bytes: &[u8]) -> AdapterResult<Identity> {
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o644)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(Identity::of(&file.metadata()?))
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileStamp {
@@ -202,38 +332,22 @@ struct Plan {
     requested_parent: PathBuf,
     parent:           Directory,
     name:             String,
-    build:            macos::MacosBuild,
+    build:            Build,
     inputs:           Vec<Input>,
     expected:         BTreeMap<PathBuf, FileStamp>,
 }
 impl Plan {
     fn prepare(options: PackageOptions) -> Result<Self> {
-        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            return Err(Error::new(Kind::Host, None, "only the native Apple Silicon macOS development package adapter is admitted"));
-        }
         let destination = absolute(&options.output)?;
         let requested_parent = destination.parent().unwrap().to_path_buf();
         let parent = parent(&destination)?;
         absent(&destination)?;
         let (record_input, bytes) = Input::record(&options.record)?;
         let text = std::str::from_utf8(&bytes).map_err(|e| error(Kind::Arguments, &record_input.path, e.to_string()))?;
-        let record: Record = serde_json::from_str(text).map_err(|e| error(Kind::Arguments, &record_input.path, e.to_string()))?;
-        let build = macos::MacosBuild {
-            application_id:      record.application_id,
-            application_version: record.application_version,
-            installer_revision:  record.installer_revision,
-            display_name:        record.display_name,
-            install_basename:    record.install_basename,
-            entry_name:          record.entry_name,
-            target:              record.target,
-            install_scope:       record.install_scope,
-            executable:          record.executable,
-            resources:           record.resources.into_iter().map(|r| (r.source, r.destination)).collect(),
-        };
-        macos::check_inputs(&build).map_err(|e| error(Kind::Arguments, &record_input.path, e.to_string()))?;
-        macos::prerequisites().map_err(|e| error(Kind::Packaging, &record_input.path, e.to_string()))?;
+        let build = Build::parse(text, &record_input.path)?;
+        build.admit(&record_input.path)?;
         let mut destinations = BTreeSet::<PathBuf>::new();
-        for (_, path) in &build.resources {
+        for (_, path) in build.resources() {
             let raw = path
                 .to_str()
                 .ok_or_else(|| error(Kind::Arguments, path, "resource destination must be UTF-8"))?;
@@ -246,15 +360,17 @@ impl Plan {
             }
             destinations.insert(path.clone());
         }
-        let mut inputs = vec![record_input, Input::source(&build.executable)?];
+        let mut inputs = vec![record_input, Input::source(build.executable())?];
         if inputs[1].stamp.identity.mode & 0o111 == 0 {
-            return Err(error(Kind::Arguments, &build.executable, "recorded input has no executable permission"));
+            return Err(error(Kind::Arguments, build.executable(), "recorded input has no executable permission"));
         }
-        for (path, _) in &build.resources {
+        for (path, _) in build.resources() {
             inputs.push(Input::source(path)?);
         }
         let expected = inputs.iter().skip(1).map(|i| (i.path.clone(), i.stamp.clone())).collect();
-        macos::verify_macos_executable(&build.executable).map_err(|e| error(Kind::Packaging, &build.executable, e.to_string()))?;
+        build
+            .verify_executable()
+            .map_err(|e| error(Kind::Packaging, build.executable(), e.to_string()))?;
         let plan = Self {
             destination,
             name: options
@@ -432,8 +548,11 @@ impl<'a> Stage<'a> {
         let work = self.directory.create_directory("work")?;
         self.work = Some(work);
         let work = self.work.as_ref().unwrap();
-        let built =
-            macos::stage_development(&self.plan.build, work, &self.plan.expected).map_err(|e| error(Kind::Packaging, &work.retained_path(), e.to_string()))?;
+        let built = self
+            .plan
+            .build
+            .stage(work, &self.plan.expected)
+            .map_err(|e| error(Kind::Packaging, &work.retained_path(), e.to_string()))?;
         let output = built.output;
         if output != work.path.join("output") {
             return Err(error(Kind::Packaging, &output, "adapter returned a different output role"));
@@ -443,9 +562,10 @@ impl<'a> Stage<'a> {
             return Err(error(Kind::ChangedInput, &descriptor_path, "native descriptor bytes changed; unbound work retained"));
         }
         let descriptor: Value = serde_json::from_slice(&built.descriptor).map_err(|e| error(Kind::Packaging, &descriptor_path, e.to_string()))?;
-        let b = &self.plan.build;
-        let expected = serde_json::json!({"schema_version":1,"application_id":b.application_id,"application_version":b.application_version,"installer_revision":b.installer_revision,"bundle_id":b.application_id,"receipt_id":format!("{}.installer",b.application_id),"install_basename":b.install_basename,"entry_name":b.entry_name,"target":b.target,"format":"macos-pkg","install_scope":"local-system","archive_filename":format!("{}-{}-r{}-arm64-development.pkg",b.application_id,b.application_version,b.installer_revision)});
-        if descriptor.as_object().map(|o| o.len()) != Some(15) || expected.as_object().unwrap().iter().any(|(key, value)| descriptor.get(key) != Some(value)) {
+        let (expected, field_count) = self.plan.build.descriptor_identity();
+        if descriptor.as_object().map(|o| o.len()) != Some(field_count)
+            || expected.as_object().unwrap().iter().any(|(key, value)| descriptor.get(key) != Some(value))
+        {
             return Err(error(Kind::Packaging, &descriptor_path, "descriptor identity, schema or target differs from the admitted build"));
         }
         self.plan.revalidate()?;

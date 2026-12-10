@@ -180,8 +180,8 @@ refuse without repairing or regenerating application code.
 ## Build a macOS development package
 
 `package` consumes existing files; it never compiles or launches application code.
-Only a thin macOS arm64 executable and the local-system development profile are
-admitted. The native packaging, plist, architecture, digest and inspection tools
+This adapter admits a thin macOS arm64 executable and the local-system development profile.
+The native packaging, plist, architecture, digest and inspection tools
 must already be installed. No tool, certificate or trust setting is installed.
 
 The caller supplies a strict UTF-8 JSON record. All fields are required; unknown
@@ -242,6 +242,76 @@ directory. Cleanup removes only still-bound work. Failed native work that could
 not be bound, or files changed by another writer, retain their exact staging path
 for inspection instead of being silently deleted. A late cleanup custody loss
 after a verified publication reports the retained stage separately.
+
+## Build a Debian development package
+
+The same `package` command selects the adapter from the record's explicit target;
+there is no host or target fallback. On Debian 13 amd64 it accepts an existing
+thin GNU ELF with `/lib64/ld-linux-x86-64.so.2` as interpreter. The installed
+`readelf`, `dpkg-deb`, `dpkg` and `sha256sum` programs inspect and construct the
+artifact without running the application or installing tools.
+
+For existing files in `/tmp/halcyon-build`, save this strict record there as
+`build-record.json`. Unknown, duplicate and absent required fields are refused:
+
+```json
+{
+  "executable": "/tmp/halcyon-build/halcyon-starter",
+  "target": "x86_64-unknown-linux-gnu",
+  "display_name": "Halcyon Starter",
+  "application_id": "org.example.halcyon-starter",
+  "application_version": "0.1.1",
+  "installer_revision": 3,
+  "install_scope": "local-system",
+  "maintainer": "Application Maintainer <maintainer@example.invalid>",
+  "description": "An ordinary Halcyon application",
+  "dependencies": [
+    { "package": "libc6", "minimum_version": "2.34" },
+    { "package": "zlib1g", "minimum_version": null }
+  ],
+  "resources": [
+    { "source": "/tmp/halcyon-build/welcome.txt", "destination": "templates/welcome.txt" }
+  ]
+}
+```
+
+From the repository root, using an absent output and an existing canonical parent:
+
+```sh
+cargo run --locked --manifest-path tools/application-tooling/Cargo.toml -- package /tmp/halcyon-build/build-record.json --output /tmp/halcyon-development-package
+```
+
+The application ID must already be a Debian lowercase package identifier; it is
+never normalized. Canonical `major.minor.patch` plus a positive installer revision
+becomes `major.minor.patch-revision`; Debian owns version ordering. Maintainer,
+description and display name are single-line values without surrounding whitespace
+or control characters. Dependencies are explicit package identities with an
+optional minimum version, not inferred from the build host. The author supplies
+the complete application runtime requirements. ELF `NEEDED` entries and symbol
+versions are recorded; a declared libc6 minimum is checked against its symbol floor.
+This inspection does not qualify an installed runtime or GUI.
+
+The executable lands at `/usr/bin/<application_id>`, explicit resources beneath
+`/usr/share/<application_id>`, and the ordinary launcher at
+`/usr/share/applications/<application_id>.desktop`. Sources must be absolute,
+ordinary files without links. Traversal, aliased or conflicting destinations and
+launcher collisions are refused. No maintainer scripts or implicit application
+data are included.
+
+The output contains only `<application_id>_<version>_amd64.deb` and `artifact.json`.
+Before exclusive publication, native extraction checks the exact control fields,
+closed payload inventory, executable/resource/launcher bytes and modes, and direct
+ELF ABI. Descriptor schema 1 binds identity, version/revision, Debian version,
+target/scope, declared dependencies, ABI evidence, dated checks and the exact
+archive filename/length/SHA-256. It contains no source paths or credentials.
+Linux publication uses directory-relative `renameat2(RENAME_NOREPLACE)` with no
+replacement fallback. The same input/stage custody and retained-failure rules
+apply as for macOS.
+
+This is unsigned development artifact construction only. It does not install,
+sign, launch, update or distribute an application. Managed Debian installations
+remain the package manager's responsibility; the local TUF staging profile below
+does not take them over.
 
 ## Authenticate and stage local update content
 
