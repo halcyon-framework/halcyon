@@ -1,6 +1,6 @@
 # Halcyon Design Intelligence
 
-**Revision:** 2026-11-23  
+**Revision:** 2026-12-10\
 **Status:** Advisory design guidance; retained legacy document under SPEC-HAL-309.  
 **Scope:** Professional UI-system quality, default controls, interaction design,
 widget selection, and application composition. This is not an implementation
@@ -8,10 +8,20 @@ inventory, a new SPEC, or a claim of operating-system integration readiness.
 
 ## Purpose
 
-Halcyon's objective is to become a professional, general-purpose UI system:
-pleasant, precise, dependable, and coherent enough to be considered for the
-everyday graphical environment of an operating system, as well as applications
-for the general population and demanding professional tools.
+Halcyon is a general-purpose UI framework. Its primary product and design
+focus is professional and business applications for sustained daily work.
+The goal is to make it practical to build clear, dependable interfaces for
+people who spend hours working with records, documents, and large tables
+or carrying out recurring operations.
+
+Halcyon's default visual language keeps the work in view. Use compact, legible
+controls, quiet surfaces, and clearly grouped commands. Keep commands,
+modes, and status visually distinct. Put frequent commands in stable
+locations close to the window, view, or record they affect.
+
+This focus defines the priorities for Halcyon's default controls, themes,
+and examples. It does not restrict the kinds of applications developers can
+build or the visual direction they can choose.
 
 The standard is not merely that widgets exist, tests pass, or a demonstration
 runs. Ordinary controls should feel deliberately made, ordinary interactions
