@@ -83,6 +83,19 @@ impl Directory {
     pub fn write_new(&self, name: &str, data: &[u8]) -> Result<()> {
         self.write_new_impl(name, data, 0o644, false)
     }
+    pub fn create_file(&self, name: &str, mode: u32) -> Result<File> {
+        let name_c = CString::new(name).map_err(|e| Error::new(Kind::Write, Some(self.path.clone()), e.to_string()))?;
+        let fd = unsafe {
+            libc::openat(self.file.as_raw_fd(), name_c.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, mode)
+        };
+        if fd < 0 {
+            return Err(Error::new(Kind::Write, Some(self.path.join(name)), std::io::Error::last_os_error().to_string()));
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        file.set_permissions(fs::Permissions::from_mode(mode))
+            .map_err(|e| Error::new(Kind::Write, Some(self.path.join(name)), e.to_string()))?;
+        Ok(file)
+    }
     pub fn write_new_mode(&self, name: &str, data: &[u8], mode: u32) -> Result<()> {
         self.write_new_impl(name, data, mode, true)
     }

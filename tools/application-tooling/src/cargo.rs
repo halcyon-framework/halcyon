@@ -59,7 +59,7 @@ impl Tools {
                     format!("compiler override {key} cannot be represented by this qualified toolchain; unset it explicitly"),
                 ));
             }
-            if key == "CARGO_BUILD_TARGET" && env::var(key.as_ref()).as_deref() != Ok("aarch64-apple-darwin") {
+            if key == "CARGO_BUILD_TARGET" && env::var(&*key).as_deref() != Ok("aarch64-apple-darwin") {
                 return Err(Error::new(Kind::Configuration, None, "CARGO_BUILD_TARGET does not select the qualified native desktop"));
             }
         }

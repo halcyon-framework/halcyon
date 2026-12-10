@@ -4,6 +4,7 @@ mod cargo;
 mod create;
 mod native;
 mod package;
+pub mod update;
 
 use std::{
     collections::BTreeSet,

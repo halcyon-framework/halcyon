@@ -14,3 +14,12 @@ tempfile = "=3.27.0"
 toml = "=0.8.23"
 ra_ap_syntax = "=0.0.358"
 toml_edit = "=0.23.7"
+tough = { version = "=0.24.1", default-features = false }
+tokio = { version = "=1.54.1", features = ["rt", "macros"] }
+url = "=2.5.9"
+async-trait = "=0.1.92"
+bytes = "=1.12.2"
+futures-util = "=0.3.34"
+tokio-util = { version = "=0.7.20", features = ["io"] }
+jiff = { version = "=0.2.46", features = ["serde"] }
+aws-lc-rs = "=1.19.0"

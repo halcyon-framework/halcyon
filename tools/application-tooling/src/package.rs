@@ -63,7 +63,7 @@ struct Resource {
 fn error(kind: Kind, path: &Path, message: impl Into<String>) -> Error {
     Error::new(kind, Some(path.to_path_buf()), message)
 }
-fn absolute(path: &Path) -> Result<PathBuf> {
+pub(crate) fn absolute(path: &Path) -> Result<PathBuf> {
     let path = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -80,7 +80,7 @@ fn absolute(path: &Path) -> Result<PathBuf> {
     }
     Ok(path)
 }
-fn parent(path: &Path) -> Result<Directory> {
+pub(crate) fn parent(path: &Path) -> Result<Directory> {
     let p = path.parent().ok_or_else(|| error(Kind::Arguments, path, "path has no parent"))?;
     if p.canonicalize().ok().as_deref() != Some(p) {
         return Err(error(Kind::Destination, p, "parent must exist without symbolic links"));
@@ -105,7 +105,7 @@ fn digest_output(output: Output) -> Result<String> {
     }
     Ok(digest.into())
 }
-fn digest_file(file: File) -> Result<String> {
+pub(crate) fn digest_file(file: File) -> Result<String> {
     let output = Command::new("/usr/bin/shasum")
         .args(["-a", "256"])
         .stdin(Stdio::from(file))
@@ -113,7 +113,7 @@ fn digest_file(file: File) -> Result<String> {
         .map_err(|e| Error::new(Kind::Packaging, None, e.to_string()))?;
     digest_output(output)
 }
-fn digest_bytes(bytes: &[u8]) -> Result<String> {
+pub(crate) fn digest_bytes(bytes: &[u8]) -> Result<String> {
     let mut child = Command::new("/usr/bin/shasum")
         .args(["-a", "256"])
         .stdin(Stdio::piped())
@@ -131,13 +131,13 @@ fn digest_bytes(bytes: &[u8]) -> Result<String> {
     digest_output(output)
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct FileStamp {
-    identity: Identity,
-    length:   u64,
-    sha256:   String,
+pub(crate) struct FileStamp {
+    pub(crate) identity: Identity,
+    pub(crate) length:   u64,
+    pub(crate) sha256:   String,
 }
 impl FileStamp {
-    fn read(directory: &Directory, name: &str) -> Result<Self> {
+    pub(crate) fn read(directory: &Directory, name: &str) -> Result<Self> {
         let (identity, file) = directory
             .open_regular(name)?
             .ok_or_else(|| error(Kind::ChangedInput, &directory.path.join(name), "expected regular file is absent"))?;
@@ -155,11 +155,11 @@ impl FileStamp {
         })
     }
 }
-struct Input {
-    path:   PathBuf,
-    parent: Directory,
-    name:   String,
-    stamp:  FileStamp,
+pub(crate) struct Input {
+    pub(crate) path: PathBuf,
+    parent:          Directory,
+    name:            String,
+    stamp:           FileStamp,
 }
 impl Input {
     fn source(path: &Path) -> Result<Self> {
@@ -169,7 +169,7 @@ impl Input {
         let stamp = FileStamp::read(&parent, &name)?;
         Ok(Self { path, parent, name, stamp })
     }
-    fn record(path: &Path) -> Result<(Self, Vec<u8>)> {
+    pub(crate) fn record(path: &Path) -> Result<(Self, Vec<u8>)> {
         let path = absolute(path)?;
         let parent = parent(&path)?;
         let name = path.file_name().unwrap().to_str().unwrap().to_owned();
@@ -187,7 +187,7 @@ impl Input {
         input.revalidate()?;
         Ok((input, bytes))
     }
-    fn revalidate(&self) -> Result<()> {
+    pub(crate) fn revalidate(&self) -> Result<()> {
         if !self.parent.unchanged()
             || self.path.parent().unwrap().canonicalize().ok().as_deref() != self.path.parent()
             || FileStamp::read(&self.parent, &self.name)? != self.stamp
@@ -297,7 +297,7 @@ enum Entry {
     File(FileStamp),
 }
 #[derive(Clone)]
-struct Tree(BTreeMap<PathBuf, Entry>);
+pub(crate) struct Tree(BTreeMap<PathBuf, Entry>);
 impl Tree {
     fn extend(&mut self, root: &Directory, allowed: &BTreeSet<PathBuf>) -> Result<()> {
         let next = Self::capture(root, allowed)?;
@@ -307,7 +307,7 @@ impl Tree {
         *self = next;
         Ok(())
     }
-    fn capture(root: &Directory, allowed: &BTreeSet<PathBuf>) -> Result<Self> {
+    pub(crate) fn capture(root: &Directory, allowed: &BTreeSet<PathBuf>) -> Result<Self> {
         fn walk(directory: &Directory, relative: &Path, allowed: &BTreeSet<PathBuf>, entries: &mut BTreeMap<PathBuf, Entry>) -> Result<()> {
             if !directory.unchanged() || !allowed.contains(relative) {
                 return Err(error(Kind::ChangedInput, &directory.retained_path(), "unexpected or replaced package stage directory"));
@@ -341,7 +341,7 @@ impl Tree {
         }
         Ok(Self(entries))
     }
-    fn verify(&self, root: &Directory) -> Result<()> {
+    pub(crate) fn verify(&self, root: &Directory) -> Result<()> {
         if Tree::capture(root, &self.0.keys().cloned().collect())?.0 != self.0 {
             return Err(error(Kind::ChangedInput, &root.retained_path(), "verified package stage identity or bytes changed"));
         }
@@ -355,7 +355,7 @@ impl Tree {
                 .collect(),
         )
     }
-    fn remove(&self, parent: &Directory, name: &str) -> Result<()> {
+    pub(crate) fn remove(&self, parent: &Directory, name: &str) -> Result<()> {
         let root = Directory::open(&parent.path.join(name))?;
         self.verify(&root)?;
         for (path, entry) in &self.0 {
@@ -570,6 +570,49 @@ pub fn package(options: PackageOptions) -> Result<PackagedArtifact> {
         retained_stage,
         cleanup_notice: cleanup.map(|e| e.to_string()),
     })
+}
+
+pub(crate) struct ArchiveIdentity<'a> {
+    pub application_id:      &'a str,
+    pub application_version: &'a str,
+    pub installer_revision:  u64,
+    pub install_basename:    &'a str,
+    pub entry_name:          &'a str,
+}
+
+// Reuse the package adapter's exact structure/identity checks after native signature
+// clearance. A release may change its display name; its install identity cannot change.
+pub(crate) fn inspect_update_archive(stage: &Path, identity: ArchiveIdentity<'_>) -> Result<()> {
+    let app = format!("{}.app", identity.install_basename);
+    let contents = stage.join("expanded/payload.pkg/Payload").join(&app).join("Contents");
+    let response = Command::new("/usr/bin/plutil")
+        .args(["-convert", "json", "-o", "-"])
+        .arg(contents.join("Info.plist"))
+        .output()
+        .map_err(|e| error(Kind::Packaging, stage, e.to_string()))?;
+    if !response.status.success() {
+        return Err(error(Kind::Packaging, stage, "installed bundle plist could not be inspected"));
+    }
+    let value: Value = serde_json::from_slice(&response.stdout).map_err(|e| error(Kind::Packaging, stage, e.to_string()))?;
+    let display = value["CFBundleDisplayName"]
+        .as_str()
+        .filter(|s| !s.is_empty() && !s.contains(char::is_control))
+        .ok_or_else(|| error(Kind::Packaging, stage, "invalid bundle display name"))?;
+    let build = macos::MacosBuild {
+        application_id:      identity.application_id.into(),
+        application_version: identity.application_version.into(),
+        installer_revision:  identity.installer_revision,
+        display_name:        display.into(),
+        install_basename:    identity.install_basename.into(),
+        entry_name:          identity.entry_name.into(),
+        target:              "aarch64-apple-darwin".into(),
+        install_scope:       "local-system".into(),
+        executable:          contents.join("MacOS").join(identity.entry_name),
+        resources:           Vec::new(),
+    };
+    macos::inspect_archive(&build, stage, &app, &format!("{}.installer", identity.application_id), &identity.installer_revision.to_string())
+        .and_then(|_| macos::verify_macos_executable(&build.executable))
+        .map_err(|e| error(Kind::Packaging, stage, e.to_string()))
 }
 
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]

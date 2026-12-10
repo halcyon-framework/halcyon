@@ -402,7 +402,7 @@ fn stage_bundle(build: &MacosBuild, stage: &Path, contents: &Path, app_basename:
     Ok([(info_path, info_identity), (component_path, component_identity)].into_iter().collect())
 }
 
-fn inspect_archive(build: &MacosBuild, stage: &Path, app_basename: &str, receipt: &str, revision: &str) -> Result<PathBuf> {
+pub(super) fn inspect_archive(build: &MacosBuild, stage: &Path, app_basename: &str, receipt: &str, revision: &str) -> Result<PathBuf> {
     let expanded = stage.join("expanded");
     let dist = expanded.join("Distribution");
     let package = expanded.join("payload.pkg");

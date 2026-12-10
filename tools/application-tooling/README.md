@@ -242,3 +242,56 @@ directory. Cleanup removes only still-bound work. Failed native work that could
 not be bound, or files changed by another writer, retain their exact staging path
 for inspection instead of being silently deleted. A late cleanup custody loss
 after a verified publication reports the retained stage separately.
+
+## Authenticate and stage local update content
+
+The unpublished `update` Rust module is an application/operator integration surface.
+It has no install, restart or update CLI. `ObservedInstallation` must come from the
+actual owner of the installed bundle and receipt. Creating that value does not
+inspect the system or prove an installation; a caller-supplied revision is not
+exposed as an installed-state command.
+
+Construct `ManagedUpdate` from the exact application/install identity, channel,
+local repository path, protected per-installation state path and required
+Developer ID Installer team. The first profile is macOS arm64, `macos-pkg`,
+local-system, application-managed. The repository has ordinary `metadata/` and
+`targets/` directories. There is no default endpoint or server.
+
+Call `initialize` once with an independently obtained out-of-band TUF root and
+the owner's installation observation. It exclusively creates private state;
+existing state is never replaced. Then `check` authenticates normal TUF 1.0 roles
+through pinned tough 0.24.1 with safe expiry enforcement. `stage` reloads the same
+current trust and selection checks before streaming the selected bytes. It does
+not consume an old eligibility report as authority. `Disabled` and `Delegated`
+policies do not read state or repository media.
+
+Authenticated top-level targets use their `custom.halcyon` object for
+application ID, channel, target, package format, scope, bundle/receipt IDs,
+canonical numeric application version and positive installer revision. Ordinary
+TUF target length/SHA-256 bind the archive. Selection requires a strictly newer
+observed installer revision, refuses ambiguous newest releases and preserves
+per-revision version/length/digest checkpoints. Another channel or platform
+cannot change the configured authority.
+
+The protected owner serializes operations with an OS lock. A durable atomic
+checkpoint contains verified role progress, highest root, clock, observed
+revision and release bindings. Each load starts from that highest root, including
+after a later metadata refusal. It never takes a fresh root directly from media
+as a reset. Missing/corrupt state, a backward clock, substituted state or an
+interrupted operation refuse explicitly. Interrupted working state remains at
+its reported path for separately authorized owner recovery.
+
+Fresh authenticated content is published no-replace beneath the protected
+`stages/` directory, with `artifact.pkg` and `content.json`. Streaming verifies
+exact length/SHA-256 and independently rereads the bound completed file. A
+preexisting stage is never merged or replaced. Native installer signature and
+OS trust assessment, followed by the shared package identity/structure and
+architecture checks, are separate from TUF authorization. The development
+package's unsigned status cannot pass that clearance.
+
+`ContentAuthenticated` is not installation readiness. Its platform result may
+be `Refused`; `content.json` explicitly records `installation_ready: false`.
+The module never executes the payload, invokes an installer, changes trust or
+keys, infers application data policy, or reports an installed update. A signed
+installation lifecycle, app-owned readiness and actual installed-version
+readback require their separately qualified owner route.
