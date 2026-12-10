@@ -11,7 +11,7 @@ use std::{
     path::PathBuf,
 };
 
-pub use adopt::{AdoptOptions, AdoptionPlan, AdoptionSummary, plan_adoption};
+pub use adopt::{AdoptOptions, AdoptionPlan, AdoptionSummary, Placement, plan_adoption};
 pub use create::create;
 
 pub const RUST: &str = "1.100.1";

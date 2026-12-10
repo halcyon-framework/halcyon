@@ -4,6 +4,7 @@ use crate::{
     native::{self, Directory, Identity},
 };
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -17,6 +18,10 @@ pub(super) enum Change {
     Module {
         path:  PathBuf,
         bytes: Vec<u8>,
+    },
+    Directory {
+        path:  PathBuf,
+        files: BTreeMap<PathBuf, Vec<u8>>,
     },
 }
 
@@ -97,21 +102,197 @@ mod tests {
         assert_eq!(fs::read(module.join("foreign")).unwrap(), b"keep");
         assert!(!module.join("mod.rs").exists());
     }
+    #[test]
+    fn member_directory_is_staged_outside_globs_and_recovery_keeps_changed_outputs() {
+        for changed in [false, true] {
+            let temp = tempfile::tempdir_in("/private/tmp").unwrap();
+            let root = temp.path();
+            fs::create_dir_all(root.join("crates/old/src")).unwrap();
+            fs::write(root.join("Cargo.toml"), "[workspace]\nresolver=\"3\"\nmembers=[\"crates/*\"]\n").unwrap();
+            fs::write(root.join("crates/old/Cargo.toml"), "[package]\nname=\"old\"\nversion=\"0.1.0\"\nedition=\"2024\"\n").unwrap();
+            fs::write(root.join("crates/old/src/main.rs"), "fn main(){}\n").unwrap();
+            let mut options = crate::AdoptOptions::member(root.into(), "new-member".into(), "crates/new-member".into());
+            options.offline = true;
+            options.rust = Some(crate::RUST.into());
+            let tools = crate::cargo::Tools::for_project(root, Some(crate::RUST)).unwrap();
+            tools.project_metadata(root, true, false, false).unwrap();
+            let lock = root.join("Cargo.lock");
+            let before = FileState::read(&lock).unwrap().unwrap();
+            let member = root.join("crates/new-member");
+            let files = BTreeMap::from([
+                (PathBuf::from("Cargo.toml"), b"[package]\nname=\"new-member\"\nversion=\"0.1.0\"\nedition=\"2024\"\n".to_vec()),
+                (PathBuf::from("src/main.rs"), b"fn main(){}\n".to_vec()),
+            ]);
+            let mut tx = Transaction::new_member(
+                vec![
+                    Change::Directory { path: member.clone(), files },
+                    Change::File {
+                        path:   lock.clone(),
+                        before: Some(before.clone()),
+                        bytes:  before.bytes.clone(),
+                    },
+                ],
+                root,
+            )
+            .unwrap();
+            assert!(!tx.steps[0].staging.path.starts_with(root));
+            tx.steps[0].prepare().unwrap();
+            assert!(!member.exists());
+            assert_eq!(
+                tools.project_metadata(root, true, true, true).unwrap()["workspace_members"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            tx.steps[0].install().unwrap();
+            assert_eq!(
+                tools.project_metadata(root, true, true, true).unwrap()["workspace_members"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            if changed {
+                fs::write(member.join("src/main.rs"), b"another writer source").unwrap();
+            }
+            fs::write(&lock, b"another writer lock").unwrap();
+            let error = tx.apply_one(1).unwrap_err();
+            let journal = tx.journal.path.clone();
+            let result = tx.rollback(error);
+            assert_eq!(fs::read(&lock).unwrap(), b"another writer lock");
+            if changed {
+                assert_eq!(result.kind, Kind::Recovery);
+                assert_eq!(result.path.as_ref(), Some(&journal));
+                assert_eq!(fs::read(member.join("src/main.rs")).unwrap(), b"another writer source");
+                assert_eq!(fs::read(journal.join("original-1")).unwrap(), before.bytes);
+                println!("retained member recovery: {result}");
+                let _retained = temp.keep();
+            } else {
+                assert!(!member.exists());
+                assert!(!journal.exists());
+            }
+        }
+    }
 }
 impl Change {
     pub fn path(&self) -> &Path {
         match self {
-            Self::File { path, .. } | Self::Module { path, .. } => path,
+            Self::File { path, .. } | Self::Module { path, .. } | Self::Directory { path, .. } => path,
         }
     }
 }
 enum Prepared {
     File(FileState),
     Module(Identity, FileState),
+    Directory(OwnedDirectory),
+}
+struct OwnedDirectory {
+    directories: BTreeMap<PathBuf, Identity>,
+    files:       BTreeMap<PathBuf, FileState>,
+}
+impl OwnedDirectory {
+    fn create(root: &Directory, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result<Self> {
+        let mut directories = BTreeMap::from([(PathBuf::new(), root.identity)]);
+        let mut written = BTreeMap::new();
+        for (path, bytes) in files {
+            if path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) || path.as_os_str().is_empty() {
+                return Err(fail(&root.path, "candidate contains an invalid relative output path"));
+            }
+            let mut relative = PathBuf::new();
+            let mut parent = Directory::open(&root.path)?;
+            if parent.identity != root.identity {
+                return Err(fail(&root.path, "candidate root changed before preparation"));
+            }
+            for component in path.parent().unwrap().components() {
+                let name = component.as_os_str().to_str().ok_or_else(|| fail(path, "output component is not UTF-8"))?;
+                relative.push(name);
+                parent = if let Some(expected) = directories.get(&relative) {
+                    let directory = Directory::open(&root.path.join(&relative))?;
+                    if directory.identity != *expected {
+                        return Err(fail(&directory.path, "candidate directory changed while preparing"));
+                    }
+                    directory
+                } else {
+                    let directory = parent.create_directory(name)?;
+                    directories.insert(relative.clone(), directory.identity);
+                    directory
+                };
+            }
+            let name = path.file_name().unwrap().to_str().ok_or_else(|| fail(path, "output name is not UTF-8"))?;
+            parent.write_new(name, bytes)?;
+            let file = bound(&parent, name)?.ok_or_else(|| fail(&parent.path, "candidate file disappeared"))?;
+            if file.bytes != *bytes {
+                return Err(fail(&parent.path.join(name), "candidate file bytes changed during preparation"));
+            }
+            written.insert(path.clone(), file);
+            parent.file.sync_all().map_err(|e| fail(&parent.path, e.to_string()))?;
+        }
+        Ok(Self { directories, files: written })
+    }
+    fn matches(&self, root: &Path) -> Result<bool> {
+        for (path, identity) in &self.directories {
+            let directory = Directory::open(&root.join(path))?;
+            if directory.identity != *identity {
+                return Ok(false);
+            }
+            let expected: BTreeSet<_> = self
+                .directories
+                .keys()
+                .chain(self.files.keys())
+                .filter(|p| !p.as_os_str().is_empty() && p.parent() == Some(path.as_path()))
+                .map(|p| p.file_name().unwrap().to_os_string())
+                .collect();
+            let actual: BTreeSet<_> = fs::read_dir(&directory.path)
+                .map_err(|e| fail(&directory.path, e.to_string()))?
+                .map(|e| e.map(|e| e.file_name()))
+                .collect::<std::io::Result<_>>()
+                .map_err(|e| fail(&directory.path, e.to_string()))?;
+            if expected != actual {
+                return Ok(false);
+            }
+        }
+        for (path, file) in &self.files {
+            let parent = Directory::open(&root.join(path.parent().unwrap()))?;
+            if bound(&parent, path.file_name().unwrap().to_str().unwrap())?.as_ref() != Some(file) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    fn remove(&self, parent: &Directory, name: &str) -> Result<()> {
+        let root = parent.path.join(name);
+        if !self.matches(&root)? {
+            return Err(fail(&root, "member directory changed; retained"));
+        }
+        for (path, expected) in &self.files {
+            let parent = Directory::open(&root.join(path.parent().unwrap()))?;
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if bound(&parent, name)?.as_ref() != Some(expected) {
+                return Err(fail(&parent.path.join(name), "member file changed before cleanup; retained"));
+            }
+            parent.remove_file(name)?;
+        }
+        let mut directories: Vec<_> = self.directories.iter().filter(|(p, _)| !p.as_os_str().is_empty()).collect();
+        directories.sort_by_key(|(p, _)| std::cmp::Reverse(p.components().count()));
+        for (path, expected) in directories {
+            let directory = Directory::open(&root.join(path))?;
+            if directory.identity != *expected {
+                return Err(fail(&directory.path, "member subdirectory identity changed; retained"));
+            }
+            Directory::open(directory.path.parent().unwrap())?.remove_directory(path.file_name().unwrap().to_str().unwrap())?;
+        }
+        let directory = Directory::open(&root)?;
+        if Some(&directory.identity) != self.directories.get(Path::new("")) {
+            return Err(fail(&root, "member root identity changed; retained"));
+        }
+        parent.remove_directory(name)
+    }
 }
 struct Step {
     change:    Change,
     parent:    Directory,
+    staging:   Directory,
     name:      String,
     temp:      String,
     prepared:  Option<Prepared>,
@@ -131,12 +312,30 @@ fn fail(path: &Path, message: impl Into<String>) -> Error {
     Error::new(Kind::Recovery, Some(path.to_path_buf()), message)
 }
 
+pub(super) fn qualify_member_staging(stage: &Directory, workspace: &Path) -> Result<()> {
+    if stage.path.starts_with(workspace) {
+        return Err(fail(&stage.path, "cannot prove staging outside Cargo workspace discovery; no project writes"));
+    }
+    for ancestor in stage.path.ancestors() {
+        let manifest = ancestor.join("Cargo.toml");
+        match fs::symlink_metadata(&manifest) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) => return Err(fail(&manifest, "external staging has an enclosing Cargo root; no project writes")),
+            Err(e) => return Err(fail(&manifest, format!("external staging ancestry cannot be qualified: {e}"))),
+        }
+    }
+    if Directory::open(workspace)?.identity.device != stage.identity.device {
+        return Err(fail(workspace, "member publication requires proven same-filesystem external staging"));
+    }
+    Ok(())
+}
+
 impl Step {
-    fn matches(&self, name: &str, prepared: &Prepared) -> Result<bool> {
+    fn matches(&self, parent: &Directory, name: &str, prepared: &Prepared) -> Result<bool> {
         match prepared {
-            Prepared::File(expected) => Ok(bound(&self.parent, name)?.as_ref() == Some(expected)),
+            Prepared::File(expected) => Ok(bound(parent, name)?.as_ref() == Some(expected)),
             Prepared::Module(identity, file) => {
-                let path = self.parent.path.join(name);
+                let path = parent.path.join(name);
                 let dir = Directory::open(&path)?;
                 let names: Vec<_> = fs::read_dir(&path)
                     .map_err(|e| fail(&path, e.to_string()))?
@@ -145,6 +344,7 @@ impl Step {
                     .map_err(|e| fail(&path, e.to_string()))?;
                 Ok(dir.identity == *identity && names == [std::ffi::OsString::from("mod.rs")] && bound(&dir, "mod.rs")?.as_ref() == Some(file))
             }
+            Prepared::Directory(directory) => directory.matches(&parent.path.join(name)),
         }
     }
     fn check_before(&self) -> Result<()> {
@@ -157,7 +357,7 @@ impl Step {
                     return Err(fail(self.change.path(), "planned file preimage changed"));
                 }
             }
-            Change::Module { .. } => native::absent(self.change.path())?,
+            Change::Module { .. } | Change::Directory { .. } => native::absent(self.change.path())?,
         }
         Ok(())
     }
@@ -165,80 +365,99 @@ impl Step {
         self.check_before()?;
         self.prepared = Some(match &self.change {
             Change::File { before, bytes, .. } => {
-                self.parent
+                self.staging
                     .write_new_mode(&self.temp, bytes, before.as_ref().map_or(0o644, |b| b.identity.mode & 0o7777))?;
-                Prepared::File(bound(&self.parent, &self.temp)?.ok_or_else(|| fail(&self.parent.path, "written candidate disappeared"))?)
+                Prepared::File(bound(&self.staging, &self.temp)?.ok_or_else(|| fail(&self.staging.path, "written candidate disappeared"))?)
             }
             Change::Module { bytes, .. } => {
-                let dir = self.parent.create_directory(&self.temp)?;
+                let dir = self.staging.create_directory(&self.temp)?;
                 dir.write_new("mod.rs", bytes)?;
                 dir.file.sync_all().map_err(|e| fail(&dir.path, e.to_string()))?;
                 Prepared::Module(dir.identity, bound(&dir, "mod.rs")?.ok_or_else(|| fail(&dir.path, "candidate module disappeared"))?)
             }
+            Change::Directory { files, .. } => {
+                let dir = self.staging.create_directory(&self.temp)?;
+                let owned = OwnedDirectory::create(&dir, files)?;
+                dir.file.sync_all().map_err(|e| fail(&dir.path, e.to_string()))?;
+                Prepared::Directory(owned)
+            }
         });
-        self.parent.file.sync_all().map_err(|e| fail(&self.parent.path, e.to_string()))?;
+        self.staging.file.sync_all().map_err(|e| fail(&self.staging.path, e.to_string()))?;
         Ok(())
     }
     fn install(&mut self) -> Result<()> {
         self.check_before()?;
-        if !self.matches(&self.temp, self.prepared.as_ref().unwrap())? {
-            return Err(fail(&self.parent.path.join(&self.temp), "prepared candidate changed"));
+        if !self.staging.unchanged() || !self.matches(&self.staging, &self.temp, self.prepared.as_ref().unwrap())? {
+            return Err(fail(&self.staging.path.join(&self.temp), "prepared candidate changed"));
         }
         if matches!(&self.change, Change::File { before: Some(_), .. }) {
-            native::swap(&self.parent, &self.temp, &self.name)?;
+            self.swap()?;
             self.installed = true;
-            self.displaced = bound(&self.parent, &self.temp)?;
+            self.displaced = bound(&self.staging, &self.temp)?;
             if let Change::File { before, .. } = &self.change {
                 if &self.displaced != before {
                     return Err(fail(self.change.path(), "displaced preimage changed at atomic swap; recovery required"));
                 }
             }
         } else {
-            native::publish(&self.parent, &self.temp, &self.parent, std::ffi::OsStr::new(&self.name))?;
+            native::publish(&self.staging, &self.temp, &self.parent, std::ffi::OsStr::new(&self.name))?;
             self.installed = true;
         }
-        if !self.matches(&self.name, self.prepared.as_ref().unwrap())? {
+        if !self.matches(&self.parent, &self.name, self.prepared.as_ref().unwrap())? {
             return Err(fail(self.change.path(), "installed candidate changed"));
         }
         self.parent.file.sync_all().map_err(|e| fail(&self.parent.path, e.to_string()))?;
         Ok(())
     }
-    fn remove_owned(&self, name: &str, prepared: &Prepared) -> Result<()> {
-        if !self.parent.unchanged() || !self.matches(name, prepared)? {
-            return Err(fail(&self.parent.retained_path().join(name), "output no longer owned; retained"));
+    fn swap(&self) -> Result<()> {
+        if self.staging.path == self.parent.path {
+            native::swap(&self.parent, &self.temp, &self.name)
+        } else {
+            native::swap_between(&self.staging, &self.temp, &self.parent, &self.name)
+        }
+    }
+    fn remove_owned(&self, parent: &Directory, name: &str, prepared: &Prepared) -> Result<()> {
+        if !parent.unchanged() || !self.matches(parent, name, prepared)? {
+            return Err(fail(&parent.retained_path().join(name), "output no longer owned; retained"));
         }
         if let Prepared::Module(..) = prepared {
-            let dir = Directory::open(&self.parent.path.join(name))?;
+            let dir = Directory::open(&parent.path.join(name))?;
             dir.remove_file("mod.rs")?;
-            fs::remove_dir(&dir.path).map_err(|e| fail(&dir.path, e.to_string()))?;
+            parent.remove_directory(name)?;
+        } else if let Prepared::Directory(directory) = prepared {
+            directory.remove(parent, name)?;
         } else {
-            self.parent.remove_file(name)?;
+            parent.remove_file(name)?;
         }
         Ok(())
     }
     fn rollback(&mut self) -> Result<()> {
         let Some(prepared) = &self.prepared else {
-            if fs::symlink_metadata(self.parent.path.join(&self.temp)).is_ok() {
-                return Err(fail(&self.parent.path.join(&self.temp), "unbound partial output retained"));
+            if fs::symlink_metadata(self.staging.path.join(&self.temp)).is_ok() {
+                return Err(fail(&self.staging.path.join(&self.temp), "unbound partial output retained"));
             }
             return Ok(());
         };
         if !self.installed {
-            return self.remove_owned(&self.temp, prepared);
+            return self.remove_owned(&self.staging, &self.temp, prepared);
         }
         if let Some(displaced) = &self.displaced {
-            if !self.parent.unchanged() || !self.matches(&self.name, prepared)? || bound(&self.parent, &self.temp)?.as_ref() != Some(displaced) {
+            if !self.parent.unchanged()
+                || !self.staging.unchanged()
+                || !self.matches(&self.parent, &self.name, prepared)?
+                || bound(&self.staging, &self.temp)?.as_ref() != Some(displaced)
+            {
                 return Err(fail(self.change.path(), "cannot restore over changed output; originals and transaction retained"));
             }
-            native::swap(&self.parent, &self.temp, &self.name)?;
+            self.swap()?;
             if bound(&self.parent, &self.name)?.as_ref() != Some(displaced) {
                 return Err(fail(self.change.path(), "restored file changed"));
             }
-            self.remove_owned(&self.temp, prepared)?;
+            self.remove_owned(&self.staging, &self.temp, prepared)?;
         } else if matches!(&self.change, Change::File { before: Some(_), .. }) {
             return Err(fail(self.change.path(), "displaced bytes not bound; transaction retained"));
         } else {
-            self.remove_owned(&self.name, prepared)?;
+            self.remove_owned(&self.parent, &self.name, prepared)?;
         }
         self.installed = false;
         Ok(())
@@ -246,15 +465,28 @@ impl Step {
 }
 impl Transaction {
     pub fn new(changes: Vec<Change>) -> Result<Self> {
+        Self::new_in(changes, None)
+    }
+    pub fn new_member(changes: Vec<Change>, workspace: &Path) -> Result<Self> {
+        Self::new_in(changes, Some(workspace))
+    }
+    fn new_in(changes: Vec<Change>, workspace: Option<&Path>) -> Result<Self> {
         let temp = tempfile::Builder::new()
             .prefix("halcyon-adopt-recovery-")
             .tempdir_in("/private/tmp")
             .map_err(|e| fail(Path::new("/private/tmp"), e.to_string()))?;
         let journal = Directory::open(temp.path())?;
+        if let Some(workspace) = workspace {
+            qualify_member_staging(&journal, workspace)?;
+        }
         let mut steps = Vec::new();
         for (index, change) in changes.into_iter().enumerate() {
             let path = change.path();
             let parent = Directory::open(path.parent().unwrap())?;
+            let staging = Directory::open(if workspace.is_some() { &journal.path } else { &parent.path })?;
+            if parent.identity.device != staging.identity.device {
+                return Err(fail(path, "member publication or replacement would cross filesystems; no project writes"));
+            }
             let name = path
                 .file_name()
                 .unwrap()
@@ -265,6 +497,7 @@ impl Transaction {
             let step = Step {
                 change,
                 parent,
+                staging,
                 name,
                 temp,
                 prepared: None,
@@ -299,8 +532,8 @@ impl Transaction {
     fn checkpoint(&mut self, phase: &str) -> Result<()> {
         let steps:Vec<_>=self.steps.iter().enumerate().map(|(i,s)|{
             let identity=|id:Identity|serde_json::json!({"device":id.device,"inode":id.inode,"mode":id.mode});
-            let prepared=match &s.prepared{Some(Prepared::File(f))=>serde_json::json!({"identity":identity(f.identity)}),Some(Prepared::Module(id,f))=>serde_json::json!({"directory":identity(*id),"module":identity(f.identity)}),None=>serde_json::Value::Null};
-            serde_json::json!({"target":s.change.path(),"parent":s.parent.retained_path(),"temporary":s.temp,"installed":s.installed,"prepared":prepared,"original":format!("original-{i}"),"original_identity":match &s.change{Change::File{before:Some(f),..}=>identity(f.identity),_=>serde_json::Value::Null}})
+            let prepared=match &s.prepared{Some(Prepared::File(f))=>serde_json::json!({"identity":identity(f.identity)}),Some(Prepared::Module(id,f))=>serde_json::json!({"directory":identity(*id),"module":identity(f.identity)}),Some(Prepared::Directory(d))=>serde_json::json!({"directories":d.directories.iter().map(|(p,id)|serde_json::json!({"path":p,"identity":identity(*id)})).collect::<Vec<_>>(),"files":d.files.iter().map(|(p,f)|serde_json::json!({"path":p,"identity":identity(f.identity),"bytes":f.bytes})).collect::<Vec<_>>()}),None=>serde_json::Value::Null};
+            serde_json::json!({"target":s.change.path(),"parent":s.parent.retained_path(),"staging":s.staging.retained_path(),"temporary":s.temp,"installed":s.installed,"prepared":prepared,"original":format!("original-{i}"),"original_identity":match &s.change{Change::File{before:Some(f),..}=>identity(f.identity),_=>serde_json::Value::Null}})
         }).collect();
         let bytes = serde_json::to_vec_pretty(&serde_json::json!({"phase":phase,"steps":steps})).unwrap();
         let name = format!("phase-{}.json", self.sequence);
@@ -339,19 +572,19 @@ impl Transaction {
     }
     pub fn finish(&mut self) -> Result<()> {
         for step in &self.steps {
-            if !step.parent.unchanged() || !step.matches(&step.name, step.prepared.as_ref().unwrap())? {
+            if !step.parent.unchanged() || !step.matches(&step.parent, &step.name, step.prepared.as_ref().unwrap())? {
                 return Err(fail(step.change.path(), "verified installed output changed before completion"));
             }
             if let Some(original) = &step.displaced {
-                if bound(&step.parent, &step.temp)?.as_ref() != Some(original) {
-                    return Err(fail(&step.parent.path.join(&step.temp), "saved original changed; retained"));
+                if !step.staging.unchanged() || bound(&step.staging, &step.temp)?.as_ref() != Some(original) {
+                    return Err(fail(&step.staging.path.join(&step.temp), "saved original changed; retained"));
                 }
             }
         }
         self.checkpoint("live locked graph verified; publication complete")?;
         for step in &self.steps {
             if step.displaced.is_some() {
-                step.parent.remove_file(&step.temp)?;
+                step.staging.remove_file(&step.temp)?;
             }
         }
         self.clean_journal()

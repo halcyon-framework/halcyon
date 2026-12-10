@@ -132,6 +132,13 @@ impl Directory {
         }
         Ok(())
     }
+    pub fn remove_directory(&self, name: &str) -> Result<()> {
+        let name_c = CString::new(name).map_err(|e| Error::new(Kind::Cleanup, Some(self.path.clone()), e.to_string()))?;
+        if unsafe { libc::unlinkat(self.file.as_raw_fd(), name_c.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
+            return Err(Error::new(Kind::Cleanup, Some(self.path.join(name)), std::io::Error::last_os_error().to_string()));
+        }
+        Ok(())
+    }
     pub fn output(&self, command: &mut Command) -> std::io::Result<Output> {
         let fd = self.file.as_raw_fd();
         // Only fchdir runs between fork and exec. This borrow keeps the bound fd live.
@@ -154,6 +161,9 @@ impl Directory {
 }
 
 pub(crate) fn swap(parent: &Directory, left: &str, right: &str) -> Result<()> {
+    swap_between(parent, left, parent, right)
+}
+pub(crate) fn swap_between(from: &Directory, left: &str, to: &Directory, right: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         unsafe extern "C" {
@@ -165,16 +175,16 @@ pub(crate) fn swap(parent: &Directory, left: &str, right: &str) -> Result<()> {
                 flags: libc::c_uint,
             ) -> libc::c_int;
         }
-        let a = CString::new(left).map_err(|e| Error::new(Kind::Apply, Some(parent.path.clone()), e.to_string()))?;
-        let b = CString::new(right).map_err(|e| Error::new(Kind::Apply, Some(parent.path.clone()), e.to_string()))?;
-        if unsafe { renameatx_np(parent.file.as_raw_fd(), a.as_ptr(), parent.file.as_raw_fd(), b.as_ptr(), 0x2) } == 0 {
+        let a = CString::new(left).map_err(|e| Error::new(Kind::Apply, Some(from.path.clone()), e.to_string()))?;
+        let b = CString::new(right).map_err(|e| Error::new(Kind::Apply, Some(to.path.clone()), e.to_string()))?;
+        if unsafe { renameatx_np(from.file.as_raw_fd(), a.as_ptr(), to.file.as_raw_fd(), b.as_ptr(), 0x2) } == 0 {
             return Ok(());
         }
-        Err(Error::new(Kind::Apply, Some(parent.path.join(right)), format!("native atomic swap refused: {}", std::io::Error::last_os_error())))
+        Err(Error::new(Kind::Apply, Some(to.path.join(right)), format!("native atomic swap refused: {}", std::io::Error::last_os_error())))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (parent, left, right);
+        let _ = (from, left, to, right);
         Err(Error::new(Kind::Host, None, "native swap primitive unavailable"))
     }
 }

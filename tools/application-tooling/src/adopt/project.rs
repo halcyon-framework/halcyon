@@ -47,35 +47,21 @@ impl FileState {
     }
 }
 pub(super) struct Project {
-    pub root:             PathBuf,
+    pub workspace:        Workspace,
     pub manifest:         PathBuf,
     pub source:           PathBuf,
     pub module:           PathBuf,
-    pub lock:             PathBuf,
     pub source_before:    FileState,
     pub manifest_before:  FileState,
-    pub lock_before:      Option<FileState>,
     pub patched_source:   Vec<u8>,
     pub patched_manifest: Vec<u8>,
     pub already:          bool,
-    pub metadata:         Value,
-    pub common:           PathBuf,
-    snapshots:            Vec<(PathBuf, Tree)>,
-    controls:             Vec<Controls>,
-    requested:            PathBuf,
 }
 impl Project {
     pub fn discover(options: &AdoptOptions, tools: &Tools) -> Result<Self> {
-        let requested = options.root.canonicalize().map_err(|e| error(&options.root, e.to_string()))?;
-        let metadata = tools.project_metadata(&requested, options.offline, true, true)?;
-        let root = PathBuf::from(
-            metadata["workspace_root"]
-                .as_str()
-                .ok_or_else(|| error(&requested, "Cargo workspace root unavailable"))?,
-        );
-        if config_paths(&root)?.iter().any(|p| p.starts_with(&root)) {
-            return Err(error(&root, "workspace-local Cargo configuration is not equivalently representable by this placement"));
-        }
+        let workspace = Workspace::capture(options, tools)?;
+        let root = &workspace.root;
+        let metadata = &workspace.metadata;
         let selected: Vec<_> = metadata["packages"]
             .as_array()
             .unwrap()
@@ -150,6 +136,60 @@ impl Project {
         } else {
             crate::native::absent(&module)?;
         }
+        Ok(Self {
+            workspace,
+            manifest,
+            source,
+            module,
+            source_before,
+            manifest_before,
+            patched_source: patched.into_bytes(),
+            patched_manifest,
+            already,
+        })
+    }
+    pub fn revalidate(&self, tools: &Tools, options: &AdoptOptions) -> Result<()> {
+        self.workspace.revalidate(tools, options)?;
+        for (path, before) in [(&self.source, &self.source_before), (&self.manifest, &self.manifest_before)] {
+            if FileState::read(path)?.as_ref() != Some(before) {
+                return Err(Error::new(Kind::ChangedInput, Some(path.clone()), "exact planned input changed"));
+            }
+        }
+        if !self.already && fs::symlink_metadata(&self.module).is_ok() {
+            return Err(Error::new(Kind::ChangedInput, Some(self.module.clone()), "new module path is no longer absent"));
+        }
+        Ok(())
+    }
+    fn copy_to(&self, common: &Path) -> Result<PathBuf> {
+        let root = self.workspace.copy_to(common)?;
+        let source = common.join(self.source.strip_prefix(&self.workspace.common).unwrap());
+        fs::write(&source, &self.source_before.bytes).map_err(|e| error(&source, e.to_string()))?;
+        Ok(root)
+    }
+}
+
+pub(super) struct Workspace {
+    pub root:        PathBuf,
+    pub lock:        PathBuf,
+    pub lock_before: Option<FileState>,
+    pub metadata:    Value,
+    pub common:      PathBuf,
+    snapshots:       Vec<(PathBuf, Tree)>,
+    controls:        Vec<Controls>,
+    requested:       PathBuf,
+}
+impl Workspace {
+    pub fn capture(options: &AdoptOptions, tools: &Tools) -> Result<Self> {
+        let requested = options.root.canonicalize().map_err(|e| error(&options.root, e.to_string()))?;
+        let metadata = tools.project_metadata(&requested, options.offline, true, true)?;
+        let root = PathBuf::from(
+            metadata["workspace_root"]
+                .as_str()
+                .ok_or_else(|| error(&requested, "Cargo workspace root unavailable"))?,
+        );
+        if config_paths(&root)?.iter().any(|p| p.starts_with(&root)) {
+            return Err(error(&root, "workspace-local Cargo configuration is not equivalently representable by this placement"));
+        }
         let lock = root.join("Cargo.lock");
         let lock_before = FileState::read(&lock)?;
         let mut roots = BTreeSet::from([root.clone()]);
@@ -219,16 +259,8 @@ impl Project {
         }
         Ok(Self {
             root,
-            manifest,
-            source,
-            module,
             lock,
-            source_before,
-            manifest_before,
             lock_before,
-            patched_source: patched.into_bytes(),
-            patched_manifest,
-            already,
             metadata,
             common,
             snapshots,
@@ -253,28 +285,31 @@ impl Project {
                 return Err(Error::new(Kind::ChangedInput, Some(root.clone()), "Cargo inputs or project topology changed since planning"));
             }
         }
-        for (path, before) in [
-            (&self.source, Some(&self.source_before)),
-            (&self.manifest, Some(&self.manifest_before)),
-            (&self.lock, self.lock_before.as_ref()),
-        ] {
-            if FileState::read(path)?.as_ref() != before {
-                return Err(Error::new(Kind::ChangedInput, Some(path.clone()), "exact planned input changed"));
-            }
-        }
-        if !self.already && fs::symlink_metadata(&self.module).is_ok() {
-            return Err(Error::new(Kind::ChangedInput, Some(self.module.clone()), "new module path is no longer absent"));
+        if FileState::read(&self.lock)?.as_ref() != self.lock_before.as_ref() {
+            return Err(Error::new(Kind::ChangedInput, Some(self.lock.clone()), "exact planned lock changed"));
         }
         Ok(())
     }
-    fn copy_to(&self, common: &Path) -> Result<PathBuf> {
+    pub fn copy_to(&self, common: &Path) -> Result<PathBuf> {
         for (root, snapshot) in &self.snapshots {
             snapshot.copy_to(&common.join(root.strip_prefix(&self.common).unwrap()))?;
         }
         let root = common.join(self.root.strip_prefix(&self.common).unwrap());
-        let source = common.join(self.source.strip_prefix(&self.common).unwrap());
-        fs::write(&source, &self.source_before.bytes).map_err(|e| error(&source, e.to_string()))?;
         Ok(root)
+    }
+    pub fn baseline(&self, common: &Path, tools: &Tools, options: &AdoptOptions) -> Result<(Value, Graph, Vec<u8>)> {
+        let original = self.copy_to(common)?;
+        if config_paths(&original)? != config_paths(&self.root)? {
+            return Err(error(&self.root, "isolated Cargo configuration is not equivalent to the invoking root"));
+        }
+        let no_deps = tools.project_metadata(&original, options.offline, true, true)?;
+        if signature(no_deps, common) != signature(self.metadata.clone(), &self.common) {
+            return Err(error(&self.root, "isolated package/target topology is not equivalent to live Cargo"));
+        }
+        let metadata = tools.project_metadata(&original, options.offline, false, self.lock_before.is_some())?;
+        let lock = fs::read(original.join("Cargo.lock")).map_err(|e| error(&original, e.to_string()))?;
+        let graph = Graph::read(&metadata, common, &lock)?;
+        Ok((metadata, graph, lock))
     }
 }
 
@@ -333,7 +368,7 @@ impl Graph {
             common,
         );
         // Only target inventory/defaults are compared; requested dependency declarations may change.
-        let targets = serde_json::json!({"packages":targets["packages"].as_array().unwrap().iter().map(|p|serde_json::json!({"id":p["id"],"targets":p["targets"]})).collect::<Vec<_>>(),"members":targets["workspace_members"],"defaults":targets["workspace_default_members"]});
+        let targets = serde_json::json!({"packages":targets["packages"].as_array().unwrap().iter().map(|p|serde_json::json!({"id":p["id"],"name":p["name"],"targets":p["targets"],"default_run":p["default_run"],"features":p["features"]})).collect::<Vec<_>>(),"members":targets["workspace_members"],"defaults":targets["workspace_default_members"]});
         Ok(Self { packages, edges, targets })
     }
     pub fn admit(&self, candidate: &Self, selected: &str) -> Result<String> {
@@ -341,6 +376,33 @@ impl Graph {
         if self.targets != candidate.targets {
             return Err(refused("existing target inventory or default package selection changed"));
         }
+        self.admit_dependencies(candidate, selected, false)
+    }
+    pub fn admit_member(&self, candidate: &Self, selected: &str) -> Result<String> {
+        let refused = |m| Error::new(Kind::Graph, None, m);
+        let old = self.targets["packages"].as_array().unwrap();
+        let new = candidate.targets["packages"].as_array().unwrap();
+        for package in old {
+            if new.iter().find(|p| p["id"] == package["id"]) != Some(package) {
+                return Err(refused("existing local target, default-run or feature policy changed"));
+            }
+        }
+        let added: Vec<_> = new.iter().filter(|p| !old.iter().any(|o| o["id"] == p["id"])).collect();
+        if added.len() != 1 || added[0]["name"] != selected {
+            return Err(refused("candidate must add exactly the requested local application package"));
+        }
+        let mut members = self.targets["members"].as_array().unwrap().clone();
+        members.push(added[0]["id"].clone());
+        members.sort_by_key(Value::to_string);
+        let mut actual = candidate.targets["members"].as_array().unwrap().clone();
+        actual.sort_by_key(Value::to_string);
+        if members != actual {
+            return Err(refused("candidate membership is not precisely old members plus the requested member"));
+        }
+        self.admit_dependencies(candidate, selected, true)
+    }
+    fn admit_dependencies(&self, candidate: &Self, selected: &str, member: bool) -> Result<String> {
+        let refused = |m| Error::new(Kind::Graph, None, m);
         for (id, p) in &self.packages {
             if candidate.packages.get(id) != Some(p) {
                 return Err(refused("baseline locked package version/source/checksum moved or disappeared"));
@@ -358,7 +420,16 @@ impl Graph {
             return Err(refused("exact canonical Halcyon package/checksum not resolved"));
         }
         let hid = halcyon[0].0;
-        let mut reachable = BTreeSet::from([hid.clone()]);
+        let selected_ids: Vec<_> = candidate
+            .packages
+            .iter()
+            .filter(|(_, p)| p["name"] == selected && p["source"].is_null())
+            .map(|(id, _)| id)
+            .collect();
+        if selected_ids.len() != 1 {
+            return Err(refused("selected package graph identity is ambiguous"));
+        }
+        let mut reachable = BTreeSet::from([if member { selected_ids[0].clone() } else { hid.clone() }]);
         loop {
             let len = reachable.len();
             for (from, _, _, to) in &candidate.edges {
@@ -372,15 +443,6 @@ impl Graph {
         }
         if candidate.packages.keys().any(|id| !self.packages.contains_key(id) && !reachable.contains(id)) {
             return Err(refused("new package is not attributable to the selected Halcyon dependency"));
-        }
-        let selected_ids: Vec<_> = candidate
-            .packages
-            .iter()
-            .filter(|(_, p)| p["name"] == selected && p["source"].is_null())
-            .map(|(id, _)| id)
-            .collect();
-        if selected_ids.len() != 1 {
-            return Err(refused("selected package graph identity is ambiguous"));
         }
         for edge in candidate.edges.difference(&self.edges) {
             if !(reachable.contains(&edge.0) || &edge.0 == selected_ids[0] && &edge.3 == hid) {
@@ -406,7 +468,7 @@ pub(super) struct Resolution {
     pub module:         Vec<u8>,
     pub added_packages: usize,
     pub added_edges:    usize,
-    _projection:        tempfile::TempDir,
+    pub _projection:    tempfile::TempDir,
 }
 
 #[cfg(test)]
@@ -451,23 +513,14 @@ mod tests {
     }
 }
 pub(super) fn resolve(project: &Project, tools: &Tools, options: &AdoptOptions) -> Result<Resolution> {
+    let workspace = &project.workspace;
     let temp = tempfile::Builder::new()
         .prefix("halcyon-adopt-plan-")
         .tempdir_in("/private/tmp")
-        .map_err(|e| error(&project.root, e.to_string()))?;
+        .map_err(|e| error(&workspace.root, e.to_string()))?;
     let original_common = temp.path().join("original");
     let candidate_common = temp.path().join("candidate");
-    let original = project.copy_to(&original_common)?;
-    if config_paths(&original)? != config_paths(&project.root)? {
-        return Err(error(&project.root, "isolated Cargo configuration is not equivalent to the invoking root"));
-    }
-    let no_deps = tools.project_metadata(&original, options.offline, true, true)?;
-    if signature(no_deps, &original_common) != signature(project.metadata.clone(), &project.common) {
-        return Err(error(&project.root, "isolated package/target topology is not equivalent to live Cargo"));
-    }
-    let baseline = tools.project_metadata(&original, options.offline, false, project.lock_before.is_some())?;
-    let baseline_lock = fs::read(original.join("Cargo.lock")).map_err(|e| error(&original, e.to_string()))?;
-    let graph = Graph::read(&baseline, &original_common, &baseline_lock)?;
+    let (_, graph, baseline_lock) = workspace.baseline(&original_common, tools, options)?;
     if project.already {
         graph.admit(&graph, &options.package)?;
         project.revalidate(tools, options)?;
@@ -483,10 +536,10 @@ pub(super) fn resolve(project: &Project, tools: &Tools, options: &AdoptOptions) 
     let candidate = project.copy_to(&candidate_common)?;
     fs::write(candidate.join("Cargo.lock"), &baseline_lock).map_err(|e| error(&candidate, e.to_string()))?;
     for (path, bytes) in [(&project.source, &project.patched_source), (&project.manifest, &project.patched_manifest)] {
-        let target = candidate_common.join(path.strip_prefix(&project.common).unwrap());
+        let target = candidate_common.join(path.strip_prefix(&workspace.common).unwrap());
         fs::write(&target, bytes).map_err(|e| error(&target, e.to_string()))?;
     }
-    let module = candidate_common.join(project.module.strip_prefix(&project.common).unwrap());
+    let module = candidate_common.join(project.module.strip_prefix(&workspace.common).unwrap());
     fs::create_dir(&module).map_err(|e| error(&module, e.to_string()))?;
     // Rust contents do not participate in metadata. The final adapter is installed before locked validation.
     fs::write(module.join("mod.rs"), include_bytes!("../../templates/desktop/src/app.rs")).map_err(|e| error(&module, e.to_string()))?;

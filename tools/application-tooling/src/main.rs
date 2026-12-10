@@ -1,10 +1,11 @@
-use halcyon_application_tooling::{Command, Profile, create, parse};
+use halcyon_application_tooling::{Command, Placement, Profile, create, parse};
 
 fn main() {
     let result = parse(std::env::args_os().skip(1)).and_then(|command| match command {
         Command::Help => {
             println!("{}", halcyon_application_tooling::HELP);
             println!("adopt <root> --placement main --package <package> --bin <binary> [--plan] [--rust 1.100.1] [--halcyon 0.280.0-beta] [--offline]");
+            println!("adopt <root> --placement member --package <new-package> --member <relative-path> [--profile desktop|web] [--default-member <existing-path>]... [--plan] [--rust 1.100.1] [--halcyon 0.280.0-beta] [--offline]");
             Ok(())
         }
         Command::Adopt(options) => {
@@ -31,15 +32,26 @@ fn main() {
             }
             println!("No application was built or launched.\ncd -- {}", halcyon_application_tooling::shell_quote(summary.root.as_os_str()));
             if summary.lock_present {
-                println!(
+                if summary.placement == Placement::Main { println!(
                     "cargo build --locked --bin {}\ncargo run --locked --bin {}",
                     halcyon_application_tooling::shell_quote(summary.binary.as_ref()),
                     halcyon_application_tooling::shell_quote(summary.binary.as_ref())
-                );
+                ); } else {
+                    println!("Member profile: {}",summary.profile);
+                    let name=halcyon_application_tooling::shell_quote(summary.package.as_ref());
+                    match summary.profile {
+                        Profile::Desktop => println!("cargo build --locked -p {name} --bin {name}\ncargo run --locked -p {name} --bin {name}"),
+                        Profile::Web => {
+                            println!("CMAKE=cmake cargo build --locked -p {name} --target wasm32-unknown-unknown --target-dir target --lib");
+                            println!("Export stem: {}; follow the member README for pinned wasm-bindgen and loopback serving.",summary.binary);
+                        }
+                    }
+                }
             } else {
                 println!("No live Cargo.lock was created. Locked build/run commands require a retained live lockfile.");
             }
-            println!("The opt-in launch predicate and arguments remain application-owned.");
+            if summary.placement == Placement::Main { println!("The opt-in launch predicate and arguments remain application-owned."); }
+            else { println!("The previous workspace root launch was checked; the new application is selected explicitly."); }
             Ok(())
         }
         Command::Create(options) => {

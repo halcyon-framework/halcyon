@@ -1,21 +1,32 @@
+mod member;
 mod project;
 mod source;
 mod transaction;
 
-use crate::{CreateError as Error, ErrorKind as Kind, HALCYON, RUST, Result, cargo::Tools};
+use crate::{CreateError as Error, ErrorKind as Kind, HALCYON, Profile, RUST, Result, cargo::Tools};
 use project::{FileState, Graph, Project, Resolution};
 use std::{collections::BTreeSet, ffi::OsString, path::PathBuf};
 use transaction::{Change, Transaction};
 
 #[derive(Debug, Clone)]
 pub struct AdoptOptions {
-    pub root:    PathBuf,
-    pub package: String,
-    pub binary:  String,
-    pub rust:    Option<String>,
-    pub halcyon: String,
-    pub offline: bool,
-    pub plan:    bool,
+    pub root:            PathBuf,
+    pub package:         String,
+    pub binary:          String,
+    pub rust:            Option<String>,
+    pub halcyon:         String,
+    pub offline:         bool,
+    pub plan:            bool,
+    pub placement:       Placement,
+    pub member:          Option<PathBuf>,
+    pub profile:         Profile,
+    pub default_members: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    Main,
+    Member,
 }
 
 #[cfg(test)]
@@ -50,6 +61,17 @@ impl AdoptOptions {
             halcyon: HALCYON.into(),
             offline: false,
             plan: false,
+            placement: Placement::Main,
+            member: None,
+            profile: Profile::Desktop,
+            default_members: Vec::new(),
+        }
+    }
+    pub fn member(root: PathBuf, package: String, path: PathBuf) -> Self {
+        Self {
+            placement: Placement::Member,
+            member: Some(path),
+            ..Self::main(root, package, String::new())
         }
     }
 }
@@ -63,7 +85,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<AdoptOptions> {
     let mut at = 2;
     while at < args.len() {
         let flag = args[at].to_str().ok_or_else(|| bad("option is not UTF-8"))?;
-        if !seen.insert(flag) {
+        if !seen.insert(flag) && flag != "--default-member" {
             return Err(bad("duplicate Adopt option"));
         }
         if flag == "--plan" || flag == "--offline" {
@@ -75,7 +97,18 @@ pub(crate) fn parse(args: &[OsString]) -> Result<AdoptOptions> {
             at += 1;
             continue;
         }
-        if !["--placement", "--package", "--bin", "--rust", "--halcyon"].contains(&flag) {
+        if ![
+            "--placement",
+            "--package",
+            "--bin",
+            "--member",
+            "--profile",
+            "--default-member",
+            "--rust",
+            "--halcyon",
+        ]
+        .contains(&flag)
+        {
             return Err(bad("unrecognized Adopt option"));
         }
         let value = args
@@ -84,17 +117,41 @@ pub(crate) fn parse(args: &[OsString]) -> Result<AdoptOptions> {
             .filter(|v| !v.starts_with("--"))
             .ok_or_else(|| bad("missing Adopt option value"))?;
         match flag {
-            "--placement" if value != "main" => return Err(bad("only main Adopt placement is admitted")),
+            "--placement" => {
+                options.placement = match value {
+                    "main" => Placement::Main,
+                    "member" => Placement::Member,
+                    _ => return Err(bad("only main or member Adopt placement is admitted")),
+                }
+            }
             "--package" => options.package = value.into(),
             "--bin" => options.binary = value.into(),
+            "--member" => options.member = Some(value.into()),
+            "--profile" => {
+                options.profile = match value {
+                    "desktop" => Profile::Desktop,
+                    "web" => Profile::Web,
+                    _ => return Err(bad("only desktop or web member profiles are admitted")),
+                }
+            }
+            "--default-member" => options.default_members.push(value.into()),
             "--rust" => options.rust = Some(value.into()),
             "--halcyon" => options.halcyon = value.into(),
             _ => {}
         }
         at += 2;
     }
-    if !seen.contains("--placement") || options.package.is_empty() || options.binary.is_empty() {
-        return Err(bad("explicit --placement main, --package and --bin are required"));
+    if !seen.contains("--placement") || options.package.is_empty() {
+        return Err(bad("explicit --placement and --package are required"));
+    }
+    match options.placement {
+        Placement::Main if options.binary.is_empty() || options.member.is_some() || seen.contains("--profile") || !options.default_members.is_empty() => {
+            return Err(bad("main placement requires --bin and does not accept member options"));
+        }
+        Placement::Member if options.member.is_none() || seen.contains("--bin") => {
+            return Err(bad("member placement requires --member and does not accept --bin"));
+        }
+        _ => {}
     }
     if options.halcyon != HALCYON || options.rust.as_deref().is_some_and(|v| v != RUST) {
         return Err(bad("unqualified Adopt version pair"));
@@ -115,10 +172,90 @@ pub struct AdoptionSummary {
     pub cargo:            PathBuf,
     pub rustc:            PathBuf,
     pub lock_present:     bool,
+    pub placement:        Placement,
+    pub profile:          Profile,
+}
+enum PlannedProject {
+    Main(Project),
+    Member(member::Member),
+}
+impl PlannedProject {
+    fn workspace(&self) -> &project::Workspace {
+        match self {
+            Self::Main(p) => &p.workspace,
+            Self::Member(p) => &p.workspace,
+        }
+    }
+    fn already(&self) -> bool {
+        match self {
+            Self::Main(p) => p.already,
+            Self::Member(p) => p.already,
+        }
+    }
+    fn source(&self) -> PathBuf {
+        match self {
+            Self::Main(p) => p.source.clone(),
+            Self::Member(p) => p.destination.clone(),
+        }
+    }
+    fn revalidate(&self, tools: &Tools, options: &AdoptOptions) -> Result<()> {
+        match self {
+            Self::Main(p) => p.revalidate(tools, options),
+            Self::Member(p) => p.revalidate(tools, options),
+        }
+    }
+    fn changes(&self, resolution: &Resolution) -> Vec<Change> {
+        if self.already() {
+            return Vec::new();
+        }
+        let (mut changes, manifest, before, after) = match self {
+            Self::Main(p) => (
+                vec![
+                    Change::File {
+                        path:   p.source.clone(),
+                        before: Some(p.source_before.clone()),
+                        bytes:  p.patched_source.clone(),
+                    },
+                    Change::Module {
+                        path:  p.module.clone(),
+                        bytes: resolution.module.clone(),
+                    },
+                ],
+                &p.manifest,
+                &p.manifest_before,
+                &p.patched_manifest,
+            ),
+            Self::Member(p) => (
+                vec![Change::Directory {
+                    path:  p.destination.clone(),
+                    files: p.files.clone(),
+                }],
+                &p.manifest,
+                &p.manifest_before,
+                &p.patched_manifest,
+            ),
+        };
+        if *after != before.bytes {
+            changes.push(Change::File {
+                path:   manifest.clone(),
+                before: Some(before.clone()),
+                bytes:  after.clone(),
+            });
+        }
+        let w = self.workspace();
+        if w.lock_before.as_ref().map(|b| b.bytes.as_slice()) != Some(resolution.lock.as_slice()) {
+            changes.push(Change::File {
+                path:   w.lock.clone(),
+                before: w.lock_before.clone(),
+                bytes:  resolution.lock.clone(),
+            });
+        }
+        changes
+    }
 }
 pub struct AdoptionPlan {
     options:    AdoptOptions,
-    project:    Project,
+    project:    PlannedProject,
     tools:      Tools,
     resolution: Option<Resolution>,
     summary:    AdoptionSummary,
@@ -144,30 +281,40 @@ pub fn plan_adoption(options: AdoptOptions) -> Result<AdoptionPlan> {
             .ok_or_else(|| Error::new(Kind::Workspace, None, "Cargo did not identify workspace parent"))?,
         options.rust.as_deref(),
     )?;
-    let project = Project::discover(&options, &tools)?;
-    let resolution = Some(project::resolve(&project, &tools, &options)?);
-    let mut changed = Vec::new();
-    if let Some(resolution) = resolution.as_ref().filter(|_| !project.already) {
-        changed.extend([project.source.clone(), project.module.join("mod.rs")]);
-        if project.patched_manifest != project.manifest_before.bytes {
-            changed.push(project.manifest.clone());
+    let (project, resolved) = match options.placement {
+        Placement::Main => {
+            let p = Project::discover(&options, &tools)?;
+            let r = project::resolve(&p, &tools, &options)?;
+            (PlannedProject::Main(p), r)
         }
-        if project.lock_before.as_ref().map(|b| b.bytes.as_slice()) != Some(resolution.lock.as_slice()) {
-            changed.push(project.lock.clone());
+        Placement::Member => {
+            let (p, r) = member::prepare(&options, &tools)?;
+            (PlannedProject::Member(p), r)
         }
-    }
+    };
+    let changed = project.changes(&resolved).iter().map(|c| c.path().to_path_buf()).collect();
+    let resolution = Some(resolved);
+    let workspace = project.workspace();
     let summary = AdoptionSummary {
-        root: project.root.clone(),
+        root: workspace.root.clone(),
         package: options.package.clone(),
-        binary: options.binary.clone(),
-        source: project.source.clone(),
+        binary: if options.placement == Placement::Main {
+            options.binary.clone()
+        } else if options.profile == Profile::Web {
+            options.package.replace('-', "_")
+        } else {
+            options.package.clone()
+        },
+        source: project.source(),
         changed,
         added_packages: resolution.as_ref().map_or(0, |r| r.added_packages),
         added_edges: resolution.as_ref().map_or(0, |r| r.added_edges),
-        already_attached: project.already,
+        already_attached: project.already(),
         cargo: tools.cargo.clone(),
         rustc: tools.rustc.clone(),
-        lock_present: project.lock_before.is_some(),
+        lock_present: workspace.lock_before.is_some(),
+        placement: options.placement,
+        profile: options.profile,
     };
     Ok(AdoptionPlan {
         options,
@@ -183,46 +330,27 @@ impl AdoptionPlan {
     }
     pub fn apply(mut self) -> Result<AdoptionSummary> {
         self.project.revalidate(&self.tools, &self.options)?;
-        if self.project.already {
+        if self.project.already() {
             return Ok(self.summary);
         }
         let Some(resolution) = &self.resolution else {
             return Ok(self.summary);
         };
-        let mut changes = vec![
-            Change::File {
-                path:   self.project.source.clone(),
-                before: Some(self.project.source_before.clone()),
-                bytes:  self.project.patched_source.clone(),
-            },
-            Change::Module {
-                path:  self.project.module.clone(),
-                bytes: resolution.module.clone(),
-            },
-        ];
-        if self.project.patched_manifest != self.project.manifest_before.bytes {
-            changes.push(Change::File {
-                path:   self.project.manifest.clone(),
-                before: Some(self.project.manifest_before.clone()),
-                bytes:  self.project.patched_manifest.clone(),
-            });
-        }
-        if self.project.lock_before.as_ref().map(|b| b.bytes.as_slice()) != Some(resolution.lock.as_slice()) {
-            changes.push(Change::File {
-                path:   self.project.lock.clone(),
-                before: self.project.lock_before.clone(),
-                bytes:  resolution.lock.clone(),
-            });
-        }
-        let mut transaction = Transaction::new(changes)?;
+        let changes = self.project.changes(resolution);
+        let workspace = self.project.workspace();
+        let mut transaction = if self.options.placement == Placement::Member {
+            Transaction::new_member(changes, &workspace.root)?
+        } else {
+            Transaction::new(changes)?
+        };
         if let Err(error) = transaction.apply() {
             return Err(transaction.rollback(error));
         }
         let verified = (|| {
-            let metadata = self.tools.project_metadata(&self.project.root, self.options.offline, false, true)?;
-            let lock = FileState::read(&self.project.lock)?.ok_or_else(|| Error::new(Kind::Apply, Some(self.project.lock.clone()), "installed lock absent"))?;
-            if lock.bytes != resolution.lock || Graph::read(&metadata, &self.project.common, &lock.bytes)? != resolution.graph {
-                return Err(Error::new(Kind::Graph, Some(self.project.root.clone()), "live locked graph/target differs from the verified plan"));
+            let metadata = self.tools.project_metadata(&workspace.root, self.options.offline, false, true)?;
+            let lock = FileState::read(&workspace.lock)?.ok_or_else(|| Error::new(Kind::Apply, Some(workspace.lock.clone()), "installed lock absent"))?;
+            if lock.bytes != resolution.lock || Graph::read(&metadata, &workspace.common, &lock.bytes)? != resolution.graph {
+                return Err(Error::new(Kind::Graph, Some(workspace.root.clone()), "live locked graph/target differs from the verified plan"));
             }
             Ok(())
         })();

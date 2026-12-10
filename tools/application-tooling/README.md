@@ -124,4 +124,55 @@ cargo run --locked --bin ordinary -- --halcyon-view
 ```
 
 The last argument belongs to the shown owner's predicate; Adopt does not invent
-or interpret a launch switch. Workspace-member and Web adoption are not admitted.
+or interpret a launch switch. Web adoption into the existing main crate is not admitted.
+
+## Add an application member to an existing workspace
+
+Select an already explicit Cargo workspace, new package and absent relative path.
+From this repository root:
+
+```sh
+cargo run --locked --manifest-path tools/application-tooling/Cargo.toml -- adopt /tmp/ordinary-workspace --placement member --package my-view --member crates/my-view --default-member crates/ordinary-cli --plan --offline
+cargo run --locked --manifest-path tools/application-tooling/Cargo.toml -- adopt /tmp/ordinary-workspace --placement member --package my-view --member crates/my-view --default-member crates/ordinary-cli --offline
+```
+
+Cargo evaluates the existing membership rules first. A matching glob needs no
+manifest edit; otherwise a narrow literal is added. Existing exclusions are not
+overridden. The operation never changes old source or adds a nested workspace,
+Git repository, lockfile or toolchain file. The member uses the owning workspace's
+resolver, effective installed toolchain and exact verified shared lock.
+
+Before apply, original and candidate default packages and binary identities are
+compared, including `default-run` and required-feature declarations. A previously
+unique root `cargo run` must still select that same package and target. Otherwise
+the operation refuses with both selections. Only explicit `--default-member`
+arguments authorize preserving the named existing paths in `default-members`;
+repeat the option for multiple paths. Existing explicit defaults need no edit
+when they already match. If the original root had no unique launch, no previous
+working target is asserted. The new application is always selected explicitly:
+
+```sh
+cargo build --locked -p my-view --bin my-view
+cargo run --locked -p my-view --bin my-view
+```
+
+Those commands run from the owning workspace root. Web member placement uses the
+same checked transaction and shared application source:
+
+```sh
+cargo run --locked --manifest-path tools/application-tooling/Cargo.toml -- adopt /tmp/ordinary-workspace --placement member --package my-web-view --member crates/my-web-view --profile web --offline
+```
+
+Its README gives the named workspace WASM build, pinned wasm-bindgen 0.2.127 export
+and loopback serving commands. A hyphenated package exports `my_web_view.wasm`
+and the matching `my_web_view.js` import. The existing WASM target, CMake, bindgen
+and WebGPU browser remain separate prerequisites; adoption installs or runs none.
+
+The complete member and all transaction temporaries are prepared outside live
+workspace discovery on a verified common filesystem, then published without
+replacement. Cross-filesystem or unrepresentable staging refuses before project
+writes. The common owned recovery retains a changed member or lock rather than
+deleting another writer's output. A satisfied member is a registry-verified,
+read-only no-op even after source edits, without asserting template provenance.
+Occupied/partial paths, name collisions, stale inputs and source substitutions
+refuse without repairing or regenerating application code.
