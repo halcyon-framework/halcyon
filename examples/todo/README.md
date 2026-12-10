@@ -38,7 +38,7 @@ todo/
     └── inspector.rs
 ```
 
-`app.rs` creates the standalone App and theme. `TodoScreen::mount` composes the retained UI; the Screen has no dummy Widget or legacy `build` override. The [toolbar](views/toolbar.rs) owns Search and its binder, and the [footer](views/footer.rs) owns its eight typed output handles and local projection. Projects, the task table and the inspector remain separate view owners. Ordinary Widget/Flex subtrees and the project TreeView use standard consumed recipes; the existing specialized owners still wire ScrollArea, GroupBox, Panel and SplitPane roles explicitly before layout.
+`app.rs` creates the standalone App and theme. `TodoScreen::mount` composes the retained UI; the Screen has no dummy Widget or legacy `build` override. The [toolbar](views/toolbar.rs) owns Search and its binder, and the [footer](views/footer.rs) owns its eight typed output handles and local projection. Projects, the task table and the inspector remain separate view owners. Ordinary Widget/Flex subtrees, the project TreeView and the inspector's ScrollArea/explicit GroupBox use standard consumed recipes. The inspector recipes bind its direct content row and body before layout; other specialized owners retain their existing Panel, SplitPane and scroll wiring.
 
 The model owns stable TaskId/ProjectId identities, civil dates, filters, drafts and commands. The task adapter is the sole confirmed row-order authority. The custom cell painter consumes prepared presentation facts; real Checkbox, Choice and DateTimePicker controls own cell input. Completed table dates show a read-only Completed caption. The form retains the actual date and disables its date picker while the displayed task or draft is completed; reopening restores date editing. The ordinary task form edits a per-task draft; Apply publishes valid changes, Cancel restores committed values. Data is discarded on exit.
 
@@ -76,8 +76,9 @@ then mutates Planner outside the binding guard, with completion last. Apply,
 Cancel and retarget drain first. Failed Apply retains the draft; Cancel consumes
 prior input without replay, and subsequent accepted input can start a new draft.
 
-Retargeting preserves the outer inspector, its scroll/content and GroupBox root,
-while recreating only the inner fields with B's fresh binder and immutable TaskId.
+Retargeting by explicit task activation preserves the outer inspector, its sealed
+ScrollArea, direct content row, GroupBox and body placement, while recreating only
+the inner fields with B's fresh binder and immutable TaskId.
 Old A writers cannot affect B. The same-task form retains unaffected field mounts
 across ordinary edits and completion toggles. Structural reconciliation occurs in
 post-route settlement; retained `Screen::update` neither polls fields nor changes
@@ -94,7 +95,18 @@ still clears Name without recapturing focus; ordinary edits retain the form.
 See the [inspector source](views/inspector.rs),
 [settlement owner](screens/home.rs) and
 [owned-value guide](../../docs/guide/data-and-update-patterns.md#current-source-receive-owned-form-values).
-These additions are unreleased source APIs, separate from published `0.274.0-beta`.
+The [retained-inspector guide](../../docs/guide/application-structure.md#keep-an-inspector-mounted-while-switching-records)
+connects activation, recipes and application-owned draft/validation policy.
+Closing and reopening creates a new form; switching records while it stays open
+retains its shell and retires only the prior fields and writers. Same-task Name
+projection updates its existing TextField through `set_text_field_text`.
+
+The GroupBox/ScrollArea recipes, horizontal option, `form_field`, `FormBinder`
+and checked TextField projection used here are available in published
+`0.280.0-beta`. This exact consolidated TODO source is a later current-checkout
+example, not the release archive's demo. Its scoped 2026-12-10 qualification
+at `eba89b4fa9013a51998b9c4ea2ad0077920a5272` is recorded in the guide;
+earlier dated source and registry qualifications keep their original scope.
 
 ## Mounting under an existing App
 

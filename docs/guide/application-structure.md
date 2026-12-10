@@ -7,14 +7,17 @@ verified-at: 2026-11-29
 governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-018
+  - SPEC-HAL-154
   - SPEC-HAL-260A
   - SPEC-HAL-267
   - SPEC-HAL-309
   - SPEC-HAL-353
   - SPEC-HAL-354
+  - SPEC-HAL-406
   - SPEC-HAL-407
   - SPEC-HAL-408
   - SPEC-HAL-409
+  - SPEC-HAL-414
 ---
 
 # Application structure
@@ -508,8 +511,9 @@ restoration of an old root after failed construction.
 
 ## Current-source construction recipes
 
-**Availability: unreleased source API, added under HAL-408 on 2026-12-04.**
-`halcyon::core::composition` is not in the published `0.274.0-beta` crate.
+**Availability:** The Widget/Flex, GroupBox and ScrollArea recipes used here
+are available in published `0.280.0-beta`. These APIs were absent from the
+historical `0.274.0-beta` archive.
 The historical metadata and published-package starter above retain their
 original scope. The complete [Hello World](../../examples/hello_world.rs)
 and [TODO footer](../../examples/todo/views/footer.rs) use this API now.
@@ -547,8 +551,8 @@ All four Widget/Flex recipe types also support `with_z_order(i16)`, forwarding
 the existing sibling placement unchanged. The last call wins, including
 across `capture()` and `with_flex()`; default zero and tuple order remain.
 
-Scoped construction and placement are also unreleased source APIs absent from
-`0.274.0-beta`. A propagated build error uses the enclosing Flex's existing
+Scoped construction and placement were also absent from `0.274.0-beta`.
+A propagated build error uses the enclosing Flex's existing
 candidate cleanup. An explicitly handled failed child is already removed,
 and the closure may mount a following child normally.
 
@@ -657,13 +661,60 @@ Mounted ComboBox values synchronize through the public post-route
 New task use their own FormBinders; field callbacks retain typed writers rather
 than Planner or widget references. Settlement drains owned values before commands,
 releases the model borrow, then projects through checked `read_widget`/`update_widget`.
-Inspector retargeting retains its outer form/scroll/GroupBox root and creates fresh
-inner fields with an immutable subject and binder. Genuine Notes/Tags or layout
-replacement recaptures the new concrete mount; old handles remain retired.
 Widget callbacks do not mutate sibling widgets. Projection uses narrow effects: paint for
 visual facts, layout for measured content/order, structure only for necessary
 mount changes. There are no event-driven forced frames or a second UI loop.
 [Runtime and frame lifecycle](runtime-and-frame-lifecycle.md)
+
+### Keep an inspector mounted while switching records
+
+Run the complete TODO application with `cargo run --locked --example todo`
+from the repository root. Press Enter on a focused task or double-click its
+name in the Task column to open it. Activating another task explicitly
+retargets the form; changing selection or focus alone does not.
+
+The [inspector source](../../examples/todo/views/inspector.rs) keeps construction
+in `Fields::mount`: `scroll_area` contains a direct Flex row, `group_box`
+contains its explicit body Flex, and the existing controls mount under that
+body. The recipes bind those exact content roots before first layout. The
+scroll host opts into horizontal overflow while retaining default vertical
+scrolling. Ordinary projection does not rebuild or rewire these roles.
+
+The [Screen owner](../../examples/todo/screens/home.rs) settles activation and
+draft input after routing. `TaskForm` stores handles identifying tree-owned
+widgets. On retarget, the outer form, sealed ScrollArea, content row, GroupBox
+and body placement survive; only the old record's inner controls and writer
+capabilities retire. Fresh fields have the new TaskId and a fresh binder.
+An old handle cannot address the new record. Same-task Name projection uses
+`set_text_field_text` on its existing TextField: equal effective bytes leave
+caret and selection alone; changed bytes use the ordinary text replacement.
+Supported resize preserves unaffected focus and drafts. Deliberate control
+retirement instead requires fresh handles, including genuine Notes/Tags
+replacement. Closing and reopening recreates the form; it is distinct from
+switching records inside the retained shell.
+
+The application owns the latest draft, validation, failed Apply retention,
+successful Apply and Cancel. `FormBinder` transfers owned values at the
+admitted phase; it does not decide validation or domain identity. Project and
+Priority still synchronize through their protected post-route Choice owner.
+Other specialized assemblies keep their own lower-level wiring; the stock
+recipes do not introduce a general Forms runtime.
+
+The recipes, horizontal option, `form_field`, `FormBinder` and checked
+TextField projection are available in published `0.280.0-beta`. This exact
+TODO consolidation is a later current-checkout example, not the release
+archive's demo. Use the separate [published starter](getting-started.md#published-package-native-and-web)
+for a registry application.
+
+**Qualification (2026-12-10):** source `eba89b4fa9013a51998b9c4ea2ad0077920a5272`
+passed separate external current-source resolution and all 46 TODO tests,
+focused GroupBox/recipe checks and WASM compilation. Layout comparison kept
+the four content roles and geometry at 320/140/320 logical pixels. The
+hosted application checks cover routed keyboard activation, Choice, focus,
+resize, drafts and Apply/Cancel. Date field/value projection was verified,
+not an independently exercised picker interaction. Failed Apply was checked
+through the normal owner/binder refusal path. These results do not claim
+physical input, a full desktop session or new browser runtime coverage.
 
 ## Extending this structure
 
