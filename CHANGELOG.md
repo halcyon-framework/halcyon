@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Hosted TODO navigation** - Leave a retired task view without a crash while preserving context-menu cleanup on a live view.
+
 - **Checkbox and radio activation** - Toggle checkboxes and select radio options on the primary press, without another action on release. Touch still activates on a confirmed tap.
 
 ## [0.280.0-beta] — 2026-12-10

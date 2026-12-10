@@ -28,7 +28,7 @@ use halcyon::{
         layout::FlexParams,
         math::Point,
         widget::Widget,
-        widget_tree::{WidgetHandle, WidgetTree},
+        widget_tree::{WidgetAccessError, WidgetHandle, WidgetTree},
     },
     model::dialog::DialogHandle,
     prelude::{Button, Flex},
@@ -899,7 +899,13 @@ impl Screen for TodoScreen {
         }
 
         if let Some(tree) = cx.tree.as_deref_mut() {
-            self.project_context_row(tree);
+            let retired = self
+                .mounted
+                .as_ref()
+                .is_some_and(|mount| matches!(tree.resolve_widget(mount.tasks.handle()), Err(WidgetAccessError::RetiredMount)));
+            if !retired {
+                self.project_context_row(tree);
+            }
         }
     }
 
@@ -974,6 +980,85 @@ mod context_tests {
     fn flush(todo: &mut TodoScreen, cx: &mut ScreenContext<'_>, tree: &mut WidgetTree) {
         let mut settlement = ScreenContext::new(&mut *cx.app, &mut *cx.screens, &mut *cx.modals, Some(tree));
         todo.flush_pending_actions(&mut settlement);
+    }
+
+    #[test]
+    fn hosted_leave_preserves_live_cleanup_and_accepts_retired_task_mount() {
+        use halcyon::core::widget_tree::WidgetAccessError;
+
+        let mut todo = TodoScreen::new();
+        let mut app = AppContext::new(todo_theme(false));
+        let (mut screens, mut modals) = (ScreenStack::new(), ModalStack::new());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let (parent, ()) = mount(&mut tree, root, flex(Flex::column(), ()).capture()).unwrap();
+        let (peer, ()) = mount(&mut tree, root, flex(Flex::row(), ()).capture()).unwrap();
+        let parent_node = tree.resolve_widget(&parent).unwrap();
+        let peer_node = tree.resolve_widget(&peer).unwrap();
+
+        todo.mount(&mut ScreenFrameContext {
+            app: &mut app,
+            tree: &mut tree,
+            parent_node,
+        });
+        let children = tree.children(parent_node);
+        assert_eq!(children.len(), 1);
+        let old_root = tree.widget_handle::<Flex>(children[0]).unwrap();
+        let old_list = todo.mounted.as_ref().unwrap().tasks.handle().clone();
+        assert!(tree.update_widget(&old_list, |list, _| list.set_context_row(Some(RowId::from_raw(1)))).unwrap());
+
+        {
+            let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+            todo.on_leave(&mut cx);
+        }
+        assert_eq!(tree.resolve_widget(&old_root).unwrap(), children[0]);
+        assert!(!tree.update_widget(&old_list, |list, _| list.set_context_row(None)).unwrap(), "live leave must clear the actual contextual row");
+        assert!(todo.task_context.is_none());
+        assert!(todo.action_provider.is_none());
+        assert!(todo.published_commands.is_none());
+
+        // A host can retire its content before delivering the child's leave.
+        tree.remove_node(tree.resolve_widget(&old_root).unwrap());
+        assert_eq!(tree.resolve_widget(&old_list), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&old_root), Err(WidgetAccessError::RetiredMount));
+        assert!(tree.children(parent_node).is_empty());
+        {
+            let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+            todo.on_leave(&mut cx);
+        }
+        assert_eq!(tree.resolve_widget(&old_list), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&parent).unwrap(), parent_node);
+        assert_eq!(tree.resolve_widget(&peer).unwrap(), peer_node);
+        assert_eq!(tree.children(root), [parent_node, peer_node]);
+
+        todo.mount(&mut ScreenFrameContext {
+            app: &mut app,
+            tree: &mut tree,
+            parent_node,
+        });
+        let fresh_list = todo.mounted.as_ref().unwrap().tasks.handle().clone();
+        let fresh_root = tree.widget_handle::<Flex>(tree.children(parent_node)[0]).unwrap();
+        assert_ne!(fresh_list, old_list);
+        assert_ne!(fresh_root, old_root);
+        {
+            let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+            todo.flush_pending_actions(&mut cx);
+        }
+        todo.update(&mut tree);
+        assert_eq!(tree.read_widget(&fresh_list, ListView::selection_count).unwrap(), 0);
+        assert!(
+            tree.update_widget(&fresh_list, |list, _| list.set_context_row(Some(RowId::from_raw(1))))
+                .unwrap()
+        );
+        {
+            let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+            todo.on_leave(&mut cx);
+        }
+        assert!(!tree.update_widget(&fresh_list, |list, _| list.set_context_row(None)).unwrap());
+        assert_eq!(tree.resolve_widget(&old_list), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&parent).unwrap(), parent_node);
+        assert_eq!(tree.resolve_widget(&peer).unwrap(), peer_node);
+        assert_eq!(tree.children(root), [parent_node, peer_node]);
     }
 
     #[test]
