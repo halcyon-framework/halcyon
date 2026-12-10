@@ -2,8 +2,8 @@
 doc-id: halcyon-guide-getting-started
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: f575c417d5898663a3dee9a4c16c23c5ba872501
-verified-at: 2026-12-09
+halcyon-revision: 6c4872ede0155f58d8d5090e35f097640e52efc4
+verified-at: 2026-12-10
 governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-011
@@ -22,15 +22,17 @@ governing-specs:
 Start with the current-source counter below if you are working from a Halcyon
 checkout. It shows the complete application, then explains how its state and
 mounted controls fit together. The [published-package recipe](#published-package-native-and-web)
-remains a separate native and Web application pinned to `0.272.0-beta`.
+is a separate native and Web application pinned to published `0.280.0-beta`.
 
 ## Current source: your first native application
 
 This section uses the checked-out source at `f575c417d5898663a3dee9a4c16c23c5ba872501`.
 It uses typed widget handles, composition recipes, `Screen::mount` and
-`WidgetTree::set_label_text`. These source additions are not part of the
-published `0.274.0-beta` crate. A matching version string in a local manifest
-does not make the published package contain them.
+`WidgetTree::set_label_text`. These APIs are also available in published
+`0.280.0-beta`, used by the separate recipe below. They were absent from the
+older published `0.274.0-beta` crate; that immutable package has not changed.
+A matching version string in a local manifest does not establish a package's
+contents.
 
 From the Halcyon checkout root, run the complete
 [Hello World example](../../examples/hello_world.rs):
@@ -340,15 +342,15 @@ evidence of a human usability study.
 ## Published package: native and Web
 
 Build a native and WebAssembly App from the published `halcyon-rs`
-0.272.0-beta using the four files below. For an existing application, run
-`cargo add halcyon-rs@0.272.0-beta` at its Cargo root. Rust imports use `halcyon`.
+0.280.0-beta using the four files below. For an existing application, run
+`cargo add halcyon-rs@=0.280.0-beta` at its Cargo root. Rust imports use `halcyon`.
 
 For the complete current-source TODO reference application and its organization,
 see [Application structure](application-structure.md). Starter Kits are deferred.
 
 ### Create a standalone application
 
-The tested Mac setup uses Apple Silicon macOS, Rust and Cargo 1.100.0, and
+The tested Mac setup uses Apple Silicon macOS, Rust and Cargo 1.100.1, and
 Apple's Xcode command-line tools. The Web build also uses rustup,
 `cmake` on `PATH`, Python 3.9 or later for local serving, and a browser
 with WebGPU enabled and a compatible adapter.
@@ -356,12 +358,12 @@ with WebGPU enabled and a compatible adapter.
 Create a directory for the application and enter it.
 
 ```sh
-mkdir -p halcyon-starter/src
-cd halcyon-starter
+mkdir halcyon-starter && cd halcyon-starter && mkdir src
 ```
 
-Save the four files below. The `[workspace]` section gives the application
-its own Cargo workspace and lockfile. Use `halcyon::winit` for windowing
+Continue only after this command succeeds; it refuses to reuse an existing
+application directory. Save the four files below. The `[workspace]` section
+gives the application its own Cargo workspace and lockfile. Use `halcyon::winit` for windowing
 types shared with Halcyon. The native build uses registry `winit` 0.30.12.
 The WebAssembly build uses `halcyon-winit` 0.30.14, whose types are distinct
 from upstream `winit` on WebAssembly.
@@ -381,7 +383,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-halcyon-rs = "=0.272.0-beta"
+halcyon-rs = "=0.280.0-beta"
 tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
 
@@ -393,95 +395,81 @@ web-sys = { version = "=0.3.104", features = ["console", "Window", "Document", "
 #### `src/lib.rs`
 
 ```rust
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::{EdgeInsets, FlexParams};
-use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::prelude::{Button, Flex, Label, TextField};
-use halcyon::widgets::combo_box::ComboBox;
-use std::cell::Cell;
-use std::rc::Rc;
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        composition::{flex, widget},
+        event::FusedInputEvent,
+        layout::EdgeInsets,
+        widget_tree::{WidgetHandle, WidgetTree},
+    },
+    prelude::{Button, Flex, Label, TextField},
+    widgets::combo_box::ComboBox,
+};
+use std::{cell::Cell, rc::Rc};
 
 pub fn run() {
     App::new(AppConfig::new("Halcyon Starter").with_size(440.0, 320.0)).run(StarterScreen {
-        placeholder: Label::new(""),
-        rebuild: true,
-        tap_count: Rc::new(Cell::new(0)),
-        tap_status: None,
+        rebuild:        true,
+        tap_count:      0,
+        pending_taps:   Rc::new(Cell::new(0)),
+        tap_status:     None,
         displayed_taps: 0,
     });
 }
 
 struct StarterScreen {
-    placeholder: Label,
-    rebuild: bool,
-    tap_count: Rc<Cell<u64>>,
-    tap_status: Option<NodeId>,
+    rebuild:        bool,
+    tap_count:      u64,
+    pending_taps:   Rc<Cell<u64>>,
+    tap_status:     Option<WidgetHandle<Label>>,
     displayed_taps: u64,
 }
 
 impl Screen for StarterScreen {
-    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let column = cx.mount_child(Box::new(
-            Flex::column()
-                .with_padding(EdgeInsets::all(20.0))
-                .with_spacing(12.0),
-        ));
-        let mut options = ComboBox::simple(vec![
-            "Option 1".into(),
-            "Option 2".into(),
-            "Option 3".into(),
-        ]);
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        let mut options = ComboBox::simple(vec!["Option 1".into(), "Option 2".into(), "Option 3".into()]);
         options.set_text_input_enabled(false);
 
-        let count = Rc::clone(&self.tap_count);
+        let pending_taps = Rc::clone(&self.pending_taps);
         let tap = Button::with_text("Test tap").on_click(move || {
-            count.set(count.get().checked_add(1).expect("tap count overflow"));
+            pending_taps.set(pending_taps.get().checked_add(1).expect("pending tap count overflow"));
         });
-        let controls: [(Box<dyn Widget>, f32); 4] = [
-            (Box::new(Label::new("Halcyon Starter")), 24.0),
-            (Box::new(TextField::new().with_placeholder("Type here")), 38.0),
-            (Box::new(options), 38.0),
-            (Box::new(tap), 42.0),
-        ];
-        for (widget, height) in controls {
-            let child = cx.tree.add_child(column, widget, None, 0);
-            cx.tree.set_flex(child, FlexParams::fixed(height));
-        }
-
-        self.displayed_taps = self.tap_count.get();
-        let status = cx.tree.add_child(
-            column,
-            Box::new(Label::new(format!("Test tap count: {}", self.displayed_taps))),
-            None,
-            0,
-        );
-        cx.tree.set_flex(status, FlexParams::fixed(23.0));
+        self.displayed_taps = self.tap_count;
+        let ((), (), (), (), status) = cx
+            .mount(flex(
+                Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0),
+                (
+                    widget(Label::new("Halcyon Starter")),
+                    widget(TextField::new().with_placeholder("Type here")),
+                    widget(options),
+                    widget(tap),
+                    widget(Label::new(format!("Test tap count: {}", self.displayed_taps))).capture(),
+                ),
+            ))
+            .expect("Starter composition");
         self.tap_status = Some(status);
-        &mut self.placeholder
     }
 
     fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 
+    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+        let pending = self.pending_taps.replace(0);
+        self.tap_count = self.tap_count.checked_add(pending).expect("tap count overflow");
+    }
+
     fn update(&mut self, tree: &mut WidgetTree) {
-        let count = self.tap_count.get();
+        let count = self.tap_count;
         if count == self.displayed_taps {
             return;
         }
-        let Some(status) = self.tap_status else {
+        let Some(status) = self.tap_status.as_ref() else {
             return;
         };
-        tree.node_mut(status)
-            .expect("current tap status mount")
-            .widget_mut()
-            .as_any_mut()
-            .downcast_mut::<Label>()
-            .expect("tap status Label")
-            .set_text(format!("Test tap count: {count}"));
-        tree.mark_layout_dirty(status);
+        tree.set_label_text(status, format!("Test tap count: {count}"))
+            .expect("current Starter status mount");
         self.displayed_taps = count;
     }
 
@@ -610,12 +598,32 @@ An existing Windows application lockfile can retain an incompatible
 `gpu-allocator` dependency. To refresh that package and its dependencies,
 run `cargo update -p gpu-allocator --recursive` in the application root.
 
-The native window opens at 440 × 320 logical pixels using the default Theme.
+The native window opens at 440 × 320 logical pixels using the default Theme
+and its Regular control sizing. The column uses each widget's natural
+measurement rather than assigning control heights; padding and spacing remain
+explicit layout choices.
 Type in the TextField, open the ComboBox, and click **Test tap** to increase the
-visible count. The callback records the count, and the Screen’s `update`
-changes the mounted Label and marks its layout dirty. The explicit rebuild flag
-lets the Screen keep its mounted TextField, ComboBox and Button through ordinary
-updates. `handle_input` leaves event handling to the framework.
+visible count. `mount` installs one Flex column and its five children in order;
+only the changing status Label requests a captured handle. `WidgetTree` owns
+all five controls. The stored `WidgetHandle<Label>` identifies this installation;
+it is not a Label reference and does not keep a removed control alive.
+
+The callback records pending intent without borrowing the Screen or tree.
+`flush_pending_actions` drains it into the Screen-owned `tap_count`, and
+`update` projects a changed count with `set_label_text`. Equal counts skip
+formatting. The checked operation moves the formatted String into the same
+Label, reports layout (including paint) and leaves frame execution to the
+framework. Equal Label bytes would return `Ok(false)` without a setter or new
+effects; changed bytes return `Ok(true)`. The numeric guard advances only after
+the call succeeds.
+
+The `expect` calls assert the fixed recipe, checked counter bounds and current
+status mount. A removable view must instead handle expected retirement as
+explained in [typed access](data-and-update-patterns.md#current-source-update-a-mounted-widget).
+The explicit rebuild flag retains TextField input, ComboBox selection and the
+Button through count updates. A requested rebuild creates new controls and
+captures a fresh status handle, initializing its count from the Screen.
+`handle_input` leaves ordinary event handling to the framework.
 
 #### Run it in a browser
 
@@ -675,6 +683,44 @@ cargo run --locked -p halcyon-rs --example treeview_basic
 ```
 
 The three examples compiled and linked under Halcyon `0.270.2-beta` on Apple Silicon. This does not establish GUI interaction or support on other platforms. The existing [advanced ListView](../../examples/listview.rs) and [TreeView](../../examples/treeview.rs) remain separate stress demonstrations.
+
+## Published-package qualification (2026-12-10)
+
+This qualification uses the final Regular-size starter above in an external application
+created from the four literal files,
+with no Halcyon checkout dependency, dependency patches or copied lockfile.
+Its own `cargo generate-lockfile` and locked metadata resolved
+`halcyon-rs` **0.280.0-beta** from crates.io; the starter itself was the only
+local package. The [registry record](https://crates.io/api/v1/crates/halcyon-rs/0.280.0-beta)
+reported the version as non-yanked. The downloaded archive SHA-256 was
+`6416a6a13d4306d509486369e1c270ba6dfe273b535de7a91c1004a414253cc7`,
+and its recorded Git revision was `6c4872ede0155f58d8d5090e35f097640e52efc4`.
+The application selected `wgpu` 31.0.1, native `winit` 0.30.12, Web
+`halcyon-winit` 0.30.14, `wasm-bindgen` 0.2.127 and `web-sys` 0.3.104.
+
+- **Native build and Button interaction:** the locked application built on
+  Apple Silicon macOS 27.2 with Rust/Cargo 1.100.1 and Xcode 27.2.
+  `cargo run --locked --bin halcyon-starter` presented the actual 440 × 320
+  logical-pixel client with all five controls at their natural sizes.
+  One automated native Button click changed `Test tap count: 0` to
+  `Test tap count: 1` in the same window. The application closed normally
+  with exit 0. Native input coverage here is limited to that Button.
+- **Web build and runtime:** the locked WASM command above passed with CMake
+  4.5.1, and the matching `wasm-bindgen` 0.2.127 exported the library. A loopback
+  server served that export to an isolated headless desktop WebGPU browser
+  (engine version 159.0.8154.59), with a configured canvas at 440 × 320 and DPR 1.
+  Browser-protocol keyboard events displayed `hello λ`; mouse input selected
+  **Option 2** and one Button activation displayed `Test tap count: 1`.
+  The controls used their natural Regular measurements, and the text and
+  selection remained visible through the counter update.
+  The starter's error panel stayed hidden and empty, with no page exception
+  or reported WebGPU error. The browser closed normally and the local server
+  was stopped.
+
+These are agent-driven desktop checks, not physical input, scanout or a human
+usability study. Windows, Linux, mobile and other browser runtimes were not
+qualified here. The earlier dated results below retain their original package
+and source versions independently of this 0.280.0-beta run.
 
 ## Registry qualification (2026-11-29)
 

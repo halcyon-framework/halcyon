@@ -2,8 +2,8 @@
 doc-id: halcyon-guide-index
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 0a633294d43dbc8ccc9df9c7bda3baf1dc600357
-verified-at: 2026-11-22
+halcyon-revision: 6c4872ede0155f58d8d5090e35f097640e52efc4
+verified-at: 2026-12-10
 governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-309
@@ -58,7 +58,8 @@ architecture and never silently resolves contradictions.
   begins with the complete current-source native counter, a separate Cargo
   application and an explanation of its state, mount, callback settlement and
   retained update. The [published-package recipe](getting-started.md#published-package-native-and-web)
-  retains its pinned crates.io dependency and native/Web commands.
+  uses exactly published 0.280.0-beta with the same typed construction and
+  checked projection, qualified separately for native and Web.
 - **Update a mounted control in current source.** [Typed widget access](data-and-update-patterns.md#current-source-update-a-mounted-widget)
   shows checked Label and TextField updates, scoped effects and dynamic target
   retirement using the complete Hello World counter and retained editors.
@@ -103,10 +104,14 @@ architecture and never silently resolves contradictions.
   `audits/contradictions.md`. Private historical audit sources are not distributed.
 
 The index navigation and FAQ retain their original Halcyon 0.270.2-beta
-source pins from 2026-11-22. The current-source first-application path uses
+source pins from 2026-11-22. The current-source first-application path retains
 `f575c417d5898663a3dee9a4c16c23c5ba872501` for the checked Label text update.
 [Getting started](getting-started.md#source-contract-and-qualification-scope)
 records the 2026-12-09 verification and the earlier native input run separately.
+The [published 0.280.0-beta qualification](getting-started.md#published-package-qualification-2026-12-10)
+uses registry source revision `6c4872ede0155f58d8d5090e35f097640e52efc4`:
+native Button/counter and Web text/choice/counter interaction using the
+default Regular controls' natural measurements.
 
 Getting Started also preserves the original 0.268.2-beta runtime source pin
 and the 0.270.2-beta source build and 0.270.3-beta release qualifications
@@ -126,10 +131,10 @@ reverification before supporting current implementation claims.
 
 | Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
-| `index.md` | first-class | source pin retained with scoped registry and current-source reading paths | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22, 2026-11-29 (registry path), 2026-12-09 (current-source path), 2026-12-10 (SplitPane preferences path) | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
+| `index.md` | first-class | published starter path with historical registry and current-source paths retained | `6c4872ede0155f58d8d5090e35f097640e52efc4` (published starter), `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` (original index) | 2026-12-10 (published starter and SplitPane preferences paths), 2026-12-09 (current-source path), 2026-11-29 (historical registry path), 2026-11-22 (original index) | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
 | `design-rationale.md` | first-class | rationale verified against governing sources; no full implementation requalification | `51beb5c3e5a1c86b3cc7b75e1c94cb4b4c9f6c71` | 2026-11-24 | SPEC-HAL-000/001/002/002A/010/018/266A/295/295A/309/354, SPEC-PM-000/001/027 | Original goals, design rationale, Constitution, extension boundaries, engineering lessons, and trade-offs |
-| `getting-started.md` | first-class | current-source native recipe, with separate historical qualifications | `f575c417d5898663a3dee9a4c16c23c5ba872501` (current source), `d89987d5e6547d90bd27696e40a4e2678e0f9112` (earlier native consumer), `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` (historical runtime), `85202ba1d138eca028c3ecdb363799c27cdceaeb` (registry scope) | 2026-12-09 (current source), 2026-12-04 (earlier consumer), 2026-11-22, 2026-11-24 and 2026-11-29 (historical scopes) | SPEC-HAL-002/011/018/309/398/400/406/407/408/410 | Complete native counter with checked text updates, with the published native/Web starter preserved |
+| `getting-started.md` | first-class | published typed starter with native Button/counter and Web text/choice/counter interaction; source and historical scopes retained | `6c4872ede0155f58d8d5090e35f097640e52efc4` (published 0.280.0-beta), `f575c417d5898663a3dee9a4c16c23c5ba872501` (source recipe), `d89987d5e6547d90bd27696e40a4e2678e0f9112` (earlier native consumer), `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` (historical runtime), `85202ba1d138eca028c3ecdb363799c27cdceaeb` (historical registry scope) | 2026-12-10 (published starter), 2026-12-09 (source recipe), 2026-12-04 (earlier consumer), 2026-11-22, 2026-11-24 and 2026-11-29 (historical scopes) | SPEC-HAL-002/011/018/309/398/400/406/407/408/410 | Published native/Web application with natural Regular controls, typed mount and checked counter projection, alongside the source counter and dated evidence |
 | `application-structure.md` | first-class | Scoped SplitPane preferences/TODO flow, native split-pane and editor-replacement walkthroughs alongside historical registry evidence | `4fa7be0b28ab6784e0bbcfe09456e909e7ddbbbd` (settled preferences/TODO); `370be7a969f43e377a82290928e7fe1bfa9f6957` (split panes); `978b3d442a5619b5fb3a8e94a6b24878dae70eb8` (editor replacement); `85202ba1d138eca028c3ecdb363799c27cdceaeb` (historical registry scope) | 2026-12-10 (settled preferences/TODO); 2026-12-07 (split panes); 2026-12-09 (editor replacement); 2026-11-29 (registry) | SPEC-HAL-002/018/260A/267/309/353/354/407/408/409 | Split panes, settled inspector proportions, safe editor replacement, provider order, drafts, shared native/Web source and parent mounting; Starter Kits deferred |
 | `multi-window-editors.md` | first-class | checked retained text verified separately from native window lifecycle | `3b3af11f4ccee84d1b92a55609d9801162b5c64d` (checked text projection), `5f0c51ec7e4f1b13c97dfc5b46e67687e9cac0b7` (adopted window contract base) | 2026-12-09 (text projection), 2026-12-05 (retained-window scope) | SPEC-HAL-002/020/087/101/148/151/154/161/162/163/207/248/309/328/354/406/407/408/409/410/411 | Native Experiment Editors, shared committed data and local retained drafts/lifecycle |
 | `faq.md` | first-class | source pin retained with updated registry guidance | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22, 2026-11-24 and 2026-11-29 (registry guidance) | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309; additional topic sources cited in FAQ | Common questions, project history, design rationale, founder and AI workflow, participation, sponsorship, licensing, security reporting, limitations and verification boundaries |
