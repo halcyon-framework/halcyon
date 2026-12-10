@@ -15,7 +15,21 @@ pub use create::create;
 pub const RUST: &str = "1.100.1";
 pub const HALCYON: &str = "0.280.0-beta";
 pub const CHECKSUM: &str = "6416a6a13d4306d509486369e1c270ba6dfe273b535de7a91c1004a414253cc7";
-pub const HELP: &str = "Local development command (unpublished)\n\ncreate <destination> --name <package> [--profile desktop] [--rust 1.100.1] [--halcyon 0.280.0-beta] [--offline]\n\nCreates a standalone desktop Cargo/Git project on Apple Silicon macOS.\nRequires the installed exact Rust/Cargo pair and Git; never installs, builds or launches an application.\n--help displays this command.";
+pub const HELP: &str = "Local development command (unpublished)\n\ncreate <destination> --name <package> [--profile desktop|web] [--rust 1.100.1] [--halcyon 0.280.0-beta] [--offline]\n\nCreates a standalone desktop or Web Cargo/Git project on Apple Silicon macOS.\nRequires the installed exact Rust/Cargo pair and Git; never installs, builds or launches an application.\n--help displays this command.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    Desktop,
+    Web,
+}
+impl fmt::Display for Profile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Desktop => "desktop",
+            Self::Web => "web",
+        })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -65,7 +79,7 @@ pub(crate) type Result<T> = std::result::Result<T, CreateError>;
 pub struct CreateOptions {
     pub destination: PathBuf,
     pub name:        String,
-    pub profile:     String,
+    pub profile:     Profile,
     pub rust:        String,
     pub halcyon:     String,
     pub offline:     bool,
@@ -75,7 +89,7 @@ impl CreateOptions {
         Self {
             destination,
             name,
-            profile: "desktop".into(),
+            profile: Profile::Desktop,
             rust: RUST.into(),
             halcyon: HALCYON.into(),
             offline: false,
@@ -83,9 +97,6 @@ impl CreateOptions {
     }
     pub(crate) fn validate(&self) -> Result<()> {
         let invalid = |message| CreateError::new(ErrorKind::Arguments, None, message);
-        if self.profile != "desktop" {
-            return Err(invalid("only profile desktop is admitted"));
-        }
         if self.rust != RUST || self.halcyon != HALCYON {
             return Err(invalid("only Rust/Cargo 1.100.1 with registry Halcyon 0.280.0-beta is qualified"));
         }
@@ -96,6 +107,13 @@ impl CreateOptions {
             ));
         }
         Ok(())
+    }
+
+    pub(crate) fn target_name(&self) -> String {
+        match self.profile {
+            Profile::Desktop => self.name.clone(),
+            Profile::Web => self.name.replace('-', "_"),
+        }
     }
 }
 
@@ -139,7 +157,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             .ok_or_else(|| bad(format!("missing value for {flag}")))?;
         match flag {
             "--name" => options.name = value.into(),
-            "--profile" => options.profile = value.into(),
+            "--profile" => {
+                options.profile = match value {
+                    "desktop" => Profile::Desktop,
+                    "web" => Profile::Web,
+                    _ => return Err(bad("only profile desktop or web is admitted")),
+                };
+            }
             "--rust" => options.rust = value.into(),
             "--halcyon" => options.halcyon = value.into(),
             _ => unreachable!(),
@@ -160,6 +184,8 @@ pub struct CreatedProject {
     pub rust:    String,
     pub cargo:   String,
     pub halcyon: String,
+    pub profile: Profile,
+    pub target:  String,
 }
 
 pub fn shell_quote(value: &OsStr) -> String {
@@ -167,6 +193,26 @@ pub fn shell_quote(value: &OsStr) -> String {
 }
 
 pub(crate) fn render(options: &CreateOptions) -> Vec<(&'static str, Vec<u8>)> {
+    if options.profile == Profile::Web {
+        let target = options.target_name();
+        let manifest = include_str!("../templates/web/Cargo.toml")
+            .replace("name = \"halcyon-starter\"", &format!("name = {}", toml::Value::String(options.name.clone())))
+            .replace("name = \"halcyon_starter\"", &format!("name = {}", toml::Value::String(target.clone())));
+        return vec![
+            (".gitignore", include_bytes!("../templates/desktop/.gitignore").to_vec()),
+            ("Cargo.toml", manifest.into_bytes()),
+            ("rust-toolchain.toml", include_bytes!("../templates/desktop/rust-toolchain.toml").to_vec()),
+            ("src/app.rs", include_bytes!("../templates/desktop/src/app.rs").to_vec()),
+            ("src/lib.rs", include_bytes!("../templates/web/src/lib.rs").to_vec()),
+            (
+                "index.html",
+                include_str!("../templates/web/index.html")
+                    .replace("halcyon_starter.js", &format!("{target}.js"))
+                    .into_bytes(),
+            ),
+            ("README.md", include_str!("../templates/web/README.md").replace("halcyon_starter", &target).into_bytes()),
+        ];
+    }
     let manifest = include_str!("../templates/desktop/Cargo.toml").replacen(
         "name = \"halcyon-starter\"",
         &format!("name = {}", toml::Value::String(options.name.clone())),
@@ -198,7 +244,7 @@ mod tests {
     fn adapter_refuses_duplicate_unknown_and_unqualified_inputs() {
         for args in [
             vec!["create", "new", "--name", "ok", "--offline", "--offline"],
-            vec!["create", "new", "--name", "ok", "--profile", "web"],
+            vec!["create", "new", "--name", "ok", "--profile", "mobile"],
             vec!["create", "new", "--name", "ok", "--halcyon", "0.274.0-beta"],
             vec!["create", "new", "--name", "bad/name"],
             vec!["create", "new", "--other", "ok"],

@@ -78,6 +78,45 @@ fn workspace(root: &Path, excluded: bool) {
 }
 
 #[test]
+fn web_profile_emits_a_matching_library_html_and_shared_app_without_native_output() {
+    let root = tempfile::tempdir_in("/private/tmp").unwrap();
+    let destination = root.path().join("web-app");
+    let mut command = cli(&destination);
+    command.args(["--profile", "web"]);
+    let result = output(&mut command);
+    success(&result);
+    assert!(String::from_utf8_lossy(&result.stdout).contains("Profile: web"));
+    assert!(String::from_utf8_lossy(&result.stdout).contains("Export stem: fixture_app"));
+    assert!(!destination.join("src/main.rs").exists());
+    assert!(!destination.join("target").exists());
+    for path in ["src/app.rs", ".gitignore", "rust-toolchain.toml"] {
+        assert_eq!(fs::read(destination.join(path)).unwrap(), fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("templates/desktop").join(path)).unwrap());
+    }
+    assert_eq!(fs::read(destination.join("src/lib.rs")).unwrap(), include_bytes!("../templates/web/src/lib.rs"));
+    assert!(
+        fs::read_to_string(destination.join("index.html"))
+            .unwrap()
+            .contains("import('./fixture_app.js')")
+    );
+    let readme = fs::read_to_string(destination.join("README.md")).unwrap();
+    assert!(readme.contains("--out-name fixture_app target/wasm32-unknown-unknown/debug/fixture_app.wasm"));
+    let metadata = cargo_metadata(&destination);
+    let package = &metadata["packages"][0];
+    assert_eq!(package["name"], "fixture-app");
+    assert_eq!(package["targets"].as_array().unwrap().len(), 1);
+    assert_eq!(package["targets"][0]["name"], "fixture_app");
+    assert_eq!(package["targets"][0]["kind"], serde_json::json!(["cdylib", "rlib"]));
+    let manifest: toml::Value = toml::from_str(&fs::read_to_string(destination.join("Cargo.toml")).unwrap()).unwrap();
+    assert_eq!(manifest["dependencies"]["halcyon-rs"].as_str(), Some("=0.280.0-beta"));
+    let wasm = &manifest["target"]["cfg(target_arch = \"wasm32\")"]["dependencies"];
+    assert_eq!(wasm["wasm-bindgen"].as_str(), Some("=0.2.127"));
+    assert_eq!(wasm["web-sys"]["version"].as_str(), Some("=0.3.104"));
+    success(&git(&destination, &["diff", "--cached", "--exit-code"]));
+    assert!(git(&destination, &["remote"]).stdout.is_empty());
+    assert!(!git(&destination, &["rev-parse", "--verify", "HEAD"]).status.success());
+}
+
+#[test]
 fn creates_a_complete_independent_registry_project_and_empty_git_repository() {
     let root = tempfile::tempdir_in("/private/tmp").unwrap();
     let destination = root.path().join("fresh-app");
@@ -121,7 +160,7 @@ fn preexisting_and_broken_link_destinations_and_invalid_requests_are_read_only()
     refused(&output(&mut cli(&link)), "already exists");
     assert_eq!(tree(root.path()), before);
     for flag in [
-        vec!["--profile", "web"],
+        vec!["--profile", "mobile"],
         vec!["--rust", "1.99.0"],
         vec!["--halcyon", "0.274.0-beta"],
         vec!["--profile", "desktop", "--profile", "desktop"],

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Local Web Create** - Create an independent published-package Web application with a matching Cargo library, browser export and shared starter UI.
+
 - **Local desktop Create** - Create an independent Cargo/Git application with exact published Halcyon pins, checked workspace isolation and no-replace publication.
 
 - **Desktop application template** - Add a standalone native starter pinned to registry Halcyon 0.280.0-beta.

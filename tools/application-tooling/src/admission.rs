@@ -206,12 +206,17 @@ pub(crate) fn check_project(metadata: &Value, path: &Path, options: &CreateOptio
         return Err(bad("unexpected local package identity or path dependency"));
     }
     let targets = local[0]["targets"].as_array().ok_or_else(|| bad("missing target inventory"))?;
+    let (kind, source) = match options.profile {
+        crate::Profile::Desktop => (serde_json::json!(["bin"]), "src/main.rs"),
+        crate::Profile::Web => (serde_json::json!(["cdylib", "rlib"]), "src/lib.rs"),
+    };
     if targets.len() != 1
-        || targets[0]["name"].as_str() != Some(&options.name)
-        || targets[0]["kind"] != serde_json::json!(["bin"])
-        || targets[0]["src_path"].as_str() != path.join("src/main.rs").to_str()
+        || targets[0]["name"].as_str() != Some(&options.target_name())
+        || targets[0]["kind"] != kind
+        || targets[0]["crate_types"] != kind
+        || targets[0]["src_path"].as_str() != path.join(source).to_str()
     {
-        return Err(bad("unexpected binary target/source; no target fallback"));
+        return Err(bad("unexpected profile target/source; no target fallback"));
     }
     Ok(())
 }

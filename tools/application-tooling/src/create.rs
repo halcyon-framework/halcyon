@@ -57,6 +57,8 @@ impl Plan {
             rust:    RUST.into(),
             cargo:   RUST.into(),
             halcyon: HALCYON.into(),
+            profile: self.options.profile,
+            target:  self.options.target_name(),
         })
     }
 }
