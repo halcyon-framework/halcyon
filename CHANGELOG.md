@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TODO inspector proportions** - Preserve settled pane preferences across inspector close and reopen while keeping the authored reset and discarding unfinished or cancelled drags.
+
 - **SplitPane ratio preferences** - Read settled width and height preferences and seed a new split without changing its authored reset or saving a cancelled drag.
 
 - **Relative pointer cancellation** - Drop buffered relative motion before focus-loss settlement, without changing ordinary pointer and touch ordering.

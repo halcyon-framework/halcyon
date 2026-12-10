@@ -38,7 +38,7 @@ use halcyon::{
     },
     widgets::{
         list_view::{ListView, RowId},
-        split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy},
+        split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy, SplitPaneRatios},
         tabular_view::{
             data_adapter::{OrderRevision, SortOperation},
             intents::SortDirection,
@@ -46,10 +46,11 @@ use halcyon::{
         tree_view::TreeView,
     },
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+#[cfg(test)]
+use std::cell::Cell;
+use std::{cell::RefCell, rc::Rc};
+
+const INSPECTOR_INITIAL_RATIO: f32 = 0.634;
 
 const VISIBLE_DIVIDER: SplitPaneInteractionPolicy = SplitPaneInteractionPolicy {
     divider_visibility: SplitPaneDividerVisibility::OnInteraction,
@@ -82,7 +83,7 @@ struct Mounted {
     project_focus:          Option<u64>,
     task_region:            WidgetHandle<dyn Widget>,
     task_pane:              WidgetHandle<Flex>,
-    task_split_ratio:       Rc<Cell<f32>>,
+    task_split_ratios:      SplitPaneRatios,
     tasks:                  ListViewMount<TaskSource>,
     order_input:            u64,
     order_revision:         Option<OrderRevision>,
@@ -120,6 +121,11 @@ impl Mounted {
             self.new_inspector_commands = None;
             if let Some(inspector) = self.inspector.take() {
                 let region = tree.resolve_widget(&self.task_region).expect("current task region");
+                let split = tree.widget_handle::<SplitPane>(region).expect("current task/inspector split");
+                self.task_split_ratios = tree
+                    .read_widget(&split, SplitPane::preferred_ratios)
+                    .expect("current task/inspector preferences")
+                    .expect("valid task/inspector preferences");
                 let form = tree.resolve_widget(&inspector.root).expect("current inspector root");
                 tree.replace_widget_only(region, Box::new(Flex::column()));
                 self.task_region = tree.widget_handle::<Flex>(region).expect("restored task column").erase();
@@ -133,16 +139,15 @@ impl Mounted {
         if self.inspector.is_none() {
             let region = tree.resolve_widget(&self.task_region).expect("current task region");
             let inspector = TaskForm::mount(tree, region, model, id);
-            let ratio = Rc::clone(&self.task_split_ratio);
             let task_pane = tree.resolve_widget(&self.task_pane).expect("current task pane");
             let form = tree.resolve_widget(&inspector.root).expect("new inspector root");
             let split = SplitPane::horizontal(task_pane, form)
                 .with_compact_gutter(true)
-                .initial_ratio(ratio.get())
+                .initial_ratio(INSPECTOR_INITIAL_RATIO)
+                .with_preferred_ratios(self.task_split_ratios)
                 .leading_min(410.0)
                 .trailing_min(300.0)
-                .with_interaction_policy(VISIBLE_DIVIDER)
-                .on_ratio_changed(move |value| ratio.set(value));
+                .with_interaction_policy(VISIBLE_DIVIDER);
 
             tree.replace_widget_only(region, Box::new(split));
             self.task_region = tree.widget_handle::<SplitPane>(region).expect("task/inspector split").erase();
@@ -863,7 +868,7 @@ impl Screen for TodoScreen {
             project_focus: None,
             task_region: right.erase(),
             task_pane,
-            task_split_ratio: Rc::new(Cell::new(0.634)),
+            task_split_ratios: SplitPaneRatios::new(INSPECTOR_INITIAL_RATIO, INSPECTOR_INITIAL_RATIO).expect("valid authored inspector ratios"),
             tasks,
             order_input: 0,
             order_revision: None,
@@ -1635,5 +1640,271 @@ mod context_tests {
         flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.inspected.is_none());
         assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
+
+        use halcyon::{
+            core::{
+                app::{EngineTicker, layout_tree},
+                event::{InteractionDomains, PointerButton, PointerDevice, PointerId, WindowId},
+                event_router::EventRouter,
+                layout::Constraints,
+                math::{RectF, Size},
+                rect_authority::LayoutAuthorityGuard,
+                theme::Theme,
+                widget_tree::WidgetAccessError,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            runtime::binding_registry::BindingRegistry,
+        };
+        use std::time::{Duration, Instant};
+
+        fn split_handle(todo: &TodoScreen, tree: &WidgetTree) -> WidgetHandle<SplitPane> {
+            let region = tree.resolve_widget(&todo.mounted.as_ref().unwrap().task_region).unwrap();
+            tree.widget_handle(region).unwrap()
+        }
+
+        fn preferences(tree: &WidgetTree, split: &WidgetHandle<SplitPane>) -> halcyon::widgets::split_pane::SplitPaneRatios {
+            tree.read_widget(split, SplitPane::preferred_ratios).unwrap().unwrap()
+        }
+
+        fn panels(tree: &WidgetTree, split: &WidgetHandle<SplitPane>) -> (RectF, RectF) {
+            let (leading, trailing) = tree.read_widget(split, |split| (split.leading, split.trailing)).unwrap();
+            (tree.get_rect(leading).unwrap(), tree.get_rect(trailing).unwrap())
+        }
+
+        fn seam(tree: &WidgetTree, split: &WidgetHandle<SplitPane>) -> Point {
+            let leading = tree.read_widget(split, |split| split.leading).unwrap();
+            let rect = tree.get_absolute_paint_rect(leading).unwrap();
+            Point::new(rect.right(), rect.y + rect.height * 0.5)
+        }
+
+        struct SplitInput {
+            text:     FontManagerTextEngine,
+            ticker:   EngineTicker,
+            start:    Instant,
+            frame:    u64,
+            router:   EventRouter,
+            domains:  InteractionDomains,
+            bindings: BindingRegistry,
+        }
+
+        impl SplitInput {
+            fn layout(&mut self, tree: &mut WidgetTree, root: NodeId, theme: &Theme, width: f32) {
+                self.ticker.begin_frame_at(self.start + Duration::from_millis(self.frame * 16));
+                self.frame += 1;
+                tree.mark_layout_dirty(root);
+                {
+                    let _layout = LayoutAuthorityGuard::enter();
+                    layout_tree(tree, root, Constraints::tight(Size::new(width, 900.0)), theme, &mut self.text, None);
+                }
+                self.router.sync_focus_scopes(tree, &[root], self.domains.primary_state_mut());
+            }
+
+            fn route(&mut self, tree: &mut WidgetTree, root: NodeId, event: FusedInputEvent) {
+                self.router
+                    .route_input_event(tree, event, Some(root), &mut self.text, None, self.domains.primary_state_mut(), &mut self.bindings);
+            }
+
+            fn down(&mut self, tree: &mut WidgetTree, root: NodeId, pos: Point, click_count: u8) {
+                self.route(
+                    tree,
+                    root,
+                    FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count,
+                    },
+                );
+            }
+
+            fn up(&mut self, tree: &mut WidgetTree, root: NodeId, pos: Point) {
+                self.route(
+                    tree,
+                    root,
+                    FusedInputEvent::PointerUp {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                    },
+                );
+            }
+
+            fn drag(&mut self, tree: &mut WidgetTree, root: NodeId, split: &WidgetHandle<SplitPane>, delta: f32) -> Point {
+                let origin = seam(tree, split);
+                let current = Point::new(origin.x + delta, origin.y);
+                self.down(tree, root, origin, 1);
+                assert_eq!(
+                    self.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE),
+                    tree.widget_id_for_node(tree.resolve_widget(split).unwrap())
+                );
+                self.route(
+                    tree,
+                    root,
+                    FusedInputEvent::DragUpdate {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        origin,
+                        current,
+                        delta: (delta, 0.0),
+                        button: PointerButton::Primary,
+                    },
+                );
+                current
+            }
+
+            fn escape(&mut self, tree: &mut WidgetTree, root: NodeId) {
+                self.route(
+                    tree,
+                    root,
+                    FusedInputEvent::KeyDown {
+                        window_id:    WindowId::PRIMARY,
+                        time:         Instant::now(),
+                        key_code:     KeyCode::Escape,
+                        physical_key: PhysicalKeyCode::Unknown,
+                        reservation:  None,
+                        modifiers:    Modifiers::default(),
+                        repeat:       false,
+                    },
+                );
+                self.route(
+                    tree,
+                    root,
+                    FusedInputEvent::KeyUp {
+                        window_id:    WindowId::PRIMARY,
+                        time:         Instant::now(),
+                        key_code:     KeyCode::Escape,
+                        physical_key: PhysicalKeyCode::Unknown,
+                        reservation:  None,
+                        modifiers:    Modifiers::default(),
+                    },
+                );
+                assert!(self.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE).is_none());
+            }
+        }
+
+        let mount = todo.mounted.as_ref().unwrap();
+        let list = mount.tasks.handle().clone();
+        let body = mount.tasks.body_node(&tree).unwrap();
+        let body_identity = tree.widget_id_for_node(body).unwrap();
+        let task_pane = mount.task_pane.clone();
+        let retained_draft = todo.model.borrow().draft(focused).unwrap().clone();
+        tree.set_flex(tree.children(root)[0], FlexParams::flexible(1.0));
+        let start = Instant::now();
+        let mut input = SplitInput {
+            text: FontManagerTextEngine::new_with_system_ui(),
+            ticker: EngineTicker::new(start),
+            start,
+            frame: 0,
+            router: EventRouter::new(),
+            domains: InteractionDomains::new(),
+            bindings: BindingRegistry::new(),
+        };
+
+        todo.settle(&mut cx, Intent::Inspect(focused));
+        flush(&mut todo, &mut cx, &mut tree);
+        input.layout(&mut tree, root, &cx.app.theme, 1600.0);
+        let split = split_handle(&todo, &tree);
+        let authored = preferences(&tree, &split);
+        assert_eq!((authored.horizontal(), authored.vertical()), (0.634, 0.634));
+        let original = panels(&tree, &split);
+        let current = input.drag(&mut tree, root, &split, 80.0);
+        input.layout(&mut tree, root, &cx.app.theme, 1600.0);
+        assert_ne!(panels(&tree, &split), original);
+        assert_eq!(preferences(&tree, &split), authored, "a preview is not a settled preference");
+        input.up(&mut tree, root, current);
+        input.layout(&mut tree, root, &cx.app.theme, 1600.0);
+        let settled = preferences(&tree, &split);
+        let settled_geometry = panels(&tree, &split);
+        assert_ne!(settled.horizontal(), authored.horizontal());
+        assert_eq!(settled.vertical(), authored.vertical());
+        eprintln!("settled user preference: {settled:?}; panels {settled_geometry:?}");
+
+        todo.settle(&mut cx, Intent::ClearCurrent);
+        flush(&mut todo, &mut cx, &mut tree);
+        assert_eq!(tree.resolve_widget(&split), Err(WidgetAccessError::RetiredMount));
+        todo.settle(&mut cx, Intent::Inspect(focused));
+        flush(&mut todo, &mut cx, &mut tree);
+        input.layout(&mut tree, root, &cx.app.theme, 1600.0);
+        let reopened = split_handle(&todo, &tree);
+        assert_ne!(reopened, split);
+        assert_eq!(preferences(&tree, &reopened), settled);
+        assert_eq!(panels(&tree, &reopened), settled_geometry);
+
+        let reset = seam(&tree, &reopened);
+        input.down(&mut tree, root, reset, 2);
+        input.up(&mut tree, root, reset);
+        input.layout(&mut tree, root, &cx.app.theme, 1600.0);
+        eprintln!("reopened reset preference: {:?}; panels {:?}", preferences(&tree, &reopened), panels(&tree, &reopened));
+        assert_eq!(preferences(&tree, &reopened), authored, "reopening must not replace the authored reset with a saved user preference");
+        assert_eq!(panels(&tree, &reopened), original);
+
+        let current = input.drag(&mut tree, root, &reopened, 70.0);
+        input.layout(&mut tree, root, &cx.app.theme, 1600.0);
+        assert_ne!(panels(&tree, &reopened), original);
+        assert_eq!(preferences(&tree, &reopened), authored);
+        input.layout(&mut tree, root, &cx.app.theme, 1000.0);
+        assert_ne!(panels(&tree, &reopened), original);
+        input.escape(&mut tree, root);
+        assert_eq!(preferences(&tree, &reopened), authored);
+        input.layout(&mut tree, root, &cx.app.theme, 1000.0);
+        let constrained = panels(&tree, &reopened);
+        assert_eq!(constrained.1.width, 300.0);
+        let authored_width = authored.horizontal() * (constrained.0.width + constrained.1.width);
+        assert!(authored_width > constrained.0.width, "the restored preference must be constrained by the real trailing minimum");
+        eprintln!("cancelled at the real minimum: panels {constrained:?}; authored first-pane share {authored_width}");
+        input.up(&mut tree, root, current);
+        input.layout(&mut tree, root, &cx.app.theme, 1600.0);
+        assert_eq!(panels(&tree, &reopened), original);
+        todo.settle(&mut cx, Intent::ClearCurrent);
+        flush(&mut todo, &mut cx, &mut tree);
+        assert_eq!(tree.resolve_widget(&reopened), Err(WidgetAccessError::RetiredMount));
+        todo.settle(&mut cx, Intent::Inspect(focused));
+        flush(&mut todo, &mut cx, &mut tree);
+        input.layout(&mut tree, root, &cx.app.theme, 1600.0);
+        let after_cancel = split_handle(&todo, &tree);
+        assert_eq!(preferences(&tree, &after_cancel), authored);
+        assert_eq!(panels(&tree, &after_cancel), original);
+        eprintln!("cancelled narrow-layout preference restored: {:?}; panels {:?}", preferences(&tree, &after_cancel), panels(&tree, &after_cancel));
+
+        let current = input.drag(&mut tree, root, &after_cancel, 100.0);
+        input.layout(&mut tree, root, &cx.app.theme, 1600.0);
+        assert_ne!(panels(&tree, &after_cancel), original);
+        assert_eq!(preferences(&tree, &after_cancel), authored);
+        todo.settle(&mut cx, Intent::ClearCurrent);
+        flush(&mut todo, &mut cx, &mut tree);
+        assert_eq!(tree.resolve_widget(&after_cancel), Err(WidgetAccessError::RetiredMount));
+        input.up(&mut tree, root, current);
+        todo.settle(&mut cx, Intent::Inspect(focused));
+        flush(&mut todo, &mut cx, &mut tree);
+        input.layout(&mut tree, root, &cx.app.theme, 1600.0);
+        let after_unfinished = split_handle(&todo, &tree);
+        assert_eq!(preferences(&tree, &after_unfinished), authored);
+        assert_eq!(panels(&tree, &after_unfinished), original);
+        eprintln!("unfinished gesture excluded: {:?}; panels {:?}", preferences(&tree, &after_unfinished), panels(&tree, &after_unfinished));
+        assert!(
+            input
+                .domains
+                .primary_state()
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE)
+                .is_none()
+        );
+
+        let mount = todo.mounted.as_ref().unwrap();
+        assert_eq!(mount.tasks.handle(), &list);
+        assert_eq!(mount.tasks.body_node(&tree).unwrap(), body);
+        assert_eq!(tree.widget_id_for_node(body), Some(body_identity));
+        assert_eq!(mount.task_pane, task_pane);
+        assert!(tree.resolve_widget(&list).is_ok());
+        assert!(tree.resolve_widget(&task_pane).is_ok());
+        assert_eq!(todo.model.borrow().draft(focused), Some(&retained_draft));
+        todo.settle(&mut cx, Intent::ClearCurrent);
+        flush(&mut todo, &mut cx, &mut tree);
+        assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
+        assert_eq!(todo.model.borrow().draft(focused), Some(&retained_draft));
     }
 }
