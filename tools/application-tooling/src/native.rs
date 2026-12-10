@@ -1,0 +1,178 @@
+use crate::{CreateError as Error, ErrorKind as Kind, Result};
+use std::{
+    ffi::CString,
+    fs::{self, File, OpenOptions},
+    io::Write,
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+            process::CommandExt,
+        },
+    },
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Identity {
+    pub device: u64,
+    pub inode:  u64,
+    pub mode:   u32,
+}
+impl Identity {
+    pub fn of(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode:  metadata.ino(),
+            mode:   metadata.mode(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Directory {
+    pub path:     PathBuf,
+    pub file:     File,
+    pub identity: Identity,
+}
+impl Directory {
+    pub fn open(path: &Path) -> Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)
+            .map_err(|e| Error::new(Kind::Destination, Some(path.to_path_buf()), e.to_string()))?;
+        let identity = Identity::of(
+            &file
+                .metadata()
+                .map_err(|e| Error::new(Kind::Destination, Some(path.to_path_buf()), e.to_string()))?,
+        );
+        Ok(Self {
+            path: path.to_path_buf(),
+            file,
+            identity,
+        })
+    }
+    pub fn unchanged(&self) -> bool {
+        fs::symlink_metadata(&self.path).is_ok_and(|m| m.is_dir() && Identity::of(&m) == self.identity)
+    }
+    pub fn create_directory(&self, name: &str) -> Result<Self> {
+        let name_c = CString::new(name).map_err(|e| Error::new(Kind::Write, Some(self.path.clone()), e.to_string()))?;
+        // The exclusive directory is created relative to the already bound parent.
+        if unsafe { libc::mkdirat(self.file.as_raw_fd(), name_c.as_ptr(), 0o700) } != 0 {
+            return Err(Error::new(Kind::Write, Some(self.path.join(name)), std::io::Error::last_os_error().to_string()));
+        }
+        let fd = unsafe { libc::openat(self.file.as_raw_fd(), name_c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(Error::new(Kind::Write, Some(self.path.join(name)), "created directory could not be opened safely; retained this path"));
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        let identity = Identity::of(
+            &file
+                .metadata()
+                .map_err(|e| Error::new(Kind::Write, Some(self.path.join(name)), e.to_string()))?,
+        );
+        Ok(Self {
+            path: self.path.join(name),
+            file,
+            identity,
+        })
+    }
+    pub fn write_new(&self, name: &str, data: &[u8]) -> Result<()> {
+        let name_c = CString::new(name).map_err(|e| Error::new(Kind::Write, Some(self.path.clone()), e.to_string()))?;
+        let fd = unsafe {
+            libc::openat(self.file.as_raw_fd(), name_c.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o644)
+        };
+        if fd < 0 {
+            return Err(Error::new(Kind::Write, Some(self.path.join(name)), std::io::Error::last_os_error().to_string()));
+        }
+        let mut file = unsafe { File::from_raw_fd(fd) };
+        file.write_all(data)
+            .and_then(|_| file.sync_all())
+            .map_err(|e| Error::new(Kind::Write, Some(self.path.join(name)), e.to_string()))
+    }
+    pub fn output(&self, command: &mut Command) -> std::io::Result<Output> {
+        let fd = self.file.as_raw_fd();
+        // Only fchdir runs between fork and exec. This borrow keeps the bound fd live.
+        unsafe {
+            command.pre_exec(move || if libc::fchdir(fd) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
+        }
+        command.output()
+    }
+    pub fn retained_path(&self) -> PathBuf {
+        #[cfg(target_os = "macos")]
+        {
+            let mut buffer = vec![0u8; libc::PATH_MAX as usize];
+            if unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } == 0 {
+                let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
+                return PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..end]));
+            }
+        }
+        self.path.clone()
+    }
+}
+
+pub(crate) fn absent(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::new(Kind::Destination, Some(path.to_path_buf()), e.to_string())),
+        Ok(_) => Err(Error::new(
+            Kind::Destination,
+            Some(path.to_path_buf()),
+            "an entry already exists, including directories and links; Create never replaces or adopts it",
+        )),
+    }
+}
+
+pub(crate) fn publish(source: &Directory, name: &str, destination: &Directory, final_name: &std::ffi::OsStr) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn renameatx_np(
+                from: libc::c_int,
+                source: *const libc::c_char,
+                to: libc::c_int,
+                destination: *const libc::c_char,
+                flags: libc::c_uint,
+            ) -> libc::c_int;
+        }
+        let source_name = CString::new(name).map_err(|e| Error::new(Kind::Publication, Some(source.path.clone()), e.to_string()))?;
+        let destination_name = CString::new(final_name.as_bytes()).map_err(|e| Error::new(Kind::Publication, Some(destination.path.clone()), e.to_string()))?;
+        // Darwin SDK RENAME_EXCL. No ordinary rename or replacement fallback.
+        if unsafe { renameatx_np(source.file.as_raw_fd(), source_name.as_ptr(), destination.file.as_raw_fd(), destination_name.as_ptr(), 0x0000_0004) } == 0 {
+            return Ok(());
+        }
+        return Err(Error::new(
+            Kind::Publication,
+            Some(destination.path.join(final_name)),
+            format!("kernel no-replace publication refused: {}", std::io::Error::last_os_error()),
+        ));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (source, name, destination, final_name);
+        Err(Error::new(Kind::Host, None, "Darwin no-replace primitive unavailable"))
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+    #[test]
+    fn no_replace_boundary_preserves_a_concurrent_empty_directory_and_our_stage() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = Directory::open(temp.path()).unwrap();
+        let stage = parent.create_directory("stage").unwrap();
+        stage.write_new("ours", b"ours").unwrap();
+        // Another writer wins after admission, at the real publication boundary.
+        let concurrent = parent.create_directory("final").unwrap();
+        let identity = concurrent.identity;
+        assert_eq!(publish(&parent, "stage", &parent, OsStr::new("final")).unwrap_err().kind, Kind::Publication);
+        assert_eq!(Identity::of(&fs::metadata(temp.path().join("final")).unwrap()), identity);
+        assert!(fs::read_dir(temp.path().join("final")).unwrap().next().is_none());
+        assert_eq!(fs::read(temp.path().join("stage/ours")).unwrap(), b"ours");
+    }
+}

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Local desktop Create** - Create an independent Cargo/Git application with exact published Halcyon pins, checked workspace isolation and no-replace publication.
+
 - **Desktop application template** - Add a standalone native starter pinned to registry Halcyon 0.280.0-beta.
 
 - **Hosted TODO navigation** - Leave a retired task view without a crash while preserving context-menu cleanup on a live view.
