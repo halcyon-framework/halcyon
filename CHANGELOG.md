@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Checkbox and radio activation** - Toggle checkboxes and select radio options on the primary press, without another action on release. Touch still activates on a confirmed tap.
+
 ## [0.280.0-beta] — 2026-12-10
 
 - **TODO inspector proportions** - Preserve settled pane preferences across inspector close and reopen while keeping the authored reset and discarding unfinished or cancelled drags.

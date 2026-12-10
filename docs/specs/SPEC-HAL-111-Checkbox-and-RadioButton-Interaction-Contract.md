@@ -47,7 +47,7 @@ All other fields are transient or modifier states.
 **INV-S2 — Active is Transient**
 
 `active` is transient and MUST NOT survive cancellation.
-When pointer exits bounds during press, or activation is otherwise cancelled, `active` resets to `false`.
+Release or cancellation clears the transient press. For a captured direct press, leaving the hit region alone does not undo the committed value or end the capture lifecycle.
 
 **INV-S3 — Focused is Orthogonal to Checked**
 
@@ -144,48 +144,40 @@ This stage defines **only** the semantic event surface.
 
 ### Pointer Lifecycle → Semantic Event Mapping
 
-| Pointer Event                                      | Condition                | Effect                                      |
-|----------------------------------------------------|--------------------------|---------------------------------------------|
-| `PointerDown` inside hit target                    | `disabled = false`       | Set `active = true`                         |
-| `PointerDown` inside hit target                    | `disabled = true`        | No effect                                   |
-| `PointerUp` inside hit target                      | `active = true`          | Emit `Activate`, set `active = false`       |
-| `PointerUp` inside hit target                      | `active = false`         | No effect                                   |
-| `PointerUp` outside hit target                     | `active = true`          | Emit `Cancel`, set `active = false`         |
-| `PointerCancel`                                    | `active = true`          | Emit `Cancel`, set `active = false`         |
-| Pointer leaves hit target while pressed            | `active = true`          | Emit `Cancel`, set `active = false`         |
+Here `PrimaryDown` means the first admitted direct primary-button press (mouse, trackpad click, or pen) on the current live target. The router's double/triple-click forms of a new press have the same meaning and are not separate activations for that press. A raw touch contact is not `PrimaryDown` for this contract. Its qualified Tap and pan arbitration remain governed by SPEC-HAL-397.
+
+| Pointer input | Condition | Effect |
+|---|---|---|
+| `PrimaryDown` | Enabled, inside the existing hit target, new press | Apply `Activate` immediately and keep the transient pressed presentation for the existing capture lifecycle |
+| Down without an admitted primary hit | Outside, disabled, non-primary, or duplicate of the same active press | No activation |
+| Move while pressed | Any position | No activation and no undo of the committed value |
+| Matching Up or cancellation | Inside or outside | End the transient press and capture, without activation or rollback |
+| Qualified Touch Tap | Admitted under SPEC-HAL-397 | Apply `Activate` once. Pending contact or pan/cancel does not mutate the value |
 
 ### Binding Invariants
 
-**INV-P1 — No Toggle on PointerDown**
+**INV-P1 - Single Toggle on PrimaryDown**
 
-`PointerDown` MUST NOT toggle `checked`.
-`PointerDown` only arms the widget by setting `active = true`.
+Each admitted direct press toggles exactly once through the existing semantic event. The new value and its one action/binding delta are observable before release. A duplicate Down of the same active press is not a second activation.
 
-**INV-P2 — Active Resets on All Cancellation Paths**
+**INV-P2 - Release and Cancellation Are Transient Only**
 
-`active` MUST reset to `false` on:
-* `PointerUp` outside hit target
-* `PointerCancel`
-* Pointer leaving hit target while pressed
+Matching Up, capture cancellation and existing focus-loss handling settle the transient presentation and release ownership at their existing boundary. None changes the checked value, emits a second delta, or rolls back the Down. A press that did not hit cannot acquire an activation by moving or releasing inside.
 
-No path may leave `active = true` after pointer release or cancellation.
+**INV-P3 - Pointer Interaction Through Semantic Events**
 
-**INV-P3 — Pointer Interaction Through Semantic Events**
+The input adapter maps the normalized event to the existing semantic reducer. The reducer does not receive raw pointer data. The visual press is transient and is not a second value authority.
 
-Pointer interaction MUST NOT bypass semantic events.
-The widget receives only `Activate` or `Cancel`, never raw pointer data.
+**INV-P4 - Direct Input Timing and Touch Arbitration**
 
-**INV-P4 — Device-Agnostic Behavior**
-
-Pointer behavior MUST be identical regardless of device type.
-Mouse, touch, pen, and stylus follow the same rules.
+Mouse, trackpad clicks and admitted pen primary presses use the same direct timing. Preserve the existing typed touch and keyboard paths, including touch's deferred qualification against pan.
 
 ### Forbidden (Explicitly Illegal)
 
-* **Drag-Based Toggling** — Moving pointer while pressed MUST NOT toggle
-* **Long-Press Activation** — Duration has no effect on activation
-* **Delayed Activation** — No time-based triggering
-* **Partial Activation** — PointerDown alone or hover alone MUST NOT activate
+* **Drag, Hover, Release or Cancel Toggling** - None of these input phases changes a direct press's value.
+* **Long-Press Activation** - Duration has no effect on activation.
+* **Delayed or Duplicate Activation** - Do not defer direct activation or commit again on Up.
+* **Unqualified Activation** - No activation from an outside, non-primary, disabled or unqualified touch press.
 * **Pointer Identity Inspection** — Widget MUST NOT see pointer ID, button, or device
 * **Pointer Position Tracking** — Widget MUST NOT see coordinates inside bounds
 
@@ -655,7 +647,7 @@ Visual state MUST NOT mutate logical state.
 An **activation** is a user action that may change logical state.
 
 Activation sources:
-* primary mouse button click
+* admitted direct primary-button press or a qualified Touch Tap
 * keyboard activation key
 * programmatic trigger
 
@@ -686,21 +678,9 @@ A radio button **may only transition from unselected → selected**.
 
 ### INV-A3 — Pointer Commit Timing
 
-Checkbox activation MUST occur on **pointer release**, not press.
+An admitted direct `PrimaryDown` on an enabled Checkbox MUST toggle immediately through its existing `Activate` path. A direct `PrimaryDown` on an enabled radio member MUST focus and select it immediately through its RadioGroup, extending the existing mouse-Down rule to other admitted direct primary-button presses. The group remains the sole selection owner. Reselecting the current member does not emit another selection delta.
 
-* Press inside → release inside → activate
-* Press inside → release outside → cancel
-* Press outside → release inside → no activation
-
-This prevents accidental toggles during drag.
-
-JC's owner policy change of 2026-10-06 supersedes release-to-select for
-RadioButton mouse input only. A primary mouse `PointerDown` on an enabled
-radio member MUST focus and select that member immediately through its
-RadioGroup. The group may retain its pressed visual until release or
-cancellation, but mouse `PointerUp` MUST NOT change selection or emit another
-selection delta. Release or cancellation does not undo the Down selection.
-Non-mouse pointer semantics remain unchanged.
+Both may keep their transient pressed feedback until Up or cancellation. Neither release nor cancellation changes or rolls back the value committed on Down. Pressing outside and releasing inside does not activate. Typed touch Tap, touch pan/cancel, keyboard mappings, programmatic changes, and hit geometry retain their existing authorities.
 
 ---
 
@@ -888,7 +868,8 @@ Checkbox/RadioButton MUST NOT:
 Any implementation MUST include tests for:
 
 * single-click toggle
-* press-drag-release cancellation (Checkbox); RadioButton mouse release/cancellation preserves the Down selection
+* immediate direct-primary Down value and action, including radio exclusivity, plus release inside/outside and capture cancellation without undo or a second action
+* non-primary/outside/disabled rejection and unchanged qualified touch Tap versus pan
 * keyboard activation
 * radio group exclusivity
 * arrow navigation

@@ -356,6 +356,7 @@ fn pointer_click_toggles_checked() {
 
     // Click inside bounds
     checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    assert!(checkbox.is_checked(), "PrimaryDown must commit before release");
     checkbox.handle_event(&make_pointer_up(10.0, 10.0), rect);
 
     assert!(checkbox.is_checked(), "Pointer click should toggle checked");
@@ -453,12 +454,13 @@ fn escape_clears_active_not_checked() {
     // Now press down (sets active)
     checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
     assert!(checkbox.state().active, "Active should be set on pointer down");
+    assert!(!checkbox.is_checked(), "the second press already toggled");
 
     // Press Escape
     checkbox.handle_event(&make_key_down(KeyCode::Escape), rect);
 
     assert!(!checkbox.state().active, "Escape should clear active");
-    assert!(checkbox.is_checked(), "Escape should NOT change checked");
+    assert!(!checkbox.is_checked(), "Escape should NOT change checked");
 }
 
 // ============================================================================
@@ -544,7 +546,7 @@ fn callback_not_called_on_focus() {
 }
 
 #[test]
-fn callback_not_called_on_cancel() {
+fn callback_not_called_again_on_outside_release() {
     let capture = EmissionCapture::new();
     let mut checkbox = Checkbox::new();
     checkbox.set_on_toggle_changed(capture.callback());
@@ -552,10 +554,12 @@ fn callback_not_called_on_cancel() {
 
     // Press down (sets active)
     checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
-    // Release outside (triggers cancel)
+    assert_eq!(capture.count(), 1);
+    // Release outside only settles the committed press.
     checkbox.handle_event(&make_pointer_up(200.0, 200.0), rect);
 
-    assert_eq!(capture.count(), 0, "Cancel should not emit");
+    assert_eq!(capture.count(), 1, "Release should not emit again");
+    assert!(checkbox.is_checked());
 }
 
 #[test]
@@ -616,7 +620,7 @@ fn no_double_emit_on_single_click() {
 }
 
 #[test]
-fn no_emit_on_repeated_pointer_down() {
+fn no_second_emit_on_repeated_pointer_down() {
     let capture = EmissionCapture::new();
     let mut checkbox = Checkbox::new();
     checkbox.set_on_toggle_changed(capture.callback());
@@ -627,7 +631,62 @@ fn no_emit_on_repeated_pointer_down() {
     checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
     checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
 
-    assert_eq!(capture.count(), 0, "Pointer down alone should not emit");
+    assert_eq!(capture.count(), 1, "Only the first Down should emit");
+}
+
+#[test]
+fn inherent_direct_primary_press_kinds_commit_once_and_touch_contact_does_not() {
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+    for pointer_type in [PointerType::Mouse, PointerType::Pen] {
+        let capture = EmissionCapture::new();
+        let mut checkbox = Checkbox::new().on_toggle_changed(capture.callback());
+        for (index, kind) in [PointerEventKind::Down, PointerEventKind::DoubleClick, PointerEventKind::TripleClick]
+            .into_iter()
+            .enumerate()
+        {
+            let Event::Pointer(mut down) = make_pointer_down(10.0, 10.0) else {
+                unreachable!()
+            };
+            down.pointer_type = pointer_type;
+            down.kind = kind;
+            assert!(checkbox.handle_event(&Event::Pointer(down.clone()), rect));
+            assert_eq!(checkbox.is_checked(), index != 1);
+            assert_eq!(capture.count(), index + 1);
+            assert!(checkbox.handle_event(&Event::Pointer(down.clone()), rect));
+            assert_eq!(capture.count(), index + 1);
+            down.kind = PointerEventKind::Up;
+            down.local_pos = (200.0, 200.0);
+            assert!(checkbox.handle_event(&Event::Pointer(down), rect));
+            assert!(!checkbox.state().active);
+            assert_eq!(capture.count(), index + 1);
+            assert_eq!(checkbox.is_checked(), index != 1);
+        }
+    }
+    let capture = EmissionCapture::new();
+    let mut checkbox = Checkbox::new().on_toggle_changed(capture.callback());
+    let Event::Pointer(down) = make_pointer_down(10.0, 10.0) else {
+        unreachable!()
+    };
+    for pointer_type in [PointerType::Mouse, PointerType::Pen] {
+        let mut rejected = down.clone();
+        rejected.pointer_type = pointer_type;
+        rejected.button = Some(PointerButton::Secondary);
+        assert!(!checkbox.handle_event(&Event::Pointer(rejected), rect));
+        let mut outside = down.clone();
+        outside.pointer_type = pointer_type;
+        outside.local_pos = (200.0, 200.0);
+        assert!(!checkbox.handle_event(&Event::Pointer(outside.clone()), rect));
+        outside.kind = PointerEventKind::Up;
+        outside.local_pos = (10.0, 10.0);
+        assert!(!checkbox.handle_event(&Event::Pointer(outside), rect));
+    }
+    let mut touch = down;
+    touch.pointer_type = PointerType::Touch;
+    assert!(!checkbox.handle_event(&Event::Pointer(touch.clone()), rect));
+    touch.kind = PointerEventKind::Up;
+    assert!(!checkbox.handle_event(&Event::Pointer(touch), rect));
+    assert_eq!(capture.count(), 0);
+    assert!(!checkbox.is_checked());
 }
 
 // ============================================================================

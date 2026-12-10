@@ -212,14 +212,16 @@ fn listview_full_cell_bool_keeps_natural_mark_and_uses_entire_allocation() {
         let point = Point::new(bounds.x + width - 1.0, bounds.y + 1.0);
         assert_eq!(fixture.tree.hit_test(point.x, point.y).unwrap().widget_id, editor.2);
         fixture.button(point, true);
+        assert_eq!(state.borrow().commits, vec![(RowId::from_raw(11), true)], "provider must commit on Down");
         fixture.frame();
         fixture.button(point, false);
         fixture.frame();
         assert_eq!(state.borrow().commits, vec![(RowId::from_raw(11), true)]);
         fixture.button(point, true);
+        assert_eq!(state.borrow().commits, vec![(RowId::from_raw(11), true), (RowId::from_raw(11), false)]);
         fixture.button(Point::new(bounds.right() + 3.0, point.y), false);
         fixture.frame();
-        assert_eq!(state.borrow().commits.len(), 1, "drag-out release must cancel");
+        assert_eq!(state.borrow().commits.len(), 2, "drag-out release must not write again");
         assert_eq!(fixture.editors().into_iter().find(|(row, _, _)| *row == 11).unwrap().1, editor.1);
     }
 }
@@ -352,7 +354,11 @@ fn listview_confirmed_empty_order_retires_bool_editors() {
         assert_eq!(old.len(), 2);
         let point = fixture.point(old[0].1);
         assert!(!fixture.retained.local_fragment(old[0].2).unwrap().is_empty());
+        let before = state.borrow().commits.len();
         fixture.button(point, true);
+        assert_eq!(state.borrow().commits.len(), before + 1, "provider must commit before row retirement");
+        assert_eq!(state.borrow().commits.last(), Some(&(RowId::from_raw(11), true)));
+        let committed = state.borrow().commits.clone();
         assert_eq!(fixture.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(old[0].2));
 
         state.borrow_mut().replace(Vec::new(), extent);
@@ -360,8 +366,9 @@ fn listview_confirmed_empty_order_retires_bool_editors() {
         let first = fixture.frame();
         assert!(first.scene_built && first.visual_changed);
         fixture.assert_retired(&old, point);
+        assert_eq!(state.borrow().commits, committed, "retirement/capture cancellation must not write");
         fixture.button(point, false);
-        assert!(state.borrow().commits.is_empty(), "release committed a retired row");
+        assert_eq!(state.borrow().commits, committed, "release committed a retired row");
         fixture.invalidate();
         fixture.frame();
         fixture.assert_retired(&old, point);
@@ -395,9 +402,12 @@ fn listview_confirmed_empty_order_retires_bool_editors() {
     fixture.frame();
     let old = fixture.editors();
     let point = fixture.point(old[0].1);
+    let before = state.borrow().commits.len();
     fixture.button(point, true);
+    assert_eq!(state.borrow().commits.len(), before + 1);
+    assert_eq!(state.borrow().commits.last(), Some(&(RowId::from_raw(11), true)));
     fixture.button(point, false);
-    assert_eq!(state.borrow().commits, [(RowId::from_raw(11), true)]);
+    assert_eq!(state.borrow().commits.len(), before + 1, "release after commit-driven removal must not write");
     fixture.invalidate();
     assert!(fixture.frame().scene_built);
     fixture.assert_retired(&old, point);
@@ -410,6 +420,7 @@ fn listview_transient_empty_window_preserves_bool_editor_capture() {
     let old = fixture.editors();
     let point = fixture.point(old[0].1);
     fixture.button(point, true);
+    assert_eq!(state.borrow().commits, [(RowId::from_raw(11), true)]);
     fixture.measure_empty();
     assert_eq!(fixture.editors(), old);
     assert_eq!(fixture.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(old[0].2));
@@ -455,6 +466,7 @@ fn property_editor_confirmed_empty_topology_retires_bool_editors() {
     assert_eq!(old.len(), 2);
     let point = fixture.point(old[0].1);
     fixture.button(point, true);
+    assert_eq!(state.borrow().commits, [(RowId::from_raw(11), true)]);
     fixture.measure_empty();
     assert_eq!(fixture.editors(), old);
     assert_eq!(fixture.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(old[0].2));

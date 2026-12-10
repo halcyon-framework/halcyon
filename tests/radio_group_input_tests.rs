@@ -430,6 +430,108 @@ fn radio_group_input_widget_release_outside_and_capture_cancel_preserve_selectio
 }
 
 #[test]
+fn radio_group_pen_primary_down_selects_once_in_both_input_adapters() {
+    for mounted in [false, true] {
+        let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
+        group.set_selected(Some(RadioId(1)));
+        let (height, rect) = run_layout(&mut group);
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let observed = changes.clone();
+        group.set_on_selection_changed(move |_, selected| observed.borrow_mut().push(selected));
+        let mut binder = FormBinder::new();
+        group.set_binding("choice", binder.writer());
+        let mut app = AppContext::new(Theme::dark());
+        let mut screens = ScreenStack::new();
+        let mut modals = ModalStack::new();
+        let screen = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
+        let mut tree = WidgetTree::new();
+        let mut cx = EventContext::new(TreeWidgetId(1), &mut tree, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
+        let mut dispatch = |group: &mut RadioGroup, event: &Event| {
+            if mounted {
+                Widget::handle_event(group, &mut cx, event, EventPhase::Target)
+            } else {
+                group.handle_event(event, rect)
+            }
+        };
+        let Event::Pointer(mut pointer) = make_pointer_down(height * 1.5) else {
+            unreachable!()
+        };
+        pointer.id = PointerId(37);
+        pointer.pointer_type = PointerType::Pen;
+        pointer.button = Some(PointerButton::Secondary);
+        assert!(!dispatch(&mut group, &Event::Pointer(pointer.clone())));
+        pointer.button = Some(PointerButton::Primary);
+        pointer.pointer_type = PointerType::Touch;
+        assert!(!dispatch(&mut group, &Event::Pointer(pointer.clone())));
+        pointer.pointer_type = PointerType::Pen;
+        group.set_disabled(true);
+        assert!(!dispatch(&mut group, &Event::Pointer(pointer.clone())));
+        group.set_disabled(false);
+        pointer.local_pos.0 = 200.0;
+        assert!(!dispatch(&mut group, &Event::Pointer(pointer.clone())));
+        pointer.kind = PointerEventKind::Up;
+        pointer.local_pos.0 = 0.0;
+        dispatch(&mut group, &Event::Pointer(pointer.clone()));
+        assert_eq!(group.selected(), Some(RadioId(1)));
+        assert!(changes.borrow().is_empty());
+
+        for (index, kind) in [PointerEventKind::Down, PointerEventKind::DoubleClick, PointerEventKind::TripleClick]
+            .into_iter()
+            .enumerate()
+        {
+            pointer.kind = kind;
+            pointer.local_pos.1 = if index == 1 { height * 0.5 } else { height * 1.5 };
+            let selected = if index == 1 { RadioId(1) } else { RadioId(2) };
+            assert!(dispatch(&mut group, &Event::Pointer(pointer.clone())));
+            assert_eq!(group.selected(), Some(selected), "Pen must select before Up");
+            assert_eq!(group.state().active, Some(selected));
+            assert_eq!(changes.borrow().len(), index + 1);
+            binder.bind(&screen, |values| assert_eq!(values.selection("choice").take(), Some(Some(selected.0))));
+            // A second Down over a different member is still the same active press.
+            pointer.local_pos.1 = if index == 1 { height * 1.5 } else { height * 0.5 };
+            assert!(dispatch(&mut group, &Event::Pointer(pointer.clone())));
+            assert_eq!(group.selected(), Some(selected));
+            assert_eq!(changes.borrow().len(), index + 1);
+            pointer.kind = PointerEventKind::Up;
+            pointer.local_pos.1 = -10.0;
+            assert!(dispatch(&mut group, &Event::Pointer(pointer.clone())));
+            assert_eq!(group.state().active, None);
+            assert_eq!(group.selected(), Some(selected));
+            assert_eq!(changes.borrow().len(), index + 1);
+            binder.bind(&screen, |values| assert_eq!(values.selection("choice").take(), None));
+        }
+        drop(dispatch);
+        if mounted {
+            pointer.kind = PointerEventKind::Down;
+            pointer.local_pos.1 = height * 1.5;
+            assert!(Widget::handle_event(&mut group, &mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+            assert_eq!(group.state().active, Some(RadioId(2)));
+            Widget::on_pointer_capture_cancel(&mut group, &mut cx, pointer.id, CancellationReason::SystemCancel);
+            assert_eq!(group.state().active, None);
+            assert_eq!(group.selected(), Some(RadioId(2)));
+            pointer.kind = PointerEventKind::Up;
+            assert!(Widget::handle_event(&mut group, &mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+            assert_eq!(changes.borrow().len(), 3, "reselection, cancellation and old Up must be silent");
+            binder.bind(&screen, |values| assert_eq!(values.selection("choice").take(), None));
+            pointer.kind = PointerEventKind::Down;
+            pointer.local_pos.1 = height * 0.5;
+            assert!(Widget::handle_event(&mut group, &mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+            assert_eq!(group.selected(), Some(RadioId(1)), "the next non-MOUSE Pen press must be admitted");
+            assert_eq!(group.state().active, Some(RadioId(1)));
+            assert_eq!(changes.borrow().len(), 4);
+            binder.bind(&screen, |values| assert_eq!(values.selection("choice").take(), Some(Some(1))));
+            pointer.kind = PointerEventKind::Up;
+            pointer.local_pos.1 = -10.0;
+            assert!(Widget::handle_event(&mut group, &mut cx, &Event::Pointer(pointer), EventPhase::Target));
+            assert_eq!(group.state().active, None);
+            assert_eq!(group.selected(), Some(RadioId(1)));
+            assert_eq!(changes.borrow().len(), 4);
+            binder.bind(&screen, |values| assert_eq!(values.selection("choice").take(), None));
+        }
+    }
+}
+
+#[test]
 fn pointer_click_first_member() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
     let (member_height, rect) = run_layout(&mut group);

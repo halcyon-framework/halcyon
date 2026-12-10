@@ -258,11 +258,11 @@ impl RadioGroup {
             }
             return false;
         }
-        if event.pointer_type == PointerType::Mouse && event.button != Some(PointerButton::Primary) {
+        if !matches!(event.pointer_type, PointerType::Mouse | PointerType::Pen) || event.button != Some(PointerButton::Primary) {
             return false;
         }
 
-        if event.pointer_type == PointerType::Mouse && event.kind == PointerEventKind::Up {
+        if event.kind == PointerEventKind::Up {
             if let Some(active) = self.state.active {
                 self.on_semantic_event(RadioGroupEvent::Cancel(active));
             }
@@ -275,18 +275,13 @@ impl RadioGroup {
         };
 
         match event.kind {
-            PointerEventKind::Down => {
+            PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
+                if self.state.active.is_some() {
+                    return true;
+                }
                 self.on_semantic_event(RadioGroupEvent::FocusGain(id));
-                if event.pointer_type == PointerType::Mouse {
-                    self.on_semantic_event(RadioGroupEvent::Select(id));
-                }
+                self.on_semantic_event(RadioGroupEvent::Select(id));
                 self.on_semantic_event(RadioGroupEvent::Press(id));
-                true
-            }
-            PointerEventKind::Up => {
-                if self.state.active == Some(id) {
-                    self.on_semantic_event(RadioGroupEvent::Activate(id));
-                }
                 true
             }
             _ => false,
@@ -468,7 +463,10 @@ impl Widget for RadioGroup {
                     }
                     return false;
                 }
-                if pe.pointer_type == PointerType::Mouse && pe.kind == PointerEventKind::Up && pe.button == Some(PointerButton::Primary) {
+                if !matches!(pe.pointer_type, PointerType::Mouse | PointerType::Pen) || pe.button != Some(PointerButton::Primary) {
+                    return false;
+                }
+                if pe.kind == PointerEventKind::Up {
                     if let Some(active) = self.state.active {
                         self.on_semantic_event(RadioGroupEvent::Cancel(active));
                     }
@@ -482,26 +480,13 @@ impl Widget for RadioGroup {
 
                 match pe.kind {
                     PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
-                        // Only react to primary (left) button
-                        if pe.button != Some(PointerButton::Primary) {
-                            return false;
+                        if self.state.active.is_some() || cx.has_pointer_capture() {
+                            return true;
                         }
                         self.on_semantic_event(RadioGroupEvent::FocusGain(id));
-                        if pe.pointer_type == PointerType::Mouse {
-                            self.on_semantic_event(RadioGroupEvent::Select(id));
-                        }
+                        self.on_semantic_event(RadioGroupEvent::Select(id));
                         self.on_semantic_event(RadioGroupEvent::Press(id));
                         cx.capture_pointer(PointerButton::Primary);
-                        true
-                    }
-                    PointerEventKind::Up => {
-                        // Only react to primary (left) button
-                        if pe.button != Some(PointerButton::Primary) {
-                            return false;
-                        }
-                        if self.state.active == Some(id) {
-                            self.on_semantic_event(RadioGroupEvent::Activate(id));
-                        }
                         true
                     }
                     _ => false,
@@ -540,13 +525,9 @@ impl Widget for RadioGroup {
     fn on_pointer_capture_cancel(
         &mut self,
         _cx: &mut EventContext,
-        pointer_id: crate::core::event::PointerId,
+        _pointer_id: crate::core::event::PointerId,
         _reason: crate::core::event::CancellationReason,
     ) {
-        if pointer_id != crate::core::event::PointerId::MOUSE {
-            return;
-        }
-
         if let Some(active) = self.state.active {
             self.on_semantic_event(RadioGroupEvent::Cancel(active));
         }
