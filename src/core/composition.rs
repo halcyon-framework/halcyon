@@ -45,7 +45,7 @@ use crate::{
         modal_frame::ModalFrame,
         property_editor::PropertyEditor,
         scroll_area::ScrollArea,
-        split_pane::{SplitPane, SplitPaneInteractionPolicy},
+        split_pane::{SplitPane, SplitPaneInteractionPolicy, SplitPaneRatios},
         tabular_view::data_adapter::DataSource,
         text_block::{FormFieldMessageRole, TextBlock},
         tree_view::{TreeView, TreeViewBody},
@@ -917,6 +917,7 @@ pub struct SplitPaneRecipe<L: Mount, R: Mount> {
     leading:            L,
     trailing:           R,
     initial_ratio:      Option<f32>,
+    preferred_ratios:   Option<SplitPaneRatios>,
     leading_min:        Option<f32>,
     trailing_min:       Option<f32>,
     interaction_policy: Option<SplitPaneInteractionPolicy>,
@@ -949,6 +950,7 @@ pub fn split_pane<L: Mount, R: Mount>(axis: Axis, leading: L, trailing: R) -> Sp
         leading,
         trailing,
         initial_ratio: None,
+        preferred_ratios: None,
         leading_min: None,
         trailing_min: None,
         interaction_policy: None,
@@ -963,6 +965,13 @@ impl<L: Mount, R: Mount> SplitPaneRecipe<L, R> {
     /// Set the leading panel's initial share using the ordinary SplitPane ratio.
     pub fn initial_ratio(mut self, ratio: f32) -> Self {
         self.initial_ratio = Some(ratio);
+        self
+    }
+
+    /// Seed settled axis preferences after any authored `initial_ratio`,
+    /// independently of recipe option order and without changing reset behavior.
+    pub fn with_preferred_ratios(mut self, ratios: SplitPaneRatios) -> Self {
+        self.preferred_ratios = Some(ratios);
         self
     }
 
@@ -1495,6 +1504,9 @@ mod private {
         };
         if let Some(ratio) = recipe.initial_ratio {
             split = split.initial_ratio(ratio);
+        }
+        if let Some(ratios) = recipe.preferred_ratios {
+            split = split.with_preferred_ratios(ratios);
         }
         if let Some(min) = recipe.leading_min {
             split = split.leading_min(min);

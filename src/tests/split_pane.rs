@@ -21,7 +21,7 @@ use crate::{
     utils::id::WidgetInternalId,
     widgets::{
         scroll_area::ScrollArea,
-        split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy},
+        split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy, SplitPaneRatios},
     },
 };
 use std::{collections::HashMap, time::Instant};
@@ -49,7 +49,10 @@ mod retained_placement {
             text_field::TextField,
         },
     };
-    use std::{cell::Cell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     const SIZE: Size = Size::new(640.0, 480.0);
     const CAPTION: &str = "Mounted inspector";
@@ -278,6 +281,252 @@ mod retained_placement {
             self.frame();
             current
         }
+    }
+
+    fn preferred(f: &MountedSplit) -> SplitPaneRatios {
+        f.tree.read_widget(&f.split, SplitPane::preferred_ratios).unwrap().unwrap()
+    }
+
+    fn frame_at(f: &mut MountedSplit, size: Size) {
+        f.retained.frame_with_appearance(
+            &mut f.tree,
+            f.root,
+            Constraints::tight(size),
+            &Theme::light(),
+            &mut f.text,
+            &builtin_registry(),
+            &f.domains,
+            WindowId::PRIMARY,
+        );
+    }
+
+    fn observe_ratios(f: &mut MountedSplit) -> Rc<RefCell<Vec<f32>>> {
+        let values = Rc::new(RefCell::new(Vec::new()));
+        let observed = values.clone();
+        f.tree
+            .update_widget(&f.split, |split, _| {
+                split.on_ratio_changed = Some(Box::new(move |ratio| observed.borrow_mut().push(ratio)));
+            })
+            .unwrap();
+        values
+    }
+
+    fn continue_drag(f: &mut MountedSplit, origin: Point, delta: (f32, f32)) -> Point {
+        let current = Point::new(origin.x + delta.0, origin.y + delta.1);
+        f.route(FusedInputEvent::DragUpdate {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            origin,
+            current,
+            delta,
+            button: PointerButton::Primary,
+        });
+        current
+    }
+
+    #[test]
+    fn split_pane_cancel_after_narrow_layout_restores_original_geometry() {
+        let mut f = MountedSplit::new();
+        f.frame();
+        let original = f.rects();
+        f.drag(Point::new(original.0.right() + 1.0, 160.0), (40.0, 0.0), false);
+        assert_ne!(f.rects(), original);
+        f.retained.frame_with_appearance(
+            &mut f.tree,
+            f.root,
+            Constraints::tight(Size::new(400.0, SIZE.height)),
+            &Theme::light(),
+            &mut f.text,
+            &builtin_registry(),
+            &f.domains,
+            WindowId::PRIMARY,
+        );
+        assert_eq!(f.rects().0.width, 217.0, "the smaller allocation constrains the actual primary panel");
+        f.key(KeyCode::Escape, Modifiers::default());
+        f.frame();
+        assert_eq!(f.rects(), original, "cancelling must preserve the original preference after growing again");
+    }
+
+    #[test]
+    fn split_pane_drag_preferences_settle_only_the_qualified_release() {
+        let mut f = MountedSplit::new();
+        f.frame();
+        let original = preferred(&f);
+        let children = f.tree.children(f.root);
+        let callback = observe_ratios(&mut f);
+        let start = Point::new(f.rects().0.right() + 1.0, 160.0);
+        let end = f.drag(start, (40.0, 0.0), false);
+        let proposal = callback.borrow()[0];
+        assert_eq!(f.rects().0.width, 422.0);
+        assert_eq!(preferred(&f), original, "a preview is not a settled preference");
+        frame_at(&mut f, Size::new(400.0, SIZE.height));
+        assert_eq!(f.rects().0.width, 217.0);
+        assert_eq!(preferred(&f), original);
+        assert_eq!(callback.borrow().len(), 1, "layout and capture reads do not notify");
+        f.pointer(end, false);
+        f.frame();
+        assert_eq!(preferred(&f), SplitPaneRatios::new(proposal, original.vertical()).unwrap());
+        assert_eq!(f.rects().0.width, 422.0, "release must not re-clamp the admitted preview against the smaller extent");
+        assert_eq!(callback.borrow().as_slice(), [proposal], "release adds no callback");
+        assert_eq!(f.tree.children(f.root), children);
+        assert_eq!(f.tree.widget_handle::<SplitPane>(f.root).unwrap(), f.split);
+        assert!(!f.domains.primary_state().pointer_capture_manager.is_any_captured());
+    }
+
+    #[test]
+    fn split_pane_no_motion_and_current_baseline_moves_do_not_save_clamps() {
+        for scenario in ["no motion", "clamped move", "return to baseline"] {
+            let mut f = MountedSplit::new();
+            f.frame();
+            let original_geometry = f.rects();
+            let original = preferred(&f);
+            let callbacks = observe_ratios(&mut f);
+            let end = match scenario {
+                "clamped move" => {
+                    frame_at(&mut f, Size::new(400.0, SIZE.height));
+                    let start = Point::new(f.rects().0.right() + 1.0, 160.0);
+                    f.pointer(start, true);
+                    continue_drag(&mut f, start, (40.0, 0.0))
+                }
+                "return to baseline" => {
+                    let start = Point::new(f.rects().0.right() + 1.0, 160.0);
+                    f.drag(start, (40.0, 0.0), false);
+                    frame_at(&mut f, Size::new(400.0, SIZE.height));
+                    continue_drag(&mut f, start, (0.0, 0.0))
+                }
+                _ => {
+                    let start = Point::new(f.rects().0.right() + 1.0, 160.0);
+                    f.pointer(start, true);
+                    start
+                }
+            };
+            frame_at(&mut f, Size::new(400.0, SIZE.height));
+            assert_eq!(f.rects().0.width, 217.0);
+            assert_eq!(preferred(&f), original);
+            let count = callbacks.borrow().len();
+            assert_eq!(
+                count,
+                match scenario {
+                    "no motion" => 0,
+                    "clamped move" => 1,
+                    _ => 2,
+                }
+            );
+            if count > 0 {
+                assert_approx_eq(*callbacks.borrow().last().unwrap(), 217.0 / 397.0);
+            }
+            f.pointer(end, false);
+            f.frame();
+            assert_eq!(preferred(&f), original, "{scenario}");
+            assert_eq!(f.rects(), original_geometry, "{scenario}");
+            assert_eq!(callbacks.borrow().len(), count);
+        }
+    }
+
+    #[test]
+    fn split_pane_capture_cancel_and_pending_side_change_keep_preferences() {
+        for change_side in [false, true] {
+            let mut f = MountedSplit::new();
+            f.frame();
+            let original = preferred(&f);
+            let original_geometry = f.rects();
+            let callbacks = observe_ratios(&mut f);
+            let end = f.drag(Point::new(original_geometry.0.right() + 1.0, 160.0), (40.0, 0.0), false);
+            frame_at(&mut f, Size::new(400.0, SIZE.height));
+            if change_side {
+                f.tree
+                    .request_split_pane_placement(
+                        &f.split,
+                        SplitPanePlacement {
+                            side:      SplitPaneSide::Bottom,
+                            collapsed: false,
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(f.current().side, SplitPaneSide::Right, "the side change is still pending");
+                assert_eq!(preferred(&f), original);
+                f.settle(f.root, true);
+            } else {
+                f.route(FusedInputEvent::FocusChanged {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    focused:   false,
+                });
+            }
+            assert!(!f.domains.primary_state().pointer_capture_manager.is_any_captured());
+            assert_eq!(preferred(&f), original);
+            assert_eq!(callbacks.borrow().len(), 2, "one preview and one cancellation advisory");
+            assert_approx_eq(callbacks.borrow()[1], 217.0 / 397.0);
+            f.pointer(end, false);
+            f.place(SplitPaneSide::Right, false);
+            assert_eq!(f.rects(), original_geometry);
+            assert_eq!(preferred(&f), original);
+            assert_eq!(callbacks.borrow().len(), 2, "late release and placement do not notify again");
+        }
+    }
+
+    #[test]
+    fn split_pane_axis_preferences_and_standalone_keyboard_reset_stay_independent() {
+        let mut f = MountedSplit::new();
+        f.frame();
+        let callbacks = observe_ratios(&mut f);
+        f.drag(Point::new(f.rects().0.right() + 1.0, 160.0), (40.0, 0.0), true);
+        let horizontal = preferred(&f).horizontal();
+        assert_eq!(f.rects().0.width, 422.0);
+        f.place(SplitPaneSide::Bottom, false);
+        f.drag(Point::new(500.0, f.rects().0.bottom() + 1.0), (0.0, -28.0), true);
+        let vertical = preferred(&f).vertical();
+        assert_eq!(f.rects().0.height, 258.0);
+        assert_eq!(preferred(&f).horizontal(), horizontal);
+        f.place(SplitPaneSide::Left, false);
+        assert_eq!(f.rects().0.width, 422.0);
+        let seam = Point::new(f.rects().1.right() + 1.0, 160.0);
+        f.pointer(seam, true);
+        f.pointer(seam, false);
+        f.key(KeyCode::Right, Modifiers::default());
+        f.frame();
+        assert_eq!(f.rects().0.width, 414.0);
+        assert_eq!(preferred(&f).vertical(), vertical);
+        let before_reset = callbacks.borrow().len();
+        let seam = f.rects().1.right() + 1.0;
+        assert!(route_split_pointer_event(&mut f.tree, f.root, pointer_event(PointerEventKind::DoubleClick, (seam, 160.0))));
+        f.frame();
+        assert_eq!(f.rects().0.width, 382.0);
+        assert_eq!(preferred(&f), SplitPaneRatios::new(0.6, vertical).unwrap());
+        assert_eq!(callbacks.borrow().len(), before_reset + 1);
+    }
+
+    #[test]
+    fn split_pane_keyboard_and_reset_during_drag_remain_provisional() {
+        let mut f = MountedSplit::new();
+        f.frame();
+        f.drag(Point::new(f.rects().0.right() + 1.0, 160.0), (40.0, 0.0), true);
+        let original = preferred(&f);
+        let original_geometry = f.rects();
+        let callbacks = observe_ratios(&mut f);
+        let cancelled_end = f.drag(Point::new(original_geometry.0.right() + 1.0, 160.0), (20.0, 0.0), false);
+        f.key(KeyCode::Home, Modifiers::default());
+        f.frame();
+        assert_eq!(f.rects().0.width, 120.0);
+        assert_eq!(preferred(&f), original);
+        f.key(KeyCode::Escape, Modifiers::default());
+        f.frame();
+        assert_eq!(f.rects(), original_geometry);
+        assert_eq!(preferred(&f), original);
+        assert_eq!(callbacks.borrow().len(), 3, "preview, keyboard adjustment and cancellation");
+        f.pointer(cancelled_end, false);
+        assert_eq!(callbacks.borrow().len(), 3);
+        let end = f.drag(Point::new(original_geometry.0.right() + 1.0, 160.0), (20.0, 0.0), false);
+        let seam = f.rects().0.right() + 1.0;
+        assert!(route_split_pointer_event(&mut f.tree, f.root, pointer_event(PointerEventKind::DoubleClick, (seam, 160.0))));
+        f.frame();
+        assert_eq!(f.rects().0.width, 382.0);
+        assert_eq!(preferred(&f), original, "reset is also provisional during a drag");
+        let count = callbacks.borrow().len();
+        assert_eq!(count, 5);
+        f.pointer(end, false);
+        assert_eq!(preferred(&f), SplitPaneRatios::new(0.6, original.vertical()).unwrap());
+        assert_eq!(callbacks.borrow().len(), count);
     }
 
     #[test]
@@ -650,6 +899,35 @@ impl Widget for HitTargetPane {
 
 fn assert_approx_eq(actual: f32, expected: f32) {
     assert!((actual - expected).abs() <= 0.1, "expected {actual} to approximately equal {expected}");
+}
+
+#[test]
+fn split_pane_ratios_validate_each_axis_and_keep_raw_constructor_semantics() {
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.01, 1.01] {
+        assert!(SplitPaneRatios::new(invalid, 0.5).is_none());
+        assert!(SplitPaneRatios::new(0.5, invalid).is_none());
+    }
+    let endpoints = SplitPaneRatios::new(0.0, 1.0).unwrap();
+    let copy = endpoints;
+    assert_eq!(copy, endpoints);
+    assert_eq!((copy.horizontal(), copy.vertical()), (0.0, 1.0));
+    let (_tree, _root, leading, trailing) = build_workbench_repro_split();
+    for split in [SplitPane::horizontal(leading, trailing), SplitPane::vertical(leading, trailing)] {
+        assert_eq!(split.preferred_ratios(), SplitPaneRatios::new(0.5, 0.5));
+    }
+    for (raw, expected) in [(-0.2, 0.0), (1.2, 1.0), (f32::NEG_INFINITY, 0.0), (f32::INFINITY, 1.0)] {
+        assert_eq!(SplitPane::horizontal(leading, trailing).initial_ratio(raw).preferred_ratios(), SplitPaneRatios::new(expected, expected));
+    }
+    assert_eq!(SplitPane::horizontal(leading, trailing).initial_ratio(f32::NAN).preferred_ratios(), None);
+    let seed = SplitPaneRatios::new(0.7, 0.3).unwrap();
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let observed = calls.clone();
+    let split = SplitPane::vertical(leading, trailing)
+        .initial_ratio(0.25)
+        .on_ratio_changed(move |_| observed.set(observed.get() + 1))
+        .with_preferred_ratios(seed);
+    assert_eq!(split.preferred_ratios(), Some(seed));
+    assert_eq!(calls.get(), 0, "seeding and reading do not notify an installed callback");
 }
 
 fn pointer_event(kind: PointerEventKind, local_pos: (f32, f32)) -> Event {

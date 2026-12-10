@@ -42,6 +42,29 @@ pub struct SplitPaneInteractionPolicy {
     pub divider_visibility: SplitPaneDividerVisibility,
 }
 
+/// Settled fractions of the original first pane along the two split axes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SplitPaneRatios {
+    horizontal: f32,
+    vertical:   f32,
+}
+
+impl SplitPaneRatios {
+    /// Accept finite fractions in the inclusive range `[0, 1]` without clamping.
+    pub fn new(horizontal: f32, vertical: f32) -> Option<Self> {
+        (horizontal.is_finite() && vertical.is_finite() && (0.0..=1.0).contains(&horizontal) && (0.0..=1.0).contains(&vertical))
+            .then_some(Self { horizontal, vertical })
+    }
+
+    pub fn horizontal(&self) -> f32 {
+        self.horizontal
+    }
+
+    pub fn vertical(&self) -> f32 {
+        self.vertical
+    }
+}
+
 /// Physical side of the second installed pane, relative to the first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitPaneSide {
@@ -95,7 +118,7 @@ pub struct SplitPane {
     placement:            SplitPanePlacement,
     interaction_policy:   SplitPaneInteractionPolicy,
     compact_gutter:       bool,
-    /// Expanded ratios on X and Y, each measured for the first installed child.
+    /// Settled expanded preferences on X and Y for the first installed child.
     horizontal_ratio:     f32,
     vertical_ratio:       f32,
     /// Ratio to restore on double-click reset
@@ -119,12 +142,14 @@ pub struct SplitPane {
 }
 
 struct DragState {
-    /// Split ratio at drag start (for cancel/restore)
+    /// Split ratio at drag start, used only for pointer delta conversion.
     start_ratio: f32,
     /// Pointer position along split axis at drag start
     start_pos:   f32,
     /// Available space at drag start (for delta→ratio conversion)
     available:   f32,
+    /// The latest qualified adjustment, independent of subsequent layout clamps.
+    proposal:    Option<f32>,
 }
 
 impl SplitPane {
@@ -201,6 +226,20 @@ impl SplitPane {
         self
     }
 
+    /// Seed both settled preferences without changing the authored reset ratio.
+    pub fn with_preferred_ratios(mut self, ratios: SplitPaneRatios) -> Self {
+        self.horizontal_ratio = ratios.horizontal;
+        self.vertical_ratio = ratios.vertical;
+        self
+    }
+
+    /// Read the settled pair without observing a drag preview or changing layout.
+    ///
+    /// Returns `None` if legacy raw initialization left an invalid ratio.
+    pub fn preferred_ratios(&self) -> Option<SplitPaneRatios> {
+        SplitPaneRatios::new(self.horizontal_ratio, self.vertical_ratio)
+    }
+
     pub fn leading_min(mut self, min: f32) -> Self {
         self.leading_min = min;
         self
@@ -227,11 +266,15 @@ impl SplitPane {
         self.placement.side == SplitPaneSide::Left
     }
 
-    fn split_ratio(&self) -> f32 {
+    fn settled_ratio(&self) -> f32 {
         match self.orientation() {
             Axis::Horizontal => self.horizontal_ratio,
             Axis::Vertical => self.vertical_ratio,
         }
+    }
+
+    fn split_ratio(&self) -> f32 {
+        self.drag_state.as_ref().and_then(|drag| drag.proposal).unwrap_or_else(|| self.settled_ratio())
     }
 
     /// Total space along the split axis from cached layout bounds.
@@ -346,12 +389,24 @@ impl SplitPane {
         ratio.max(min_ratio).min(max_ratio)
     }
 
-    /// Set ratio, clamp, and fire callback.
-    fn set_ratio(&mut self, ratio: f32) {
-        let ratio = self.clamp_ratio(ratio);
+    fn settle_ratio(&mut self, ratio: f32) {
         match self.orientation() {
             Axis::Horizontal => self.horizontal_ratio = ratio,
             Axis::Vertical => self.vertical_ratio = ratio,
+        }
+    }
+
+    /// Resolve a live adjustment and fire the existing advisory callback.
+    fn set_ratio(&mut self, ratio: f32) {
+        let ratio = self.clamp_ratio(ratio);
+        if self.drag_state.is_some() {
+            let available = self.available();
+            let baseline = self.clamp_ratio(self.settled_ratio());
+            if available.is_finite() && available > 0.0 && ratio.is_finite() && baseline.is_finite() {
+                self.drag_state.as_mut().unwrap().proposal = (ratio != baseline).then_some(ratio);
+            }
+        } else {
+            self.settle_ratio(ratio);
         }
         if let Some(cb) = &mut self.on_ratio_changed {
             cb(ratio);
@@ -359,10 +414,13 @@ impl SplitPane {
     }
 
     fn cancel_resize(&mut self) -> bool {
-        let Some(drag) = self.drag_state.take() else {
+        let Some(_) = self.drag_state.take() else {
             return false;
         };
-        self.set_ratio(drag.start_ratio);
+        let ratio = self.clamp_ratio(self.settled_ratio());
+        if let Some(cb) = &mut self.on_ratio_changed {
+            cb(ratio);
+        }
         true
     }
 
@@ -377,6 +435,7 @@ impl SplitPane {
                         start_ratio: self.split_ratio(),
                         start_pos: pos,
                         available,
+                        proposal: None,
                     });
                     cx.capture_pointer(PointerButton::Primary);
                     cx.request_cursor(self.resize_cursor());
@@ -397,7 +456,9 @@ impl SplitPane {
                 true
             }
             PointerEventKind::Up if self.drag_state.is_some() && pe.button == Some(PointerButton::Primary) => {
-                self.drag_state = None;
+                if let Some(ratio) = self.drag_state.take().and_then(|drag| drag.proposal) {
+                    self.settle_ratio(ratio);
+                }
                 cx.invalidate_layout();
                 true
             }

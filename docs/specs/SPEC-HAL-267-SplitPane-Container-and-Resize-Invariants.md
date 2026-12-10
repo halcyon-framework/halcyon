@@ -422,3 +422,77 @@ or runtime policy setter is needed.
 **INV-SPLIT-COLLAPSE-PARTICIPATION.** Collapse gives the full allocation to primary and no divider allocation, paint or hit band. Auxiliary remains mounted, without a zero-size layout pass or scroll-state snapshot/copy. Its branch is excluded from new layout work, frame output, hit, tab/spatial focus traversal, ordinary keyboard/pointer capture and interactive Widget-owned actions while collapsed. This participation is explicit and independent of clipping; a normally scrolled-off focusable widget is not collapsed. The tree may carry one direct-child derived presentation/eligibility fact for the committed SplitPane state. It is not application or widget state and does not invalidate typed mount identity. Ordinary read/update access to a valid retained child is still legal. Prune both retained and simple paint before any epoch requirement; no cached hidden panel commands or obsolete overlay hit regions. Use the existing owner path to dismiss nonmodal popups and retire affected hover, pointer/scroll/gesture state and keyboard focus/Capture before the next dependent input. Do not misclassify inactivity as retired mount, mutate child enabled/read-only or selection, revive old activations, clear unrelated focus, or hide already visible peer panes.
 
 **INV-SPLIT-COLLAPSE-RESTORE.** Reopen on the selected side using its saved expanded ratio, real available extent and the ordinary scroll owner's legal range. No unmount, new handle, clone, or synthetic focusing. Changing side while collapsed remembers the new side without reopening. Reopen re-admits the same child's actual geometry and state through the existing layout/paint/input sequence. Stock reflow may legally constrain an offset to the new range; side change/collapse itself does not clear it. Legacy applications are neither opted into collapse nor required to change source.
+
+
+## 19. Settled ratio preferences and independent construction seed (2026-12-09)
+
+**Status: Adopted / Binding for this section only.** This is the narrow
+SplitPane constituent needed by HAL-412 section 6. It changes neither
+placement/participation authority nor the Draft status of session
+restoration. It adds no storage, startup coordinator or widget registry.
+
+**INV-SPLIT-PREFERENCE-VALUE.** Expose `SplitPaneRatios` from the existing
+SplitPane module as an owned Copy value with private horizontal and vertical
+fractions. `SplitPaneRatios::new(horizontal: f32, vertical: f32) ->
+Option<SplitPaneRatios>` accepts only finite values in the inclusive range
+[0, 1], without silently clamping invalid input. Its `horizontal()` and
+`vertical()` getters return the stored fractions. Both ratios measure the
+original first installed child's fraction, not physical divider distance.
+Left and Right share the horizontal preference. Bottom uses the vertical
+preference.
+
+**INV-SPLIT-PREFERENCE-SEED.** The ordinary builder
+`SplitPane::with_preferred_ratios(ratios: SplitPaneRatios) -> Self` seeds
+the two preferences without changing the configured reset ratio, placement,
+child identities or any callback. An app that needs a distinct authored
+reset baseline uses the existing `initial_ratio` before applying the
+preferred pair. `SplitPaneRecipe::with_preferred_ratios` forwards that same
+validated pair to the actual SplitPane after applying any authored
+`initial_ratio`. The recipe neither owns a live value nor changes the normal
+reserve/install/rollback/capture path. Omitted seeds preserve constructor
+defaults. This API admits construction and ordinary typed read, not an
+unchecked live setter or new persistence transaction.
+
+**INV-SPLIT-PREFERENCE-OBSERVE.** `SplitPane::preferred_ratios(&self) ->
+Option<SplitPaneRatios>` reads the last settled pair through the existing
+checked read for a live mount. It returns None rather than fabricating a
+pair if a legacy raw initialization left an invalid ratio. It is
+independent of the current render width, collapsed extent, in-progress
+gesture and physical rounding. The read does not invalidate, settle or
+invoke callbacks. It carries no mount or application identity.
+
+**INV-SPLIT-PREFERENCE-SETTLE.** The existing SplitPane resize owner keeps
+one committed pair. A live drag exposes its provisional active-axis
+ratio to the existing layout/input calculations. A primary pointer-up
+commits the current qualified proposal for that axis only. To qualify a
+proposal, resolve its ratio using the existing constraints and compare
+it with the original preference resolved against that same allocation.
+An adjustment that returns to the resolved baseline removes the
+candidate. A layout alone does not qualify, clear or recompute any
+candidate, and release does not re-clamp a previously qualified choice.
+A no-motion release and an otherwise-clamped layout preserve the original
+pair. Escape, capture cancellation and placement change discard the
+preview. In particular a clamp needed to show the restored divider in a
+smaller allocation is not written back as the user's preference.
+Standalone keyboard steps and reset settle using their existing
+interaction policy and authored reset baseline. If an already supported
+adjustment is delivered during a live drag, it remains provisional
+within that gesture. Existing gestures,
+hit bands, visual layout/minimum calculations, opposite-axis retention,
+child identities, frame effects and capture lifecycle are unchanged.
+
+`on_ratio_changed` remains the existing advisory live ratio callback,
+including existing preview/cancellation notifications and clamped values.
+No additional release callback, user-input delivery, redraw, memory
+owner or persistence write follows from preference capture or the new
+builder. A consumer reads and stores its own explicit stable choices
+through its existing normal lifecycle.
+
+Qualify round-tripping the two distinct normalized values through the
+stock widget and the public recipe, with separate authored reset.
+Verify early refusal for invalid pairs, mounted typed read, ordinary
+pointer preview versus commit, cancelling after the allocation narrows
+and then expanding again, and unchanged existing side/collapse/keyboard
+and child behaviors. Test a real geometry path for cancellation, not a
+copy of its ratio math. A stable layout capture is not proof of process
+restart, route admission or a completed Work Session profile.

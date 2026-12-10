@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **SplitPane ratio preferences** - Read settled width and height preferences and seed a new split without changing its authored reset or saving a cancelled drag.
+
 - **Relative pointer cancellation** - Drop buffered relative motion before focus-loss settlement, without changing ordinary pointer and touch ordering.
 
 - **App Image publication** - Settle queued registrations before Paint so same-number replacements and withdrawals keep exact generation validation and the live ImageView mount.

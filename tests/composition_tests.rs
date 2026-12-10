@@ -2334,6 +2334,160 @@ fn split_pane_recipe_installs_nested_roles_and_retires_the_original_mounts() {
 }
 
 #[test]
+fn split_pane_recipe_round_trips_axis_preferences_and_keeps_authored_reset() {
+    use halcyon::{
+        core::{
+            app::{EngineTicker, build_scene_with_appearance},
+            event::{FusedInputEvent, InteractionDomains, PointerButton, PointerDevice, WindowId},
+            event_router::EventRouter,
+            layout_transition::ActiveLayoutTransitions,
+            math::{Point, Size},
+            theme::Theme,
+            transition::TransitionLayer,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        runtime::binding_registry::BindingRegistry,
+        widgets::{
+            screen_host::ScreenHost,
+            split_pane::{SplitPane, SplitPaneRatios},
+        },
+    };
+    use std::time::Instant;
+
+    fn frame(
+        tree: &mut WidgetTree,
+        root: NodeId,
+        text: &mut FontManagerTextEngine,
+        domains: &InteractionDomains,
+        transitions: &mut TransitionLayer,
+        active: &mut ActiveLayoutTransitions,
+    ) {
+        EngineTicker::new(Instant::now()).begin_frame();
+        build_scene_with_appearance(
+            tree,
+            root,
+            Constraints::tight(Size::new(803.0, 603.0)),
+            &Theme::light(),
+            text,
+            &halcyon::core::icons::builtin_registry(),
+            0,
+            0.0,
+            transitions,
+            active,
+            None,
+            1.0,
+            None,
+            None,
+            false,
+            &mut Vec::new(),
+            None,
+            domains,
+            WindowId::PRIMARY,
+        );
+    }
+
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        for seed_first in [false, true] {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+            let seed = SplitPaneRatios::new(0.7, 0.3).unwrap();
+            let calls = Rc::new(Cell::new(0));
+            let observed = calls.clone();
+            let last = Rc::new(Cell::new(None));
+            let ratio = last.clone();
+            let recipe = split_pane(axis, widget(Label::new("Primary")).capture(), widget(Label::new("Auxiliary")).capture());
+            let recipe = if seed_first {
+                recipe.with_preferred_ratios(seed).initial_ratio(0.25)
+            } else {
+                recipe.initial_ratio(0.25).with_preferred_ratios(seed)
+            };
+            let (split, (primary, auxiliary)) = mount(
+                &mut tree,
+                root,
+                recipe
+                    .on_ratio_changed(move |value| {
+                        observed.set(observed.get() + 1);
+                        ratio.set(Some(value));
+                    })
+                    .capture(),
+            )
+            .unwrap();
+            let node = tree.resolve_widget(&split).unwrap();
+            let primary_node = tree.resolve_widget(&primary).unwrap();
+            assert_eq!(tree.read_widget(&split, SplitPane::preferred_ratios), Ok(Some(seed)));
+            assert_eq!(calls.get(), 0);
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            let mut domains = InteractionDomains::new();
+            let mut transitions = TransitionLayer::default();
+            let mut active = ActiveLayoutTransitions::default();
+            frame(&mut tree, root, &mut text, &domains, &mut transitions, &mut active);
+            let rect = tree.get_absolute_paint_rect(primary_node).unwrap();
+            assert_eq!(if axis == Axis::Horizontal { rect.width } else { rect.height }, if axis == Axis::Horizontal { 560.0 } else { 180.0 });
+            assert_eq!(tree.read_widget(&split, SplitPane::preferred_ratios), Ok(Some(seed)));
+            assert_eq!(calls.get(), 0, "seed, layout and checked reads do not call the advisory");
+            let pos = if axis == Axis::Horizontal {
+                Point::new(rect.right() + 1.0, 40.0)
+            } else {
+                Point::new(40.0, rect.bottom() + 1.0)
+            };
+            let time = Instant::now();
+            let mut router = EventRouter::new();
+            let mut bindings = BindingRegistry::new();
+            for event in [
+                FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    click_count: 2,
+                },
+                FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                },
+            ] {
+                router.route_input_event(&mut tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+            }
+            frame(&mut tree, root, &mut text, &domains, &mut transitions, &mut active);
+            let rect = tree.get_absolute_paint_rect(primary_node).unwrap();
+            assert_eq!(if axis == Axis::Horizontal { rect.width } else { rect.height }, if axis == Axis::Horizontal { 200.0 } else { 150.0 });
+            assert_eq!((calls.get(), last.get()), (1, Some(0.25)), "the ordinary reset keeps its authored value");
+            let saved = tree.read_widget(&split, SplitPane::preferred_ratios).unwrap().unwrap();
+            let expected = if axis == Axis::Horizontal {
+                SplitPaneRatios::new(0.25, 0.3)
+            } else {
+                SplitPaneRatios::new(0.7, 0.25)
+            };
+            assert_eq!(Some(saved), expected);
+            tree.remove_node(node);
+            assert_eq!(tree.read_widget(&split, SplitPane::preferred_ratios), Err(WidgetAccessError::RetiredMount));
+            assert_eq!(tree.resolve_widget(&primary), Err(WidgetAccessError::RetiredMount));
+            assert_eq!(tree.resolve_widget(&auxiliary), Err(WidgetAccessError::RetiredMount));
+            let (restored, (new_primary, _)) = mount(
+                &mut tree,
+                root,
+                split_pane(axis, widget(Label::new("Primary")).capture(), widget(Label::new("Auxiliary")))
+                    .initial_ratio(0.25)
+                    .with_preferred_ratios(saved)
+                    .capture(),
+            )
+            .unwrap();
+            assert_ne!(restored, split);
+            assert_eq!(tree.read_widget(&restored, SplitPane::preferred_ratios), Ok(Some(saved)));
+            assert_eq!(tree.read_widget(&split, SplitPane::preferred_ratios), Err(WidgetAccessError::RetiredMount));
+            frame(&mut tree, root, &mut text, &domains, &mut transitions, &mut active);
+            assert_eq!(tree.get_absolute_paint_rect(tree.resolve_widget(&new_primary).unwrap()).unwrap(), rect);
+            assert_eq!(calls.get(), 1);
+            assert_eq!(tree.children(root), [tree.resolve_widget(&restored).unwrap()]);
+        }
+    }
+}
+
+#[test]
 fn split_pane_recipe_returns_the_original_panel_error_and_removes_only_the_candidate() {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
