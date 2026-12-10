@@ -103,7 +103,7 @@ impl Directory {
             .and_then(|_| file.sync_all())
             .map_err(|e| Error::new(Kind::Write, Some(self.path.join(name)), e.to_string()))
     }
-    pub fn read_regular(&self, name: &str) -> Result<Option<(Identity, Vec<u8>)>> {
+    pub fn open_regular(&self, name: &str) -> Result<Option<(Identity, File)>> {
         let name_c = CString::new(name).map_err(|e| Error::new(Kind::ChangedInput, Some(self.path.clone()), e.to_string()))?;
         let fd = unsafe { libc::openat(self.file.as_raw_fd(), name_c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
         if fd < 0 {
@@ -113,17 +113,32 @@ impl Directory {
             }
             return Err(Error::new(Kind::ChangedInput, Some(self.path.join(name)), e.to_string()));
         }
-        let mut file = unsafe { File::from_raw_fd(fd) };
+        let file = unsafe { File::from_raw_fd(fd) };
         let metadata = file
             .metadata()
             .map_err(|e| Error::new(Kind::ChangedInput, Some(self.path.join(name)), e.to_string()))?;
         if !metadata.is_file() {
             return Err(Error::new(Kind::ChangedInput, Some(self.path.join(name)), "bound path is not a regular file"));
         }
+        Ok(Some((Identity::of(&metadata), file)))
+    }
+    pub fn read_regular(&self, name: &str) -> Result<Option<(Identity, Vec<u8>)>> {
+        let Some((identity, mut file)) = self.open_regular(name)? else {
+            return Ok(None);
+        };
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(|e| Error::new(Kind::ChangedInput, Some(self.path.join(name)), e.to_string()))?;
-        Ok(Some((Identity::of(&metadata), bytes)))
+        Ok(Some((identity, bytes)))
+    }
+    pub fn temporary(&self, prefix: &str) -> Result<(String, Self)> {
+        let mut random = [0u8; 16];
+        File::open("/dev/urandom")
+            .and_then(|mut file| file.read_exact(&mut random))
+            .map_err(|e| Error::new(Kind::Write, Some(self.path.clone()), e.to_string()))?;
+        let name = format!("{prefix}{}", random.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let directory = self.create_directory(&name)?;
+        Ok((name, directory))
     }
     pub fn remove_file(&self, name: &str) -> Result<()> {
         let name_c = CString::new(name).map_err(|e| Error::new(Kind::Cleanup, Some(self.path.clone()), e.to_string()))?;

@@ -3,6 +3,7 @@ mod adopt;
 mod cargo;
 mod create;
 mod native;
+mod package;
 
 use std::{
     collections::BTreeSet,
@@ -13,6 +14,7 @@ use std::{
 
 pub use adopt::{AdoptOptions, AdoptionPlan, AdoptionSummary, Placement, plan_adoption};
 pub use create::create;
+pub use package::{PackageOptions, PackagedArtifact, package};
 
 pub const RUST: &str = "1.100.1";
 pub const HALCYON: &str = "0.280.0-beta";
@@ -51,6 +53,7 @@ pub enum ErrorKind {
     Graph,
     Apply,
     Recovery,
+    Packaging,
 }
 
 #[derive(Debug)]
@@ -128,6 +131,7 @@ pub enum Command {
     Help,
     Create(CreateOptions),
     Adopt(AdoptOptions),
+    Package(PackageOptions),
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
@@ -140,6 +144,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
     }
     if args.first().is_some_and(|a| a == "adopt") {
         return adopt::parse(&args).map(Command::Adopt);
+    }
+    if args.first().is_some_and(|a| a == "package") {
+        return package::parse(&args).map(Command::Package);
     }
     if args.first().is_none_or(|a| a != "create") || args.len() < 2 {
         return Err(bad("expected create <destination> --name <package>; use --help"));

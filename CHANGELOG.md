@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Local macOS package build** - Construct and inspect an unsigned arm64 development installer from explicit existing application files, with a bound artifact descriptor and no installation or publication.
+
 - **Local workspace-member Adopt** - Add a Desktop or Web application member with a verified shared lock, preserved existing root launch and owned no-replace recovery.
 
 - **Local main-crate Adopt** - Attach the ordinary Halcyon UI to an existing binary through explicit source anchors, preserving its startup and locked dependency graph with owned recovery.

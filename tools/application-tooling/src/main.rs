@@ -6,6 +6,15 @@ fn main() {
             println!("{}", halcyon_application_tooling::HELP);
             println!("adopt <root> --placement main --package <package> --bin <binary> [--plan] [--rust 1.100.1] [--halcyon 0.280.0-beta] [--offline]");
             println!("adopt <root> --placement member --package <new-package> --member <relative-path> [--profile desktop|web] [--default-member <existing-path>]... [--plan] [--rust 1.100.1] [--halcyon 0.280.0-beta] [--offline]");
+            println!("package <build-record.json> --output <new-directory>\nBuilds an unsigned local-system macOS arm64 development package from existing files; never builds, launches or installs app code.");
+            Ok(())
+        }
+        Command::Package(options) => {
+            let artifact=halcyon_application_tooling::package(options)?;
+            println!("Created development package: {}",artifact.archive.display());
+            println!("Descriptor: {}\nArchive: {} bytes, SHA-256 {}",artifact.descriptor.display(),artifact.archive_length,artifact.archive_sha256);
+            println!("Unsigned development output only. No installation, release signing or publication was performed.");
+            if let Some(path)=artifact.retained_stage {println!("Staging cleanup lost custody; retained exact directory: {}\n{}",path.display(),artifact.cleanup_notice.unwrap_or_default());}
             Ok(())
         }
         Command::Adopt(options) => {

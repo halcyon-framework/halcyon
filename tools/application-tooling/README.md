@@ -176,3 +176,69 @@ deleting another writer's output. A satisfied member is a registry-verified,
 read-only no-op even after source edits, without asserting template provenance.
 Occupied/partial paths, name collisions, stale inputs and source substitutions
 refuse without repairing or regenerating application code.
+
+## Build a macOS development package
+
+`package` consumes existing files; it never compiles or launches application code.
+Only a thin macOS arm64 executable and the local-system development profile are
+admitted. The native packaging, plist, architecture, digest and inspection tools
+must already be installed. No tool, certificate or trust setting is installed.
+
+The caller supplies a strict UTF-8 JSON record. All fields are required; unknown
+or repeated fields are refused. For an existing build in `/private/tmp/halcyon-build`:
+
+```json
+{
+  "executable": "/private/tmp/halcyon-build/halcyon-starter",
+  "target": "aarch64-apple-darwin",
+  "display_name": "Halcyon Starter",
+  "application_id": "org.example.halcyon-starter",
+  "install_basename": "Halcyon Starter",
+  "entry_name": "halcyon-starter",
+  "application_version": "0.1.1",
+  "installer_revision": 3,
+  "install_scope": "local-system",
+  "resources": [
+    {
+      "source": "/private/tmp/halcyon-build/welcome.txt",
+      "destination": "templates/welcome.txt"
+    }
+  ]
+}
+```
+
+Use canonical absolute input paths, without links or traversal. Resources are
+explicit regular files under `Contents/Resources`; directories and application
+data are not collected implicitly. The version is canonical numeric
+major.minor.patch, and the positive installer revision is independent of the
+framework and compiler. Keep application ID, install basename and entry stable:
+they bind the bundle, `<application_id>.installer` receipt and
+`/Applications/<install_basename>.app`. The revision becomes CFBundleVersion
+and the component package version; application_version is CFBundleShortVersionString.
+
+Save that record as `/private/tmp/halcyon-build/build-record.json`. From this
+repository root, with an absent output and an existing canonical parent:
+
+```sh
+cargo run --locked --manifest-path tools/application-tooling/Cargo.toml -- package /private/tmp/halcyon-build/build-record.json --output /private/tmp/halcyon-development-package
+```
+
+The final directory contains only the flat `*-arm64-development.pkg` and
+`artifact.json`. Native expansion checks executable/resource bytes, bundle
+identity/version/entry, arm64-only/local-system distribution, strict version-checked
+nonrelocatable placement and absence of scripts. Descriptor schema 1 records
+identity, target, scope, archive filename/length/lowercase SHA-256 and dated
+structure, architecture, contents and actual signing-check results. It contains
+no host source paths or credentials and is not authenticated updater metadata.
+
+The archive is **unsigned development output**. A failed bundle verification is
+recorded as failed; it is not release attestation. Building this artifact does
+not establish installation, launch, upgrade, removal or distribution acceptance.
+This command performs none of those actions and has no release-signing switch.
+
+Input identities/modes/bytes remain bound through the handoff. Whole-directory
+publication never replaces an existing entry, including a concurrent empty
+directory. Cleanup removes only still-bound work. Failed native work that could
+not be bound, or files changed by another writer, retain their exact staging path
+for inspection instead of being silently deleted. A late cleanup custody loss
+after a verified publication reports the retained stage separately.
