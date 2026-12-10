@@ -16,12 +16,23 @@ pub(crate) struct Tools {
 
 impl Tools {
     pub fn discover() -> Result<Self> {
+        Self::discover_inner(None, None)
+    }
+
+    pub fn for_project(root: &Path, explicit: Option<&str>) -> Result<Self> {
+        if explicit.is_some_and(|version| version != RUST) {
+            return Err(Error::new(Kind::Toolchain, Some(root.to_path_buf()), "only the qualified installed 1.100.1 pair is admitted"));
+        }
+        Self::discover_inner(Some(root), explicit)
+    }
+
+    fn discover_inner(project: Option<&Path>, explicit: Option<&str>) -> Result<Self> {
         if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             return Err(Error::new(Kind::Host, None, "desktop Create is qualified only on Apple Silicon macOS; no publication fallback"));
         }
         for (key, _) in env::vars_os() {
             let key = key.to_string_lossy();
-            if matches!(
+            if (matches!(
                 key.as_ref(),
                 "RUSTC"
                     | "RUSTDOC"
@@ -31,7 +42,8 @@ impl Tools {
                     | "RUSTDOCFLAGS"
                     | "CARGO_ENCODED_RUSTFLAGS"
                     | "RUSTUP_TOOLCHAIN"
-            ) || key.starts_with("CARGO_BUILD_RUST")
+            ) && !(project.is_some() && key == "RUSTUP_TOOLCHAIN"))
+                || key.starts_with("CARGO_BUILD_RUST")
                 || key == "DYLD_INSERT_LIBRARIES"
                 || key == "LD_PRELOAD"
                 || [
@@ -76,9 +88,33 @@ impl Tools {
                 break;
             }
         }
-        let (cargo, rustc) = selected.ok_or_else(|| {
+        let (mut cargo, mut rustc) = selected.ok_or_else(|| {
             Error::new(Kind::Toolchain, Some(directory), "installed Rust and Cargo 1.100.1 pair not found; no shim or installation was invoked")
         })?;
+        if let Some(root) = project.filter(|_| explicit.is_none()) {
+            let which = |tool: &str| -> Result<PathBuf> {
+                let output = Command::new("rustup")
+                    .current_dir(root)
+                    .env("RUSTUP_AUTO_INSTALL", "0")
+                    .args(["which", tool])
+                    .output()
+                    .map_err(|e| Error::new(Kind::Toolchain, Some(root.to_path_buf()), e.to_string()))?;
+                if !output.status.success() {
+                    return Err(Error::new(
+                        Kind::Toolchain,
+                        Some(root.to_path_buf()),
+                        format!("effective {tool} unavailable without installation: {}", String::from_utf8_lossy(&output.stderr).trim()),
+                    ));
+                }
+                let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+                if !native_binary(&path) || version(&path).as_deref() != Some(RUST) || host(&path).as_deref() != Some("aarch64-apple-darwin") {
+                    return Err(Error::new(Kind::Toolchain, Some(path), "effective project toolchain is not the qualified native 1.100.1 pair"));
+                }
+                path.canonicalize().map_err(|e| Error::new(Kind::Toolchain, Some(path), e.to_string()))
+            };
+            cargo = which("cargo")?;
+            rustc = which("rustc")?;
+        }
         let git = env::split_paths(&env::var_os("PATH").unwrap_or_default())
             .map(|p| p.join("git"))
             .find(|p| p.is_file())
@@ -98,15 +134,36 @@ impl Tools {
     }
 
     pub fn command(&self, options: &CreateOptions) -> Command {
+        self.command_offline(options.offline)
+    }
+
+    pub fn command_offline(&self, offline: bool) -> Command {
         let mut command = Command::new(&self.cargo);
         let mut paths = vec![self.rustc.parent().unwrap().to_path_buf()];
         paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
         command.env("PATH", env::join_paths(paths).expect("existing PATH components"));
         command.env("RUSTC", &self.rustc);
-        if options.offline {
+        if offline {
             command.arg("--offline");
         }
         command
+    }
+
+    pub fn project_metadata(&self, directory: &Path, offline: bool, no_deps: bool, locked: bool) -> Result<Value> {
+        let mut command = self.command_offline(offline);
+        command.current_dir(directory).args(["metadata", "--format-version", "1"]);
+        if locked {
+            command.arg("--locked");
+        }
+        if no_deps {
+            command.arg("--no-deps");
+        }
+        decode(
+            command
+                .output()
+                .map_err(|e| Error::new(Kind::Resolution, Some(directory.to_path_buf()), e.to_string()))?,
+            directory,
+        )
     }
 
     pub fn revalidate(&self) -> Result<()> {

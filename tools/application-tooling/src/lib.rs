@@ -1,4 +1,5 @@
 mod admission;
+mod adopt;
 mod cargo;
 mod create;
 mod native;
@@ -10,6 +11,7 @@ use std::{
     path::PathBuf,
 };
 
+pub use adopt::{AdoptOptions, AdoptionPlan, AdoptionSummary, plan_adoption};
 pub use create::create;
 
 pub const RUST: &str = "1.100.1";
@@ -45,6 +47,10 @@ pub enum ErrorKind {
     Resolution,
     Publication,
     Cleanup,
+    Source,
+    Graph,
+    Apply,
+    Recovery,
 }
 
 #[derive(Debug)]
@@ -121,6 +127,7 @@ impl CreateOptions {
 pub enum Command {
     Help,
     Create(CreateOptions),
+    Adopt(AdoptOptions),
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
@@ -130,6 +137,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
     }
     if args.len() == 1 && args[0] == "--help" {
         return Ok(Command::Help);
+    }
+    if args.first().is_some_and(|a| a == "adopt") {
+        return adopt::parse(&args).map(Command::Adopt);
     }
     if args.first().is_none_or(|a| a != "create") || args.len() < 2 {
         return Err(bad("expected create <destination> --name <package>; use --help"));

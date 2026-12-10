@@ -2,12 +2,12 @@ use crate::{CreateError as Error, ErrorKind as Kind, Result};
 use std::{
     ffi::CString,
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::{
             ffi::OsStrExt,
-            fs::{MetadataExt, OpenOptionsExt},
+            fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
             process::CommandExt,
         },
     },
@@ -81,17 +81,56 @@ impl Directory {
         })
     }
     pub fn write_new(&self, name: &str, data: &[u8]) -> Result<()> {
+        self.write_new_impl(name, data, 0o644, false)
+    }
+    pub fn write_new_mode(&self, name: &str, data: &[u8], mode: u32) -> Result<()> {
+        self.write_new_impl(name, data, mode, true)
+    }
+    fn write_new_impl(&self, name: &str, data: &[u8], mode: u32, exact_mode: bool) -> Result<()> {
         let name_c = CString::new(name).map_err(|e| Error::new(Kind::Write, Some(self.path.clone()), e.to_string()))?;
         let fd = unsafe {
-            libc::openat(self.file.as_raw_fd(), name_c.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o644)
+            libc::openat(self.file.as_raw_fd(), name_c.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, mode)
         };
         if fd < 0 {
             return Err(Error::new(Kind::Write, Some(self.path.join(name)), std::io::Error::last_os_error().to_string()));
         }
         let mut file = unsafe { File::from_raw_fd(fd) };
+        if exact_mode {
+            file.set_permissions(fs::Permissions::from_mode(mode))
+                .map_err(|e| Error::new(Kind::Write, Some(self.path.join(name)), e.to_string()))?;
+        }
         file.write_all(data)
             .and_then(|_| file.sync_all())
             .map_err(|e| Error::new(Kind::Write, Some(self.path.join(name)), e.to_string()))
+    }
+    pub fn read_regular(&self, name: &str) -> Result<Option<(Identity, Vec<u8>)>> {
+        let name_c = CString::new(name).map_err(|e| Error::new(Kind::ChangedInput, Some(self.path.clone()), e.to_string()))?;
+        let fd = unsafe { libc::openat(self.file.as_raw_fd(), name_c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+        if fd < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return Ok(None);
+            }
+            return Err(Error::new(Kind::ChangedInput, Some(self.path.join(name)), e.to_string()));
+        }
+        let mut file = unsafe { File::from_raw_fd(fd) };
+        let metadata = file
+            .metadata()
+            .map_err(|e| Error::new(Kind::ChangedInput, Some(self.path.join(name)), e.to_string()))?;
+        if !metadata.is_file() {
+            return Err(Error::new(Kind::ChangedInput, Some(self.path.join(name)), "bound path is not a regular file"));
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|e| Error::new(Kind::ChangedInput, Some(self.path.join(name)), e.to_string()))?;
+        Ok(Some((Identity::of(&metadata), bytes)))
+    }
+    pub fn remove_file(&self, name: &str) -> Result<()> {
+        let name_c = CString::new(name).map_err(|e| Error::new(Kind::Cleanup, Some(self.path.clone()), e.to_string()))?;
+        if unsafe { libc::unlinkat(self.file.as_raw_fd(), name_c.as_ptr(), 0) } != 0 {
+            return Err(Error::new(Kind::Cleanup, Some(self.path.join(name)), std::io::Error::last_os_error().to_string()));
+        }
+        Ok(())
     }
     pub fn output(&self, command: &mut Command) -> std::io::Result<Output> {
         let fd = self.file.as_raw_fd();
@@ -111,6 +150,32 @@ impl Directory {
             }
         }
         self.path.clone()
+    }
+}
+
+pub(crate) fn swap(parent: &Directory, left: &str, right: &str) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn renameatx_np(
+                from: libc::c_int,
+                source: *const libc::c_char,
+                to: libc::c_int,
+                destination: *const libc::c_char,
+                flags: libc::c_uint,
+            ) -> libc::c_int;
+        }
+        let a = CString::new(left).map_err(|e| Error::new(Kind::Apply, Some(parent.path.clone()), e.to_string()))?;
+        let b = CString::new(right).map_err(|e| Error::new(Kind::Apply, Some(parent.path.clone()), e.to_string()))?;
+        if unsafe { renameatx_np(parent.file.as_raw_fd(), a.as_ptr(), parent.file.as_raw_fd(), b.as_ptr(), 0x2) } == 0 {
+            return Ok(());
+        }
+        Err(Error::new(Kind::Apply, Some(parent.path.join(right)), format!("native atomic swap refused: {}", std::io::Error::last_os_error())))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (parent, left, right);
+        Err(Error::new(Kind::Host, None, "native swap primitive unavailable"))
     }
 }
 

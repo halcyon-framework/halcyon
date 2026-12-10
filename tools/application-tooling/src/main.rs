@@ -4,6 +4,42 @@ fn main() {
     let result = parse(std::env::args_os().skip(1)).and_then(|command| match command {
         Command::Help => {
             println!("{}", halcyon_application_tooling::HELP);
+            println!("adopt <root> --placement main --package <package> --bin <binary> [--plan] [--rust 1.100.1] [--halcyon 0.280.0-beta] [--offline]");
+            Ok(())
+        }
+        Command::Adopt(options) => {
+            let only_plan = options.plan;
+            let plan = halcyon_application_tooling::plan_adoption(options)?;
+            let summary = if only_plan { plan.summary().clone() } else { plan.apply()? };
+            println!(
+                "{} {} / {}",
+                if summary.already_attached {
+                    "Already attached (no-op):"
+                } else if only_plan {
+                    "Read-only plan:"
+                } else {
+                    "Adopted:"
+                },
+                summary.package,
+                summary.binary
+            );
+            println!("Root: {}\nSource: {}\nRust/Cargo: 1.100.1; registry Halcyon 0.280.0-beta", summary.root.display(), summary.source.display());
+            println!("Compiler: {}\nCargo: {}", summary.rustc.display(), summary.cargo.display());
+            println!("Graph: +{} packages, +{} named edges; baseline preserved", summary.added_packages, summary.added_edges);
+            for path in summary.changed {
+                println!("{}", path.display());
+            }
+            println!("No application was built or launched.\ncd -- {}", halcyon_application_tooling::shell_quote(summary.root.as_os_str()));
+            if summary.lock_present {
+                println!(
+                    "cargo build --locked --bin {}\ncargo run --locked --bin {}",
+                    halcyon_application_tooling::shell_quote(summary.binary.as_ref()),
+                    halcyon_application_tooling::shell_quote(summary.binary.as_ref())
+                );
+            } else {
+                println!("No live Cargo.lock was created. Locked build/run commands require a retained live lockfile.");
+            }
+            println!("The opt-in launch predicate and arguments remain application-owned.");
             Ok(())
         }
         Command::Create(options) => {

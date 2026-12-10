@@ -41,9 +41,9 @@ enum TreeEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Tree(BTreeMap<PathBuf, TreeEntry>);
+pub(crate) struct Tree(BTreeMap<PathBuf, TreeEntry>);
 impl Tree {
-    fn capture(root: &Path, ignore: Option<&Path>) -> Result<Self> {
+    pub(crate) fn capture(root: &Path, ignore: Option<&Path>) -> Result<Self> {
         fn walk(root: &Path, path: &Path, ignore: Option<&Path>, entries: &mut BTreeMap<PathBuf, TreeEntry>) -> Result<()> {
             if ignore == Some(path) {
                 return Ok(());
@@ -81,7 +81,7 @@ impl Tree {
         walk(root, root, ignore, &mut entries)?;
         Ok(Self(entries))
     }
-    fn copy_to(&self, destination: &Path) -> Result<()> {
+    pub(crate) fn copy_to(&self, destination: &Path) -> Result<()> {
         for (relative, entry) in &self.0 {
             let path = destination.join(relative);
             let result = match entry {
@@ -108,9 +108,9 @@ fn cargo_input(path: &Path) -> bool {
 }
 
 #[derive(Debug)]
-struct Controls(BTreeMap<PathBuf, Option<Entry>>);
+pub(crate) struct Controls(BTreeMap<PathBuf, Option<Entry>>);
 impl Controls {
-    fn capture(parent: &Path) -> Result<Self> {
+    pub(crate) fn capture(parent: &Path) -> Result<Self> {
         let mut paths = Vec::new();
         for ancestor in parent.ancestors() {
             for name in [
@@ -132,7 +132,7 @@ impl Controls {
         }
         Ok(Self(entries))
     }
-    fn revalidate(&self) -> Result<()> {
+    pub(crate) fn revalidate(&self) -> Result<()> {
         for (path, expected) in &self.0 {
             if &read_control(path)? != expected {
                 return Err(Error::new(Kind::ChangedInput, Some(path.clone()), "controlling Cargo/toolchain/config input changed; nothing may be published"));
@@ -158,7 +158,7 @@ fn nearest_manifest(parent: &Path) -> Option<PathBuf> {
     parent.ancestors().find(|p| p.join("Cargo.toml").exists()).map(Path::to_path_buf)
 }
 
-fn signature(mut value: Value, root: &Path) -> Value {
+pub(crate) fn signature(mut value: Value, root: &Path) -> Value {
     let identities: BTreeMap<_, _> = value["packages"]
         .as_array()
         .into_iter()

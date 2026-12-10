@@ -2,7 +2,7 @@
 
 This unpublished development crate creates a standalone native Cargo/Git
 application from the accepted desktop or Web profile. It is not a public installer,
-distribution interface, project upgrader or Adopt implementation.
+distribution interface or project upgrader.
 
 Have the installed native Rust/Cargo 1.100.1 pair and Git available first.
 Only Apple Silicon macOS generation, desktop/Web profiles and registry Halcyon 0.280.0-beta
@@ -57,3 +57,71 @@ build, pinned wasm-bindgen 0.2.127 export and loopback serving commands.
 The WASM target, CMake, bindgen and WebGPU browser are build/run prerequisites,
 not dependencies of Create. No browser, server, target or tool is installed or
 started by generation. Web runtime qualification is separate from project creation.
+
+## Attach to an existing native binary
+
+Main-crate Adopt uses the existing package and Cargo binary; it does not create
+another executable, workspace or Git repository. The owner supplies exact comments
+at a crate-root item boundary and in an existing synchronous root `fn main` branch:
+
+```rust
+// halcyon:desktop-module
+fn main() {
+    if std::env::args_os().any(|arg| arg == "--halcyon-view") {
+        // halcyon:desktop-launch
+        return;
+    }
+    println!("ordinary startup");
+}
+```
+
+From this repository root, for existing package `ordinary-app` and binary `ordinary`:
+
+```sh
+cargo run --locked --manifest-path tools/application-tooling/Cargo.toml -- adopt /tmp/ordinary-app --placement main --package ordinary-app --bin ordinary --plan --offline
+cargo run --locked --manifest-path tools/application-tooling/Cargo.toml -- adopt /tmp/ordinary-app --placement main --package ordinary-app --bin ordinary --offline
+```
+
+`--plan` is read-only for the application. Omit it to apply the verified write set.
+The lossless parser checks actual comment tokens and candidate AST positions;
+lookalikes, partial/conflicting, attributed, async or closure boundaries refuse.
+Exactly `mod halcyon_ui;` and `crate::halcyon_ui::run();` follow the anchors with
+existing indentation/line endings. Other source bytes and the predicate remain.
+The shared UI becomes sibling `halcyon_ui/mod.rs` next to the selected crate root,
+including under `src/bin/`, without an extra binary.
+
+Without `--rust`, effective Rustup selection is resolved at the owning Cargo root
+with auto-install disabled, then only bound installed binaries run. Explicit
+`--rust 1.100.1` uses that installed pair for this operation without altering
+project selection. Native Apple Silicon macOS and exact registry Halcyon
+0.280.0-beta remain the admitted catalog. Unrepresentable compiler/configuration
+or necessary path topology refuses with its input rather than falling back.
+
+Full original/candidate graphs resolve outside the application. Existing locks
+validate unchanged; absent locks resolve only on the scratch original, then seed
+the candidate. Preserve prior package identities/checksums, named/target-kind
+edges and targets, permitting only attributable Halcyon additions. Compatible
+exact renamed/inherited dependency declarations keep their features/spelling;
+actual resolved Cargo binding determines the Rust import. A complete attachment
+is a no-op even after UI-module edits, only after isolated full source validation.
+Registry declarations overridden by a local replacement do not qualify. A no-op
+keeps an absent live lock absent and does not report locked launch commands ready.
+
+Apply rechecks concrete inputs, publishes additions without replacement and swaps
+existing files atomically with displaced originals. Each operation has an external
+durable transaction record; this is not transaction-wide atomicity. Failure
+restores only still-owned bytes. Changed outputs retain their exact recovery
+record, originals and paths. Interrupted records require inspection/recovery;
+reapplication does not merge an incomplete attachment. Git index/config/history
+and unrelated dirty files remain untouched. Adopt never builds or runs app code.
+
+After successful apply, use ordinary Cargo from the printed application root:
+
+```sh
+cargo build --locked --bin ordinary
+cargo run --locked --bin ordinary
+cargo run --locked --bin ordinary -- --halcyon-view
+```
+
+The last argument belongs to the shown owner's predicate; Adopt does not invent
+or interpret a launch switch. Workspace-member and Web adoption are not admitted.

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Local main-crate Adopt** - Attach the ordinary Halcyon UI to an existing binary through explicit source anchors, preserving its startup and locked dependency graph with owned recovery.
+
 - **Local Web Create** - Create an independent published-package Web application with a matching Cargo library, browser export and shared starter UI.
 
 - **Local desktop Create** - Create an independent Cargo/Git application with exact published Halcyon pins, checked workspace isolation and no-replace publication.
