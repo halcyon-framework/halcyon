@@ -962,14 +962,22 @@ pub fn split_pane<L: Mount, R: Mount>(axis: Axis, leading: L, trailing: R) -> Sp
 }
 
 impl<L: Mount, R: Mount> SplitPaneRecipe<L, R> {
-    /// Set the leading panel's initial share using the ordinary SplitPane ratio.
+    /// Configure both starting preferences and the authored reset through
+    /// [`SplitPane::initial_ratio()`], including its raw clamping/NaN behavior.
+    ///
+    /// A retained [`Self::with_preferred_ratios()`] seed is applied afterward,
+    /// regardless of recipe option order, without replacing this reset baseline.
     pub fn initial_ratio(mut self, ratio: f32) -> Self {
         self.initial_ratio = Some(ratio);
         self
     }
 
-    /// Seed settled axis preferences after any authored `initial_ratio`,
-    /// independently of recipe option order and without changing reset behavior.
+    /// Retain the validated pair for the split's construction.
+    ///
+    /// Installation applies [`SplitPane::with_preferred_ratios()`] after any
+    /// [`Self::initial_ratio()`], regardless of recipe option order. Reset,
+    /// placement and child identity are preserved; seeding invokes no callback.
+    /// This recipe holds construction data, not a live preference owner.
     pub fn with_preferred_ratios(mut self, ratios: SplitPaneRatios) -> Self {
         self.preferred_ratios = Some(ratios);
         self
@@ -999,7 +1007,11 @@ impl<L: Mount, R: Mount> SplitPaneRecipe<L, R> {
         self
     }
 
-    /// Install the callback for ratio changes through the ordinary SplitPane.
+    /// Install the advisory callback through [`SplitPane::on_ratio_changed()`].
+    ///
+    /// Notifications can include previews and constrained active-cancellation
+    /// values; they are not commits. Release adds no callback. Capture settled
+    /// preferences with [`SplitPane::preferred_ratios()`] on the current mount.
     pub fn on_ratio_changed<F: FnMut(f32) + 'static>(mut self, callback: F) -> Self {
         self.on_ratio_changed = Some(Box::new(callback));
         self

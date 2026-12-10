@@ -42,7 +42,12 @@ pub struct SplitPaneInteractionPolicy {
     pub divider_visibility: SplitPaneDividerVisibility,
 }
 
-/// Settled fractions of the original first pane along the two split axes.
+/// Owned, copyable settled preferences for the original first installed pane.
+///
+/// Left and Right share the horizontal fraction; Bottom uses the vertical one.
+/// This value carries no widget reference or mount identity. Import it from
+/// `halcyon::widgets::split_pane::SplitPaneRatios` and use
+/// [`SplitPane::with_preferred_ratios()`] to seed a new split.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SplitPaneRatios {
     horizontal: f32,
@@ -50,16 +55,21 @@ pub struct SplitPaneRatios {
 }
 
 impl SplitPaneRatios {
-    /// Accept finite fractions in the inclusive range `[0, 1]` without clamping.
+    /// Return a pair when both fractions are finite and in inclusive `[0, 1]`.
+    ///
+    /// Otherwise return `None`; invalid input is not clamped. Each fraction is
+    /// the original first pane's share of its axis, before layout constraints.
     pub fn new(horizontal: f32, vertical: f32) -> Option<Self> {
         (horizontal.is_finite() && vertical.is_finite() && (0.0..=1.0).contains(&horizontal) && (0.0..=1.0).contains(&vertical))
             .then_some(Self { horizontal, vertical })
     }
 
+    /// The stored first-pane fraction on X, shared by Left and Right placement.
     pub fn horizontal(&self) -> f32 {
         self.horizontal
     }
 
+    /// The stored first-pane fraction on Y, used by Bottom placement.
     pub fn vertical(&self) -> f32 {
         self.vertical
     }
@@ -135,7 +145,11 @@ pub struct SplitPane {
     handle_hovered:       bool,
     /// Cached layout bounds (set during layout, read during paint/event)
     layout_bounds:        Size,
-    /// Callback fired when split_ratio changes. Advisory — SplitPane owns the ratio.
+    /// Advisory live-ratio callback, configured with [`Self::on_ratio_changed()`].
+    ///
+    /// Values may describe a preview or cancellation of an active resize,
+    /// resolved against current minima. This is not a commit notification or
+    /// preference cache; observe [`Self::preferred_ratios()`] for settled values.
     pub on_ratio_changed: Option<Box<dyn FnMut(f32)>>,
     focus_t:              Cell<f32>,
     focus_anim:           Cell<Option<TransitionHandle>>,
@@ -218,6 +232,11 @@ impl SplitPane {
         std::mem::take(&mut self.handle_hovered)
     }
 
+    /// Set both starting axis preferences and the authored double-click reset.
+    ///
+    /// This legacy raw input clamps out-of-range values and infinities to
+    /// `[0, 1]`, but leaves NaN invalid. For a separate saved preference, call
+    /// this before [`Self::with_preferred_ratios()`].
     pub fn initial_ratio(mut self, ratio: f32) -> Self {
         let r = ratio.clamp(0.0, 1.0);
         self.horizontal_ratio = r;
@@ -226,16 +245,29 @@ impl SplitPane {
         self
     }
 
-    /// Seed both settled preferences without changing the authored reset ratio.
+    /// Seed both settled preferences when constructing a split.
+    ///
+    /// Preserves the authored reset, placement and child identities, and invokes
+    /// no callback. Call [`Self::initial_ratio()`] first when the reset differs
+    /// from this saved pair. This is construction configuration, not a live setter.
     pub fn with_preferred_ratios(mut self, ratios: SplitPaneRatios) -> Self {
         self.horizontal_ratio = ratios.horizontal;
         self.vertical_ratio = ratios.vertical;
         self
     }
 
-    /// Read the settled pair without observing a drag preview or changing layout.
+    /// Read the settled pair independently of a live drag preview or layout clamp.
     ///
-    /// Returns `None` if legacy raw initialization left an invalid ratio.
+    /// Collapse, rounding and temporary allocation do not change this value.
+    /// Reading has no input, layout or callback effect. A primary-button release
+    /// settles a qualified proposal without an additional callback; cancelling
+    /// an active resize discards it. Supported keyboard/reset adjustments settle
+    /// outside a drag and remain provisional during one.
+    ///
+    /// Returns `None` if [`Self::initial_ratio()`] left an invalid raw value.
+    /// Through [`WidgetTree::read_widget`](crate::core::widget_tree::WidgetTree::read_widget),
+    /// that is `Ok(None)`, distinct from an access refusal reported as
+    /// `Err(WidgetAccessError)`. The checked read requires the current live mount.
     pub fn preferred_ratios(&self) -> Option<SplitPaneRatios> {
         SplitPaneRatios::new(self.horizontal_ratio, self.vertical_ratio)
     }
@@ -250,6 +282,12 @@ impl SplitPane {
         self
     }
 
+    /// Install an owned advisory live-ratio callback.
+    ///
+    /// Preview and active-resize cancellation values may be constrained by
+    /// current minima. Release adds no commit callback. Read
+    /// [`Self::preferred_ratios()`] at the application's capture boundary rather
+    /// than saving each notification as a settled preference.
     pub fn on_ratio_changed<F: FnMut(f32) + 'static>(mut self, f: F) -> Self {
         self.on_ratio_changed = Some(Box::new(f));
         self

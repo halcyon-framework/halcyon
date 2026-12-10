@@ -44,6 +44,29 @@ The model owns stable TaskId/ProjectId identities, civil dates, filters, drafts 
 
 Double-click a task or press Enter on the focused row to open its inspector. The form stays on that task while selection and focus move. Actions follows the focused task, and a row context menu uses its captured selection. Ordinary row Escape closes the inspector after editor and popup handling. Filtering out its task also closes it. Both paths preserve unapplied drafts, which return when that task is explicitly opened again.
 
+The inspector also keeps its settled SplitPane proportions across close/reopen
+within one `Mounted` bundle. The live split owns settled input choices. Just
+before replacing it with Flex and removing the form, the Screen reads that
+current checked mount's `SplitPaneRatios`. Reopening applies the saved pair
+after the independent authored `0.634` reset. Unfinished and cancelled drags
+are excluded; current panel minima can still constrain visible widths.
+Full Screen reconstruction starts from the authored defaults, and no process
+storage or session restoration is added.
+
+To try this with no editor or popup active, release the divider drag, click
+the task's name in the **Task** column and press plain row Escape. Double-click
+that name to reopen, then double-click the inspector divider to reset.
+Divider focus alone does not close the inspector; completion, Priority and
+Due date have separate control paths from the painted task name.
+
+This proportion flow was verified on 2026-12-10 at source
+`4fa7be0b28ab6784e0bbcfe09456e909e7ddbbbd`; it is absent from the published
+`0.274.0-beta` archive. The
+[complete guide flow](../../docs/guide/application-structure.md#keep-proportions-when-an-inspector-is-recreated)
+connects the actual close/reopen source and independent reset to the public API.
+Its evidence is controlled owner/router/layout tests and WASM compilation,
+without a new desktop-input or browser-runtime qualification.
+
 In current source, each inspector attachment owns a FormBinder with nine typed
 owned-value slots, and Search owns a separate mount-local binder. Field callbacks
 retain only their writer. Name and multiline Notes emit changes through the real

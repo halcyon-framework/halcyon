@@ -185,6 +185,113 @@ original editor survived the placement changes and collapse/reopen. The
 interaction evidence is from the routing test, not desktop input. This
 walkthrough does not qualify browser, Windows or Linux runtime.
 
+### Keep proportions when an inspector is recreated
+
+To reopen a removed inspector at the last proportions the user settled, save
+the live split's preferences before removing it and seed the new split from
+that value. The complete [TODO application](../../examples/todo/README.md)
+uses this flow in its [Screen owner](../../examples/todo/screens/home.rs).
+
+**Current-source usage, absent from published `0.274.0-beta`.** This subsection
+was verified on 2026-12-10 against source
+`4fa7be0b28ab6784e0bbcfe09456e909e7ddbbbd`; the preference API was introduced
+in `30e6d3272b83dd2686d5daa51107818d74041cc5`. These pins cover this addition,
+separately from the earlier native SplitPane walkthrough and guide metadata.
+Run the complete consumer from the checkout root:
+
+```sh
+cargo run --locked -p halcyon-rs --example todo
+```
+
+Double-click a task's name in the **Task** column, or press Enter on its
+focused row, to open the inspector. Drag the divider and release it to settle
+a different proportion. With no editor or popup active, click that task name
+in **Task**, then press plain row Escape. The name is painted row content;
+completion, Priority and Due date have separate control paths. Divider focus
+alone does not close the inspector. Double-click that name to reopen: its
+draft and the settled proportions return. Double-click the inspector divider
+to reset to the authored `0.634` first-pane share, subject to the available
+space and panel minima.
+These are instructions for expected behavior, not a new desktop-input record.
+
+TODO's `Mounted` bundle is application-owned state containing handles to
+tree-owned widgets. It also owns one saved `SplitPaneRatios` value between
+inspector attachments. The currently mounted SplitPane owns settled input
+choices; the saved value is not a second live ratio owner.
+
+At post-route settlement, `Mounted::project_inspector` resolves the current
+task-region handle and reads the settled pair immediately before its existing
+replacement/removal. This contiguous excerpt is from that method, with `tree`
+supplied by the Screen's ordinary settlement context:
+
+```rust
+let region = tree.resolve_widget(&self.task_region).expect("current task region");
+let split = tree.widget_handle::<SplitPane>(region).expect("current task/inspector split");
+self.task_split_ratios = tree
+    .read_widget(&split, SplitPane::preferred_ratios)
+    .expect("current task/inspector preferences")
+    .expect("valid task/inspector preferences");
+let form = tree.resolve_widget(&inspector.root).expect("current inspector root");
+tree.replace_widget_only(region, Box::new(Flex::column()));
+self.task_region = tree.widget_handle::<Flex>(region).expect("restored task column").erase();
+tree.remove_node(form);
+```
+
+The erased task-region handle is needed because that concrete widget alternates
+between Flex and SplitPane. The checked read uses its current incarnation;
+the retired split's handle cannot select the new one. These `expect` calls
+assert this example's fixed owner and configured-preference invariants.
+Expected dynamic retirement needs its own handling, as explained in
+[checked widget access](data-and-update-patterns.md#current-source-update-a-mounted-widget).
+An invalid raw preference returning `Ok(None)` is distinct from a
+`WidgetAccessError`; neither is silently replaced with a default here.
+
+The same method constructs the new split after mounting the actual form.
+`INSPECTOR_INITIAL_RATIO` is the authored `0.634` choice; `task_pane` is the
+retained list pane and `form` is the new inspector root:
+
+```rust
+let split = SplitPane::horizontal(task_pane, form)
+    .with_compact_gutter(true)
+    .initial_ratio(INSPECTOR_INITIAL_RATIO)
+    .with_preferred_ratios(self.task_split_ratios)
+    .leading_min(410.0)
+    .trailing_min(300.0)
+    .with_interaction_policy(VISIBLE_DIVIDER);
+```
+
+These are focused excerpts, not separate programs. The complete Screen supplies
+the imports, saved pair, form and list. A raw SplitPane applies `initial_ratio`
+before `with_preferred_ratios` to keep reset independent of the saved choice.
+The [sealed recipe](../../src/core/composition.rs) applies its retained seed
+after the authored ratio regardless of recipe option order.
+
+The [SplitPane API](../../src/widgets/split_pane.rs) exposes
+`halcyon::widgets::split_pane::SplitPaneRatios` as an owned Copy pair. Fractions
+measure the original first pane; actual widths still obey current minima.
+`preferred_ratios` excludes an unfinished drag and any preview discarded by
+cancelling an active resize. A smaller layout may constrain the visible
+panels without changing the saved preference. The existing diagnostic
+`on_ratio_changed` examples above remain useful: that advisory callback may
+report previews or constrained cancellation values. It is not a commit
+notification or the value to save after every Move. A qualified release
+settles without an additional callback.
+
+Closing TODO's inspector retires it; the task ListView and its body remain.
+This differs from the earlier demo's retained placement/collapse operation.
+Saved proportions last for one `Mounted` bundle. Full Screen reconstruction
+starts from the authored defaults. This adds no process storage or session
+restoration.
+
+See [HAL-267 section 19](../specs/SPEC-HAL-267-SplitPane-Container-and-Resize-Invariants.md#19-settled-ratio-preferences-and-independent-construction-seed-2026-12-09)
+for the adopted preference contract. At the pinned source, the lifecycle test
+`inspected_task_drafts_and_command_scopes_survive_focus_and_retirement` in the
+Screen owner checks close/reopen, independent reset, cancellation after a real
+minimum clamp and unfinished-drag removal through ordinary routing and layout.
+TODO's 46 tests, the hosted lifecycle witness and WASM compilation passed.
+That qualification added no native window run, physical input, browser runtime,
+performance result or process/session-restoration proof.
+
 ## Replace an editor without losing the one that is open
 
 Suppose a user is editing document A and chooses to open document B in the
