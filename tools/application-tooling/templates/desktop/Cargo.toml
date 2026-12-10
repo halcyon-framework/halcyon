@@ -1,0 +1,10 @@
+[package]
+name = "halcyon-starter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+halcyon-rs = "=0.280.0-beta"

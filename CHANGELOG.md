@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Desktop application template** - Add a standalone native starter pinned to registry Halcyon 0.280.0-beta.
+
 - **Hosted TODO navigation** - Leave a retired task view without a crash while preserving context-menu cleanup on a live view.
 
 - **Checkbox and radio activation** - Toggle checkboxes and select radio options on the primary press, without another action on release. Touch still activates on a confirmed tap.
