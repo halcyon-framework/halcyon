@@ -130,9 +130,17 @@ pub struct GroupBox {
 
 impl GroupBox {
     pub fn new(content: NodeId, label: impl Into<String>) -> Self {
+        let mut group = Self::empty(label);
+        group.content = Some(content);
+        group
+    }
+
+    /// SPEC-HAL-319: Standalone constructor for runtime composition.
+    /// No content child — the agent adds children later via the tree.
+    pub fn empty(label: impl Into<String>) -> Self {
         Self {
             id:                WidgetInternalId::new(),
-            content:           Some(content),
+            content:           None,
             label:             label.into(),
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             padding:           Padding::all(8.0),
@@ -148,26 +156,6 @@ impl GroupBox {
             // SPEC-HAL-096B Section 5.1 forbids typography substitution
             label_size:        14.0,
             label_color:       None, // Default: use theme.colors.typography.primary
-            padding_override:  None,
-            legend:            LegendLayout::default(),
-        }
-    }
-
-    /// SPEC-HAL-319: Standalone constructor for runtime composition.
-    /// No content child — the agent adds children later via the tree.
-    pub fn empty(label: impl Into<String>) -> Self {
-        Self {
-            id:                WidgetInternalId::new(),
-            content:           None,
-            label:             label.into(),
-            padding:           Padding::all(8.0),
-            border_thickness:  1.0,
-            border_color:      None,
-            background:        None,
-            label_margin_left: 8.0,
-            label_gap:         6.0,
-            label_size:        14.0,
-            label_color:       None,
             padding_override:  None,
             legend:            LegendLayout::default(),
         }

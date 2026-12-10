@@ -4,7 +4,7 @@ use halcyon::{
     core::{
         app::ScreenContext,
         composite_text_edit::CompositeEditOutcome,
-        composition::{flex, form_field, mount, widget},
+        composition::{flex, form_field, group_box, mount, scroll_area, widget},
         layout::{Alignment, EdgeInsets, FlexParams},
         paint::Color,
         popup::{PopupInteractionPolicy, PopupWidthPolicy},
@@ -24,8 +24,6 @@ use halcyon::{
         combo_box::ComboBox,
         date_time_picker::{DateTimePicker, DateTimeSelection},
         divider::Divider,
-        groupbox::GroupBox,
-        scroll_area::ScrollArea,
         section_header::{SectionHeader, SectionHeaderEmphasis},
         spin_box::SpinBox,
         tag_input::{TagEntry, TagInput, TagItem},
@@ -217,35 +215,21 @@ struct Fields {
 
 impl Fields {
     fn mount(tree: &mut WidgetTree, parent: NodeId, task: Task) -> Self {
-        let scroll = mount(
+        let ((root, ()),) = mount(
             tree,
             parent,
-            widget(ScrollArea::new_unwired().enable_horizontal_scrollbar(true))
-                .with_flex(FlexParams::flexible(1.0))
-                .capture(),
+            scroll_area(flex(
+                Flex::row(),
+                (group_box("Inspector", flex(Flex::column().with_spacing(8.0), ()).capture())
+                    .with_padding(GROUP_PADDING)
+                    .with_label_size(13.0)
+                    .with_flex(FlexParams::new(1.0, 0.0, MIN_FIELD_COLUMN_WIDTH + 2.0 * GROUP_PADDING)),),
+            ))
+            .with_horizontal_scrollbar(true)
+            .with_flex(FlexParams::flexible(1.0)),
         )
-        .expect("TODO inspector viewport");
-        let viewport = tree.resolve_widget(&scroll).expect("new inspector viewport");
-        let (content, ()) = mount(tree, viewport, flex(Flex::row(), ()).capture()).expect("TODO inspector scroll content");
-        let content = tree.resolve_widget(&content).expect("new inspector scroll content");
-
-        let group = mount(
-            tree,
-            content,
-            widget(GroupBox::empty("Inspector"))
-                .with_flex(FlexParams::new(1.0, 0.0, MIN_FIELD_COLUMN_WIDTH + 2.0 * GROUP_PADDING))
-                .capture(),
-        )
-        .expect("TODO inspector group construction");
-        let group = tree.resolve_widget(&group).expect("new inspector group");
-        let (root, ()) = mount(tree, group, flex(Flex::column().with_spacing(8.0), ()).capture()).expect("TODO inspector fields root");
+        .expect("TODO inspector fields");
         let root = tree.resolve_widget(&root).expect("new inspector fields root");
-
-        // GroupBox takes an installed root; complete that construction before
-        // layout. Retargeting keeps this root and both sealed scroll roles alive.
-        tree.replace_widget_only(group, Box::new(GroupBox::new(root, "Inspector").with_padding(GROUP_PADDING).with_label_size(13.0)));
-        tree.update_widget(&scroll, |scroll, _| scroll.wire_content(content))
-            .expect("inspector viewport wiring");
 
         Self::mount_controls(tree, root, task)
     }
@@ -385,13 +369,7 @@ impl Fields {
 
         // NOTE: Retargeting creates a new Fields session; projection updates the handles captured for this task.
         if old.title != task.title {
-            tree.update_widget(&self.name, |name, effects| {
-                if name.text() != task.title {
-                    name.set_text(&task.title);
-                    effects.invalidate_layout();
-                }
-            })
-            .expect("current inspector name");
+            tree.set_text_field_text(&self.name, &task.title).expect("current inspector name");
         }
 
         if old.completed != task.completed {
@@ -611,6 +589,34 @@ impl TaskForm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use halcyon::{
+        core::scroll_link::ScrollAxis,
+        widgets::{groupbox::GroupBox, scroll_area::ScrollArea},
+    };
+
+    fn assert_inspector_shell(tree: &WidgetTree, body: &WidgetHandle<Flex>) -> [NodeId; 4] {
+        let body = tree.resolve_widget(body).unwrap();
+        let group = tree.parent(body).unwrap();
+        let row = tree.parent(group).unwrap();
+        let scroll = tree.parent(row).unwrap();
+        assert_eq!(tree.children(scroll), [row]);
+        assert_eq!(tree.children(row), [group]);
+        assert_eq!(tree.children(group), [body]);
+        assert!(tree.node(row).unwrap().widget().as_any().is::<Flex>());
+        let scroll_node = tree.node(scroll).unwrap();
+        let area = scroll_node.widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+        assert_eq!(area.content(), row);
+        assert_eq!(area.supported_scroll_axis(), ScrollAxis::Both);
+        assert_eq!(scroll_node.flex, FlexParams::flexible(1.0));
+        let group_node = tree.node(group).unwrap();
+        let group_box = group_node.widget().as_any().downcast_ref::<GroupBox>().unwrap();
+        assert_eq!(group_box.content, Some(body));
+        assert_eq!(group_box.label, "Inspector");
+        assert_eq!(group_box.label_size, 13.0);
+        assert_eq!([group_box.padding.left, group_box.padding.top, group_box.padding.right, group_box.padding.bottom], [GROUP_PADDING; 4]);
+        assert_eq!(group_node.flex, FlexParams::new(1.0, 0.0, MIN_FIELD_COLUMN_WIDTH + 2.0 * GROUP_PADDING));
+        [scroll, row, group, body]
+    }
 
     #[test]
     fn typed_form_values_are_subject_local_lossless_and_retire_only_inner_fields() {
@@ -631,6 +637,8 @@ mod tests {
         let group = tree.parent(tree.resolve_widget(&inner).unwrap()).unwrap();
         let content = tree.parent(group).unwrap();
         let scroll = tree.parent(content).unwrap();
+        let shell = assert_inspector_shell(&tree, &inner);
+        let shell_handles = shell.map(|node| tree.any_widget_handle(node).unwrap());
         let name_handle = form.fields.name.clone();
         let old_name = form.fields.values.name.writer();
         let old_notes = form.fields.values.notes.writer();
@@ -669,6 +677,8 @@ mod tests {
         assert_eq!(tree.parent(tree.resolve_widget(&inner).unwrap()), Some(group));
         assert_eq!(tree.parent(group), Some(content));
         assert_eq!(tree.parent(content), Some(scroll));
+        assert_eq!(assert_inspector_shell(&tree, &inner), shell);
+        assert_eq!(shell_handles.each_ref().map(|handle| tree.resolve_widget(handle).unwrap()), shell);
         assert!(tree.resolve_widget(&name_handle).is_err());
 
         let b_before = model.borrow().draft(b).unwrap().clone();
@@ -680,6 +690,8 @@ mod tests {
         assert_eq!(model.borrow().draft(a), Some(&draft));
 
         form.project(&mut tree, &model, a);
+        assert_eq!(assert_inspector_shell(&tree, &inner), shell);
+        assert_eq!(shell_handles.each_ref().map(|handle| tree.resolve_widget(handle).unwrap()), shell);
         assert_eq!(tree.read_widget(&form.fields.name, |name| name.text().to_owned()).unwrap(), "Owned A");
         assert_eq!(tree.read_widget(&form.fields.notes, |notes| notes.text().to_owned()).unwrap(), "first\nsecond λ");
 
@@ -724,6 +736,7 @@ mod tests {
 
         {
             let mut planner = model.borrow_mut();
+            assert!(planner.edit(id, Edit::Title("Projected title λ".into())));
             assert!(planner.edit(id, Edit::Notes("Projected notes\nremain editable λ 日本語".into())));
             assert!(planner.edit(id, Edit::Tags(replacement_tags.clone())));
         }
@@ -741,6 +754,7 @@ mod tests {
         assert_eq!(form.root, outer);
         assert_eq!(form.fields.root, fields);
         assert_eq!(form.fields.name, name);
+        assert_eq!(tree.read_widget(&name, |name| name.text().to_owned()).unwrap(), "Projected title λ");
         assert_eq!(tree.parent(notes_node), notes_parent);
         assert_eq!(tree.parent(tags_node), tags_parent);
         assert_eq!(tree.children(tags_node), children);
@@ -763,6 +777,7 @@ mod tests {
         form.project(&mut tree, &model, id);
         assert_eq!((form.fields.notes.clone(), form.fields.tags.clone()), current);
         assert_eq!(tree.read_widget(&old_notes, |notes| notes.text().to_owned()).unwrap(), original.notes);
+        assert_eq!(tree.read_widget(&name, |name| name.text().to_owned()).unwrap(), original.title);
         assert_eq!(tree.read_widget(&old_tags, TagInput::committed_ids).unwrap(), original.tags.iter().map(|id| *id as u64).collect::<Vec<_>>());
         assert_eq!(tree.resolve_widget(&inline), Ok(child));
         assert_eq!(tree.widget_id_for_node(child), Some(child_identity));
@@ -830,6 +845,8 @@ mod tests {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
             let form = TaskForm::mount(&mut tree, root, &model, id);
+            let shell = assert_inspector_shell(&tree, &form.fields.root);
+            let shell_handles = shell.map(|node| tree.any_widget_handle(node).unwrap());
             tree.set_flex(tree.resolve_widget(&form.root).unwrap(), FlexParams::flexible(1.0));
             let fields = [
                 tree.resolve_widget(&form.fields.completed).unwrap(),
@@ -843,7 +860,7 @@ mod tests {
             let start = std::time::Instant::now();
             let mut ticker = EngineTicker::new(start);
 
-            for (frame, width) in [320.0, 220.0, 320.0].into_iter().enumerate() {
+            for (frame, width) in [320.0, 220.0, 140.0, 320.0].into_iter().enumerate() {
                 ticker.begin_frame_at(start + std::time::Duration::from_millis(frame as u64 * 16));
 
                 {
@@ -864,6 +881,8 @@ mod tests {
                     assert!(estimate.y >= due.bottom() || color.y >= due.bottom(), "complete fields wrap without squeezing their controls");
                 }
                 assert_eq!(fields.map(|node| tree.widget_id_for_node(node).unwrap()), identities);
+                assert_eq!(assert_inspector_shell(&tree, &form.fields.root), shell);
+                assert_eq!(shell_handles.each_ref().map(|handle| tree.resolve_widget(handle).unwrap()), shell);
                 assert_eq!(model.borrow().task(id).unwrap(), &original);
             }
         }
