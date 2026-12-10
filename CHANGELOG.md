@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.280.0-beta] — 2026-12-10
+
 - **TODO inspector proportions** - Preserve settled pane preferences across inspector close and reopen while keeping the authored reset and discarding unfinished or cancelled drags.
 
 - **SplitPane ratio preferences** - Read settled width and height preferences and seed a new split without changing its authored reset or saving a cancelled drag.
@@ -131,7 +133,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [0.274.0-beta] — 2026-12-02
 
-Local release candidate.
+Published on crates.io.
 
 - **Logging dependency** — Keep tracing-subscriber as a development dependency for examples and tests on native and Web targets.
 - **macOS resize** — Present Metal content with its native layer bounds in the same Core Animation transaction to prevent control and cell rescaling during window resize.
