@@ -489,6 +489,199 @@ fn shared_surfaces_custom_theme_and_fractional_origin_use_the_painted_face_gpu()
 }
 
 #[test]
+fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocation_gpu() {
+    use crate::{
+        core::{event::InteractionDomains, text_engine::TextEngine},
+        platform::font_manager::FontWeight,
+    };
+
+    fn observed(nodes: &[SceneNode], text: &mut Vec<TextNode>, contours: &mut Vec<crate::core::scene::RectNode>, cues: &mut Vec<RectF>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(value) => text.push(value.clone()),
+                SceneNode::Rect(value) if value.z_index == LAYER_CONTENT + 2 => contours.push(value.clone()),
+                SceneNode::RoundedRect(value) if value.z_index == LAYER_CONTENT + 7 => cues.push(value.rect),
+                SceneNode::Clip(value) => observed(&value.children, text, contours, cues),
+                SceneNode::Scroll(value) => observed(&value.children, text, contours, cues),
+                SceneNode::Layer(value) => observed(&value.children, text, contours, cues),
+                SceneNode::RetainedFragment(value) => observed(&value.children, text, contours, cues),
+                _ => {}
+            }
+        }
+    }
+
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, target) = setup_with_size_and_scale(360, 180, scale).expect("native GPU adapter");
+        for theme in [Theme::light(), Theme::dark()] {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
+            let owner = tree.widget_handle::<Flex>(root).unwrap();
+            let mut control = TabBar::new(tab_bar_sink());
+            control.set_tabs(&[
+                (TabId(1), "Inputs and Controls", true),
+                (TabId(2), "Gauges", true),
+                (TabId(3), "Additional controls with a deliberately long caption occupying the rest of the scrolling strip", true),
+            ]);
+            control.set_active_tab(Some(TabId(2)));
+            let bar = mount(&mut tree, root, widget(control).capture()).unwrap();
+            let (panel, ()) = mount(&mut tree, root, surface().with_flex(FlexParams::flexible(1.0))).unwrap();
+            shared_surface(&mut tree, SharedSurfaceEdge::tabs(&owner, &bar, &panel)).unwrap();
+            let mut retained = RetainedSceneTestHarness::new_at_scale(scale);
+            frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
+            let identities = tree.children(root);
+            let geometry = [rect(&tree, &bar), rect(&tree, &panel)];
+            let bar_owner = tree.widget_id_for_node(tree.resolve_widget(&bar).unwrap()).unwrap();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            router.request_focus_for_widget(&mut tree, bar_owner, domains.primary_state_mut());
+            let ready = retained.frame_with_appearance(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(360.0, 180.0)),
+                &theme,
+                renderer.text_engine_mut(),
+                &builtin_registry(),
+                &domains,
+                WindowId::PRIMARY,
+            );
+            let pixels = render(&mut renderer, &compositor, target, scale, &ready);
+            let (mut captions, mut contours, mut cues) = (Vec::new(), Vec::new(), Vec::new());
+            observed(&retained.local_fragment(bar_owner).unwrap(), &mut captions, &mut contours, &mut cues);
+            let selected = captions.iter().find(|value| value.text == "Gauges").unwrap();
+            let binding = selected.binding.as_ref().unwrap();
+            let caption_style = crate::core::paragraph::TextStyle::default()
+                .with_size(selected.font_size)
+                .with_weight(FontWeight::Medium);
+            let reserved = renderer
+                .text_engine_mut()
+                .shape_styled("Gauges", Some(&caption_style), selected.font_size)
+                .unwrap();
+            assert_eq!(binding.face().weight(), FontWeight::Medium);
+            assert_eq!(binding.face(), reserved.binding.as_ref().unwrap().face(), "exact admitted Medium already measured by layout");
+            eprintln!(
+                "scale={scale} dark={} actual selected font weight={} family={}",
+                theme.is_dark(),
+                ttf_parser::Face::parse(binding.face().data(), 0).unwrap().weight().to_number(),
+                binding.face().family_name()
+            );
+            for inactive in captions.iter().filter(|value| value.text != "Gauges") {
+                assert_eq!(inactive.binding.as_ref().unwrap().face().weight(), FontWeight::Regular);
+            }
+            let face = contours.iter().find(|value| value.color == theme.colors.borders.strong.into()).unwrap().rect;
+            let measured = renderer
+                .text_engine_mut()
+                .shape_bound_text(&selected.text, selected.font_size, binding)
+                .unwrap();
+            let caption = RectF::new(selected.position.x, selected.position.y, measured.width, measured.height);
+            assert_eq!(cues.len(), 1, "ordinary focus cue remains available");
+            assert!(!cues[0].intersects(&caption), "selected weight preserves caption/cue clearance");
+            let pixel = 1.0 / scale;
+            let crown = crate::core::math::snap_to_physical(theme.borders.b1, scale).max(pixel);
+            let center = face.center().x;
+            let fill = at(&pixels, 360, scale, center, geometry[1].y + 12.0);
+            let mut interiors = Vec::new();
+            rects_at_layer(&retained.local_fragment(bar_owner).unwrap(), LAYER_CONTENT + 3, &mut interiors);
+            assert!(
+                interiors
+                    .iter()
+                    .any(|r| r.x == face.x + pixel && r.y == face.y + crown && r.width == face.width - 2.0 * pixel),
+                "snapped logical-b1 crown and unchanged one-physical-pixel lateral interior"
+            );
+            let mut previous_edge = theme.clone();
+            previous_edge.colors.borders.strong = theme.tab_bar_recipe().unwrap().selected.edge;
+            assert!(previous_edge.ordinary_tab_bar());
+            tree.update_widget(&bar, |_, effects| effects.invalidate_paint()).unwrap();
+            let control_frame = retained.frame_with_appearance(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(360.0, 180.0)),
+                &previous_edge,
+                renderer.text_engine_mut(),
+                &builtin_registry(),
+                &domains,
+                WindowId::PRIMARY,
+            );
+            let control_pixels = render(&mut renderer, &compositor, target, scale, &control_frame);
+            for (x, y) in [
+                (center, face.y + 0.5 * pixel),
+                (center, face.y + crown - 0.5 * pixel),
+                (face.x + 0.5 * pixel, face.bottom() - 4.0 * pixel),
+                (face.right() - 0.5 * pixel, face.bottom() - 4.0 * pixel),
+            ] {
+                assert!(
+                    distance(at(&pixels, 360, scale, x, y), fill) > distance(at(&control_pixels, 360, scale, x, y), fill),
+                    "actual stronger top and both sides through their unchanged clip antialiasing"
+                );
+            }
+            for (x, y) in [
+                (center, face.y + crown + 2.0 * pixel),
+                (face.x + 2.5 * pixel, face.bottom() - 4.0 * pixel),
+                (face.right() - 2.5 * pixel, face.bottom() - 4.0 * pixel),
+                (center, geometry[1].y - 0.5 * pixel),
+                (center, geometry[1].y + 0.5 * pixel),
+            ] {
+                assert_eq!(at(&pixels, 360, scale, x, y), fill, "same full surface, lateral interior and open lower join");
+            }
+            assert_eq!(tree.children(root), identities);
+            assert_eq!([rect(&tree, &bar), rect(&tree, &panel)], geometry);
+
+            for scroll in [10000.0, 0.0] {
+                tree.update_widget(&bar, |bar, effects| {
+                    bar.set_scroll_x(scroll);
+                    effects.invalidate_paint();
+                })
+                .unwrap();
+                frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
+                let visible = tree
+                    .read_widget(&bar, |bar| bar.selected_contact_span(geometry[0], scale, true))
+                    .unwrap()
+                    .and_then(|span| span.intersection(&geometry[0]));
+                assert_eq!(visible.is_some(), scroll == 0.0, "actual selected face enters and leaves the viewport");
+                let (mut text, mut contours, mut cues) = (Vec::new(), Vec::new(), Vec::new());
+                observed(&retained.local_fragment(bar_owner).unwrap(), &mut text, &mut contours, &mut cues);
+                let selected = text.iter().find(|value| value.text == "Gauges").unwrap();
+                assert_eq!(selected.binding.as_ref().unwrap().face(), binding.face(), "clipping a joined active caption does not switch its weight");
+                assert_eq!([rect(&tree, &bar), rect(&tree, &panel)], geometry);
+            }
+
+            let long = "M".repeat(256);
+            tree.update_widget(&bar, |bar, effects| {
+                bar.set_tabs(&[(TabId(2), &long, true)]);
+                effects.invalidate_layout();
+            })
+            .unwrap();
+            let _ = frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
+            let (mut captions, mut contours, mut cues) = (Vec::new(), Vec::new(), Vec::new());
+            observed(&retained.local_fragment(bar_owner).unwrap(), &mut captions, &mut contours, &mut cues);
+            let actual = captions.iter().find(|value| value.text == long).unwrap();
+            assert_eq!(actual.binding.as_ref().unwrap().face().weight(), FontWeight::Medium);
+            let mut baseline = WidgetTree::new();
+            let base_root = baseline.create_root(Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
+            let mut control = TabBar::new(tab_bar_sink());
+            control.set_tabs(&[(TabId(2), &long, true)]);
+            control.set_active_tab(Some(TabId(2)));
+            let base_bar = mount(&mut baseline, base_root, widget(control).capture()).unwrap();
+            mount(&mut baseline, base_root, surface().with_flex(FlexParams::flexible(1.0))).unwrap();
+            let mut base_retained = RetainedSceneTestHarness::new_at_scale(scale);
+            frame(&mut baseline, base_root, &mut base_retained, &mut renderer, &theme, 360.0, 180.0);
+            assert_eq!(rect(&tree, &bar), rect(&baseline, &base_bar));
+            let base_owner = baseline.widget_id_for_node(baseline.resolve_widget(&base_bar).unwrap()).unwrap();
+            let base_fragment = base_retained.local_fragment(base_owner).unwrap();
+            let fragment = retained.local_fragment(bar_owner).unwrap();
+            let ([SceneNode::Clip(clip)], [SceneNode::Clip(base_clip)]) = (fragment.as_ref(), base_fragment.as_ref()) else {
+                panic!("ordinary tab viewport clips");
+            };
+            assert_eq!(clip.rect, base_clip.rect, "long title retains actual ordinary clipping");
+            let (mut text, mut base_contours, mut cues) = (Vec::new(), Vec::new(), Vec::new());
+            observed(&base_fragment, &mut text, &mut base_contours, &mut cues);
+            assert_eq!(contours[0].rect, base_contours[0].rect, "same long measured tab allocation");
+            assert!(contours[0].rect.width > clip.rect.width, "real long title remains clipped, without a new allocation policy");
+            assert_eq!(tree.children(root), identities);
+        }
+    }
+}
+
+#[test]
 fn shared_surfaces_fractional_t_gives_only_actual_overlap_to_through_separator_gpu() {
     let scale = 1.25;
     for (role, visibility) in [

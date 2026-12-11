@@ -83,9 +83,10 @@ fn paint_tab_face(
         // material. Keep only the real top/side contour. In particular there
         // is no bevel foot to leave a cap/dot at the lower corner.
         cx.scene.begin_clip(face, Some(corners_at(0.0)));
-        cx.scene.push_rect(face, surface.edge, layer, None);
+        cx.scene.push_rect(face, cx.theme.colors.borders.strong, layer, None);
         cx.scene.end_clip();
-        let bounds = bounds_at(pixel);
+        let crown = snap_to_physical(cx.theme.borders.b1, cx.scale_factor).max(pixel);
+        let bounds = RectF::new(face.x + pixel, face.y + crown, face.width - 2.0 * pixel, face.height - crown);
         let mut ordinary = Rects::default();
         ordinary.add(bounds);
         for run in contact.joined.iter() {
@@ -534,7 +535,18 @@ impl Widget for TabBar {
             } else {
                 controls.text
             };
-            let run = cx.text_engine.shape(label, font_size);
+            let run = if mechanical && is_active && contact.is_some() {
+                let style = TextStyle {
+                    font_size,
+                    weight: FontWeight::Medium,
+                    ..TextStyle::default()
+                };
+                cx.text_engine
+                    .shape_styled(label, Some(&style), font_size)
+                    .unwrap_or_else(|_| cx.text_engine.shape(label, font_size))
+            } else {
+                cx.text_engine.shape(label, font_size)
+            };
             let text_y = abs_rect.y + (abs_rect.height - run.height) * 0.5;
             let text_x = abs_rect.x + (abs_rect.width - run.width) * 0.5;
             cx.scene
