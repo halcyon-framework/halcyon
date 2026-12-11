@@ -4810,6 +4810,7 @@ impl WgpuRenderer {
         self.image_admission.get_or_init(Default::default).set_wake(wake);
     }
 
+    #[cfg(test)]
     pub(crate) fn has_pending_image_admissions(&self) -> bool {
         self.image_admission.get().is_some_and(|mailbox| mailbox.has_pending())
             || self
@@ -4818,6 +4819,7 @@ impl WgpuRenderer {
                 .is_some_and(|queue| queue.has_items.load(std::sync::atomic::Ordering::Acquire))
     }
 
+    #[cfg(test)]
     pub(crate) fn has_pending_image_unregistrations(&self) -> bool {
         !self.pending_unregistrations.lock().unwrap_or_else(|error| error.into_inner()).is_empty()
     }

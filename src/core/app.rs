@@ -1530,10 +1530,6 @@ fn update_widget_recursive(
 /// 3. LAYOUT (geometry computed)
 /// 4. POST-LAYOUT SYNC (scroll anchors resolved)
 /// 5. PAINT (scene rendered)
-fn run_deferred_mutation_phase(tree: &mut WidgetTree) {
-    run_deferred_mutation_phase_in_roots(tree, None);
-}
-
 fn run_deferred_mutation_phase_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) {
     // Drain all intent buffers. Each (owner_id, intents) pair represents
     // a set of intents targeting a specific authority owner.
@@ -2225,6 +2221,7 @@ struct AppInputDelivery<'a> {
 }
 
 impl AppInputDelivery<'_> {
+    #[cfg(any(target_arch = "wasm32", test))]
     fn drain_frame_input(
         &mut self,
         fused: &mut Vec<SessionQualifiedInput>,
@@ -2233,27 +2230,31 @@ impl AppInputDelivery<'_> {
         default_cursor_event: &mut bool,
     ) -> AppInputDrain {
         let status = self.drain_ready(fused, default_cursor_event);
-        #[cfg(any(target_arch = "wasm32", test))]
         if status == AppInputDrain::Drained {
             return self.drain_browser_input(fused, _deferred, _geometry_pending, default_cursor_event);
         }
-        #[cfg(all(target_os = "ios", not(test)))]
-        if status == AppInputDrain::Drained && !_geometry_pending {
-            while !self.widget_tree.has_pending_widget_availability() {
-                fuse_deferred_raw_prefix(_deferred, fused, self.input_fusion, self.widget_tree, self.interaction_domains);
-                self.input_fusion.flush_with_gesture_sessions(fused);
-                let status = self.drain_ready(fused, default_cursor_event);
-                if status != AppInputDrain::Drained {
-                    return status;
-                }
-                match _deferred.pop_front() {
-                    Some(DeferredAppInput::HostChoice(reply)) => self.apply_host_choice(reply),
-                    Some(DeferredAppInput::Raw(_)) => unreachable!("the raw prefix was just drained"),
-                    None => break,
-                }
-            }
-        }
         status
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    fn settle_native_host_choice(&mut self, deferred: &mut VecDeque<DeferredAppInput>, geometry_pending: bool) -> bool {
+        if geometry_pending
+            || self.app_root.context.ui_scale.pending().is_some()
+            || self.widget_tree.has_pending_widget_availability_in_root(self.app_root.active_root_node())
+        {
+            return false;
+        }
+        let Some(DeferredAppInput::HostChoice(reply)) = deferred.front() else {
+            return false;
+        };
+        if reply.lease.press.window != self.app_root.composition_window {
+            return false;
+        }
+        let Some(DeferredAppInput::HostChoice(reply)) = deferred.pop_front() else {
+            unreachable!("the admitted host reply was just checked");
+        };
+        self.apply_host_choice(reply);
+        true
     }
 
     /// Settle the ordinary qualified input lane. Taking the batch gives each
@@ -3486,6 +3487,7 @@ fn build_scene_reusing(
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn build_canonical_scene_reusing(
     widget_tree: &mut WidgetTree,

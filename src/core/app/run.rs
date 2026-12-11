@@ -1493,6 +1493,8 @@ impl App {
                     #[cfg(target_arch = "wasm32")]
                     let had_deferred_browser_input = !deferred_scale_input.is_empty() || browser.pending_paste.is_some();
                     let mut default_cursor_event = false;
+                    #[cfg(any(target_os = "ios", test))]
+                    let native_geometry_pending = scale_geometry_pending || pending_platform_density.is_some();
                     #[cfg(not(target_arch = "wasm32"))]
                     super::window_views::drain_native_window_input(
                         &mut app_root,
@@ -1511,6 +1513,10 @@ impl App {
                         &active_layout_transitions,
                         &mut fused_events,
                         &mut default_cursor_event,
+                        #[cfg(any(target_os = "ios", test))]
+                        &mut deferred_scale_input,
+                        #[cfg(any(target_os = "ios", test))]
+                        native_geometry_pending,
                         #[cfg(target_os = "ios")]
                         &mut ios_choice,
                         #[cfg(all(target_os = "macos", debug_assertions))]
@@ -2442,12 +2448,27 @@ impl App {
                         }
                     }
                     #[cfg(target_os = "ios")]
-                    ios_choice.retain(event_router.current_host_choice(
-                        &widget_tree,
-                        app_root.active_input_root_node(),
-                        interaction_domains.primary_state(),
-                        WindowId::PRIMARY,
-                    ));
+                    {
+                        let live = interaction_domains.active_window().and_then(|owner| {
+                            let state = interaction_domains.state(interaction_domains.domain_for_window(owner)?)?;
+                            if owner == WindowId::PRIMARY {
+                                event_router.current_host_choice(&widget_tree, app_root.active_input_root_node(), state, owner)
+                            } else {
+                                let view = runtime_child_windows
+                                    .values_mut()
+                                    .find(|child| child.window_id == owner)?
+                                    .retained
+                                    .as_mut()
+                                    .filter(|view| view.closing.is_none())?;
+                                app_root
+                                    .with_window_composition(owner, &mut widget_tree, move |root, tree| {
+                                        view.router.current_host_choice(tree, root.active_input_root_node(), state, owner)
+                                    })
+                                    .flatten()
+                            }
+                        });
+                        ios_choice.retain(live);
+                    }
                     for child in runtime_child_windows.values() {
                         let size = child.physical_size;
                         let output = if size.width == 0 || size.height == 0 {

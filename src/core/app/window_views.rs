@@ -1810,10 +1810,6 @@ pub(super) fn build_native_window_scenes(
     (primary_outcome, output)
 }
 
-fn composition_root(root: &AppRoot, window: WindowId) -> NodeId {
-    root.window_compositions.get(&window.0).expect("live native composition").root
-}
-
 /// Existing attachment/lifecycle owners supply the admission set at each
 /// ordinary cutoff. Retained Closing mounts are deliberately still in the tree.
 pub(super) fn admitted_window_roots(root: &AppRoot, tree: &WidgetTree) -> Vec<NodeId> {
@@ -2197,98 +2193,199 @@ pub(super) fn drain_native_window_input(
     layout_transitions: &ActiveLayoutTransitions,
     fused: &mut Vec<SessionQualifiedInput>,
     default_cursor: &mut bool,
+    #[cfg(any(target_os = "ios", test))] deferred: &mut VecDeque<DeferredAppInput>,
+    #[cfg(any(target_os = "ios", test))] geometry_pending: bool,
     #[cfg(target_os = "ios")] ios_choice: &mut crate::platform::native_choice_ios::NativeChoiceHost,
     #[cfg(all(target_os = "macos", debug_assertions))] recorder: Option<&crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
 ) {
-    let mut pending = std::mem::take(fused).into_iter().peekable();
-    let mut blocked = HashSet::new();
-    while let Some(first) = pending.next() {
-        let window = first.event().window_id();
-        let mut group = vec![first];
-        while pending.peek().is_some_and(|input| input.event().window_id() == window) {
-            group.push(pending.next().expect("peeked input"));
+    loop {
+        let mut pending = std::mem::take(fused).into_iter().peekable();
+        let mut blocked = HashSet::new();
+        while let Some(first) = pending.next() {
+            let window = first.event().window_id();
+            let mut group = vec![first];
+            while pending.peek().is_some_and(|input| input.event().window_id() == window) {
+                group.push(pending.next().expect("peeked input"));
+            }
+            if blocked.contains(&window) {
+                fused.append(&mut group);
+                continue;
+            }
+            let status = with_native_window_input(
+                root,
+                tree,
+                children,
+                primary_window,
+                primary_scale,
+                primary_viewport,
+                primary_router,
+                primary_tooltip,
+                primary_pointer,
+                domains,
+                fusion,
+                renderer,
+                transitions,
+                layout_transitions,
+                window,
+                false,
+                |delivery, cursor, _| delivery.drain_ready(&mut group, cursor),
+                default_cursor,
+                #[cfg(target_os = "ios")]
+                ios_choice,
+                #[cfg(all(target_os = "macos", debug_assertions))]
+                recorder,
+            )
+            .unwrap_or_else(|| {
+                for input in group.drain(..) {
+                    input.finish_delivery(false);
+                }
+                AppInputDrain::Drained
+            });
+            if status != AppInputDrain::Drained {
+                fused.append(&mut group);
+                if root.context.ui_scale.pending().is_some() {
+                    fused.extend(pending);
+                    break;
+                }
+                blocked.insert(window);
+            }
         }
-        if blocked.contains(&window) {
-            fused.append(&mut group);
-            continue;
+        #[cfg(not(any(target_os = "ios", test)))]
+        break;
+        #[cfg(any(target_os = "ios", test))]
+        {
+            // The global deferred queue is FIFO. Every qualified raw prefix
+            // settles through the ordinary window owner before its typed reply.
+            if geometry_pending || root.context.ui_scale.pending().is_some() || !fused.is_empty() {
+                break;
+            }
+            if matches!(deferred.front(), Some(DeferredAppInput::Raw(_))) {
+                fuse_deferred_raw_prefix(deferred, fused, fusion, tree, domains);
+                fusion.flush_with_gesture_sessions(fused);
+                continue;
+            }
+            let target = match deferred.front() {
+                Some(DeferredAppInput::HostChoice(reply)) => reply.lease.press.window,
+                _ => break,
+            };
+            let consumed = with_native_window_input(
+                root,
+                tree,
+                children,
+                primary_window,
+                primary_scale,
+                primary_viewport,
+                primary_router,
+                primary_tooltip,
+                primary_pointer,
+                domains,
+                fusion,
+                renderer,
+                transitions,
+                layout_transitions,
+                target,
+                geometry_pending,
+                |delivery, _, pending| delivery.settle_native_host_choice(deferred, pending),
+                default_cursor,
+                #[cfg(target_os = "ios")]
+                ios_choice,
+                #[cfg(all(target_os = "macos", debug_assertions))]
+                recorder,
+            );
+            match consumed {
+                Some(true) => {}
+                Some(false) => break,
+                None => {
+                    // Its concrete native composition has retired. Do not send
+                    // this lease to a live peer's router or input root.
+                    deferred.pop_front();
+                }
+            }
         }
-        #[cfg(test)]
-        let mut browser = AppBrowserEditor::default();
-        let status = if window == WindowId::PRIMARY {
-            renderer.text_engine_mut().set_scale(primary_scale);
-            AppInputDelivery {
+    }
+    renderer.text_engine_mut().set_scale(primary_scale);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn with_native_window_input<R>(
+    root: &mut AppRoot,
+    tree: &mut WidgetTree,
+    children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
+    primary_window: &winit::window::Window,
+    primary_scale: f32,
+    primary_viewport: RectF,
+    primary_router: &mut EventRouter,
+    primary_tooltip: &mut crate::model::tooltip::TooltipManager,
+    primary_pointer: &mut Point,
+    domains: &mut InteractionDomains,
+    fusion: &mut InputFusion,
+    renderer: &mut WgpuRenderer,
+    transitions: &mut TransitionLayer,
+    layout_transitions: &ActiveLayoutTransitions,
+    target: WindowId,
+    geometry_pending: bool,
+    body: impl FnOnce(&mut AppInputDelivery<'_>, &mut bool, bool) -> R,
+    default_cursor: &mut bool,
+    #[cfg(target_os = "ios")] ios_choice: &mut crate::platform::native_choice_ios::NativeChoiceHost,
+    #[cfg(all(target_os = "macos", debug_assertions))] recorder: Option<&crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
+) -> Option<R> {
+    #[cfg(test)]
+    let mut browser = AppBrowserEditor::default();
+    if target == WindowId::PRIMARY {
+        renderer.text_engine_mut().set_scale(primary_scale);
+        let mut delivery = AppInputDelivery {
+            app_root: root,
+            widget_tree: tree,
+            event_router: primary_router,
+            interaction_domains: domains,
+            input_fusion: fusion,
+            text_engine: renderer.text_engine_mut(),
+            transition_layer: transitions,
+            active_layout_transitions: layout_transitions,
+            tooltip_manager: primary_tooltip,
+            last_pointer_pos: primary_pointer,
+            window: Some(primary_window),
+            viewport: primary_viewport,
+            #[cfg(test)]
+            browser: &mut browser,
+            #[cfg(target_os = "ios")]
+            ios_choice,
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            engine_conformance: recorder,
+        };
+        Some(body(&mut delivery, default_cursor, geometry_pending))
+    } else {
+        let child = children.values_mut().find(|child| child.window_id == target)?;
+        let view = child.retained.as_mut().filter(|view| view.closing.is_none())?;
+        renderer.text_engine_mut().set_scale(child.scale_factor);
+        let viewport = RectF::new(0.0, 0.0, child.physical_size.width as f32 / child.scale_factor, child.physical_size.height as f32 / child.scale_factor);
+        let mut cursor = false;
+        let pending = geometry_pending || view.geometry_pending;
+        root.with_window_composition(target, tree, |root, tree| {
+            let mut delivery = AppInputDelivery {
                 app_root: root,
                 widget_tree: tree,
-                event_router: primary_router,
+                event_router: &mut view.router,
                 interaction_domains: domains,
                 input_fusion: fusion,
                 text_engine: renderer.text_engine_mut(),
                 transition_layer: transitions,
                 active_layout_transitions: layout_transitions,
-                tooltip_manager: primary_tooltip,
-                last_pointer_pos: primary_pointer,
-                window: Some(primary_window),
-                viewport: primary_viewport,
+                tooltip_manager: &mut view.tooltip,
+                last_pointer_pos: &mut child.last_cursor_pos,
+                window: Some(&child.window),
+                viewport,
                 #[cfg(test)]
                 browser: &mut browser,
                 #[cfg(target_os = "ios")]
                 ios_choice,
                 #[cfg(all(target_os = "macos", debug_assertions))]
-                engine_conformance: recorder,
-            }
-            .drain_ready(&mut group, default_cursor)
-        } else if let Some(child) = children.values_mut().find(|child| child.window_id == window) {
-            if let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) {
-                renderer.text_engine_mut().set_scale(child.scale_factor);
-                let viewport =
-                    RectF::new(0.0, 0.0, child.physical_size.width as f32 / child.scale_factor, child.physical_size.height as f32 / child.scale_factor);
-                let mut cursor = false;
-                root.with_window_composition(window, tree, |root, tree| {
-                    AppInputDelivery {
-                        app_root: root,
-                        widget_tree: tree,
-                        event_router: &mut view.router,
-                        interaction_domains: domains,
-                        input_fusion: fusion,
-                        text_engine: renderer.text_engine_mut(),
-                        transition_layer: transitions,
-                        active_layout_transitions: layout_transitions,
-                        tooltip_manager: &mut view.tooltip,
-                        last_pointer_pos: &mut child.last_cursor_pos,
-                        window: Some(&child.window),
-                        viewport,
-                        #[cfg(test)]
-                        browser: &mut browser,
-                        #[cfg(target_os = "ios")]
-                        ios_choice,
-                        #[cfg(all(target_os = "macos", debug_assertions))]
-                        engine_conformance: None,
-                    }
-                    .drain_ready(&mut group, &mut cursor)
-                })
-                .unwrap_or(AppInputDrain::Drained)
-            } else {
-                for input in group.drain(..) {
-                    input.finish_delivery(false);
-                }
-                AppInputDrain::Drained
-            }
-        } else {
-            for input in group.drain(..) {
-                input.finish_delivery(false);
-            }
-            AppInputDrain::Drained
-        };
-        if status != AppInputDrain::Drained {
-            fused.append(&mut group);
-            if root.context.ui_scale.pending().is_some() {
-                fused.extend(pending);
-                break;
-            }
-            blocked.insert(window);
-        }
+                engine_conformance: None,
+            };
+            body(&mut delivery, &mut cursor, pending)
+        })
     }
-    renderer.text_engine_mut().set_scale(primary_scale);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

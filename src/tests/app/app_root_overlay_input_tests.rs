@@ -278,6 +278,158 @@ fn hal398_app_escape_and_tab_retire_the_original_editor_lease() {
 }
 
 #[test]
+fn hal400_native_deferred_choice_reply_preserves_prefix_suffix_and_cutoffs() {
+    use crate::{
+        core::{
+            event::TouchPhase,
+            event_router::host_choice::{ChoiceReply, ChoiceRequest, HostOffer},
+        },
+        model::selection_resolver::{CommitSource, CommittedValue, OptionId, ResolverDecision, ResolverHandle, ResolverInput, SelectionResolver},
+        widgets::combo_box::ComboBox,
+    };
+
+    struct Resolver(Rc<RefCell<Vec<(CommitSource, Option<OptionId>)>>>);
+    impl SelectionResolver for Resolver {
+        fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
+            self.0.borrow_mut().push((input.commit_source, input.highlighted_id));
+            ResolverDecision::Commit(CommittedValue::ExistingOption(input.highlighted_id.unwrap()))
+        }
+    }
+
+    fn open(f: &mut BrowserInputOrderFixture, combo: NodeId, contact_id: u64) -> ChoiceRequest {
+        let point = f.tree.get_absolute_paint_rect(combo).unwrap().center();
+        f.router.set_host_choice_offer(Some(HostOffer::Native(WindowId::PRIMARY)));
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            let state = f.domains.primary_state_mut();
+            let mut events = Vec::new();
+            f.fusion.process_raw_with_gesture_sessions(
+                RawInputEvent::Touch {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    contact_id,
+                    phase,
+                    pos: point,
+                },
+                state.focus_manager.interaction_domain_id(),
+                &mut state.gesture_registry,
+                &f.tree,
+                None,
+                &mut events,
+            );
+            f.fusion.flush_with_gesture_sessions(&mut events);
+            for event in events {
+                f.router.route_session_input_event(
+                    &mut f.tree,
+                    event,
+                    Some(f.app.active_input_root_node()),
+                    &mut f.text,
+                    Some(f.timeline.animation_context()),
+                    state,
+                    &mut f.app.context.registry.binding_registry,
+                );
+            }
+        }
+        f.router.take_host_choice_request().expect("real qualified native Touch Tap lease")
+    }
+
+    fn raw(f: &mut BrowserInputOrderFixture) {
+        fuse_deferred_raw_prefix(&mut f.deferred, &mut f.fused, &mut f.fusion, &f.tree, &mut f.domains);
+        f.fusion.flush_with_gesture_sessions(&mut f.fused);
+        assert_eq!(f.delivery(|delivery, fused, _| delivery.drain_ready(fused, &mut false)), AppInputDrain::Drained);
+    }
+
+    let mut f = BrowserInputOrderFixture::new();
+    f.browser.session = None;
+    let root = f.app.active_input_root_node();
+    let peers = f.nodes.map(|node| f.tree.widget_id_for_node(node).unwrap());
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let options = [(OptionId::from_raw(71), "First"), (OptionId::from_raw(0), "Second")];
+    let mut control = ComboBox::new(ResolverHandle::new(Resolver(calls.clone())));
+    control.set_options(&options);
+    control.set_text_input_enabled(false);
+    let parent = f.tree.node(f.nodes[0]).unwrap().parent.unwrap();
+    let combo = f.tree.add_child(parent, Box::new(control), None, 0);
+    let handle = f.tree.widget_handle::<ComboBox>(combo).unwrap();
+    test_begin_frame_layout_tracking();
+    {
+        let _layout = LayoutAuthorityGuard::enter();
+        layout_tree(&mut f.tree, f.root, Constraints::tight(Size::new(320.0, 160.0)), &Theme::dark(), &mut f.text, None);
+    }
+    let request = open(&mut f, combo, 701);
+    let lease = request.lease.clone();
+    assert_eq!(lease.press.window, WindowId::PRIMARY);
+    assert_eq!(lease.target.mount.owner(), f.tree.widget_id_for_node(combo).unwrap());
+    assert!(calls.borrow().is_empty());
+    let movement = |pos| {
+        DeferredAppInput::Raw(RawInputEvent::PointerMoved {
+            window_id: WindowId::PRIMARY,
+            time:      Instant::now(),
+            device:    PointerDevice::Mouse,
+            position:  pos,
+            delta:     (0.0, 0.0),
+        })
+    };
+    let prefix = Point::new(11.0, 12.0);
+    let suffix = Point::new(21.0, 22.0);
+    f.deferred.push_back(movement(prefix));
+    f.deferred.push_back(DeferredAppInput::HostChoice(ChoiceReply {
+        lease:     lease.clone(),
+        selection: Some(options[1].0),
+    }));
+    f.deferred.push_back(movement(suffix));
+    raw(&mut f);
+    assert_eq!(f.pointer, prefix);
+    assert_eq!(f.deferred.len(), 2, "raw prefix stops at the typed reply");
+    assert!(calls.borrow().is_empty());
+    assert!(!f.delivery(|delivery, _, deferred| delivery.settle_native_host_choice(deferred, true)));
+    assert_eq!(f.deferred.len(), 2, "geometry cutoff preserves reply and suffix");
+    f.tree.request_widget_enabled(f.nodes[2], false).unwrap();
+    assert!(!f.delivery(|delivery, _, deferred| delivery.settle_native_host_choice(deferred, false)));
+    assert_eq!(f.deferred.len(), 2, "availability cutoff preserves reply and suffix");
+    crate::core::widget_availability::apply_pending_widget_availability(
+        &mut f.tree,
+        &mut f.router,
+        &mut f.fusion,
+        f.domains.primary_state_mut(),
+        &mut f.app.context.registry.binding_registry,
+        &mut f.text,
+    );
+    assert!(f.delivery(|delivery, _, deferred| delivery.settle_native_host_choice(deferred, false)));
+    assert_eq!(&*calls.borrow(), &[(CommitSource::Selection, Some(options[1].0))]);
+    assert_eq!(f.pointer, prefix, "suffix has not reached routing at reply settlement");
+    assert_eq!(f.tree.read_widget(&handle, |combo| combo.host_choice_options().unwrap().selected).unwrap(), Some(options[1].0));
+    assert_eq!(f.deferred.len(), 1);
+    raw(&mut f);
+    assert_eq!(f.pointer, suffix);
+    assert!(f.deferred.is_empty() && f.fused.is_empty());
+    f.deferred.push_back(DeferredAppInput::HostChoice(ChoiceReply {
+        lease,
+        selection: Some(options[0].0),
+    }));
+    assert!(f.delivery(|delivery, _, deferred| delivery.settle_native_host_choice(deferred, false)));
+    assert_eq!(calls.borrow().len(), 1, "same lease cannot resolve twice");
+    let cancelled = open(&mut f, combo, 702);
+    f.deferred.push_back(DeferredAppInput::HostChoice(cancelled.picker_reply(None)));
+    assert!(f.delivery(|delivery, _, deferred| delivery.settle_native_host_choice(deferred, false)));
+    f.deferred.push_back(DeferredAppInput::HostChoice(cancelled.picker_reply(Some(0))));
+    assert!(f.delivery(|delivery, _, deferred| delivery.settle_native_host_choice(deferred, false)));
+    assert_eq!(calls.borrow().len(), 1, "cancel retires its lease without Resolver");
+    let stale = open(&mut f, combo, 703);
+    f.tree
+        .update_widget(&handle, |combo, effects| {
+            combo.set_options(&[(options[0].0, "Changed source"), options[1]]);
+            effects.invalidate_layout();
+        })
+        .unwrap();
+    f.deferred.push_back(DeferredAppInput::HostChoice(stale.picker_reply(Some(0))));
+    assert!(f.delivery(|delivery, _, deferred| delivery.settle_native_host_choice(deferred, false)));
+    assert_eq!(calls.borrow().len(), 1, "stale source cannot reach Resolver");
+    assert_eq!(f.app.active_input_root_node(), root);
+    assert_eq!(f.nodes.map(|node| f.tree.widget_id_for_node(node).unwrap()), peers);
+    assert!(f.deferred.is_empty());
+}
+
+#[test]
 fn hal398_app_availability_cutoff_keeps_later_reports_in_order() {
     use crate::core::event::PhysicalKeyCode;
     let mut f = BrowserInputOrderFixture::new();

@@ -2331,14 +2331,6 @@ impl WidgetTree {
         }
     }
 
-    pub(crate) fn prepare_custom_render_participants(
-        &mut self,
-        target: CustomRenderTargetSnapshot,
-        presentation_bindings: &mut CustomRenderPresentationBindings,
-    ) -> Result<CustomRenderPreparationOutcome, CustomRenderPreparationError> {
-        self.prepare_custom_render_participants_in_root(self.root, target, presentation_bindings)
-    }
-
     pub(crate) fn prepare_custom_render_participants_in_root(
         &mut self,
         root: Option<NodeId>,
@@ -3245,10 +3237,6 @@ impl WidgetTree {
         }
     }
 
-    pub(crate) fn pop_action_activation(&mut self) -> Option<(WidgetMountToken, crate::runtime::actions::ActionActivationToken, Option<u64>, u64)> {
-        self.action_activations.pop_front()
-    }
-
     pub(crate) fn pop_action_activation_in_root(
         &mut self,
         root: NodeId,
@@ -3324,10 +3312,6 @@ impl WidgetTree {
         self.component_action_requests
             .push_back(ActionExposure::new(request, ActionTarget::explicit(provider, subject)));
         true
-    }
-
-    pub(crate) fn pop_component_action_request(&mut self) -> Option<crate::runtime::actions::ActionExposure> {
-        self.component_action_requests.pop_front()
     }
 
     pub(crate) fn pop_component_action_request_in_root(&mut self, root: NodeId) -> Option<crate::runtime::actions::ActionExposure> {
@@ -3862,6 +3846,7 @@ impl WidgetTree {
         }
     }
 
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn has_modal_composition(&self) -> bool {
         !self.modal_composition.is_empty()
     }
@@ -4241,10 +4226,6 @@ impl WidgetTree {
 
     /// A clean fragment can be reused only while the overlay's placement basis
     /// still matches. Scroll and viewport changes need not move its layout rect.
-    pub(crate) fn invalidate_changed_popup_hits(&mut self, scale_factor: f32, interpolated_rects: &crate::core::layout_transition::InterpolatedVisualRects) {
-        self.invalidate_changed_popup_hits_in_root(self.root, scale_factor, interpolated_rects);
-    }
-
     pub(crate) fn invalidate_changed_popup_hits_in_root(
         &mut self,
         root: Option<NodeId>,
@@ -4397,6 +4378,7 @@ impl WidgetTree {
         false
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn touch_dismissible_popup(&self, point: Point, target: Option<TreeWidgetId>) -> Option<NodeId> {
         let root = target.and_then(|owner| self.find_by_id(owner)).and_then(|node| self.allocated_host(node));
         self.touch_dismissible_popup_in_root(point, target, root)
@@ -4871,10 +4853,6 @@ impl WidgetTree {
         })
     }
 
-    fn hit_test_overlay(&self, x: f32, y: f32) -> Option<HitTestResult> {
-        self.hit_test_overlay_in_root(x, y, None)
-    }
-
     fn hit_test_overlay_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<HitTestResult> {
         // SPEC-HAL-086 Stage 8: Check overlay hit regions FIRST (scrollbars)
         // Overlays are rendered on top and should intercept hits before content
@@ -4905,10 +4883,6 @@ impl WidgetTree {
         }
 
         None
-    }
-
-    fn hit_test_regular(&self, x: f32, y: f32) -> Option<HitTestResult> {
-        self.hit_test_regular_in_root(x, y, None)
     }
 
     fn hit_test_regular_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<HitTestResult> {
