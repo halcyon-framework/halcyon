@@ -236,6 +236,7 @@ impl Scenario {
             &mut f.tree,
             f.root,
             &Theme::default(),
+            self.frames.transition_layer.timeline(),
             &mut f.text,
             0,
             scale,

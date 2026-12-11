@@ -8,7 +8,7 @@ use halcyon::{
     core::{
         app::{App, AppConfig, ChildWindowPaintContext, ChildWindowSceneState, Screen, ScreenContext, ScreenFrameContext},
         appearance::ButtonMaterialPolicy,
-        composition::{mount, widget},
+        composition::{SharedSurfaceEdge, flex, mount, shared_surface, widget},
         event::{FusedInputEvent, WindowId},
         layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult},
         math::{RectF, Size},
@@ -519,6 +519,7 @@ pub(crate) struct ShowcaseScreen {
     updates_per_second:           f64,
     needs_rebuild:                bool,
     chrome:                       Option<MountedChrome>,
+    shared_workbench_split:       Option<WidgetHandle<halcyon::widgets::split_pane::SplitPane>>,
     /// Application-owned scroll restored when a tab switch mounts a new strip.
     tab_scroll_x:                 f32,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
@@ -601,6 +602,7 @@ impl ShowcaseScreen {
             updates_per_second: 0.0,
             needs_rebuild: true,
             chrome: None,
+            shared_workbench_split: None,
             tab_scroll_x: 0.0,
             fmt_val: Arc::new(|v: f64| format!("{:.1}", v)),
             gauge_ids: Vec::new(),
@@ -713,6 +715,7 @@ impl ShowcaseScreen {
         let embedded = self.composition != ShowcaseComposition::Standalone;
         debug_assert!(self.composition.admits(self.current_section));
         self.active_temporal_demo = None;
+        self.shared_workbench_split = None;
         #[cfg(not(target_arch = "wasm32"))]
         if self.current_section != Section::Plot {
             self.plot_render_pool = None;
@@ -795,15 +798,19 @@ impl ShowcaseScreen {
         tab_bar.set_scroll_x(self.tab_scroll_x);
         let tab_bar = mount(cx.tree, outer, widget(tab_bar).with_z_order(3).capture()).expect("Showcase tab bar");
 
-        // slot 4: divider
-        cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 4);
-
-        // slot 5: spacer
-        cx.tree.add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 5);
-
-        // slot 6: content area — always fills available space
-        let mut content_node = cx.tree.add_child(outer, Box::new(Flex::column()), None, 6);
-        cx.tree.set_flex(content_node, FlexParams::flexible(1.0));
+        // The transparent content plane meets the tabs inside the existing
+        // chassis Panel. Keep its fill and perimeter; move only the old
+        // external spacing into the content plane.
+        let (body, ()) = mount(
+            cx.tree,
+            outer,
+            flex(Flex::column().with_padding(EdgeInsets::new(4.0, 0.0, 0.0, 0.0)), ())
+                .with_flex(FlexParams::flexible(1.0))
+                .with_z_order(6)
+                .capture(),
+        )
+        .expect("Showcase content surface");
+        let mut content_node = cx.tree.resolve_widget(&body).expect("Showcase content body");
         if embedded {
             let min_width = match self.current_section {
                 Section::BoundTimeline => Some(temporal_bound::MIN_SPLIT_WIDTH),
@@ -876,6 +883,14 @@ impl ShowcaseScreen {
                 self.active_temporal_demo = Some(demo.mount(cx.tree, content_node));
             }
         }
+
+        let owner = cx.tree.widget_handle::<Flex>(outer).expect("Showcase chrome owner");
+        let chassis = cx.tree.widget_handle::<Panel>(panel_node).expect("Showcase existing chassis");
+        let mut edge = SharedSurfaceEdge::tabs_in_panel(&owner, &tab_bar, &chassis, &body);
+        if let Some(split) = &self.shared_workbench_split {
+            edge = edge.with_divider(split);
+        }
+        shared_surface(cx.tree, edge).expect("Showcase explicit tab/content contact");
 
         // slot 7: divider
         cx.tree.add_child(outer, Box::new(Divider::horizontal()), None, 7);
@@ -1284,9 +1299,21 @@ mod tests {
             let pipe = tree.parent(parent).unwrap();
             let center = tree.parent(pipe).unwrap();
             let workspace = tree.parent(center).unwrap();
-            let main = tree.parent(workspace).unwrap();
+            let workspace_panel = tree.parent(workspace).unwrap();
+            let main = tree.parent(workspace_panel).unwrap();
             let split_at = |node| tree.node(node).unwrap().widget().as_any().downcast_ref::<SplitPane>().unwrap();
-            let nav = split_at(main).leading;
+            let nav_panel = split_at(main).leading;
+            let panel_child = |node| {
+                tree.node(node)
+                    .unwrap()
+                    .widget()
+                    .as_any()
+                    .downcast_ref::<halcyon::widgets::panel::Panel>()
+                    .unwrap()
+                    .child
+            };
+            let nav = panel_child(nav_panel);
+            assert_eq!(panel_child(workspace_panel), workspace);
             let source = split_at(nav).leading;
             let presets = split_at(nav).trailing;
             let inspector = split_at(workspace).trailing;
@@ -1304,7 +1331,21 @@ mod tests {
             assert_eq!(wall_scroll.content(), wall_body);
             assert!(tree.node(wall_body).unwrap().widget().as_any().is::<Flex>());
 
-            let panes = [main, nav, workspace, center, source, presets, inspector, pipe, pipeline, wall, wall_body];
+            let panes = [
+                main,
+                nav_panel,
+                workspace_panel,
+                nav,
+                workspace,
+                center,
+                source,
+                presets,
+                inspector,
+                pipe,
+                pipeline,
+                wall,
+                wall_body,
+            ];
             let original = retained_panes.get_or_insert_with(|| panes.map(|node| tree.any_widget_handle(node).unwrap()));
             for (handle, node) in original.iter().zip(panes) {
                 assert_eq!(tree.resolve_widget(handle), Ok(node));
@@ -1330,8 +1371,10 @@ mod tests {
 
             let rect = |node| tree.get_absolute_paint_rect(node).unwrap();
             let near = |a: f32, b: f32| (a - b).abs() <= 0.02;
+            assert_eq!(rect(nav_panel), rect(nav));
+            assert_eq!(rect(workspace_panel), rect(workspace));
             for (node, side, leading, trailing) in [
-                (main, SplitPaneSide::Right, nav, workspace),
+                (main, SplitPaneSide::Right, nav_panel, workspace_panel),
                 (nav, SplitPaneSide::Bottom, source, presets),
                 (workspace, SplitPaneSide::Right, center, inspector),
                 (center, SplitPaneSide::Bottom, pipe, wall),

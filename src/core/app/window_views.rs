@@ -2147,6 +2147,7 @@ pub(super) fn prepare_window_frames(
             tree,
             allocation.root,
             theme,
+            transition_layer.timeline(),
             renderer.text_engine_mut(),
             frame_time_ms,
             allocation.scale,

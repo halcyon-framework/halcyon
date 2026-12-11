@@ -2,6 +2,22 @@
 
 use std::cell::Cell;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DividerPaint {
+    rect:    RectF,
+    color:   crate::core::paint::Color,
+    focus:   f32,
+    visible: bool,
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SharedDividerPaint {
+    allocation: RectF,
+    scale:      f32,
+    paint:      Option<DividerPaint>,
+    footprint:  Option<RectF>,
+    geometry:   Option<RectF>,
+}
+
 use crate::{
     core::{
         animation::{Animation, Easing, TransitionHandle},
@@ -153,6 +169,8 @@ pub struct SplitPane {
     pub on_ratio_changed: Option<Box<dyn FnMut(f32)>>,
     focus_t:              Cell<f32>,
     focus_anim:           Cell<Option<TransitionHandle>>,
+    shared_divider:       Cell<Option<SharedDividerPaint>>,
+    shared_separators:    Cell<crate::core::widget_tree::shared_surfaces::Rects>,
 }
 
 struct DragState {
@@ -195,6 +213,8 @@ impl SplitPane {
             on_ratio_changed: None,
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
+            shared_divider: Cell::new(None),
+            shared_separators: Cell::new(Default::default()),
         }
     }
 
@@ -562,9 +582,80 @@ impl SplitPane {
         true
     }
 
-    fn paint_divider(&self, cx: &mut PaintContext, rect: RectF) {
+    pub(crate) fn shared_axis(&self) -> Axis {
+        self.orientation()
+    }
+
+    pub(crate) fn prepare_shared_divider(
+        &self,
+        allocation: RectF,
+        clip: RectF,
+        scroll: (f32, f32),
+        scale: f32,
+        timeline: &crate::core::animation::Timeline,
+        theme: &crate::core::theme::Theme,
+    ) -> bool {
+        let rect = allocation.translate(-scroll.0, -scroll.1);
+        let paint = self.divider_paint(rect, scale, |handle| timeline.get(handle), theme, true);
+        let geometry = paint.map(|p| p.rect);
+        let footprint = paint
+            .filter(|p| p.visible)
+            .and_then(|p| p.rect.intersection(&rect))
+            .and_then(|r| r.intersection(&clip))
+            .map(|r| {
+                let x = (r.x * scale).floor() / scale;
+                let y = (r.y * scale).floor() / scale;
+                RectF::new(x, y, (r.right() * scale).ceil() / scale - x, (r.bottom() * scale).ceil() / scale - y)
+            });
+        let paint = paint.map(|p| DividerPaint {
+            rect: p.rect.translate(scroll.0, scroll.1),
+            ..p
+        });
+        let next = Some(SharedDividerPaint {
+            allocation,
+            scale,
+            paint,
+            footprint,
+            geometry,
+        });
+        if self.shared_divider.get() == next {
+            false
+        } else {
+            self.shared_divider.set(next);
+            true
+        }
+    }
+    pub(crate) fn shared_divider_footprint(&self) -> Option<RectF> {
+        self.shared_divider.get().and_then(|p| p.footprint)
+    }
+    pub(crate) fn shared_divider_geometry(&self) -> Option<RectF> {
+        self.shared_divider.get().and_then(|p| p.geometry)
+    }
+    pub(crate) fn shared_boundary_runs(&self) -> crate::core::widget_tree::shared_surfaces::Rects {
+        let mut runs = self.shared_separators.get();
+        if let Some(r) = self.shared_divider_footprint() {
+            runs.add(r)
+        }
+        runs
+    }
+    pub(crate) fn set_shared_separator_runs(&self, runs: crate::core::widget_tree::shared_surfaces::Rects) {
+        self.shared_separators.set(runs)
+    }
+    pub(crate) fn clear_shared_divider(&self) -> bool {
+        self.shared_separators.set(Default::default());
+        self.shared_divider.take().is_some()
+    }
+
+    fn divider_paint(
+        &self,
+        rect: RectF,
+        scale: f32,
+        sample: impl Fn(TransitionHandle) -> Option<f32>,
+        theme: &crate::core::theme::Theme,
+        shared: bool,
+    ) -> Option<DividerPaint> {
         if self.placement.collapsed {
-            return;
+            return None;
         }
         let leading = self.extent_before_divider();
 
@@ -578,8 +669,7 @@ impl SplitPane {
             Axis::Vertical => RectF::new(rect.x, rect.y + leading + visual_offset, rect.width, HANDLE_VISUAL_THICKNESS),
         };
 
-        let handle_rect = if self.compact_gutter {
-            let scale = cx.scale_factor;
+        let handle_rect = if self.compact_gutter || shared {
             let x = snap_to_physical(handle_rect.x, scale);
             let y = snap_to_physical(handle_rect.y, scale);
             let right = snap_to_physical(handle_rect.right(), scale);
@@ -591,9 +681,9 @@ impl SplitPane {
 
         // Consume focus animation
         {
-            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            let _allow = crate::core::rect_authority::is_paint_phase_active().then(crate::core::rect_authority::AllowPaintMutationGuard::enter);
             if let Some(handle) = self.focus_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
+                if let Some(value) = sample(handle) {
                     self.focus_t.set(value);
                 } else {
                     self.focus_anim.set(None);
@@ -603,18 +693,46 @@ impl SplitPane {
 
         let focus_val = self.focus_t.get();
         let active_or_discoverable = self.drag_state.is_some() || self.handle_hovered || focus_val > 0.001;
-        if self.interaction_policy.divider_visibility == SplitPaneDividerVisibility::OnInteraction && !active_or_discoverable {
-            return;
-        }
+        let visible = self.interaction_policy.divider_visibility == SplitPaneDividerVisibility::Always || active_or_discoverable;
 
         // Pick color based on state — follows border color progression.
         let color = if self.drag_state.is_some() {
-            cx.theme.colors.accents.primary
+            theme.colors.accents.primary
         } else if self.handle_hovered {
-            cx.theme.colors.borders.strong
+            theme.colors.borders.strong
         } else {
-            cx.theme.colors.borders.default
+            theme.colors.borders.default
         };
+
+        Some(DividerPaint {
+            rect: handle_rect,
+            color,
+            focus: focus_val,
+            visible,
+        })
+    }
+
+    fn paint_divider(&self, cx: &mut PaintContext, rect: RectF) {
+        let paint = if let Some(prepared) = self.shared_divider.get() {
+            assert_eq!(prepared.allocation, rect, "shared divider must use current prepared geometry");
+            assert_eq!(prepared.scale, cx.scale_factor, "shared divider must use current prepared scale");
+            prepared.paint
+        } else {
+            // Undeclared instances retain their ordinary owner-local sampling.
+            self.divider_paint(rect, cx.scale_factor, |handle| cx.get_animation(handle), cx.theme, false)
+        };
+        let Some(DividerPaint {
+            rect: handle_rect,
+            color,
+            focus: focus_val,
+            visible,
+        }) = paint
+        else {
+            return;
+        };
+        if !visible {
+            return;
+        }
 
         // Build decoration stack
         let mut stack = DecorationStack::background(color, 0.0);

@@ -7,7 +7,10 @@
 use halcyon::{
     core::{
         app::ScreenFrameContext,
-        composition::{flex, group_box, list_view, mount, property_editor, scroll_area, split_pane, tree_view},
+        composition::{
+            SeparatorOwner, SharedEdgeRole, SharedSurfaceEdge, flex, group_box, list_view, mount, panel, property_editor, scroll_area, shared_surface,
+            split_pane, tree_view,
+        },
         layout::{Axis, FlexParams},
         math::RectF,
         paint::Color,
@@ -769,18 +772,29 @@ impl ShowcaseScreen {
             .with_interaction_policy(divider_policy)
             .with_z_order(1);
 
-        let (((), ()), (center, ())) = mount(
+        let (shared_split, ((nav_panel, ((), ())), (workspace_panel, (center, ())))) = mount(
             cx.tree,
             outer,
-            split_pane(Axis::Horizontal, navigator, workspace)
-                .initial_ratio(0.20)
-                .leading_min(180.0)
-                .trailing_min(360.0)
-                .with_interaction_policy(divider_policy)
-                .with_flex(FlexParams::flexible(1.0))
-                .with_z_order(2),
+            split_pane(
+                Axis::Horizontal,
+                panel(navigator).with_padding(EdgeInsets::zero()).with_border(Color::TRANSPARENT, 0.0),
+                panel(workspace)
+                    .with_padding(EdgeInsets::zero())
+                    .with_border(Color::TRANSPARENT, 0.0)
+                    .with_z_order(1),
+            )
+            .initial_ratio(0.20)
+            .leading_min(180.0)
+            .trailing_min(360.0)
+            .with_interaction_policy(divider_policy)
+            .with_flex(FlexParams::flexible(1.0))
+            .with_z_order(2)
+            .capture(),
         )
         .expect("Showcase Workbench panes");
+        shared_surface(cx.tree, SharedSurfaceEdge::split(&shared_split, &nav_panel, &workspace_panel, SharedEdgeRole::Joined, SeparatorOwner::First))
+            .expect("Workbench explicitly shared panel gutter");
+        self.shared_workbench_split = Some(shared_split);
         let ((pipeline_pane, ()), (wall_body, ())) = center;
 
         // The pipeline table uses six columns with custom Progress bars and Status pills.
@@ -1217,7 +1231,15 @@ mod tests {
             .copied()
             .find(|&node| tree.node(node).unwrap().widget().as_any().is::<SplitPane>())
             .expect("Workbench Navigator and Workspace split");
-        let workspace = tree.children(main_split)[1];
+        let workspace_panel = tree.children(main_split)[1];
+        let workspace = tree
+            .node(workspace_panel)
+            .unwrap()
+            .widget()
+            .as_any()
+            .downcast_ref::<Panel>()
+            .expect("shared Workbench pane")
+            .child;
         let &[center, inspector] = tree.children(workspace).as_slice() else {
             panic!("expected Workbench center and Inspector panes");
         };

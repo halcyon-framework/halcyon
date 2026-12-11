@@ -30,14 +30,32 @@ use crate::{
         paragraph::TextStyle,
         theme::TabBarRecipe,
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
-        widget_tree::NodeId,
+        widget_tree::{
+            NodeId,
+            shared_surfaces::{Rects, TabsContact},
+        },
     },
     model::tab_bar::TabBarSink,
     platform::font_manager::FontWeight,
     utils::id::WidgetInternalId,
 };
+use std::cell::RefCell;
 
-fn paint_tab_face(cx: &mut PaintContext, face: RectF, recipe: &TabBarRecipe, active: bool, hovered: bool, active_neighbor_on_right: Option<bool>) {
+fn face_inset(face: RectF, scale: f32, active: bool) -> f32 {
+    let pixel = 1.0 / scale;
+    let bevel = snap_to_physical(1.5, scale).max(pixel);
+    if active && face.width.min(face.height) > 2.0 * (pixel + bevel) { pixel + bevel } else { pixel }
+}
+
+fn paint_tab_face(
+    cx: &mut PaintContext,
+    face: RectF,
+    recipe: &TabBarRecipe,
+    active: bool,
+    hovered: bool,
+    active_neighbor_on_right: Option<bool>,
+    contact: Option<&TabsContact>,
+) {
     let extent = face.width.min(face.height);
     if extent <= 0.0 {
         return;
@@ -60,12 +78,46 @@ fn paint_tab_face(cx: &mut PaintContext, face: RectF, recipe: &TabBarRecipe, act
         let upper = (radius - inset).max(0.0);
         RoundedCorners::new(upper, upper, 0.0, 0.0)
     };
+    if let Some(contact) = contact.filter(|c| active && c.joined.iter().next().is_some()) {
+        // A declared attached face is the selected surface, not a second
+        // material. Keep only the real top/side contour. In particular there
+        // is no bevel foot to leave a cap/dot at the lower corner.
+        cx.scene.begin_clip(face, Some(corners_at(0.0)));
+        cx.scene.push_rect(face, surface.edge, layer, None);
+        cx.scene.end_clip();
+        let bounds = bounds_at(pixel);
+        let mut ordinary = Rects::default();
+        ordinary.add(bounds);
+        for run in contact.joined.iter() {
+            ordinary.subtract(RectF::new(run.x, bounds.y, run.width, run.bottom() - bounds.y));
+        }
+        for region in ordinary.iter() {
+            cx.scene.begin_clip(bounds, Some(corners_at(pixel)));
+            cx.scene.begin_clip(region, None);
+            cx.scene.push_rect(bounds, contact.fill, layer + 1, None);
+            cx.scene.end_clip();
+            cx.scene.end_clip();
+        }
+        for run in contact.joined.iter() {
+            // This is the face's own fill emission, not a patch over a rail
+            // or border. Continue its geometry past the exact joined clip so
+            // its antialias edge cannot shade the contact.
+            let extended = RectF::new(bounds.x, bounds.y, bounds.width, run.bottom() - bounds.y + 2.0 * pixel);
+            cx.scene
+                .begin_clip(RectF::new(bounds.x, bounds.y, bounds.width, run.bottom() - bounds.y), Some(corners_at(pixel)));
+            cx.scene.begin_clip(RectF::new(run.x, bounds.y, run.width, run.bottom() - bounds.y), None);
+            cx.scene.push_rect(extended, contact.fill, layer + 1, None);
+            cx.scene.end_clip();
+            cx.scene.end_clip();
+        }
+        return;
+    }
     cx.scene.begin_clip(face, Some(corners_at(0.0)));
     cx.scene.push_rect(face, surface.edge, layer, None);
     cx.scene.end_clip();
 
     let bevel_width = snap_to_physical(1.5, cx.scale_factor).max(pixel);
-    let has_bevel = active && extent > 2.0 * (pixel + bevel_width);
+    let has_bevel = face_inset(face, cx.scale_factor, active) > pixel;
     let (face_inset, face_layer) = if has_bevel {
         let bevel = bounds_at(pixel);
         cx.scene.begin_clip(bevel, Some(corners_at(pixel)));
@@ -140,32 +192,33 @@ fn tab_focus_mark(face: RectF, clip: RectF, caption: RectF, center_y: f32, strok
 pub struct TabId(pub u32);
 
 pub struct TabBar {
-    id:             WidgetInternalId,
+    id:              WidgetInternalId,
     /// External selection sink. Written on activation, read by caller.
     /// Widget retains zero knowledge of emitted values.
-    sink:           TabBarSink,
+    sink:            TabBarSink,
     /// Tab definitions: (id, label, enabled). Owned snapshot, replace-only.
-    tabs:           Vec<(TabId, String, bool)>,
+    tabs:            Vec<(TabId, String, bool)>,
     /// Externally provided active tab. TabBar does NOT own this.
-    active_tab:     Option<TabId>,
+    active_tab:      Option<TabId>,
     /// Keyboard focus index within the tab list (roving focus).
-    focus_index:    usize,
+    focus_index:     usize,
     /// Global disabled state. When true, all input is rejected.
-    disabled:       bool,
+    disabled:        bool,
     /// Cached tab rects from layout (relative to widget origin).
     /// Recomputed only on layout, not per-frame.
-    tab_rects:      Vec<RectF>,
+    tab_rects:       Vec<RectF>,
+    surface_contact: RefCell<Option<TabsContact>>,
     /// Horizontal scroll offset (px). Tabs are drawn shifted left by this.
     /// Overflow policy is scroll (supersedes the prior clip policy).
-    scroll_x:       f32,
+    scroll_x:        f32,
     /// Total laid-out strip width (sum of tab widths), cached in layout.
-    content_width:  f32,
+    content_width:   f32,
     /// Visible width of the strip (the widget's allotted width), cached in layout.
-    viewport_width: f32,
+    viewport_width:  f32,
     /// Index of the tab currently under the pointer, for hover highlight.
     /// `None` when the pointer is outside the strip or over a gap. Written on
     /// `PointerEventKind::Move`; cleared in `on_hover_leave`. Visual only.
-    hovered_index:  Option<usize>,
+    hovered_index:   Option<usize>,
 }
 
 impl TabBar {
@@ -178,6 +231,7 @@ impl TabBar {
             focus_index: 0,
             disabled: false,
             tab_rects: Vec::new(),
+            surface_contact: RefCell::new(None),
             scroll_x: 0.0,
             content_width: 0.0,
             viewport_width: 0.0,
@@ -288,6 +342,43 @@ impl WidgetDowncast for TabBar {
     }
 }
 
+impl TabBar {
+    pub(crate) fn set_surface_contact(&self, contact: Option<TabsContact>) -> bool {
+        if *self.surface_contact.borrow() == contact {
+            false
+        } else {
+            *self.surface_contact.borrow_mut() = contact;
+            true
+        }
+    }
+    fn mechanical_face(&self, index: usize, rect: RectF, scale: f32) -> RectF {
+        let tab = self.tab_rects[index];
+        let abs = RectF::new(rect.x + tab.x - self.scroll_x, rect.y + tab.y, tab.width, tab.height);
+        let inset = if abs.width.min(abs.height) > 2.0 { 1.0 } else { 0.0 };
+        let left = snap_to_physical(abs.x, scale);
+        let boundary = self.tab_rects.get(index + 1).map_or(abs.right(), |next| rect.x + next.x - self.scroll_x);
+        let right = snap_to_physical(boundary, scale);
+        let top = snap_to_physical(abs.y + inset, scale);
+        RectF::new(left, top, right - left, snap_to_physical(rect.bottom(), scale) - 1.0 / scale - top)
+    }
+    fn displayed_face(&self, index: usize, rect: RectF, scale: f32, mechanical: bool) -> RectF {
+        if mechanical {
+            self.mechanical_face(index, rect, scale)
+        } else {
+            let tab = self.tab_rects[index];
+            RectF::new(rect.x + tab.x - self.scroll_x, rect.y + tab.y, tab.width, tab.height)
+        }
+    }
+    pub(crate) fn selected_contact_span(&self, rect: RectF, scale: f32, mechanical: bool) -> Option<RectF> {
+        let index = self.tabs.iter().position(|tab| Some(tab.0) == self.active_tab)?;
+        let face = self.displayed_face(index, rect, scale, mechanical);
+        let pixel = 1.0 / scale;
+        let inset = if mechanical { pixel } else { 0.0 };
+        let y = if mechanical { face.bottom() } else { face.bottom() - pixel };
+        (face.width > 2.0 * inset && face.height > 0.0).then(|| RectF::new(face.x + inset, y, face.width - 2.0 * inset, pixel))
+    }
+}
+
 impl Widget for TabBar {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let font_size = cx.theme.typography.font_size;
@@ -339,7 +430,15 @@ impl Widget for TabBar {
 
         let font_size = cx.theme.typography.font_size;
         let controls = &cx.theme.colors.controls;
-        let recipe = cx.theme.tab_bar_recipe();
+        let mut recipe = cx.theme.tab_bar_recipe();
+        let contact = *self.surface_contact.borrow();
+        if let (Some(recipe), Some(contact)) = (&mut recipe, contact) {
+            if contact.joined.iter().next().is_some() {
+                if let Some(stop) = recipe.selected.face.stops.last_mut() {
+                    stop.color = contact.fill;
+                }
+            }
+        }
         let mechanical = recipe.is_some();
         let stroke = cx.theme.focus_ring.focused_width;
 
@@ -347,15 +446,24 @@ impl Widget for TabBar {
         // overflow policy). Content outside the viewport is clipped.
         cx.scene.begin_clip(rect, None);
 
-        let rail_y = snap_to_physical(rect.bottom(), cx.scale_factor) - cx.one_px();
+        let scroll = contact.map_or((0.0, 0.0), |c| c.scroll);
+        let rail_y = snap_to_physical(rect.bottom() - scroll.1, cx.scale_factor) + scroll.1 - cx.one_px();
         if let Some(recipe) = &recipe {
             cx.scene.push_gradient_rect(rect, 0.0, &recipe.rail, LAYER_CONTENT, None);
-            cx.scene
-                .push_rect(RectF::new(rect.x, rail_y, rect.width, cx.one_px()), recipe.boundary, LAYER_CONTENT + 1, None);
+            let mut rail = Rects::default();
+            rail.add(RectF::new(rect.x, rail_y, rect.width, cx.one_px()));
+            if let Some(contact) = contact {
+                for cut in contact.rail_cuts.iter() {
+                    rail.subtract(cut)
+                }
+            }
+            for run in rail.iter() {
+                cx.scene.push_rect(run, recipe.boundary, LAYER_CONTENT + 1, None);
+            }
         }
 
-        for (i, ((id, label, enabled), tab_rect)) in self.tabs.iter().zip(self.tab_rects.iter()).enumerate() {
-            let abs_rect = RectF::new(rect.x + tab_rect.x - self.scroll_x, rect.y + tab_rect.y, tab_rect.width, tab_rect.height);
+        for (i, ((id, label, enabled), _)) in self.tabs.iter().zip(self.tab_rects.iter()).enumerate() {
+            let abs_rect = self.displayed_face(i, rect, cx.scale_factor, false);
 
             // Current keyboard ownership is distinct from selected content.
             let focused = !self.disabled
@@ -375,14 +483,9 @@ impl Widget for TabBar {
             let is_active = self.active_tab == Some(*id);
             let is_hovered = self.hovered_index == Some(i) && *enabled && (!mechanical || !self.disabled);
             let face = if let Some(recipe) = &recipe {
-                let scale = cx.scale_factor;
-                let inset = if abs_rect.width.min(abs_rect.height) > 2.0 { 1.0 } else { 0.0 };
-                let left = snap_to_physical(abs_rect.x, scale);
-                // Neighboring faces meet at the same snapped allocation edge.
-                let boundary = self.tab_rects.get(i + 1).map_or(abs_rect.right(), |next| rect.x + next.x - self.scroll_x);
-                let right = snap_to_physical(boundary, scale);
-                let top = snap_to_physical(abs_rect.y + inset, scale);
-                let face = RectF::new(left, top, right - left, rail_y - top);
+                let face = self
+                    .displayed_face(i, rect.translate(-scroll.0, -scroll.1), cx.scale_factor, true)
+                    .translate(scroll.0, scroll.1);
                 let active_neighbor_on_right = self.active_tab.filter(|_| !is_active).and_then(|active| {
                     if self.tabs.get(i + 1).is_some_and(|tab| tab.0 == active) {
                         Some(true)
@@ -392,10 +495,13 @@ impl Widget for TabBar {
                         None
                     }
                 });
-                paint_tab_face(cx, face, recipe, is_active, is_hovered, active_neighbor_on_right);
+                paint_tab_face(cx, face, recipe, is_active, is_hovered, active_neighbor_on_right, contact.as_ref());
                 Some(face)
             } else {
-                let bg = if is_active {
+                let attached = contact.as_ref().filter(|c| is_active && c.joined.iter().next().is_some());
+                let bg = if let Some(attached) = attached {
+                    attached.fill
+                } else if is_active {
                     controls.background_pressed
                 } else if is_hovered {
                     controls.background_hover
@@ -406,7 +512,16 @@ impl Widget for TabBar {
                 if is_active {
                     let indicator_height = 2.0;
                     let indicator_rect = RectF::new(abs_rect.x, abs_rect.bottom() - indicator_height, abs_rect.width, indicator_height);
-                    cx.scene.push_rect(indicator_rect, cx.theme.colors.borders.focus, LAYER_CONTENT + 1, None);
+                    let mut indicator = Rects::default();
+                    indicator.add(indicator_rect);
+                    if let Some(attached) = attached {
+                        for run in attached.joined.iter() {
+                            indicator.subtract(RectF::new(run.x, indicator_rect.y, run.width, indicator_rect.height));
+                        }
+                    }
+                    for run in indicator.iter() {
+                        cx.scene.push_rect(run, cx.theme.colors.borders.focus, LAYER_CONTENT + 1, None);
+                    }
                 }
                 None
             };

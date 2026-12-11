@@ -43,6 +43,7 @@ use crate::{
         label::Label,
         list_view::{ListView, ListViewBody},
         modal_frame::ModalFrame,
+        panel::Panel,
         property_editor::PropertyEditor,
         scroll_area::ScrollArea,
         split_pane::{SplitPane, SplitPaneInteractionPolicy, SplitPaneRatios},
@@ -51,6 +52,90 @@ use crate::{
         tree_view::{TreeView, TreeViewBody},
     },
 };
+
+pub use crate::core::widget_tree::{SeparatorOwner, SharedEdgeRole, SharedSurfaceEdge, SharedSurfaceError, shared_surface};
+
+/// A real Panel and one owned content root, installed through the existing
+/// sealed root-slot path. The output explicitly includes its typed Panel.
+pub struct PanelRecipe<R: Mount> {
+    content:      R,
+    padding:      crate::core::layout::Padding,
+    border:       (Color, f32),
+    theme_border: bool,
+    params:       Option<FlexParams>,
+    z_order:      i16,
+}
+/// Configure one real Panel and its sole content root. Returns the Panel's
+/// checked handle together with the content recipe's unchanged owned output.
+/// Padding and border retain Panel's constructor defaults; theme border paint
+/// is an explicit option and does not change those layout metrics.
+pub fn panel<R: Mount>(content: R) -> PanelRecipe<R> {
+    PanelRecipe {
+        content,
+        padding: crate::core::layout::Padding::all(8.0),
+        border: (Color::TRANSPARENT, 1.0),
+        theme_border: false,
+        params: None,
+        z_order: 0,
+    }
+}
+impl<R: Mount> PanelRecipe<R> {
+    pub fn with_padding(mut self, padding: crate::core::layout::Padding) -> Self {
+        self.padding = padding;
+        self
+    }
+    pub fn with_border(mut self, color: Color, width: f32) -> Self {
+        self.border = (color, width);
+        self.theme_border = false;
+        self
+    }
+    pub fn with_theme_border(mut self) -> Self {
+        self.theme_border = true;
+        self
+    }
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+    pub fn with_z_order(mut self, z: i16) -> Self {
+        self.z_order = z;
+        self
+    }
+}
+impl<R: Mount> Mount for PanelRecipe<R> {
+    type Output = (WidgetHandle<Panel>, R::Output);
+}
+impl<R: Mount> private::Sealed for PanelRecipe<R> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let reservation = cx.tree.reserve_composition_root();
+        let child = reservation.node_id();
+        let mut slot = Some(reservation);
+        let mut panel = Panel::new(child).with_border(self.border.0, self.border.1);
+        panel.padding = self.padding;
+        if self.theme_border {
+            panel = panel.with_theme_border();
+        }
+        let host = private::insert(&mut cx, panel, self.params, self.z_order);
+        let content = self.content.install(private::Install::reserved(cx.tree, host, &mut slot));
+        match content {
+            Ok(content) => {
+                assert_eq!(content.node, child);
+                let installed = private::Installed {
+                    node:   host,
+                    output: content.output,
+                };
+                private::capture::<Panel, _>(&mut cx, installed)
+            }
+            Err(error) => {
+                cx.tree.remove_node(host);
+                if let Some(root) = slot {
+                    cx.tree.release_composition_root(root)
+                }
+                Err(error)
+            }
+        }
+    }
+}
 use std::{borrow::Cow, cell::Cell, fmt, marker::PhantomData, rc::Rc};
 
 pub use crate::core::app::anchored_popover::{PopoverCloseReason, PopoverHandle, PopoverOpenError, PopoverStatus};
@@ -1433,7 +1518,7 @@ mod private {
             }
         }
 
-        fn reserved(tree: &'a mut WidgetTree, parent: NodeId, root: &'a mut Option<ReservedCompositionRoot>) -> Self {
+        pub(super) fn reserved(tree: &'a mut WidgetTree, parent: NodeId, root: &'a mut Option<ReservedCompositionRoot>) -> Self {
             Self {
                 tree,
                 parent,

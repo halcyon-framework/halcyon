@@ -884,6 +884,42 @@ impl Widget for External {
 }
 
 type ComponentOutput = (WidgetHandle<Flex>, (WidgetHandle<Label>, WidgetHandle<External>));
+
+#[test]
+fn panel_recipe_owns_one_real_root_and_cleans_only_its_failed_content() {
+    use halcyon::{core::composition::panel, widgets::panel::Panel};
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let peer = mount(&mut tree, root, widget(Label::new("Peer")).capture()).unwrap();
+    let (surface, (body, (label,))) = mount(
+        &mut tree,
+        root,
+        panel(flex(Flex::column(), (widget(Label::new("Content")).capture(),)).capture())
+            .with_padding(halcyon::core::layout::Padding::zero())
+            .with_theme_border(),
+    )
+    .unwrap();
+    let panel_node = tree.resolve_widget(&surface).unwrap();
+    let body_node = tree.resolve_widget(&body).unwrap();
+    assert_eq!(tree.children(panel_node), [body_node]);
+    assert_eq!(tree.read_widget(&surface, |p: &Panel| p.child).unwrap(), body_node);
+    assert_eq!(tree.read_widget(&label, |l| l.text.clone()).unwrap(), "Content");
+    let original = tree.children(root);
+    let count = tree.node_count();
+    let mut invalid = External::new();
+    invalid.refused_adapter = Some(Label::new("Refused"));
+    let lifetime = (invalid.mounts.clone(), invalid.unmounts.clone(), invalid.drops.clone());
+    assert!(matches!(mount(&mut tree, root, panel(widget(invalid).capture())), Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))));
+    assert_eq!((lifetime.0.get(), lifetime.1.get(), lifetime.2.get()), (1, 1, 1));
+    assert_eq!(tree.children(root), original);
+    assert_eq!(tree.node_count(), count);
+    assert!(tree.resolve_widget(&surface).is_ok() && tree.resolve_widget(&body).is_ok() && tree.resolve_widget(&peer).is_ok());
+    tree.remove_node(panel_node);
+    assert_eq!(tree.resolve_widget(&body), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&label), Err(WidgetAccessError::RetiredMount));
+    assert!(tree.resolve_widget(&peer).is_ok());
+}
+
 fn component(caption: &str, external: External) -> impl Mount<Output = ComponentOutput> {
     flex(Flex::column().with_spacing(7.0), (widget(Label::new(caption)).capture().with_flex(FlexParams::fixed(23.0)), widget(external).capture()))
         .capture()

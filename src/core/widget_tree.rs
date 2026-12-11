@@ -30,7 +30,9 @@ use std::{
 use crate::core::widget_availability::PendingWidgetAvailability;
 pub use crate::core::widget_availability::{WidgetAvailabilityError, WidgetAvailabilityRequestError};
 
+pub(crate) mod shared_surfaces;
 mod typed_access;
+pub use shared_surfaces::{SeparatorOwner, SharedEdgeRole, SharedSurfaceEdge, SharedSurfaceError, shared_surface};
 use typed_access::PendingSplitPanePlacement;
 pub use typed_access::{WidgetAccessError, WidgetHandle, WidgetInvalidation};
 
@@ -354,6 +356,7 @@ pub struct WidgetNode {
     pub(crate) next_sibling:             Option<NodeId>,
     concrete_mount:                      ConcreteWidgetMount,
     split_pane_participation:            Option<Box<SplitPaneParticipation>>,
+    shared_surface:                      Option<Box<SharedSurfaceEdge>>,
     /// HAL-101 internal role: mutable access requires its qualified engine owner.
     pub(crate) composite_editor_child:   bool,
     /// Closed resident family, installed by the existing Phase-2 cell owner.
@@ -476,6 +479,7 @@ impl WidgetNode {
             next_sibling: None,
             concrete_mount: ConcreteWidgetMount::unattached(),
             split_pane_participation: None,
+            shared_surface: None,
             composite_editor_child: false,
             resident_cell_host: ResidentCellHost::None,
             cell_editor_presentation: Default::default(),
@@ -607,6 +611,7 @@ pub struct WidgetTree {
     next_concrete_mount_generation:            u64,
     pending_widget_availability:               Option<Vec<PendingWidgetAvailability>>,
     pending_split_pane_placements:             Vec<PendingSplitPanePlacement>,
+    shared_surface_owners:                     Vec<WidgetMountToken>,
     // HAL383 §11: only staged concrete mounts, with an explicit text owner.
     // Empty ordinary trees allocate nothing; there is no idle tree scan.
     pending_text_handoffs:                     Option<Vec<PendingTextHandoff>>,
@@ -1810,6 +1815,7 @@ impl WidgetTree {
             next_concrete_mount_generation:            0,
             pending_widget_availability:               None,
             pending_split_pane_placements:             Vec::new(),
+            shared_surface_owners:                     Vec::new(),
             pending_text_handoffs:                     None,
             cell_editor_members:                       Vec::new(),
             cell_edges:                                HashMap::new(),

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Shared surface composition** - Declare attached tab and panel edges with checked mount identities, preserving their surface fill and giving visible split dividers precedence.
+
 - **Local Debian package build** - Construct and inspect an amd64 development archive from an explicit existing GNU ELF and declared resources, with typed dependencies, a bound descriptor and no installation.
 
 - **Local authenticated update staging** - Add explicit protected TUF trust and revision checkpoints, local signed-release selection and content staging, with separate native package clearance and no installation or restart.

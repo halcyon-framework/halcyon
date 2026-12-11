@@ -3888,6 +3888,7 @@ fn prepare_scene_paint(
         widget_tree,
         root,
         theme,
+        transition_layer.timeline(),
         text_engine,
         frame_time_ms,
         scale_factor,
@@ -4030,6 +4031,7 @@ fn finish_scene_preparation(
     widget_tree: &mut WidgetTree,
     root: NodeId,
     theme: &Theme,
+    timeline: &crate::core::animation::Timeline,
     text_engine: &mut dyn TextEngine,
     frame_time_ms: u64,
     scale_factor: f32,
@@ -4046,6 +4048,7 @@ fn finish_scene_preparation(
     retained_cache.qualify_sdf_requests_after_layout(widget_tree, root, custom_render_target);
     widget_tree.prepare_menu_surface_projections(root, theme, text_engine, &interpolated_rects);
     widget_tree.prepare_cell_edges(root, appearance.as_ref());
+    widget_tree.prepare_shared_surfaces(root, theme, scale_factor, timeline, &interpolated_rects);
     let custom_render_outcome = custom_render_target
         .map_or_else(
             || Ok(Default::default()),

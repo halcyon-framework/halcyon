@@ -1,5 +1,8 @@
 // SPEC-HAL-011: Panel (Framed / Bordered Container)
 
+use crate::core::widget_tree::shared_surfaces::{PanelContact, decoration_regions};
+use std::cell::RefCell;
+
 use crate::{
     core::{
         event::{Event, EventPhase},
@@ -14,22 +17,26 @@ use crate::{
 };
 
 const PANEL_TITLE_TEXT_LAYER: ZIndex = LAYER_CONTENT + 3;
+const PANEL_SHADOW_BLUR: f32 = 10.0;
+const PANEL_SHADOW_Y: f32 = 2.0;
 
 /// Framed container with border and background
 pub struct Panel {
-    id:             WidgetInternalId,
-    pub child:      NodeId,
-    pub margin:     Margins,
-    pub padding:    Padding,
-    pub border:     Borders,
-    pub radius:     CornerRadius,
+    id:               WidgetInternalId,
+    pub child:        NodeId,
+    pub margin:       Margins,
+    pub padding:      Padding,
+    pub border:       Borders,
+    pub radius:       CornerRadius,
     /// Background color. None = `surfaces.card` for Card mode (title is
     /// Some), `surfaces.base0` for full-bleed root Panels, and
     /// `surfaces.content` for ordinary plain Panels.
-    pub background: Option<Color>,
+    pub background:   Option<Color>,
     /// Optional title rendered as painted chrome at the top of the content
     /// area, with a 1px separator below. Purely visual — not a child widget.
-    pub title:      Option<String>,
+    pub title:        Option<String>,
+    surface_contacts: RefCell<Option<Box<[Option<PanelContact>; 2]>>>,
+    theme_border:     bool,
 }
 
 impl Panel {
@@ -46,6 +53,8 @@ impl Panel {
             radius: CornerRadius::all(6.0),
             background: None, // Default: resolved dynamically in paint()
             title: None,
+            surface_contacts: RefCell::new(None),
+            theme_border: false,
         }
     }
 
@@ -62,6 +71,8 @@ impl Panel {
             radius: CornerRadius::all(4.0),
             background: None,
             title: Some(title.to_string()),
+            surface_contacts: RefCell::new(None),
+            theme_border: false,
         }
     }
 
@@ -77,7 +88,25 @@ impl Panel {
 
     pub fn with_border(mut self, color: Color, width: f32) -> Self {
         self.border = Borders::new(width, color);
+        self.theme_border = false;
         self
+    }
+
+    /// Resolve a plain frame's paint color from the current theme's ordinary
+    /// border role. This does not change the instance's layout border width.
+    pub fn with_theme_border(mut self) -> Self {
+        self.theme_border = true;
+        self
+    }
+
+    pub(crate) fn surface_border(&self, theme: &crate::core::theme::Theme) -> Color {
+        if self.title.is_some() {
+            Color::TRANSPARENT
+        } else if self.theme_border {
+            theme.colors.borders.default
+        } else {
+            self.border.color
+        }
     }
 
     pub fn with_radius(mut self, radius: f32) -> Self {
@@ -93,6 +122,39 @@ impl Panel {
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
         self
+    }
+
+    pub(crate) fn set_surface_contact(&self, slot: usize, contact: Option<PanelContact>) -> bool {
+        let mut current = self.surface_contacts.borrow_mut();
+        if current.as_ref().and_then(|c| c[slot]) == contact {
+            return false;
+        }
+        current.get_or_insert_with(|| Box::new([None; 2]))[slot] = contact;
+        if current.as_ref().unwrap().iter().all(Option::is_none) {
+            *current = None
+        }
+        true
+    }
+    pub(crate) fn surface_rect(&self, rect: RectF) -> RectF {
+        RectF::new(rect.x + self.margin.left, rect.y + self.margin.top, rect.width - self.margin.horizontal(), rect.height - self.margin.vertical())
+    }
+    pub(crate) fn shadow_reach(&self) -> f32 {
+        if self.title.is_some() { 3.0 * PANEL_SHADOW_BLUR + 2.0 * PANEL_SHADOW_Y.abs() } else { 0.0 }
+    }
+    pub(crate) fn surface_fill(&self, theme: &crate::core::theme::Theme) -> Color {
+        self.background.unwrap_or_else(|| {
+            if self.title.is_some() {
+                theme.colors.surfaces.card
+            } else if self.padding.horizontal() == 0.0
+                && self.padding.vertical() == 0.0
+                && self.border.width.horizontal() == 0.0
+                && self.border.width.vertical() == 0.0
+            {
+                theme.colors.surfaces.base0
+            } else {
+                theme.colors.surfaces.content
+            }
+        })
     }
 }
 
@@ -161,32 +223,28 @@ impl Widget for Panel {
         //   data/editor surface continuity expected by list/property widgets.
         // Card mode uses `surfaces.card` — a dedicated elevation token,
         // calibrated per theme.
-        let is_full_bleed_plain_panel = self.title.is_none()
-            && self.padding.horizontal() == 0.0
-            && self.padding.vertical() == 0.0
-            && self.border.width.horizontal() == 0.0
-            && self.border.width.vertical() == 0.0;
-        let bg_color = self.background.unwrap_or_else(|| {
-            if self.title.is_some() {
-                cx.theme.colors.surfaces.card
-            } else if is_full_bleed_plain_panel {
-                cx.theme.colors.surfaces.base0
-            } else {
-                cx.theme.colors.surfaces.content
-            }
-        });
+        let bg_color = self.surface_fill(cx.theme);
 
         // Card mode: wide soft drop shadow for elevation. blur=10, alpha=10%,
         // no spread — atmospheric, not sharp. Shadow is the sole edge
         // definition (no visible border). z=0 keeps shadow below content.
-        if self.title.is_some() {
-            cx.scene
-                .push_shadow(panel_rect, self.radius.top_left, ShadowMode::Drop, (0.0, 2.0), 0.0, 10.0, Color::from_linear(0.0, 0.0, 0.0, 0.10), 0, None);
+        if self.title.is_some() && self.surface_contacts.borrow().is_none() {
+            cx.scene.push_shadow(
+                panel_rect,
+                self.radius.top_left,
+                ShadowMode::Drop,
+                (0.0, PANEL_SHADOW_Y),
+                0.0,
+                PANEL_SHADOW_BLUR,
+                Color::from_linear(0.0, 0.0, 0.0, 0.10),
+                0,
+                None,
+            );
         }
 
         // Border color: Card mode uses transparent (shadow-only elevation).
         // Plain Panels honor the constructor-set border color.
-        let border_color = if self.title.is_some() { Color::TRANSPARENT } else { self.border.color };
+        let border_color = self.surface_border(cx.theme);
 
         // Build decoration stack with background and optional border
         let stack = if border_width > 0.0 {
@@ -201,7 +259,53 @@ impl Widget for Panel {
         // base_z=0 is the background/fill layer. Child content that must appear
         // above it paints at LAYER_CONTENT or higher. SPEC-PM-007 forbids using
         // traversal order as cross-batch layering authority at equal z.
-        stack.paint(cx.scene, panel_rect, state, 0);
+        if let Some(contacts) = self.surface_contacts.borrow().as_ref() {
+            // A declared cut omits the original commands; it is not a later
+            // colored cover over already sealed border or shadow pixels.
+            let reach = self.shadow_reach();
+            let bounds = RectF::new(panel_rect.x - reach, panel_rect.y - reach, panel_rect.width + 2.0 * reach, panel_rect.height + 2.0 * reach);
+            let (allowed, omitted) = decoration_regions(bounds, contacts);
+            for region in allowed.iter() {
+                cx.scene.begin_clip(region, None);
+                if self.title.is_some() {
+                    cx.scene.push_shadow(
+                        panel_rect,
+                        self.radius.top_left,
+                        ShadowMode::Drop,
+                        (0.0, PANEL_SHADOW_Y),
+                        0.0,
+                        PANEL_SHADOW_BLUR,
+                        Color::from_linear(0.0, 0.0, 0.0, 0.10),
+                        0,
+                        None,
+                    );
+                }
+                stack.paint(cx.scene, panel_rect, state, 0);
+                cx.scene.end_clip();
+            }
+            for region in omitted.iter().filter_map(|r| r.intersection(&panel_rect)) {
+                let mut remaining = crate::core::widget_tree::shared_surfaces::Rects::default();
+                remaining.add(region);
+                for contact in contacts.iter().rev().flatten() {
+                    for cut in contact.cuts.iter() {
+                        for part in remaining.iter().filter_map(|r| r.intersection(&cut)) {
+                            cx.scene.push_rect(part, contact.fill, 0, None);
+                        }
+                        remaining.subtract(cut);
+                    }
+                }
+            }
+            for contact in contacts.iter().flatten() {
+                for r in contact.gutter.iter() {
+                    cx.scene.push_rect(r, contact.fill, 0, None);
+                }
+                for r in contact.separators.iter() {
+                    cx.scene.push_rect(r, contact.separator_color, 1, None);
+                }
+            }
+        } else {
+            stack.paint(cx.scene, panel_rect, state, 0);
+        }
 
         // Title chrome: text top-left inside the panel content area, with a
         // 1px subtle separator below it spanning the full content width.
