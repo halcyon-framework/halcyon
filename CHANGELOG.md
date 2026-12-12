@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Switch primary press** - Toggle once on a direct primary press across the track or label; release and cancellation only end the press, while qualified touch taps and keyboard activation retain their behavior.
+
 - **Shared surface composition** - Declare attached tab and panel edges with checked mount identities, preserving their surface fill and giving visible split dividers precedence.
 
 - **Local Debian package build** - Construct and inspect an amd64 development archive from an explicit existing GNU ELF and declared resources, with typed dependencies, a bound descriptor and no installation.

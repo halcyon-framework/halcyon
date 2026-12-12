@@ -6,7 +6,7 @@ use crate::{
     core::{
         animation::{Animation, AnimationSample, Easing, TransitionHandle},
         appearance::SwitchAppearance,
-        event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
+        event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind, PointerType},
         layout::{Constraints, LayoutResult},
         math::{RectF, Size, snap_to_physical},
         paint::{LAYER_CONTENT, RoundedCorners},
@@ -96,7 +96,7 @@ pub fn reduce_switch(state: &mut SwitchState, event: SwitchEvent) -> Option<bool
 /// Semantically identical to Checkbox — different visual language only.
 ///
 /// SPEC-HAL-208 INV-A3: Label is owned directly by this widget.
-/// SPEC-HAL-209 INV-B1: State changes only on explicit commit (pointer release / keyboard).
+/// SPEC-HAL-209 INV-B1: State changes on admitted direct PrimaryDown, qualified Touch Tap or keyboard activation.
 /// SPEC-HAL-208A: which side of the indicator the owned label occupies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum LabelSide {
@@ -567,17 +567,23 @@ impl Widget for Switch {
 
         match event {
             Event::Pointer(pe) => {
+                if !matches!(pe.pointer_type, PointerType::Mouse | PointerType::Pen) {
+                    return false;
+                }
                 // SPEC-HAL-209 INV-C3: Full-area hit testing (track + label)
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0 && local_x <= self.layout_bounds.width && local_y >= 0.0 && local_y <= self.layout_bounds.height;
 
                 match pe.kind {
                     PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
-                        if pe.button != Some(PointerButton::Primary) || !inside || cx.has_pointer_capture() {
+                        if pe.button != Some(PointerButton::Primary) || !inside || self.state.active || cx.has_pointer_capture() {
                             return false;
                         }
 
                         self.on_semantic_event(SwitchEvent::FocusGain);
+                        if let Some(new_on) = self.on_semantic_event(SwitchEvent::Activate) {
+                            self.animate_toggle(cx, new_on);
+                        }
                         self.state.active = true;
                         cx.capture_pointer(PointerButton::Primary);
                         true
@@ -590,15 +596,7 @@ impl Widget for Switch {
                         if pe.button != Some(PointerButton::Primary) || !cx.has_pointer_capture() {
                             return false;
                         }
-                        // INV-B1: Only a surviving press can commit on release.
-                        if self.state.active && inside {
-                            let result = self.on_semantic_event(SwitchEvent::Activate);
-                            if let Some(new_on) = result {
-                                self.animate_toggle(cx, new_on);
-                            }
-                        } else {
-                            self.on_semantic_event(SwitchEvent::Cancel);
-                        }
+                        self.on_semantic_event(SwitchEvent::Cancel);
                         true
                     }
                     _ => false,
@@ -992,16 +990,22 @@ mod tests {
     }
 
     #[test]
-    fn switch_mouse_commit_requires_a_captured_inside_release() {
+    fn switch_primary_down_commits_once_through_routed_release_cancel_and_retirement() {
         use crate::{
             core::{
                 app::{AppContext, ModalStack, ScreenContext, ScreenStack},
-                event::{FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, PointerId, WindowId},
+                event::{
+                    CancellationReason, FusedInputEvent, InteractionDomainId, InteractionDomains, Modifiers, PhysicalKeyCode, PointerButtonsState,
+                    PointerDevice, PointerId, RawInputEvent, TouchPhase, WindowId,
+                },
                 event_router::EventRouter,
+                input_fusion::InputFusion,
                 math::Point,
+                widget_tree::WidgetAccessError,
             },
             model::form_binder::FormBinder,
             runtime::binding_registry::BindingRegistry,
+            widgets::{flex::Flex, label::Label},
         };
         use std::cell::RefCell;
         use web_time::Instant;
@@ -1012,7 +1016,11 @@ mod tests {
         let mut control = Switch::new().with_label("Enabled").on_toggle_changed(move |on| observed.borrow_mut().push(on));
         control.set_binding("enabled", binder.writer());
         let mut tree = WidgetTree::new();
-        let root = tree.create_root(Box::new(control), None, 0);
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let node = tree.add_child(root, Box::new(control), None, 0);
+        let handle = tree.widget_handle::<Switch>(node).unwrap();
+        let peer = tree.add_child(root, Box::new(Label::new("Peer")), None, 0);
+        let peer_handle = tree.widget_handle::<Label>(peer).unwrap();
         let theme = Theme::dark();
         let mut domains = InteractionDomains::new();
         let mut text = FontManagerTextEngine::new();
@@ -1027,20 +1035,21 @@ mod tests {
             &domains,
             WindowId::PRIMARY,
         );
-        let rect = tree.get_absolute_paint_rect(root).unwrap();
+        let rect = tree.get_absolute_paint_rect(node).unwrap();
         let y = rect.y + rect.height * 0.5;
         let track = Point::new(rect.x + 2.0, y);
         let label = Point::new(rect.right() - 2.0, y);
         let outside = Point::new(rect.right() + 4.0, y);
         let time = Instant::now();
-        let down = |pos| FusedInputEvent::PointerDown {
+        let press = |pos, button, click_count| FusedInputEvent::PointerDown {
             window_id: WindowId::PRIMARY,
             time,
             pos,
             device: PointerDevice::Mouse,
-            button: PointerButton::Primary,
-            click_count: 1,
+            button,
+            click_count,
         };
+        let down = |pos| press(pos, PointerButton::Primary, 1);
         let up = |pos| FusedInputEvent::PointerUp {
             window_id: WindowId::PRIMARY,
             time,
@@ -1064,39 +1073,41 @@ mod tests {
 
         let mut router = EventRouter::new();
         let mut bindings = BindingRegistry::new();
-        let mut app = AppContext::new(theme);
+        let mut app = AppContext::new(theme.clone());
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
         let screen = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
         let mut previous_count = 0;
         for (stage, input, disabled, on, count, captured) in [
             ("hover", move_to(track, false), false, false, 0, false),
-            ("track down", down(track), false, false, 0, true),
-            ("held inside", move_to(label, true), false, false, 0, true),
+            ("track down", down(track), false, true, 1, true),
+            ("duplicate held down", down(track), false, true, 1, true),
+            ("held inside", move_to(label, true), false, true, 1, true),
             ("track up", up(track), false, true, 1, false),
             ("unpaired up", up(track), false, true, 1, false),
-            ("label down", down(label), false, true, 1, true),
+            ("label down", press(label, PointerButton::Primary, 2), false, false, 2, true),
             ("label up", up(label), false, false, 2, false),
             ("outside down", down(outside), false, false, 2, false),
             ("outside start", up(track), false, false, 2, false),
-            ("exit down", down(track), false, false, 2, true),
-            ("exit move", move_to(outside, true), false, false, 2, true),
-            ("reentry", move_to(track, true), false, false, 2, true),
-            ("cancelled up", up(track), false, false, 2, false),
-            ("outside release down", down(track), false, false, 2, true),
-            ("outside release", up(outside), false, false, 2, false),
-            ("before focus loss", down(track), false, false, 2, true),
-            ("focus loss", focus(false), false, false, 2, false),
-            ("focus gain", focus(true), false, false, 2, false),
-            ("up after focus loss", up(track), false, false, 2, false),
-            ("disabled down", down(track), true, false, 2, false),
-            ("disabled up", up(track), true, false, 2, false),
-            ("before disable", down(track), false, false, 2, true),
-            ("disabled during press", up(track), true, false, 2, false),
-            ("fresh down", down(track), false, false, 2, true),
-            ("fresh up", up(track), false, true, 3, false),
+            ("non-primary down", press(track, PointerButton::Secondary, 1), false, false, 2, false),
+            ("exit down", press(track, PointerButton::Primary, 3), false, true, 3, true),
+            ("exit move", move_to(outside, true), false, true, 3, true),
+            ("reentry", move_to(track, true), false, true, 3, true),
+            ("cancelled up", up(track), false, true, 3, false),
+            ("outside release down", down(track), false, false, 4, true),
+            ("outside release", up(outside), false, false, 4, false),
+            ("before focus loss", down(track), false, true, 5, true),
+            ("focus loss", focus(false), false, true, 5, false),
+            ("focus gain", focus(true), false, true, 5, false),
+            ("up after focus loss", up(track), false, true, 5, false),
+            ("disabled down", down(track), true, true, 5, false),
+            ("disabled up", up(track), true, true, 5, false),
+            ("before disable", down(track), false, false, 6, true),
+            ("disabled during press", up(track), true, false, 6, false),
+            ("fresh down", down(track), false, true, 7, true),
+            ("fresh up", up(track), false, true, 7, false),
         ] {
-            tree.node_mut(root)
+            tree.node_mut(node)
                 .unwrap()
                 .widget_mut()
                 .as_any_mut()
@@ -1104,8 +1115,8 @@ mod tests {
                 .unwrap()
                 .set_disabled(disabled);
             router.route_input_event(&mut tree, input, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
-            let control = tree.node(root).unwrap().widget().as_any().downcast_ref::<Switch>().unwrap();
-            assert_eq!(control.is_on(), on, "{stage}: Switch state");
+            let control = tree.read_widget(&handle, |control| control.is_on()).unwrap();
+            assert_eq!(control, on, "{stage}: Switch state");
             assert_eq!(notifications.borrow().len(), count, "{stage}: callback count");
             assert_eq!(domains.primary_state().pointer_capture_manager.is_captured(PointerId::MOUSE), captured, "{stage}: pointer capture",);
             let mut written = None;
@@ -1113,7 +1124,201 @@ mod tests {
             assert_eq!(written, (count != previous_count).then_some(on), "{stage}: binding");
             previous_count = count;
         }
-        assert_eq!(notifications.borrow().as_slice(), &[true, false, true]);
+        let take = |binder: &mut FormBinder| {
+            let mut written = None;
+            binder.bind(&screen, |binding| written = binding.bool("enabled").take());
+            written
+        };
+        router.route_input_event(&mut tree, down(track), Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+        assert_eq!(take(&mut binder), Some(false));
+        router.cancel_pointer_session_with_tree(&mut tree, PointerId::MOUSE, CancellationReason::SystemCancel, domains.primary_state_mut());
+        assert_eq!(tree.read_widget(&handle, |control| (control.is_on(), control.state.active)), Ok((false, false)));
+        assert!(!domains.primary_state().pointer_capture_manager.is_captured(PointerId::MOUSE));
+        router.route_input_event(&mut tree, up(track), Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+        assert_eq!(take(&mut binder), None);
+
+        router.route_input_event(&mut tree, down(label), Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+        assert_eq!(take(&mut binder), Some(true));
+        let escape = FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time,
+            key_code: KeyCode::Escape,
+            physical_key: PhysicalKeyCode::Escape,
+            reservation: None,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        };
+        router.route_input_event(&mut tree, escape, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+        router.route_input_event(&mut tree, up(label), Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+        assert_eq!(tree.read_widget(&handle, |control| (control.is_on(), control.state.active)), Ok((true, false)));
+        assert_eq!(take(&mut binder), None);
+
+        router.route_input_event(&mut tree, down(track), Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+        assert_eq!(take(&mut binder), Some(false));
+        tree.remove_node(node);
+        assert_eq!(tree.resolve_widget(&handle), Err(WidgetAccessError::RetiredMount));
+        let mut successor = Switch::new().with_label("Enabled");
+        successor.set_binding("enabled", binder.writer());
+        let successor = tree.add_child(root, Box::new(successor), None, 0);
+        let successor_handle = tree.widget_handle::<Switch>(successor).unwrap();
+        harness.frame_with_appearance(
+            &mut tree,
+            root,
+            Constraints::loose(Size::new(360.0, 100.0)),
+            &theme,
+            &mut text,
+            &IconRegistry::new(&[]),
+            &domains,
+            WindowId::PRIMARY,
+        );
+        let current = tree.get_absolute_paint_rect(successor).unwrap();
+        let current_point = Point::new(current.x + 2.0, current.y + current.height * 0.5);
+        router.route_input_event(&mut tree, up(current_point), Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+        assert_eq!(tree.read_widget(&successor_handle, |control| control.is_on()), Ok(false), "stale release cannot activate a new Bool mount");
+        assert_eq!(take(&mut binder), None);
+        assert!(!domains.primary_state().pointer_capture_manager.is_captured(PointerId::MOUSE));
+        router.route_input_event(&mut tree, down(current_point), Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+        assert_eq!(tree.read_widget(&successor_handle, |control| control.is_on()), Ok(true));
+        assert_eq!(take(&mut binder), Some(true));
+        router.route_input_event(&mut tree, up(current_point), Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+        assert_eq!(take(&mut binder), None);
+        assert_eq!(tree.resolve_widget(&peer_handle), Ok(peer));
+        assert_eq!(notifications.borrow().as_slice(), &[true, false, true, false, true, false, true, false, true, false]);
+
+        let mut fusion = InputFusion::new();
+        for (stage, phase, pos, on, written) in [
+            ("touch down", TouchPhase::Started, current_point, true, None),
+            ("qualified touch tap", TouchPhase::Ended, current_point, false, Some(false)),
+            ("unpaired touch end", TouchPhase::Ended, current_point, false, None),
+            ("touch before motion", TouchPhase::Started, current_point, false, None),
+            ("touch motion cancels tap", TouchPhase::Moved, Point::new(current_point.x + 14.0, current_point.y), false, None),
+            ("moved touch end", TouchPhase::Ended, Point::new(current_point.x + 14.0, current_point.y), false, None),
+            ("touch before cancellation", TouchPhase::Started, current_point, false, None),
+            ("touch cancelled", TouchPhase::Cancelled, current_point, false, None),
+            ("fresh touch down", TouchPhase::Started, current_point, false, None),
+            ("fresh qualified tap", TouchPhase::Ended, current_point, true, Some(true)),
+        ] {
+            let mut pending = Vec::new();
+            fusion.process_raw_with_gesture_sessions(
+                RawInputEvent::Touch {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    contact_id: 17,
+                    phase,
+                    pos,
+                },
+                InteractionDomainId::PRIMARY,
+                &mut domains.primary_state_mut().gesture_registry,
+                &tree,
+                None,
+                &mut pending,
+            );
+            for input in pending {
+                router.route_session_input_event(&mut tree, input, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+            }
+            assert_eq!(tree.read_widget(&successor_handle, |control| control.is_on()), Ok(on), "{stage}");
+            assert_eq!(take(&mut binder), written, "{stage}");
+        }
+        for (key_code, physical_key, expected) in [(KeyCode::Space, PhysicalKeyCode::Space, false), (KeyCode::Enter, PhysicalKeyCode::Enter, true)] {
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::KeyDown {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    key_code,
+                    physical_key,
+                    reservation: None,
+                    modifiers: Modifiers::default(),
+                    repeat: false,
+                },
+                Some(root),
+                &mut text,
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+            assert_eq!(tree.read_widget(&successor_handle, |control| control.is_on()), Ok(expected));
+            assert_eq!(take(&mut binder), Some(expected));
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::KeyUp {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    key_code,
+                    physical_key,
+                    reservation: None,
+                    modifiers: Modifiers::default(),
+                },
+                Some(root),
+                &mut text,
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+            assert_eq!(take(&mut binder), None);
+        }
+    }
+
+    #[test]
+    fn switch_direct_pen_commits_once_and_raw_touch_does_not_activate() {
+        use crate::{
+            core::{
+                event::{CancellationReason, KeyboardAuthorityMode, Modifiers, PointerEvent, PointerId},
+                widget::LayoutContext,
+            },
+            utils::id::TreeWidgetId,
+        };
+        use std::cell::RefCell;
+
+        let notifications = Rc::new(RefCell::new(Vec::new()));
+        let observed = notifications.clone();
+        let mut control = Switch::new().with_label("Enabled").on_toggle_changed(move |on| observed.borrow_mut().push(on));
+        let mut tree = WidgetTree::new();
+        let mut text = FontManagerTextEngine::new();
+        let theme = Theme::dark();
+        control.layout(&mut LayoutContext::new(&mut tree, &mut text, &theme), Constraints::loose(Size::new(360.0, 100.0)), &[]);
+        let mut cx =
+            EventContext::new(TreeWidgetId::from_raw(1), &mut tree, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
+        let mut pointer = PointerEvent {
+            id:           PointerId(27),
+            global_pos:   (2.0, 2.0),
+            local_pos:    (2.0, 2.0),
+            kind:         PointerEventKind::Down,
+            button:       Some(PointerButton::Primary),
+            modifiers:    Modifiers::default(),
+            pointer_type: PointerType::Touch,
+        };
+        assert!(!control.handle_event(&mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+        assert!(notifications.borrow().is_empty());
+        pointer.pointer_type = PointerType::Pen;
+        pointer.button = Some(PointerButton::Secondary);
+        assert!(!control.handle_event(&mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+        pointer.button = Some(PointerButton::Primary);
+        assert!(control.handle_event(&mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+        assert!(control.is_on() && control.state.active);
+        assert_eq!(*notifications.borrow(), [true]);
+        assert!(!control.handle_event(&mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+        control.on_pointer_capture_cancel(&mut cx, pointer.id, CancellationReason::SystemCancel);
+        assert!(control.is_on() && !control.state.active);
+        assert_eq!(*notifications.borrow(), [true]);
+        pointer.kind = PointerEventKind::Up;
+        assert!(!control.handle_event(&mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+        pointer.kind = PointerEventKind::DoubleClick;
+        assert!(control.handle_event(&mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+        assert!(!control.is_on() && control.state.active);
+        control.on_blur(&mut cx);
+        assert!(!control.is_on() && !control.state.active);
+        pointer.kind = PointerEventKind::TripleClick;
+        assert!(control.handle_event(&mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+        assert!(control.is_on() && control.state.active);
+        control.set_disabled(true);
+        assert!(control.is_on() && !control.state.active);
+        pointer.kind = PointerEventKind::Down;
+        assert!(!control.handle_event(&mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
+        control.set_disabled(false);
+        assert!(control.handle_event(&mut cx, &Event::Pointer(pointer), EventPhase::Target));
+        assert!(!control.is_on() && control.state.active);
+        assert_eq!(*notifications.borrow(), [true, false, true, false]);
     }
 
     #[test]

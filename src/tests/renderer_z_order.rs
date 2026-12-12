@@ -2488,7 +2488,7 @@ fn render_scene_at_scale(renderer: &mut WgpuRenderer, compositor: &Compositor, s
 
 #[cfg(target_os = "macos")]
 #[test]
-fn switch_mouse_release_moves_stock_and_rounded_thumbs_on_metal() {
+fn switch_primary_down_moves_stock_and_rounded_thumbs_before_release_on_metal() {
     use crate::{
         core::{
             appearance::SwitchAppearance,
@@ -2501,6 +2501,7 @@ fn switch_mouse_release_moves_stock_and_rounded_thumbs_on_metal() {
         runtime::binding_registry::BindingRegistry,
         widgets::switch::Switch,
     };
+    use std::{cell::Cell, rc::Rc};
     use web_time::Instant;
 
     let rounded =
@@ -2513,17 +2514,21 @@ fn switch_mouse_release_moves_stock_and_rounded_thumbs_on_metal() {
         renderer.text_engine_mut().set_scale(scale);
         let theme = Theme::dark();
         let mut tree = WidgetTree::new();
+        let changes = Rc::new(Cell::new(0));
+        let observed = changes.clone();
         let control = match appearance {
             Some(appearance) => Switch::new().with_switch_appearance(appearance),
             None => Switch::new(),
-        };
+        }
+        .on_toggle_changed(move |_| observed.set(observed.get() + 1));
         let root = tree.create_root(Box::new(control), None, 0);
+        let handle = tree.widget_handle::<Switch>(root).unwrap();
         let mut domains = InteractionDomains::new();
         let mut harness = RetainedSceneTestHarness::new();
         let mut router = EventRouter::new();
         let mut bindings = BindingRegistry::new();
 
-        let frame = |renderer: &mut WgpuRenderer, tree: &mut WidgetTree, domains: &InteractionDomains, harness: &mut RetainedSceneTestHarness, time| {
+        let frame = |renderer: &mut WgpuRenderer, tree: &mut WidgetTree, domains: &InteractionDomains, harness: &mut RetainedSceneTestHarness, root, time| {
             harness.advance_transition_time(time);
             let target = renderer.custom_render_target_snapshot(surface).unwrap();
             let frame = harness.frame_with_optional_custom_render_target(
@@ -2540,7 +2545,7 @@ fn switch_mouse_release_moves_stock_and_rounded_thumbs_on_metal() {
             scene.push_retained_fragment(frame.scene_root.into());
             render_scene_at_scale(renderer, &compositor, surface, scene.build(), scale)
         };
-        frame(&mut renderer, &mut tree, &domains, &mut harness, 0.0);
+        frame(&mut renderer, &mut tree, &domains, &mut harness, root, 0.0);
         let bounds = tree.get_absolute_paint_rect(root).unwrap();
         let track = &theme.geometry.switch;
         let y = bounds.y + bounds.height * 0.5;
@@ -2578,8 +2583,8 @@ fn switch_mouse_release_moves_stock_and_rounded_thumbs_on_metal() {
                     button: PointerButton::Primary,
                     click_count: 1,
                 },
-                0.010,
-                false,
+                0.170,
+                true,
             ),
             (
                 FusedInputEvent::PointerUp {
@@ -2589,11 +2594,12 @@ fn switch_mouse_release_moves_stock_and_rounded_thumbs_on_metal() {
                     device: PointerDevice::Mouse,
                     button: PointerButton::Primary,
                 },
-                0.170,
-                true,
+                0.180,
+                false,
             ),
         ];
         let [off, held, on] = inputs.map(|(event, sample_time, animate)| {
+            let expected_on = !matches!(&event, FusedInputEvent::PointerMove { .. });
             router.route_input_event(
                 &mut tree,
                 event,
@@ -2603,18 +2609,59 @@ fn switch_mouse_release_moves_stock_and_rounded_thumbs_on_metal() {
                 domains.primary_state_mut(),
                 &mut bindings,
             );
-            pixels(&frame(&mut renderer, &mut tree, &domains, &mut harness, sample_time))
+            assert_eq!(tree.read_widget(&handle, |control| control.is_on()), Ok(expected_on), "Down commits before the animation frame or Up");
+            assert_eq!(changes.get(), usize::from(expected_on), "Up emits no second callback");
+            let result = pixels(&frame(&mut renderer, &mut tree, &domains, &mut harness, root, sample_time));
+            assert_eq!(tree.resolve_widget(&handle), Ok(root));
+            assert_eq!(tree.get_absolute_paint_rect(root), Some(bounds));
+            result
         });
         assert_ne!(off[0], off[1], "the thumb and track must have distinct pixels");
-        assert_eq!(held, off, "a held press preserves the OFF thumb");
+        assert_eq!(held[0], on[0], "Down has moved the thumb off the left sample before Up");
+        assert_ne!(held[0], off[0], "the held Down vacates the old thumb position");
+        assert_ne!(held[1], off[1], "the held Down puts the thumb at the right sample before Up");
+        assert_ne!(on[1], off[1], "the right sample contains the moved thumb");
         if appearance.is_some() {
             assert_ne!(on[0], off[1], "the rounded track selects its ON color");
             assert_ne!(on[0], off[0], "the rounded thumb leaves the left sample");
-        } else {
-            assert_eq!(on[0], off[1], "the left sample returns to the stock track color");
+            assert_ne!(on[1], off[0], "the rounded ON thumb uses its configured color");
         }
-        assert_ne!(on[1], off[1], "the right sample contains the moved thumb");
-        assert_ne!(on[1], off[0], "the ON thumb uses the configured recipe color");
+
+        // Stock ON/OFF tracks and held/released thumb shading differ. Compare
+        // the released result with the actual same-recipe ON widget instead.
+        let reference = match appearance {
+            Some(appearance) => Switch::on(true).with_switch_appearance(appearance),
+            None => Switch::on(true),
+        };
+        let mut reference_tree = WidgetTree::new();
+        let reference_root = reference_tree.create_root(Box::new(reference), None, 0);
+        let mut reference_domains = InteractionDomains::new();
+        let mut reference_harness = RetainedSceneTestHarness::new();
+        let mut reference_router = EventRouter::new();
+        let mut reference_bindings = BindingRegistry::new();
+        frame(&mut renderer, &mut reference_tree, &reference_domains, &mut reference_harness, reference_root, 0.0);
+        assert_eq!(reference_tree.get_absolute_paint_rect(reference_root), Some(bounds));
+        reference_router.route_input_event(
+            &mut reference_tree,
+            FusedInputEvent::PointerMove {
+                window_id: WindowId::PRIMARY,
+                time,
+                pos: left,
+                delta: (1.0, 0.0),
+                device: PointerDevice::Mouse,
+                buttons: PointerButtonsState::default(),
+            },
+            Some(reference_root),
+            renderer.text_engine_mut(),
+            None,
+            reference_domains.primary_state_mut(),
+            &mut reference_bindings,
+        );
+        assert_eq!(
+            on,
+            pixels(&frame(&mut renderer, &mut reference_tree, &reference_domains, &mut reference_harness, reference_root, 0.180)),
+            "release retains the actual ON recipe at the same geometry and hover",
+        );
     }
 }
 

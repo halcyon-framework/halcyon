@@ -77,26 +77,13 @@ This mirrors SPEC-HAL-208 (Checkbox / Radio).
 
 ### INV-B1: Explicit Commit Only
 
-State changes occur **only** via explicit user intent:
-
-- Pointer release inside control bounds
-- Keyboard activation (Space / Enter)
-
-No state change on:
-
-- pointer down
-- hover
-- drag without release
-- animation completion
+An enabled Switch toggles exactly once at an admitted `PrimaryDown` in its existing track-or-label hit area. `PrimaryDown` has the direct-pointer meaning of SPEC-HAL-111, including the router's double-click and triple-click forms of a new press. Apply the existing `Activate` event immediately. A duplicate of a held press, a non-primary or outside press, and an unpaired release do not activate. Raw touch is not `PrimaryDown`; a qualified Touch Tap activates once under SPEC-HAL-397. Keyboard activation remains INV-B3.
 
 ---
 
-### INV-B2: Drag Is Intent, Not State
+### INV-B2: End the Press Without Changing the Value
 
-Dragging the thumb is an **interaction affordance**, not a state mutation.
-
-- Drag may preview movement
-- State flips **only on release**
+Move, drag, hover and animation have no effect on the committed value. Up and cancellation settle only the transient presentation and the existing capture lifecycle. Leaving the hit area, Escape, capture loss, focus loss and disabling never emit a second change or roll back the committed Down.
 
 ---
 
