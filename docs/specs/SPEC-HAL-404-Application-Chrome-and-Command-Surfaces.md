@@ -1758,3 +1758,54 @@ availability and execution. This extension adds no toolbar-local
 action or value owner, docking runtime or arbitrary widget-to-menu
 conversion. The source observations in section 20 remain historical;
 design adoption is not implementation evidence.
+
+## Desktop chrome and workspace draft family — 2026-12-12
+
+**Status: Non-binding draft-family reference.** The five specifications below
+retain Draft status. Their registration does not change this SPEC's existing
+adopted requirements, establish API availability, or claim implementation
+conformance. Each new capability needs its own explicit adopted scope before
+it is described as binding or implemented.
+
+The intended result is an application-composed compact working window with its
+own menus, command surfaces, document and view navigation, selectors, and
+status controls. A developer configures each part locally; a user customizes
+the offered bars and recalls a named arrangement of the working area. The
+names identify roles and recipes, not five new widget families. Domain state,
+action resolution, component lifetime, and saved presentation preferences
+remain with their existing owners.
+
+| Specification | Proposed scope | Existing owners retained |
+| --- | --- | --- |
+| [HAL-419](SPEC-HAL-419-Command-Composition.md) | ApplicationMenu, PinnedCommands, TabbedCommandBar, GroupDetails, SplitAction | Main-menu host, menu surfaces, Toolbar, ordinary controls, action system |
+| [HAL-420](SPEC-HAL-420-Tab-Strip-Composition.md) | Tab presentation, axes, DocumentTabs, ViewTabs, tabbed ToolPalette | TabBar selection, retained mounting, focus, scroll and external content owners |
+| [HAL-421](SPEC-HAL-421-Choice-Presentation-and-Associated-Actions.md) | ChoiceItemPresentation and ChoiceActionPopover | ComboBox, OptionId, anchored Popover, ordinary controls and qualified actions |
+| [HAL-422](SPEC-HAL-422-Status-Regions-and-Bar-Customization.md) | StatusBar and local BarCustomization | Readouts, controls, authored item catalog and application-owned preferences |
+| [HAL-423](SPEC-HAL-423-Workspace-Presets.md) | Named arrangement capture and prepared apply | Application state, bar preferences, settled SplitPane preferences and placement |
+
+HAL-002, HAL-020/A-D, this SPEC, and the applicable component contracts remain
+controlling. HAL-405 remains the ordinary Toolbar owner and HAL-333 the main-menu
+host owner. Draft references do not adopt docking, document recovery, another
+workspace runtime, or a new focus profile.
+
+### Integrated qualification target
+
+The proposed family is qualified through one ordinary records workspace in the
+native primary base Screen profile admitted by HAL-415 section 7. It has two
+independently opened working items, two views within one item, shared and
+item-local command groups, a selector with several status marks, and a status
+region. It offers two named arrangements. An unsaved change in one item must
+survive switching views, applying a record action, customizing a bar, and
+switching arrangements.
+
+Commands address their intended instance, open items and unsaved changes
+survive presentation changes, and required controls remain reachable in a
+narrow allocation. Disconnected widget samples do not establish this combined
+composition claim.
+
+The dependency order is the tab and choice primitives, ordinary command and
+status compositions, then customization and preset replay. Use existing
+widgets whenever a witness needs no new behavior. Tab-to-content visual
+attachment retains its separately admitted shared-edge owner; this family
+does not replace that contract. No runtime qualification is asserted by this
+registration.
