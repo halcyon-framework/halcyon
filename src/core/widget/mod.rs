@@ -2111,6 +2111,7 @@ pub(crate) struct EventContextEffects {
     pub(crate) gesture_commit:                     bool,
     pub(crate) continuous_frames:                  bool,
     pub(crate) cursor:                             Option<crate::core::event::CursorIcon>,
+    pub(crate) tab_strip_reveal:                   Option<crate::widgets::tab_bar::TabId>,
 }
 
 impl EventContextEffects {
@@ -2127,6 +2128,7 @@ impl EventContextEffects {
             gesture_commit:                     false,
             continuous_frames:                  false,
             cursor:                             None,
+            tab_strip_reveal:                   None,
         }
     }
 
@@ -2150,10 +2152,14 @@ impl EventContextEffects {
         if other.cursor.is_some() {
             self.cursor = other.cursor;
         }
+        if other.tab_strip_reveal.is_some() {
+            self.tab_strip_reveal = other.tab_strip_reveal;
+        }
     }
 }
 
 pub struct EventContext<'a> {
+    tab_strip_reveal:                   Option<crate::widgets::tab_bar::TabId>,
     composite_request:                  Option<crate::core::composite_text_edit::CompositeEditRequest>,
     composite_authority:                Option<crate::core::composite_text_edit::CompositeEditorId>,
     composite_origin:                   Option<crate::core::composite_text_edit::CompositeEditOrigin>,
@@ -2268,6 +2274,7 @@ impl<'a> EventContext<'a> {
             availability_transition: false,
             availability_owner: widget_id,
             widget_id,
+            tab_strip_reveal: None,
             capture_requested: None,
             capture_mode_requested: crate::core::event::CaptureMode::Hard,
             focus_requested: false,
@@ -2329,6 +2336,7 @@ impl<'a> EventContext<'a> {
 
     pub(crate) fn take_dispatch_effects(&mut self) -> EventContextEffects {
         EventContextEffects {
+            tab_strip_reveal:                   self.tab_strip_reveal.take(),
             capture_requested:                  self.capture_requested,
             capture_mode:                       self.capture_mode_requested,
             focus_requested:                    self.focus_requested,
@@ -2341,6 +2349,11 @@ impl<'a> EventContext<'a> {
             continuous_frames:                  self.request_continuous_frames,
             cursor:                             self.cursor_requested,
         }
+    }
+
+    /// The router qualifies the requesting concrete mount after this borrow.
+    pub(crate) fn request_tab_strip_reveal(&mut self, tab: crate::widgets::tab_bar::TabId) {
+        self.tab_strip_reveal = Some(tab);
     }
 
     pub(crate) fn set_composite_edit_authority(

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Retained tab strips** - Add checked text/icon/dirty entries, both axes, stable selection-free navigation and composed ordinary Close controls in one viewport, with a retained records workspace example preserving each record's draft and view.
+
 - **Switch primary press** - Toggle once on a direct primary press across the track or label; release and cancellation only end the press, while qualified touch taps and keyboard activation retain their behavior.
 
 - **Shared surface composition** - Declare attached tab and panel edges with checked mount identities, preserving their surface fill and giving visible split dividers precedence.

@@ -1704,3 +1704,34 @@ both navigation directions, released Shift, Escape, next relative
 navigation, repeated Escape, new range, valid provider reorder,
 retired identity and unchanged cold entry. Include real TODO
 consumer behavior with inspector closed and open, native and Web.
+
+## TabBar internal navigation and reveal — 2026-12-12
+
+**Status: Binding, scoped clarification with HAL-420 sections 1–5.**
+Section 14's existing TabBar internal target is a selection-free roving
+identity. Sections 2.1/8/17 permit only that authorized target movement
+through the ordinary Navigation route; they do not permit an arrow to
+activate a tab, write a value, close a document or change application
+selection. HAL-420 supplies deterministic reconciliation and both-axis
+presentation without another framework focus owner.
+
+The original Horizontal Left/Right route remains. At the existing
+engine Up/Down admission, only a currently live, enabled Vertical
+TabBar that is the actual eligible focus owner in the qualified input
+root/domain yields to the original widget route. Preserve
+NavigationAndCapture policy, modal/window/physical reservations and
+Capture precedence. PointerDriven admits no focus-only route. The
+owned axis is consumed even at its clamped boundary; unowned directions
+retain existing fallback. No synthetic key, layout_axis reinterpretation,
+new capture mode, scope, generic interception hook or application
+keyboard handler is introduced.
+
+An admitted composed-strip roving request is deferred after the widget
+borrow and consumed by the existing post-layout nearest ScrollArea
+reveal owner. Qualify the exact requesting mount, target identity,
+actual focus, current geometry and viewport membership at use. Discard
+stale requests, preserve drag/anchor precedence and coalesce the same
+mount's ordinary focus reveal. Real Close focus follows the same owner.
+This is visibility-only work under section 4, not selection or another
+scroll authority. Owner-correct invalidation and cue eligibility remain
+under sections 12/15. Source and native qualification remain separate.

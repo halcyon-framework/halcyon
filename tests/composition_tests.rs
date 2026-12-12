@@ -18,6 +18,176 @@ use halcyon::{
 };
 use std::{any::Any, cell::Cell, rc::Rc};
 
+fn document_tabs_entries(ids: &[u32]) -> halcyon::widgets::TabEntries {
+    halcyon::widgets::TabEntries::try_new(
+        ids.iter()
+            .map(|id| halcyon::widgets::TabEntry::new(halcyon::widgets::TabId(*id), "Repeated caption"))
+            .collect(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn document_tabs_projection_preserves_mounts_state_and_actual_tab_traversal_order() {
+    use halcyon::{
+        core::{composition::document_tabs, event::InteractionDomainState, event_router::EventRouter},
+        model::tab_bar::tab_bar_sink,
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        runtime::actions::ActionId,
+        widgets::{TabBar, TabId},
+    };
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let mut bar = TabBar::new(tab_bar_sink()).with_axis(axis);
+        bar.set_entries(document_tabs_entries(&[1, 2, 3]));
+        let mut strip = mount(
+            &mut tree,
+            root,
+            document_tabs(
+                bar,
+                vec![
+                    (TabId(3), Button::with_text("3")),
+                    (TabId(1), Button::with_text("1")),
+                    (TabId(2), Button::with_text("2").with_enabled(false)),
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let viewport = tree.children(root)[0];
+        let selector = tree.children(viewport)[0];
+        assert_eq!(tree.children(root), [viewport]);
+        let handles: Vec<_> = (1..=3).map(|id| strip.close_handle(TabId(id)).unwrap()).collect();
+        let old_nodes: Vec<_> = handles.iter().map(|handle| tree.resolve_widget(handle).unwrap()).collect();
+        assert_eq!(tree.children(selector), old_nodes);
+        let snapshot = tree.node_count();
+        assert!(
+            strip
+                .project(&mut tree, document_tabs_entries(&[3, 1, 2]), &[TabId(2), TabId(3), TabId(1)], Vec::new())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(tree.node_count(), snapshot);
+        assert_eq!(tree.children(selector), [old_nodes[2], old_nodes[0], old_nodes[1]]);
+        assert!(!tree.read_widget(&handles[1], Button::is_enabled).unwrap());
+        for (index, handle) in handles.iter().enumerate() {
+            assert_eq!(strip.close_handle(TabId(index as u32 + 1)).as_ref(), Some(handle));
+            assert_eq!(tree.parent(tree.resolve_widget(handle).unwrap()), Some(selector));
+        }
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        state.focus_manager.rebuild_focus_chain(&tree, root);
+        let mut text = FontManagerTextEngine::new();
+        let selector_owner = tree.widget_id_for_node(selector).unwrap();
+        router.request_focus_for_widget(&mut tree, selector_owner, &mut state);
+        assert!(router.handle_engine_action(&mut tree, ActionId::FOCUS_NEXT, Some(root), &mut state, &mut text, None));
+        assert_eq!(state.focus_manager.focused(), tree.widget_id_for_node(old_nodes[2]));
+        assert!(router.handle_engine_action(&mut tree, ActionId::FOCUS_NEXT, Some(root), &mut state, &mut text, None));
+        assert_eq!(state.focus_manager.focused(), tree.widget_id_for_node(old_nodes[0]));
+        strip
+            .project(&mut tree, document_tabs_entries(&[3, 1, 2]), &[TabId(3), TabId(1)], Vec::new())
+            .unwrap();
+        assert_eq!(tree.resolve_widget(&handles[1]), Err(WidgetAccessError::RetiredMount));
+        let new = strip
+            .project(&mut tree, document_tabs_entries(&[3, 1, 2]), &[TabId(3), TabId(1), TabId(2)], vec![(TabId(2), Button::with_text("fresh"))])
+            .unwrap();
+        assert_eq!(new.len(), 1);
+        assert_ne!(new[0].1, handles[1]);
+        assert_eq!(tree.resolve_widget(&new[0].1), Ok(old_nodes[1]), "same recycled slot has a fresh concrete mount");
+        assert_eq!(tree.resolve_widget(&handles[1]), Err(WidgetAccessError::RetiredMount));
+        assert!(tree.read_widget(&new[0].1, Button::is_enabled).unwrap());
+    }
+}
+
+#[test]
+fn document_tabs_complete_set_topology_phase_and_stale_refusal_are_atomic() {
+    use halcyon::{
+        core::composition::{DocumentTabsError, document_tabs},
+        model::tab_bar::tab_bar_sink,
+        widgets::{TabBar, TabId},
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let mut bar = TabBar::new(tab_bar_sink());
+    bar.set_entries(document_tabs_entries(&[1, 2]));
+    assert!(matches!(
+        document_tabs(bar, vec![(TabId(1), Button::with_text("a")), (TabId(1), Button::with_text("b"))]),
+        Err(DocumentTabsError::DuplicateClose(TabId(1)))
+    ));
+    let mut bar = TabBar::new(tab_bar_sink());
+    bar.set_entries(document_tabs_entries(&[1, 2]));
+    let mut strip = mount(&mut tree, root, document_tabs(bar, vec![(TabId(1), Button::with_text("Close"))]).unwrap()).unwrap();
+    let handle = strip.close_handle(TabId(1)).unwrap();
+    let viewport = tree.children(root)[0];
+    let selector = tree.children(viewport)[0];
+    let children = tree.children(selector);
+    assert_eq!(
+        strip
+            .project(&mut tree, document_tabs_entries(&[1, 2]), &[TabId(1), TabId(2)], Vec::new())
+            .unwrap_err(),
+        DocumentTabsError::NewRolesMismatch
+    );
+    assert_eq!(
+        strip
+            .project(&mut tree, document_tabs_entries(&[1, 2]), &[TabId(1), TabId(1)], Vec::new())
+            .unwrap_err(),
+        DocumentTabsError::DuplicateClose(TabId(1))
+    );
+    assert_eq!(strip.project(&mut tree, document_tabs_entries(&[1, 2]), &[TabId(7)], Vec::new()).unwrap_err(), DocumentTabsError::UnknownEntry(TabId(7)));
+    assert_eq!(tree.children(selector), children);
+    {
+        let _phase = LayoutAuthorityGuard::enter();
+        assert!(matches!(
+            strip.project(&mut tree, document_tabs_entries(&[1]), &[], Vec::new()),
+            Err(DocumentTabsError::Access(WidgetAccessError::WrongPhase))
+        ));
+    }
+    let foreign = &mut WidgetTree::new();
+    assert!(matches!(strip.set_active_tab(foreign, Some(TabId(1))), Err(DocumentTabsError::Access(WidgetAccessError::WrongTree))));
+    let unexpected = tree.add_child(selector, Box::new(Label::new("foreign chrome")), None, 0);
+    assert!(matches!(strip.project(&mut tree, document_tabs_entries(&[1]), &[], Vec::new()), Err(DocumentTabsError::InvalidTopology)));
+    assert_eq!(tree.children(selector), [children[0], unexpected]);
+    tree.remove_node(unexpected);
+    tree.remove_node(viewport);
+    let replacement = tree.add_child(root, Box::new(Button::with_text("replacement")), None, 0);
+    assert!(matches!(strip.project(&mut tree, document_tabs_entries(&[1]), &[], Vec::new()), Err(DocumentTabsError::Access(WidgetAccessError::RetiredMount))));
+    assert_eq!(tree.resolve_widget(&handle), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.children(root), [replacement]);
+}
+
+#[test]
+fn document_tabs_recipe_enclosing_refusal_cleans_only_new_candidates() {
+    use halcyon::{
+        core::composition::document_tabs,
+        model::tab_bar::tab_bar_sink,
+        widgets::{TabBar, TabId},
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let existing = mount(&mut tree, root, widget(Label::new("existing")).capture()).unwrap();
+    let mut bar = TabBar::new(tab_bar_sink());
+    bar.set_entries(document_tabs_entries(&[1]));
+    let mut bad = External::new();
+    bad.refused_adapter = Some(Label::new("refuse capture"));
+    let mut candidate = None;
+    let result = mount(
+        &mut tree,
+        root,
+        flex(
+            Flex::column(),
+            build(|scope| {
+                let strip = scope.mount(document_tabs(bar, vec![(TabId(1), Button::with_text("Close"))]).unwrap())?;
+                candidate = strip.close_handle(TabId(1));
+                scope.mount(widget(bad).capture())
+            }),
+        ),
+    );
+    assert!(matches!(result, Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))));
+    assert_eq!(tree.children(root), [tree.resolve_widget(&existing).unwrap()]);
+    assert_eq!(tree.resolve_widget(&candidate.unwrap()), Err(WidgetAccessError::RetiredMount));
+}
+
 use halcyon::{
     core::scroll_link::ScrollAxis,
     engines::hierarchical::NodeMeta,

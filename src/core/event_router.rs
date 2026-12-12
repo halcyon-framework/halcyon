@@ -74,6 +74,13 @@ pub enum Direction {
     Right,
 }
 
+/// A one-shot item reveal, qualified after the active widget borrow ends.
+#[derive(Debug, Clone)]
+pub(crate) struct TabStripReveal {
+    pub(crate) mount: crate::core::widget_tree::WidgetMountToken,
+    pub(crate) tab:   crate::widgets::tab_bar::TabId,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RelativePointerWindowFacts {
     pub window_id:             WindowId,
@@ -208,6 +215,7 @@ pub struct EventRouter {
     /// Focus reveal: Widget that gained focus this frame, needs scroll reveal post-layout.
     /// Set by request_focus_for_widget(), consumed by post_layout_reveal_focused_widget().
     pending_focus_reveal:            Option<TreeWidgetId>,
+    pending_tab_strip_reveal:        Option<TabStripReveal>,
     /// Stage 42G: Continuous frame pump requested by a widget.
     ///
     /// INV-42G-3 (Active Resize Frame Pump): While true, the app MUST schedule
@@ -263,6 +271,7 @@ impl EventRouter {
             last_projected_hit:                                                       None,
             current_modifiers:                                                        Modifiers::default(),
             pending_focus_reveal:                                                     None,
+            pending_tab_strip_reveal:                                                 None,
             // Stage 42G: No continuous frames requested initially
             continuous_frames_requested:                                              false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -638,6 +647,15 @@ impl EventRouter {
     /// Called by post_layout_reveal_focused_widget() in the frame pipeline.
     pub fn take_pending_focus_reveal(&mut self) -> Option<TreeWidgetId> {
         self.pending_focus_reveal.take()
+    }
+
+    pub(crate) fn take_pending_tab_strip_reveal(&mut self) -> Option<TabStripReveal> {
+        self.pending_tab_strip_reveal.take()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_tab_strip_reveal(&self) -> Option<TabStripReveal> {
+        self.pending_tab_strip_reveal.clone()
     }
 
     /// Stage 42G: Check if any widget requested continuous frames.
@@ -1819,6 +1837,11 @@ impl EventRouter {
         // INV-42G-3: Propagate to event router for app frame scheduling.
         if effects.continuous_frames {
             self.continuous_frames_requested = true;
+        }
+        if let Some(tab) = effects.tab_strip_reveal {
+            if let Some(mount) = tree.concrete_mount(widget_id) {
+                self.pending_tab_strip_reveal = Some(TabStripReveal { mount, tab });
+            }
         }
 
         // INV-CURSOR-EPHEMERAL: Propagate cursor request to event router.
@@ -4555,6 +4578,25 @@ impl EventRouter {
 
         let focused_id = domain_state.focus_manager.focused();
 
+        // HAL-420: only the actual qualified vertical selector yields the
+        // existing Up/Down admission to the original widget route.
+        if matches!(action_id, ActionId::FOCUS_UP | ActionId::FOCUS_DOWN)
+            && domain_state.keyboard_mode == KeyboardAuthorityMode::Navigation
+            && domain_state.ui_interaction_policy() == crate::core::event::UiInteractionPolicy::NavigationAndCapture
+            && focused_id.zip(root).is_some_and(|(owner, root)| {
+                tree.find_node_by_widget_id(owner).is_some_and(|node| {
+                    tree.is_descendant_or_same(node, root)
+                        && tree.participates_in_frame(node)
+                        && tree
+                            .node(node)
+                            .and_then(|node| node.widget.as_any().downcast_ref::<crate::widgets::tab_bar::TabBar>())
+                            .is_some_and(|bar| bar.axis() == crate::core::layout::Axis::Vertical && bar.navigation_enabled())
+                })
+            })
+        {
+            return false;
+        }
+
         match action_id {
             ActionId::FOCUS_NEXT => {
                 if let Some(root_id) = root {
@@ -6524,7 +6566,19 @@ impl EventRouter {
                 // SPEC-HAL-107: If there's a focused widget, dispatch to it first.
                 // If it handles the key, skip all fallback logic.
                 if let Some(focused_id) = domain_state.focus_manager.focused() {
-                    let activation_mount = if !repeat && matches!(translated_key, KeyCode::Enter | KeyCode::Space) {
+                    let tab_navigation = domain_state.keyboard_mode == KeyboardAuthorityMode::Navigation
+                        && tree
+                            .find_node_by_widget_id(focused_id)
+                            .and_then(|node| tree.node(node))
+                            .and_then(|node| node.widget.as_any().downcast_ref::<crate::widgets::tab_bar::TabBar>())
+                            .is_some_and(|bar| {
+                                bar.navigation_enabled()
+                                    && match bar.axis() {
+                                        crate::core::layout::Axis::Horizontal => matches!(translated_key, KeyCode::Left | KeyCode::Right),
+                                        crate::core::layout::Axis::Vertical => matches!(translated_key, KeyCode::Up | KeyCode::Down),
+                                    }
+                            });
+                    let activation_mount = if tab_navigation || (!repeat && matches!(translated_key, KeyCode::Enter | KeyCode::Space)) {
                         tree.concrete_mount(focused_id)
                     } else {
                         None
@@ -6532,7 +6586,14 @@ impl EventRouter {
                     let handled =
                         self.dispatch_to_widget(tree, focused_id, &Event::Key(key_event.clone()), EventPhase::Target, text_engine_ptr, domain_state, None);
                     if handled {
-                        self.note_keyboard_focus_cue(activation_mount, domain_state);
+                        if tab_navigation {
+                            // Roving already invalidates this owner for the
+                            // current input frame; restore the ordinary cue
+                            // without introducing a continuous-frame request.
+                            domain_state.focus_manager.restore_navigation_cue(activation_mount);
+                        } else {
+                            self.note_keyboard_focus_cue(activation_mount, domain_state);
+                        }
                         if let Some((_, outcome)) = captured_app.as_mut() {
                             **outcome = CapturedAppKeyOutcome::WidgetHandled;
                         }

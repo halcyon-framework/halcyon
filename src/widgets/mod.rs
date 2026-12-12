@@ -133,7 +133,7 @@ pub use section_surfaces::{DisclosureSectionHeader, SectionBandHeader, SectionBa
 pub use list_view::ListView;
 
 // SPEC-HAL-219: TabBar (Pure Navigation Selector)
-pub use tab_bar::{TabBar, TabId};
+pub use tab_bar::{TabBar, TabDisplay, TabEntries, TabEntriesError, TabEntry, TabId, TabItemSemantics};
 
 // SPEC-HAL-333 Rev 4: MenuBar (in-window menu bar) + concrete InWindowMenuHost bridge.
 // DismissPolicy stays module-scoped: core/overlay_root.rs owns a different

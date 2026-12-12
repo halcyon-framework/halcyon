@@ -2291,6 +2291,8 @@ impl App {
                     )
                     .then(|| (transition_layer.has_active_animations(), animation_needed));
                     #[cfg(not(target_arch = "wasm32"))]
+                    let pending_tab_strip_reveal = event_router.take_pending_tab_strip_reveal();
+                    #[cfg(not(target_arch = "wasm32"))]
                     let (scene_outcome, mut retained_window_scenes) = super::window_views::build_native_window_scenes(
                         &mut app_root,
                         &mut widget_tree,
@@ -2312,6 +2314,7 @@ impl App {
                         scene_scale_factor,
                         &mut event_router,
                         pending_focus_reveal,
+                        pending_tab_strip_reveal,
                         &mut tooltip_triggers,
                         tooltip_render,
                         &mut recycled_primary_scene,
@@ -2323,6 +2326,7 @@ impl App {
                     let mut retained_window_scenes: HashMap<SurfaceId, SceneBuildOutcome> = HashMap::new();
                     #[cfg(target_arch = "wasm32")]
                     let scene_outcome = {
+                        let strip_input_root = tab_strip_input_root(&app_root, &widget_tree);
                         let continuation = prepare_scene_paint(
                             &mut widget_tree,
                             active_root,
@@ -2347,9 +2351,10 @@ impl App {
                             &mut retained_scene_cache,
                             Some(GestureSceneAccess {
                                 domains: &mut interaction_domains,
-                                window:  WindowId::PRIMARY,
-                                router:  &mut event_router,
-                                fusion:  &mut input_fusion,
+                                window: WindowId::PRIMARY,
+                                router: &mut event_router,
+                                fusion: &mut input_fusion,
+                                strip_input_root,
                             }),
                             app_root.context.flat_viewport3d_transfers.as_deref_mut().map(|owner| (owner, Some(attempt_id))),
                         );

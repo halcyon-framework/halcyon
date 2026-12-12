@@ -47,6 +47,7 @@ use crate::{
         property_editor::PropertyEditor,
         scroll_area::ScrollArea,
         split_pane::{SplitPane, SplitPaneInteractionPolicy, SplitPaneRatios},
+        tab_bar::{TabBar, TabEntries, TabId},
         tabular_view::data_adapter::DataSource,
         text_block::{FormFieldMessageRole, TextBlock},
         tree_view::{TreeView, TreeViewBody},
@@ -939,6 +940,249 @@ pub fn scroll_area<R: Mount>(content: R) -> ScrollAreaMountRecipe<R> {
         horizontal_scrollbar: false,
         params: None,
         z_order: 0,
+    }
+}
+
+/// A checked document strip with real ordinary Close controls, one selector
+/// and one viewport. Document lifetime and action enrollment remain app-owned.
+pub struct DocumentTabsRecipe {
+    bar:     TabBar,
+    closes:  Vec<(TabId, Button)>,
+    params:  Option<FlexParams>,
+    z_order: i16,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DocumentTabsError {
+    Mount(MountError),
+    Access(WidgetAccessError),
+    InvalidTopology,
+    DuplicateClose(TabId),
+    UnknownEntry(TabId),
+    NewRolesMismatch,
+}
+impl fmt::Display for DocumentTabsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "document strip projection refused: {self:?}")
+    }
+}
+impl std::error::Error for DocumentTabsError {}
+
+fn validate_close_keys(bar: &TabBar, keys: &[TabId]) -> Result<(), DocumentTabsError> {
+    let mut seen = std::collections::HashSet::with_capacity(keys.len());
+    for &id in keys {
+        if !seen.insert(id) {
+            return Err(DocumentTabsError::DuplicateClose(id));
+        }
+        if !bar.entries().iter().any(|entry| entry.id == id) {
+            return Err(DocumentTabsError::UnknownEntry(id));
+        }
+    }
+    Ok(())
+}
+
+/// Validate the complete Close set before any installation.
+pub fn document_tabs(bar: TabBar, closes: Vec<(TabId, Button)>) -> Result<DocumentTabsRecipe, DocumentTabsError> {
+    validate_close_keys(&bar, &closes.iter().map(|(id, _)| *id).collect::<Vec<_>>())?;
+    Ok(DocumentTabsRecipe {
+        bar,
+        closes,
+        params: None,
+        z_order: 0,
+    })
+}
+impl DocumentTabsRecipe {
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+    pub fn with_z_order(mut self, z: i16) -> Self {
+        self.z_order = z;
+        self
+    }
+}
+
+/// Concrete mount-bound strip capability. Dropping it leaves the branch mounted.
+pub struct MountedDocumentTabs {
+    viewport: WidgetHandle<ScrollArea>,
+    bar:      WidgetHandle<TabBar>,
+    closes:   Vec<(TabId, WidgetHandle<Button>)>,
+    axis:     Axis,
+}
+
+impl MountedDocumentTabs {
+    /// The returned token must still be checked by its eventual receiving owner.
+    pub fn close_handle(&self, id: TabId) -> Option<WidgetHandle<Button>> {
+        self.closes.iter().find(|(key, _)| *key == id).map(|(_, handle)| handle.clone())
+    }
+
+    fn qualify(&self, tree: &WidgetTree) -> Result<(NodeId, NodeId, Vec<(TabId, NodeId)>), DocumentTabsError> {
+        let viewport = tree.resolve_widget_for_mutation(&self.viewport).map_err(DocumentTabsError::Access)?;
+        let bar = tree.resolve_widget_for_mutation(&self.bar).map_err(DocumentTabsError::Access)?;
+        let valid = tree
+            .read_widget(&self.viewport, |area| area.content() == bar && area.document_strip_axis() == Some(self.axis))
+            .map_err(DocumentTabsError::Access)?
+            && tree
+                .read_widget(&self.bar, |bar| bar.is_composed() && bar.axis() == self.axis)
+                .map_err(DocumentTabsError::Access)?;
+        if !valid || tree.parent(bar) != Some(viewport) || tree.children(viewport) != [bar] {
+            return Err(DocumentTabsError::InvalidTopology);
+        }
+        let mut roles = Vec::with_capacity(self.closes.len());
+        for (id, handle) in &self.closes {
+            let node = tree.resolve_widget_for_mutation(handle).map_err(DocumentTabsError::Access)?;
+            if tree.parent(node) != Some(bar) {
+                return Err(DocumentTabsError::InvalidTopology);
+            }
+            roles.push((*id, node));
+        }
+        if tree.children(bar) != roles.iter().map(|(_, node)| *node).collect::<Vec<_>>() {
+            return Err(DocumentTabsError::InvalidTopology);
+        }
+        Ok((viewport, bar, roles))
+    }
+
+    pub fn set_active_tab(&self, tree: &mut WidgetTree, active: Option<TabId>) -> Result<(), DocumentTabsError> {
+        self.qualify(tree)?;
+        tree.update_widget(&self.bar, |bar, effects| {
+            bar.set_active_tab(active);
+            effects.invalidate_paint();
+        })
+        .map_err(DocumentTabsError::Access)
+    }
+
+    /// Retain existing roles and their action bindings. Return only newly
+    /// installed handles for enrollment in this same application owner update.
+    /// Binding failures have their own owner and are not structural rollback.
+    pub fn project(
+        &mut self,
+        tree: &mut WidgetTree,
+        entries: TabEntries,
+        close_keys: &[TabId],
+        added: Vec<(TabId, Button)>,
+    ) -> Result<Vec<(TabId, WidgetHandle<Button>)>, DocumentTabsError> {
+        let (viewport, bar, old) = self.qualify(tree)?;
+        let mut seen = std::collections::HashSet::with_capacity(close_keys.len());
+        for &id in close_keys {
+            if !seen.insert(id) {
+                return Err(DocumentTabsError::DuplicateClose(id));
+            }
+            if !entries.entries().iter().any(|entry| entry.id == id) {
+                return Err(DocumentTabsError::UnknownEntry(id));
+            }
+        }
+        let required: std::collections::HashSet<_> = close_keys.iter().copied().filter(|id| !old.iter().any(|(key, _)| key == id)).collect();
+        let supplied: std::collections::HashSet<_> = added.iter().map(|(id, _)| *id).collect();
+        if supplied != required || supplied.len() != added.len() {
+            return Err(DocumentTabsError::NewRolesMismatch);
+        }
+        let mut candidates = Vec::with_capacity(added.len());
+        for (id, button) in added {
+            let node = tree.add_child(bar, Box::new(button), None, 0);
+            match tree.widget_handle::<Button>(node) {
+                Ok(handle) => candidates.push((id, node, handle)),
+                Err(error) => {
+                    tree.remove_node(node);
+                    for (_, candidate, _) in candidates {
+                        tree.remove_node(candidate);
+                    }
+                    return Err(DocumentTabsError::Access(error));
+                }
+            }
+        }
+        // All fallible preparation has completed; publish only this complete set.
+        let mut roles = Vec::with_capacity(close_keys.len());
+        let mut handles = Vec::with_capacity(close_keys.len());
+        for entry in entries.entries().iter().filter(|entry| seen.contains(&entry.id)) {
+            if let Some((_, node, handle)) = candidates.iter().find(|(id, _, _)| *id == entry.id) {
+                roles.push((entry.id, *node));
+                handles.push((entry.id, handle.clone()));
+            } else {
+                let (_, node) = old.iter().find(|(id, _)| *id == entry.id).expect("validated retained role");
+                roles.push((entry.id, *node));
+                handles.push((entry.id, self.close_handle(entry.id).expect("retained handle")));
+            }
+        }
+        // The complete permutation includes retiring roles until publication.
+        let mut order: Vec<_> = roles.iter().map(|(_, node)| *node).collect();
+        order.extend(old.iter().filter(|(id, _)| !seen.contains(id)).map(|(_, node)| *node));
+        if tree.permute_direct_children(bar, &order).is_err() {
+            for (_, node, _) in candidates {
+                tree.remove_node(node);
+            }
+            return Err(DocumentTabsError::InvalidTopology);
+        }
+        tree.update_widget(&self.bar, |bar, effects| {
+            bar.set_entries(entries);
+            bar.set_close_roles(roles);
+            effects.invalidate_layout();
+        })
+        .expect("qualified retained selector");
+        for (id, node) in old {
+            if !seen.contains(&id) {
+                tree.remove_node(node);
+            }
+        }
+        // PM-007 foreground order is separate from the real sibling permutation.
+        // Ordinary Button paint must cover the selector face beneath its suffix.
+        tree.set_control_subtree_order(bar, &tree.children(bar), ControlSubtreePlacement::Main { z_index: 16 })
+            .expect("complete Close paint group");
+        self.closes = handles;
+        tree.mark_layout_dirty(viewport);
+        Ok(candidates.into_iter().map(|(id, _, handle)| (id, handle)).collect())
+    }
+}
+
+impl Mount for DocumentTabsRecipe {
+    type Output = MountedDocumentTabs;
+}
+impl private::Sealed for DocumentTabsRecipe {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<MountedDocumentTabs>, MountError> {
+        let axis = self.bar.axis();
+        let viewport = private::insert(&mut cx, ScrollArea::new_unwired().with_document_strip_sizing(axis), self.params, self.z_order);
+        let installed = (|| {
+            let viewport_handle = cx.tree.widget_handle::<ScrollArea>(viewport).map_err(MountError::Access)?;
+            let bar = cx.tree.add_child(viewport, Box::new(self.bar), None, 0);
+            let bar_handle = cx.tree.widget_handle::<TabBar>(bar).map_err(MountError::Access)?;
+            let mut closes = Vec::with_capacity(self.closes.len());
+            let mut roles = Vec::with_capacity(self.closes.len());
+            for (id, button) in self.closes {
+                let node = cx.tree.add_child(bar, Box::new(button), None, 0);
+                closes.push((id, cx.tree.widget_handle::<Button>(node).map_err(MountError::Access)?));
+                roles.push((id, node));
+            }
+            let entries = cx
+                .tree
+                .read_widget(&bar_handle, |bar| bar.entries().iter().map(|entry| entry.id).collect::<Vec<_>>())
+                .map_err(MountError::Access)?;
+            roles.sort_by_key(|(id, _)| entries.iter().position(|key| key == id).expect("validated role"));
+            closes.sort_by_key(|(id, _)| entries.iter().position(|key| key == id).expect("validated role"));
+            cx.tree
+                .permute_direct_children(bar, &roles.iter().map(|(_, node)| *node).collect::<Vec<_>>())
+                .expect("complete installed Close permutation");
+            cx.tree
+                .set_control_subtree_order(bar, &cx.tree.children(bar), ControlSubtreePlacement::Main { z_index: 16 })
+                .expect("Close foreground group");
+            cx.tree
+                .update_widget(&bar_handle, |bar, _| bar.set_close_roles(roles))
+                .map_err(MountError::Access)?;
+            cx.tree
+                .update_widget(&viewport_handle, |area, _| area.wire_content(bar))
+                .map_err(MountError::Access)?;
+            Ok(MountedDocumentTabs {
+                viewport: viewport_handle,
+                bar: bar_handle,
+                closes,
+                axis,
+            })
+        })();
+        match installed {
+            Ok(output) => Ok(private::Installed { node: viewport, output }),
+            Err(error) => {
+                cx.tree.remove_node(viewport);
+                Err(error)
+            }
+        }
     }
 }
 

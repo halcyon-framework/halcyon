@@ -284,6 +284,226 @@ impl Owners {
 }
 
 #[test]
+fn document_tabs_native_frame_uses_current_app_window_modal_and_valid_focus() {
+    use crate::{
+        core::{
+            composition::{document_tabs, mount},
+            event::{KeyCode, KeyState, PhysicalKeyCode},
+            layout::{Axis, FlexParams},
+        },
+        model::tab_bar::tab_bar_sink,
+        widgets::{TabBar, TabEntries, TabEntry, TabId, scroll_area::ScrollArea},
+    };
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        for scenario in ["own", "window-gain-before-blur", "ordinary-modal", "stale-strip-valid-focus"] {
+            let mut owners = Owners::new();
+            owners.queue("B");
+            let (handle, b_host, mut view) = owners.attach();
+            let window = handle.window_id();
+            let mut bar = TabBar::new(tab_bar_sink()).with_axis(axis);
+            bar.set_entries(TabEntries::try_new((1..=6).map(|id| TabEntry::new(TabId(id), format!("Repeated long caption {id}"))).collect()).unwrap());
+            bar.set_active_tab(Some(TabId(1)));
+            let base = owners.root.base_screen_node.unwrap();
+            let mut strip = mount(
+                &mut owners.tree,
+                base,
+                document_tabs(bar, (1..=6).map(|id| (TabId(id), Button::with_text("×"))).collect())
+                    .unwrap()
+                    .with_flex(FlexParams::fixed(64.0)),
+            )
+            .unwrap();
+            let close = strip.close_handle(TabId(1)).unwrap();
+            let close_node = owners.tree.resolve_widget(&close).unwrap();
+            let viewport = owners.tree.parent(owners.tree.parent(close_node).unwrap()).unwrap();
+            let selector = owners.tree.parent(close_node).unwrap();
+            let owner = owners.tree.widget_id_for_node(selector).unwrap();
+            let bar_handle = owners.tree.widget_handle::<TabBar>(selector).unwrap();
+            let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("actual Metal owner");
+            let a_surface = owners.compositor.create_surface(0, RectF::new(0.0, 0.0, 300.0, 180.0), SceneKey::BASE);
+            let b_surface = owners.compositor.create_surface(0, RectF::new(0.0, 0.0, 420.0, 230.0), SceneKey::BASE);
+            renderer.register_headless_render_target(a_surface, (300, 180), 1.0).unwrap();
+            renderer.register_headless_render_target(b_surface, (840, 460), 2.0).unwrap();
+            let mut cache = RetainedSceneCache::default();
+            let mut router = EventRouter::new();
+            let mut layer = TransitionLayer::new();
+            let mut transitions = ActiveLayoutTransitions::default();
+            let mut fusion = InputFusion::new();
+            let mut bindings = CustomRenderPresentationBindings::default();
+            let theme = Theme::light();
+            let mut frame_index = 0;
+            macro_rules! frame {
+                () => {{
+                    frame_index += 1;
+                    frame_begin_layout_tracking();
+                    owners.tree.begin_layout_transition_frame();
+                    layer.advance(frame_index as f64 * 0.016);
+                    let focus = router.take_pending_focus_reveal();
+                    let request = router.take_pending_tab_strip_reveal();
+                    let input_root = tab_strip_input_root(&owners.root, &owners.tree);
+                    let b_input = owners
+                        .root
+                        .with_window_composition(window, &mut owners.tree, |root, tree| tab_strip_input_root(root, tree))
+                        .flatten();
+                    let mut targets = [
+                        WindowFrameTarget {
+                            allocation:               WindowAllocation {
+                                window:      WindowId::PRIMARY,
+                                host:        owners
+                                    .tree
+                                    .concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap())
+                                    .unwrap(),
+                                root:        owners.primary,
+                                constraints: Constraints::tight(Size::new(300.0, 180.0)),
+                                scale:       1.0,
+                                target:      Some(renderer.custom_render_target_snapshot(a_surface).unwrap()),
+                            },
+                            cache:                    &mut cache,
+                            router:                   &mut router,
+                            pending_focus_reveal:     focus,
+                            pending_tab_strip_reveal: request,
+                            strip_input_root:         input_root,
+                            content_ready:            true,
+                            requires_output:          false,
+                        },
+                        WindowFrameTarget {
+                            allocation:               WindowAllocation {
+                                window,
+                                host: owners.tree.concrete_mount(owners.tree.widget_id_for_node(b_host).unwrap()).unwrap(),
+                                root: b_host,
+                                constraints: Constraints::tight(Size::new(420.0, 230.0)),
+                                scale: 2.0,
+                                target: Some(renderer.custom_render_target_snapshot(b_surface).unwrap()),
+                            },
+                            cache:                    &mut view.cache,
+                            router:                   &mut view.router,
+                            pending_focus_reveal:     None,
+                            pending_tab_strip_reveal: None,
+                            strip_input_root:         b_input,
+                            content_ready:            true,
+                            requires_output:          false,
+                        },
+                    ];
+                    let prepared = prepare_window_frames(
+                        &mut owners.tree,
+                        owners.topology,
+                        &mut targets,
+                        &theme,
+                        &mut renderer,
+                        frame_index,
+                        0.016,
+                        &mut layer,
+                        &mut transitions,
+                        &mut owners.domains,
+                        &mut fusion,
+                        &mut owners.root.context.signals,
+                        &mut bindings,
+                        None,
+                    );
+                    assert!(targets.iter().all(|target| target.pending_tab_strip_reveal.is_none()));
+                    assert_eq!(prepared.len(), 2, "both native allocations still participate");
+                    drop(targets);
+                    for (index, continuation) in prepared.into_iter().enumerate() {
+                        let _ = finish_canonical_scene(
+                            continuation,
+                            &mut owners.tree,
+                            &theme,
+                            &mut renderer,
+                            &crate::core::icons::builtin_registry(),
+                            &layer,
+                            &mut Vec::new(),
+                            TooltipSceneInput::Explicit(None),
+                            &mut None,
+                            if index == 0 { &mut cache } else { &mut view.cache },
+                            None,
+                        );
+                    }
+                }};
+            }
+            frame!();
+            router.request_focus_for_widget(&mut owners.tree, owner, owners.domains.primary_state_mut());
+            frame!();
+            if scenario == "stale-strip-valid-focus" {
+                let close_owner = owners.tree.widget_id_for_node(close_node).unwrap();
+                router.request_focus_for_widget(&mut owners.tree, close_owner, owners.domains.primary_state_mut());
+                frame!();
+                router.request_focus_for_widget(&mut owners.tree, owner, owners.domains.primary_state_mut());
+            }
+            let (key_code, physical_key) = if axis == Axis::Horizontal {
+                (KeyCode::Right, PhysicalKeyCode::ArrowRight)
+            } else {
+                (KeyCode::Down, PhysicalKeyCode::ArrowDown)
+            };
+            for _ in 0..5 {
+                for state in [KeyState::Down, KeyState::Up] {
+                    super::app_root_overlay_input_tests::dispatch_physical_raw(
+                        &mut owners.root,
+                        &mut owners.tree,
+                        &mut router,
+                        owners.domains.primary_state_mut(),
+                        &mut fusion,
+                        renderer.text_engine_mut(),
+                        RawInputEvent::Key {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            key_code,
+                            physical_key,
+                            reservation: None,
+                            state,
+                            repeat: false,
+                            modifiers: Default::default(),
+                        },
+                    );
+                }
+            }
+            assert_eq!(router.pending_tab_strip_reveal().unwrap().tab, TabId(6));
+            match scenario {
+                "window-gain-before-blur" => {
+                    owners.domains.handle_focus_changed(window, true);
+                    assert_eq!(owners.domains.primary_state().focus_manager.focused(), Some(owner));
+                }
+                "ordinary-modal" => {
+                    let (modal, _) = Owner::new("ordinary modal");
+                    owners.root.open_modal(Box::new(modal));
+                    owners.root.rebuild_active_view(&mut owners.tree);
+                    assert!(!owners.tree.node(owners.root.active_input_root_node()).unwrap().widget.is_focus_scope());
+                }
+                "stale-strip-valid-focus" => {
+                    let entries = TabEntries::try_new(
+                        (1..=6)
+                            .map(|id| {
+                                let mut entry = TabEntry::new(TabId(id), format!("Repeated long caption {id}"));
+                                entry.enabled = id != 6;
+                                entry
+                            })
+                            .collect(),
+                    )
+                    .unwrap();
+                    strip
+                        .project(&mut owners.tree, entries, &(1..=6).map(TabId).collect::<Vec<_>>(), Vec::new())
+                        .unwrap();
+                }
+                _ => {}
+            }
+            frame!();
+            let area = owners.tree.node(viewport).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
+            let offset = (area.target_scroll_x(), area.target_scroll_y());
+            if matches!(scenario, "own" | "stale-strip-valid-focus") {
+                assert!(if axis == Axis::Horizontal { offset.0 > 0.0 } else { offset.1 > 0.0 }, "native {scenario}: valid request reveals");
+            } else {
+                assert_eq!(offset, (0.0, 0.0), "native {scenario}: allocation membership cannot authorize reveal");
+                assert_eq!(owners.domains.primary_state().focus_manager.focused(), Some(owner));
+            }
+            assert_eq!(owners.tree.resolve_widget(&close), Ok(close_node));
+            assert_eq!(owners.tree.resolve_widget(&bar_handle), Ok(selector));
+            assert!(router.pending_tab_strip_reveal().is_none());
+            frame!();
+            let area = owners.tree.node(viewport).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
+            assert_eq!((area.target_scroll_x(), area.target_scroll_y()), offset, "consumed native request is not replayed");
+        }
+    }
+}
+
+#[test]
 fn window_attachment_tests_native_context_boxed_queue_preserves_origin_and_no_early_lifecycle() {
     let mut owners = Owners::new();
     let a_handle = owners.a.borrow().label.clone().unwrap();
@@ -747,7 +967,7 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
             .unwrap();
         let mut targets = [
             WindowFrameTarget {
-                allocation:           WindowAllocation {
+                allocation:               WindowAllocation {
                     window:      WindowId::PRIMARY,
                     host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap()).unwrap(),
                     root:        owners.primary,
@@ -755,14 +975,16 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
                     scale:       1.0,
                     target:      Some(renderer.custom_render_target_snapshot(a_surface).unwrap()),
                 },
-                cache:                &mut a_cache,
-                router:               &mut a_router,
-                pending_focus_reveal: None,
-                content_ready:        true,
-                requires_output:      false,
+                cache:                    &mut a_cache,
+                router:                   &mut a_router,
+                pending_focus_reveal:     None,
+                pending_tab_strip_reveal: None,
+                strip_input_root:         None,
+                content_ready:            true,
+                requires_output:          false,
             },
             WindowFrameTarget {
-                allocation:           WindowAllocation {
+                allocation:               WindowAllocation {
                     window,
                     host: owners.tree.concrete_mount(owners.tree.widget_id_for_node(b_host).unwrap()).unwrap(),
                     root: b_host,
@@ -770,11 +992,13 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
                     scale: 2.0,
                     target: b_available.then(|| renderer.custom_render_target_snapshot(b_surface).unwrap()),
                 },
-                cache:                &mut view.cache,
-                router:               &mut view.router,
-                pending_focus_reveal: None,
-                content_ready:        b_content_ready,
-                requires_output:      b_requires_output,
+                cache:                    &mut view.cache,
+                router:                   &mut view.router,
+                pending_focus_reveal:     None,
+                pending_tab_strip_reveal: None,
+                strip_input_root:         None,
+                content_ready:            b_content_ready,
+                requires_output:          b_requires_output,
             },
         ];
         let prepared = prepare_window_frames(
@@ -1087,7 +1311,7 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     renderer.resize_render_target(a_surface, (380, 180)).unwrap();
     owners.compositor.set_surface_bounds(a_surface, RectF::new(0.0, 0.0, 380.0, 180.0));
     let mut targets = [WindowFrameTarget {
-        allocation:           WindowAllocation {
+        allocation:               WindowAllocation {
             window:      WindowId::PRIMARY,
             host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap()).unwrap(),
             root:        owners.primary,
@@ -1095,11 +1319,13 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
             scale:       1.0,
             target:      Some(renderer.custom_render_target_snapshot(a_surface).unwrap()),
         },
-        cache:                &mut a_cache,
-        router:               &mut a_router,
-        pending_focus_reveal: None,
-        content_ready:        true,
-        requires_output:      false,
+        cache:                    &mut a_cache,
+        router:                   &mut a_router,
+        pending_focus_reveal:     None,
+        pending_tab_strip_reveal: None,
+        strip_input_root:         None,
+        content_ready:            true,
+        requires_output:          false,
     }];
     let continuation = prepare_window_frames(
         &mut owners.tree,
@@ -1249,7 +1475,7 @@ fn window_attachment_tests_unavailable_output_does_not_release_unsettled_input_g
         frame_begin_layout_tracking();
         let mut targets = [
             WindowFrameTarget {
-                allocation:           WindowAllocation {
+                allocation:               WindowAllocation {
                     window:      WindowId::PRIMARY,
                     host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap()).unwrap(),
                     root:        owners.primary,
@@ -1257,19 +1483,23 @@ fn window_attachment_tests_unavailable_output_does_not_release_unsettled_input_g
                     scale:       1.0,
                     target:      Some(renderer.custom_render_target_snapshot(surface).unwrap()),
                 },
-                cache:                &mut a_cache,
-                router:               &mut a_router,
-                pending_focus_reveal: None,
-                content_ready:        true,
-                requires_output:      false,
+                cache:                    &mut a_cache,
+                router:                   &mut a_router,
+                pending_focus_reveal:     None,
+                pending_tab_strip_reveal: None,
+                strip_input_root:         None,
+                content_ready:            true,
+                requires_output:          false,
             },
             WindowFrameTarget {
-                allocation:           allocation.clone(),
-                cache:                &mut view.cache,
-                router:               &mut view.router,
-                pending_focus_reveal: None,
-                content_ready:        true,
-                requires_output:      false,
+                allocation:               allocation.clone(),
+                cache:                    &mut view.cache,
+                router:                   &mut view.router,
+                pending_focus_reveal:     None,
+                pending_tab_strip_reveal: None,
+                strip_input_root:         None,
+                content_ready:            true,
+                requires_output:          false,
             },
         ];
         prepare_window_frames(
@@ -1780,7 +2010,7 @@ fn window_attachment_tests_two_timed_producers_share_one_actual_g1_cutoff_and_ta
     let mut a_router = EventRouter::new();
     let mut targets = [
         WindowFrameTarget {
-            allocation:           WindowAllocation {
+            allocation:               WindowAllocation {
                 window:      WindowId::PRIMARY,
                 host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap()).unwrap(),
                 root:        owners.primary,
@@ -1788,14 +2018,16 @@ fn window_attachment_tests_two_timed_producers_share_one_actual_g1_cutoff_and_ta
                 scale:       1.0,
                 target:      Some(renderer.custom_render_target_snapshot(surfaces[0]).unwrap()),
             },
-            cache:                &mut a_cache,
-            router:               &mut a_router,
-            pending_focus_reveal: None,
-            content_ready:        true,
-            requires_output:      false,
+            cache:                    &mut a_cache,
+            router:                   &mut a_router,
+            pending_focus_reveal:     None,
+            pending_tab_strip_reveal: None,
+            strip_input_root:         None,
+            content_ready:            true,
+            requires_output:          false,
         },
         WindowFrameTarget {
-            allocation:           WindowAllocation {
+            allocation:               WindowAllocation {
                 window:      handle.window_id(),
                 host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(b_host).unwrap()).unwrap(),
                 root:        b_host,
@@ -1803,11 +2035,13 @@ fn window_attachment_tests_two_timed_producers_share_one_actual_g1_cutoff_and_ta
                 scale:       2.0,
                 target:      Some(renderer.custom_render_target_snapshot(surfaces[1]).unwrap()),
             },
-            cache:                &mut b_view.cache,
-            router:               &mut b_view.router,
-            pending_focus_reveal: None,
-            content_ready:        true,
-            requires_output:      false,
+            cache:                    &mut b_view.cache,
+            router:                   &mut b_view.router,
+            pending_focus_reveal:     None,
+            pending_tab_strip_reveal: None,
+            strip_input_root:         None,
+            content_ready:            true,
+            requires_output:          false,
         },
     ];
     let attempt = crate::core::frame_realization::AppFrameAttempts::new().next();

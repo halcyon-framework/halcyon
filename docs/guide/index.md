@@ -201,15 +201,16 @@ reading; reuse requires per-claim reverification (SPEC-HAL-309 §10).
 ## Desktop chrome specifications — draft bookkeeping
 
 These design records were registered on 2026-12-12. This table is bookkeeping,
-not a supported-usage reading path. All five retain **Draft** authority; new
-API availability and runtime conformance are **unknown**. The registration
-review used source `5ef8d81d897e3ddf047db521f5bb0173e0735f0d`; it does not
+not a supported-usage reading path. HAL-420 sections 1–5 are now **adopted
+intent**; the other four retain **Draft** authority. New API availability
+and runtime conformance remain **unknown**. The original registration review
+used source `5ef8d81d897e3ddf047db521f5bb0173e0735f0d`; adoption does not
 advance any historical guide or qualification pin above.
 
 | Specification | Design scope | Authority | Implementation claim |
 | --- | --- | --- | --- |
 | [HAL-419](../specs/SPEC-HAL-419-Command-Composition.md) | Command compositions | draft-intent | unknown |
-| [HAL-420](../specs/SPEC-HAL-420-Tab-Strip-Composition.md) | Tab strip presentation and associated controls | draft-intent | unknown |
+| [HAL-420](../specs/SPEC-HAL-420-Tab-Strip-Composition.md) | Tab strip presentation and associated controls | adopted-intent | unknown |
 | [HAL-421](../specs/SPEC-HAL-421-Choice-Presentation-and-Associated-Actions.md) | Choice presentation and associated actions | draft-intent | unknown |
 | [HAL-422](../specs/SPEC-HAL-422-Status-Regions-and-Bar-Customization.md) | Status regions and local bar customization | draft-intent | unknown |
 | [HAL-423](../specs/SPEC-HAL-423-Workspace-Presets.md) | Named workspace arrangements | draft-intent | unknown |

@@ -10,6 +10,605 @@ use crate::{
 };
 use web_time::Instant;
 
+const DOCUMENT_TABS_CLOSE: crate::runtime::actions::ActionKey<()> = crate::runtime::actions::ActionKey::unit(crate::runtime::actions::ActionId(9188));
+const DOCUMENT_TABS_ACTIONS: &[crate::runtime::actions::ActionDefinition] =
+    &[DOCUMENT_TABS_CLOSE.definition("test.document-close", "Close", "Close the explicit document", "Test")];
+
+struct DocumentTabsScreen {
+    axis:   crate::core::layout::Axis,
+    strip:  Rc<RefCell<Option<crate::core::composition::MountedDocumentTabs>>>,
+    sink:   crate::model::tab_bar::TabBarSink,
+    closed: Rc<RefCell<Vec<u32>>>,
+    bound:  bool,
+}
+impl Screen for DocumentTabsScreen {
+    fn take_rebuild_flag(&mut self) -> bool {
+        false
+    }
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        use crate::{
+            core::composition::{document_tabs, flex, widget},
+            widgets::{TabBar, TabEntries, TabEntry, TabId, button::Button, flex::Flex},
+        };
+        let mut bar = TabBar::new(self.sink.clone()).with_axis(self.axis);
+        bar.set_entries(TabEntries::try_new((1..=6).map(|id| TabEntry::new(TabId(id), format!("Repeated long caption {id}"))).collect()).unwrap());
+        bar.set_active_tab(Some(TabId(1)));
+        let (strip, (), ()) = cx
+            .mount(flex(
+                Flex::column().with_spacing(12.0),
+                (
+                    document_tabs(bar, (1..=6).map(|id| (TabId(id), Button::with_text("×").with_enabled(id != 3))).collect())
+                        .unwrap()
+                        .with_flex(crate::core::layout::FlexParams::fixed(64.0)),
+                    widget(Button::with_text("Outside")),
+                    widget(crate::widgets::text_field::TextField::new()),
+                ),
+            ))
+            .unwrap();
+        *self.strip.borrow_mut() = Some(strip);
+    }
+    fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] {
+        DOCUMENT_TABS_ACTIONS
+    }
+    fn evaluate_action(
+        &self,
+        request: &crate::runtime::actions::ActionRequest,
+        subject: Option<&crate::runtime::actions::ActionSubject>,
+    ) -> crate::runtime::actions::ActionClaim {
+        use crate::runtime::actions::*;
+        if DOCUMENT_TABS_CLOSE.arguments(request).is_none() {
+            return ActionClaim::Absent;
+        }
+        let Some(id) = subject.and_then(|subject| subject.value::<u32>()).filter(|id| (1..=6).contains(*id)) else {
+            return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
+        };
+        ActionClaim::present(ActionSubject::new(*id), ActionFacts::enabled())
+    }
+    fn execute_action(
+        &mut self,
+        _: &mut ScreenContext<'_>,
+        request: &crate::runtime::actions::ActionRequest,
+        subject: &crate::runtime::actions::ActionSubject,
+    ) -> crate::runtime::actions::ActionOutcome {
+        use crate::runtime::actions::*;
+        if DOCUMENT_TABS_CLOSE.arguments(request).is_none() {
+            return ActionOutcome::Rejected(ActionRefusal::Absent);
+        }
+        self.closed.borrow_mut().push(*subject.value::<u32>().unwrap());
+        ActionOutcome::Handled
+    }
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        if self.bound {
+            return;
+        }
+        let provider = cx.action_provider().unwrap();
+        let strip = self.strip.borrow();
+        let Some(strip) = strip.as_ref() else {
+            return;
+        };
+        let tree = cx.tree.as_deref_mut().unwrap();
+        for id in 1..=6 {
+            cx.app
+                .bind_action_button_handle(
+                    tree,
+                    &strip.close_handle(crate::widgets::TabId(id)).unwrap(),
+                    crate::runtime::actions::ActionExposure::new(
+                        DOCUMENT_TABS_CLOSE.request(()),
+                        crate::runtime::actions::ActionTarget::explicit(provider.clone(), crate::runtime::actions::ActionSubject::new(id)),
+                    ),
+                )
+                .unwrap();
+        }
+        self.bound = true;
+    }
+}
+
+#[test]
+fn document_tabs_current_app_input_root_window_capture_and_valid_focus_coalescing() {
+    use crate::{
+        core::{
+            event::{KeyState, PhysicalKeyCode},
+            layout::Axis,
+        },
+        model::tab_bar::tab_bar_sink,
+        widgets::{TabBar, TabEntries, TabEntry, TabId, scroll_area::ScrollArea},
+    };
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        for scenario in ["own", "window-gain-before-blur", "ordinary-modal", "capture", "stale-strip-valid-focus"] {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+            let strip = Rc::new(RefCell::new(None));
+            let sink = tab_bar_sink();
+            let closed = Rc::new(RefCell::new(Vec::new()));
+            let theme = Theme::light();
+            let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+            app.push_screen(Box::new(DocumentTabsScreen {
+                axis,
+                strip: strip.clone(),
+                sink: sink.clone(),
+                closed,
+                bound: false,
+            }));
+            app.rebuild_active_view(&mut tree);
+            app.flush_pending_actions_all(&mut tree);
+            let base = app.base_screen_node.unwrap();
+            let viewport = tree.children(base)[0];
+            let bar = tree.children(viewport)[0];
+            let owner = tree.widget_id_for_node(bar).unwrap();
+            let bar_handle = tree.widget_handle::<TabBar>(bar).unwrap();
+            let close = strip.borrow().as_ref().unwrap().close_handle(TabId(1)).unwrap();
+            let mut router = EventRouter::new();
+            let mut domains = InteractionDomains::new();
+            let mut fusion = InputFusion::new();
+            let mut text = FontManagerTextEngine::new();
+            let mut retained = RetainedSceneTestHarness::new();
+            let time = Instant::now();
+            let mut frame_index = 0;
+            macro_rules! frame {
+                () => {{
+                    test_begin_frame_layout_tracking();
+                    frame_index += 1;
+                    {
+                        let _update = UpdateAuthorityGuard::enter();
+                        tree.update_scroll_animations(0.016);
+                    }
+                    let focus = router.take_pending_focus_reveal();
+                    let input_root = tab_strip_input_root(&app, &tree);
+                    retained.frame_with_gesture_sessions_in_input_root(
+                        &mut tree,
+                        root,
+                        Constraints::tight(Size::new(240.0, 130.0)),
+                        &theme,
+                        &mut text,
+                        &crate::core::icons::builtin_registry(),
+                        &FrameTime {
+                            now: time + Duration::from_millis(frame_index * 16),
+                            dt: Duration::from_millis(16),
+                            frame_index,
+                            reason: FrameReason::Input,
+                        },
+                        focus,
+                        input_root,
+                        &mut domains,
+                        WindowId::PRIMARY,
+                        &mut router,
+                        &mut fusion,
+                    )
+                }};
+            }
+            macro_rules! key {
+                ($key:expr, $physical:expr, $state:expr) => {
+                    dispatch_physical_raw(
+                        &mut app,
+                        &mut tree,
+                        &mut router,
+                        domains.primary_state_mut(),
+                        &mut fusion,
+                        &mut text,
+                        RawInputEvent::Key {
+                            window_id:    WindowId::PRIMARY,
+                            time:         Instant::now(),
+                            key_code:     $key,
+                            physical_key: $physical,
+                            reservation:  None,
+                            state:        $state,
+                            repeat:       false,
+                            modifiers:    Modifiers::default(),
+                        },
+                    )
+                };
+            }
+            frame!();
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            frame!();
+            if scenario == "stale-strip-valid-focus" {
+                let close_owner = tree.widget_id_for_node(tree.resolve_widget(&close).unwrap()).unwrap();
+                router.request_focus_for_widget(&mut tree, close_owner, domains.primary_state_mut());
+                frame!();
+                router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+                assert_eq!(router.geometry_pending_focus_reveal(), Some(owner), "independent real focus transition");
+            }
+            let (direction, physical) = if axis == Axis::Horizontal {
+                (KeyCode::Right, PhysicalKeyCode::ArrowRight)
+            } else {
+                (KeyCode::Down, PhysicalKeyCode::ArrowDown)
+            };
+            for _ in 0..5 {
+                key!(direction, physical, KeyState::Down);
+                key!(direction, physical, KeyState::Up);
+            }
+            assert_eq!(router.pending_tab_strip_reveal().unwrap().tab, TabId(6));
+            let before = tree.resolve_widget(&close).unwrap();
+            match scenario {
+                "window-gain-before-blur" => {
+                    let other = WindowId(9188);
+                    domains.register_window(other);
+                    domains.handle_focus_changed(other, true);
+                    assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner), "old semantic focus survives until old blur");
+                }
+                "ordinary-modal" => {
+                    app.open_modal(Box::new(MountedModalScreen::new()));
+                    app.rebuild_active_view(&mut tree);
+                    let modal = app.active_input_root_node();
+                    assert_ne!(modal, root);
+                    assert!(!tree.node(modal).unwrap().widget.is_focus_scope());
+                    assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner), "no next keyboard dispatch or modal enforcement yet");
+                }
+                "capture" => {
+                    let field = tree.children(base)[2];
+                    let field_owner = tree.widget_id_for_node(field).unwrap();
+                    router.request_focus_with_text_engine(&mut tree, field_owner, domains.primary_state_mut(), Some(&mut text));
+                    assert!(router.handle_engine_action(
+                        &mut tree,
+                        crate::runtime::actions::ActionId::ENTER_WIDGET,
+                        Some(app.active_input_root_node()),
+                        domains.primary_state_mut(),
+                        &mut text,
+                        None
+                    ));
+                    assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+                }
+                "stale-strip-valid-focus" => {
+                    let entries = TabEntries::try_new(
+                        (1..=6)
+                            .map(|id| {
+                                let mut entry = TabEntry::new(TabId(id), format!("Repeated long caption {id}"));
+                                entry.enabled = id != 6;
+                                entry
+                            })
+                            .collect(),
+                    )
+                    .unwrap();
+                    strip
+                        .borrow_mut()
+                        .as_mut()
+                        .unwrap()
+                        .project(&mut tree, entries, &(1..=6).map(TabId).collect::<Vec<_>>(), Vec::new())
+                        .unwrap();
+                }
+                _ => {}
+            }
+            frame!();
+            let offset = |tree: &WidgetTree| {
+                let area = tree.node(viewport).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
+                (area.target_scroll_x(), area.target_scroll_y())
+            };
+            if matches!(scenario, "own" | "stale-strip-valid-focus") {
+                let value = offset(&tree);
+                assert!(
+                    if axis == Axis::Horizontal { value.0 > 0.0 } else { value.1 > 0.0 },
+                    "{scenario}: a valid current-owner request must reveal: {value:?}"
+                );
+                if scenario == "stale-strip-valid-focus" {
+                    assert_eq!(tree.read_widget(&bar_handle, TabBar::roving_target).unwrap(), Some(TabId(5)));
+                }
+            } else {
+                assert_eq!(offset(&tree), (0.0, 0.0), "{scenario}: rejected strip request does not reveal in allocation membership alone");
+                if scenario == "ordinary-modal" || scenario == "window-gain-before-blur" {
+                    assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+                }
+            }
+            assert!(router.pending_tab_strip_reveal().is_none());
+            assert_eq!(tree.resolve_widget(&close), Ok(before));
+            assert_eq!(tree.resolve_widget(&bar_handle), Ok(bar));
+            assert_eq!(sink.take(), None);
+            let final_offset = offset(&tree);
+            for _ in 0..96 {
+                let frame = frame!();
+                if !frame.needs_next_frame && !tree.any_scroll_needs_animation() && !tree.any_widget_needs_animation() {
+                    break;
+                }
+            }
+            assert_eq!(offset(&tree), final_offset, "consumed request never replays");
+            if scenario != "capture" {
+                let idle = frame!();
+                assert!(!idle.scene_built && !idle.needs_next_frame, "{scenario}: settled strip adds no idle demand");
+            }
+        }
+    }
+}
+
+#[test]
+fn document_tabs_original_app_session_axes_reveal_close_and_idle() {
+    use crate::{
+        core::{
+            event::{KeyState, PhysicalKeyCode, UiInteractionPolicy},
+            layout::Axis,
+        },
+        model::tab_bar::tab_bar_sink,
+        widgets::{TabBar, TabId, scroll_area::ScrollArea},
+    };
+    for theme in [Theme::light(), Theme::dark()] {
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+                let strip = Rc::new(RefCell::new(None));
+                let sink = tab_bar_sink();
+                let closed = Rc::new(RefCell::new(Vec::new()));
+                let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+                app.push_screen(Box::new(DocumentTabsScreen {
+                    axis,
+                    strip: strip.clone(),
+                    sink: sink.clone(),
+                    closed: closed.clone(),
+                    bound: false,
+                }));
+                app.rebuild_active_view(&mut tree);
+                app.flush_pending_actions_all(&mut tree);
+                let base = app.base_screen_node.unwrap();
+                let viewport = tree.children(base)[0];
+                let bar = tree.children(viewport)[0];
+                let owner = tree.widget_id_for_node(bar).unwrap();
+                let close = |id| strip.borrow().as_ref().unwrap().close_handle(TabId(id)).unwrap();
+                let close1 = tree.resolve_widget(&close(1)).unwrap();
+                let close2 = tree.resolve_widget(&close(2)).unwrap();
+                let mut router = EventRouter::new();
+                let mut domains = InteractionDomains::with_ui_interaction_policy(policy);
+                let mut fusion = InputFusion::new();
+                let mut text = FontManagerTextEngine::new();
+                let mut retained = RetainedSceneTestHarness::new();
+                let time = Instant::now();
+                let mut frame_index = 0;
+                macro_rules! frame {
+                    () => {{
+                        test_begin_frame_layout_tracking();
+                        frame_index += 1;
+                        {
+                            let _update = UpdateAuthorityGuard::enter();
+                            tree.update_scroll_animations(0.016);
+                        }
+                        let focus = router.take_pending_focus_reveal();
+                        let input_root = tab_strip_input_root(&app, &tree);
+                        retained.frame_with_gesture_sessions_in_input_root(
+                            &mut tree,
+                            root,
+                            Constraints::tight(Size::new(240.0, 130.0)),
+                            &theme,
+                            &mut text,
+                            &crate::core::icons::builtin_registry(),
+                            &FrameTime {
+                                now: time + Duration::from_millis(frame_index * 16),
+                                dt: Duration::from_millis(16),
+                                frame_index,
+                                reason: FrameReason::Input,
+                            },
+                            focus,
+                            input_root,
+                            &mut domains,
+                            WindowId::PRIMARY,
+                            &mut router,
+                            &mut fusion,
+                        )
+                    }};
+                }
+                macro_rules! key {
+                    ($key:expr, $physical:expr, $state:expr) => {
+                        dispatch_physical_raw(
+                            &mut app,
+                            &mut tree,
+                            &mut router,
+                            domains.primary_state_mut(),
+                            &mut fusion,
+                            &mut text,
+                            RawInputEvent::Key {
+                                window_id:    WindowId::PRIMARY,
+                                time:         Instant::now(),
+                                key_code:     $key,
+                                physical_key: $physical,
+                                reservation:  None,
+                                state:        $state,
+                                repeat:       false,
+                                modifiers:    Modifiers::default(),
+                            },
+                        )
+                    };
+                }
+                frame!();
+                router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+                frame!();
+                let (direction, physical) = if axis == Axis::Horizontal {
+                    (KeyCode::Right, PhysicalKeyCode::ArrowRight)
+                } else {
+                    (KeyCode::Down, PhysicalKeyCode::ArrowDown)
+                };
+                for _ in 0..8 {
+                    key!(direction, physical, KeyState::Down);
+                    key!(direction, physical, KeyState::Up);
+                    frame!();
+                }
+                let target = tree.node(bar).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap().roving_target();
+                assert_eq!(target, Some(TabId(if policy == UiInteractionPolicy::NavigationAndCapture { 6 } else { 1 })));
+                assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner), "owned-axis boundary stays on the selector");
+                assert_eq!(sink.take(), None);
+                if policy == UiInteractionPolicy::PointerDriven {
+                    continue;
+                }
+                let offset = tree.node(viewport).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
+                assert!(if axis == Axis::Horizontal {
+                    offset.target_scroll_x() > 0.0
+                } else {
+                    offset.target_scroll_y() > 0.0
+                });
+                assert_eq!(
+                    tree.node(bar).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap().scroll_x(),
+                    0.0,
+                    "composed strip has no local scroll owner"
+                );
+                key!(KeyCode::Tab, PhysicalKeyCode::Tab, KeyState::Down);
+                key!(KeyCode::Tab, PhysicalKeyCode::Tab, KeyState::Up);
+                frame!();
+                assert_eq!(domains.primary_state().focus_manager.focused(), tree.widget_id_for_node(close1));
+                key!(KeyCode::Tab, PhysicalKeyCode::Tab, KeyState::Down);
+                key!(KeyCode::Tab, PhysicalKeyCode::Tab, KeyState::Up);
+                frame!();
+                assert_eq!(domains.primary_state().focus_manager.focused(), tree.widget_id_for_node(close2));
+                key!(KeyCode::Space, PhysicalKeyCode::Space, KeyState::Down);
+                key!(KeyCode::Space, PhysicalKeyCode::Space, KeyState::Up);
+                app.flush_pending_actions_all(&mut tree);
+                frame!();
+                assert_eq!(*closed.borrow(), [2], "real keyboard Button activation retains its explicit nonactive document subject");
+                assert_eq!(sink.take(), None);
+                let area = tree.node(viewport).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
+                let focus = tree.get_absolute_paint_rect(close2).unwrap();
+                let viewport_rect = tree.get_absolute_paint_rect(viewport).unwrap();
+                let content = focus.translate(-viewport_rect.x, -viewport_rect.y);
+                let offset = area.logical_offset();
+                let visible = if axis == Axis::Horizontal {
+                    (content.x - offset.x, content.right() - offset.x, 240.0)
+                } else {
+                    (content.y - offset.y, content.bottom() - offset.y, 64.0)
+                };
+                assert!(visible.0 >= 0.0 && visible.1 <= visible.2, "real Close focus reveals its control, not the whole selector: {visible:?}");
+                for _ in 0..96 {
+                    let frame = frame!();
+                    if !frame.needs_next_frame && !tree.any_scroll_needs_animation() && !tree.any_widget_needs_animation() {
+                        break;
+                    }
+                }
+                assert!(!frame!().needs_next_frame);
+                let idle = frame!();
+                assert!(!idle.scene_built && !idle.needs_next_frame);
+                assert!(router.pending_tab_strip_reveal().is_none());
+
+                // A prepared projection can retire a queued item without
+                // granting its fallback a visibility request.
+                router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+                frame!();
+                for _ in 0..5 {
+                    key!(direction, physical, KeyState::Down);
+                    key!(direction, physical, KeyState::Up);
+                }
+                assert_eq!(router.pending_tab_strip_reveal().unwrap().tab, TabId(6));
+                let entries = crate::widgets::TabEntries::try_new(
+                    (1..=6)
+                        .map(|id| {
+                            let mut entry = crate::widgets::TabEntry::new(TabId(id), format!("Repeated long caption {id}"));
+                            entry.enabled = id != 6;
+                            entry
+                        })
+                        .collect(),
+                )
+                .unwrap();
+                strip
+                    .borrow_mut()
+                    .as_mut()
+                    .unwrap()
+                    .project(&mut tree, entries, &(1..=6).map(TabId).collect::<Vec<_>>(), Vec::new())
+                    .unwrap();
+                tree.node_mut(viewport)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<ScrollArea>()
+                    .unwrap()
+                    .scroll_to(0.0, 0.0);
+                frame!();
+                let offset = |tree: &WidgetTree| {
+                    let area = tree.node(viewport).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
+                    (area.target_scroll_x(), area.target_scroll_y())
+                };
+                assert_eq!(tree.node(bar).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap().roving_target(), Some(TabId(5)));
+                assert_eq!(offset(&tree), (0.0, 0.0), "stale item request has no fallback reveal");
+                assert!(router.pending_tab_strip_reveal().is_none());
+                key!(direction, physical, KeyState::Down);
+                key!(direction, physical, KeyState::Up);
+                let request = router.take_pending_tab_strip_reveal().unwrap();
+                assert_eq!(request.tab, TabId(5));
+                frame!();
+                tree.node_mut(viewport).unwrap().widget.scroll_container_mut().unwrap().begin_drag();
+                let input_root = tab_strip_input_root(&app, &tree).unwrap();
+                post_layout_reveal_requests(
+                    &mut tree,
+                    root,
+                    None,
+                    Some(request.clone()),
+                    Some(domains.primary_state()),
+                    Some(TabStripRevealContext {
+                        domains:    &domains,
+                        window:     WindowId::PRIMARY,
+                        input_root: &input_root,
+                    }),
+                );
+                assert_eq!(offset(&tree), (0.0, 0.0), "the existing viewport drag owner wins");
+                tree.node_mut(viewport).unwrap().widget.scroll_container_mut().unwrap().end_drag();
+                tree.node_mut(viewport)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<ScrollArea>()
+                    .unwrap()
+                    .set_anchor_row(1, 0.0);
+                post_layout_reveal_requests(
+                    &mut tree,
+                    root,
+                    None,
+                    Some(request.clone()),
+                    Some(domains.primary_state()),
+                    Some(TabStripRevealContext {
+                        domains:    &domains,
+                        window:     WindowId::PRIMARY,
+                        input_root: &input_root,
+                    }),
+                );
+                assert_eq!(offset(&tree), (0.0, 0.0), "pending anchor owns the viewport");
+                tree.node_mut(viewport)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<ScrollArea>()
+                    .unwrap()
+                    .clear_anchor();
+                let foreign_root = tree.children(base)[1];
+                post_layout_reveal_requests(
+                    &mut tree,
+                    foreign_root,
+                    None,
+                    Some(request.clone()),
+                    Some(domains.primary_state()),
+                    Some(TabStripRevealContext {
+                        domains:    &domains,
+                        window:     WindowId::PRIMARY,
+                        input_root: &input_root,
+                    }),
+                );
+                assert_eq!(offset(&tree), (0.0, 0.0), "a request cannot cross the current input root");
+                let bar_handle = tree.widget_handle::<TabBar>(bar).unwrap();
+                tree.update_widget(&bar_handle, |bar, effects| {
+                    bar.set_disabled(true);
+                    effects.invalidate_paint();
+                })
+                .unwrap();
+                post_layout_reveal_requests(&mut tree, root, Some(owner), None, Some(domains.primary_state()), None);
+                assert_eq!(offset(&tree), (0.0, 0.0), "ordinary focus reveal rechecks composed selector eligibility");
+                tree.update_widget(&bar_handle, |bar, effects| {
+                    bar.set_disabled(false);
+                    effects.invalidate_paint();
+                })
+                .unwrap();
+                let close_owner = tree.widget_id_for_node(close1).unwrap();
+                router.request_focus_for_widget(&mut tree, close_owner, domains.primary_state_mut());
+                post_layout_reveal_requests(
+                    &mut tree,
+                    root,
+                    Some(close_owner),
+                    Some(request.clone()),
+                    Some(domains.primary_state()),
+                    Some(TabStripRevealContext {
+                        domains:    &domains,
+                        window:     WindowId::PRIMARY,
+                        input_root: &input_root,
+                    }),
+                );
+                assert_eq!(offset(&tree), (0.0, 0.0), "later real Close focus supersedes the strip request");
+                let domain = InteractionDomainState::new();
+                post_layout_reveal_requests(&mut tree, root, None, Some(request), Some(&domain), None);
+                assert_eq!(offset(&tree), (0.0, 0.0), "another domain has no actual focus qualification");
+            }
+        }
+    }
+}
+
 #[path = "listview_residual_escape_tests.rs"]
 mod listview_residual_escape_tests;
 

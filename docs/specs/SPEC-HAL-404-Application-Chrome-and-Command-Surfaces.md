@@ -1761,11 +1761,10 @@ design adoption is not implementation evidence.
 
 ## Desktop chrome and workspace draft family — 2026-12-12
 
-**Status: Non-binding draft-family reference.** The five specifications below
-retain Draft status. Their registration does not change this SPEC's existing
-adopted requirements, establish API availability, or claim implementation
-conformance. Each new capability needs its own explicit adopted scope before
-it is described as binding or implemented.
+**Status: Family reference; authority is per specification.** All five were
+registered as Draft on 2026-12-12. HAL-420 sections 1–5 are now adopted through
+the scoped extension below; HAL-419 and HAL-421–423 remain Draft. Registration
+and adoption do not establish API availability or implementation conformance.
 
 The intended result is an application-composed compact working window with its
 own menus, command surfaces, document and view navigation, selectors, and
@@ -1809,3 +1808,22 @@ widgets whenever a witness needs no new behavior. Tab-to-content visual
 attachment retains its separately admitted shared-edge owner; this family
 does not replace that contract. No runtime qualification is asserted by this
 registration.
+
+## Tab-strip composition adoption — 2026-12-12
+
+**Status: Binding, narrowly extends section 12.3.** Adopt HAL-420 sections
+1–5 for the complete retained records-workspace tab consumer. The former
+withholding of document dirty/Close presentation is superseded only by
+that contract. TabBar remains the single selection primitive; the
+composition supplies ordinary Close Buttons and one ScrollArea.
+Application owners retain document identity, dirty/Close policy,
+content, drafts and replacement selection.
+
+Checked entries, both axes, identity-preserving roving, prepared Close
+membership, direct-child ordering, current semantic item descriptions
+and the existing qualified navigation/reveal path form this unit.
+Its native records witness also keeps view, command and palette
+selection separate using ordinary controls. No document service,
+docking, session recovery or other member of the draft family is
+adopted by reference. Existing horizontal shared-surface attachment
+keeps its separate owner. Adoption does not certify implementation.

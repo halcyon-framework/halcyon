@@ -2280,6 +2280,37 @@ impl WidgetTree {
         self.structure_generation
     }
 
+    /// HAL-420: relink one complete direct-child permutation without retiring
+    /// mounts. Validate the entire input before touching any sibling link.
+    pub(crate) fn permute_direct_children(&mut self, parent: NodeId, order: &[NodeId]) -> Result<bool, ()> {
+        if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() || self.node(parent).is_none() {
+            return Err(());
+        }
+        let current = self.children(parent);
+        if order.len() != current.len() {
+            return Err(());
+        }
+        let mut seen = HashSet::with_capacity(order.len());
+        for &child in order {
+            if !seen.insert(child) || !current.contains(&child) || self.parent(child) != Some(parent) {
+                return Err(());
+            }
+        }
+        if current == order {
+            return Ok(false);
+        }
+        self.record_geometry_origin(parent);
+        self.nodes[parent.0].as_mut().expect("validated parent").first_child = order.first().copied();
+        for (index, child) in order.iter().enumerate() {
+            self.nodes[child.0].as_mut().expect("validated child").next_sibling = order.get(index + 1).copied();
+        }
+        self.structure_generation = self.structure_generation.wrapping_add(1);
+        self.hit_test_grid = None;
+        self.mark_layout_dirty(parent);
+        self.mark_paint_dirty(parent);
+        Ok(true)
+    }
+
     #[cfg(test)]
     pub(crate) fn has_custom_render_participants(&self) -> bool {
         !self.custom_render_participant_nodes.is_empty()
@@ -5863,6 +5894,36 @@ impl Widget for DummyWidget {
 mod tests {
     use super::*;
     use crate::core::rect_authority::LayoutAuthorityGuard;
+
+    #[test]
+    fn document_tabs_direct_child_permutation_validates_before_relinking() {
+        use crate::widgets::{flex::Flex, label::Label};
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let nodes = ["a", "b", "c"].map(|label| tree.add_child(root, Box::new(Label::new(label)), None, 0));
+        let mounts = nodes.map(|node| tree.widget_handle::<Label>(node).unwrap());
+        let generation = tree.structure_generation();
+        for invalid in [vec![nodes[0], nodes[1]], vec![nodes[0], nodes[0], nodes[2]], vec![root, nodes[1], nodes[2]]] {
+            assert_eq!(tree.permute_direct_children(root, &invalid), Err(()));
+            assert_eq!(tree.children(root), nodes);
+            assert_eq!(tree.structure_generation(), generation);
+        }
+        assert_eq!(tree.permute_direct_children(root, &nodes), Ok(false));
+        assert_eq!(tree.structure_generation(), generation);
+        {
+            let _phase = LayoutAuthorityGuard::enter();
+            assert_eq!(tree.permute_direct_children(root, &[nodes[2], nodes[0], nodes[1]]), Err(()));
+        }
+        assert_eq!(tree.children(root), nodes);
+        assert_eq!(tree.permute_direct_children(root, &[nodes[2], nodes[0], nodes[1]]), Ok(true));
+        assert_eq!(tree.children(root), [nodes[2], nodes[0], nodes[1]]);
+        assert_eq!(tree.structure_generation(), generation + 1);
+        for (index, handle) in mounts.iter().enumerate() {
+            assert_eq!(tree.resolve_widget(handle), Ok(nodes[index]));
+            assert_eq!(tree.parent(nodes[index]), Some(root));
+        }
+        assert!(tree.node(root).unwrap().dirty_layout && tree.node(root).unwrap().dirty_paint);
+    }
 
     #[test]
     fn split_pane_composition_slots_are_vacant_until_consumed_or_returned() {

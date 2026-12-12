@@ -1717,9 +1717,22 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 
     // Get the focused widget's absolute rect (computed during layout)
     // SPEC-HAL-141: Access geometry through WidgetTree getter (private field).
-    let Some(focus_rect) = tree.get_absolute_paint_rect(focus_node_id) else {
+    let Some(mut focus_rect) = tree.get_absolute_paint_rect(focus_node_id) else {
         return;
     };
+    if let Some(bar) = tree
+        .node(focus_node_id)
+        .and_then(|node| node.widget.as_any().downcast_ref::<crate::widgets::tab_bar::TabBar>())
+        .filter(|bar| bar.is_composed())
+    {
+        if !bar.navigation_enabled() {
+            return;
+        }
+        let Some(primary) = bar.roving_target().and_then(|id| bar.primary_rect(id)) else {
+            return;
+        };
+        focus_rect = primary.translate(focus_rect.x, focus_rect.y);
+    }
 
     // Walk up the tree to find the nearest ancestor ScrollArea
     let mut current_id = tree.parent(focus_node_id);
@@ -1790,6 +1803,82 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
         if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
             scroll.resolve_reveal_rect(content_rect, ScrollAlign::Nearest);
         }
+    }
+}
+
+/// The existing post-layout reveal owner consumes a qualified strip request
+/// once. A real Close focus wins; coincident focus and roving reveal once.
+struct TabStripRevealContext<'a> {
+    domains:    &'a InteractionDomains,
+    window:     WindowId,
+    input_root: &'a crate::core::widget_tree::WidgetMountToken,
+}
+
+fn tab_strip_input_root(app: &AppRoot, tree: &WidgetTree) -> Option<crate::core::widget_tree::WidgetMountToken> {
+    tree.widget_id_for_node(app.active_input_root_node())
+        .and_then(|owner| tree.concrete_mount(owner))
+}
+
+fn qualify_tab_strip_reveal(
+    tree: &WidgetTree,
+    allocation_root: NodeId,
+    request: &crate::core::event_router::TabStripReveal,
+    context: TabStripRevealContext<'_>,
+) -> Option<TreeWidgetId> {
+    if context.domains.active_window() != Some(context.window) {
+        return None;
+    }
+    let domain = context.domains.domain_for_window(context.window)?;
+    let state = context.domains.state(domain)?;
+    if state.keyboard_mode != KeyboardAuthorityMode::Navigation
+        || state.ui_interaction_policy() != crate::core::event::UiInteractionPolicy::NavigationAndCapture
+        || !context.input_root.is_live()
+        || tree.concrete_mount(context.input_root.owner()).as_ref() != Some(context.input_root)
+    {
+        return None;
+    }
+    let input_root = tree.find_by_id(context.input_root.owner())?;
+    let owner = request.mount.owner();
+    if !request.mount.is_live() || state.focus_manager.focused_mount(tree).as_ref() != Some(&request.mount) {
+        return None;
+    }
+    let node = tree.find_by_id(owner).filter(|node| {
+        tree.is_descendant_or_same(*node, allocation_root) && tree.is_descendant_or_same(*node, input_root) && tree.participates_in_frame(*node)
+    })?;
+    let stored = tree.node(node).filter(|node| node.layout_epoch > 0 && !node.dirty_layout)?;
+    let bar = stored.widget.as_any().downcast_ref::<crate::widgets::tab_bar::TabBar>()?;
+    if !bar.is_composed() || !bar.navigation_enabled() || bar.roving_target() != Some(request.tab) || bar.primary_rect(request.tab).is_none() {
+        return None;
+    }
+    let viewport = tree.parent(node)?;
+    tree.node(viewport)
+        .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
+        .filter(|area| area.content() == node && area.document_strip_axis() == Some(bar.axis()))?;
+    Some(owner)
+}
+
+fn post_layout_reveal_requests(
+    tree: &mut WidgetTree,
+    root: NodeId,
+    focus: Option<TreeWidgetId>,
+    strip: Option<crate::core::event_router::TabStripReveal>,
+    state: Option<&crate::core::event::InteractionDomainState>,
+    strip_context: Option<TabStripRevealContext<'_>>,
+) {
+    // Applicability precedes coalescing. A rejected item request has no
+    // fallback, and cannot consume an independent ordinary focus request.
+    let strip_owner = strip
+        .as_ref()
+        .zip(strip_context)
+        .and_then(|(request, context)| qualify_tab_strip_reveal(tree, root, request, context));
+    let coincident = strip_owner.is_some() && focus == strip_owner;
+    if let Some(owner) = focus.filter(|owner| !coincident && state.is_none_or(|state| state.focus_manager.focused() == Some(*owner))) {
+        if tree.find_by_id(owner).is_some_and(|node| tree.is_descendant_or_same(node, root)) {
+            post_layout_reveal_focused_widget(tree, owner);
+        }
+    }
+    if let Some(owner) = strip_owner {
+        post_layout_reveal_focused_widget(tree, owner);
     }
 }
 
@@ -2105,10 +2194,11 @@ mod transient_presentation;
 use transient_presentation::PresentationRuntime;
 
 struct GestureSceneAccess<'a> {
-    domains: &'a mut InteractionDomains,
-    window:  WindowId,
-    router:  &'a mut EventRouter,
-    fusion:  &'a mut InputFusion,
+    domains:          &'a mut InteractionDomains,
+    window:           WindowId,
+    router:           &'a mut EventRouter,
+    fusion:           &'a mut InputFusion,
+    strip_input_root: Option<crate::core::widget_tree::WidgetMountToken>,
 }
 
 struct SessionInputDelivery<'a>(&'a crate::core::event::SessionQualifiedInput);
@@ -3411,6 +3501,9 @@ pub fn build_scene_with_gesture_sessions(
             window,
             router,
             fusion,
+            // This legacy resource-only entry has no App-owned input-root
+            // capability. Ordinary reveal retains its existing semantics.
+            strip_input_root: None,
         }),
     )
     .scene
@@ -3838,9 +3931,18 @@ fn prepare_scene_paint(
     post_layout_resolve_scroll_anchors(widget_tree);
 
     // 4. Post-layout focus reveal (scroll focused widget into view)
-    if let Some(focus_id) = pending_focus_reveal {
-        post_layout_reveal_focused_widget(widget_tree, focus_id);
-    }
+    let strip = gesture_source.as_mut().and_then(|access| access.router.take_pending_tab_strip_reveal());
+    let state = gesture_source
+        .as_ref()
+        .and_then(|access| access.domains.state(access.domains.domain_for_window(access.window)?));
+    let strip_context = gesture_source.as_ref().and_then(|access| {
+        Some(TabStripRevealContext {
+            domains:    access.domains,
+            window:     access.window,
+            input_root: access.strip_input_root.as_ref()?,
+        })
+    });
+    post_layout_reveal_requests(widget_tree, root, pending_focus_reveal, strip, state, strip_context);
 
     // 5. Post-layout scroll→List sync (SPEC-HAL-134)
     let post_layout_scroll_sync = post_layout_sync_scroll_to_lists(widget_tree);
@@ -4301,6 +4403,39 @@ impl RetainedSceneTestHarness {
         router: &mut EventRouter,
         fusion: &mut InputFusion,
     ) -> RetainedSceneTestFrame {
+        self.frame_with_gesture_sessions_in_input_root(
+            widget_tree,
+            root,
+            constraints,
+            theme,
+            text_engine,
+            icon_registry,
+            frame_time,
+            pending_focus_reveal,
+            None,
+            domains,
+            window,
+            router,
+            fusion,
+        )
+    }
+
+    pub(crate) fn frame_with_gesture_sessions_in_input_root(
+        &mut self,
+        widget_tree: &mut WidgetTree,
+        root: NodeId,
+        constraints: Constraints,
+        theme: &Theme,
+        text_engine: &mut dyn TextEngine,
+        icon_registry: &crate::core::icon::IconRegistry,
+        frame_time: &FrameTime,
+        pending_focus_reveal: Option<TreeWidgetId>,
+        strip_input_root: Option<crate::core::widget_tree::WidgetMountToken>,
+        domains: &mut InteractionDomains,
+        window: WindowId,
+        router: &mut EventRouter,
+        fusion: &mut InputFusion,
+    ) -> RetainedSceneTestFrame {
         self.frame_time_ms += frame_time.dt.as_millis() as u64;
         self.transition_layer.advance(self.frame_time_ms as f64 / 1000.0);
         let mut tooltip_triggers = Vec::new();
@@ -4335,6 +4470,7 @@ impl RetainedSceneTestHarness {
                 window,
                 router,
                 fusion,
+                strip_input_root,
             }),
         );
         let scene_built = outcome.scene.is_some();

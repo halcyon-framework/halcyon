@@ -1851,3 +1851,30 @@ their existing behavior. Keep the existing raw WidgetTree compatibility
 surface and all mounting and replacement contracts. Qualify wrong phase,
 wrong tree, exact retirement despite slot reuse, and intact descendants on
 refusal and peers on normal removal, and the actual host's remove and reopen.
+
+## 28. Retained document-strip construction and projection — 2026-12-12
+
+**Status: Binding, additive adoption with HAL-420 sections 1–5.**
+The existing sealed Mount vocabulary admits the document_tabs recipe
+and its MountedDocumentTabs owned result. The composition installs one
+real ScrollArea, its single TabBar content root and explicit ordinary
+Close Button chrome children. It keeps required wiring, concrete mount
+identity, lawful structural phase, candidate failure cleanup and parent
+lifetime ownership under sections 2–5 and 11. It adds no component
+runtime, document host or content-switch authority.
+
+HAL-420 defines the checked entry/Close-set projection and public
+Close-handle boundary. Unchanged Close mounts survive entry reorder,
+metadata and caption changes; only added/removed roles mount/retire.
+A private tree-owned complete-child permutation supplies actual
+structural order while preserving mounts. Paint-order metadata is not
+that operation. No new public raw-node reordering API is admitted.
+
+The new adapter selects its own narrow strip sizing/reveal profile in
+the existing ScrollArea owner. It does not change the default
+scroll_area adapter in sections 19/23 or impersonate the Toolbar
+profile. New Close action enrollment uses existing App APIs within the
+same owner update before publication. Structural success does not
+promise rollback of separate action-binding failures or external
+effects. Application records, views, drafts and replacement selection
+remain application-owned. No source conformance is asserted here.

@@ -236,3 +236,26 @@ Those belong to higher-level systems.
 - Explicit, stateless selection emission
 
 This SPEC locks TabBar as a **pure navigation selector**, nothing more.
+
+## 4. Scoped tab-strip composition extension — 2026-12-12
+
+**Status: Binding, additive adoption with HAL-420.** The complete contract
+is in [HAL-420](SPEC-HAL-420-Tab-Strip-Composition.md), sections 1–5.
+Its checked entries, both axes, passive metadata and identity-based roving
+extend this selector without changing its selection-only output or
+external active-selection owner.
+
+The leaf wording in section 0 and INV-A1/A2/D2 is qualified only for the
+admitted DocumentTabs topology: the placing composition mounts ordinary
+Close Buttons as direct chrome children, and the TabBar lays out its
+own cells and those control suffixes. The primary selection region
+excludes each actual suffix, including a disabled Close. These children
+are not document content. TabBar does not mount widgets, own documents,
+decide Close, switch content or choose replacement selection.
+
+The composed strip delegates its clip, offset and reveal to one ancestor
+ScrollArea; the existing standalone overflow path remains. Preserve all
+valid existing APIs and horizontal default presentation. HAL-420 defines
+checked duplicate refusal and the nonreporting legacy-setter behavior.
+No change to the meaning of INV-E1/F1/F2 or domain ownership follows.
+Implementation and runtime qualification are separate from adoption.

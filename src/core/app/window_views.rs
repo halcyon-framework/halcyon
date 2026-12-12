@@ -1594,12 +1594,14 @@ pub(super) fn layout_window_allocations(
 }
 
 pub(super) struct WindowFrameTarget<'a> {
-    pub allocation:           WindowAllocation,
-    pub cache:                &'a mut RetainedSceneCache,
-    pub router:               &'a mut EventRouter,
-    pub pending_focus_reveal: Option<TreeWidgetId>,
-    pub content_ready:        bool,
-    pub requires_output:      bool,
+    pub allocation:               WindowAllocation,
+    pub cache:                    &'a mut RetainedSceneCache,
+    pub router:                   &'a mut EventRouter,
+    pub pending_focus_reveal:     Option<TreeWidgetId>,
+    pub pending_tab_strip_reveal: Option<crate::core::event_router::TabStripReveal>,
+    pub strip_input_root:         Option<crate::core::widget_tree::WidgetMountToken>,
+    pub content_ready:            bool,
+    pub requires_output:          bool,
 }
 
 /// Native target preparation shares one timed Update/G1/Layout boundary. Each
@@ -1627,6 +1629,7 @@ pub(super) fn build_native_window_scenes(
     primary_scale: f32,
     primary_router: &mut EventRouter,
     primary_focus: Option<TreeWidgetId>,
+    primary_strip: Option<crate::core::event_router::TabStripReveal>,
     primary_tooltips: &mut Vec<crate::model::tooltip::TooltipTrigger>,
     primary_tooltip: TooltipSceneInput<'_>,
     primary_recycled: &mut Option<RecycledSceneStorage>,
@@ -1670,8 +1673,9 @@ pub(super) fn build_native_window_scenes(
         .collect();
     secondary.sort_by_key(|child| child.window_id.0);
     let mut targets = Vec::with_capacity(1 + secondary.len());
+    let primary_input_root = tab_strip_input_root(root, tree);
     targets.push(WindowFrameTarget {
-        allocation:           WindowAllocation {
+        allocation:               WindowAllocation {
             window: WindowId::PRIMARY,
             host: primary_mount,
             root: primary,
@@ -1679,11 +1683,13 @@ pub(super) fn build_native_window_scenes(
             scale: primary_scale,
             target: primary_target,
         },
-        cache:                primary_cache,
-        router:               primary_router,
-        pending_focus_reveal: primary_focus,
-        content_ready:        true,
-        requires_output:      root
+        cache:                    primary_cache,
+        router:                   primary_router,
+        pending_focus_reveal:     primary_focus,
+        pending_tab_strip_reveal: primary_strip,
+        strip_input_root:         primary_input_root,
+        content_ready:            true,
+        requires_output:          root
             .context
             .ui_scale
             .status(Some(primary_surface))
@@ -1711,11 +1717,17 @@ pub(super) fn build_native_window_scenes(
             target,
         };
         let pending_focus_reveal = view.router.geometry_pending_focus_reveal();
+        let pending_tab_strip_reveal = view.router.take_pending_tab_strip_reveal();
+        let strip_input_root = root
+            .with_window_composition(child.window_id, tree, |root, tree| tab_strip_input_root(root, tree))
+            .flatten();
         targets.push(WindowFrameTarget {
             allocation,
             cache: &mut view.cache,
             router: &mut view.router,
             pending_focus_reveal,
+            pending_tab_strip_reveal,
+            strip_input_root,
             content_ready: ready[&child.window_id],
             requires_output: root
                 .context
@@ -2071,13 +2083,14 @@ pub(super) fn prepare_window_frames(
         tree.sync_linked_horizontal_scroll_projections_in_roots(Some(&admitted_roots));
         post_layout_populate_input_projections_in_roots(tree, Some(&admitted_roots));
         post_layout_resolve_scroll_anchors_in_roots(tree, Some(&admitted_roots));
-        for target in targets.iter() {
-            if let Some(owner) = target.pending_focus_reveal.filter(|owner| {
-                tree.find_by_id(*owner)
-                    .is_some_and(|node| tree.is_descendant_or_same(node, target.allocation.root))
-            }) {
-                post_layout_reveal_focused_widget(tree, owner);
-            }
+        for target in targets.iter_mut() {
+            let state = domains.state(domains.domain_for_window(target.allocation.window).expect("admitted reveal domain"));
+            let context = target.strip_input_root.as_ref().map(|input_root| TabStripRevealContext {
+                domains,
+                window: target.allocation.window,
+                input_root,
+            });
+            post_layout_reveal_requests(tree, target.allocation.root, target.pending_focus_reveal, target.pending_tab_strip_reveal.take(), state, context);
         }
         post_layout_sync_scroll_to_lists_in_roots(tree, Some(&admitted_roots));
         for allocation in &allocations {

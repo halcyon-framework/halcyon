@@ -244,6 +244,7 @@ pub struct ScrollArea {
     /// Wired at construction via new(content) or post-mount via wire_content().
     content:                     Deferred<NodeId>,
     toolbar_axis:                Option<crate::core::layout::Axis>,
+    document_strip_axis:         Option<crate::core::layout::Axis>,
     /// Trailing viewport clearance for the toolbar's actual scrollbar
     /// hit coverage. Ordinary fill-style viewports retain zero clearance.
     toolbar_clearance:           Size,
@@ -364,6 +365,7 @@ impl ScrollArea {
             id:                                                   WidgetInternalId::new(),
             content:                                              Deferred::new(),
             toolbar_axis:                                         None,
+            document_strip_axis:                                  None,
             toolbar_clearance:                                    Size::zero(),
             sealed:                                               false,
             state:                                                ScrollState::new(),
@@ -437,6 +439,75 @@ impl ScrollArea {
         self.enable_scrollbar_h = true;
         self.enable_scrollbar_v = true;
         self
+    }
+
+    pub(crate) fn with_document_strip_sizing(mut self, axis: crate::core::layout::Axis) -> Self {
+        self.document_strip_axis = Some(axis);
+        self.enable_scrollbar_h = true;
+        self.enable_scrollbar_v = true;
+        self
+    }
+
+    pub(crate) fn document_strip_axis(&self) -> Option<crate::core::layout::Axis> {
+        self.document_strip_axis
+    }
+
+    fn layout_document_strip(&mut self, cx: &mut LayoutContext, constraints: Constraints, content: NodeId, axis: crate::core::layout::Axis) -> LayoutResult {
+        use crate::core::layout::Axis;
+        let natural = cx.layout_child_full(content, Constraints::unbounded()).content_size;
+        assert!(natural.width.is_finite() && natural.height.is_finite(), "HAL420: finite natural strip");
+        let axes = |main, cross| if axis == Axis::Horizontal { Size::new(main, cross) } else { Size::new(cross, main) };
+        let main = |size: Size| if axis == Axis::Horizontal { size.width } else { size.height };
+        let cross = |size: Size| if axis == Axis::Horizontal { size.height } else { size.width };
+        let maximum = Size::new(constraints.max_width, constraints.max_height);
+        let main_extent = if main(maximum).is_finite() { main(maximum) } else { main(natural) };
+        let mut size = constraints.constrain(axes(main_extent, cross(natural)));
+        let mut required = self.scrollbar_axes_for(natural, size);
+        let mut clearance = Size::zero();
+        for _ in 0..=2 {
+            clearance = Size::new(
+                if required.0 {
+                    self.scrollbar_v.config.thickness + self.scrollbar_v.config.hit_expansion
+                } else {
+                    0.0
+                },
+                if required.1 {
+                    self.scrollbar_h.config.thickness + self.scrollbar_h.config.hit_expansion
+                } else {
+                    0.0
+                },
+            );
+            let extent = if main(maximum).is_finite() { main_extent } else { main(natural) + main(clearance) };
+            size = constraints.constrain(axes(extent, cross(natural) + cross(clearance)));
+            let usable = Size::new((size.width - clearance.width).max(0.0), (size.height - clearance.height).max(0.0));
+            let actual = self.scrollbar_axes_for(natural, usable);
+            let expanded = (required.0 || actual.0, required.1 || actual.1);
+            if expanded == required {
+                break;
+            }
+            required = expanded;
+        }
+        let usable = Size::new((size.width - clearance.width).max(0.0), (size.height - clearance.height).max(0.0));
+        let allocation = Size::new(natural.width.max(usable.width), natural.height.max(usable.height));
+        cx.layout_child_full(content, Constraints::tight(allocation));
+        cx.set_child_rect(content, RectF::new(0.0, 0.0, allocation.width, allocation.height));
+        self.container_size = size;
+        self.toolbar_clearance = clearance;
+        self.content_offset = 0.0;
+        let final_pass = constraints.min_width == constraints.max_width && constraints.min_height == constraints.max_height;
+        self.layout_anchor_metrics_finalized = final_pass;
+        if final_pass {
+            let old_content = self.state.content_extent;
+            let mut domain = size;
+            self.finalize_scroll_geometry(size, natural, &mut domain, self.pending_retained_horizontal_offset(), self.pending_retained_vertical_offset());
+            self.retire_scrollbar_drags_after_shrink(old_content, natural);
+        }
+        LayoutResult {
+            size,
+            content_size: natural,
+            viewport_size: Some(usable),
+            scroll_offset: self.scroll_offset(),
+        }
     }
 
     fn layout_toolbar_viewport(&mut self, cx: &mut LayoutContext, constraints: Constraints, content: NodeId, axis: crate::core::layout::Axis) -> LayoutResult {
@@ -718,7 +789,7 @@ impl ScrollArea {
         let bar_thickness = self.scrollbar_v.config.thickness;
         let vbar_occludes = self.enable_scrollbar_v && content_size.height > container_size.height + 0.5;
         let hbar_occludes = self.enable_scrollbar_h && content_size.width > container_size.width + 0.5;
-        *domain_viewport = if self.toolbar_axis.is_some() {
+        *domain_viewport = if self.toolbar_axis.is_some() || self.document_strip_axis.is_some() {
             Size::new((container_size.width - self.toolbar_clearance.width).max(0.0), (container_size.height - self.toolbar_clearance.height).max(0.0))
         } else {
             Size::new(
@@ -1331,7 +1402,9 @@ impl ScrollArea {
     /// * `Center` - Center rect vertically in viewport
     pub fn resolve_reveal_rect(&mut self, rect: crate::core::math::RectF, align: crate::core::event::ScrollAlign) {
         let target_y = self.reveal_scroll_target_on_axis(rect, align, false);
-        let target_x = self.toolbar_axis.and_then(|_| self.reveal_scroll_target_on_axis(rect, align, true));
+        let target_x = (self.toolbar_axis.is_some() || self.document_strip_axis.is_some())
+            .then(|| self.reveal_scroll_target_on_axis(rect, align, true))
+            .flatten();
         if target_x.is_none() && target_y.is_none() {
             return;
         }
@@ -1360,6 +1433,7 @@ impl ScrollArea {
             .is_some_and(|target| target != self.effective_visual_scroll_y())
             || self
                 .toolbar_axis
+                .or(self.document_strip_axis)
                 .and_then(|_| self.reveal_scroll_target_on_axis(rect, align, true))
                 .is_some_and(|target| target != self.smooth.visual_offset().0)
     }
@@ -1991,6 +2065,9 @@ impl Widget for ScrollArea {
 
         if let Some(axis) = self.toolbar_axis {
             return self.layout_toolbar_viewport(cx, constraints, content, axis);
+        }
+        if let Some(axis) = self.document_strip_axis {
+            return self.layout_document_strip(cx, constraints, content, axis);
         }
 
         // SPEC-HAL-011 Section 3.9:
@@ -2862,7 +2939,7 @@ impl ScrollArea {
         let (scroll_x, scroll_y) = self.smooth.visual_offset();
         let height = container.height.max(0.0);
         let inset_width = (container.width - 2.0 * self.content_offset).max(0.0);
-        let toolbar = self.toolbar_axis.is_some();
+        let toolbar = self.toolbar_axis.is_some() || self.document_strip_axis.is_some();
         let bounds = RectF::new(0.0, 0.0, container.width.max(0.0), height);
         let bound_layout = |layout: ScrollbarLayout| -> Option<ScrollbarLayout> {
             if !toolbar {

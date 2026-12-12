@@ -538,3 +538,25 @@ before commit).
 Every major feature needs a runnable example in `examples/`
 [authority: SPEC-HAL-000 §11 (:322-324)]. Example code never consumes
 Escape — the framework owns that input route.
+
+## Current-source addition: retained records workspace
+
+[`records_workspace.rs`](../../examples/records_workspace.rs) demonstrates
+HAL-420 with Regular stock Light/Dark themes. Run it with
+`cargo run --locked --example records_workspace`. This unreleased entry does
+not change the historical source pins or coverage counts above.
+
+The application prepares `TabEntries`, composes `document_tabs`, and binds
+each returned ordinary Close handle to its explicit record subject through
+`AppContext::bind_action_button_handle`. Retained Close mounts survive entry
+projection; only new roles are enrolled. The horizontal document strip and
+vertical view strip each have one ScrollArea. Add/Reopen, independent command
+and palette categories, and tool mode use ordinary controls.
+
+The record model owns committed and draft values and each record's current
+view. Real TextField/FormBinder emissions drain before switching content or
+evaluating Close. Dirty Close is refused; clean nonactive Close preserves
+selection. Clean active Close chooses the next record at the former position,
+otherwise the preceding record, otherwise none. Content changes use the
+checked retained single-child replacement. No persistence or recovery is
+provided.

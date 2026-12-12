@@ -684,6 +684,8 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         let frame_time_ms = ticker.frame_time_ms(frame_time.now);
         let frame_dt = frame_time.dt.as_secs_f32();
         // Take pending focus reveal for post-layout scroll adjustment
+        // HAL-420 item requests stay on this qualified router until the common
+        // post-layout owner can resolve the current primary item geometry.
         let pending_focus_reveal = event_router.take_pending_focus_reveal();
         geometry_effect_checkpoint(
             &mut widget_tree,
@@ -709,6 +711,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         let mut frame_retained_cache = RetainedSceneCache::default();
         let mut frame_recycled_scene = None;
         let mut custom_render_presentation_bindings = CustomRenderPresentationBindings::default();
+        let strip_input_root = tab_strip_input_root(&app_root, &widget_tree);
         let scene_outcome = build_scene_reusing(
             &mut widget_tree,
             active_root,
@@ -737,9 +740,10 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             &mut frame_retained_cache,
             Some(GestureSceneAccess {
                 domains: &mut interaction_domains,
-                window:  WindowId::PRIMARY,
-                router:  &mut event_router,
-                fusion:  &mut input_fusion,
+                window: WindowId::PRIMARY,
+                router: &mut event_router,
+                fusion: &mut input_fusion,
+                strip_input_root,
             }),
         );
         publish_ui_cursor(cursor_output.as_ref(), &mut event_router, false, EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some());
