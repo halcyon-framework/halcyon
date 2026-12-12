@@ -1413,6 +1413,126 @@ impl<'a> PaintContext<'a> {
         }
     }
 
+    /// HAL391 §24: PE supplies its ordinary separator geometry. Residency adds
+    /// no idle frame; actual cell cues and column cues resolve each interval once.
+    pub(crate) fn paint_property_editor_cell_edges(
+        &mut self,
+        allocations: impl IntoIterator<Item = (u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)>,
+        separators: &[(f32, RectF, crate::core::paint::Color, u32, bool, bool)],
+    ) {
+        use crate::core::{appearance::cell_edge_priority, theme::ControlChromeState as State};
+        #[derive(Clone, Copy)]
+        struct Stroke {
+            rect:     RectF,
+            color:    crate::core::paint::Color,
+            layer:    u32,
+            priority: u8,
+        }
+        let mut vertical = std::collections::BTreeMap::<u32, Vec<Stroke>>::new();
+        // Interleave column hover between Selected and Focused; actual resize
+        // owns the common vertical interval even against a disabled cell cue.
+        for &(boundary, rect, color, layer, active, hovered) in separators {
+            vertical.entry(boundary.to_bits()).or_default().push(Stroke {
+                rect,
+                color,
+                layer,
+                priority: if active {
+                    13
+                } else if hovered {
+                    7
+                } else {
+                    0
+                },
+            });
+        }
+        let mut segments = std::collections::BTreeMap::<[u32; 4], (u8, u8, State)>::new();
+        let snap = |value| crate::core::math::snap_to_physical(value, self.scale_factor);
+        for (row, column, rect, selected, hovered) in allocations {
+            let Some(state) = self.prepared_cell_edge_state(row, column) else {
+                continue;
+            };
+            let state = crate::core::appearance::cell_edge_state(state, selected, hovered);
+            if state == State::Idle || ![rect.x, rect.y, rect.width, rect.height].iter().all(|v| v.is_finite()) || rect.width <= 0.0 || rect.height <= 0.0 {
+                continue;
+            }
+            let (x0, y0, x1, y1) = (snap(rect.x), snap(rect.y), snap(rect.right()), snap(rect.bottom()));
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let priority = 2 * cell_edge_priority(state);
+            for (key, side) in [
+                ([0, y0.to_bits(), x0.to_bits(), x1.to_bits()], 1),
+                ([0, y1.to_bits(), x0.to_bits(), x1.to_bits()], 2),
+                ([1, x0.to_bits(), y0.to_bits(), y1.to_bits()], 1),
+                ([1, x1.to_bits(), y0.to_bits(), y1.to_bits()], 2),
+            ] {
+                let entry = segments.entry(key).or_insert((0, priority, state));
+                entry.0 |= side;
+                if priority > entry.1 {
+                    entry.1 = priority;
+                    entry.2 = state;
+                }
+            }
+        }
+        let mut strokes = Vec::new();
+        for (key, (sides, priority, state)) in segments {
+            let chrome = self.theme.input_chrome(state).chrome;
+            let width = if matches!(state, State::Captured | State::Focused) {
+                (chrome.border_width * self.scale_factor).round().max(1.0) / self.scale_factor
+            } else {
+                self.one_px()
+            };
+            let fixed = f32::from_bits(key[1]);
+            let start = f32::from_bits(key[2]);
+            let end = f32::from_bits(key[3]);
+            let position = if sides == 1 { fixed } else { fixed - width };
+            let mut stroke = Stroke {
+                rect: if key[0] == 0 {
+                    RectF::new(start, position, end - start, width)
+                } else {
+                    RectF::new(position, start, width, end - start)
+                },
+                color: chrome.border_color,
+                layer: crate::core::paint::LAYER_FOCUS + 1,
+                priority,
+            };
+            if key[0] == 0 {
+                strokes.push(stroke);
+            } else {
+                // Both sides use the consumer's one snapped boundary, including
+                // a resident cell's leading side at fractional DPR.
+                if let Some((_, separator, ..)) = separators
+                    .iter()
+                    .find(|(boundary, rect, ..)| *boundary == fixed && rect.y < end && rect.bottom() > start)
+                {
+                    stroke.rect.x = separator.x;
+                }
+                vertical.entry(key[1]).or_default().push(stroke);
+            }
+        }
+        for candidates in vertical.values() {
+            let mut ends: Vec<_> = candidates.iter().flat_map(|s| [s.rect.y, s.rect.bottom()]).collect();
+            ends.sort_by(f32::total_cmp);
+            ends.dedup();
+            for interval in ends.windows(2) {
+                if let Some(winner) = candidates
+                    .iter()
+                    .filter(|s| s.rect.y <= interval[0] && s.rect.bottom() >= interval[1])
+                    .max_by_key(|s| s.priority)
+                {
+                    strokes.push(Stroke {
+                        rect: RectF::new(winner.rect.x, interval[0], winner.rect.width, interval[1] - interval[0]),
+                        ..*winner
+                    });
+                }
+            }
+        }
+        strokes.sort_by_key(|s| s.priority);
+        for stroke in strokes {
+            self.scene.push_rect(stroke.rect, stroke.color, stroke.layer, None);
+        }
+    }
+
     /// The same cell edge replaces the consumer's column separator over its
     /// current row band. Other rows keep the consumer's original separator.
     pub(crate) fn paint_cell_grid_separator(

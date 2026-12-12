@@ -8,6 +8,505 @@ use crate::{
     },
 };
 
+#[test]
+fn property_editor_grid_continuity_and_actual_cues_real_metal() {
+    use crate::{
+        core::{math::snap_to_physical, paint::LAYER_FOCUS, theme::ControlChromeState as State},
+        engines::cell_source::{Cell as PropertyCell, CellSource, PropertyValue, RowArchetype},
+        widgets::{
+            property_editor::{PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind},
+            text_field::TextField,
+        },
+    };
+    struct Properties {
+        values:   HashMap<(u64, ColumnId), PropertyValue>,
+        revision: u64,
+    }
+    impl CellSource for Properties {
+        fn cell(&self, row: u64, column: ColumnId) -> Option<PropertyCell> {
+            self.values.get(&(row, column)).cloned().map(|value| PropertyCell::new(value, true))
+        }
+        fn commit_cell(&mut self, row: u64, column: ColumnId, value: PropertyValue) -> bool {
+            let Some(cell) = self.values.get_mut(&(row, column)) else { return false };
+            *cell = value;
+            self.revision += 1;
+            true
+        }
+        fn revision(&self) -> u64 {
+            self.revision
+        }
+        fn row_archetype(&self, row: u64) -> RowArchetype {
+            if matches!(row, 1 | 6 | 9) { RowArchetype::Band } else { RowArchetype::Data }
+        }
+    }
+    impl PropertyDataSource for Properties {
+        fn nodes(&self) -> Vec<PropertyNode> {
+            (1..=16)
+                .map(|row| PropertyNode {
+                    node_id:   row,
+                    parent_id: match row {
+                        1 | 9 => None,
+                        7 => Some(6),
+                        2..=8 => Some(1),
+                        _ => Some(9),
+                    },
+                    label:     format!("Property {row}"),
+                    kind:      match row {
+                        1 | 9 => PropertyNodeKind::Section,
+                        6 => PropertyNodeKind::SubSection,
+                        _ => PropertyNodeKind::Data,
+                    },
+                })
+                .collect()
+        }
+    }
+    let artifact = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/evidence/hal391/property-grid-20261212");
+    std::fs::create_dir_all(&artifact).unwrap();
+    let mut receipts = Vec::new();
+    for scale in [1.0, 2.0, 1.5, 1.25] {
+        for dark in [false, true] {
+            let theme = if dark {
+                Theme::dark_with_density(DensityMode::Regular)
+            } else {
+                Theme::light_with_density(DensityMode::Regular)
+            };
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(640, 300, scale).expect("actual Metal required");
+            assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+            let mut view = PropertyEditor::new();
+            view.add_name_column("Property");
+            let value = view.add_value_column("Value");
+            let default = view.add_value_column("Default");
+            let mut values = HashMap::new();
+            for row in (2..=16).filter(|row| !matches!(row, 6 | 9)) {
+                for column in [value, default] {
+                    let resident = matches!(row, 5 | 7 | 10..=16) || (row == 3 && column == value) || (row == 4 && column == default);
+                    values.insert((row, column), if resident { PropertyValue::Bool(row % 2 == 0) } else { PropertyValue::String("Ordinary".into()) });
+                }
+            }
+            view.set_data_source(Rc::new(std::cell::RefCell::new(Properties { values, revision: 0 })));
+            let hts = view.hts_handle();
+            for row in [1, 6, 9] {
+                hts.borrow_mut().expand_by_id(row);
+            }
+            let body_widget = view.create_body_widget();
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let view = tree.add_child(root, Box::new(view), None, 0);
+            tree.set_flex(view, FlexParams::flexible(1.0));
+            let scroll = tree.add_child(view, Box::new(ScrollArea::new_unwired()), None, 0);
+            let body = tree.add_child(scroll, Box::new(body_widget), None, 0);
+            tree.node_mut(scroll)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .wire_content(body);
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            let icons = builtin_registry();
+            let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let render = |tree: &mut WidgetTree, frames: &mut RetainedSceneTestHarness, text: &mut FontManagerTextEngine, domains: &InteractionDomains| {
+                frames.frame_with_appearance(tree, root, Constraints::tight(Size::new(640.0, 300.0)), &theme, text, &icons, domains, WindowId::PRIMARY)
+            };
+            let route = |tree: &mut WidgetTree, text: &mut FontManagerTextEngine, domains: &mut InteractionDomains, router: &mut EventRouter, event| {
+                router.route_input_event(tree, event, Some(root), text, None, domains.primary_state_mut(), &mut BindingRegistry::new());
+            };
+            let move_to =
+                |tree: &mut WidgetTree, text: &mut FontManagerTextEngine, domains: &mut InteractionDomains, router: &mut EventRouter, pos, buttons| {
+                    route(
+                        tree,
+                        text,
+                        domains,
+                        router,
+                        FusedInputEvent::PointerMove {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            pos,
+                            delta: (0.0, 0.0),
+                            device: PointerDevice::Mouse,
+                            buttons,
+                        },
+                    );
+                };
+            let press = |tree: &mut WidgetTree, text: &mut FontManagerTextEngine, domains: &mut InteractionDomains, router: &mut EventRouter, pos, count| {
+                route(
+                    tree,
+                    text,
+                    domains,
+                    router,
+                    FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: count,
+                    },
+                );
+            };
+            let release = |tree: &mut WidgetTree, text: &mut FontManagerTextEngine, domains: &mut InteractionDomains, router: &mut EventRouter, pos| {
+                route(
+                    tree,
+                    text,
+                    domains,
+                    router,
+                    FusedInputEvent::PointerUp {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                    },
+                );
+            };
+            let first = render(&mut tree, &mut frames, &mut text, &domains);
+            let settled = render(&mut tree, &mut frames, &mut text, &domains);
+            let initial = if settled.scene_built { settled } else { first };
+            let owner = tree.node(body).unwrap().id;
+            let mounts: Vec<_> = tree.cell_edges[&owner].values().map(|edge| edge.editor.clone()).collect();
+            assert!(tree.cell_edges[&owner].values().all(|edge| edge.state == State::Idle));
+            for cell in [(3, value), (4, default), (5, value), (5, default), (7, value), (7, default)] {
+                assert!(tree.cell_edges[&owner].contains_key(&cell), "actual mixed Value/Default resident {cell:?}");
+            }
+            let body_rect = tree.get_absolute_paint_rect(body).unwrap();
+            let row_height = hts.borrow().row_height();
+            let slots: Vec<_> = hts.borrow().column_layout().header_slots().collect();
+            let separator_x = |index: usize| snap_to_physical(body_rect.x + slots[index].x + slots[index].width - 1.0, scale);
+            let row_y = |row: u64| snap_to_physical(body_rect.y, scale) + (row - 1) as f32 * row_height;
+            let body_strokes = |frames: &RetainedSceneTestHarness| rectangles(&frames.local_fragment(owner).unwrap());
+            let check_bands = |rects: &[crate::core::scene::RectNode]| {
+                for row in [1, 6, 9] {
+                    for index in 0..2 {
+                        assert!(
+                            !rects.iter().any(|r| r.z_index >= LAYER_CONTENT + 1
+                                && r.rect.width <= 4.0
+                                && r.rect.x <= separator_x(index) + 1.0
+                                && r.rect.right() > separator_x(index)
+                                && r.rect.y < row_y(row) + row_height * 0.5
+                                && r.rect.bottom() > row_y(row) + row_height * 0.5),
+                            "uninterrupted band {row}"
+                        );
+                    }
+                }
+            };
+            let initial_rects = body_strokes(&frames);
+            assert!(!initial_rects.iter().any(|r| r.z_index == LAYER_FOCUS + 1), "residency emits no neutral exterior or horizontal box");
+            check_bands(&initial_rects);
+            for row in [2, 3, 4, 5, 7, 8, 10] {
+                for index in 0..2 {
+                    let y = row_y(row) + row_height * 0.5;
+                    let edges: Vec<_> = initial_rects
+                        .iter()
+                        .filter(|r| {
+                            r.z_index >= LAYER_CONTENT + 1
+                                && r.rect.width <= 4.0
+                                && (r.rect.x - separator_x(index)).abs() < 2.0
+                                && r.rect.y <= y
+                                && r.rect.bottom() > y
+                        })
+                        .collect();
+                    assert_eq!(edges.len(), 1, "one neutral interval row={row} boundary={index}");
+                    assert_eq!((edges[0].rect.x, edges[0].rect.width, edges[0].color), (separator_x(index), 1.0, theme.colors.borders.subtle.into()));
+                }
+            }
+            let read = |renderer: &mut WgpuRenderer, frame: &crate::core::app::RetainedSceneTestFrame, stage: &str| {
+                assert!(frame.scene_built && !frame.scene_root.is_empty(), "read an actual committed scene at {stage}");
+                let mut builder = SceneBuilder::with_scale_factor(scale);
+                builder.set_clear_color(theme.colors.surfaces.base0.into());
+                builder.push_retained_fragment(frame.scene_root.clone().into());
+                let plan = DrawPlanBuilder::new()
+                    .build_multi(&HashMap::from([(surface, builder.build())]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
+                    .unwrap();
+                let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("PE grid Compile");
+                let rgba = read_compiled_surface(renderer, &compiled, surface).expect("actual PE GPU pixels");
+                let mut ppm = format!("P6\n{} {}\n255\n", (640.0 * scale) as u32, (300.0 * scale) as u32).into_bytes();
+                for pixel in rgba.chunks_exact(4) {
+                    ppm.extend_from_slice(&pixel[..3]);
+                }
+                std::fs::write(artifact.join(format!("{}-{scale}x-{stage}.ppm", if dark { "dark" } else { "light" })), ppm).unwrap();
+                rgba
+            };
+            let rgba = read(&mut renderer, &initial, "neutral");
+            let pixel = |rgba: &[u8], x: f32, y: f32| pixel_at(rgba, (640.0 * scale) as u32, (x * scale).floor() as u32, (y * scale).floor() as u32);
+            for index in 0..2 {
+                assert_ne!(
+                    pixel(&rgba, separator_x(index) + 0.5 / scale, row_y(2) + row_height * 0.5),
+                    pixel(&rgba, separator_x(index) - 2.0, row_y(2) + row_height * 0.5),
+                    "actual ordinary separator differs from its adjacent fill"
+                );
+                for offset in -3..=4 {
+                    let x = separator_x(index) + offset as f32 / scale;
+                    let ordinary = pixel(&rgba, x, row_y(2) + row_height * 0.5);
+                    for row in [3, 4, 5, 7, 8, 10] {
+                        assert_eq!(
+                            pixel(&rgba, x, row_y(row) + row_height * 0.5),
+                            ordinary,
+                            "neutral GPU coverage row={row} boundary={index} offset={offset} scale={scale} dark={dark}"
+                        );
+                    }
+                }
+                for row in [1, 6, 9] {
+                    let y = row_y(row) + row_height * 0.5;
+                    // The stock band uses gradient.wgsl's screen-pixel dither,
+                    // bounded to an encoded half-step at each position. The
+                    // exact scene assertion above forbids any separator here.
+                    assert!(
+                        pixel(&rgba, separator_x(index), y)
+                            .iter()
+                            .zip(pixel(&rgba, separator_x(index) + 4.0, y))
+                            .all(|(a, b)| a.abs_diff(b) <= 1),
+                        "band pixels cross the ordinary separator within its actual gradient dither"
+                    );
+                }
+            }
+            for row in [2, 3, 4, 5, 7, 8, 10] {
+                for slot in &slots[1..] {
+                    let x = body_rect.x + slot.x + slot.width - 12.0;
+                    let fill = pixel(&rgba, x, row_y(row) + row_height * 0.5);
+                    for y in [row_y(row) + 0.5 / scale, row_y(row) + row_height - 0.5 / scale] {
+                        assert_eq!(pixel(&rgba, x, y), fill, "actual neutral GPU cell has no horizontal box at row={row}");
+                    }
+                }
+            }
+            // Actual mounted Checkbox hover and focus, followed by a real
+            // column hover. The consumer resolves only the coincident side.
+            let checkbox = tree.find_by_id(tree.cell_edges[&owner][&(3, value)].editor.owner()).unwrap();
+            let checkbox_rect = tree.get_absolute_paint_rect(checkbox).unwrap();
+            let point = checkbox_rect.center();
+            move_to(&mut tree, &mut text, &mut domains, &mut router, point, PointerButtonsState::default());
+            let hovered = render(&mut tree, &mut frames, &mut text, &domains);
+            assert_eq!(tree.cell_edges[&owner][&(3, value)].state, State::Hovered);
+            read(&mut renderer, &hovered, "cell-hover");
+            press(&mut tree, &mut text, &mut domains, &mut router, point, 1);
+            release(&mut tree, &mut text, &mut domains, &mut router, point);
+            let focused = render(&mut tree, &mut frames, &mut text, &domains);
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(tree.node(checkbox).unwrap().id));
+            assert_eq!(tree.cell_edges[&owner][&(3, value)].state, State::Focused);
+            read(&mut renderer, &focused, "cell-focus");
+            let header_point = Point::new(separator_x(1), body_rect.y - 12.0);
+            move_to(&mut tree, &mut text, &mut domains, &mut router, header_point, PointerButtonsState::default());
+            let column_hover = render(&mut tree, &mut frames, &mut text, &domains);
+            assert!(
+                rectangles(&frames.local_fragment(tree.node(view).unwrap().id).unwrap())
+                    .iter()
+                    .any(|r| r.rect.x == separator_x(1) && r.rect.width == 2.0 && r.color == theme.colors.borders.default.into()),
+                "actual column hover reaches its header owner"
+            );
+            let rects = body_strokes(&frames);
+            let check_edge = |rects: &[crate::core::scene::RectNode], row: u64, index: usize, color: crate::core::paint::Color, width: f32| {
+                let y = row_y(row) + row_height * 0.5;
+                let candidates: Vec<_> = rects
+                    .iter()
+                    .filter(|r| {
+                        r.z_index >= LAYER_CONTENT + 1
+                            && r.rect.width <= 4.0
+                            && (r.rect.x - separator_x(index)).abs() < 2.0
+                            && r.rect.y <= y
+                            && r.rect.bottom() > y
+                    })
+                    .collect();
+                assert_eq!(candidates.len(), 1, "one resolved vertical edge row={row} boundary={index}: {candidates:?}");
+                assert_eq!((candidates[0].rect.x, candidates[0].rect.width, candidates[0].color), (separator_x(index), width, color.into()));
+            };
+            check_edge(
+                &rects,
+                3,
+                1,
+                theme.input_chrome(State::Focused).chrome.border_color,
+                (theme.input_chrome(State::Focused).chrome.border_width * scale).round().max(1.0) / scale,
+            );
+            check_edge(&rects, 5, 1, theme.colors.borders.default, 2.0);
+            check_bands(&rects);
+            read(&mut renderer, &column_hover, "column-hover-focused");
+            // Real DoubleClick starts the original TextField edit session.
+            let field_point = Point::new(body_rect.x + slots[1].x + 30.0, row_y(2) + row_height * 0.5);
+            for count in [1, 2] {
+                press(&mut tree, &mut text, &mut domains, &mut router, field_point, count);
+                release(&mut tree, &mut text, &mut domains, &mut router, field_point);
+            }
+            render(&mut tree, &mut frames, &mut text, &domains);
+            crate::core::app::apply_deferred_focus_requests(&mut tree, &mut router, domains.primary_state_mut(), &mut text);
+            render(&mut tree, &mut frames, &mut text, &domains);
+            let field_owner = tree.cell_edges[&owner][&(2, value)].editor.owner();
+            let field = tree.find_by_id(field_owner).unwrap();
+            assert!(tree.node(field).unwrap().widget.as_any().is::<TextField>());
+            assert_eq!(tree.cell_edges[&owner][&(2, value)].state, State::Captured);
+            move_to(&mut tree, &mut text, &mut domains, &mut router, header_point, PointerButtonsState::default());
+            let captured = render(&mut tree, &mut frames, &mut text, &domains);
+            let rects = body_strokes(&frames);
+            check_edge(
+                &rects,
+                2,
+                1,
+                theme.input_chrome(State::Captured).chrome.border_color,
+                (theme.input_chrome(State::Captured).chrome.border_width * scale).round().max(1.0) / scale,
+            );
+            assert!(
+                rects
+                    .iter()
+                    .any(|r| r.z_index == LAYER_FOCUS + 1 && r.rect.width > 20.0 && r.rect.height <= 3.0 && (r.rect.y - row_y(2)).abs() < 0.001),
+                "genuine captured horizontal cue remains"
+            );
+            read(&mut renderer, &captured, "captured-column-hover");
+            // The real resize owner retains its ordinary 2 logical px cue.
+            press(&mut tree, &mut text, &mut domains, &mut router, header_point, 1);
+            let active = render(&mut tree, &mut frames, &mut text, &domains);
+            let rects = body_strokes(&frames);
+            for row in [2, 3, 4, 5, 7, 8, 10] {
+                check_edge(&rects, row, 1, theme.colors.borders.focus, 2.0);
+            }
+            check_bands(&rects);
+            read(&mut renderer, &active, "active-resize");
+            let dragged = Point::new(header_point.x + 12.0, header_point.y);
+            move_to(
+                &mut tree,
+                &mut text,
+                &mut domains,
+                &mut router,
+                dragged,
+                PointerButtonsState {
+                    primary: true,
+                    ..Default::default()
+                },
+            );
+            render(&mut tree, &mut frames, &mut text, &domains);
+            release(&mut tree, &mut text, &mut domains, &mut router, dragged);
+            render(&mut tree, &mut frames, &mut text, &domains);
+            render(&mut tree, &mut frames, &mut text, &domains);
+            assert!(
+                mounts
+                    .iter()
+                    .all(|mount| mount.is_live() && tree.concrete_mount(mount.owner()).as_ref() == Some(mount)),
+                "resize and original commits retain real Boolean identity"
+            );
+            let prior = frames.local_fragment(owner).unwrap();
+            render(&mut tree, &mut frames, &mut text, &domains);
+            assert!(Arc::ptr_eq(&prior, &frames.local_fragment(owner).unwrap()), "equal prepared facts reuse the PE fragment");
+            tree.node_mut(scroll)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .scroll_to(0.0, 13.25);
+            tree.mark_layout_dirty(scroll);
+            let scrolled = render(&mut tree, &mut frames, &mut text, &domains);
+            read(&mut renderer, &scrolled, "scrolled");
+            receipts.push(serde_json::json!({"theme":if dark {"Dark"} else {"Light"},"scale":scale,"backend":"Metal","resident_mounts":mounts.len(),"neutral_logical_width":1,"horizontal_neutral_edges":0,"focus_capture_hover_resize":"actual routed","retained":true}));
+        }
+    }
+    std::fs::write(artifact.join("receipts.json"), serde_json::to_vec_pretty(&receipts).unwrap()).unwrap();
+    println!("PropertyEditor grid evidence: {}", artifact.display());
+}
+
+#[test]
+fn property_editor_listview_preservation_actual_metal() {
+    let artifact = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/evidence/hal391/property-grid-listview-20261212");
+    std::fs::create_dir_all(&artifact).unwrap();
+    for scale in [1.0, 2.0, 1.5, 1.25] {
+        for dark in [false, true] {
+            let theme = if dark {
+                Theme::dark_with_density(DensityMode::Regular)
+            } else {
+                Theme::light_with_density(DensityMode::Regular)
+            };
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(360, 144, scale).expect("actual Metal required");
+            assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+            let mut list = ListView::new(Rows((1..=4).map(RowId::from_raw).collect()));
+            for (id, title, width) in [(1, "", 24.0), (2, "Task", 180.0), (3, "Priority", 156.0)] {
+                list.add_column_raw(title, Column::with_id(ColumnId::from_raw(id), width).with_min_width(width).with_max_width(width));
+            }
+            list.set_column_combo_options(ColumnId::from_raw(3), vec![("Normal".into(), "Normal".into())]);
+            let scroll = list.take_body_scroll_area();
+            let body = list.create_body_widget();
+            let footer = list.create_footer_widget();
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let list = tree.add_child(root, Box::new(list), None, 0);
+            let scroll = tree.add_child(list, Box::new(scroll), None, 0);
+            let body = tree.add_child(scroll, Box::new(body), None, 0);
+            tree.node_mut(scroll)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .wire_content(body);
+            tree.add_child(list, Box::new(footer), None, 0);
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            let icons = builtin_registry();
+            let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut committed = None;
+            for attempt in 0..4 {
+                tree.process_composite_choice_work(&mut router, domains.primary_state_mut(), &mut text, 0);
+                let frame = frames.frame_with_appearance(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(360.0, 144.0)),
+                    &theme,
+                    &mut text,
+                    &icons,
+                    &domains,
+                    WindowId::PRIMARY,
+                );
+                let pending = frame.needs_next_frame || tree.has_pending_composite_choice_work();
+                if frame.scene_built {
+                    committed = Some(frame);
+                }
+                if !pending {
+                    break;
+                }
+                assert!(attempt < 3, "actual ListView resident work settles");
+            }
+            let frame = committed.expect("retain the last actual scene, including across an unchanged settling frame");
+            assert!(!frame.scene_root.is_empty());
+            let projection = &tree.list_view_cell_edges[&tree.node(body).unwrap().id];
+            assert!(projection.declaration.header.is_live() && projection.declaration.body.is_live() && projection.declaration.scroll.is_live());
+            assert_eq!(projection.scale_factor, scale);
+            let span = projection.spans.first().expect("actual header/body common edge");
+            let boundary = projection.boundary.unwrap();
+            let body_rects = rectangles(&frames.local_fragment(tree.node(body).unwrap().id).unwrap());
+            let bool_cell = projection
+                .allocations
+                .iter()
+                .find(|a| a.row == 1 && a.column == ColumnId::from_raw(1))
+                .unwrap()
+                .rect;
+            assert!(
+                body_rects.iter().any(|r| r.z_index == crate::core::paint::LAYER_FOCUS + 1
+                    && (r.rect.width * scale - 1.0).abs() < 0.0001
+                    && (r.rect.right() - bool_cell.right()).abs() < 0.0001
+                    && r.rect.y < bool_cell.center().y
+                    && r.rect.bottom() > bool_cell.center().y),
+                "ListView retains its physical-pixel shared vertical edge"
+            );
+            let mut builder = SceneBuilder::with_scale_factor(scale);
+            builder.set_clear_color(theme.colors.surfaces.base0.into());
+            builder.push_retained_fragment(frame.scene_root.into());
+            let plan = DrawPlanBuilder::new()
+                .build_multi(&HashMap::from([(surface, builder.build())]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
+                .unwrap();
+            let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("actual ListView preservation Compile");
+            let rgba = read_compiled_surface(&renderer, &compiled, surface).unwrap();
+            let x = (((span.start + span.end) * 0.5) * scale).floor() as u32;
+            let y = (boundary * scale).round() as u32;
+            let before = pixel_at(&rgba, (360.0 * scale) as u32, x, y - 1);
+            let after = pixel_at(&rgba, (360.0 * scale) as u32, x, y + 1);
+            assert_ne!(before, after, "actual header stroke differs from the body fill");
+            assert_eq!(pixel_at(&rgba, (360.0 * scale) as u32, x, y), after, "no second parallel body stroke");
+            let mut ppm = format!("P6\n{} {}\n255\n", (360.0 * scale) as u32, (144.0 * scale) as u32).into_bytes();
+            for pixel in rgba.chunks_exact(4) {
+                ppm.extend_from_slice(&pixel[..3]);
+            }
+            std::fs::write(artifact.join(format!("{}-{scale}x.ppm", if dark { "dark" } else { "light" })), ppm).unwrap();
+        }
+    }
+}
+
 struct Rows(Vec<RowId>);
 impl DataSource for Rows {
     fn row_ids(&self) -> &[RowId] {

@@ -558,6 +558,14 @@ impl PropertyEditor {
         core.hovered_separator = None;
     }
 
+    /// Header and body retain separate fragments of the same column cue.
+    fn invalidate_separator_paint(&self, cx: &mut EventContext) {
+        cx.invalidate_paint();
+        if let Some(body) = self.core.borrow().body_widget_id {
+            cx.invalidate_paint_by_id(body);
+        }
+    }
+
     /// I1: set the footer height. `0.0` (default) disables the footer
     /// band; layout will not reserve space for it and any second child
     /// is ignored. Mirrors `TreeView::set_footer_height`.
@@ -830,7 +838,15 @@ impl Widget for PropertyEditor {
                         let local_x = pe.global_pos.0 - rect.x;
                         let local_y = pe.global_pos.1 - rect.y;
                         let hit_sep = self.hit_test_separator(local_x, local_y);
-                        self.core.borrow_mut().hovered_separator = hit_sep;
+                        let changed = {
+                            let mut core = self.core.borrow_mut();
+                            let changed = core.hovered_separator != hit_sep;
+                            core.hovered_separator = hit_sep;
+                            changed
+                        };
+                        if changed {
+                            self.invalidate_separator_paint(cx);
+                        }
                         if hit_sep.is_some() {
                             cx.request_cursor(CursorIcon::ColResize);
                         }
@@ -912,6 +928,7 @@ impl Widget for PropertyEditor {
                         initial_width,
                     };
                     self.core.borrow_mut().active_resize_separator = Some(column_id);
+                    self.invalidate_separator_paint(cx);
                     cx.request_cursor(CursorIcon::ColResize);
                     return true;
                 }
@@ -927,6 +944,7 @@ impl Widget for PropertyEditor {
                             if phase == EventPhase::Capture || phase == EventPhase::Target {
                                 cx.release_pointer();
                                 self.finalize_resize();
+                                self.invalidate_separator_paint(cx);
                                 return true;
                             }
                             return false;
@@ -934,6 +952,7 @@ impl Widget for PropertyEditor {
                         ResizeState::Armed { .. } => {
                             if phase == EventPhase::Target || phase == EventPhase::Bubble {
                                 self.finalize_resize();
+                                self.invalidate_separator_paint(cx);
                                 return true;
                             }
                             return false;

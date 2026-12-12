@@ -236,6 +236,7 @@ impl Widget for PropertyEditorBody {
         // on the indicator zone working — matches TreeView pattern. The
         // preset is a hint, not a hard click block.
         let self_node_id = cx.current_node().expect("PropertyEditorBody must have current_node during layout");
+        self.core.borrow_mut().body_widget_id = cx.tree.widget_id_for_node(self_node_id);
 
         if let Some((tree_slot_x, tree_slot_width)) = tree_slot_geom {
             // Eligibility: row has children AND the toggle's right edge
@@ -755,7 +756,7 @@ impl Widget for PropertyEditorBody {
         }
 
         // --------------------------------------------------------------------
-        cx.paint_cell_editor_edges(integrated_edges.iter().copied());
+        let mut separators = Vec::new();
 
         // Column separators — SPEC-HAL-260A §14.3 passes 5 + 6.
         //
@@ -837,12 +838,14 @@ impl Widget for PropertyEditorBody {
                 }
                 let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                 for (seg_y, seg_end) in &sep_segments {
-                    cx.paint_cell_grid_separator(
+                    separators.push((
+                        snap_to_physical(base_x + slot.x + slot.width, sf),
                         RectF::new(sep_x, *seg_y, 1.0, seg_end - seg_y),
                         theme.colors.borders.subtle,
                         LAYER_CONTENT + 1,
-                        &integrated_edges,
-                    );
+                        false,
+                        false,
+                    ));
                 }
             }
 
@@ -855,10 +858,18 @@ impl Widget for PropertyEditorBody {
                 let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                 let (sep_w, sep_color) = if is_active { (2.0, theme.colors.borders.focus) } else { (2.0, theme.colors.borders.default) };
                 for (seg_y, seg_end) in &sep_segments {
-                    cx.paint_cell_grid_separator(RectF::new(sep_x, *seg_y, sep_w, seg_end - seg_y), sep_color, LAYER_CONTENT + 2, &integrated_edges);
+                    separators.push((
+                        snap_to_physical(base_x + slot.x + slot.width, sf),
+                        RectF::new(sep_x, *seg_y, sep_w, seg_end - seg_y),
+                        sep_color,
+                        LAYER_CONTENT + 2,
+                        is_active,
+                        is_hovered,
+                    ));
                 }
             }
         }
+        cx.paint_property_editor_cell_edges(integrated_edges.iter().copied(), &separators);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
