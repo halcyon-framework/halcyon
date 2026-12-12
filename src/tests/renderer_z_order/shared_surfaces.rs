@@ -490,10 +490,7 @@ fn shared_surfaces_custom_theme_and_fractional_origin_use_the_painted_face_gpu()
 
 #[test]
 fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocation_gpu() {
-    use crate::{
-        core::{event::InteractionDomains, text_engine::TextEngine},
-        platform::font_manager::FontWeight,
-    };
+    use crate::core::{event::InteractionDomains, text_engine::TextEngine};
 
     fn observed(nodes: &[SceneNode], text: &mut Vec<TextNode>, contours: &mut Vec<crate::core::scene::RectNode>, cues: &mut Vec<RectF>) {
         for node in nodes {
@@ -510,6 +507,28 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
         }
     }
 
+    fn same_caption(renderer: &mut WgpuRenderer, before: &TextNode, after: &TextNode) {
+        assert_eq!(after.text, before.text);
+        assert_eq!(after.font_size, before.font_size, "selection preserves caption size");
+        assert_eq!(after.binding.as_ref().unwrap().face(), before.binding.as_ref().unwrap().face(), "selection preserves the actual face and weight");
+        assert_eq!(after.position, before.position, "selection preserves caption placement within the fixed tab");
+        let before_run = renderer
+            .text_engine_mut()
+            .shape_bound_text(&before.text, before.font_size, before.binding.as_ref().unwrap())
+            .unwrap();
+        let after_run = renderer
+            .text_engine_mut()
+            .shape_bound_text(&after.text, after.font_size, after.binding.as_ref().unwrap())
+            .unwrap();
+        assert_eq!(
+            (after_run.width, after_run.height, after_run.ascent, after_run.descent),
+            (before_run.width, before_run.height, before_run.ascent, before_run.descent),
+            "selection preserves actual shaped metrics"
+        );
+        let glyphs = |run: &crate::core::text_engine::GlyphRun| run.glyphs.iter().map(|glyph| (glyph.id, glyph.x, glyph.y, glyph.advance)).collect::<Vec<_>>();
+        assert_eq!(glyphs(&after_run), glyphs(&before_run), "selection preserves glyph identities, offsets and advances");
+    }
+
     for scale in [1.0, 2.0] {
         let (mut renderer, compositor, target) = setup_with_size_and_scale(360, 180, scale).expect("native GPU adapter");
         for theme in [Theme::light(), Theme::dark()] {
@@ -518,7 +537,7 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             let owner = tree.widget_handle::<Flex>(root).unwrap();
             let mut control = TabBar::new(tab_bar_sink());
             control.set_tabs(&[
-                (TabId(1), "Inputs and Controls", true),
+                (TabId(1), "Property Editor", true),
                 (TabId(2), "Gauges", true),
                 (TabId(3), "Additional controls with a deliberately long caption occupying the rest of the scrolling strip", true),
             ]);
@@ -549,24 +568,21 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             observed(&retained.local_fragment(bar_owner).unwrap(), &mut captions, &mut contours, &mut cues);
             let selected = captions.iter().find(|value| value.text == "Gauges").unwrap();
             let binding = selected.binding.as_ref().unwrap();
-            let caption_style = crate::core::paragraph::TextStyle::default()
-                .with_size(selected.font_size)
-                .with_weight(FontWeight::Medium);
-            let reserved = renderer
-                .text_engine_mut()
-                .shape_styled("Gauges", Some(&caption_style), selected.font_size)
-                .unwrap();
-            assert_eq!(binding.face().weight(), FontWeight::Medium);
-            assert_eq!(binding.face(), reserved.binding.as_ref().unwrap().face(), "exact admitted Medium already measured by layout");
+            for caption in &captions {
+                let ordinary = renderer.text_engine_mut().shape(&caption.text, theme.typography.font_size);
+                assert_eq!(caption.font_size, ordinary.font_size, "actual ordinary caption size");
+                assert_eq!(
+                    caption.binding.as_ref().unwrap().face(),
+                    ordinary.binding.as_ref().unwrap().face(),
+                    "every caption uses the actual ordinary shaping face"
+                );
+            }
             eprintln!(
                 "scale={scale} dark={} actual selected font weight={} family={}",
                 theme.is_dark(),
                 ttf_parser::Face::parse(binding.face().data(), 0).unwrap().weight().to_number(),
                 binding.face().family_name()
             );
-            for inactive in captions.iter().filter(|value| value.text != "Gauges") {
-                assert_eq!(inactive.binding.as_ref().unwrap().face().weight(), FontWeight::Regular);
-            }
             let face = contours.iter().find(|value| value.color == theme.colors.borders.strong.into()).unwrap().rect;
             let measured = renderer
                 .text_engine_mut()
@@ -574,19 +590,53 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
                 .unwrap();
             let caption = RectF::new(selected.position.x, selected.position.y, measured.width, measured.height);
             assert_eq!(cues.len(), 1, "ordinary focus cue remains available");
-            assert!(!cues[0].intersects(&caption), "selected weight preserves caption/cue clearance");
+            assert!(!cues[0].intersects(&caption), "ordinary caption preserves caption/cue clearance");
             let pixel = 1.0 / scale;
-            let crown = crate::core::math::snap_to_physical(theme.borders.b1, scale).max(pixel);
+            let rows = (3.0 * scale).round() as u32;
+            let stripe = RectF::new(face.x, face.y, face.width, rows as f32 * pixel);
+            assert!(stripe.bottom() < caption.y, "stripe clears the measured caption: {stripe:?}, {caption:?}");
+            assert!(!stripe.intersects(&cues[0]));
             let center = face.center().x;
             let fill = at(&pixels, 360, scale, center, geometry[1].y + 12.0);
             let mut interiors = Vec::new();
-            rects_at_layer(&retained.local_fragment(bar_owner).unwrap(), LAYER_CONTENT + 3, &mut interiors);
+            let fragment = retained.local_fragment(bar_owner).unwrap();
+            rects_at_layer(&fragment, LAYER_CONTENT + 3, &mut interiors);
+            let [SceneNode::Clip(viewport)] = fragment.as_ref() else {
+                panic!("ordinary tab viewport")
+            };
+            let cap = viewport
+                .children
+                .iter()
+                .find_map(|node| {
+                    let SceneNode::Clip(clip) = node else { return None };
+                    let [SceneNode::RoundedRect(cap)] = clip.children.as_slice() else {
+                        return None;
+                    };
+                    (clip.rect == stripe).then_some(cap)
+                })
+                .expect("one snapped stripe across the selected face");
+            assert_eq!(cap.rect, face);
+            assert_eq!(cap.color, theme.colors.accents.primary.into());
             assert!(
                 interiors
                     .iter()
-                    .any(|r| r.x == face.x + pixel && r.y == face.y + crown && r.width == face.width - 2.0 * pixel),
-                "snapped logical-b1 crown and unchanged one-physical-pixel lateral interior"
+                    .any(|r| r.x == face.x + pixel && r.y == stripe.bottom() && r.width == face.width - 2.0 * pixel),
+                "surface starts directly below the stripe with one-physical-pixel sides"
             );
+            let accent = theme
+                .colors
+                .accents
+                .primary
+                .to_array()
+                .map(|v| (crate::core::scene::linear_to_srgb(v) * 255.0).round() as u8);
+            for x in [face.x + 5.0, center, face.right() - 5.0] {
+                for row in 0..rows {
+                    let actual = at(&pixels, 360, scale, x, stripe.y + (row as f32 + 0.5) * pixel);
+                    assert!(distance(actual, accent) <= 3, "solid primary stripe at {scale}x, x={x}, row={row}: {actual:?} vs {accent:?}");
+                }
+                assert_eq!(at(&pixels, 360, scale, x, stripe.bottom() + 0.5 * pixel), fill);
+            }
+            assert_ne!(at(&pixels, 360, scale, face.x, face.y), at(&pixels, 360, scale, center, face.y), "rounded top corner");
             let mut previous_edge = theme.clone();
             previous_edge.colors.borders.strong = theme.tab_bar_recipe().unwrap().selected.edge;
             assert!(previous_edge.ordinary_tab_bar());
@@ -603,18 +653,16 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             );
             let control_pixels = render(&mut renderer, &compositor, target, scale, &control_frame);
             for (x, y) in [
-                (center, face.y + 0.5 * pixel),
-                (center, face.y + crown - 0.5 * pixel),
                 (face.x + 0.5 * pixel, face.bottom() - 4.0 * pixel),
                 (face.right() - 0.5 * pixel, face.bottom() - 4.0 * pixel),
             ] {
                 assert!(
                     distance(at(&pixels, 360, scale, x, y), fill) > distance(at(&control_pixels, 360, scale, x, y), fill),
-                    "actual stronger top and both sides through their unchanged clip antialiasing"
+                    "both sides retain the strong contour"
                 );
             }
             for (x, y) in [
-                (center, face.y + crown + 2.0 * pixel),
+                (center, stripe.bottom() + 2.0 * pixel),
                 (face.x + 2.5 * pixel, face.bottom() - 4.0 * pixel),
                 (face.right() - 2.5 * pixel, face.bottom() - 4.0 * pixel),
                 (center, geometry[1].y - 0.5 * pixel),
@@ -640,13 +688,37 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
                 let (mut text, mut contours, mut cues) = (Vec::new(), Vec::new(), Vec::new());
                 observed(&retained.local_fragment(bar_owner).unwrap(), &mut text, &mut contours, &mut cues);
                 let selected = text.iter().find(|value| value.text == "Gauges").unwrap();
-                assert_eq!(selected.binding.as_ref().unwrap().face(), binding.face(), "clipping a joined active caption does not switch its weight");
+                assert_eq!(selected.binding.as_ref().unwrap().face(), binding.face(), "clipping a joined active caption preserves its ordinary face");
                 assert_eq!([rect(&tree, &bar), rect(&tree, &panel)], geometry);
             }
+
+            router.clear_focus(&mut tree, domains.primary_state_mut());
+            tree.update_widget(&bar, |bar, effects| {
+                bar.set_active_tab(Some(TabId(1)));
+                effects.invalidate_paint();
+            })
+            .unwrap();
+            let changed = frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
+            let moved = render(&mut renderer, &compositor, target, scale, &changed);
+            let (mut changed_captions, mut changed_contours, mut changed_cues) = (Vec::new(), Vec::new(), Vec::new());
+            observed(&retained.local_fragment(bar_owner).unwrap(), &mut changed_captions, &mut changed_contours, &mut changed_cues);
+            assert_eq!(changed_captions.len(), captions.len());
+            for before in &captions {
+                let after = changed_captions.iter().find(|value| value.text == before.text).unwrap();
+                same_caption(&mut renderer, before, after);
+            }
+            let editor_x = captions.iter().find(|value| value.text == "Property Editor").unwrap().position.x;
+            let y = stripe.center().y;
+            assert!(distance(at(&pixels, 360, scale, editor_x, y), accent) > 3);
+            assert!(distance(at(&moved, 360, scale, editor_x, y), accent) <= 3, "selection follows the active identity without focus");
+            assert!(distance(at(&moved, 360, scale, center, y), accent) > 3, "previous tab loses its stripe");
+            assert_eq!(at(&moved, 360, scale, editor_x, geometry[1].y - 0.5 * pixel), fill);
+            assert_eq!([rect(&tree, &bar), rect(&tree, &panel)], geometry);
 
             let long = "M".repeat(256);
             tree.update_widget(&bar, |bar, effects| {
                 bar.set_tabs(&[(TabId(2), &long, true)]);
+                bar.set_active_tab(Some(TabId(2)));
                 effects.invalidate_layout();
             })
             .unwrap();
@@ -654,7 +726,6 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             let (mut captions, mut contours, mut cues) = (Vec::new(), Vec::new(), Vec::new());
             observed(&retained.local_fragment(bar_owner).unwrap(), &mut captions, &mut contours, &mut cues);
             let actual = captions.iter().find(|value| value.text == long).unwrap();
-            assert_eq!(actual.binding.as_ref().unwrap().face().weight(), FontWeight::Medium);
             let mut baseline = WidgetTree::new();
             let base_root = baseline.create_root(Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
             let mut control = TabBar::new(tab_bar_sink());
@@ -674,6 +745,7 @@ fn shared_surfaces_attached_active_contour_and_caption_keep_the_existing_allocat
             assert_eq!(clip.rect, base_clip.rect, "long title retains actual ordinary clipping");
             let (mut text, mut base_contours, mut cues) = (Vec::new(), Vec::new(), Vec::new());
             observed(&base_fragment, &mut text, &mut base_contours, &mut cues);
+            same_caption(&mut renderer, text.iter().find(|value| value.text == long).unwrap(), actual);
             assert_eq!(contours[0].rect, base_contours[0].rect, "same long measured tab allocation");
             assert!(contours[0].rect.width > clip.rect.width, "real long title remains clipped, without a new allocation policy");
             assert_eq!(tree.children(root), identities);
