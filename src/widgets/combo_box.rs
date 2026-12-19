@@ -51,6 +51,9 @@ use std::{cell::Cell, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 mod option_groups;
+mod choice_presentation;
+use choice_presentation::{ChoiceMarkSlots, ChoicePresentations, MeasuredChoiceItem};
+pub use choice_presentation::{ChoiceItemPresentation, ChoiceMark, ChoiceMarkPayload, ChoiceMarkPlacement, ChoicePresentationError};
 pub(crate) use option_groups::{ChoiceDisplayRow, ChoiceGroups};
 pub use option_groups::{GroupedProjectionError, OptionGroupBoundary};
 
@@ -636,6 +639,7 @@ struct OptionSnapshot {
     items:            Vec<(OptionId, String)>,
     /// Optional immutable presentation indexed within these same options.
     groups:           Option<Arc<ChoiceGroups>>,
+    presentations:    Option<ChoicePresentations>,
     /// Per-item match range: (byte_offset, byte_len) parallel to items.
     /// Empty when no filtering active (no highlighting needed).
     match_ranges:     Vec<(usize, usize)>,
@@ -652,6 +656,7 @@ impl OptionSnapshot {
         Self {
             items:            Vec::new(),
             groups:           None,
+            presentations:    None,
             match_ranges:     Vec::new(),
             highlight_hint:   None,
             min_visible_rows: 0,
@@ -661,6 +666,23 @@ impl OptionSnapshot {
 
     fn entries(&self) -> Vec<OptionEntry<'_>> {
         self.items.iter().map(|(id, label)| OptionEntry { id: *id, label }).collect()
+    }
+
+    fn projection(items: &[(OptionId, &str)], groups: Option<Arc<ChoiceGroups>>, highlight_hint: Option<OptionId>, min_visible_rows: usize, max_visible_rows: usize) -> Self {
+        Self {
+            items: items.iter().map(|(id, label)| (*id, (*label).to_owned())).collect(),
+            groups,
+            presentations: None,
+            match_ranges: Vec::new(),
+            highlight_hint,
+            min_visible_rows,
+            max_visible_rows,
+        }
+    }
+
+    fn with_presentations(mut self, associations: &[(OptionId, ChoiceItemPresentation)]) -> Result<Self, ChoicePresentationError> {
+        self.presentations = ChoicePresentations::new(&self.items, associations)?;
+        Ok(self)
     }
 
     fn display_len(&self) -> usize {
@@ -693,7 +715,6 @@ pub enum DisplaySelectionError {
     Editor(CompositeEditOutcome),
 }
 
-#[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
 #[derive(Clone, Copy)]
 enum HostSelectedOption {
     Seed(OptionId),
@@ -729,7 +750,7 @@ pub struct ComboBox {
     in_capture:                    bool,
     // Latched commit output (one-shot retrieval by parent)
     committed_latch:               Option<CommittedValue>,
-    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+    // The existing host-selected observation also qualifies ordinary marks.
     host_selected_option:          Option<HostSelectedOption>,
     // Whether the current highlight was set by hover (vs keyboard)
     highlight_from_hover:          bool,
@@ -793,6 +814,8 @@ pub struct ComboBox {
     /// Widest measured option label (logical px). Computed in layout, read in
     /// paint_overlay to size the popup so the longest option fits without truncation.
     widest_option_px:              Cell<f32>,
+    measured_presentations:        Option<Vec<Option<MeasuredChoiceItem>>>,
+    selected_mark_layout:          Option<(usize, ChoiceMarkSlots)>,
     /// Programmatic values for each option (parallel by OptionId to snapshot.items).
     /// Empty vec or empty string means label IS the value (simple mode).
     option_values:                 Vec<(OptionId, String)>,
@@ -1026,14 +1049,12 @@ impl ComboBox {
             read_only: false,
         }
     }
-    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     pub(crate) fn has_seeded_display_selection(&self) -> bool {
         matches!(self.host_selected_option, Some(HostSelectedOption::Seed(_)))
     }
 
     pub(crate) fn composite_observe(&mut self, reply: &CompositeEditReply) -> bool {
         let applied = self.text_field.absorb(reply);
-        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if applied
             && let Some(HostSelectedOption::Seed(id)) = self.host_selected_option
             && let Some(snapshot) = self.text_field.snapshot.as_ref()
@@ -1124,10 +1145,14 @@ impl ComboBox {
         if matches!(continuation, CompositeComboContinuation::Retire) {
             return CompositeHostStep::Done { handled: true };
         }
+        let rich = self.snapshot.presentations.is_some() && self.frosted_glass.is_none()
+            && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
+        let previous_mark = if rich { self.selected_mark_index() } else { None };
+        let previous_revision = self.text_field.snapshot.as_ref().map(|snapshot| snapshot.revision);
         if !self.composite_observe(&reply) {
             return CompositeHostStep::Done { handled: reply.handled };
         }
-        match continuation {
+        let step = match continuation {
             CompositeComboContinuation::Input { search } => {
                 if reply.handled && search {
                     self.handle_search_intent(SearchIntent {
@@ -1144,7 +1169,16 @@ impl ComboBox {
             }
             CompositeComboContinuation::Entry => CompositeHostStep::Done { handled: true },
             CompositeComboContinuation::Retire => unreachable!(),
+        };
+        if rich {
+            let current_mark = self.selected_mark_index();
+            if self.snapshot.presentations.is_none() || previous_mark != current_mark
+                || (current_mark.is_some() && previous_revision != self.text_field.snapshot.as_ref().map(|snapshot| snapshot.revision))
+            {
+                cx.invalidate_layout();
+            }
         }
+        step
     }
     fn set_popup_open(&mut self, open: bool, animated: bool) {
         let open = open && self.enabled;
@@ -1243,7 +1277,6 @@ impl ComboBox {
             focused: false,
             in_capture: false,
             committed_latch: None,
-            #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
             host_selected_option: None,
             highlight_from_hover: false,
             type_to_search: false,
@@ -1272,6 +1305,8 @@ impl ComboBox {
             loading: false,
             popup_presentation: PopupPresentation::default(),
             widest_option_px: Cell::new(0.0),
+            measured_presentations: None,
+            selected_mark_layout: None,
             option_values: Vec::new(),
             cell_hovered: false,
             on_committed: None,
@@ -1372,15 +1407,7 @@ impl ComboBox {
     /// Replace-only snapshot update (SPEC-HAL-188A §4.2).
     /// Builds internal snapshot from borrowed input. Legacy ingress path.
     pub fn set_options(&mut self, options: &[(OptionId, &str)]) {
-        let snapshot = OptionSnapshot {
-            items:            options.iter().map(|(id, label)| (*id, label.to_string())).collect(),
-            groups:           None,
-            match_ranges:     Vec::new(),
-            highlight_hint:   None,
-            min_visible_rows: 0,
-            max_visible_rows: 8,
-        };
-        self.replace_snapshot(snapshot);
+        self.set_projection(options, None, 0, 8);
     }
 
     /// Projection-consumer entry point.
@@ -1391,15 +1418,19 @@ impl ComboBox {
     /// passive ingress only. Both this and set_options() converge through
     /// replace_snapshot().
     pub fn set_projection(&mut self, items: &[(OptionId, &str)], highlight_hint: Option<OptionId>, min_visible_rows: usize, max_visible_rows: usize) {
-        let snapshot = OptionSnapshot {
-            items: items.iter().map(|(id, label)| (*id, label.to_string())).collect(),
-            groups: None,
-            match_ranges: Vec::new(),
-            highlight_hint,
-            min_visible_rows,
-            max_visible_rows,
-        };
+        self.replace_snapshot(OptionSnapshot::projection(items, None, highlight_hint, min_visible_rows, max_visible_rows));
+    }
+
+    /// Atomically replace an ordinary flat projection and its passive marks.
+    /// For a mounted control, report Layout invalidation through the existing
+    /// checked widget update after successful replacement (also for mark-only changes).
+    pub fn set_projection_with_presentations(
+        &mut self, items: &[(OptionId, &str)], presentations: &[(OptionId, ChoiceItemPresentation)],
+        highlight_hint: Option<OptionId>, min_visible_rows: usize, max_visible_rows: usize,
+    ) -> Result<(), ChoicePresentationError> {
+        let snapshot = OptionSnapshot::projection(items, None, highlight_hint, min_visible_rows, max_visible_rows).with_presentations(presentations)?;
         self.replace_snapshot(snapshot);
+        Ok(())
     }
 
     /// Replace the option projection with ordered, nonselectable headings.
@@ -1418,15 +1449,63 @@ impl ComboBox {
         max_visible_rows: usize,
     ) -> Result<(), GroupedProjectionError> {
         let groups = Arc::new(ChoiceGroups::new(items, group_boundaries)?);
-        self.replace_snapshot(OptionSnapshot {
-            items: items.iter().map(|(id, label)| (*id, (*label).to_owned())).collect(),
-            groups: Some(groups),
-            match_ranges: Vec::new(),
-            highlight_hint,
-            min_visible_rows,
-            max_visible_rows,
-        });
+        self.replace_snapshot(OptionSnapshot::projection(items, Some(groups), highlight_hint, min_visible_rows, max_visible_rows));
         Ok(())
+    }
+
+    /// Grouped counterpart to [`Self::set_projection_with_presentations`].
+    /// Headings remain non-options; all marks are qualified against the real item IDs.
+    pub fn set_grouped_projection_with_presentations(
+        &mut self, items: &[(OptionId, &str)], group_boundaries: &[OptionGroupBoundary<'_>], presentations: &[(OptionId, ChoiceItemPresentation)],
+        highlight_hint: Option<OptionId>, min_visible_rows: usize, max_visible_rows: usize,
+    ) -> Result<(), ChoicePresentationError> {
+        let groups = Arc::new(ChoiceGroups::new(items, group_boundaries)?);
+        let snapshot = OptionSnapshot::projection(items, Some(groups), highlight_hint, min_visible_rows, max_visible_rows).with_presentations(presentations)?;
+        self.replace_snapshot(snapshot);
+        Ok(())
+    }
+
+    /// Read the immutable marks in the current option projection, including their names.
+    pub fn choice_presentation(&self, id: OptionId) -> Option<&ChoiceItemPresentation> {
+        let presentations = self.snapshot.presentations.as_ref()?;
+        presentations.get(presentations.item_index(id)?)
+    }
+
+    fn observed_selected_option(&self) -> Option<OptionId> {
+        match self.host_selected_option {
+            Some(HostSelectedOption::Observed(id, revision))
+                if self.text_field.snapshot.as_ref().is_some_and(|snapshot| snapshot.revision == revision) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Current accepted observed identity. A caption or a pending highlight
+    /// alone does not establish a selection.
+    pub fn selected_option(&self) -> Option<OptionId> {
+        let id = self.observed_selected_option()?;
+        self.snapshot.items.iter().any(|(item, _)| *item == id).then_some(id)
+    }
+
+    fn selected_mark_index(&self) -> Option<usize> {
+        let presentations = self.snapshot.presentations.as_ref()?;
+        let index = presentations.item_index(self.observed_selected_option()?)?;
+        presentations.get(index)?;
+        Some(index)
+    }
+
+    fn measured_marks(&self, index: usize) -> Option<(&ChoiceItemPresentation, &MeasuredChoiceItem)> {
+        let presentation = self.snapshot.presentations.as_ref()?.get(index)?;
+        let measured = self.measured_presentations.as_ref()?.get(index)?.as_ref()?;
+        Some((presentation, measured))
+    }
+
+    fn closed_marks(&self) -> Option<(&ChoiceItemPresentation, &MeasuredChoiceItem, ChoiceMarkSlots)> {
+        let (index, slots) = self.selected_mark_layout?;
+        if self.selected_mark_index()? != index {
+            return None;
+        }
+        let (presentation, measured) = self.measured_marks(index)?;
+        Some((presentation, measured, slots))
     }
 
     /// Apply a ProjectionOutput directly (preserves match_ranges for highlighting).
@@ -1437,6 +1516,7 @@ impl ComboBox {
         let snapshot = OptionSnapshot {
             items:            output.items,
             groups:           None,
+            presentations:    None,
             match_ranges:     output.match_ranges,
             highlight_hint:   output.highlight_hint,
             min_visible_rows: output.min_visible_rows,
@@ -1464,11 +1544,13 @@ impl ComboBox {
     /// Future provider code calls this method exclusively.
     fn replace_snapshot(&mut self, snapshot: OptionSnapshot) {
         let hint = snapshot.highlight_hint;
-        if self.snapshot.groups.is_some() || snapshot.groups.is_some() {
+        if self.snapshot.groups.is_some() || snapshot.groups.is_some() || self.snapshot.presentations.is_some() || snapshot.presentations.is_some() {
             self.option_press_active = false;
         }
         self.prefix_preview.replace_options(&snapshot.items);
         self.snapshot = snapshot;
+        self.measured_presentations = None;
+        self.selected_mark_layout = None;
         self.popup_input_revision = self.popup_input_revision.wrapping_add(1);
         // SPEC-205: drop references to old projection state
         self.highlighted_id = None;
@@ -1492,10 +1574,7 @@ impl ComboBox {
     /// selection's label so the closed control shows the current value.
     pub fn set_input_text(&mut self, text: String) -> Result<(), CompositeEditOutcome> {
         self.text_field.set_initial_text(text)?;
-        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
-        {
-            self.host_selected_option = None;
-        }
+        self.host_selected_option = None;
         Ok(())
     }
 
@@ -1504,7 +1583,7 @@ impl ComboBox {
     /// Disable text input and install the flat or grouped options first.
     /// `selected` must identify a real current option. Use `None` for an
     /// unselected display. Mounting qualifies the selection against the child
-    /// editor's initial text revision for native pickers. This operation
+    /// editor's initial text revision for native pickers and ordinary choice marks. This operation
     /// leaves popup highlighting and explicit Resolver commits to input.
     pub fn set_display_selection(&mut self, selected: Option<OptionId>, caption: String) -> Result<(), DisplaySelectionError> {
         if self.text_input_enabled {
@@ -1516,10 +1595,7 @@ impl ComboBox {
             return Err(DisplaySelectionError::UnknownOption(id));
         }
         self.text_field.set_initial_text(caption).map_err(DisplaySelectionError::Editor)?;
-        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
-        {
-            self.host_selected_option = selected.map(HostSelectedOption::Seed);
-        }
+        self.host_selected_option = selected.map(HostSelectedOption::Seed);
         Ok(())
     }
 
@@ -1617,6 +1693,7 @@ impl ComboBox {
             let snapshot = OptionSnapshot {
                 items:            output.items,
                 groups:           None,
+                presentations:    None,
                 match_ranges:     output.match_ranges,
                 highlight_hint:   if self.type_to_search { output.highlight_hint } else { None },
                 min_visible_rows: output.min_visible_rows,
@@ -1647,15 +1724,7 @@ impl ComboBox {
         if !self.enabled || !self.has_popup_content() {
             return None;
         }
-        let selected = match self.host_selected_option {
-            Some(HostSelectedOption::Observed(id, revision))
-                if self.text_field.snapshot.as_ref().is_some_and(|snapshot| snapshot.revision == revision)
-                    && self.snapshot.items.iter().any(|(item, _)| *item == id) =>
-            {
-                Some(id)
-            }
-            _ => None,
-        };
+        let selected = self.selected_option();
         Some(crate::core::event_router::host_choice::ChoiceOptions {
             revision: self.popup_input_revision,
             items: &self.snapshot.items,
@@ -1722,17 +1791,14 @@ impl ComboBox {
     }
 
     fn finish_commit(&mut self, value: CommittedValue, cx: &mut EventContext) {
-        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
-        {
-            self.host_selected_option = match &value {
-                CommittedValue::ExistingOption(id) => self
-                    .text_field
-                    .snapshot
-                    .as_ref()
-                    .map(|snapshot| HostSelectedOption::Observed(*id, snapshot.revision)),
-                CommittedValue::CustomValue(_) => None,
-            };
-        }
+        self.host_selected_option = match &value {
+            CommittedValue::ExistingOption(id) => self
+                .text_field
+                .snapshot
+                .as_ref()
+                .map(|snapshot| HostSelectedOption::Observed(*id, snapshot.revision)),
+            CommittedValue::CustomValue(_) => None,
+        };
         self.committed_latch = Some(value);
         self.set_popup_open(false, true);
         self.highlighted_id = None;
@@ -2459,7 +2525,7 @@ impl ComboBox {
 
         // 2. Text area.
         let leading_width = self.leading_width;
-        let text_rect = RectF::new(rect.x + leading_width, rect.y, (rect.width - aw - leading_width).max(0.0), rect.height);
+        let mut text_rect = RectF::new(rect.x + leading_width, rect.y, (rect.width - aw - leading_width).max(0.0), rect.height);
         if let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id)) {
             let padding = t.geometry.text_field.padding_x;
             let size = self
@@ -2480,6 +2546,13 @@ impl ComboBox {
                     content_layer,
                 );
             }
+        }
+        let marks = if !cell_integrated && self.frosted_glass.is_none() { self.closed_marks() } else { None };
+        if let Some((presentation, measured, slots)) = marks {
+            let padding = t.geometry.text_field.padding_x;
+            let content = RectF::new(text_rect.x + padding, text_rect.y, (text_rect.width - 2.0 * padding).max(0.0), text_rect.height);
+            measured.paint(cx, presentation, content, slots, chrome.content_color, content_layer);
+            text_rect = slots.label_rect(text_rect);
         }
         if !self.text_input_enabled {
             let padding_x = t.geometry.text_field.padding_x;
@@ -2507,8 +2580,14 @@ impl ComboBox {
                 let ghost_run = cx.text_engine.shape(ghost, font_size);
                 let ghost_x = text_rect.x + text_padding + input_run.width;
                 let ghost_y = rect.y + (rect.height - ghost_run.height) / 2.0;
+                if marks.is_some() {
+                    cx.scene.begin_clip(RectF::new(text_rect.x + text_padding, text_rect.y, (text_rect.width - text_padding * 2.0).max(0.0), text_rect.height), None);
+                }
                 cx.scene
                     .push_text_with_backgrounds(&ghost_run, ghost_x, ghost_y, t.colors.typography.muted, vec![], content_layer, None);
+                if marks.is_some() {
+                    cx.scene.end_clip();
+                }
             }
         }
 
@@ -2619,12 +2698,24 @@ impl Widget for ComboBox {
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let font_size = cx.theme.typography.font_size;
 
-        let widest_item = self
-            .snapshot
-            .items
-            .iter()
-            .map(|(_, label)| cx.text_engine.measure(label, font_size).0)
-            .fold(0.0_f32, f32::max);
+        let rich = self.snapshot.presentations.as_ref().filter(|_| {
+            self.frosted_glass.is_none() && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone
+        });
+        let widest_item = if let Some(presentations) = rich {
+            let mut widest = 0.0_f32;
+            let mut measurements = Vec::with_capacity(self.snapshot.items.len());
+            for (index, (_, label)) in self.snapshot.items.iter().enumerate() {
+                let label_width = cx.text_engine.measure(label, font_size).0;
+                let measurement = presentations.get(index).map(|presentation| MeasuredChoiceItem::measure(presentation, label_width, cx.text_engine, cx.theme));
+                widest = widest.max(measurement.as_ref().map_or(label_width, MeasuredChoiceItem::preferred_width));
+                measurements.push(measurement);
+            }
+            self.measured_presentations = Some(measurements);
+            widest
+        } else {
+            self.measured_presentations = None;
+            self.snapshot.items.iter().map(|(_, label)| cx.text_engine.measure(label, font_size).0).fold(0.0_f32, f32::max)
+        };
         let widest_option_width = self.snapshot.groups.as_ref().map_or(widest_item, |groups| {
             groups
                 .boundaries()
@@ -2663,15 +2754,21 @@ impl Widget for ComboBox {
         };
         let leading_width = self.leading_width_for(Size::new(natural_width, result.size.height), cx.theme);
         self.leading_width = leading_width;
+        let field_width = (natural_width - affordance_width - leading_width).max(0.0);
+        self.selected_mark_layout = self.selected_mark_index().and_then(|index| {
+            let (presentation, measured) = self.measured_marks(index)?;
+            let slots = measured.fit(presentation, (field_width - text_padding * 2.0).max(0.0), input_width);
+            Some((index, slots))
+        });
+        let slots = self.selected_mark_layout.map_or(ChoiceMarkSlots::default(), |(_, slots)| slots);
 
         // After computing the final input field dimensions, re-lay out the
         // embedded TextField with tight constraints reflecting the actual
         // paint area. Ensures the TextField's layout cache is rebuilt at
         // the exact width paint will use, so geometry reads in paint
         // (boundaries, content_width, etc.) cannot find a stale cache.
-        let field_width = (natural_width - affordance_width - leading_width).max(0.0);
-        let field_constraints = Constraints::tight(Size::new(field_width, result.size.height));
-        self.text_field.layout(cx, field_constraints, leading_width, 0.0);
+        let field_constraints = Constraints::tight(Size::new((field_width - slots.leading - slots.trailing).max(0.0), result.size.height));
+        self.text_field.layout(cx, field_constraints, leading_width + slots.leading, 0.0);
 
         // Sync scrollbar config from theme (INV-SCROLLBAR-GEOM-1: canonical sync point)
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
@@ -2862,16 +2959,25 @@ impl Widget for ComboBox {
             } else {
                 0.0
             };
-            let text_x = popup_rect.x + text_padding + inset;
+            let mut text_x = popup_rect.x + text_padding + inset;
+            let mut row_text_viewport = text_viewport;
+            let row_bg_height = ROW_HEIGHT.min(body.bottom() - row_y);
+            let marks = item_index.and_then(|item| self.measured_marks(item)).map(|(presentation, measured)| {
+                let right = text_viewport.map_or(popup_rect.right() - text_padding, |viewport| viewport.right());
+                let right = scrollbar.map_or(right, |layout| right.min(layout.track.x - text_padding));
+                let content = RectF::new(text_x, row_y, (right - text_x).max(0.0), ROW_HEIGHT);
+                let slots = measured.fit(presentation, content.width, measured.label_width);
+                let label_rect = slots.label_rect(content);
+                text_x = label_rect.x;
+                row_text_viewport = Some(RectF::new(label_rect.x, label_rect.y, label_rect.width, row_bg_height));
+                (presentation, measured, content, slots)
+            });
             let run = if heading.is_some() {
                 let available = text_viewport.map_or(0.0, |viewport| viewport.right() - text_x);
                 shape_group_heading(cx.text_engine, label, font_size * GROUP_HEADER_FONT_SCALE, available)
             } else {
                 Some(cx.text_engine.shape(label, font_size))
             };
-
-            let remaining_height = body.bottom() - row_y;
-            let row_bg_height = ROW_HEIGHT.min(remaining_height);
 
             // Text-background quads currently carry only rectangular scissors.
             // Row and match fills use the existing rounded-clip-capable rect
@@ -2928,7 +3034,7 @@ impl Widget for ComboBox {
                     let prefix_run = cx.text_engine.shape(&label[..m_off], font_size);
                     let match_run = cx.text_engine.shape(&label[m_off..m_off + m_len], font_size);
                     let match_x = text_x + prefix_run.width;
-                    let match_width = text_viewport.map_or(match_run.width, |viewport| match_run.width.min((viewport.right() - match_x).max(0.0)));
+                    let match_width = row_text_viewport.map_or(match_run.width, |viewport| match_run.width.min((viewport.right() - match_x).max(0.0)));
                     cx.scene
                         .push_rect(RectF::new(match_x, row_y, match_width, row_bg_height), style.selection.with_alpha(0.25), POPUP_MATCH_LAYER, None);
                 }
@@ -2940,7 +3046,7 @@ impl Widget for ComboBox {
                 cx.scene.end_clip();
                 cx.scene.begin_clip(popup_rect, Some(corners));
             }
-            if let Some(viewport) = text_viewport {
+            if let Some(viewport) = row_text_viewport {
                 cx.scene.begin_clip(viewport, None);
             }
             if let Some(run) = run {
@@ -2948,8 +3054,11 @@ impl Widget for ComboBox {
                 cx.scene
                     .push_text_with_backgrounds(&run, text_x, text_y, text_color, vec![], POPUP_TEXT_LAYER, None);
             }
-            if text_viewport.is_some() {
+            if row_text_viewport.is_some() {
                 cx.scene.end_clip();
+            }
+            if let Some((presentation, measured, content, slots)) = marks {
+                measured.paint(cx, presentation, content, slots, text_color, POPUP_TEXT_LAYER);
             }
             if joined_fill_clip.is_some() {
                 cx.scene.end_clip();
@@ -5832,6 +5941,241 @@ mod text_z_order_tests {
         fn center(&self) -> Point {
             self.tree.get_absolute_paint_rect(self.combo).unwrap().center()
         }
+    }
+
+    fn hal421_marks(name: &str, color: Color) -> ChoiceItemPresentation {
+        ChoiceItemPresentation::new(vec![
+            ChoiceMark::meaningful(ChoiceMarkPlacement::Leading, ChoiceMarkPayload::Swatch(color), "Color").unwrap(),
+            ChoiceMark::decorative(ChoiceMarkPlacement::Leading, ChoiceMarkPayload::Icon(IconId::CHECK)),
+            ChoiceMark::meaningful(ChoiceMarkPlacement::Trailing, ChoiceMarkPayload::Status(name.into()), name).unwrap(),
+            ChoiceMark::decorative(ChoiceMarkPlacement::Trailing, ChoiceMarkPayload::Icon(IconId::FOLDER)),
+        ])
+    }
+
+    #[test]
+    fn hal421_projection_validation_preserves_original_snapshot_and_legacy_ingress() {
+        let a = OptionId::from_raw(71);
+        let b = OptionId::from_raw(82);
+        let items = [(a, "Same"), (b, "Same")];
+        let first = hal421_marks("North", Color::from_hex(0x4377db));
+        let second = hal421_marks("South", Color::from_hex(0xd67a44));
+        assert_eq!(ChoiceMark::meaningful(ChoiceMarkPlacement::Leading, ChoiceMarkPayload::Icon(IconId::CHECK), " ").unwrap_err(), ChoicePresentationError::EmptyMarkName);
+        let mut combo = ComboBox::simple(vec![]);
+        combo.set_projection_with_presentations(&items, &[(a, first.clone()), (b, second.clone()), (a, first.clone())], Some(b), 1, 3).unwrap();
+        assert_eq!(combo.choice_presentation(a), Some(&first));
+        assert_eq!(combo.choice_presentation(b), Some(&second));
+        assert_eq!(first.marks().iter().map(ChoiceMark::name).collect::<Vec<_>>(), [Some("Color"), None, Some("North"), None]);
+        assert_eq!(combo.snapshot.entries().iter().map(|entry| (entry.id, entry.label)).collect::<Vec<_>>(), items);
+        let revision = combo.popup_input_revision;
+        let missing = OptionId::from_raw(99);
+        assert_eq!(combo.set_projection_with_presentations(&items, &[(missing, first.clone())], None, 0, 8), Err(ChoicePresentationError::MissingOption(missing)));
+        assert_eq!(combo.set_projection_with_presentations(&items, &[(a, first.clone()), (a, second.clone())], None, 0, 8), Err(ChoicePresentationError::ConflictingPresentation(a)));
+        assert_eq!(combo.set_projection_with_presentations(&[(a, "A"), (a, "B")], &[], None, 0, 8), Err(ChoicePresentationError::DuplicateOption(a)));
+        assert_eq!(combo.popup_input_revision, revision);
+        assert_eq!(combo.highlighted_id, Some(b));
+        assert_eq!(combo.choice_presentation(a), Some(&first));
+        assert_eq!(combo.choice_presentation(b), Some(&second));
+        combo.set_projection(&items, None, 0, 8);
+        assert!(combo.snapshot.presentations.is_none());
+        combo.set_grouped_projection(&items, &[OptionGroupBoundary { start_index: 0, title: "Group" }], None, 0, 8).unwrap();
+        assert!(combo.snapshot.presentations.is_none());
+    }
+
+    fn hal421_frame(f: &mut MountedHostChoice, size: Size) -> crate::core::app::RetainedSceneTestFrame {
+        f.frame.frame_with_appearance(&mut f.tree, f.root, Constraints::tight(size), &Theme::dark(), &mut f.text, &crate::core::icons::builtin_registry(), &f.domains, crate::core::event::WindowId::PRIMARY)
+    }
+
+    fn hal421_key(f: &mut MountedHostChoice, key_code: KeyCode, modifiers: crate::core::event::Modifiers) {
+        use crate::core::event::{KeyState, PhysicalKeyCode, RawInputEvent, WindowId};
+        for state in [KeyState::Down, KeyState::Up] {
+            f.route_raw(RawInputEvent::Key { window_id: WindowId::PRIMARY, time: web_time::Instant::now(), key_code, physical_key: PhysicalKeyCode::Unknown,
+                reservation: None, state, repeat: false, modifiers });
+        }
+    }
+
+    #[test]
+    fn hal421_mounted_rich_marks_duplicate_identity_reorder_and_actual_fresh_paint() {
+        use crate::core::event::{Modifiers, WindowId};
+        use crate::model::selection_resolver::{RejectionReason, SelectionResolver};
+        use std::{cell::RefCell, rc::Rc};
+        struct Resolver(Rc<RefCell<Vec<(CommitSource, Option<OptionId>)>>>);
+        impl SelectionResolver for Resolver {
+            fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
+                assert!(input.options.iter().all(|entry| entry.label == "Same"));
+                self.0.borrow_mut().push((input.commit_source, input.highlighted_id));
+                input.highlighted_id.map_or(ResolverDecision::Reject(RejectionReason::NoMatch), |id| ResolverDecision::Commit(CommittedValue::ExistingOption(id)))
+            }
+        }
+        let a = OptionId::from_raw(912);
+        let b = OptionId::from_raw(0);
+        let options = [(a, "Same"), (b, "Same")];
+        let group = [OptionGroupBoundary { start_index: 0, title: "Marked options" }];
+        let north = hal421_marks("North", Color::from_hex(0x4377db));
+        let south = hal421_marks("South", Color::from_hex(0xd67a44));
+        let mut f = MountedHostChoice::new(false);
+        f.router.set_host_choice_offer(None);
+        let mut combo = ComboBox::new(ResolverHandle::new(Resolver(f.calls.clone())));
+        combo.set_text_input_enabled(false);
+        combo.set_grouped_projection_with_presentations(&options, &group, &[(a, north.clone()), (b, south.clone())], None, 0, 5).unwrap();
+        combo.set_display_selection(Some(b), "Same".into()).unwrap();
+        let callbacks = Rc::new(Cell::new(0));
+        let count = callbacks.clone();
+        combo.set_on_committed(move |_| count.set(count.get() + 1));
+        f.tree.replace_widget_only(f.combo, Box::new(combo));
+        let handle = f.tree.widget_handle::<ComboBox>(f.combo).unwrap();
+        let owner = f.tree.node(f.combo).unwrap().id;
+        let size = Size::new(390.0, 280.0);
+        let first = hal421_frame(&mut f, size);
+        assert_eq!(f.combo().selected_option(), Some(b));
+        assert_eq!(f.combo().host_choice_options().unwrap().selected, Some(b));
+        let (_, _, closed) = f.combo().closed_marks().unwrap();
+        assert!(closed.leading > 0.0 && closed.trailing > 0.0);
+        let trigger = f.tree.get_rect(f.combo).unwrap();
+        let child = f.tree.get_rect(f.combo().text_field.child.unwrap()).unwrap();
+        assert_eq!(child.x, f.combo().leading_width + closed.leading);
+        assert!((child.width + closed.trailing + child.x + f.combo().affordance_width - trigger.width).abs() < 0.01);
+        assert_eq!(f.tree.children(f.combo).len(), 1, "marks add no widget or focus stop");
+        assert!(surface_nodes(&first.scene_root).iter().any(|node| matches!(node, SceneNode::Text(text) if text.text == "South")));
+        let point = f.center();
+        click_grouped_popup(&mut f, point);
+        hal421_frame(&mut f, size);
+        f.frame.advance_transition_time(1.0);
+        hal421_frame(&mut f, size);
+        let heading = grouped_popup_row(&f, 0);
+        click_grouped_popup(&mut f, heading);
+        assert!(f.calls.borrow().is_empty());
+        let row = grouped_popup_row(&f, 1);
+        click_grouped_popup(&mut f, row);
+        assert_eq!(f.combo().selected_option(), Some(a));
+        assert_eq!(callbacks.get(), 1);
+        let revision = f.combo().popup_input_revision;
+        let old_latch = f.combo().committed_latch.clone();
+        let missing = OptionId::from_raw(42);
+        let refused = f.tree.update_widget(&handle, |combo, _| combo.set_projection_with_presentations(&options, &[(missing, north.clone())], None, 0, 8)).unwrap();
+        assert_eq!(refused, Err(ChoicePresentationError::MissingOption(missing)));
+        assert_eq!(f.combo().popup_input_revision, revision);
+        assert_eq!(f.combo().committed_latch, old_latch);
+        assert_eq!(f.combo_mut().take_committed(), Some(CommittedValue::ExistingOption(a)));
+        hal421_frame(&mut f, size);
+        let point = f.center();
+        click_grouped_popup(&mut f, point);
+        hal421_frame(&mut f, size);
+        let updated = hal421_marks("North updated", Color::from_hex(0x62a55d));
+        let held = grouped_popup_row(&f, 1);
+        grouped_pointer(&mut f, held, crate::core::event::RawButtonState::Pressed);
+        f.tree.update_widget(&handle, |combo, effects| {
+            combo.set_grouped_projection_with_presentations(&[(b, "Same"), (a, "Same")], &group, &[(a, updated.clone()), (b, south.clone())], None, 0, 5).unwrap();
+            effects.invalidate_layout();
+        }).unwrap();
+        let frame = hal421_frame(&mut f, size);
+        assert!(frame.scene_built);
+        grouped_pointer(&mut f, held, crate::core::event::RawButtonState::Released);
+        assert_eq!(f.combo().selected_option(), Some(a));
+        assert_eq!(f.combo().choice_presentation(a), Some(&updated));
+        assert_eq!(callbacks.get(), 1);
+        assert!(f.combo().popup_open.get());
+        let overlay = f.frame.overlay_fragment(owner).unwrap();
+        let labels = surface_nodes(&overlay);
+        let north_y = labels.iter().find_map(|node| match node { SceneNode::Text(text) if text.text == "North updated" => Some(text.position.y), _ => None }).unwrap();
+        let south_y = labels.iter().find_map(|node| match node { SceneNode::Text(text) if text.text == "South" => Some(text.position.y), _ => None }).unwrap();
+        assert!(south_y < north_y, "the real popup rows follow the reordered option IDs");
+        hal421_key(&mut f, KeyCode::Home, Modifiers::default());
+        hal421_key(&mut f, KeyCode::Enter, Modifiers::default());
+        assert_eq!(f.combo_mut().take_committed(), Some(CommittedValue::ExistingOption(b)));
+        assert_eq!(f.combo().selected_option(), Some(b));
+        assert_eq!(callbacks.get(), 2);
+        assert_eq!(&*f.calls.borrow(), &[(CommitSource::Selection, Some(a)), (CommitSource::Selection, Some(b))]);
+        hal421_frame(&mut f, size);
+        f.frame.advance_transition_time(2.0);
+        hal421_frame(&mut f, size);
+        let updated_south = hal421_marks("South updated", Color::from_hex(0x9445aa));
+        f.tree.update_widget(&handle, |combo, effects| {
+            combo.set_grouped_projection_with_presentations(&[(b, "Same"), (a, "Same")], &group, &[(a, updated.clone()), (b, updated_south.clone())], None, 0, 5).unwrap();
+            effects.invalidate_layout();
+        }).unwrap();
+        let frame = hal421_frame(&mut f, size);
+        assert!(frame.scene_built);
+        let retained = frame.scene_root;
+        f.tree.mark_subtree_paint_dirty(f.root);
+        let _paint = crate::core::rect_authority::PaintAuthorityGuard::enter();
+        let (fresh, _) = crate::core::app::paint_tree_with_appearance(&f.tree, f.root, &Theme::dark(), &mut f.text, &crate::core::icons::builtin_registry(), 0,
+            &crate::core::animation::Timeline::default(), &Default::default(), 1.0, None, &mut Vec::new(), None, &f.domains, WindowId::PRIMARY).unwrap();
+        drop(_paint);
+        let observations = |nodes: &[SceneNode]| surface_nodes(nodes).iter().filter_map(|node| match node {
+            SceneNode::Text(text) if text.text == "Same" || text.text == "South updated" => Some((text.text.clone(), text.position, text.color)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        let observed = observations(&retained);
+        assert_eq!(observed.len(), 2);
+        assert_eq!(observed, observations(&fresh.root));
+        let point = f.center();
+        click_grouped_popup(&mut f, point);
+        hal421_key(&mut f, KeyCode::Escape, Modifiers::default());
+        assert_eq!(callbacks.get(), 2);
+        let narrow = Size::new(92.0, 280.0);
+        hal421_frame(&mut f, narrow);
+        let (_, _, narrow_slots) = f.combo().closed_marks().unwrap();
+        assert!(narrow_slots.leading + narrow_slots.trailing < closed.leading + closed.trailing);
+        let rect = f.tree.get_rect(f.combo).unwrap();
+        let child = f.tree.get_rect(f.combo().text_field.child.unwrap()).unwrap();
+        assert!(child.width > 0.0 && child.right() <= rect.width - f.combo().affordance_width + 0.01);
+        f.tree.update_widget(&handle, |combo, effects| {
+            combo.set_projection_with_presentations(&[(a, "Same")], &[(a, updated)], None, 0, 5).unwrap();
+            effects.invalidate_layout();
+        }).unwrap();
+        hal421_frame(&mut f, size);
+        assert_eq!(f.combo().selected_option(), None);
+        assert!(f.combo().closed_marks().is_none());
+        assert_eq!(callbacks.get(), 2);
+    }
+
+    #[test]
+    fn hal421_edited_and_custom_observations_do_not_recover_marks_from_caption() {
+        use crate::{core::event::{Modifiers, RawInputEvent, WindowId}, model::selection_resolver::SelectionResolver};
+        struct Resolver;
+        impl SelectionResolver for Resolver {
+            fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
+                match input.commit_source {
+                    CommitSource::Selection => ResolverDecision::Commit(CommittedValue::ExistingOption(input.highlighted_id.unwrap())),
+                    CommitSource::InputConfirm => ResolverDecision::Commit(CommittedValue::CustomValue(input.input_text.unwrap_or_default().into())),
+                }
+            }
+        }
+        let a = OptionId::from_raw(91);
+        let mut f = MountedHostChoice::new(false);
+        f.router.set_host_choice_offer(None);
+        let make = || {
+            let mut combo = ComboBox::new(ResolverHandle::new(Resolver));
+            combo.set_text_input_enabled(false);
+            combo.set_projection_with_presentations(&[(a, "Same")], &[(a, hal421_marks("Named", Color::from_hex(0x4377db)))], None, 0, 5).unwrap();
+            combo
+        };
+        let mut naked = make();
+        naked.set_input_text("Same".into()).unwrap();
+        f.tree.replace_widget_only(f.combo, Box::new(naked));
+        let size = Size::new(390.0, 280.0);
+        hal421_frame(&mut f, size);
+        assert!(f.combo().closed_marks().is_none());
+        let mut seeded = make();
+        seeded.set_display_selection(Some(a), "Same".into()).unwrap();
+        f.tree.replace_widget_only(f.combo, Box::new(seeded));
+        f.combo_mut().set_text_input_enabled(true);
+        f.combo_mut().set_allow_custom_value(true);
+        hal421_frame(&mut f, size);
+        let owner = f.tree.node(f.combo).unwrap().id;
+        assert!(f.combo().closed_marks().is_some());
+        f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+        assert!(f.router.handle_engine_action(&mut f.tree, crate::runtime::actions::ActionId::ENTER_WIDGET, Some(f.root), f.domains.primary_state_mut(), &mut f.text, Some(f.frame.animation_context())));
+        f.route_raw(RawInputEvent::TextInput { window_id: WindowId::PRIMARY, time: web_time::Instant::now(), text: "λ".into(), modifiers: Modifiers::default() });
+        assert_ne!(f.combo().input_text(), "Same");
+        assert_eq!(f.combo().selected_option(), None);
+        let draft = f.combo().input_text().to_owned();
+        hal421_frame(&mut f, size);
+        assert!(f.combo().closed_marks().is_none());
+        hal421_key(&mut f, KeyCode::Enter, Modifiers::default());
+        assert_eq!(f.combo_mut().take_committed(), Some(CommittedValue::CustomValue(draft)));
+        assert!(f.combo().selected_option().is_none());
+        assert!(f.combo().closed_marks().is_none());
     }
 
     const COUNTRY_GROUPS: [OptionGroupBoundary<'static>; 2] = [

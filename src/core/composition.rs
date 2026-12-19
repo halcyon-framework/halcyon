@@ -144,6 +144,11 @@ impl<R: Mount> private::Sealed for PanelRecipe<R> {
 use std::{borrow::Cow, cell::Cell, fmt, marker::PhantomData, rc::Rc};
 
 pub use crate::core::app::anchored_popover::{PopoverCloseReason, PopoverHandle, PopoverOpenError, PopoverStatus};
+mod choice_action_popover;
+pub use choice_action_popover::{
+    ChoiceAction, ChoiceActionCandidate, ChoiceActionOccurrence, ChoiceActionPopover, ChoiceActionPopoverError, ChoiceActionPopoverRecipe,
+    ChoiceActionRow, ChoicePopoverRequest, ChoiceSecondaryRequest, ChoiceSelectionRequest, MountedChoiceActionRow, choice_action_popover,
+};
 
 /// Mount one retained anchored body during the attached native primary base
 /// Screen's `update`. Other windows, modal hosts and arbitrary tree access do

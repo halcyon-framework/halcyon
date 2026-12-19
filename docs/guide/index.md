@@ -68,6 +68,8 @@ architecture and never silently resolves contradictions.
 - **Place interactive content beside a toolbar button.** [Current-source Popover](input-events-focus-and-actions.md#current-source-open-a-filter-panel-beside-its-button)
   shows a scroll-clipped trigger, ordinary filter controls and Apply without
   leaking outside clicks to the list.
+- **Describe choices and attach independent actions.** [Choice Presentation and Associated Actions](examples-index.md#current-source-choice-presentation-and-associated-actions-2026-12-19)
+  shows passive ComboBox marks and a separately mounted choice-action Popover with exact occurrence settlement.
 - **Show a full image and thumbnails.** [Current-source ImageView](data-and-update-patterns.md#current-source-show-a-still-image-and-a-thumbnail)
   shows one application-owned image as a contained detail and two aligned
   crops, then replaces and clears content without replacing the views.

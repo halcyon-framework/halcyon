@@ -20,6 +20,7 @@ pub struct Flex {
     id:               WidgetInternalId,
     axis:             Axis,
     padding:          EdgeInsets,
+    scrollbar_clearance: bool,
     spacing:          f32,
     align_items:      Alignment,
     justify_content:  Justification,
@@ -53,6 +54,7 @@ impl Flex {
             id:               WidgetInternalId::new(),
             axis:             Axis::Horizontal,
             padding:          EdgeInsets::zero(),
+            scrollbar_clearance: false,
             spacing:          0.0,
             align_items:      Alignment::Start,
             justify_content:  Justification::Start,
@@ -69,6 +71,7 @@ impl Flex {
             id:               WidgetInternalId::new(),
             axis:             Axis::Vertical,
             padding:          EdgeInsets::zero(),
+            scrollbar_clearance: false,
             spacing:          0.0,
             align_items:      Alignment::Start,
             justify_content:  Justification::Start,
@@ -82,6 +85,24 @@ impl Flex {
     pub fn with_padding(mut self, padding: EdgeInsets) -> Self {
         self.padding = padding;
         self
+    }
+
+    /// Resolve symmetric horizontal content clearance for an ordinary
+    /// action body under an overlay scrollbar at its current layout.
+    pub(crate) fn with_scrollbar_content_clearance(mut self) -> Self {
+        self.scrollbar_clearance = true;
+        self
+    }
+
+    fn layout_padding(&self, cx: &LayoutContext) -> EdgeInsets {
+        let mut padding = self.padding;
+        if self.scrollbar_clearance {
+            let scrollbar = cx.theme.scrollbar_geom;
+            let clearance = scrollbar.thickness + scrollbar.hit_expansion;
+            padding.left = clearance;
+            padding.right = clearance;
+        }
+        padding
     }
 
     pub fn with_spacing(mut self, spacing: f32) -> Self {
@@ -196,7 +217,7 @@ impl Flex {
         // Box model setup
         let margin = Margins::zero();
         let border = Borders::none();
-        let padding = self.padding;
+        let padding = self.layout_padding(cx);
 
         let content_constraints = shrink_constraints(constraints, margin, border, padding);
 
@@ -550,7 +571,7 @@ impl Flex {
         // Same box model setup as in layout_no_wrap
         let margin = Margins::zero();
         let border = Borders::none();
-        let padding = self.padding;
+        let padding = self.layout_padding(cx);
 
         let content_constraints = shrink_constraints(constraints, margin, border, padding);
 

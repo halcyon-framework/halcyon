@@ -1,4 +1,7 @@
 use super::*;
+#[path = "hal421_choice_tests.rs"]
+mod hal421_choice_tests;
+pub(crate) use hal421_choice_tests::hal421_render_witness;
 use crate::{
     core::{
         app::anchored_popover::{self, PopoverCloseReason, PopoverHandle, PopoverOpenError, PopoverStatus},
@@ -170,6 +173,7 @@ impl Scenario {
     fn frame_once(&mut self, w: f32, h: f32) -> RetainedSceneTestFrame {
         let scale = self.scale;
         let f = &mut self.f;
+        let theme = f.app.context.theme.clone();
         f.tree
             .process_composite_choice_work(&mut f.router, f.domains.primary_state_mut(), &mut f.text, 0);
         f.app
@@ -189,7 +193,7 @@ impl Scenario {
                 f.root,
                 0.0,
                 &mut self.frames.transition_layer,
-                &Theme::default(),
+                &theme,
                 appearance.as_ref(),
                 None,
                 Some(&self.frames.active_layout_transitions),
@@ -207,7 +211,6 @@ impl Scenario {
                 target: None,
             };
             crate::core::app::window_views::layout_window_allocations(&mut f.tree, f.topology, &[allocation], |tree, allocation| {
-                let theme = Theme::default();
                 let mut cx = crate::core::widget::LayoutContext::new(tree, &mut f.text, &theme);
                 let size = cx.layout_child(allocation.root, allocation.constraints);
                 cx.set_child_rect(allocation.root, RectF::new(0.0, 0.0, size.width, size.height));
@@ -235,10 +238,10 @@ impl Scenario {
         let prepared = finish_scene_preparation(
             &mut f.tree,
             f.root,
-            &Theme::default(),
+            &theme,
             self.frames.transition_layer.timeline(),
             &mut f.text,
-            0,
+            self.frames.frame_time_ms,
             scale,
             None,
             &mut self.frames.custom_render_presentation_bindings,
@@ -256,7 +259,7 @@ impl Scenario {
             SceneBuildContinuation::Paint(paint) => resume_scene_paint(
                 paint,
                 &mut f.tree,
-                &Theme::default(),
+                &theme,
                 &mut f.text,
                 &crate::core::icons::builtin_registry(),
                 &self.frames.transition_layer,

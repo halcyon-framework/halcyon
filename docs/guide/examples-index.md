@@ -59,6 +59,18 @@ visible matching rows. Cancel, Escape and outside dismissal do not.
 explains the public recipe, frame and input boundary, and the verified
 source revision. This does not update the historical inventory below.
 
+## Current source: Choice Presentation and Associated Actions (2026-12-19)
+
+Run `cargo run --locked --example choice_presentation` in the source checkout.
+The [Choice Presentation example](../../examples/choice_presentation.rs) mounts
+both selectors in an ordinary Toolbar. The rich ComboBox preserves the original
+label and resolver identity while describing choices with passive icon, swatch
+and status marks. The separate ChoiceActionPopover uses ordinary named choice
+and action Buttons in a bounded scroll body. The application prepares a proposed
+value before closing its exact occurrence and publishes only after close is
+accepted. Pin actions settle independently of selection. These additive APIs
+belong to the current source checkout.
+
 ## Current source: Still Image View (2026-12-09)
 
 Run `cargo run --locked --example image_view` in the source checkout.

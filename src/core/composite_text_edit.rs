@@ -533,7 +533,6 @@ impl WidgetTree {
         });
         self.node_mut(child_node).unwrap().composite_editor_child = true;
         let host_widget = self.node_mut(host_node).unwrap().widget.as_mut();
-        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         let seeded_selection = host_widget
             .as_any()
             .downcast_ref::<crate::widgets::ComboBox>()
@@ -541,7 +540,6 @@ impl WidgetTree {
             .map(|_| id.clone());
         let bound = crate::widgets::composite_edit_host::bind(host_widget, id, child_node);
         assert!(bound, "HAL-101 composite construction cannot publish an unbound child");
-        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if let Some(id) = seeded_selection {
             // Capture the new child's canonical revision before its first host projection.
             let snapshot = self.composite_editor_snapshot(&id).expect("newly bound child");

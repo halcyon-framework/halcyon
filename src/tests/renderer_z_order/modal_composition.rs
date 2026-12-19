@@ -533,3 +533,69 @@ fn anchored_popover_mixed_pipeline_stock_export_and_foreground_gpu_1x_2x() {
         println!("anchored Popover DPR {scale}: actual adapter {:?}, {} readback bytes", renderer.gpu_resources().adapter.get_info(), popup.len());
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn hal421_choice_workspace_actual_metal() {
+    use crate::core::app::app_root_overlay_input_tests::anchored_popover_tests::hal421_render_witness;
+    use std::{io::Write, time::{SystemTime, UNIX_EPOCH}};
+
+    let output = std::env::temp_dir().join(format!("hal421-choice-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&output).unwrap();
+    println!("HAL421 actual Metal frames {}", output.display());
+    let height = 520;
+    for (name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
+        for width in [820, 420] {
+            let witness = hal421_render_witness(theme.clone(), width as f32, height as f32, name == "light" && width == 820);
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, 1.0).expect("ordinary Metal for choice composition");
+            assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+            let mut closed = None;
+            for (phase, frame) in &witness.frames {
+                let plan = DrawPlanBuilder::new().build_multi(&HashMap::from([(surface, scene(frame))]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0).unwrap();
+                let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("choice workspace Compile");
+                let data = compiled.surface_compiled_data(surface).unwrap();
+                assert!(!matches!(data.text_realization().outcome(), crate::renderer::TextRealizationOutcome::Unavailable(_)));
+                assert!(data.draw_commands.windows(2).all(|commands| commands[0].order() <= commands[1].order()));
+                if phase == "action-popup" || phase == "independent-pin" || phase == "scrolled-actions" {
+                    assert!(data.draw_commands.iter().any(|command| command.order().modal_band() == Some(ModalPaintBand::AnchoredPopover)));
+                }
+                let pixels = read_compiled_surface(&renderer, &compiled, surface).expect("actual Metal choice readback");
+                if phase == "closed" {
+                    // This is the actual trailing filled stock icon's path
+                    // bounds. Text, the swatch and the disclosure are outside it.
+                    let rect = witness.closed_icon;
+                    let mut foreground = 0;
+                    for y in rect.y.floor().max(0.0) as usize..rect.bottom().ceil().min(height as f32) as usize {
+                        for x in rect.x.floor().max(0.0) as usize..rect.right().ceil().min(width as f32) as usize {
+                            let pixel = &pixels[(y * width as usize + x) * 4..][..3];
+                            if (name == "light" && pixel.iter().all(|value| *value < 150)) || (name == "dark" && pixel.iter().all(|value| *value > 150)) {
+                                foreground += 1;
+                            }
+                        }
+                    }
+                    assert!(foreground >= 4, "actual trailing icon pixels in {name}/{width}: {foreground}");
+                    println!("HAL421 trailing icon {name}/{width}: {foreground} foreground pixels in {rect:?}");
+                }
+                if phase == "closed" || phase == "passive-popup" {
+                    let green = pixels.chunks_exact(4).filter(|pixel| pixel[0].abs_diff(0x36) < 12 && pixel[1].abs_diff(0x96) < 12 && pixel[2].abs_diff(0x6a) < 12).count();
+                    assert!(green > 8, "the actual selected Forest swatch reaches Metal {name}/{width}/{phase} ({green} pixels)");
+                    if phase == "passive-popup" {
+                        let blue = pixels.chunks_exact(4).filter(|pixel| pixel[0].abs_diff(0x48) < 12 && pixel[1].abs_diff(0x89) < 12 && pixel[2].abs_diff(0xe8) < 12).count();
+                        assert!(blue > 8, "the other duplicate-caption option's swatch reaches Metal");
+                    }
+                }
+                if let Some(base) = &closed {
+                    if phase == "passive-popup" || phase == "action-popup" {
+                        let changed = pixels.chunks_exact(4).zip(Vec::<u8>::as_slice(base).chunks_exact(4)).filter(|(left, right)| left != right).count();
+                        assert!(changed > 100, "actual popup changes the ordinary rendered window");
+                    }
+                } else {
+                    closed = Some(pixels.clone());
+                }
+                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(output.join(format!("{name}-{width}-{phase}.ppm"))).unwrap();
+                write!(file, "P6\n{width} {height}\n255\n").unwrap();
+                for pixel in pixels.chunks_exact(4) { file.write_all(&pixel[..3]).unwrap(); }
+            }
+        }
+    }
+}

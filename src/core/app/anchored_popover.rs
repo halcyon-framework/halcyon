@@ -69,6 +69,42 @@ impl PopoverHandle {
         self.status.get()
     }
 
+    /// Qualify an original ordinary control in this exact open occurrence at
+    /// the attached native primary base Screen's deferred update boundary.
+    /// This is a read of current admission, not a new hit test or a focus request.
+    pub fn admits_control<W: Widget>(&self, tree: &WidgetTree, control: &WidgetHandle<W>) -> bool {
+        if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
+            return false;
+        }
+        let Some(scope) = tree.anchored_popover.update.borrow().clone() else { return false };
+        let Some(current) = tree.anchored_popover.current.as_ref() else { return false };
+        if scope.modal || current.host != scope.host || current.base != scope.base
+            || tree.anchored_popover.native_host.as_ref() != Some(&scope.host)
+            || !Rc::ptr_eq(&self.status, &current.status) || current.status.get() != PopoverStatus::Open
+            || !placement_basis_current(tree, current)
+        {
+            return false;
+        }
+        let Ok(node) = tree.resolve_widget(control) else { return false };
+        let Some(body) = current.body_node(tree) else { return false };
+        let Some(host) = current_mount(tree, &current.host) else { return false };
+        if node == body || !tree.is_descendant_or_same(node, body) || !anchor_eligible(tree, node, host)
+            || !tree.read_widget(control, |widget| widget.focusable()).unwrap_or(false)
+        {
+            return false;
+        }
+        // The admitted input may have dirtied its own layout. The completed
+        // placement basis and exact live member still qualify; no second Layout
+        // or routing operation is performed at settlement.
+        let placement = current.geometry.expect("current placement basis");
+        tree.own_presentation_geometry(node, placement.scale).is_some_and(|geometry| {
+            geometry.rect.translate(-geometry.cumulative_scroll.0, -geometry.cumulative_scroll.1)
+                .intersection(&geometry.clip).and_then(|visible| visible.intersection(&geometry.root_viewport))
+                .and_then(|visible| visible.intersection(&placement.body))
+                .is_some_and(|visible| visible.width > 0.0 && visible.height > 0.0)
+        })
+    }
+
     /// Request close only during this native base Screen's ordinary update.
     /// A foreign, closed, replaced or out-of-scope capability has no effect.
     pub fn close(&self, tree: &mut WidgetTree) -> bool {

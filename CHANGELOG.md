@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Choice presentation and associated actions** - Add ordered passive ComboBox marks on the current option projection, and a reusable ordinary ChoiceActionPopover with distinct mounted choice/action controls and exact occurrence-qualified requests. The shared Toolbar example preserves resolver, value and action ownership.
+
 - Direct scene painting can now consume current window/domain appearance facts through `paint_tree_with_appearance`, while `paint_tree` remains source-compatible.
 
 - Keep real ListView Choice editors present in the first frame of a qualified current scroll window, retaining the existing bounded residency and cold-discovery path.
