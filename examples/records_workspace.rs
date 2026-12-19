@@ -1,4 +1,4 @@
-// Retained records, views, qualified commands and customizable bars (HAL-419/420/422).
+// Retained records, views, qualified commands, customizable bars and presets.
 // No persistence or recovery.
 // Run with `cargo run --locked --example records_workspace`.
 
@@ -40,6 +40,10 @@ use records_framework::{
     },
 };
 use std::{cell::RefCell as IntentCell, rc::Rc as IntentOwner};
+
+#[path = "records_workspace/presets.rs"]
+pub(crate) mod presets;
+use presets::*;
 
 const CLOSE: ActionKey<()> = ActionKey::unit(ActionId(7201));
 const APPLY_DRAFT: ActionKey<()> = ActionKey::unit(ActionId(7202));
@@ -335,10 +339,16 @@ impl WorkspaceBar {
 
 struct Mounted {
     documents:    MountedDocumentTabs,
+    split_slot:   WidgetHandle<Flex>,
+    split_branch: WidgetHandle<Flex>,
+    split:        WidgetHandle<records_framework::widgets::split_pane::SplitPane>,
     views:        MountedDocumentTabs,
     body:         WidgetHandle<Flex>,
     slot:         WidgetHandle<Flex>,
     editor:       WidgetHandle<Flex>,
+    input:        Option<WidgetHandle<TextField>>,
+    inspector:    InspectorControls,
+    switcher:     MountedSwitcher,
     layout:       WidgetHandle<Flex>,
     header:       WidgetHandle<Flex>,
     deck:         WidgetHandle<Flex>,
@@ -369,6 +379,7 @@ struct RecordsWorkspace {
     group_details:     Option<GroupDetails>,
     status_settings:   BarSettings,
     pinned_settings:   BarSettings,
+    presets:           PresetBook,
     root:              Option<WidgetHandle<Flex>>,
     mounted:           Option<Mounted>,
     provider:          Option<ActionProviderId>,
@@ -410,6 +421,7 @@ impl RecordsWorkspace {
                 (PIN_APPLY, "Apply draft", BarItemAdmission::Optional { default_visible: true }),
                 (PIN_CLOSE, "Close current", BarItemAdmission::Optional { default_visible: false }),
             ], None),
+            presets:           PresetBook::new(),
             root:              None,
             mounted:           None,
             provider:          None,
@@ -463,7 +475,7 @@ impl RecordsWorkspace {
         bar
     }
 
-    fn editor(&self) -> impl records_framework::core::composition::Mount<Output = (WidgetHandle<Flex>, ())> + use<> {
+    fn editor(&self) -> impl records_framework::core::composition::Mount<Output = (WidgetHandle<Flex>, Option<WidgetHandle<TextField>>)> + use<> {
         let record = self.active_record();
         let heading = record.map_or_else(|| "No open record".into(), |record| format!("{} / {}", record.caption, VIEWS[record.view.0 as usize]));
         let committed = record.map_or_else(String::new, |record| format!("Committed: {}", record.committed));
@@ -472,15 +484,15 @@ impl RecordsWorkspace {
         input.set_on_change(move |text| writer.set(text.to_owned()));
         let has_record = record.is_some();
         flex(
-            Flex::column().with_spacing(10.0),
+            Flex::column().with_spacing(10.0).with_align_items(Alignment::Stretch),
             build(move |scope| {
                 scope.mount(widget(Label::new(heading)))?;
                 scope.mount(widget(Label::new(committed)))?;
                 if has_record {
                     scope.mount(widget(Label::new("Draft value (unsaved changes refuse Close)")))?;
-                    scope.mount(widget(input).with_flex(FlexParams::fixed(34.0)))?;
+                    return scope.mount(widget(input).with_flex(FlexParams::fixed(34.0)).capture()).map(Some);
                 }
-                Ok(())
+                Ok(None)
             }),
         )
         .capture()
@@ -669,7 +681,6 @@ impl RecordsWorkspace {
         bar.set_active_tab(self.active.map(|id| TabId(id.0)));
         let close_buttons = self.records.iter().map(|record| (TabId(record.id.0), Self::document_close())).collect();
         let documents = document_tabs(bar, close_buttons).expect("authored Close membership");
-        let views = document_tabs(self.views(), Vec::new()).expect("ordinary vertical view strip");
         let add = self.values.command.writer();
         let reopen = self.values.command.writer();
         let theme = self.values.command.writer();
@@ -687,7 +698,14 @@ impl RecordsWorkspace {
             status: self.status_text(), inspection: self.inspection_text(), spacing,
         };
         let (application, _) = dropdown_menu_handle();
-        let editor = self.editor();
+        let (preset_menu, preset_sink) = dropdown_menu_handle();
+        let (preset_rows, preset_intents) = self.presets.menu();
+        let mut preset_menu = DropdownMenu::new(preset_menu, "Presets");
+        preset_menu.set_actions(preset_rows);
+        let preset_name = self.presets.active_label();
+        let pane = self.presets.active().arrangement.pane;
+        let work_recipe = self.work_area_content(pane, &app.theme);
+        let owner_root = self.root.as_ref().expect("mounted owner").clone();
         let root = tree.resolve_widget(self.root.as_ref().expect("mounted owner")).expect("live workspace owner");
         let (layout, mounted) = mount(
             tree,
@@ -695,7 +713,7 @@ impl RecordsWorkspace {
             flex(
                 Flex::column().with_spacing(spacing).with_align_items(Alignment::Stretch),
                 build(move |scope| {
-                    let (header, (application, (), (), (pinned_root, ((pinned_strip, ((), pinned_items)), pinned_customization)), ())) = scope.mount(
+                    let (header, (application, (), (), (pinned_root, ((pinned_strip, ((), pinned_items)), pinned_customization)), (), (preset_label, preset_menu))) = scope.mount(
                         flex(
                             Flex::row().with_spacing(spacing).with_align_items(Alignment::Center).with_wrap(),
                             (
@@ -720,10 +738,15 @@ impl RecordsWorkspace {
                                 )
                                 .capture(),
                                 widget(Button::with_text("Light / Dark").on_click(move || theme.set(Command::Theme))),
+                                flex(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center), (
+                                    widget(Label::new(preset_name)).capture(),
+                                    widget(preset_menu).with_flex(FlexParams::fixed(96.0)).capture(),
+                                )),
                             ),
                         )
                         .capture(),
                     )?;
+                    let (form_slot, ()) = scope.mount(flex(Flex::column().with_align_items(Alignment::Stretch), ()).capture())?;
                     let (deck, (category, (band_slot, (band_toolbar, band_controls)))) = scope.mount(
                         flex(
                             Flex::column().with_spacing(0.0).with_align_items(Alignment::Stretch),
@@ -740,19 +763,8 @@ impl RecordsWorkspace {
                         .capture(),
                     )?;
                     let documents = scope.mount(documents)?;
-                    let (body, (views, (slot, editor))) = scope.mount(
-                        flex(
-                            Flex::row().with_spacing(spacing),
-                            (
-                                views.with_flex(FlexParams::fixed(142.0)),
-                                flex(Flex::column(), build(move |scope| scope.mount(editor).map(|(editor, ())| editor)))
-                                    .with_flex(FlexParams::flexible(1.0))
-                                    .capture(),
-                            ),
-                        )
-                        .with_flex(FlexParams::flexible(1.0))
-                        .capture(),
-                    )?;
+                    let (split_slot, ()) = scope.mount(flex(Flex::column().with_align_items(Alignment::Stretch), ())
+                        .with_flex(FlexParams::flexible(1.0)).capture())?;
                     let status = scope.mount(
                         StatusBar::new(
                             bar_items(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
@@ -764,10 +776,10 @@ impl RecordsWorkspace {
                     )?;
                     Ok((
                         documents,
-                        views,
-                        body,
-                        slot,
-                        editor,
+                        split_slot,
+                        form_slot,
+                        preset_label,
+                        preset_menu,
                         category,
                         band_slot,
                         CommandBand {
@@ -794,10 +806,10 @@ impl RecordsWorkspace {
         .expect("ordinary retained records composition");
         let (
             documents,
-            views,
-            body,
-            slot,
-            editor,
+            split_slot,
+            form_slot,
+            preset_label,
+            preset_menu,
             category,
             band_slot,
             band,
@@ -807,14 +819,25 @@ impl RecordsWorkspace {
             header,
             deck,
         ) = mounted;
+        let work_area = Self::stage_work_area(tree, &split_slot, &split_slot, pane, work_recipe)
+            .expect("authored initial working area");
+        let WorkArea { branch: split_branch, content: WorkAreaContent { split, views, body, slot, editor, input, inspector } } = work_area;
+        let switcher = MountedSwitcher::new(preset_menu, preset_label, form_slot, preset_sink, preset_intents,
+            WorkspaceTarget { root: owner_root, slot: split_slot.clone(), provider: provider.clone() });
         let mounted = Mounted {
             header,
             deck,
             documents,
+            split_slot,
+            split_branch,
+            split,
             views,
             body,
             slot,
             editor,
+            input,
+            inspector,
+            switcher,
             layout,
             category,
             band_slot,
@@ -1070,6 +1093,7 @@ impl RecordsWorkspace {
         let entries = self.tabs_dirty.then(|| self.entries());
         let editor = self.content_dirty.then(|| self.editor());
         let readouts = self.readout_dirty.then(|| (self.status_text(), self.inspection_text()));
+        let inspector = self.readout_dirty.then(|| self.inspector_texts());
         let Some(tree) = cx.tree.as_deref_mut() else {
             return;
         };
@@ -1103,9 +1127,8 @@ impl RecordsWorkspace {
             self.tabs_dirty = false;
         }
         if let Some(editor) = editor {
-            mounted.editor = replace_single_child(tree, &mounted.body, &mounted.slot, &mounted.editor, editor)
-                .expect("checked editor replacement")
-                .0;
+            (mounted.editor, mounted.input) = replace_single_child(tree, &mounted.body, &mounted.slot, &mounted.editor, editor)
+                .expect("checked editor replacement");
             mounted
                 .views
                 .set_active_tab(
@@ -1119,6 +1142,10 @@ impl RecordsWorkspace {
             self.content_dirty = false;
         }
         if let Some((status, inspection)) = readouts {
+            let (record, detail, state) = inspector.expect("current inspector projection");
+            tree.set_label_text(&mounted.inspector.record, record).expect("retained inspector record");
+            tree.set_label_text(&mounted.inspector.detail, detail).expect("retained inspector detail");
+            tree.set_label_text(&mounted.inspector.state, state).expect("retained inspector state");
             if let Some(WorkspaceBarItem::Readout(handle)) = mounted.status_bar.item(INSPECTION) {
                 tree.set_label_text(handle, inspection).expect("retained inspection readout");
             }
@@ -1270,6 +1297,7 @@ impl Screen for RecordsWorkspace {
         }
         self.settle_bars(cx);
         self.project(cx);
+        self.settle_presets(cx);
         self.publish_actions(cx);
     }
     fn update(&mut self, tree: &mut WidgetTree) {

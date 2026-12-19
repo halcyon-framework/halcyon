@@ -285,10 +285,24 @@ where
 pub fn reconcile_bar_items<T>(
     tree: &mut WidgetTree,
     groups: &mut [(&mut MountedBarItems<T>, &[BarItemId])],
+    can_remove: impl FnMut(&WidgetTree, BarItemId, &T) -> bool,
+    factory: impl FnMut(BarItemId, &mut MountScope<'_>) -> Result<T, MountError>,
+    prepare: impl FnMut(&mut WidgetTree, BarItemId, &T) -> Result<(), BarCustomizationError>,
+) -> Result<bool, BarCustomizationError> {
+    reconcile_bar_items_with(tree, groups, can_remove, factory, prepare, |_| Ok(())).map(|(changed, ())| changed)
+}
+
+/// INV-HAL422-PREPARED-PARTICIPANT: prepare a disjoint ordinary branch after
+/// all bar candidates and child orders qualify, before retiring any old item.
+/// The companion cleans up its own candidates on error and owns no bar mutation.
+pub fn reconcile_bar_items_with<T, O>(
+    tree: &mut WidgetTree,
+    groups: &mut [(&mut MountedBarItems<T>, &[BarItemId])],
     mut can_remove: impl FnMut(&WidgetTree, BarItemId, &T) -> bool,
     mut factory: impl FnMut(BarItemId, &mut MountScope<'_>) -> Result<T, MountError>,
     mut prepare: impl FnMut(&mut WidgetTree, BarItemId, &T) -> Result<(), BarCustomizationError>,
-) -> Result<bool, BarCustomizationError> {
+    after_bar_prepared: impl FnOnce(&mut WidgetTree) -> Result<O, BarCustomizationError>,
+) -> Result<(bool, O), BarCustomizationError> {
     check_mount_phase()?;
     unique_ids(groups.iter().flat_map(|(group, _)| group.ids()))?;
     unique_ids(groups.iter().flat_map(|(_, desired)| desired.iter().copied()))?;
@@ -305,7 +319,7 @@ pub fn reconcile_bar_items<T>(
         }
     }
     if groups.iter().all(|(group, desired)| group.ids().eq(desired.iter().copied())) {
-        return Ok(false);
+        return after_bar_prepared(tree).map(|output| (false, output));
     }
     let mut candidates: Vec<Vec<BarItem<T>>> = (0..groups.len()).map(|_| Vec::new()).collect();
     let preparation = (|| {
@@ -343,10 +357,10 @@ pub fn reconcile_bar_items<T>(
             }
             orders.push(order);
         }
-        Ok(orders)
+        Ok((orders, after_bar_prepared(tree)?))
     })();
-    let orders = match preparation {
-        Ok(orders) => orders,
+    let (orders, companion) = match preparation {
+        Ok(prepared) => prepared,
         Err(error) => {
             for item in candidates.into_iter().flatten() {
                 if let Ok(node) = tree.resolve_widget(&item.root) {
@@ -370,7 +384,7 @@ pub fn reconcile_bar_items<T>(
             tree.remove_node(node);
         }
     }
-    Ok(true)
+    Ok((true, companion))
 }
 
 /// Ordinary start/end groups within a local horizontal Toolbar scroll owner.
@@ -839,5 +853,62 @@ mod tests {
         assert_eq!(end.ids().collect::<Vec<_>>(), end_target);
         assert!(start.get(BarItemId(3)).is_some());
         assert!(end.get(BarItemId(5)).is_some());
+    }
+
+    #[test]
+    fn hal423_bar_preparation_refusal_preserves_mounted_items() {
+        use crate::{core::theme::Theme, runtime::actions::{ActionExposure, ActionId, ActionKey, ActionTarget}};
+        use super::super::{remove_mounted_flex, try_mount_flex_under};
+        let mut tree = WidgetTree::new();
+        let parent = tree.create_root(Box::new(Flex::column()), None, 0);
+        let (disjoint, ()) = mount(&mut tree, parent, flex(Flex::column(), ()).capture()).unwrap();
+        let (retired_parent, ()) = mount(&mut tree, parent, flex(Flex::column(), ()).capture()).unwrap();
+        remove_mounted_flex(&mut tree, &retired_parent).unwrap();
+        let make = |id, scope: &mut MountScope<'_>| scope.mount(widget(Button::with_text(format!("Item {id:?}"))).capture());
+        let old = [BarItemId(1), BarItemId(2)];
+        let desired = [BarItemId(1), BarItemId(3)];
+        let mut group = mount(&mut tree, parent, bar_items(Flex::row(), old.to_vec(), make).unwrap()).unwrap();
+        let peer = group.get(old[0]).unwrap().clone();
+        let removed = group.get(old[1]).unwrap().clone();
+        let action = ActionExposure::new(ActionKey::unit(ActionId(71423)).request(()), ActionTarget::contextual());
+        let mut app = AppContext::new(Theme::light());
+        let prepared = RefCell::new(Vec::new());
+        let calls = Cell::new(0);
+        let result = reconcile_bar_items_with(&mut tree, &mut [(&mut group, &desired)], |_, _, _| true, make,
+            |tree, _, button| {
+                app.bind_action_button_handle(tree, button, action.clone()).unwrap();
+                prepared.borrow_mut().push(button.clone());
+                Ok(())
+            }, |tree| {
+                calls.set(calls.get() + 1);
+                assert!(tree.resolve_widget(&peer).is_ok() && tree.resolve_widget(&removed).is_ok());
+                assert_eq!(prepared.borrow().len(), 1);
+                assert!(tree.resolve_widget(&prepared.borrow()[0]).is_ok());
+                try_mount_flex_under(tree, &retired_parent, Flex::column(), |_, root| Ok::<_, BarCustomizationError>(root))
+            });
+        assert!(matches!(result, Err(BarCustomizationError::Access(_))));
+        assert_eq!(calls.get(), 1);
+        assert_eq!(group.ids().collect::<Vec<_>>(), old);
+        assert_eq!(group.get(old[0]), Some(&peer));
+        assert_eq!(group.get(old[1]), Some(&removed));
+        assert!(tree.resolve_widget(&prepared.borrow()[0]).is_err());
+        for (target, allow_remove) in [([old[0], old[0]], true), (desired, false)] {
+            let result = reconcile_bar_items_with(&mut tree, &mut [(&mut group, &target)], |_, _, _| allow_remove, make,
+                |_, _, _| panic!("early refusal cannot prepare an item"), |_| { calls.set(calls.get() + 1); Ok(()) });
+            assert!(result.is_err());
+            assert_eq!(calls.get(), 1);
+            assert_eq!(group.ids().collect::<Vec<_>>(), old);
+        }
+        assert_eq!(reconcile_bar_items_with(&mut tree, &mut [(&mut group, &old)], |_, _, _| true, make,
+            |_, _, _| panic!("unchanged group"), |_| { calls.set(calls.get() + 1); Ok(42) }).unwrap(), (false, 42));
+        let (changed, branch) = reconcile_bar_items_with(&mut tree, &mut [(&mut group, &desired)], |_, _, _| true, make,
+            |tree, _, button| { app.bind_action_button_handle(tree, button, action.clone()).unwrap(); Ok(()) },
+            |tree| { calls.set(calls.get() + 1); try_mount_flex_under(tree, &disjoint, Flex::column(), |_, root| Ok::<_, BarCustomizationError>(root)) }).unwrap();
+        assert!(changed);
+        assert_eq!(calls.get(), 3);
+        assert_eq!(group.ids().collect::<Vec<_>>(), desired);
+        assert_eq!(group.get(desired[0]), Some(&peer));
+        assert!(tree.resolve_widget(&removed).is_err());
+        assert!(tree.resolve_widget(&branch).is_ok());
     }
 }

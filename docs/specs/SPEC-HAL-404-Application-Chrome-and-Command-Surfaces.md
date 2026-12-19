@@ -1762,9 +1762,9 @@ design adoption is not implementation evidence.
 ## Desktop chrome and workspace draft family — 2026-12-12
 
 **Status: Family reference; authority is per specification.** All five were
-registered as Draft on 2026-12-12. HAL-420 sections 1–5 are now adopted through
-the scoped extension below; HAL-419 and HAL-421–423 remain Draft. Registration
-and adoption do not establish API availability or implementation conformance.
+registered as Draft on 2026-12-12. Adopted scope is stated in each specification
+and the scoped extensions below. Registration and adoption do not establish
+API availability or implementation conformance.
 
 The intended result is an application-composed compact working window with its
 own menus, command surfaces, document and view navigation, selectors, and
@@ -1853,3 +1853,16 @@ preference contract in PinnedCommands. Existing HAL-404 composition,
 action, value, focus, layout, and transient-surface owners remain unchanged.
 This adoption does not activate HAL-423 or establish a storage service,
 additional interaction profile, reorder editor or global bar authority.
+
+## Workspace preset adoption — 2026-12-19
+
+**Status: Binding, final bounded member of the desktop-chrome family.**
+HAL-423 revision 3 sections 1–5 are Accepted for the application-owned
+Records Workspace arrangement and its existing attached native-primary
+Screen owner. HAL-422 section 6 admits the shared bar preparation seam.
+HAL-267 sections 18–19 and HAL-408 sections 25–27 retain their existing
+placement, preference and dynamic-branch authority. Qualify the integrated
+workflow defined above with real named arrangements, retained records and
+drafts, local customization and reachable required controls. Adoption is
+not qualification. No document/session recovery, docking, configuration
+store or additional runtime/presentation profile is adopted.

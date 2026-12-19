@@ -153,7 +153,7 @@ mod bar_customization;
 pub use bar_customization::{
     BarCatalog, BarCatalogEntry, BarCustomization, BarCustomizationError, BarCustomizationIntent, BarCustomizationOccurrence,
     BarCustomizationRecipe, BarCustomizationRequest, BarItemAdmission, BarItemId, BarItemsRecipe, BarPreferences, MountedBarItems,
-    MountedStatusBar, StatusBar, bar_customization, bar_items, reconcile_bar_items,
+    MountedStatusBar, StatusBar, bar_customization, bar_items, reconcile_bar_items, reconcile_bar_items_with,
 };
 
 /// Mount one retained anchored body during the attached native primary base

@@ -42,13 +42,19 @@ fn flush(s: &mut Scenario) {
 }
 
 fn settle(s: &mut Scenario, time: &mut f64, width: f32, height: f32) -> RetainedSceneTestFrame {
+    let mut last_publication = None;
     for _ in 0..10 {
         *time += 0.1;
         s.frames.advance_transition_time(*time);
         flush(s);
         let frame = s.frame_once(width, height);
         if !frame.needs_next_frame && !s.frames.transition_layer.timeline().has_active_animations() {
-            return frame;
+            // Idle frame_once returns the cached root composition, which omits
+            // window popups appended to the actual published scene.
+            return if frame.scene_built { frame } else { last_publication.unwrap_or(frame) };
+        }
+        if frame.scene_built {
+            last_publication = Some(frame);
         }
     }
     panic!("HAL-422 ordinary publication did not settle");
@@ -114,7 +120,6 @@ fn wheel(s: &mut Scenario, point: Point, x: f32) {
     });
 }
 
-#[cfg(target_os = "macos")]
 fn reach_horizontal<W: Widget>(s: &mut Scenario, time: &mut f64, strip: &WidgetHandle<Toolbar>, control: &WidgetHandle<W>, width: u32, height: u32) {
     let node = s.f.tree.resolve_widget(control).unwrap();
     let geometry = s.f.tree.own_presentation_geometry(node, s.scale).unwrap();
@@ -759,6 +764,374 @@ fn hal422_reducer_membership_refuses_navigation_and_settles_connected_bar() {
     assert_eq!(workspace.preferences(true), accepted_pins);
 }
 
+use actual_example::{
+    presets::{COMPACT_PRESET, DEFAULT_PRESET, PanePreference, PresetError, PresetId, PresetIntent},
+    tests::{ObservedWorkspace, PresetControls},
+};
+use crate::widgets::{TabBar, TabId, split_pane::{SplitPane, SplitPaneSide}};
+
+fn open_preset_menu(s: &mut Scenario, workspace: &ObservedWorkspace, time: &mut f64, w: f32, h: f32) -> RetainedSceneTestFrame {
+    let menu = workspace.preset_controls().menu;
+    click(s, &menu);
+    let frame = settle(s, time, w, h);
+    assert!(s.f.tree.read_widget(&menu, crate::widgets::dropdown_menu::DropdownMenu::window_menu_open).unwrap());
+    frame
+}
+
+fn choose_open_preset(s: &mut Scenario, workspace: &ObservedWorkspace, intent: PresetIntent, time: &mut f64, w: f32, h: f32) {
+    for _ in 0..=workspace.preset_menu_position(intent) { s.key(KeyCode::Down); }
+    s.key(KeyCode::Enter);
+    settle(s, time, w, h);
+    assert!(!s.f.tree.read_widget(&workspace.preset_controls().menu, crate::widgets::dropdown_menu::DropdownMenu::window_menu_open).unwrap());
+}
+
+fn choose_preset(s: &mut Scenario, workspace: &ObservedWorkspace, intent: PresetIntent, time: &mut f64, w: f32, h: f32) {
+    open_preset_menu(s, workspace, time, w, h);
+    choose_open_preset(s, workspace, intent, time, w, h);
+}
+
+fn current_pane(s: &Scenario, workspace: &ObservedWorkspace) -> PanePreference {
+    s.f.tree.read_widget(&workspace.preset_controls().split, |pane| PanePreference {
+        placement: pane.placement(), ratios: pane.preferred_ratios().unwrap(),
+    }).unwrap()
+}
+
+fn assert_arrangement(s: &Scenario, workspace: &ObservedWorkspace, id: PresetId) {
+    let saved = workspace.saved_presets().into_iter().find(|preset| preset.id == id).unwrap();
+    assert_eq!(current_pane(s, workspace), saved.arrangement.pane);
+    assert_eq!(workspace.preferences(false), saved.arrangement.status);
+    assert_eq!(workspace.preferences(true), saved.arrangement.pinned);
+    assert_eq!(workspace.active_preset(), id);
+    assert_eq!(s.f.tree.read_widget(&workspace.preset_controls().label, |label| label.text.to_string()).unwrap(), format!("Workspace: {}", saved.name));
+    let controls = workspace.preset_controls();
+    let body = visible(s, &controls.body).unwrap();
+    if saved.arrangement.pane.placement.collapsed {
+        assert!(!s.f.tree.participates_in_frame(s.f.tree.resolve_widget(&controls.inspector).unwrap()));
+    } else {
+        let inspector = visible(s, &controls.inspector).unwrap();
+        match saved.arrangement.pane.placement.side {
+            SplitPaneSide::Left => assert!(inspector.right() <= body.x),
+            SplitPaneSide::Right => assert!(body.right() <= inspector.x),
+            SplitPaneSide::Bottom => assert!(body.bottom() <= inspector.y),
+        }
+    }
+}
+
+fn choose_tab(s: &mut Scenario, handle: &WidgetHandle<TabBar>, tab: TabId) {
+    let node = s.f.tree.resolve_widget(handle).unwrap();
+    let geometry = s.f.tree.own_presentation_geometry(node, s.scale).unwrap();
+    let local = s.f.tree.read_widget(handle, |bar| bar.primary_rect(tab)).unwrap().unwrap();
+    let rect = local.translate(geometry.rect.x - geometry.cumulative_scroll.0, geometry.rect.y - geometry.cumulative_scroll.1);
+    let point = rect.intersection(&geometry.clip).unwrap().intersection(&geometry.root_viewport).unwrap().center();
+    assert_eq!(s.f.tree.hit_test_for_routing_in_root(point.x, point.y, Some(s.f.root)).unwrap().0.widget_id, id(s, handle));
+    s.click(point);
+}
+
+fn select_view(s: &mut Scenario, workspace: &ObservedWorkspace, index: u32) {
+    let body = s.f.tree.resolve_widget(&workspace.preset_controls().body).unwrap();
+    let handle = s.f.tree.iter_nodes().find_map(|(node, _)| {
+        if s.f.tree.is_descendant_or_same(node, body) { s.f.tree.widget_handle::<TabBar>(node).ok() } else { None }
+    }).unwrap();
+    choose_tab(s, &handle, TabId(index));
+}
+
+fn select_record(s: &mut Scenario, workspace: &ObservedWorkspace, record: u32) {
+    let close = s.f.tree.resolve_widget(&workspace.document_close(record)).unwrap();
+    let tab = s.f.tree.widget_handle::<TabBar>(s.f.tree.parent(close).unwrap()).unwrap();
+    choose_tab(s, &tab, TabId(record));
+}
+
+fn edit_group_note(s: &mut Scenario, workspace: &ObservedWorkspace, text: &str, time: &mut f64, w: f32, h: f32) {
+    click(s, &workspace.preset_controls().details);
+    settle(s, time, w, h);
+    let occurrence = workspace.group_details().expect("actual open group details");
+    assert_eq!(occurrence.status(), PopoverStatus::Open);
+    let column = s.f.tree.iter_nodes().find_map(|(node, widget)| {
+        widget.widget.as_any().downcast_ref::<Label>().filter(|label| label.text.ends_with("— Group note"))?;
+        s.f.tree.parent(node)
+    }).unwrap();
+    let note = s.f.tree.children(column).into_iter().find_map(|node| s.f.tree.widget_handle::<TextField>(node).ok()).unwrap();
+    click(s, &note);
+    if s.f.domains.primary_state().keyboard_mode == KeyboardAuthorityMode::Navigation { s.key(KeyCode::Enter); }
+    text_input(s, text);
+    settle(s, time, w, h);
+    assert_eq!(s.f.tree.read_widget(&note, |field| field.text().to_owned()).unwrap(), text);
+    s.key(KeyCode::Escape);
+    settle(s, time, w, h);
+    if occurrence.status() == PopoverStatus::Open {
+        s.key(KeyCode::Escape);
+        settle(s, time, w, h);
+    }
+    assert!(matches!(occurrence.status(), PopoverStatus::Closed(_)));
+}
+
+fn begin_split_drag(s: &mut Scenario, controls: &PresetControls, side: SplitPaneSide, delta: f32) -> Point {
+    let body = visible(s, &controls.body).unwrap();
+    let inspector = visible(s, &controls.inspector).unwrap();
+    let point = match side {
+        SplitPaneSide::Left => Point::new((inspector.right() + body.x) * 0.5, body.center().y),
+        SplitPaneSide::Right => Point::new((body.right() + inspector.x) * 0.5, body.center().y),
+        SplitPaneSide::Bottom => Point::new(body.center().x, (body.bottom() + inspector.y) * 0.5),
+    };
+    assert_eq!(s.f.tree.hit_test_for_routing_in_root(point.x, point.y, Some(s.f.root)).unwrap().0.widget_id, id(s, &controls.split));
+    s.pointer(point, true);
+    assert!(s.f.tree.read_widget(&controls.split, SplitPane::is_resize_active).unwrap());
+    let (dx, dy) = if side == SplitPaneSide::Bottom { (0.0, delta) } else { (delta, 0.0) };
+    let moved = Point::new(point.x + dx, point.y + dy);
+    s.raw(RawInputEvent::PointerMoved { window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse, position: moved, delta: (dx, dy) });
+    moved
+}
+
+#[test]
+fn hal423_records_workspace_presets_settle_atomically() {
+    use actual_example::{PALETTE, PIN_APPLY, PIN_CLOSE, STATUS_APPLY, STATUS_READOUT, TOOL};
+    let mut s = Scenario::new();
+    s.f.app.context.window_views.bind_native_primary();
+    let workspace = ObservedWorkspace::new();
+    s.f.app.push_screen(Box::new(workspace.clone()));
+    s.f.app.rebuild_active_view(&mut s.f.tree);
+    let (w, h) = (1100.0, 850.0);
+    let mut time = 0.0;
+    settle(&mut s, &mut time, w, h);
+    assert_arrangement(&s, &workspace, DEFAULT_PRESET);
+    let initial = workspace.preset_controls();
+    let status = workspace.bar(false);
+    let pins = workspace.bar(true);
+    let tool = workspace.selector(TOOL).unwrap();
+    let apply = workspace.action(true, PIN_APPLY).unwrap();
+    let status_apply = workspace.action(false, STATUS_APPLY).unwrap();
+    let status_label = workspace.readout(STATUS_READOUT).unwrap();
+    for selector in [workspace.selector(PALETTE).unwrap(), tool.clone()] {
+        let rect = visible(&s, &selector).unwrap();
+        s.click(Point::new(rect.right() - 8.0, rect.center().y));
+        settle(&mut s, &mut time, w, h);
+    }
+    assert_eq!(workspace.modes(), (1, 1));
+    select_view(&mut s, &workspace, 1);
+    settle(&mut s, &mut time, w, h);
+    click(&mut s, &workspace.preset_controls().input.unwrap());
+    text_input(&mut s, " preserved draft λ");
+    settle(&mut s, &mut time, w, h);
+    click(&mut s, &workspace.document_close(1));
+    settle(&mut s, &mut time, w, h);
+    assert!(s.f.tree.read_widget(&status_label, |label| label.text.contains("Close refused: Record 1")).unwrap());
+    select_record(&mut s, &workspace, 2);
+    settle(&mut s, &mut time, w, h);
+    select_view(&mut s, &workspace, 2);
+    settle(&mut s, &mut time, w, h);
+    click(&mut s, &workspace.preset_controls().input.unwrap());
+    text_input(&mut s, " applied second");
+    settle(&mut s, &mut time, w, h);
+    click(&mut s, &apply);
+    settle(&mut s, &mut time, w, h);
+    assert_eq!(workspace.records().1[1].1, workspace.records().1[1].2);
+    select_record(&mut s, &workspace, 1);
+    settle(&mut s, &mut time, w, h);
+    let records = workspace.records();
+    assert_eq!(records.0, Some(1));
+    assert_eq!(records.1.len(), 2);
+    assert_eq!((records.1[0].3, records.1[1].3), (1, 2));
+    assert!(records.1[0].1.contains("preserved draft λ"));
+    assert_ne!(records.1[0].1, records.1[0].2);
+    edit_group_note(&mut s, &workspace, "Edit note", &mut time, w, h);
+    choose_tab(&mut s, &workspace.preset_controls().category, TabId(1));
+    settle(&mut s, &mut time, w, h);
+    edit_group_note(&mut s, &workspace, "Inspect note", &mut time, w, h);
+    let notes = workspace.notes();
+    assert_eq!(notes, ["Edit note", "Inspect note"]);
+
+    click(&mut s, &status.trigger);
+    settle(&mut s, &mut time, w, h);
+    toggle(&mut s, &workspace.popup(false, PALETTE).1.unwrap());
+    settle(&mut s, &mut time, w, h);
+    s.key(KeyCode::Escape);
+    settle(&mut s, &mut time, w, h);
+    click(&mut s, &pins.trigger);
+    settle(&mut s, &mut time, w, h);
+    toggle(&mut s, &workspace.popup(true, PIN_CLOSE).1.unwrap());
+    settle(&mut s, &mut time, w, h);
+    s.key(KeyCode::Escape);
+    settle(&mut s, &mut time, w, h);
+    choose_preset(&mut s, &workspace, PresetIntent::Place(SplitPaneSide::Left), &mut time, w, h);
+    let left = workspace.preset_controls();
+    assert_eq!(left.split, initial.split);
+    assert_eq!(left.inspector, initial.inspector);
+    let before = current_pane(&s, &workspace);
+    let before_extent = visible(&s, &left.body).unwrap().width;
+    let moved = begin_split_drag(&mut s, &left, SplitPaneSide::Left, 65.0);
+    settle(&mut s, &mut time, w, h);
+    assert!((visible(&s, &left.body).unwrap().width - before_extent).abs() > 20.0);
+    assert_eq!(current_pane(&s, &workspace), before);
+    let preview = workspace.capture_on_update("Settled during preview");
+    flush(&mut s);
+    let preview_id = preview.borrow_mut().take().unwrap().unwrap();
+    assert_eq!(workspace.saved_presets().iter().find(|preset| preset.id == preview_id).unwrap().arrangement.pane, before);
+    assert!(s.f.tree.read_widget(&left.split, SplitPane::is_resize_active).unwrap());
+    let active_refusal = workspace.apply_on_update(left.target.clone(), DEFAULT_PRESET, |_| panic!("active resize must refuse before preparation"));
+    flush(&mut s);
+    assert!(matches!(active_refusal.borrow_mut().take().unwrap(), Err(PresetError::ActiveResize)));
+    assert_eq!(workspace.active_preset(), DEFAULT_PRESET);
+    s.pointer(moved, false);
+    settle(&mut s, &mut time, w, h);
+    let left_pane = current_pane(&s, &workspace);
+    assert_ne!(left_pane.ratios.horizontal(), before.ratios.horizontal());
+    assert_eq!(left_pane.ratios.vertical(), before.ratios.vertical());
+
+    choose_preset(&mut s, &workspace, PresetIntent::Capture, &mut time, w, h);
+    let form = workspace.name_controls().unwrap();
+    click(&mut s, &form.input);
+    text_input(&mut s, "Default");
+    click(&mut s, &form.capture);
+    settle(&mut s, &mut time, w, h);
+    assert_eq!(s.f.tree.read_widget(&form.input, |input| input.text().to_owned()).unwrap(), "Default");
+    assert!(s.f.tree.read_widget(&form.message, |label| label.text.contains("already saved")).unwrap());
+    click(&mut s, &form.input);
+    s.key(KeyCode::End);
+    text_input(&mut s, " left");
+    click(&mut s, &form.capture);
+    settle(&mut s, &mut time, w, h);
+    assert!(workspace.name_controls().is_none());
+    let first = workspace.saved_presets().last().unwrap().clone();
+    assert_eq!(first.name, "Default left");
+    assert_eq!(first.arrangement.pane, left_pane);
+    assert_eq!(workspace.active_preset(), DEFAULT_PRESET);
+    let retired_parent = form.root;
+    assert!(s.f.tree.resolve_widget(&retired_parent).is_err());
+
+    choose_preset(&mut s, &workspace, PresetIntent::Place(SplitPaneSide::Bottom), &mut time, w, h);
+    let moved = begin_split_drag(&mut s, &workspace.preset_controls(), SplitPaneSide::Bottom, -48.0);
+    s.pointer(moved, false);
+    settle(&mut s, &mut time, w, h);
+    choose_preset(&mut s, &workspace, PresetIntent::Collapse(true), &mut time, w, h);
+    assert!(!s.f.tree.participates_in_frame(s.f.tree.resolve_widget(&initial.inspector).unwrap()));
+    click(&mut s, &status.trigger);
+    settle(&mut s, &mut time, w, h);
+    click(&mut s, &workspace.popup(false, PALETTE).2);
+    settle(&mut s, &mut time, w, h);
+    s.key(KeyCode::Escape);
+    settle(&mut s, &mut time, w, h);
+    click(&mut s, &pins.trigger);
+    settle(&mut s, &mut time, w, h);
+    toggle(&mut s, &workspace.popup(true, PIN_CLOSE).1.unwrap());
+    settle(&mut s, &mut time, w, h);
+    s.key(KeyCode::Escape);
+    settle(&mut s, &mut time, w, h);
+    choose_preset(&mut s, &workspace, PresetIntent::Capture, &mut time, w, h);
+    let form = workspace.name_controls().unwrap();
+    click(&mut s, &form.input);
+    text_input(&mut s, "Bottom focus");
+    click(&mut s, &form.capture);
+    settle(&mut s, &mut time, w, h);
+    assert!(workspace.name_controls().is_none());
+    let second = workspace.saved_presets().last().unwrap().clone();
+    assert_eq!(second.name, "Bottom focus");
+    assert_ne!(first.arrangement, second.arrangement);
+    assert_eq!(workspace.active_preset(), DEFAULT_PRESET);
+    let old = workspace.preset_controls();
+    let palette = workspace.selector(PALETTE).unwrap();
+    let saved = workspace.saved_presets();
+    let old_status = workspace.bar(false).ids;
+    let old_pins = workspace.bar(true).ids;
+    let old_nodes: std::collections::HashSet<_> = s.f.tree.iter_nodes().map(|(_, node)| node.id).collect();
+    let wrong = workspace.apply_on_update(workspace.target_with_slot(retired_parent.clone()), first.id, |_| panic!("stale target reached preparation"));
+    flush(&mut s);
+    assert!(matches!(wrong.borrow_mut().take().unwrap(), Err(PresetError::StaleTarget)));
+
+    // At the real companion cut the bar addition is already mounted and
+    // enrolled. Its exact concrete lifetime must retire on the parent refusal.
+    let candidates = Rc::new(RefCell::new(Vec::new()));
+    let observed = candidates.clone();
+    let prior = old_nodes.clone();
+    let old_branch = old.branch.clone();
+    let refusal = workspace.apply_on_update(old.target.clone(), first.id, move |tree| {
+        assert!(tree.resolve_widget(&old_branch).is_ok());
+        for (node, widget) in tree.iter_nodes().filter(|(_, widget)| !prior.contains(&widget.id)) {
+            if let Ok(button) = tree.widget_handle::<Button>(node) {
+                observed.borrow_mut().push((button, tree.concrete_mount(widget.id).unwrap()));
+            }
+        }
+        assert_eq!(observed.borrow().len(), 1, "actual new pinned Close candidate at companion admission");
+        retired_parent
+    });
+    flush(&mut s);
+    assert!(matches!(refusal.borrow_mut().take().unwrap(), Err(PresetError::Bar(BarCustomizationError::Access(_)))));
+    assert!(candidates.borrow().iter().all(|(button, mount)| s.f.tree.resolve_widget(button).is_err() && !mount.is_live()));
+    assert_eq!(s.f.tree.iter_nodes().map(|(_, node)| node.id).collect::<std::collections::HashSet<_>>(), old_nodes);
+    assert_eq!(workspace.preset_controls().split, old.split);
+    assert_eq!(workspace.preset_controls().input, old.input);
+    assert_eq!(workspace.bar(false).ids, old_status);
+    assert_eq!(workspace.bar(true).ids, old_pins);
+    assert_eq!(workspace.selector(PALETTE), Some(palette.clone()));
+    assert_eq!(workspace.action(true, PIN_APPLY), Some(apply.clone()));
+    assert_eq!(workspace.preferences(false), second.arrangement.status);
+    assert_eq!(workspace.preferences(true), second.arrangement.pinned);
+    assert_eq!(workspace.saved_presets(), saved);
+    assert_eq!(workspace.active_preset(), DEFAULT_PRESET);
+    assert_eq!(workspace.records(), records);
+    assert_eq!(current_pane(&s, &workspace), second.arrangement.pane);
+    assert_eq!(s.f.tree.read_widget(&old.label, |label| label.text.to_string()).unwrap(), "Workspace: Default");
+    println!("HAL423 real late branch refusal retired {} prepared action candidate(s)", candidates.borrow().len());
+
+    choose_preset(&mut s, &workspace, PresetIntent::Apply(first.id), &mut time, w, h);
+    assert_arrangement(&s, &workspace, first.id);
+    assert!(s.f.tree.resolve_widget(&old.branch).is_err());
+    assert!(s.f.tree.resolve_widget(&old.input.unwrap()).is_err());
+    assert!(s.f.tree.resolve_widget(&palette).is_err());
+    assert_eq!(workspace.selector(TOOL), Some(tool.clone()));
+    assert_eq!(workspace.action(false, STATUS_APPLY), Some(status_apply.clone()));
+    assert_eq!(workspace.readout(STATUS_READOUT), Some(status_label.clone()));
+    assert_eq!(workspace.action(true, PIN_APPLY), Some(apply.clone()));
+    let retried = workspace.preset_controls();
+    let close = workspace.action(true, PIN_CLOSE).unwrap();
+    assert_ne!(close, candidates.borrow()[0].0);
+    assert!(s.f.tree.read_widget(&status_label, |label| label.text.contains("Applied draft to Record 2")).unwrap());
+    click(&mut s, &close);
+    settle(&mut s, &mut time, w, h);
+    assert_eq!(workspace.records(), records, "the fresh pinned Close keeps the qualified dirty-record refusal");
+    assert!(s.f.tree.read_widget(&status_label, |label| label.text.contains("Close refused: Record 1")).unwrap());
+    choose_preset(&mut s, &workspace, PresetIntent::Apply(first.id), &mut time, w, h);
+    assert_eq!(workspace.preset_controls().branch, retried.branch);
+    assert_eq!(workspace.action(true, PIN_CLOSE), Some(close));
+    for intent in [PresetIntent::Apply(second.id), PresetIntent::RestoreDefault] {
+        choose_preset(&mut s, &workspace, intent, &mut time, w, h);
+        let id = if intent == PresetIntent::RestoreDefault { DEFAULT_PRESET } else { second.id };
+        assert_arrangement(&s, &workspace, id);
+        assert_eq!(workspace.records(), records);
+        assert_eq!(workspace.notes(), notes);
+        assert_eq!(workspace.modes(), (1, 1));
+        assert_eq!(s.f.tree.read_widget(&workspace.preset_controls().input.unwrap(), |field| field.text().to_owned()).unwrap(), records.1[0].1);
+        assert_eq!(workspace.bar(false).trigger, status.trigger);
+        assert_eq!(workspace.bar(true).trigger, pins.trigger);
+        assert_eq!(workspace.preset_controls().menu, initial.menu);
+    }
+    let preference = current_pane(&s, &workspace);
+    let controls = workspace.preset_controls();
+    let fraction = |s: &Scenario| {
+        let body = visible(s, &controls.body).unwrap().width;
+        let inspector = visible(s, &controls.inspector).unwrap().width;
+        body / (body + inspector)
+    };
+    let wide_fraction = fraction(&s);
+    settle(&mut s, &mut time, 380.0, h);
+    assert_arrangement(&s, &workspace, DEFAULT_PRESET);
+    assert!((fraction(&s) - wide_fraction).abs() > 0.02, "actual narrow allocation clamps the retained preference");
+    reach_horizontal(&mut s, &mut time, &status.strip, &status_apply, 380, 850);
+    assert!(visible(&s, &status.trigger).is_some() && visible(&s, &pins.trigger).is_some());
+    assert!(visible(&s, &workspace.preset_controls().menu).is_some());
+    select_view(&mut s, &workspace, 6);
+    settle(&mut s, &mut time, 380.0, h);
+    assert_eq!(workspace.records().1[0].3, 6);
+    assert_eq!(workspace.records().1[0].1, records.1[0].1);
+    select_view(&mut s, &workspace, records.1[0].3);
+    settle(&mut s, &mut time, 380.0, h);
+    settle(&mut s, &mut time, w, h);
+    assert_eq!(current_pane(&s, &workspace), preference);
+    assert!((fraction(&s) - wide_fraction).abs() < 0.005);
+    assert_eq!(workspace.saved_presets(), saved);
+    assert_eq!(workspace.records(), records);
+    println!("HAL423 real named arrangements, settled preview and retained drafts: {:?}, {:?}", first.arrangement.pane, second.arrangement.pane);
+}
+
 #[cfg(target_os = "macos")]
 fn capture_frame(s: &mut Scenario, time: &mut f64, frames: &mut Vec<(String, u32, u32, RetainedSceneTestFrame)>, name: &str, width: u32, height: u32) {
     let scene = settle(s, time, width as f32, height as f32);
@@ -769,6 +1142,7 @@ fn capture_frame(s: &mut Scenario, time: &mut f64, frames: &mut Vec<(String, u32
 pub(crate) fn hal422_render_witness(theme: Theme, full_workflow: bool) -> BarGpuWitness {
     use actual_example::{INSPECTION, PALETTE, PIN_APPLY, PIN_CLOSE, STATUS_APPLY, STATUS_READOUT, TOOL, tests::ObservedWorkspace};
     let mut s = Scenario::new();
+    s.f.app.context.window_views.bind_native_primary();
     s.f.app.context.theme = theme;
     let workspace = ObservedWorkspace::new();
     s.f.app.push_screen(Box::new(workspace.clone()));
@@ -960,5 +1334,39 @@ pub(crate) fn hal422_render_witness(theme: Theme, full_workflow: bool) -> BarGpu
     assert_eq!(workspace.records(), expected);
     assert_eq!(workspace.preferences(true), pinned_preferences);
     println!("HAL422 actual workspace {wide}/{narrow}: pinned scroll {pinned_scroll}, status scroll {before} -> {after}, retained Tool/Apply and independent preferences");
+
+    // Continue the same actual ordinary renderer consumer through the named
+    // switcher and form, then render the new pane geometry in both allocations.
+    let menu = open_preset_menu(&mut s, &workspace, &mut time, narrow as f32, height as f32);
+    assert!(menu.scene_built && menu.scene_root.len() > 1, "actual window menu contribution in the published frame");
+    frames.push(("presets-menu".into(), narrow, height, menu));
+    choose_open_preset(&mut s, &workspace, PresetIntent::Capture, &mut time, narrow as f32, height as f32);
+    let form = workspace.name_controls().unwrap();
+    click(&mut s, &form.input);
+    text_input(&mut s, "Default");
+    click(&mut s, &form.capture);
+    capture_frame(&mut s, &mut time, &mut frames, "presets-name-refused", narrow, height);
+    assert!(s.f.tree.read_widget(&form.message, |label| label.text.contains("already saved")).unwrap());
+    click(&mut s, &form.cancel);
+    settle(&mut s, &mut time, narrow as f32, height as f32);
+    choose_preset(&mut s, &workspace, PresetIntent::Apply(COMPACT_PRESET), &mut time, narrow as f32, height as f32);
+    assert_arrangement(&s, &workspace, COMPACT_PRESET);
+    reach_horizontal(&mut s, &mut time, &status.strip, &status_apply, narrow, height);
+    capture_frame(&mut s, &mut time, &mut frames, "presets-compact", narrow, height);
+    capture_frame(&mut s, &mut time, &mut frames, "presets-compact", wide, height);
+    assert_arrangement(&s, &workspace, COMPACT_PRESET);
+    let menu = open_preset_menu(&mut s, &workspace, &mut time, wide as f32, height as f32);
+    assert!(menu.scene_built && menu.scene_root.len() > 1, "actual window menu contribution in the published frame");
+    frames.push(("presets-menu".into(), wide, height, menu));
+    choose_open_preset(&mut s, &workspace, PresetIntent::Place(SplitPaneSide::Bottom), &mut time, wide as f32, height as f32);
+    choose_preset(&mut s, &workspace, PresetIntent::Collapse(true), &mut time, wide as f32, height as f32);
+    choose_preset(&mut s, &workspace, PresetIntent::Collapse(false), &mut time, wide as f32, height as f32);
+    capture_frame(&mut s, &mut time, &mut frames, "presets-inspector-bottom", wide, height);
+    assert_eq!(current_pane(&s, &workspace).placement.side, SplitPaneSide::Bottom);
+    assert_eq!(workspace.active_preset(), COMPACT_PRESET);
+    choose_preset(&mut s, &workspace, PresetIntent::RestoreDefault, &mut time, wide as f32, height as f32);
+    capture_frame(&mut s, &mut time, &mut frames, "presets-restored", wide, height);
+    assert_arrangement(&s, &workspace, DEFAULT_PRESET);
+    assert_eq!(workspace.records(), expected);
     BarGpuWitness { _tree: s.f.tree, frames }
 }

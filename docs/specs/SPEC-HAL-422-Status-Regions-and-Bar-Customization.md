@@ -161,3 +161,33 @@ existing action identity, availability, target and applicable scope, even
 when separately exposed in other bars or menus. Passive readouts have no
 action. Neither composition creates a domain command, value, focus,
 persistence, storage or global customization authority.
+
+## 6. Prepared local projection participant
+
+**Status:** Accepted additive composition seam for HAL-423. Sections 1–5
+remain unchanged.
+
+**INV-HAL422-PREPARED-PARTICIPANT.** The existing `reconcile_bar_items`
+algorithm admits a synchronous scoped companion preparation, through
+`reconcile_bar_items_with<T, O>` in the same composition module. Its first
+five arguments are identical to `reconcile_bar_items<T>`; the sixth is
+`after_bar_prepared: impl FnOnce(&mut WidgetTree) -> Result<O, BarCustomizationError>`.
+It returns `Result<(bool, O), BarCustomizationError>`, with the same changed
+boolean as the existing function. After all candidate item mounts, binding
+preparation and exact child-order qualification succeed, invoke this companion
+exactly once, including when bar membership is unchanged. Before that call
+no old item has been reordered, retired or replaced and no preference has
+been published. An earlier refusal never invokes it. On companion refusal
+remove only the candidate bar items through the existing teardown. The
+companion is responsible for checked cleanup of its own disjoint candidates
+on error. On success reuse the existing qualified, non-fallible bar
+publication path and return its owned result. The application completes the
+disjoint projection and publishes its own preferences in that same update.
+
+The companion may prepare only its own disjoint ordinary branch and may not
+alter the qualified bar groups, run layout/input, invoke unrelated callbacks
+or publish any independently visible or external effect. No plan, token or
+borrow escapes the synchronous call. The original `reconcile_bar_items` is
+the same algorithm with a trivially successful companion; existing HAL-422
+request and failure semantics are unchanged. This is not a generic
+transaction/rollback service or a new phase, action or preference owner.

@@ -169,10 +169,80 @@ fn apply_freezes_current_record_and_preserves_explicit_close_and_pending_view_ow
     assert_eq!(screen.evaluate_action(&CLOSE.request(()), None), ActionClaim::Rejected(ActionRefusal::BlockedContext));
 }
 
+#[test]
+fn hal423_presets_validate_and_capture() {
+    use records_framework::widgets::split_pane::{SplitPanePlacement, SplitPaneSide};
+    use std::collections::BTreeMap;
+    let mut screen = RecordsWorkspace::new();
+    let authored = screen.presets.active().clone();
+    let compact = screen.presets.get(COMPACT_PRESET).unwrap().clone();
+    assert_ne!(authored.arrangement, compact.arrangement);
+    let placement = SplitPanePlacement { side: SplitPaneSide::Bottom, collapsed: true };
+    for (x, y) in [(f32::NAN, 0.6), (0.5, f32::INFINITY), (-0.1, 0.5), (0.5, 1.1)] {
+        assert!(matches!(PanePreference::new(placement, x, y), Err(PresetError::InvalidRatios)));
+    }
+    let pane = PanePreference::new(placement, 0.0, 1.0).unwrap();
+    let status = BarPreferences::new(BTreeMap::from([(PALETTE, false), (STATUS_READOUT, false), (BarItemId(999), true)]));
+    let pinned = BarPreferences::new(BTreeMap::from([(PIN_CLOSE, true)]));
+    let bars = [(BarKey::Status, status.clone()), (BarKey::Pinned, pinned.clone())];
+    assert!(matches!(Arrangement::new([], bars.clone()), Err(PresetError::InvalidInventory)));
+    assert!(Arrangement::new([(PaneKey::Inspector, pane); 2], bars.clone()).is_err());
+    assert!(Arrangement::new([(PaneKey::Inspector, pane)], [bars[0].clone()]).is_err());
+    assert!(Arrangement::new([(PaneKey::Inspector, pane)], [bars[0].clone(), bars[0].clone(), bars[1].clone()]).is_err());
+    let arrangement = Arrangement::new([(PaneKey::Inspector, pane)], bars).unwrap();
+    assert!(matches!(screen.presets.capture("  ", arrangement.clone()), Err(PresetError::EmptyName)));
+    assert!(matches!(screen.presets.capture(" Default ", arrangement.clone()), Err(PresetError::NameConflict)));
+    let id = screen.presets.capture(" Review ", arrangement.clone()).unwrap();
+    assert_eq!(screen.presets.get(id).unwrap().name, "Review");
+    assert_eq!(screen.presets.get(id).unwrap().arrangement, arrangement);
+    assert!(matches!(screen.presets.capture("Review", compact.arrangement.clone()), Err(PresetError::NameConflict)));
+    let other = screen.presets.capture("Another", compact.arrangement.clone()).unwrap();
+    assert_ne!(id, other);
+    assert!(matches!(screen.presets.get(PresetId(u32::MAX)), Err(PresetError::UnknownPreset)));
+    let resolved = screen.status_settings.catalog.resolve(&arrangement.status);
+    assert_eq!(resolved, vec![STATUS_READOUT, TOOL, INSPECTION, STATUS_APPLY]);
+    assert_eq!(screen.pinned_settings.catalog.resolve(&arrangement.pinned), vec![PIN_APPLY, PIN_CLOSE]);
+    screen.status_settings.preferences = compact.arrangement.status.clone();
+    screen.pinned_settings.preferences = compact.arrangement.pinned.clone();
+    assert_eq!(screen.status_settings.catalog.resolve(&arrangement.status), resolved);
+    assert_eq!(screen.presets.get(id).unwrap().arrangement.status.overrides().get(&BarItemId(999)), Some(&true));
+    let mut entries = screen.status_settings.catalog.entries().to_vec();
+    entries.push(BarCatalogEntry { id: BarItemId(1000), name: "New optional".into(), admission: BarItemAdmission::Optional { default_visible: true } });
+    assert!(BarCatalog::new(entries).unwrap().resolve(&arrangement.status).contains(&BarItemId(1000)));
+    assert_eq!(screen.presets.active(), &authored);
+    assert_eq!(screen.presets.get(COMPACT_PRESET).unwrap(), &compact);
+    assert_eq!(Arrangement::new([(PaneKey::Inspector, arrangement.pane)], [(BarKey::Pinned, pinned), (BarKey::Status, status)]).unwrap(), arrangement);
+}
+
 // The internal native-primary fixture and the public example-test target both
 // observe this same real Screen; there is no replacement application model.
+type OwnerProbe = Box<dyn FnOnce(&mut RecordsWorkspace, &mut ScreenContext<'_>)>;
 #[derive(Clone)]
-pub(crate) struct ObservedWorkspace(IntentOwner<IntentCell<RecordsWorkspace>>);
+pub(crate) struct ObservedWorkspace(IntentOwner<IntentCell<RecordsWorkspace>>, IntentOwner<IntentCell<Option<OwnerProbe>>>);
+
+#[allow(dead_code)]
+pub(crate) struct PresetControls {
+    pub target: WorkspaceTarget,
+    pub menu: WidgetHandle<DropdownMenu>,
+    pub label: WidgetHandle<Label>,
+    pub branch: WidgetHandle<Flex>,
+    pub slot: WidgetHandle<Flex>,
+    pub split: WidgetHandle<records_framework::widgets::split_pane::SplitPane>,
+    pub body: WidgetHandle<Flex>,
+    pub inspector: WidgetHandle<records_framework::widgets::panel::Panel>,
+    pub input: Option<WidgetHandle<TextField>>,
+    pub category: WidgetHandle<TabBar>,
+    pub details: WidgetHandle<Button>,
+}
+
+#[allow(dead_code)]
+pub(crate) struct NameControls {
+    pub root: WidgetHandle<Flex>,
+    pub input: WidgetHandle<TextField>,
+    pub capture: WidgetHandle<Button>,
+    pub cancel: WidgetHandle<Button>,
+    pub message: WidgetHandle<Label>,
+}
 
 #[allow(dead_code)]
 pub(crate) struct BarControls {
@@ -185,7 +255,7 @@ pub(crate) struct BarControls {
 #[allow(dead_code)]
 impl ObservedWorkspace {
     pub(crate) fn new() -> Self {
-        Self(IntentOwner::new(IntentCell::new(RecordsWorkspace::new())))
+        Self(IntentOwner::new(IntentCell::new(RecordsWorkspace::new())), IntentOwner::new(IntentCell::new(None)))
     }
 
     fn with_bar<R>(&self, pinned: bool, read: impl FnOnce(&WorkspaceBar) -> R) -> R {
@@ -244,6 +314,65 @@ impl ObservedWorkspace {
     pub(crate) fn editor(&self) -> WidgetHandle<Flex> {
         self.0.borrow().mounted.as_ref().unwrap().editor.clone()
     }
+
+    pub(crate) fn preset_controls(&self) -> PresetControls {
+        let state = self.0.borrow();
+        let mounted = state.mounted.as_ref().unwrap();
+        PresetControls { target: mounted.switcher.target.clone(), menu: mounted.switcher.menu.clone(), label: mounted.switcher.label.clone(),
+            branch: mounted.split_branch.clone(), slot: mounted.split_slot.clone(), split: mounted.split.clone(), body: mounted.body.clone(), inspector: mounted.inspector.root.clone(),
+            input: mounted.input.clone(), category: mounted.category.clone(), details: mounted.band.controls.details.clone() }
+    }
+
+    pub(crate) fn name_controls(&self) -> Option<NameControls> {
+        let state = self.0.borrow();
+        state.mounted.as_ref().unwrap().switcher.form.as_ref().map(|form| NameControls {
+            root: form.root.clone(), input: form.input.clone(), capture: form.capture.clone(), cancel: form.cancel.clone(), message: form.message.clone(),
+        })
+    }
+
+    pub(crate) fn document_close(&self, id: u32) -> WidgetHandle<Button> {
+        self.0.borrow().mounted.as_ref().unwrap().documents.close_handle(TabId(id)).unwrap()
+    }
+
+    pub(crate) fn saved_presets(&self) -> Vec<WorkspacePreset> { self.0.borrow().presets.saved.clone() }
+    pub(crate) fn active_preset(&self) -> PresetId { self.0.borrow().presets.active().id }
+    pub(crate) fn notes(&self) -> [String; 2] { self.0.borrow().group_notes.clone() }
+    pub(crate) fn group_details(&self) -> Option<PopoverHandle> { self.0.borrow().group_details.as_ref().map(|body| body.handle.clone()) }
+
+    pub(crate) fn preset_menu_position(&self, intent: PresetIntent) -> usize {
+        let state = self.0.borrow();
+        let (items, _) = state.presets.menu();
+        let switcher = &state.mounted.as_ref().unwrap().switcher;
+        items.iter().filter_map(|item| match item { MenuItem::ActionRow { id, .. } => switcher.intents.get(id), _ => None })
+            .position(|candidate| *candidate == intent).expect("actual offered preset row")
+    }
+
+    pub(crate) fn target_with_slot(&self, slot: WidgetHandle<Flex>) -> WorkspaceTarget {
+        WorkspaceTarget { slot, ..self.preset_controls().target }
+    }
+
+    // Test-only observation through the existing actual Screen reducer.
+    pub(crate) fn capture_on_update(&self, name: &str) -> IntentOwner<IntentCell<Option<Result<PresetId, PresetError>>>> {
+        let result = IntentOwner::new(IntentCell::new(None));
+        let output = result.clone();
+        let name = name.to_owned();
+        let target = self.preset_controls().target;
+        assert!(self.1.borrow_mut().replace(Box::new(move |state, cx| {
+            let provider = cx.action_provider().expect("actual preset owner update");
+            *output.borrow_mut() = Some(state.capture_named(cx.tree.as_deref_mut().unwrap(), &provider, &target, &name));
+        })).is_none());
+        result
+    }
+
+    pub(crate) fn apply_on_update(&self, target: WorkspaceTarget, id: PresetId,
+        parent: impl FnOnce(&WidgetTree) -> WidgetHandle<Flex> + 'static) -> IntentOwner<IntentCell<Option<Result<(), PresetError>>>> {
+        let result = IntentOwner::new(IntentCell::new(None));
+        let output = result.clone();
+        assert!(self.1.borrow_mut().replace(Box::new(move |state, cx| {
+            *output.borrow_mut() = Some(state.apply_preset_at(cx, &target, id, parent));
+        })).is_none());
+        result
+    }
 }
 
 impl Screen for ObservedWorkspace {
@@ -263,7 +392,12 @@ impl Screen for ObservedWorkspace {
         self.0.borrow_mut().execute_action(cx, request, subject)
     }
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-        self.0.borrow_mut().flush_pending_actions(cx);
+        let mut state = self.0.borrow_mut();
+        state.flush_pending_actions(cx);
+        if let Some(probe) = self.1.borrow_mut().take() {
+            probe(&mut state, cx);
+            state.publish_actions(cx);
+        }
     }
     fn update(&mut self, tree: &mut WidgetTree) {
         self.0.borrow_mut().update(tree);

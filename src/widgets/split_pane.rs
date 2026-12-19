@@ -292,6 +292,11 @@ impl SplitPane {
         SplitPaneRatios::new(self.horizontal_ratio, self.vertical_ratio)
     }
 
+    /// Whether the existing divider resize transaction is active.
+    pub fn is_resize_active(&self) -> bool {
+        self.drag_state.is_some()
+    }
+
     pub fn leading_min(mut self, min: f32) -> Self {
         self.leading_min = min;
         self

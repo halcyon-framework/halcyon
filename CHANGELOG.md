@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.282.0-beta] - 2026-12-19
+
+- **Workspace presets** - Capture and recall named arrangements in Records Workspace, including the inspector's settled side, collapse and split preferences and the two independent bar preferences. Prepare replacement split and bar mounts together through the scoped bar companion, retaining records, drafts, views and unaffected controls on success or refusal.
+
 ## [0.281.1-beta] - 2026-12-19
 
 - **Bar customization** - Refuse preference requests during a pending rebuild of the owning native primary Screen, without blocking requests because of unrelated window navigation or changing existing Popover opening and closing authority.
