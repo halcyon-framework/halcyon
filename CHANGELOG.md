@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.281.0-beta] - 2026-12-19
+
+- **Status regions and local bar customization** - Compose real retained status controls and independently configurable pinned commands with typed bar-local preferences, stable customization triggers, ordinary anchored controls, and local overflow scrolling. Accepted visibility changes retain unaffected mounts and preserve the existing value and action owners.
+
 - **Choice presentation and associated actions** - Add ordered passive ComboBox marks on the current option projection, and a reusable ordinary ChoiceActionPopover with distinct mounted choice/action controls and exact occurrence-qualified requests. The shared Toolbar example preserves resolver, value and action ownership.
 
 - Direct scene painting can now consume current window/domain appearance facts through `paint_tree_with_appearance`, while `paint_tree` remains source-compatible.

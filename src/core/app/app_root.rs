@@ -1104,6 +1104,9 @@ impl AppRoot {
         self.begin_action_settlement(false);
         if let Some(mut entry) = self.screens.pop_entry() {
             {
+                let _bar_membership = self.base_screen_node
+                    .filter(|base| entry.mounted_node == Some(*base))
+                    .and_then(|base| super::anchored_popover::bar_reducer_scope(self, tree, base, &entry.action_lifetime));
                 let mut cx = ScreenContext {
                     window_binding:    self.window_context_binding(&entry.action_lifetime, false),
                     app:               &mut self.context,

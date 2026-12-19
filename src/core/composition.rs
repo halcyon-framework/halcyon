@@ -149,6 +149,12 @@ pub use choice_action_popover::{
     ChoiceAction, ChoiceActionCandidate, ChoiceActionOccurrence, ChoiceActionPopover, ChoiceActionPopoverError, ChoiceActionPopoverRecipe,
     ChoiceActionRow, ChoicePopoverRequest, ChoiceSecondaryRequest, ChoiceSelectionRequest, MountedChoiceActionRow, choice_action_popover,
 };
+mod bar_customization;
+pub use bar_customization::{
+    BarCatalog, BarCatalogEntry, BarCustomization, BarCustomizationError, BarCustomizationIntent, BarCustomizationOccurrence,
+    BarCustomizationRecipe, BarCustomizationRequest, BarItemAdmission, BarItemId, BarItemsRecipe, BarPreferences, MountedBarItems,
+    MountedStatusBar, StatusBar, bar_customization, bar_items, reconcile_bar_items,
+};
 
 /// Mount one retained anchored body during the attached native primary base
 /// Screen's `update`. Other windows, modal hosts and arbitrary tree access do

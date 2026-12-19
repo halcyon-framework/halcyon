@@ -599,3 +599,42 @@ fn hal421_choice_workspace_actual_metal() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn hal422_records_workspace_actual_metal() {
+    use crate::core::app::app_root_overlay_input_tests::anchored_popover_tests::hal422_render_witness;
+    use std::{io::Write, time::{SystemTime, UNIX_EPOCH}};
+
+    let output = std::env::temp_dir().join(format!("hal422-bars-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&output).unwrap();
+    println!("HAL422 actual Metal frames {}", output.display());
+    for (name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
+        let clear_color = theme.colors.surfaces.base0.into();
+        let witness = hal422_render_witness(theme, name == "light");
+        let mut sizes: Vec<_> = witness.frames.iter().map(|(_, width, height, _)| (*width, *height)).collect();
+        sizes.sort_unstable();
+        sizes.dedup();
+        for (width, height) in sizes {
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, 1.0).expect("ordinary Metal for status and pinned bars");
+            assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+            for (phase, _, _, frame) in witness.frames.iter().filter(|(_, w, h, _)| (*w, *h) == (width, height)) {
+                let mut current_scene = scene(frame);
+                // Ordinary scene construction uses the active theme's base0.
+                current_scene.clear_color = clear_color;
+                let plan = DrawPlanBuilder::new().build_multi(&HashMap::from([(surface, current_scene)]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0).unwrap();
+                let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("records workspace Compile");
+                let data = compiled.surface_compiled_data(surface).unwrap();
+                assert!(!matches!(data.text_realization().outcome(), crate::renderer::TextRealizationOutcome::Unavailable(_)));
+                assert!(data.draw_commands.windows(2).all(|commands| commands[0].order() <= commands[1].order()));
+                if phase.contains("customization") || phase.contains("popup") {
+                    assert!(data.draw_commands.iter().any(|command| command.order().modal_band() == Some(ModalPaintBand::AnchoredPopover)));
+                }
+                let pixels = read_compiled_surface(&renderer, &compiled, surface).expect("actual Metal bar readback");
+                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(output.join(format!("{name}-{width}-{phase}.ppm"))).unwrap();
+                write!(file, "P6\n{width} {height}\n255\n").unwrap();
+                for pixel in pixels.chunks_exact(4) { file.write_all(&pixel[..3]).unwrap(); }
+            }
+        }
+    }
+}

@@ -168,3 +168,154 @@ fn apply_freezes_current_record_and_preserves_explicit_close_and_pending_view_ow
     assert_eq!(screen.evaluate_action(&APPLY_DRAFT.request(()), None), ActionClaim::Rejected(ActionRefusal::BlockedContext));
     assert_eq!(screen.evaluate_action(&CLOSE.request(()), None), ActionClaim::Rejected(ActionRefusal::BlockedContext));
 }
+
+// The internal native-primary fixture and the public example-test target both
+// observe this same real Screen; there is no replacement application model.
+#[derive(Clone)]
+pub(crate) struct ObservedWorkspace(IntentOwner<IntentCell<RecordsWorkspace>>);
+
+#[allow(dead_code)]
+pub(crate) struct BarControls {
+    pub root: WidgetHandle<Flex>,
+    pub strip: WidgetHandle<Toolbar>,
+    pub trigger: WidgetHandle<Button>,
+    pub ids: Vec<BarItemId>,
+}
+
+#[allow(dead_code)]
+impl ObservedWorkspace {
+    pub(crate) fn new() -> Self {
+        Self(IntentOwner::new(IntentCell::new(RecordsWorkspace::new())))
+    }
+
+    fn with_bar<R>(&self, pinned: bool, read: impl FnOnce(&WorkspaceBar) -> R) -> R {
+        let state = self.0.borrow();
+        let mounted = state.mounted.as_ref().expect("actual workspace mounted");
+        read(if pinned { &mounted.pinned_bar } else { &mounted.status_bar })
+    }
+
+    pub(crate) fn bar(&self, pinned: bool) -> BarControls {
+        self.with_bar(pinned, |bar| BarControls {
+            root: bar.root.clone(), strip: bar.strip.clone(), trigger: bar.customization.trigger().clone(),
+            ids: bar.start.ids().chain(bar.end.iter().flat_map(|group| group.ids())).collect(),
+        })
+    }
+
+    pub(crate) fn selector(&self, id: BarItemId) -> Option<WidgetHandle<SegmentedControl>> {
+        self.with_bar(false, |bar| match bar.item(id) {
+            Some(WorkspaceBarItem::Selector(handle)) => Some(handle.clone()), _ => None,
+        })
+    }
+
+    pub(crate) fn readout(&self, id: BarItemId) -> Option<WidgetHandle<Label>> {
+        self.with_bar(false, |bar| match bar.item(id) {
+            Some(WorkspaceBarItem::Readout(handle)) => Some(handle.clone()), _ => None,
+        })
+    }
+
+    pub(crate) fn action(&self, pinned: bool, id: BarItemId) -> Option<WidgetHandle<Button>> {
+        self.with_bar(pinned, |bar| bar.action(id).cloned())
+    }
+
+    pub(crate) fn popup(
+        &self, pinned: bool, id: BarItemId,
+    ) -> (PopoverHandle, Option<WidgetHandle<records_framework::widgets::checkbox::Checkbox>>, WidgetHandle<Button>) {
+        self.with_bar(pinned, |bar| {
+            let body = bar.occurrence.as_ref().expect("actual customization opened");
+            (body.handle().clone(), body.checkbox(id).cloned(), body.restore_button().clone())
+        })
+    }
+
+    pub(crate) fn preferences(&self, pinned: bool) -> BarPreferences {
+        let state = self.0.borrow();
+        if pinned { state.pinned_settings.preferences.clone() } else { state.status_settings.preferences.clone() }
+    }
+
+    pub(crate) fn modes(&self) -> (usize, usize) {
+        let state = self.0.borrow();
+        (state.palette_category.0, state.tool_mode.0)
+    }
+
+    pub(crate) fn records(&self) -> (Option<u32>, Vec<(u32, String, String, u32)>) {
+        let state = self.0.borrow();
+        (state.active.map(|id| id.0), state.records.iter().map(|record| (record.id.0, record.draft.clone(), record.committed.clone(), record.view.0)).collect())
+    }
+
+    pub(crate) fn editor(&self) -> WidgetHandle<Flex> {
+        self.0.borrow().mounted.as_ref().unwrap().editor.clone()
+    }
+}
+
+impl Screen for ObservedWorkspace {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        self.0.borrow_mut().mount(cx);
+    }
+    fn startup_ready(&self) -> Result<bool, String> {
+        self.0.borrow().startup_ready()
+    }
+    fn action_definitions(&self) -> &[ActionDefinition] {
+        ACTIONS
+    }
+    fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
+        self.0.borrow().evaluate_action(request, subject)
+    }
+    fn execute_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
+        self.0.borrow_mut().execute_action(cx, request, subject)
+    }
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        self.0.borrow_mut().flush_pending_actions(cx);
+    }
+    fn update(&mut self, tree: &mut WidgetTree) {
+        self.0.borrow_mut().update(tree);
+    }
+    fn take_rebuild_flag(&mut self) -> bool {
+        self.0.borrow_mut().take_rebuild_flag()
+    }
+}
+
+#[test]
+fn hal422_records_workspace_owner_projects_real_preferences_and_qualified_action() {
+    use records_framework::core::{app::AppRoot, composition::BarCustomizationIntent};
+    let screen = ObservedWorkspace::new();
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let mut app = AppRoot::new(AppContext::new(Theme::light()), root);
+    app.push_screen(Box::new(screen.clone()));
+    app.rebuild_active_view(&mut tree);
+    app.flush_pending_actions_all(&mut tree);
+    let palette = screen.selector(PALETTE).unwrap();
+    let tool = screen.selector(TOOL).unwrap();
+    let apply = screen.action(true, PIN_APPLY).unwrap();
+    let editor = screen.editor();
+    let provider;
+    {
+        let mut state = screen.0.borrow_mut();
+        let RecordsWorkspace { values, palette_category, tool_mode, mounted, status_settings, pinned_settings, provider: owner, .. } = &mut *state;
+        provider = owner.clone().expect("actual mounted action provider");
+        let content = BarContent { values, palette: *palette_category, tool: *tool_mode, status: "Ready".into(), inspection: "Inspection: Record 1".into(), spacing: app.context.theme.spacing.s };
+        let mounted = mounted.as_mut().unwrap();
+        let proposed = status_settings.catalog.propose(&status_settings.preferences, BarCustomizationIntent::SetVisible { item: PALETTE, visible: false }).unwrap().unwrap();
+        mounted.status_bar.project_preferences(&mut tree, &mut app.context, &provider, status_settings, &content, proposed).unwrap();
+        let proposed = pinned_settings.catalog.propose(&pinned_settings.preferences, BarCustomizationIntent::SetVisible { item: PIN_CLOSE, visible: true }).unwrap().unwrap();
+        mounted.pinned_bar.project_preferences(&mut tree, &mut app.context, &provider, pinned_settings, &content, proposed).unwrap();
+        values.draft.writer().set("owner test unsaved".into());
+    }
+    app.flush_pending_actions_all(&mut tree);
+    assert!(tree.resolve_widget(&palette).is_err());
+    assert_eq!(screen.selector(TOOL), Some(tool));
+    assert_eq!(screen.action(true, PIN_APPLY), Some(apply.clone()));
+    assert_eq!(screen.editor(), editor);
+    assert_eq!(screen.bar(true).ids, vec![PIN_APPLY, PIN_CLOSE]);
+    assert!(matches!(screen.0.borrow().evaluate_action(&APPLY_DRAFT.request(()), None),
+        ActionClaim::Present { facts, .. } if facts.availability == records_framework::runtime::actions::ActionAvailability::Enabled));
+    assert_eq!(app.invoke_action(&mut tree, RecordsWorkspace::current_exposure(&provider, APPLY_DRAFT)), ActionOutcome::Handled);
+    assert_eq!(screen.records().1[0].2, "owner test unsaved");
+    // The owner projection rejects another invocation immediately. The
+    // mounted native-primary witness settles the pending widget availability
+    // before inspecting the real disabled Button.
+    let committed = screen.records();
+    assert!(matches!(app.invoke_action(&mut tree, RecordsWorkspace::current_exposure(&provider, APPLY_DRAFT)),
+        ActionOutcome::Rejected(ActionRefusal::Disabled(_))));
+    assert_eq!(screen.records(), committed);
+    assert_eq!(screen.preferences(true).overrides().get(&PIN_CLOSE), Some(&true));
+}

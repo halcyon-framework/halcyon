@@ -237,6 +237,39 @@ impl WindowViews {
         self.receipts.get(&window.0).cloned()
     }
 
+    pub(super) fn app_identity(&self) -> &Rc<()> {
+        &self.app
+    }
+
+    /// Read the pending navigation that can invalidate admission of this exact
+    /// primary base entry. The ordinary navigation owner still settles it.
+    pub(super) fn has_pending_primary_base_navigation(
+        &self,
+        entry: &crate::runtime::actions::ActionLifetime,
+        unbound: &[NavCommand],
+    ) -> bool {
+        let invalidates_base = |command: &NavCommand| {
+            matches!(
+                command,
+                NavCommand::OpenModal(_) | NavCommand::PushScreen(_) | NavCommand::PopScreen | NavCommand::ReplaceScreen(_) | NavCommand::ClearScreens
+            )
+        };
+        if unbound.iter().any(invalidates_base) {
+            return true;
+        }
+        self.lifecycle.borrow().is_window_alive(WindowId::PRIMARY)
+            && self.commands.iter().any(|command| {
+                let WindowLocalCommand::Navigate(binding, command) = command else {
+                    return false;
+                };
+                Rc::ptr_eq(&binding.handle.app, &self.app)
+                    && binding.handle.id == WindowId::PRIMARY
+                    && !binding.modal
+                    && &binding.entry == entry
+                    && invalidates_base(command)
+            })
+    }
+
     fn receipt(&mut self, id: WindowId, status: WindowViewStatus) -> WindowViewHandle {
         let handle = WindowViewHandle {
             app: self.app.clone(),

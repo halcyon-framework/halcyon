@@ -1032,10 +1032,10 @@ mod records_command_consumer {
                 self.tree.resolve_widget(&m.body).unwrap(),
                 self.tree.resolve_widget(&m.slot).unwrap(),
                 self.tree.resolve_widget(&m.editor).unwrap(),
-                self.tree.resolve_widget(&m.footer).unwrap(),
+                self.tree.resolve_widget(&m.status_bar.root).unwrap(),
                 self.tree.resolve_widget(&m.category).unwrap(),
-                self.tree.resolve_widget(&m.pinned_strip).unwrap(),
-                self.tree.resolve_widget(&m.pinned_apply).unwrap(),
+                self.tree.resolve_widget(&m.pinned_bar.strip).unwrap(),
+                self.tree.resolve_widget(m.pinned_bar.action(PIN_APPLY).unwrap()).unwrap(),
                 self.tree.resolve_widget(&m.application).unwrap(),
             ];
             let layout = self.tree.resolve_widget(&m.layout).unwrap();
@@ -3356,7 +3356,7 @@ mod records_command_consumer {
         let (pinned, strip, application, group, toolbar) = {
             let screen = s.screen.borrow();
             let m = screen.mounted.as_ref().unwrap();
-            (m.pinned_apply.clone(), m.pinned_strip.clone(), m.application.clone(), m.band.controls.apply.clone(), m.band.toolbar.clone())
+            (m.pinned_bar.action(PIN_APPLY).unwrap().clone(), m.pinned_bar.strip.clone(), m.application.clone(), m.band.controls.apply.clone(), m.band.toolbar.clone())
         };
         assert!(matches!(s.button_availability(&pinned), ActionAvailability::Disabled(_)));
         let field = s.field(false);
@@ -3471,7 +3471,7 @@ mod records_command_consumer {
             (
                 m.band.controls.details.clone(),
                 m.band.controls.record_group.clone(),
-                m.pinned_apply.clone(),
+                m.pinned_bar.action(PIN_APPLY).unwrap().clone(),
                 m.category.clone(),
                 m.editor.clone(),
                 m.band.controls.split_apply.clone(),
@@ -3572,7 +3572,7 @@ mod records_command_consumer {
                 m.deck.clone(),
                 m.band_slot.clone(),
                 m.band.toolbar.clone(),
-                m.pinned_apply.clone(),
+                m.pinned_bar.action(PIN_APPLY).unwrap().clone(),
                 screen.provider.clone().unwrap(),
                 screen.details_intent.clone(),
             )

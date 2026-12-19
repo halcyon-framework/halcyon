@@ -2,6 +2,10 @@ use super::*;
 #[path = "hal421_choice_tests.rs"]
 mod hal421_choice_tests;
 pub(crate) use hal421_choice_tests::hal421_render_witness;
+#[path = "hal422_bar_tests.rs"]
+mod bar_customization_tests;
+#[cfg(target_os = "macos")]
+pub(crate) use bar_customization_tests::hal422_render_witness;
 use crate::{
     core::{
         app::anchored_popover::{self, PopoverCloseReason, PopoverHandle, PopoverOpenError, PopoverStatus},

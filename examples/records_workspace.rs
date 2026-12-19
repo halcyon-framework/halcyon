@@ -1,4 +1,4 @@
-// Retained records, views and qualified command composition (HAL-419/420).
+// Retained records, views, qualified commands and customizable bars (HAL-419/420/422).
 // No persistence or recovery.
 // Run with `cargo run --locked --example records_workspace`.
 
@@ -7,8 +7,10 @@ use records_framework::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
         composition::{
-            MountedDocumentTabs, PopoverHandle, PopoverStatus, build, document_tabs, flex, mount, open_popover, panel, replace_single_child, toolbar,
-            toolbar_group, widget,
+            BarCatalog, BarCatalogEntry, BarCustomization, BarCustomizationError, BarCustomizationOccurrence, BarItemAdmission, BarItemId,
+            BarPreferences, MountError, MountScope, MountedBarItems, MountedDocumentTabs, PopoverHandle, PopoverStatus, StatusBar,
+            bar_customization, bar_items, build, document_tabs, flex, mount, open_popover, panel, reconcile_bar_items, replace_single_child,
+            toolbar, toolbar_group, widget,
         },
         icon::IconId,
         layout::{Alignment, Axis, EdgeInsets, FlexParams},
@@ -152,24 +154,200 @@ struct GroupDetails {
     category: CommandCategory,
 }
 
+// These are presentation identities local to their two respective catalogs.
+pub(crate) const STATUS_READOUT: BarItemId = BarItemId(1);
+pub(crate) const PALETTE: BarItemId = BarItemId(2);
+pub(crate) const TOOL: BarItemId = BarItemId(3);
+pub(crate) const INSPECTION: BarItemId = BarItemId(4);
+pub(crate) const STATUS_APPLY: BarItemId = BarItemId(5);
+pub(crate) const PIN_APPLY: BarItemId = BarItemId(6);
+pub(crate) const PIN_CLOSE: BarItemId = BarItemId(7);
+
+struct BarSettings {
+    catalog: BarCatalog,
+    preferences: BarPreferences,
+    end_item: Option<BarItemId>,
+}
+
+impl BarSettings {
+    fn new(entries: &[(BarItemId, &str, BarItemAdmission)], end_item: Option<BarItemId>) -> Self {
+        let catalog = BarCatalog::new(entries.iter().map(|(id, name, admission)| BarCatalogEntry {
+            id: *id, name: (*name).into(), admission: *admission,
+        }).collect()).expect("authored unique bar identities");
+        Self { catalog, preferences: BarPreferences::default(), end_item }
+    }
+
+    fn groups(&self, preferences: &BarPreferences) -> (Vec<BarItemId>, Vec<BarItemId>) {
+        self.catalog.resolve(preferences).into_iter().partition(|id| Some(*id) != self.end_item)
+    }
+}
+
+enum WorkspaceBarItem {
+    Readout(WidgetHandle<Label>),
+    Selector(WidgetHandle<SegmentedControl>),
+    Action { button: WidgetHandle<Button>, key: ActionKey<()> },
+}
+
+impl WorkspaceBarItem {
+    fn enroll(&self, tree: &mut WidgetTree, app: &mut records_framework::core::app::AppContext, provider: &ActionProviderId) -> Result<(), BarCustomizationError> {
+        if let Self::Action { button, key } = self {
+            app.bind_action_button_handle(tree, button, RecordsWorkspace::current_exposure(provider, *key))
+                .map_err(|error| BarCustomizationError::Preparation(error.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
+struct BarContent<'a> {
+    values: &'a Values,
+    palette: PaletteCategory,
+    tool: ToolMode,
+    status: String,
+    inspection: String,
+    spacing: f32,
+}
+
+impl BarContent<'_> {
+    fn mount(&self, id: BarItemId, scope: &mut MountScope<'_>) -> Result<WorkspaceBarItem, MountError> {
+        let item = match id {
+            STATUS_READOUT => WorkspaceBarItem::Readout(scope.mount(widget(Label::new(&self.status)).capture())?),
+            INSPECTION => WorkspaceBarItem::Readout(scope.mount(widget(Label::new(&self.inspection)).capture())?),
+            PALETTE | TOOL => {
+                let (name, control) = if id == PALETTE {
+                    let writer = self.values.palette.writer();
+                    ("Palette", SegmentedControl::new(vec![Segment::new("Basic"), Segment::new("Extra")], self.palette.0)
+                        .on_change(move |index| writer.set(PaletteCategory(index))))
+                } else {
+                    let writer = self.values.tool.writer();
+                    ("Tool", SegmentedControl::new(vec![Segment::new("Select"), Segment::new("Draw")], self.tool.0)
+                        .on_change(move |index| writer.set(ToolMode(index))))
+                };
+                let ((), selector) = scope.mount(flex(Flex::row().with_spacing(self.spacing).with_align_items(Alignment::Center),
+                    (widget(Label::new(name)), widget(control).capture())))?;
+                WorkspaceBarItem::Selector(selector)
+            }
+            PIN_APPLY | STATUS_APPLY | PIN_CLOSE => {
+                let (caption, key, presentation) = match id {
+                    PIN_APPLY => ("Apply draft", APPLY_DRAFT, ButtonPresentation::Icon),
+                    STATUS_APPLY => ("Apply draft", APPLY_DRAFT, ButtonPresentation::Text),
+                    _ => ("Close current", CLOSE, ButtonPresentation::Text),
+                };
+                let button = scope.mount(widget(Button::with_text(caption).try_with_presentation(presentation)
+                    .expect("named ordinary action")).capture())?;
+                WorkspaceBarItem::Action { button, key }
+            }
+            _ => unreachable!("only the authored catalog is mounted"),
+        };
+        Ok(item)
+    }
+}
+
+struct WorkspaceBar {
+    root: WidgetHandle<Flex>,
+    strip: WidgetHandle<Toolbar>,
+    start: MountedBarItems<WorkspaceBarItem>,
+    end: Option<MountedBarItems<WorkspaceBarItem>>,
+    customization: BarCustomization,
+    occurrence: Option<BarCustomizationOccurrence>,
+}
+
+impl WorkspaceBar {
+    fn item(&self, id: BarItemId) -> Option<&WorkspaceBarItem> {
+        self.start.get(id).or_else(|| self.end.as_ref().and_then(|end| end.get(id)))
+    }
+
+    #[cfg(test)]
+    fn action(&self, id: BarItemId) -> Option<&WidgetHandle<Button>> {
+        match self.item(id) {
+            Some(WorkspaceBarItem::Action { button, .. }) => Some(button),
+            _ => None,
+        }
+    }
+
+    fn enroll(&self, tree: &mut WidgetTree, app: &mut records_framework::core::app::AppContext, provider: &ActionProviderId) {
+        for id in self.start.ids().chain(self.end.iter().flat_map(|group| group.ids())) {
+            self.item(id).expect("mounted bar item").enroll(tree, app, provider).expect("new bar action enrolled once");
+        }
+    }
+
+    fn open_requested(&mut self, tree: &mut WidgetTree, settings: &BarSettings) {
+        while self.customization.take_open_request() {
+            if self.occurrence.is_none() {
+                match self.customization.open(tree, &settings.catalog, &settings.preferences, 252.0, 224.0) {
+                    Ok(body) => self.occurrence = Some(body),
+                    Err(error) => tracing::info!(target: "records_workspace", %error, "Bar customization refused"),
+                }
+            }
+        }
+    }
+
+    fn needs_settlement(&self) -> bool {
+        self.occurrence.as_ref().is_some_and(|body| body.has_request() || matches!(body.handle().status(), PopoverStatus::Closed(_)))
+    }
+
+    fn project_preferences(
+        &mut self,
+        tree: &mut WidgetTree,
+        app: &mut records_framework::core::app::AppContext,
+        provider: &ActionProviderId,
+        settings: &mut BarSettings,
+        content: &BarContent<'_>,
+        proposed: BarPreferences,
+    ) -> Result<(), BarCustomizationError> {
+        let (start, end) = settings.groups(&proposed);
+        let mut groups = vec![(&mut self.start, start.as_slice())];
+        if let Some(group) = &mut self.end {
+            groups.push((group, end.as_slice()));
+        }
+        // These bars contain only passive readouts, immediate value selectors
+        // and enrolled actions. The real record editor owns its separate draft.
+        reconcile_bar_items(tree, &mut groups, |_, _, _| true,
+            |id, scope| content.mount(id, scope),
+            |tree, _, item| item.enroll(tree, app, provider))?;
+        settings.preferences = proposed;
+        Ok(())
+    }
+
+    fn settle(
+        &mut self,
+        tree: &mut WidgetTree,
+        app: &mut records_framework::core::app::AppContext,
+        provider: &ActionProviderId,
+        settings: &mut BarSettings,
+        content: &BarContent<'_>,
+    ) {
+        let Some(mut body) = self.occurrence.take() else { return };
+        while let Some(request) = body.take_request() {
+            let result = self.customization.propose(tree, app, &settings.catalog, &settings.preferences, request).and_then(|proposed| {
+                let Some(proposed) = proposed else { return Ok(()) };
+                self.project_preferences(tree, app, provider, settings, content, proposed)
+            });
+            if let Err(error) = result {
+                tracing::info!(target: "records_workspace", %error, "Bar preference refused");
+            }
+            body.sync_accepted(tree, &settings.preferences);
+        }
+        if !matches!(body.handle().status(), PopoverStatus::Closed(_)) {
+            self.occurrence = Some(body);
+        }
+    }
+}
+
 struct Mounted {
     documents:    MountedDocumentTabs,
     views:        MountedDocumentTabs,
     body:         WidgetHandle<Flex>,
     slot:         WidgetHandle<Flex>,
     editor:       WidgetHandle<Flex>,
-    status:       WidgetHandle<Label>,
     layout:       WidgetHandle<Flex>,
     header:       WidgetHandle<Flex>,
     deck:         WidgetHandle<Flex>,
-    footer:       WidgetHandle<Flex>,
     category:     WidgetHandle<TabBar>,
     band_slot:    WidgetHandle<Flex>,
     band:         CommandBand,
-    pinned_strip: WidgetHandle<Toolbar>,
-    pinned_apply: WidgetHandle<Button>,
+    pinned_bar:   WorkspaceBar,
+    status_bar:   WorkspaceBar,
     application:  WidgetHandle<DropdownMenu>,
-    inspection:   WidgetHandle<Label>,
 }
 
 struct RecordsWorkspace {
@@ -189,6 +367,8 @@ struct RecordsWorkspace {
     group_notes:       [String; 2],
     details_intent:    DetailsRequests,
     group_details:     Option<GroupDetails>,
+    status_settings:   BarSettings,
+    pinned_settings:   BarSettings,
     root:              Option<WidgetHandle<Flex>>,
     mounted:           Option<Mounted>,
     provider:          Option<ActionProviderId>,
@@ -219,6 +399,17 @@ impl RecordsWorkspace {
             group_notes:       [String::new(), String::new()],
             details_intent:    IntentOwner::new(IntentCell::new(None)),
             group_details:     None,
+            status_settings: BarSettings::new(&[
+                (STATUS_READOUT, "Status", BarItemAdmission::Required),
+                (PALETTE, "Palette", BarItemAdmission::Optional { default_visible: true }),
+                (TOOL, "Tool", BarItemAdmission::Required),
+                (INSPECTION, "Inspection", BarItemAdmission::Optional { default_visible: true }),
+                (STATUS_APPLY, "Apply draft", BarItemAdmission::Required),
+            ], Some(STATUS_APPLY)),
+            pinned_settings: BarSettings::new(&[
+                (PIN_APPLY, "Apply draft", BarItemAdmission::Optional { default_visible: true }),
+                (PIN_CLOSE, "Close current", BarItemAdmission::Optional { default_visible: false }),
+            ], None),
             root:              None,
             mounted:           None,
             provider:          None,
@@ -482,8 +673,6 @@ impl RecordsWorkspace {
         let add = self.values.command.writer();
         let reopen = self.values.command.writer();
         let theme = self.values.command.writer();
-        let palette = self.values.palette.writer();
-        let tool = self.values.tool.writer();
         let mut category = TabBar::new(self.category_sink.clone());
         category.set_entries(TabEntries::try_new(vec![TabEntry::new(TabId(0), "Edit"), TabEntry::new(TabId(1), "Inspect")]).expect("command categories"));
         category.set_active_tab(Some(TabId(self.command_category.0 as u32)));
@@ -491,7 +680,12 @@ impl RecordsWorkspace {
         let band_extent = Self::band_extent(&app.theme);
         let spacing = app.theme.spacing.s;
         let padding = app.theme.spacing.xs;
-        let pinned_extent = 4.0 * app.theme.geometry.button.height;
+        let (pinned_items, _) = self.pinned_settings.groups(&self.pinned_settings.preferences);
+        let (status_start, status_end) = self.status_settings.groups(&self.status_settings.preferences);
+        let bar_content = BarContent {
+            values: &self.values, palette: self.palette_category, tool: self.tool_mode,
+            status: self.status_text(), inspection: self.inspection_text(), spacing,
+        };
         let (application, _) = dropdown_menu_handle();
         let editor = self.editor();
         let root = tree.resolve_widget(self.root.as_ref().expect("mounted owner")).expect("live workspace owner");
@@ -501,7 +695,7 @@ impl RecordsWorkspace {
             flex(
                 Flex::column().with_spacing(spacing).with_align_items(Alignment::Stretch),
                 build(move |scope| {
-                    let (header, (application, (), (), (pinned_strip, ((), pinned_apply)), ())) = scope.mount(
+                    let (header, (application, (), (), (pinned_root, ((pinned_strip, ((), pinned_items)), pinned_customization)), ())) = scope.mount(
                         flex(
                             Flex::row().with_spacing(spacing).with_align_items(Alignment::Center).with_wrap(),
                             (
@@ -510,22 +704,20 @@ impl RecordsWorkspace {
                                     .capture(),
                                 widget(Button::with_text("Add").on_click(move || add.set(Command::Add))),
                                 widget(Button::with_text("Reopen").on_click(move || reopen.set(Command::Reopen))),
-                                toolbar(
-                                    Toolbar::new()
-                                        .with_axis(Axis::Horizontal)
-                                        .with_padding(EdgeInsets::all(padding))
-                                        .with_group_spacing(spacing),
+                                flex(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
                                     (
-                                        widget(Label::new("Pinned")),
-                                        widget(
-                                            Button::with_text("Apply draft")
-                                                .try_with_presentation(ButtonPresentation::Icon)
-                                                .expect("named standalone pinned Apply"),
-                                        )
-                                        .capture(),
+                                        toolbar(
+                                            Toolbar::new().with_axis(Axis::Horizontal).with_padding(EdgeInsets::all(padding))
+                                                .with_group_spacing(spacing),
+                                            (
+                                                widget(Label::new("Pinned")),
+                                                bar_items(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
+                                                    pinned_items, |id, scope| bar_content.mount(id, scope)).expect("authored pins"),
+                                            ),
+                                        ).capture(),
+                                        bar_customization("Customize pinned commands"),
                                     ),
                                 )
-                                .with_flex(FlexParams::fixed(pinned_extent))
                                 .capture(),
                                 widget(Button::with_text("Light / Dark").on_click(move || theme.set(Command::Theme))),
                             ),
@@ -561,31 +753,14 @@ impl RecordsWorkspace {
                         .with_flex(FlexParams::flexible(1.0))
                         .capture(),
                     )?;
-                    let (footer, (inspection, status)) = scope.mount(
-                        flex(
-                            Flex::column().with_spacing(padding),
-                            build(move |scope| {
-                                let ((), (), (), (), inspection) = scope.mount(flex(
-                                    Flex::row().with_spacing(spacing).with_align_items(Alignment::Center).with_wrap(),
-                                    (
-                                        widget(Label::new("Palette")),
-                                        widget(
-                                            SegmentedControl::new(vec![Segment::new("Basic"), Segment::new("Extra")], 0)
-                                                .on_change(move |index| palette.set(PaletteCategory(index))),
-                                        ),
-                                        widget(Label::new("Tool")),
-                                        widget(
-                                            SegmentedControl::new(vec![Segment::new("Select"), Segment::new("Draw")], 0)
-                                                .on_change(move |index| tool.set(ToolMode(index))),
-                                        ),
-                                        widget(Label::new("")).capture(),
-                                    ),
-                                ))?;
-                                let status = scope.mount(widget(Label::new("")).capture())?;
-                                Ok((inspection, status))
-                            }),
-                        )
-                        .capture(),
+                    let status = scope.mount(
+                        StatusBar::new(
+                            bar_items(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
+                                status_start, |id, scope| bar_content.mount(id, scope)).expect("authored status entries"),
+                            bar_items(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
+                                status_end, |id, scope| bar_content.mount(id, scope)).expect("authored status end"),
+                        ).with_spacing(spacing).with_padding(EdgeInsets::all(padding))
+                            .with_customization(bar_customization("Customize status")),
                     )?;
                     Ok((
                         documents,
@@ -593,20 +768,23 @@ impl RecordsWorkspace {
                         body,
                         slot,
                         editor,
-                        status,
                         category,
                         band_slot,
                         CommandBand {
                             toolbar:  band_toolbar,
                             controls: band_controls,
                         },
-                        pinned_strip,
-                        pinned_apply,
+                        WorkspaceBar {
+                            root: pinned_root, strip: pinned_strip, start: pinned_items, end: None,
+                            customization: pinned_customization, occurrence: None,
+                        },
+                        WorkspaceBar {
+                            root: status.root, strip: status.strip, start: status.start, end: Some(status.end),
+                            customization: status.customization.0, occurrence: None,
+                        },
                         application,
-                        inspection,
                         header,
                         deck,
-                        footer,
                     ))
                 }),
             )
@@ -620,36 +798,30 @@ impl RecordsWorkspace {
             body,
             slot,
             editor,
-            status,
             category,
             band_slot,
             band,
-            pinned_strip,
-            pinned_apply,
+            pinned_bar,
+            status_bar,
             application,
-            inspection,
             header,
             deck,
-            footer,
         ) = mounted;
         let mounted = Mounted {
             header,
             deck,
-            footer,
             documents,
             views,
             body,
             slot,
             editor,
-            status,
             layout,
             category,
             band_slot,
             band,
-            pinned_strip,
-            pinned_apply,
+            pinned_bar,
+            status_bar,
             application,
-            inspection,
         };
         for record in &self.records {
             let handle = mounted.documents.close_handle(TabId(record.id.0)).expect("declared Close");
@@ -661,8 +833,8 @@ impl RecordsWorkspace {
             .expect("new Close enrolled once before publication");
         }
         Self::enroll_band(tree, app, &provider, &mounted.band.controls, self.command_category, &self.details_intent);
-        app.bind_action_button_handle(tree, &mounted.pinned_apply, Self::current_exposure(&provider, APPLY_DRAFT))
-            .expect("persistent pinned Apply enrolled once");
+        mounted.pinned_bar.enroll(tree, app, &provider);
+        mounted.status_bar.enroll(tree, app, &provider);
         app.set_action_dropdown_bindings_handle(
             tree,
             &mounted.application,
@@ -856,9 +1028,48 @@ impl RecordsWorkspace {
         true
     }
 
+    fn status_text(&self) -> String {
+        format!(
+            "{} · Record: {} · View: {} · Commands: {} · Palette: {} · Tool: {}",
+            self.notice,
+            self.active.map_or_else(|| "none".into(), |id| id.0.to_string()),
+            self.active_record().map_or_else(|| "none".into(), |record| record.view.0.to_string()),
+            self.command_category.0,
+            self.palette_category.0,
+            self.tool_mode.0,
+        )
+    }
+
+    fn inspection_text(&self) -> String {
+        let inspection = match (self.active_record(), self.inspection_detail) {
+            (None, _) => "No active record".into(),
+            (Some(record), InspectionDetail::Summary) => record.caption.clone(),
+            (Some(record), InspectionDetail::Full) => {
+                format!("{} · {} · {}", record.caption, VIEWS[record.view.0 as usize], if record.dirty() { "dirty" } else { "clean" })
+            }
+        };
+        format!("Inspection: {inspection}")
+    }
+
+    fn settle_bars(&mut self, cx: &mut ScreenContext<'_>) {
+        if self.mounted.as_ref().is_none_or(|mounted| !mounted.status_bar.needs_settlement() && !mounted.pinned_bar.needs_settlement()) {
+            return;
+        }
+        let Some(tree) = cx.tree.as_deref_mut() else { return };
+        let content = BarContent {
+            values: &self.values, palette: self.palette_category, tool: self.tool_mode,
+            status: self.status_text(), inspection: self.inspection_text(), spacing: cx.app.theme.spacing.s,
+        };
+        let mounted = self.mounted.as_mut().expect("mounted customization bars");
+        let provider = self.provider.as_ref().expect("current action provider");
+        mounted.status_bar.settle(tree, cx.app, provider, &mut self.status_settings, &content);
+        mounted.pinned_bar.settle(tree, cx.app, provider, &mut self.pinned_settings, &content);
+    }
+
     fn project(&mut self, cx: &mut ScreenContext<'_>) {
         let entries = self.tabs_dirty.then(|| self.entries());
         let editor = self.content_dirty.then(|| self.editor());
+        let readouts = self.readout_dirty.then(|| (self.status_text(), self.inspection_text()));
         let Some(tree) = cx.tree.as_deref_mut() else {
             return;
         };
@@ -907,27 +1118,13 @@ impl RecordsWorkspace {
                 .expect("view projection");
             self.content_dirty = false;
         }
-        if self.readout_dirty {
-            let active = self.records.iter().find(|record| Some(record.id) == self.active);
-            let inspection = match (active, self.inspection_detail) {
-                (None, _) => "No active record".into(),
-                (Some(record), InspectionDetail::Summary) => record.caption.clone(),
-                (Some(record), InspectionDetail::Full) => {
-                    format!("{} · {} · {}", record.caption, VIEWS[record.view.0 as usize], if record.dirty() { "dirty" } else { "clean" })
-                }
-            };
-            tree.set_label_text(&mounted.inspection, format!("Inspection: {inspection}"))
-                .expect("retained inspection readout");
-            let status = format!(
-                "{} · Record: {} · View: {} · Commands: {} · Palette: {} · Tool: {}",
-                self.notice,
-                self.active.map_or_else(|| "none".into(), |id| id.0.to_string()),
-                active.map_or_else(|| "none".into(), |record| record.view.0.to_string()),
-                self.command_category.0,
-                self.palette_category.0,
-                self.tool_mode.0
-            );
-            tree.set_label_text(&mounted.status, status).expect("live status");
+        if let Some((status, inspection)) = readouts {
+            if let Some(WorkspaceBarItem::Readout(handle)) = mounted.status_bar.item(INSPECTION) {
+                tree.set_label_text(handle, inspection).expect("retained inspection readout");
+            }
+            if let Some(WorkspaceBarItem::Readout(handle)) = mounted.status_bar.item(STATUS_READOUT) {
+                tree.set_label_text(handle, status).expect("retained required status readout");
+            }
             tracing::info!(target: "records_workspace", active = ?self.active, records = ?self.records, command = ?self.command_category, palette = ?self.palette_category, tool = ?self.tool_mode, inspection = ?self.inspection_detail, notes = ?self.group_notes, notice = %self.notice, "records workspace settled");
             self.readout_dirty = false;
         }
@@ -1071,10 +1268,15 @@ impl Screen for RecordsWorkspace {
         if let Some(category) = category {
             self.select_category(category, cx);
         }
+        self.settle_bars(cx);
         self.project(cx);
         self.publish_actions(cx);
     }
     fn update(&mut self, tree: &mut WidgetTree) {
+        if let Some(mounted) = &mut self.mounted {
+            mounted.status_bar.open_requested(tree, &self.status_settings);
+            mounted.pinned_bar.open_requested(tree, &self.pinned_settings);
+        }
         // A closed body is retained until flush drains its final value.
         let Some(intent) = self.details_intent.borrow_mut().take() else {
             return;
@@ -1147,4 +1349,4 @@ fn main() {
 
 #[cfg(test)]
 #[path = "records_workspace/tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -1844,3 +1844,12 @@ assert implementation, alter existing defaults or adopt HAL-421 through
 HAL-423 by reference. Future customization and presets retain separate
 application ownership and explicit adoption. No second command engine,
 menu host, popup/focus profile or window-wide arrangement is prescribed.
+
+## Status region and local bar customization adoption — 2026-12-19
+
+HAL-422 revision 3 sections 1–5 are Accepted for the initial retained
+StatusBar and local BarCustomization composition, including the same local
+preference contract in PinnedCommands. Existing HAL-404 composition,
+action, value, focus, layout, and transient-surface owners remain unchanged.
+This adoption does not activate HAL-423 or establish a storage service,
+additional interaction profile, reorder editor or global bar authority.

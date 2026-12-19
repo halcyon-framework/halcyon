@@ -9,6 +9,7 @@ use crate::core::{
     widget_tree::{OwnedWidgetPresentationGeometry, WidgetAccessError, WidgetHandle, WidgetMountToken},
 };
 use std::{cell::RefCell, fmt};
+use crate::runtime::actions::ActionLifetime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopoverCloseReason {
@@ -73,10 +74,27 @@ impl PopoverHandle {
     /// the attached native primary base Screen's deferred update boundary.
     /// This is a read of current admission, not a new hit test or a focus request.
     pub fn admits_control<W: Widget>(&self, tree: &WidgetTree, control: &WidgetHandle<W>) -> bool {
+        let scope = tree.anchored_popover.update.borrow().clone();
+        self.admits_control_in_scope(tree, control, scope.as_ref())
+    }
+
+    /// HAL-422 structural settlement uses the same occurrence/member facts in
+    /// the attached base reducer, which also owns checked action enrollment.
+    pub(crate) fn admits_bar_control<W: Widget>(&self, tree: &WidgetTree, app: &AppContext, control: &WidgetHandle<W>) -> bool {
+        let Some(scope) = tree.anchored_popover.bar_reducer.borrow().clone() else { return false };
+        if !Rc::ptr_eq(&scope.app, app.window_views.app_identity())
+            || app.window_views.has_pending_primary_base_navigation(&scope.entry, &app.nav_queue)
+        {
+            return false;
+        }
+        self.admits_control_in_scope(tree, control, Some(&scope.owner))
+    }
+
+    fn admits_control_in_scope<W: Widget>(&self, tree: &WidgetTree, control: &WidgetHandle<W>, scope: Option<&UpdateOwner>) -> bool {
         if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
             return false;
         }
-        let Some(scope) = tree.anchored_popover.update.borrow().clone() else { return false };
+        let Some(scope) = scope else { return false };
         let Some(current) = tree.anchored_popover.current.as_ref() else { return false };
         if scope.modal || current.host != scope.host || current.base != scope.base
             || tree.anchored_popover.native_host.as_ref() != Some(&scope.host)
@@ -130,8 +148,15 @@ struct UpdateOwner {
     base:  WidgetMountToken,
     modal: bool,
 }
-struct UpdateScope(Rc<RefCell<Option<UpdateOwner>>>);
-impl Drop for UpdateScope {
+#[derive(Clone)]
+pub(super) struct BarReducerOwner {
+    owner: UpdateOwner,
+    app: Rc<()>,
+    entry: ActionLifetime,
+}
+
+pub(super) struct UpdateScope<T>(Rc<RefCell<Option<T>>>);
+impl<T> Drop for UpdateScope<T> {
     fn drop(&mut self) {
         self.0.borrow_mut().take();
     }
@@ -170,6 +195,7 @@ impl Occurrence {
 pub(crate) struct State {
     native_host: Option<WidgetMountToken>,
     update:      Rc<RefCell<Option<UpdateOwner>>>,
+    bar_reducer: Rc<RefCell<Option<BarReducerOwner>>>,
     current:     Option<Occurrence>,
     consumed:    Vec<Rc<PhysicalGesturePress>>,
 }
@@ -194,10 +220,8 @@ pub(crate) fn register_native_primary(tree: &mut WidgetTree, host: NodeId) {
     tree.anchored_popover.native_host = tree.node(host).and_then(|n| tree.concrete_mount(n.id));
 }
 
-/// Called only around the actual attached base Screen::update, never a modal,
-/// child window, mount callback, Layout, Paint or arbitrary WidgetTree update.
-pub(super) fn update_base(app: &AppRoot, tree: &mut WidgetTree, base: NodeId, body: impl FnOnce(&mut WidgetTree)) {
-    let owner = tree.anchored_popover.native_host.as_ref().and_then(|host| {
+fn native_base_owner(app: &AppRoot, tree: &WidgetTree, base: NodeId) -> Option<UpdateOwner> {
+    tree.anchored_popover.native_host.as_ref().and_then(|host| {
         (app.composition_window == WindowId::PRIMARY && current_mount(tree, host) == Some(app.root_node))
             .then(|| tree.node(base).and_then(|n| tree.concrete_mount(n.id)))
             .flatten()
@@ -206,10 +230,31 @@ pub(super) fn update_base(app: &AppRoot, tree: &mut WidgetTree, base: NodeId, bo
                 base,
                 modal: !app.modals.is_empty() || app.context.nav_queue.iter().any(|cmd| matches!(cmd, NavCommand::OpenModal(_))),
             })
-    });
-    *tree.anchored_popover.update.borrow_mut() = owner;
+    })
+}
+
+/// Called only around the actual attached base Screen::update, never a modal,
+/// child window, mount callback, Layout, Paint or arbitrary WidgetTree update.
+pub(super) fn update_base(app: &AppRoot, tree: &mut WidgetTree, base: NodeId, body: impl FnOnce(&mut WidgetTree)) {
+    *tree.anchored_popover.update.borrow_mut() = native_base_owner(app, tree, base);
     let _scope = UpdateScope(tree.anchored_popover.update.clone());
     body(tree);
+}
+
+/// Exact membership admission during the already existing base Screen reducer.
+/// Opening, closing and HAL-421 admission retain the original update scope.
+pub(super) fn bar_reducer_scope(app: &AppRoot, tree: &WidgetTree, base: NodeId, lifetime: &ActionLifetime) -> Option<UpdateScope<BarReducerOwner>> {
+    let current = tree.anchored_popover.current.as_ref()?;
+    if current.status.get() != PopoverStatus::Open {
+        return None;
+    }
+    let owner = native_base_owner(app, tree, base)?;
+    *tree.anchored_popover.bar_reducer.borrow_mut() = Some(BarReducerOwner {
+        owner,
+        app: app.context.window_views.app_identity().clone(),
+        entry: lifetime.clone(),
+    });
+    Some(UpdateScope(tree.anchored_popover.bar_reducer.clone()))
 }
 
 pub(crate) fn open<W: Widget, R: Mount>(tree: &mut WidgetTree, anchor: &WidgetHandle<W>, body: R) -> Result<(PopoverHandle, R::Output), PopoverOpenError> {
