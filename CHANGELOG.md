@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.281.1-beta] - 2026-12-19
+
+- **Bar customization** - Refuse preference requests during a pending rebuild of the owning native primary Screen, without blocking requests because of unrelated window navigation or changing existing Popover opening and closing authority.
+
 ## [0.281.0-beta] - 2026-12-19
 
 - **Status regions and local bar customization** - Compose real retained status controls and independently configurable pinned commands with typed bar-local preferences, stable customization triggers, ordinary anchored controls, and local overflow scrolling. Accepted visibility changes retain unaffected mounts and preserve the existing value and action owners.

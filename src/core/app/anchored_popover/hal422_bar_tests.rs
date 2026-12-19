@@ -161,6 +161,7 @@ enum FixtureItem {
 enum FixtureNavigation {
     OpenModal,
     CloseModal,
+    Rebuild,
 }
 
 struct DraftBars {
@@ -369,6 +370,7 @@ impl Screen for DraftScreen {
         match state.navigation_before_proposal.take() {
             Some(FixtureNavigation::OpenModal) => cx.nav_open_modal(Box::new(NavigationModal)),
             Some(FixtureNavigation::CloseModal) => cx.nav_close_modal(),
+            Some(FixtureNavigation::Rebuild) => cx.request_screen_rebuild(),
             None => {}
         }
         for request in requests {
@@ -614,6 +616,10 @@ fn hal422_reducer_membership_refuses_navigation_and_settles_connected_bar() {
     assert_eq!(state.borrow().preferences.overrides().get(&FIELD), Some(&false));
     assert_eq!(handle.status(), PopoverStatus::Open);
     assert_eq!(s.f.app.context.window_views.commands.len(), 1);
+    assert!(!s.f.app.context.window_views.has_pending_primary_base_change(
+        &s.f.app.screens.stack.last().unwrap().action_lifetime,
+        &s.f.app.context.nav_queue,
+    ));
     settle_navigation(&mut s);
     assert!(s.f.app.modals.is_empty());
     click(&mut s, &restore);
@@ -622,20 +628,24 @@ fn hal422_reducer_membership_refuses_navigation_and_settles_connected_bar() {
     assert_eq!(state.borrow().preferences, BarPreferences::default());
     assert_ne!(restored, field);
 
-    // A real native primary modal command already pending when the request
-    // reducer begins must likewise block admission.
-    toggle(&mut s, &check);
-    let queued_request = state.borrow_mut().body.as_mut().unwrap().take_request().expect("actual current Checkbox activation");
-    state.borrow_mut().navigation_before_proposal = Some(FixtureNavigation::OpenModal);
-    flush(&mut s);
-    assert_eq!(s.f.app.context.window_views.commands.len(), 1);
-    state.borrow_mut().delayed = Some(queued_request);
-    flush(&mut s);
-    assert_eq!(state.borrow().stale_refusals, 1);
-    assert_eq!(state.borrow().preferences, BarPreferences::default());
-    assert_eq!(state.borrow().field(), Some(restored.clone()));
-    assert!(s.f.tree.read_widget(&check, Checkbox::is_checked).unwrap());
-    assert_eq!(handle.status(), PopoverStatus::Open);
+    // Refuse the actual primary modal command both when queued during the
+    // reducer and when already pending at the next reducer's entry.
+    for navigation in [Some(FixtureNavigation::OpenModal), None] {
+        let refusals = state.borrow().stale_refusals;
+        state.borrow_mut().navigation_before_proposal = navigation;
+        toggle(&mut s, &check);
+        flush(&mut s);
+        assert_eq!(s.f.app.context.window_views.commands.len(), 1);
+        assert!(s.f.app.context.window_views.has_pending_primary_base_change(
+            &s.f.app.screens.stack.last().unwrap().action_lifetime,
+            &s.f.app.context.nav_queue,
+        ));
+        assert_eq!(state.borrow().stale_refusals, refusals + 1);
+        assert_eq!(state.borrow().preferences, BarPreferences::default());
+        assert_eq!(state.borrow().field(), Some(restored.clone()));
+        assert!(s.f.tree.read_widget(&check, Checkbox::is_checked).unwrap());
+        assert_eq!(handle.status(), PopoverStatus::Open);
+    }
     settle_navigation(&mut s);
     settle(&mut s, &mut time, w, h);
     assert_eq!(s.f.app.modals.len(), 1);
@@ -651,6 +661,40 @@ fn hal422_reducer_membership_refuses_navigation_and_settles_connected_bar() {
     settle_navigation(&mut s);
     settle(&mut s, &mut time, w, h);
     assert!(s.f.app.modals.is_empty());
+
+    // The same base's real rebuild request also revokes membership before
+    // the ordinary navigation and mount owners retire the current controls.
+    click(&mut s, &trigger);
+    settle(&mut s, &mut time, w, h);
+    let (rebuild_body, rebuild_check) = {
+        let state = state.borrow();
+        let body = state.body.as_ref().unwrap();
+        (body.handle().clone(), body.checkbox(FIELD).unwrap().clone())
+    };
+    let live_field = state.borrow().field().unwrap();
+    for navigation in [Some(FixtureNavigation::Rebuild), None] {
+        let refusals = state.borrow().stale_refusals;
+        state.borrow_mut().navigation_before_proposal = navigation;
+        toggle(&mut s, &rebuild_check);
+        flush(&mut s);
+        assert_eq!(s.f.app.context.window_views.commands.len(), 1);
+        assert!(s.f.app.context.window_views.has_pending_primary_base_change(
+            &s.f.app.screens.stack.last().unwrap().action_lifetime,
+            &s.f.app.context.nav_queue,
+        ));
+        assert_eq!(state.borrow().stale_refusals, refusals + 1);
+        assert_eq!(state.borrow().preferences, BarPreferences::default());
+        assert_eq!(state.borrow().field(), Some(live_field.clone()));
+        assert!(s.f.tree.read_widget(&rebuild_check, Checkbox::is_checked).unwrap());
+        assert_eq!(rebuild_body.status(), PopoverStatus::Open);
+    }
+    settle_navigation(&mut s);
+    settle(&mut s, &mut time, w, h);
+    assert!(matches!(rebuild_body.status(), PopoverStatus::Closed(_)));
+    assert!(s.f.tree.resolve_widget(&live_field).is_err());
+    assert_ne!(state.borrow().field(), Some(live_field));
+    assert_eq!(state.borrow().preferences, BarPreferences::default());
+
     state.borrow_mut().navigation_before_proposal = Some(FixtureNavigation::OpenModal);
     flush(&mut s);
     assert_eq!(s.f.app.context.window_views.commands.len(), 1);
@@ -659,6 +703,11 @@ fn hal422_reducer_membership_refuses_navigation_and_settles_connected_bar() {
     drop(s.f.app.replace_screen(Box::new(workspace.clone())));
     s.f.app.rebuild_active_view(&mut s.f.tree);
     settle(&mut s, &mut time, 1100.0, 850.0);
+    assert_eq!(s.f.app.context.window_views.commands.len(), 1);
+    assert!(!s.f.app.context.window_views.has_pending_primary_base_change(
+        &s.f.app.screens.stack.last().unwrap().action_lifetime,
+        &s.f.app.context.nav_queue,
+    ));
     let status = workspace.bar(false);
     let pins = workspace.bar(true);
     let tool = workspace.selector(TOOL).unwrap();

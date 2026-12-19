@@ -83,7 +83,8 @@ impl PopoverHandle {
     pub(crate) fn admits_bar_control<W: Widget>(&self, tree: &WidgetTree, app: &AppContext, control: &WidgetHandle<W>) -> bool {
         let Some(scope) = tree.anchored_popover.bar_reducer.borrow().clone() else { return false };
         if !Rc::ptr_eq(&scope.app, app.window_views.app_identity())
-            || app.window_views.has_pending_primary_base_navigation(&scope.entry, &app.nav_queue)
+            || app.screen_invalidate_requested
+            || app.window_views.has_pending_primary_base_change(&scope.entry, &app.nav_queue)
         {
             return false;
         }

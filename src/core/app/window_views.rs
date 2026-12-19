@@ -241,9 +241,9 @@ impl WindowViews {
         &self.app
     }
 
-    /// Read the pending navigation that can invalidate admission of this exact
+    /// Read pending navigation or rebuild that can invalidate admission of this exact
     /// primary base entry. The ordinary navigation owner still settles it.
-    pub(super) fn has_pending_primary_base_navigation(
+    pub(super) fn has_pending_primary_base_change(
         &self,
         entry: &crate::runtime::actions::ActionLifetime,
         unbound: &[NavCommand],
@@ -259,14 +259,15 @@ impl WindowViews {
         }
         self.lifecycle.borrow().is_window_alive(WindowId::PRIMARY)
             && self.commands.iter().any(|command| {
-                let WindowLocalCommand::Navigate(binding, command) = command else {
-                    return false;
+                let binding = match command {
+                    WindowLocalCommand::Navigate(binding, command) if invalidates_base(command) => binding,
+                    WindowLocalCommand::Rebuild(binding, false) => binding,
+                    _ => return false,
                 };
                 Rc::ptr_eq(&binding.handle.app, &self.app)
                     && binding.handle.id == WindowId::PRIMARY
                     && !binding.modal
                     && &binding.entry == entry
-                    && invalidates_base(command)
             })
     }
 
