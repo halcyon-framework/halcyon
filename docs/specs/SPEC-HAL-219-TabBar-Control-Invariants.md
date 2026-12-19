@@ -259,3 +259,9 @@ valid existing APIs and horizontal default presentation. HAL-420 defines
 checked duplicate refusal and the nonreporting legacy-setter behavior.
 No change to the meaning of INV-E1/F1/F2 or domain ownership follows.
 Implementation and runtime qualification are separate from adoption.
+
+## 5. Explicit document reorder role (2026-12-13)
+
+Binding scoped amendment: HAL420 section 7 admits a separate typed intra-strip reorder intent for explicitly authored horizontal DocumentTabs only, qualifying INV-F1 and the selection-only wording solely in that role. The default TabBar remains selection-only. Document/order/content ownership, actual input routing, all other invariants and the existing retained composition remain unchanged.
+
+HAL420 section 7.1 additionally admits a live passive lifted presentation and bounded paint-only neighbor motion for that same explicit document reorder role. It does not admit content transitions, a second Layout authority or changed default TabBar behavior. INV-G2 continues to prohibit per-Move or per-Paint allocation of duplicate tab/model/geometry collections; bounded gesture setup, existing animation handles and the ordinary retained-scene publication costs are not a second model or animation system.

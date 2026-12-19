@@ -3,7 +3,7 @@ use super::{flex::Flex, scroll_area::ScrollArea};
 use crate::{
     core::{
         deferred_wiring::{Deferred, DeferredWiring},
-        layout::{Axis, Borders, Constraints, EdgeInsets, LayoutResult, Margins, shrink_constraints},
+        layout::{Alignment, Axis, Borders, Constraints, EdgeInsets, LayoutResult, Margins, shrink_constraints},
         math::{RectF, Size, snap_to_physical},
         paint::Color,
         widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
@@ -55,15 +55,16 @@ pub struct MountedToolbar {
 }
 
 pub struct Toolbar {
-    id:            WidgetInternalId,
-    scroll:        Deferred<NodeId>,
-    sealed:        bool,
-    axis:          Axis,
-    overflow:      ToolbarOverflow,
-    padding:       Option<EdgeInsets>,
-    group_spacing: Option<f32>,
-    appearance:    ToolbarAppearance,
-    edge:          Option<Option<ToolbarEdge>>,
+    id:              WidgetInternalId,
+    scroll:          Deferred<NodeId>,
+    sealed:          bool,
+    axis:            Axis,
+    cross_alignment: Alignment,
+    overflow:        ToolbarOverflow,
+    padding:         Option<EdgeInsets>,
+    group_spacing:   Option<f32>,
+    appearance:      ToolbarAppearance,
+    edge:            Option<Option<ToolbarEdge>>,
 }
 
 impl Default for Toolbar {
@@ -75,19 +76,25 @@ impl Default for Toolbar {
 impl Toolbar {
     pub fn new() -> Self {
         Self {
-            id:            WidgetInternalId::new(),
-            scroll:        Deferred::new(),
-            sealed:        false,
-            axis:          Axis::Horizontal,
-            overflow:      ToolbarOverflow::Scroll,
-            padding:       None,
-            group_spacing: None,
-            appearance:    ToolbarAppearance::Default,
-            edge:          None,
+            id:              WidgetInternalId::new(),
+            scroll:          Deferred::new(),
+            sealed:          false,
+            axis:            Axis::Horizontal,
+            cross_alignment: Alignment::Center,
+            overflow:        ToolbarOverflow::Scroll,
+            padding:         None,
+            group_spacing:   None,
+            appearance:      ToolbarAppearance::Default,
+            edge:            None,
         }
     }
     pub fn with_axis(mut self, axis: Axis) -> Self {
         self.axis = axis;
+        self
+    }
+    /// Author the ordinary strip's cross alignment at construction time.
+    pub fn with_cross_alignment(mut self, alignment: Alignment) -> Self {
+        self.cross_alignment = alignment;
         self
     }
     pub fn with_overflow(mut self, policy: ToolbarOverflow) -> Self {
@@ -114,15 +121,22 @@ impl Toolbar {
 
     /// Mount once during ordinary construction. Add controls/groups to `content`.
     pub fn mount(self, tree: &mut WidgetTree, parent: NodeId) -> MountedToolbar {
-        let axis = self.axis;
-        let wrap = self.overflow == ToolbarOverflow::Wrap;
-        let spacing = self.group_spacing;
         let toolbar = tree.add_child(parent, Box::new(self), None, 0);
+        Self::mount_infrastructure(tree, toolbar)
+    }
+
+    /// Shared post-root assembly; the sealed recipe may have supplied a reserved root.
+    pub(crate) fn mount_infrastructure(tree: &mut WidgetTree, toolbar: NodeId) -> MountedToolbar {
+        let host = tree.node(toolbar).unwrap().widget.as_any().downcast_ref::<Toolbar>().expect("Toolbar root");
+        let axis = host.axis;
+        let wrap = host.overflow == ToolbarOverflow::Wrap;
+        let spacing = host.group_spacing;
+        let cross_alignment = host.cross_alignment;
         let scroll = tree.add_child(toolbar, Box::new(ScrollArea::new_unwired().with_toolbar_sizing(axis)), None, 0);
         let content = tree.add_child(
             scroll,
             Box::new(ToolbarStrip {
-                flex: Flex::toolbar(axis, wrap, 0.0),
+                flex: Flex::toolbar(axis, wrap, 0.0).with_align_items(cross_alignment),
                 spacing,
             }),
             None,

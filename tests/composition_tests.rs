@@ -18,6 +18,149 @@ use halcyon::{
 };
 use std::{any::Any, cell::Cell, rc::Rc};
 
+#[test]
+fn toolbar_recipe_outputs_direct_children_placement_and_reserved_roots() {
+    use halcyon::{
+        core::composition::{panel, toolbar, toolbar_group},
+        widgets::{
+            panel::Panel,
+            scroll_area::ScrollArea,
+            toolbar::{Toolbar, ToolbarGroup},
+        },
+    };
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let borrowed = String::from("Borrowed group caption");
+        let (bar, ((group, (label,)), direct)) = mount(
+            &mut tree,
+            root,
+            toolbar(
+                Toolbar::new().with_axis(axis),
+                (
+                    toolbar_group(
+                        ToolbarGroup::with_axis(axis),
+                        build(|scope| {
+                            let h = scope.mount(widget(Label::new(&borrowed)).capture())?;
+                            Ok((h,))
+                        }),
+                    )
+                    .capture()
+                    .with_z_order(7),
+                    widget(Button::with_text("Direct")).capture(),
+                ),
+            )
+            .with_flex(FlexParams::fixed(31.0))
+            .with_z_order(-2)
+            .capture()
+            .with_flex(FlexParams::fixed(47.0))
+            .with_z_order(3),
+        )
+        .unwrap();
+        let b = tree.resolve_widget(&bar).unwrap();
+        let scroll = tree.children(b)[0];
+        let strip = tree.children(scroll)[0];
+        let g = tree.resolve_widget(&group).unwrap();
+        assert_eq!(tree.children(b), [scroll]);
+        assert_eq!(tree.node(scroll).unwrap().widget().as_any().downcast_ref::<ScrollArea>().unwrap().content(), strip);
+        assert_eq!(tree.children(strip), [g, tree.resolve_widget(&direct).unwrap()]);
+        assert_eq!(tree.children(g), [tree.resolve_widget(&label).unwrap()]);
+        assert_eq!(tree.node(b).unwrap().flex, FlexParams::fixed(47.0));
+        assert_eq!(tree.node(b).unwrap().z_order, 3);
+        assert_eq!(tree.node(g).unwrap().z_order, 7);
+        let (surface, (nested, ())) = mount(&mut tree, root, panel(toolbar(Toolbar::new().with_axis(axis), toolbar_children()).capture())).unwrap();
+        let p = tree.resolve_widget(&surface).unwrap();
+        let n = tree.resolve_widget(&nested).unwrap();
+        assert_eq!(tree.read_widget(&surface, |p: &Panel| p.child).unwrap(), n);
+        assert_eq!(tree.children(p), [n]);
+        let (pane, ((left, ()), (right, ()))) =
+            mount(&mut tree, root, split_pane(axis, toolbar(Toolbar::new(), ()).capture(), toolbar_group(ToolbarGroup::new(), ()).capture()).capture())
+                .unwrap();
+        assert_eq!(tree.children(tree.resolve_widget(&pane).unwrap()), [tree.resolve_widget(&left).unwrap(), tree.resolve_widget(&right).unwrap()]);
+        let () = mount(&mut tree, root, toolbar_group(ToolbarGroup::with_axis(axis), ())).unwrap();
+    }
+    fn toolbar_children() -> impl halcyon::core::composition::Children<Output = ()> {
+        ()
+    }
+}
+
+#[test]
+fn toolbar_recipe_complete_replacement_prepares_before_retiring_and_cleans_failed_candidate() {
+    use halcyon::{
+        core::composition::{toolbar, toolbar_group},
+        widgets::toolbar::{Toolbar, ToolbarGroup},
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let original = External::new();
+    let life = (original.mounts.clone(), original.unmounts.clone(), original.drops.clone());
+    let (owner, (pinned, (slot, (previous, (probe,))))) = mount(
+        &mut tree,
+        root,
+        flex(
+            Flex::column(),
+            (
+                widget(Button::with_text("Persistent pinned")).capture(),
+                flex(Flex::column(), build(|scope| scope.mount(toolbar(Toolbar::new(), (widget(original).capture(),)).capture()))).capture(),
+            ),
+        )
+        .capture(),
+    )
+    .unwrap();
+    let count = tree.node_count();
+    let pinned_node = tree.resolve_widget(&pinned).unwrap();
+    let partial = External::new();
+    let partial_life = (partial.mounts.clone(), partial.unmounts.clone(), partial.drops.clone());
+    let failure = replace_single_child(
+        &mut tree,
+        &owner,
+        &slot,
+        &previous,
+        toolbar(
+            Toolbar::new(),
+            build(|scope| -> Result<(), MountError> {
+                assert_eq!(life.1.get(), 0);
+                scope.mount(widget(partial).capture())?;
+                assert_eq!(life.1.get(), 0);
+                Err(MountError::WrongPhase)
+            }),
+        )
+        .capture(),
+    );
+    assert!(matches!(failure, Err(ReplaceError::Mount(MountError::WrongPhase))));
+    assert_eq!(tree.node_count(), count);
+    assert!(tree.resolve_widget(&previous).is_ok() && tree.resolve_widget(&probe).is_ok());
+    assert_eq!((life.0.get(), life.1.get(), life.2.get()), (1, 0, 0));
+    assert_eq!((partial_life.0.get(), partial_life.1.get(), partial_life.2.get()), (1, 1, 1));
+    let (next, (group, (label,))) = replace_single_child(
+        &mut tree,
+        &owner,
+        &slot,
+        &previous,
+        toolbar(
+            Toolbar::new().with_axis(Axis::Vertical),
+            build(|scope| {
+                assert_eq!(life.1.get(), 0);
+                scope.mount(
+                    toolbar_group(ToolbarGroup::with_axis(Axis::Vertical), (widget(Label::new("Complete successor")).capture(),))
+                        .with_z_order(2)
+                        .capture()
+                        .with_z_order(6),
+                )
+            }),
+        )
+        .capture(),
+    )
+    .unwrap();
+    assert_eq!((life.0.get(), life.1.get(), life.2.get()), (1, 1, 1));
+    assert_eq!(tree.resolve_widget(&previous), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&probe), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&pinned), Ok(pinned_node));
+    assert_eq!(tree.children(tree.resolve_widget(&slot).unwrap()), [tree.resolve_widget(&next).unwrap()]);
+    assert_eq!(tree.node(tree.resolve_widget(&group).unwrap()).unwrap().z_order, 6);
+    assert_eq!(tree.read_widget(&label, |l| l.text.clone()).unwrap(), "Complete successor");
+}
+
 fn document_tabs_entries(ids: &[u32]) -> halcyon::widgets::TabEntries {
     halcyon::widgets::TabEntries::try_new(
         ids.iter()
@@ -25,6 +168,246 @@ fn document_tabs_entries(ids: &[u32]) -> halcyon::widgets::TabEntries {
             .collect(),
     )
     .unwrap()
+}
+
+#[test]
+fn document_tabs_live_drag_keeps_current_declared_members_until_checked_projection() {
+    use halcyon::{
+        core::{
+            app::build_scene_with_appearance,
+            composition::document_tabs,
+            event::{InteractionDomainId, InteractionDomains, PointerButton, PointerDevice, RawButtonState, RawInputEvent, WindowId},
+            event_router::EventRouter,
+            input_fusion::InputFusion,
+            layout_transition::ActiveLayoutTransitions,
+            math::{Point, Size},
+            scene::SceneNode,
+            theme::Theme,
+            transition::TransitionLayer,
+        },
+        model::tab_bar::{tab_bar_sink, tab_reorder_sink},
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        runtime::binding_registry::BindingRegistry,
+        widgets::{TabBar, TabId},
+    };
+    use std::time::{Duration, Instant};
+    fn text_and_members(nodes: &[SceneNode], captions: &mut Vec<(String, u32)>, members: &mut Vec<()>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(n) => captions.push((n.text.clone(), n.z_index)),
+                SceneNode::RetainedFragment(n) => {
+                    if n.control_subtree_member.is_some() {
+                        members.push(());
+                    }
+                    text_and_members(&n.children, captions, members);
+                }
+                SceneNode::Clip(n) => text_and_members(&n.children, captions, members),
+                SceneNode::Scroll(n) => text_and_members(&n.children, captions, members),
+                SceneNode::Layer(n) => text_and_members(&n.children, captions, members),
+                _ => {}
+            }
+        }
+    }
+    let selection = tab_bar_sink();
+    let reorder = tab_reorder_sink();
+    let mut bar = TabBar::new(selection.clone()).with_reorder_sink(reorder.clone());
+    bar.set_entries(document_tabs_entries(&[1, 2]));
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let mut strip =
+        mount(&mut tree, root, document_tabs(bar, vec![(TabId(1), Button::with_text("Close one")), (TabId(2), Button::with_text("Close two"))]).unwrap())
+            .unwrap();
+    let viewport = tree.children(root)[0];
+    let selector = tree.children(viewport)[0];
+    let handles = [strip.close_handle(TabId(1)).unwrap(), strip.close_handle(TabId(2)).unwrap()];
+    let nodes = handles.each_ref().map(|h| tree.resolve_widget(h).unwrap());
+    let mut text = FontManagerTextEngine::new_with_system_ui();
+    let mut ticker = halcyon::core::app::EngineTicker::new(Instant::now());
+    let mut transitions = TransitionLayer::new();
+    let mut layouts = ActiveLayoutTransitions::new();
+    let theme = Theme::light();
+    let icons = halcyon::core::icons::builtin_registry();
+    let mut triggers = Vec::new();
+    let mut domains = InteractionDomains::new();
+    ticker.begin_frame();
+    build_scene_with_appearance(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(700.0, 100.0)),
+        &theme,
+        &mut text,
+        &icons,
+        0,
+        0.0,
+        &mut transitions,
+        &mut layouts,
+        None,
+        1.0,
+        None,
+        None,
+        false,
+        &mut triggers,
+        None,
+        &domains,
+        WindowId::PRIMARY,
+    );
+    let rect = tree.get_absolute_paint_rect(selector).unwrap();
+    let from = Point::new(rect.x + 10.25, rect.center().y);
+    let to = tree.get_absolute_paint_rect(nodes[1]).unwrap().center();
+    let mut router = EventRouter::new();
+    let mut fusion = InputFusion::new();
+    let mut bindings = BindingRegistry::new();
+    let mut now = Instant::now();
+    let mut deliver = |tree: &mut WidgetTree, raw: RawInputEvent| {
+        let mut events = Vec::new();
+        fusion.process_raw_with_gesture_sessions(raw, InteractionDomainId::PRIMARY, &mut domains.primary_state_mut().gesture_registry, tree, None, &mut events);
+        fusion.flush_with_gesture_sessions(&mut events);
+        for event in events {
+            router.route_session_input_event(tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+        }
+    };
+    deliver(
+        &mut tree,
+        RawInputEvent::PointerButton {
+            window_id: WindowId::PRIMARY,
+            time:      now,
+            device:    PointerDevice::Mouse,
+            button:    PointerButton::Primary,
+            state:     RawButtonState::Pressed,
+            position:  from,
+        },
+    );
+    for position in [to, Point::new(to.x + 0.5, to.y)] {
+        now += Duration::from_millis(16);
+        deliver(
+            &mut tree,
+            RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
+                time: now,
+                device: PointerDevice::Mouse,
+                position,
+                delta: (position.x - from.x, 0.0),
+            },
+        );
+    }
+    assert!(selection.take().is_none() && reorder.take().is_none());
+    let mut entries = document_tabs_entries(&[1, 2]).entries().to_vec();
+    entries[0].label = "Current source".into();
+    strip
+        .project(&mut tree, halcyon::widgets::TabEntries::try_new(entries).unwrap(), &[TabId(1), TabId(2)], Vec::new())
+        .unwrap();
+    assert_eq!(tree.children(selector), nodes);
+    drop(deliver);
+    ticker.begin_frame();
+    let retained = build_scene_with_appearance(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(700.0, 100.0)),
+        &theme,
+        &mut text,
+        &icons,
+        16,
+        0.0,
+        &mut transitions,
+        &mut layouts,
+        None,
+        1.0,
+        None,
+        None,
+        true,
+        &mut triggers,
+        None,
+        &domains,
+        WindowId::PRIMARY,
+    );
+    ticker.begin_frame();
+    let fresh = build_scene_with_appearance(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(700.0, 100.0)),
+        &theme,
+        &mut text,
+        &icons,
+        32,
+        0.0,
+        &mut transitions,
+        &mut layouts,
+        None,
+        1.0,
+        None,
+        None,
+        true,
+        &mut triggers,
+        None,
+        &domains,
+        WindowId::PRIMARY,
+    );
+    for (scene_name, scene) in [("current", &retained), ("stationary", &fresh)] {
+        let (mut captions, mut members) = (Vec::new(), Vec::new());
+        text_and_members(&scene.root, &mut captions, &mut members);
+        assert_eq!(captions.iter().filter(|(label, z)| label == "Current source" && *z == 30).count(), 1);
+        assert_eq!(captions.iter().filter(|(label, _)| label == "Close one").count(), 1, "{scene_name}: {captions:?}");
+        assert_eq!(captions.iter().filter(|(label, _)| label == "Close two").count(), 1, "{scene_name}: {captions:?}");
+        assert_eq!(members.len(), 3, "{scene_name}: two ordinary opaque memberships and the single current lift wrapper");
+    }
+    for handle in &handles {
+        assert!(tree.resolve_widget(handle).is_ok());
+    }
+    let mut events = Vec::new();
+    now += Duration::from_millis(16);
+    fusion.process_raw_with_gesture_sessions(
+        RawInputEvent::PointerButton {
+            window_id: WindowId::PRIMARY,
+            time:      now,
+            device:    PointerDevice::Mouse,
+            button:    PointerButton::Primary,
+            state:     RawButtonState::Released,
+            position:  to,
+        },
+        InteractionDomainId::PRIMARY,
+        &mut domains.primary_state_mut().gesture_registry,
+        &tree,
+        None,
+        &mut events,
+    );
+    fusion.flush_with_gesture_sessions(&mut events);
+    for event in events {
+        router.route_session_input_event(&mut tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+    }
+    let request = reorder.take().expect("one typed owner reorder at release");
+    assert_eq!((request.dragged, request.before, request.order), (TabId(1), None, vec![TabId(1), TabId(2)]));
+    assert!(reorder.take().is_none() && selection.take().is_none());
+    strip
+        .project(&mut tree, document_tabs_entries(&[2, 1]), &[TabId(2), TabId(1)], Vec::new())
+        .unwrap();
+    ticker.begin_frame();
+    build_scene_with_appearance(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(700.0, 100.0)),
+        &theme,
+        &mut text,
+        &icons,
+        48,
+        0.0,
+        &mut transitions,
+        &mut layouts,
+        None,
+        1.0,
+        None,
+        None,
+        false,
+        &mut triggers,
+        None,
+        &domains,
+        WindowId::PRIMARY,
+    );
+    assert_eq!(tree.children(selector), [nodes[1], nodes[0]]);
+    for handle in &handles {
+        let node = tree.resolve_widget(handle).unwrap();
+        let rect = tree.get_absolute_paint_rect(node).unwrap();
+        assert_eq!(tree.hit_test(rect.center().x, rect.center().y).unwrap().widget_id, tree.widget_id_for_node(node).unwrap());
+    }
 }
 
 #[test]

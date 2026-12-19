@@ -1745,6 +1745,13 @@ impl<'a> PaintContext<'a> {
     /// Widgets call this to register hit-testable overlays directly,
     /// avoiding scene→widget_tree backflow.
     pub fn register_overlay_hit_region(&mut self, region: OverlayHitRegion) {
+        if self
+            .tree
+            .find_by_id(region.widget_id)
+            .is_some_and(|node| self.tree.document_tab_passive_node(node))
+        {
+            return;
+        }
         match &mut self.overlay_hit_regions {
             OverlayHitOutput::Regions(regions) => regions.push(region),
             OverlayHitOutput::Retained(entries) => entries.push(region.into()),
@@ -1768,6 +1775,9 @@ impl<'a> PaintContext<'a> {
 
     pub fn register_tooltip_at(&mut self, trigger_rect: RectF, content: TooltipPayload, placement: TooltipPlacement) {
         if let Some(node_id) = self.current_node {
+            if self.tree.document_tab_passive_node(node_id) {
+                return;
+            }
             if let Some(node) = self.tree.node(node_id) {
                 self.tooltip_triggers.push(TooltipTrigger {
                     widget_id: node.id,
@@ -2867,6 +2877,14 @@ impl<'a> EventContext<'a> {
     }
 
     /// An immediate scroll jump changes both retained paint and input geometry.
+    pub(crate) fn invalidate_document_tab_preview(&mut self) {
+        unsafe {
+            if let Some(tree) = self.tree.as_mut() {
+                tree.invalidate_document_tab_preview(self.widget_id);
+            }
+        }
+    }
+
     pub(crate) fn invalidate_scroll_projection(&mut self) {
         unsafe {
             if let Some(tree) = self.tree.as_mut()
@@ -2992,6 +3010,11 @@ impl<'a> EventContext<'a> {
         let rect = tree.get_absolute_paint_rect(node)?;
         let (x, y) = tree.cumulative_scroll_offset(node);
         Some(rect.translate(-x, -y))
+    }
+
+    /// Current canonical ancestor clips, including the composed strip's ScrollArea.
+    pub(crate) fn tab_strip_visible_at(&self, local: (f32, f32)) -> bool {
+        unsafe { self.tree.as_ref() }.is_some_and(|tree| tree.tab_strip_visible_at(self.widget_id, local))
     }
 
     /// SPEC-HAL-056: Get text from clipboard.

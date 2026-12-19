@@ -887,6 +887,16 @@ impl WidgetTree {
         })
     }
 
+    pub(crate) fn clear_pending_composite_choice_manifest(&mut self, node: NodeId) {
+        let Some(owner) = self.widget_id_for_node(node) else { return };
+        let Some(mount) = self.concrete_mount(owner) else { return };
+        if let Some(registry) = self.composite_editors.as_mut() {
+            if registry.manifests.get(&owner).is_some_and(|(queued, _)| *queued == mount) {
+                registry.manifests.remove(&owner);
+            }
+        }
+    }
+
     pub(crate) fn composite_choice_owner_mounts(&self) -> Vec<(TreeWidgetId, crate::core::widget_tree::WidgetMountToken)> {
         self.composite_editors
             .as_ref()
@@ -944,6 +954,16 @@ impl WidgetTree {
             if root.is_some_and(|root| !self.is_descendant_or_same(owner_node, root)) {
                 continue;
             }
+            let basis = self
+                .node_mut(owner_node)
+                .and_then(|node| node.widget.composite_choice_owner_mut())
+                .and_then(|mut source| source.owner_mut().composite_choice_window_basis());
+            let window = basis.as_ref().and_then(|basis| self.current_composite_choice_window(owner_node, basis));
+            if window.zip(basis.as_ref()).is_some_and(|(window, basis)| window.visual_y != basis.visual_y)
+                && self.node(owner_node).is_some_and(|node| !node.dirty_layout)
+            {
+                self.mark_layout_dirty(owner_node);
+            }
             let manifest = self
                 .composite_editors
                 .as_mut()
@@ -981,7 +1001,7 @@ impl WidgetTree {
                 .unwrap()
                 .widget
                 .composite_choice_owner_mut()
-                .map(|mut source| source.owner_mut().collect_composite_choice_work(manifest, &mounts))
+                .map(|mut source| source.owner_mut().collect_current_window_composite_choices(window, manifest, &mounts))
                 .unwrap_or_default();
             // The source Widget/provider borrow has ended. Each work item is an
             // owned value and each structural/data operation requalifies owner.

@@ -17,11 +17,12 @@ use crate::{
     },
     engines::{
         cell_mechanics::{
-            CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest, CompositeChoiceMountFacts, CompositeChoiceReadiness,
-            CompositeChoiceRoleKey, CompositeChoiceWork, ResidentCellCommit, ResidentCellFamily, ResidentCellSpec,
+            CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceIdentity, CompositeChoiceManifest, CompositeChoiceMountFacts,
+            CompositeChoiceReadiness, CompositeChoiceRoleKey, CompositeChoiceWork, ResidentCellCommit, ResidentCellFamily, ResidentCellSpec,
         },
         cell_source::{Cell as DataCell, ComboBoxCellEditorSpec, PropertyValue},
         hierarchical::{NodeMeta, VisibleRow},
+        row_topology::TopologyEngine,
     },
     model::tabular::{
         column::{ColumnModel, ColumnScrollDomain},
@@ -34,8 +35,8 @@ use crate::{
             column::{Column, ColumnId},
             column_config::{ColumnConfigurationState, ColumnMetaSnapshot},
             data_adapter::{
-                AppliedSortSnapshot, CellValue, DataAdapter, DataSource, Extent, ListViewRowPresentation, SortCapability, SortKey, SortOperation,
-                SortRequestOutcome, ValueState,
+                AppliedSortSnapshot, CellValue, DataAdapter, DataSource, Extent, ListViewRowPresentation, OrderRevision, SortCapability, SortKey,
+                SortOperation, SortRequestOutcome, ValueState,
             },
             intent_policy::TabularIntentPolicy,
             intents::{
@@ -48,6 +49,18 @@ use crate::{
 };
 
 use super::cell_painter::{CellPainter, DefaultCellPainter};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChoiceWindowBasis {
+    order:       OrderRevision,
+    base_order:  u64,
+    topology:    u64,
+    columns:     u64,
+    heights:     u64,
+    expansion:   u64,
+    rows:        usize,
+    item_height: u32,
+}
 
 // =============================================================================
 // Resize State Machine (SPEC-HAL-192)
@@ -142,7 +155,8 @@ pub struct ListViewCore<S: DataSource> {
     row_count: usize,
 
     /// ListView-owned row-height oracle mirrored into HTS.
-    row_heights: RowHeights,
+    row_heights:                       RowHeights,
+    pub(crate) choice_source_revision: u64,
 
     /// ListView-owned selection/focus state.
     pub selection: OrderedSelectionState<RowId>,
@@ -265,6 +279,7 @@ impl<S: DataSource> ListViewCore<S> {
             row_ids,
             row_count,
             row_heights,
+            choice_source_revision: 0,
             selection: OrderedSelectionState::new(SelectionMode::Multi),
             navigation_continuation: None,
             focused_column: None,
@@ -831,13 +846,17 @@ impl<S: DataSource> ListViewCore<S> {
     /// Resolve the current viewport to provider identities without acquiring
     /// row-order authority or materializing the complete universe.
     pub fn visible_rows_for_viewport(&mut self, viewport_height: f32) -> Vec<VisibleRow> {
+        self.try_visible_rows_for_viewport(viewport_height).unwrap_or_default()
+    }
+
+    pub(crate) fn try_visible_rows_for_viewport(&mut self, viewport_height: f32) -> Option<Vec<VisibleRow>> {
         if !self.adapter.uses_windowed_order() {
             let (visible, _, _) = self.cms.hts_mut().visible_rows_with_total();
-            return visible;
+            return Some(visible);
         }
 
         if self.row_count == 0 || viewport_height <= 0.0 {
-            return Vec::new();
+            return Some(Vec::new());
         }
 
         let scroll_y = self.cms.hts().scroll_offset().max(0.0);
@@ -865,24 +884,49 @@ impl<S: DataSource> ListViewCore<S> {
 
         let length = end.saturating_sub(start);
         let ValueState::Ready(window) = self.adapter.fetch_order_window(start, length) else {
-            return Vec::new();
+            return None;
         };
 
-        window
-            .row_ids
-            .into_iter()
-            .enumerate()
-            .map(|(offset, row_id)| VisibleRow {
-                node_id:      row_id.raw(),
-                row_index:    window.start + offset,
-                depth:        0,
-                expanded:     false,
-                has_children: false,
-                guide_mask:   0,
-                stem_down:    false,
-                label:        String::new(),
-            })
-            .collect()
+        Some(
+            window
+                .row_ids
+                .into_iter()
+                .enumerate()
+                .map(|(offset, row_id)| VisibleRow {
+                    node_id:      row_id.raw(),
+                    row_index:    window.start + offset,
+                    depth:        0,
+                    expanded:     false,
+                    has_children: false,
+                    guide_mask:   0,
+                    stem_down:    false,
+                    label:        String::new(),
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn choice_window_basis(&self) -> Option<ChoiceWindowBasis> {
+        let hts = self.cms.hts();
+        if self.requested_scroll_y.is_some()
+            || self.dragged_column_id.is_some()
+            || self.active_resize_separator.is_some()
+            || hts.expansion().expanded_count() != 0
+            || !hts.geometry().is_resolved()
+            || hts.geometry().model_version() != hts.column_model().version()
+        {
+            return None;
+        }
+        Some(ChoiceWindowBasis {
+            order:       self.adapter.order_revision(),
+            base_order:  hts.base_row_order_epoch(),
+            topology:    hts.topology().topology_version(),
+            columns:     hts.column_model().version(),
+            heights:     self.row_heights.height_version(),
+            expansion:   hts.expansion().version(),
+            rows:        self.row_count,
+            item_height: self.item_height.to_bits(),
+        })
     }
 
     pub fn applied_sort(&self) -> Option<AppliedSortSnapshot> {
@@ -996,10 +1040,22 @@ impl<S: DataSource> ListViewCore<S> {
         mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
         on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, ResidentCellCommit)>,
     ) -> Vec<CompositeChoiceWork> {
-        if manifest.as_ref().is_none_or(|manifest| manifest.roles.is_empty()) && !self.cms.has_composite_choice_roles() {
-            return Vec::new();
-        }
         self.sync_data_source();
+        self.collect_composite_choice_work_for_rows(manifest, mounts, on_commit, None)
+    }
+
+    pub(crate) fn collect_composite_choice_work_for_rows(
+        &mut self,
+        manifest: Option<CompositeChoiceManifest>,
+        mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
+        on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, ResidentCellCommit)>,
+        current_rows: Option<&[VisibleRow]>,
+    ) -> Vec<CompositeChoiceWork> {
+        if manifest.as_ref().is_none_or(|manifest| manifest.roles.is_empty()) && !self.cms.has_composite_choice_roles() {
+            if current_rows.is_none() {
+                return Vec::new();
+            }
+        }
         let revision = self.adapter.order_revision();
         let columns: HashMap<_, _> = self
             .cms
@@ -1011,57 +1067,125 @@ impl<S: DataSource> ListViewCore<S> {
             .collect();
         let adapter = &self.adapter;
         let options = &self.combo_box_options;
-        self.cms.collect_composite_choices(
-            manifest,
+        let read_current = |role: CompositeChoiceRoleKey, realized: bool| {
+            use CompositeChoiceAdmission::{NonReady, Ready, Retired};
+            let Some(&visible_column) = columns.get(&role.column_id) else {
+                return Retired;
+            };
+            let row = RowId::from_raw(role.row_id);
+            if !realized {
+                match adapter.locate_row(row) {
+                    ValueState::Ready(Some(_)) => {}
+                    ValueState::Ready(None) => return Retired,
+                    ValueState::Pending => return NonReady(CompositeChoiceReadiness::Pending),
+                    ValueState::Denied { .. } => return NonReady(CompositeChoiceReadiness::Denied),
+                    ValueState::Error { .. } => return NonReady(CompositeChoiceReadiness::Error),
+                    ValueState::Missing => return NonReady(CompositeChoiceReadiness::Missing),
+                }
+            }
+            let capabilities = adapter.capabilities(row, role.column_id);
+            if !(visible_column && capabilities.visible && capabilities.readable) {
+                return NonReady(CompositeChoiceReadiness::PolicyDenied);
+            }
+            match adapter.read_cell(row, role.column_id) {
+                _ if !(capabilities.editable && capabilities.committable) => NonReady(CompositeChoiceReadiness::PolicyDenied),
+                ValueState::Ready(CellValue::String(current_value)) => {
+                    let Some(options) = options.get(&role.column_id) else {
+                        return Retired;
+                    };
+                    Ready(ResidentCellSpec::Choice(ComboBoxCellEditorSpec {
+                        current_value,
+                        options: options.clone(),
+                    }))
+                }
+                ValueState::Ready(CellValue::DateTime(value)) => {
+                    if capabilities.redacted {
+                        return NonReady(CompositeChoiceReadiness::PolicyDenied);
+                    }
+                    match adapter.prepare_date_time_cell(row, role.column_id, value) {
+                        Some(spec) => Ready(ResidentCellSpec::DateTime(spec)),
+                        None => NonReady(CompositeChoiceReadiness::Error),
+                    }
+                }
+                ValueState::Ready(_) => Retired,
+                ValueState::Pending => NonReady(CompositeChoiceReadiness::Pending),
+                ValueState::Denied { .. } => NonReady(CompositeChoiceReadiness::Denied),
+                ValueState::Error { .. } => NonReady(CompositeChoiceReadiness::Error),
+                ValueState::Missing => NonReady(CompositeChoiceReadiness::Missing),
+            }
+        };
+        let mut prepared = HashMap::new();
+        let identities = if let Some(rows) = current_rows {
+            // Cover configured Choice columns and every already known resident
+            // family. A new family in an unknown column remains Layout discovery.
+            let mut covered: HashSet<_> = options.keys().copied().collect();
+            covered.extend(self.cms.composite_choice_identities().map(|role| role.key.column_id));
+            if let Some(manifest) = &manifest {
+                covered.extend(manifest.roles.iter().map(|role| role.key.column_id));
+            }
+            let slots: Vec<_> = self
+                .cms
+                .hts()
+                .column_layout()
+                .body_slots()
+                .enumerate()
+                .filter_map(|(i, slot)| covered.contains(&slot.column_id).then_some((i, slot.column_id)))
+                .collect();
+            // This complete current-window set becomes CMS's desired map in
+            // the same operation. Do not materialize an intermediate role Vec.
+            let capacity = rows.len().saturating_mul(slots.len());
+            let mut roles = HashMap::new();
+            for row in rows {
+                for &(slot, column_id) in &slots {
+                    let key = CompositeChoiceRoleKey {
+                        row_id: row.node_id,
+                        column_id,
+                    };
+                    let admission = read_current(key, true);
+                    if !matches!(admission, CompositeChoiceAdmission::Retired) {
+                        if roles.is_empty() {
+                            roles.reserve(capacity);
+                            prepared.reserve(capacity);
+                        }
+                        roles.insert(
+                            key,
+                            CompositeChoiceIdentity {
+                                key,
+                                widget_key: crate::core::widget_tree::WidgetKey::U64(
+                                    ((row.node_id & 0x0000_FFFF_FFFF_FFFF) << 16) | ((slot as u64 & 0x3FFF) << 2) | 0b10,
+                                ),
+                            },
+                        );
+                        prepared.insert(key, admission);
+                    }
+                }
+            }
+            Some((revision, roles))
+        } else {
+            manifest.map(|manifest| {
+                (
+                    manifest.provider_revision,
+                    manifest
+                        .roles
+                        .into_iter()
+                        .map(|role| {
+                            (
+                                role.key,
+                                CompositeChoiceIdentity {
+                                    key:        role.key,
+                                    widget_key: role.widget_key,
+                                },
+                            )
+                        })
+                        .collect(),
+                )
+            })
+        };
+        self.cms.collect_composite_choice_identities(
+            identities,
             revision,
             mounts,
-            |role, realized| {
-                use CompositeChoiceAdmission::{NonReady, Ready, Retired};
-                let Some(&visible_column) = columns.get(&role.column_id) else {
-                    return Retired;
-                };
-                let row = RowId::from_raw(role.row_id);
-                if !realized {
-                    match adapter.locate_row(row) {
-                        ValueState::Ready(Some(_)) => {}
-                        ValueState::Ready(None) => return Retired,
-                        ValueState::Pending => return NonReady(CompositeChoiceReadiness::Pending),
-                        ValueState::Denied { .. } => return NonReady(CompositeChoiceReadiness::Denied),
-                        ValueState::Error { .. } => return NonReady(CompositeChoiceReadiness::Error),
-                        ValueState::Missing => return NonReady(CompositeChoiceReadiness::Missing),
-                    }
-                }
-                let capabilities = adapter.capabilities(row, role.column_id);
-                if !(visible_column && capabilities.visible && capabilities.readable) {
-                    return NonReady(CompositeChoiceReadiness::PolicyDenied);
-                }
-                match adapter.read_cell(row, role.column_id) {
-                    _ if !(capabilities.editable && capabilities.committable) => NonReady(CompositeChoiceReadiness::PolicyDenied),
-                    ValueState::Ready(CellValue::String(current_value)) => {
-                        let Some(options) = options.get(&role.column_id) else {
-                            return Retired;
-                        };
-                        Ready(ResidentCellSpec::Choice(ComboBoxCellEditorSpec {
-                            current_value,
-                            options: options.clone(),
-                        }))
-                    }
-                    ValueState::Ready(CellValue::DateTime(value)) => {
-                        if capabilities.redacted {
-                            return NonReady(CompositeChoiceReadiness::PolicyDenied);
-                        }
-                        match adapter.prepare_date_time_cell(row, role.column_id, value) {
-                            Some(spec) => Ready(ResidentCellSpec::DateTime(spec)),
-                            None => NonReady(CompositeChoiceReadiness::Error),
-                        }
-                    }
-                    ValueState::Ready(_) => Retired,
-                    ValueState::Pending => NonReady(CompositeChoiceReadiness::Pending),
-                    ValueState::Denied { .. } => NonReady(CompositeChoiceReadiness::Denied),
-                    ValueState::Error { .. } => NonReady(CompositeChoiceReadiness::Error),
-                    ValueState::Missing => NonReady(CompositeChoiceReadiness::Missing),
-                }
-            },
+            |role, realized| prepared.remove(&role).unwrap_or_else(|| read_current(role, realized)),
             on_commit,
         )
     }
@@ -1222,6 +1346,7 @@ impl<S: DataSource> ListViewCore<S> {
         if !result.has_changes() {
             return;
         }
+        self.choice_source_revision = self.choice_source_revision.checked_add(1).expect("ListView source revision overflow");
 
         let dead: HashSet<_> = result.removed_rows.iter().copied().collect();
         let removed_focus = self.selection.focus_key.filter(|row| dead.contains(row));

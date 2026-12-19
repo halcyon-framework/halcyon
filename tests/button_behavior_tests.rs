@@ -21,6 +21,48 @@ use halcyon::{
 };
 use std::{cell::RefCell, rc::Rc};
 
+#[test]
+fn button_presentations_check_standalone_names_and_preserve_release_input() {
+    use halcyon::widgets::button::{ButtonPresentation as P, ButtonPresentationError as E};
+    assert_eq!(P::default(), P::TextAndIcon);
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(TestContainer::new()), None, 0);
+    let label = tree.add_child(root, Box::new(Label::new("Child")), None, 0);
+    for policy in [P::Text, P::Icon] {
+        assert_eq!(Button::new(label).try_with_presentation(policy).err(), Some(E::ChildBacked));
+    }
+    assert!(Button::new(label).try_with_presentation(P::TextAndIcon).is_ok());
+    for name in ["", " \t\n"] {
+        assert_eq!(Button::with_text(name).try_with_presentation(P::Icon).err(), Some(E::MissingName));
+    }
+    for policy in [P::TextAndIcon, P::Text, P::Icon] {
+        let count = Rc::new(RefCell::new(0));
+        let clicks = count.clone();
+        let mut button = Button::with_text("Named command")
+            .try_with_presentation(policy)
+            .unwrap()
+            .on_click(move || *clicks.borrow_mut() += 1);
+        button.layout_bounds = Size::new(80.0, 30.0);
+        let mut cx = get_event_context(&mut tree, root);
+        assert!(button.handle_event(&mut cx, &pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (10.0, 10.0)), EventPhase::Target));
+        assert!(cx.is_capture_requested().is_some());
+        assert_eq!(*count.borrow(), 0);
+        let mut cx = get_event_context(&mut tree, root);
+        assert!(button.handle_event(&mut cx, &pointer_event(PointerEventKind::Up, Some(PointerButton::Primary), (10.0, 10.0)), EventPhase::Target));
+        assert_eq!(*count.borrow(), 1);
+        let mut cx = get_event_context(&mut tree, root);
+        // The existing router owns activation KeyDown and calls this hook;
+        // the widget receives the paired ordinary release.
+        button.on_keyboard_activate(&mut cx);
+        assert_eq!(*count.borrow(), 1);
+        button.handle_event(&mut cx, &key_event(KeyCode::Space, false), EventPhase::Target);
+        assert_eq!(*count.borrow(), 2);
+        let mut disabled = Button::with_text("Disabled").with_enabled(false).try_with_presentation(policy).unwrap();
+        assert!(!disabled.handle_event(&mut cx, &key_event(KeyCode::Space, true), EventPhase::Target));
+        assert!(!disabled.handle_event(&mut cx, &pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (0.0, 0.0)), EventPhase::Target));
+    }
+}
+
 // ============================================================================
 // Minimal container for tree structure
 // ============================================================================

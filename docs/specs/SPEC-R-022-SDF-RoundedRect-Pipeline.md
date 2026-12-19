@@ -326,3 +326,64 @@ rounded rects and borders. Update SPEC-R-021 contract.
 | F — Sovereignty | No change. |
 
 No invariants weakened.
+
+---
+
+# 11. Adopted per-corner ordinary rectangle correction (2026-12-12)
+
+**Status:** Binding for this section; implementation and qualification remain open until independently accepted. Sections 1–10 retain their historical status. This section governs the bounded correction to the already operating ordinary SDF rectangle route. It does not adopt a custom Button material, change clipping ownership, or authorize a renderer redesign.
+
+**Dependencies:** SPEC-HAL-002/002A; the existing PaintSink and SceneBuilder owners; SPEC-HAL-083/083A for semantic identity and cache lifecycle; SPEC-HAL-354 and the current presentation occurrence owner; SPEC-R-021 for ordinary rectangle clip isolation; SPEC-PM-006/007 for primitive ownership and strict Z.
+
+## 11.1 Required result and ownership
+
+PaintSink::push_rounded_rect and PaintSink::push_border_rounded_rect accept four corner radii. For supported nonuniform geometry, the resulting fill and border MUST preserve the four effective corner values through Scene, ordinary batching, vertex upload and the SDF shader. Replacing them with their maximum is forbidden. Supported nonuniform values are ordinary input and MUST NOT produce an unsupported-corners warning.
+
+The existing SegmentedControl is a concrete consumer: its first segment has rounded left exterior corners and square right joins; the last has the converse; an interior segment is square. Its selected perimeter and framework-owned focus perimeter must conform to those shapes. Current selected_corners, control layout, hit testing, input, callbacks, colors, theme radius cap and focus authority remain intact. Fixing this primitive does not authorize changing frame demand or throttling warnings while keeping incorrect geometry.
+
+## 11.2 Geometry and compatibility
+
+Existing scalar SceneBuilder entry signatures and existing public RoundedRectNode and BorderRectNode fields remain available with their current semantics. Existing uniform PaintSink inputs retain those scalar node paths. Their ordinary in-range uniform output, zero-radius fast paths, transparency behavior and border placement remain unchanged.
+
+Add the ordinary data variants SceneNode::RoundedRectCorners(RoundedRectCornersNode) and SceneNode::BorderRectCorners(BorderRectCornersNode). The former carries rect, color, four corners, z_index and key. The latter carries rect, fill_color, border_color, border_width, four corners, z_index and key. Use the existing typed corner representation; do not introduce a corner side table, external geometry owner, or a duplicate scalar fallback inside either new node.
+
+The nonuniform PaintSink adapter is the owner of the newly defined normalization: with a finite positive rect and finite nonnegative radii, cap each radius independently at min(width, height) / 2 before emitting the new scene node. Preserve each in-range value, including exact zero; never substitute one corner for another. Invalid/nonpositive rect geometry or nonfinite/negative corner input does not emit a new per-corner node. This bounded admission does not silently redefine legacy scalar input behavior.
+
+New per-corner nodes describe already admitted effective geometry. Downstream admission and presentation validate that geometry rather than selecting another fallback. Projection preserves every corner while applying the existing rect translation. Directly supplied invalid new-node data must not enter the GPU payload.
+
+One paint call remains one ordinary shape occurrence with its original key and Z. Do not decompose the silhouette into separately clipped quadrant draws, use background-colored fill as an eraser, route the shape through Path, change the caller to uniform corners, or change the widget's requested shape to fit the old adapter.
+
+## 11.3 Identity, retained values and admission
+
+The two new Rust variants are alternate representations of existing semantic families:
+
+- RoundedRectCorners has SceneNodeKind::RoundedRect.
+- BorderRectCorners has SceneNodeKind::BorderRect.
+
+Changing a stable occurrence from uniform to nonuniform corners or back does not create a new logical node kind or cache generation. Preserve the current key and ordinary cache lifecycle. Extend existing exhaustive key/Z/admission visitors and geometry readiness checks to include the new representation.
+
+The existing presentation occurrence paint-value comparison is the geometry-value owner. Compare corresponding scalar and four-corner representations within each semantic family by expanding a scalar to four equal values and comparing all four effective radii together with the existing rect, colors, border width, key and Z fields. A changed corner must be observable; equal effective geometry must remain equal across representations.
+
+SPEC-HAL-083 remains frozen. Its structural diff is identity-only; this correction MUST NOT introduce content hashing, alter its empty structural updates convention, create a second cache, or change Build/Dispatch/Frozen authority. Changes to implementation matches only admit the new geometry under the existing identity model. The actual widened vertex payload remains part of the existing optical-prefix geometry witness.
+
+## 11.4 Ordinary SDF transport and coverage
+
+Retain PipelineId::SdfRect, its existing batch key and Globals-only layout, one quad/four vertices/six indices, per-batch scissor, current scroll application, strict Z, premultiplied colors, AA expansion, fill coverage and inside-border ring coverage.
+
+The ordinary SdfRect primitive and SdfRectVertex carry four radii. The SDF payload order is explicitly **[top-left, top-right, bottom-right, bottom-left]**, matching paint::RoundedCorners::to_array. This differs from the existing rounded-clip uniform's lower-corner order; do not copy that order implicitly.
+
+Scalar ordinary emitters broadcast their scalar radius into all four payload slots. The new per-corner emitters preserve their admitted effective tuple. The shader selects the radius for the fragment's quadrant in logical coordinates, with positive Y toward the bottom, and uses the existing rounded-box distance and fill/border coverage equations. Equal four radii must evaluate as the existing scalar shape. No new material, bind group, pipeline family, shape clipping owner or source of frame demand is introduced.
+
+The widened repr(C) vertex has stride 76 bytes. The existing attributes at locations 0–4 retain offsets 0, 8, 24, 40 and 48. Location 5 becomes Float32x4 at offset 56. Location 6 remains Float32 border_width at offset 72. CPU packing, buffer sizing and WGSL interfaces must agree; complete ordinary GPU execution, not a layout declaration alone, proves this boundary.
+
+## 11.5 Required proof
+
+The coherent correction requires:
+
+1. Actual PaintSink fill and border ingress preserving left-only, right-only and four-distinct corner tuples, with zeros, nonzero border width, key and Z intact. Cover the defined nonuniform normalization and invalid-input boundary without broadening legacy scalar semantics.
+2. Uniform → nonuniform → uniform transitions under one key retain the corresponding semantic SceneNodeKind and cache identity. Existing presentation admission, translation and paint-value comparison consume all four values; no skipped new variant or false scalar equality is allowed.
+3. The mounted SegmentedControl's selected and keyboard-focus perimeters preserve exact first/last/internal corners through its existing real input and retained scene path. Existing focus, callbacks, hit geometry, peer fragments and availability assertions remain. Migrate assertions which explicitly expected max_radius; do not weaken them to node counts or nonempty ink.
+4. Ordinary native Metal DrawPlan → Compile → Execute → readback proof for filled and outlined per-corner shapes at DPR 1 and 2, including fractional placement/scroll and a neighboring clipped shape. Pixel observations must distinguish the square internal corner from the rejected maximum-radius result, distinguish all four payload positions, prove transparent outline interiors and preserve uniform/scalar controls. No unavailable/zero-execution success is admissible.
+5. The final ordinary records_workspace source/binary visibly retains its first/last Palette and Tool selection contours and framework keyboard focus in Light/Dark at ordinary/constrained allocations. The current native log must no longer contain the unsupported nonuniform fill/border warning. Ordinary interactive command qualification remains required separately under HAL-419; neither a shader-only test nor absence of a log line proves the complete consumer.
+
+Reuse the nearest existing scene, presentation, SegmentedControl and ordinary renderer test owners. The existing renderer_z_order setup/build/compile/readback harness and its rounded_clips child are suitable; this section does not require the unrelated custom Button SDF material or broad mechanical-control campaigns.

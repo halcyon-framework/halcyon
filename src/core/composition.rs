@@ -30,7 +30,7 @@ use crate::{
     core::{
         icon::IconId,
         layout::{Alignment, Axis, FlexParams},
-        paint::Color,
+        paint::{Color, LAYER_CONTENT},
         scroll_container::HorizontalScrollLink,
         widget::Widget,
         widget_tree::{ControlSubtreePlacement, NodeId, ReservedCompositionRoot, WidgetAccessError, WidgetHandle, WidgetTree},
@@ -50,6 +50,7 @@ use crate::{
         tab_bar::{TabBar, TabEntries, TabId},
         tabular_view::data_adapter::DataSource,
         text_block::{FormFieldMessageRole, TextBlock},
+        toolbar::{Toolbar, ToolbarGroup},
         tree_view::{TreeView, TreeViewBody},
     },
 };
@@ -121,6 +122,9 @@ impl<R: Mount> private::Sealed for PanelRecipe<R> {
         match content {
             Ok(content) => {
                 assert_eq!(content.node, child);
+                cx.tree
+                    .set_control_subtree_order(host, &[child], ControlSubtreePlacement::Main { z_index: LAYER_CONTENT })
+                    .expect("HAL-408: fresh panel body order");
                 let installed = private::Installed {
                     node:   host,
                     output: content.output,
@@ -171,7 +175,8 @@ pub trait Children: private::SealedChildren {
     type Output;
 }
 
-/// Temporary construction access to the actual containing Flex.
+/// Temporary construction access to the actual containing Flex, ToolbarStrip
+/// or ToolbarGroup admitted by the corresponding sealed recipe.
 ///
 /// Supplied to [`build`] and [`try_mount_flex`], with no public tree access or constructor. Its
 /// borrow cannot escape in the construction result:
@@ -215,11 +220,11 @@ pub struct BuildChildren<F, O> {
     output:   PhantomData<fn() -> O>,
 }
 
-/// Prepare synchronous scoped child construction for an actual Flex.
+/// Prepare synchronous children for an actual Flex, ToolbarStrip or ToolbarGroup.
 ///
-/// The closure runs once after its containing Flex is installed. It can borrow
+/// The closure runs once after its admitted containing owner is installed. It can borrow
 /// caller input, use ordinary loops/branches and return a named result. A
-/// propagated error removes the enclosing candidate through the existing Flex
+/// propagated error removes the enclosing candidate through its existing
 /// owner; a handled child error permits subsequent mounts in the same scope.
 pub fn build<F, O>(children: F) -> BuildChildren<F, O>
 where
@@ -739,6 +744,138 @@ pub fn flex<C: Children>(layout: Flex, children: C) -> FlexRecipe<C> {
         children,
         params: None,
         z_order: 0,
+    }
+}
+
+/// The existing Toolbar assembly with ordinary direct strip children.
+pub struct ToolbarRecipe<C: Children> {
+    toolbar:  Toolbar,
+    children: C,
+    params:   Option<FlexParams>,
+    z_order:  i16,
+}
+pub struct CapturedToolbarRecipe<C: Children> {
+    recipe: ToolbarRecipe<C>,
+}
+/// An ordinary group whose children keep their existing output shapes.
+pub struct ToolbarGroupRecipe<C: Children> {
+    group:    ToolbarGroup,
+    children: C,
+    params:   Option<FlexParams>,
+    z_order:  i16,
+}
+pub struct CapturedToolbarGroupRecipe<C: Children> {
+    recipe: ToolbarGroupRecipe<C>,
+}
+pub fn toolbar<C: Children>(toolbar: Toolbar, children: C) -> ToolbarRecipe<C> {
+    ToolbarRecipe {
+        toolbar,
+        children,
+        params: None,
+        z_order: 0,
+    }
+}
+pub fn toolbar_group<C: Children>(group: ToolbarGroup, children: C) -> ToolbarGroupRecipe<C> {
+    ToolbarGroupRecipe {
+        group,
+        children,
+        params: None,
+        z_order: 0,
+    }
+}
+impl<C: Children> ToolbarRecipe<C> {
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+    pub fn capture(self) -> CapturedToolbarRecipe<C> {
+        CapturedToolbarRecipe { recipe: self }
+    }
+}
+impl<C: Children> CapturedToolbarRecipe<C> {
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.recipe.params = Some(params);
+        self
+    }
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.recipe.z_order = z_order;
+        self
+    }
+}
+impl<C: Children> ToolbarGroupRecipe<C> {
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+    pub fn capture(self) -> CapturedToolbarGroupRecipe<C> {
+        CapturedToolbarGroupRecipe { recipe: self }
+    }
+}
+impl<C: Children> CapturedToolbarGroupRecipe<C> {
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.recipe.params = Some(params);
+        self
+    }
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.recipe.z_order = z_order;
+        self
+    }
+}
+impl<C: Children> Mount for ToolbarRecipe<C> {
+    type Output = C::Output;
+}
+impl<C: Children> Mount for CapturedToolbarRecipe<C> {
+    type Output = (WidgetHandle<Toolbar>, C::Output);
+}
+impl<C: Children> Mount for ToolbarGroupRecipe<C> {
+    type Output = C::Output;
+}
+impl<C: Children> Mount for CapturedToolbarGroupRecipe<C> {
+    type Output = (WidgetHandle<ToolbarGroup>, C::Output);
+}
+impl<C: Children> private::Sealed for ToolbarRecipe<C> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let node = private::insert(&mut cx, self.toolbar, self.params, self.z_order);
+        let assembly = Toolbar::mount_infrastructure(cx.tree, node);
+        match self.children.install_children(private::Install::ordinary(cx.tree, assembly.content)) {
+            Ok(output) => Ok(private::Installed { node, output }),
+            Err(error) => {
+                cx.tree.remove_node(node);
+                Err(error)
+            }
+        }
+    }
+}
+impl<C: Children> private::Sealed for ToolbarGroupRecipe<C> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let node = private::insert(&mut cx, self.group, self.params, self.z_order);
+        match self.children.install_children(private::Install::ordinary(cx.tree, node)) {
+            Ok(output) => Ok(private::Installed { node, output }),
+            Err(error) => {
+                cx.tree.remove_node(node);
+                Err(error)
+            }
+        }
+    }
+}
+impl<C: Children> private::Sealed for CapturedToolbarRecipe<C> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let installed = self.recipe.install(cx.reborrow())?;
+        private::capture::<Toolbar, _>(&mut cx, installed)
+    }
+}
+impl<C: Children> private::Sealed for CapturedToolbarGroupRecipe<C> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let installed = self.recipe.install(cx.reborrow())?;
+        private::capture::<ToolbarGroup, _>(&mut cx, installed)
     }
 }
 

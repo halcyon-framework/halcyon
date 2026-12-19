@@ -721,3 +721,14 @@ The maintainer rejects the vertical Toolbar inserted between Plot and AlignedOrd
 The maintainer's marked Overlays and Windows view rejects the redundant visible Disable/Enable Push Toast toolbar button and clipped toast commands. This supersedes section 9 item 2's requirement to expose the availability toggle as a Toolbar button only. Keep the existing availability action, owner, main-menu and ActionPalette exposures and any existing bindings. Keep the ordinary Push Toast, Action Toast, Burst x5 and Dismiss commands in a compact wrapping command region with all controls fully visible and reachable at the existing Showcase viewport widths. Preserve all modal, context-menu, tooltip, child-window, toast, counter and embedded-host behavior. No generic Toolbar contract or action semantics change.
 
 **2026-12-07 correction.** Section 9 item 2 no longer requires a Toolbar host in the Showcase Toast command region. Use one plain wrapping row for the four existing commands, with no toolbar surface or reserved toolbar padding. Keep their existing action bindings and the availability action's existing exposures. This does not change any other Toolbar consumer or contract.
+
+## 14. Checked command-composition recipes — 2026-12-12
+
+**Status: Binding, additive to section 4.** HAL-419 section 7 admits the
+bounded sealed Toolbar and ToolbarGroup recipes, including their opt-in
+root capture and direct Children lowering. They construct this SPEC's
+existing topology and reuse its owner wiring, Scroll/Wrap, sizing,
+appearance and lifecycle. The direct Toolbar::mount entry and its public
+MountedToolbar output remain compatible. This is no new toolbar family,
+command registry or viewport. Whole-band checked replacement is supplied
+by HAL-408 section 24 after complete candidate construction.

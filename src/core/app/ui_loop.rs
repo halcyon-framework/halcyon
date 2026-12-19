@@ -617,6 +617,15 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             event_router.ensure_focus_within_active_scope(&mut widget_tree, domain_state);
         }
 
+        // Settle the one current scroll sample before the existing resident cut.
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            if widget_tree.advance_kinetic_scroll_for_frame(&frame_time) {
+                ticker.notify_reason(FrameReason::Animation);
+            }
+        }
+        process_linked_scroll_intents(&mut scroll_link, &mut widget_tree);
+
         let composite_frame_time = event_router.frame_time_ms();
         widget_tree.process_composite_choice_work(&mut event_router, interaction_domains.primary_state_mut(), text_engine.as_mut(), composite_frame_time);
 
@@ -636,12 +645,6 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
 
         // 9. Check throttling - sleep to avoid busy-spinning when idle
         // SPEC-HAL-041: Use frame_time.now, not a separate Instant::now() call
-        {
-            let _update = UpdateAuthorityGuard::enter();
-            if widget_tree.advance_kinetic_scroll_for_frame(&frame_time) {
-                ticker.notify_reason(FrameReason::Animation);
-            }
-        }
         if !fused_events.is_empty() {
             ticker.notify_reason(FrameReason::Input);
         }
@@ -663,13 +666,6 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         for node_id in dirty_nodes {
             widget_tree.mark_layout_dirty(node_id);
         }
-
-        // 9.5 SPEC-HAL-133: Process linked scroll intents
-        //     INV-LINK-ORDER-1: Occurs before layout_tree()
-        //     INV-LINK-ORDER-2: Pure scroll-state mutation only
-        //     INV-LINK-ORDER-3: No anchor resolution (that happens after layout)
-        //     Drain intents and apply anchors to linked ScrollAreas
-        process_linked_scroll_intents(&mut scroll_link, &mut widget_tree);
 
         // HAL383: settle staged editors at the existing deferred cut before first Layout.
         widget_tree.process_text_field_handoffs(text_engine.as_mut(), &theme);

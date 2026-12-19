@@ -1598,6 +1598,44 @@ impl WidgetTree {
         }
     }
 
+    pub(crate) fn current_composite_choice_window(
+        &self,
+        body: NodeId,
+        basis: &crate::engines::cell_mechanics::CompositeChoiceWindowBasis,
+    ) -> Option<crate::engines::cell_mechanics::CompositeChoiceWindow> {
+        if !self.owns_geometry_cutoff(&basis.cutoff) || !self.participates_in_frame(body) {
+            return None;
+        }
+        let parent = self.parent(body)?;
+        let scroll = self.node(parent)?.widget.as_any().downcast_ref::<crate::widgets::scroll_area::ScrollArea>()?;
+        if scroll.content() != body {
+            return None;
+        }
+        let window = scroll.composite_choice_window()?;
+        if window.viewport != basis.viewport {
+            return None;
+        }
+        let root = self.allocated_host(body).or(self.root)?;
+        if self
+            .geometry_allocation_pending
+            .is_some_and(|pending| self.is_descendant_or_same(parent, pending))
+        {
+            return None;
+        }
+        // Reuse the existing causal origins, not dirty-layout propagation: a
+        // scroll dirties its ancestors without changing their offered allocation.
+        for (&owner, &sequence) in &self.geometry_origins {
+            if sequence <= basis.cutoff.sequence {
+                continue;
+            }
+            let Some(origin) = self.find_by_id(owner) else { continue };
+            if self.is_descendant_or_same(origin, root) && !self.is_descendant_or_same(origin, parent) {
+                return None;
+            }
+        }
+        Some(window)
+    }
+
     pub(crate) fn owns_geometry_cutoff(&self, cutoff: &GeometryCausalCutoff) -> bool {
         Rc::ptr_eq(&self.geometry_lifetime, &cutoff.lifetime)
     }
@@ -4233,6 +4271,22 @@ impl WidgetTree {
         }
         if entry.combo_popup.is_some() {
             let popup = self.qualified_combo_popup(entry)?;
+            let node = self.node(owner)?;
+            if node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::Standalone
+                && node
+                    .widget
+                    .as_any()
+                    .downcast_ref::<crate::widgets::combo_box::ComboBox>()
+                    .is_some_and(|combo| combo.window_popup_visible())
+            {
+                let viewport = self.allocated_host(owner).or(self.root).and_then(|host| self.get_rect(host))?;
+                // An eligible empty opening sample still owns outside-dismiss
+                // lifecycle. Its empty intersection supplies no pointer hit area.
+                region.abs_rect = region
+                    .abs_rect
+                    .intersection(&RectF::new(0.0, 0.0, viewport.width, viewport.height))
+                    .unwrap_or_default();
+            }
             return (popup.visible_rows > 0).then_some(region);
         }
         if let Some(owner) = self.find_node_by_widget_id(region.widget_id)
@@ -4253,6 +4307,25 @@ impl WidgetTree {
             }
         }
         Some(region)
+    }
+
+    fn overlay_hit_contains(&self, entry: &OverlayHitEntry, region: OverlayHitRegion, point: Point) -> bool {
+        if !region.abs_rect.contains(point) {
+            return false;
+        }
+        if region.abs_rect.width > 0.0 && region.abs_rect.height > 0.0 {
+            return true;
+        }
+        !entry.combo_popup.as_ref().is_some_and(|_| {
+            self.find_by_id(region.widget_id).and_then(|id| self.node(id)).is_some_and(|node| {
+                node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::Standalone
+                    && node
+                        .widget
+                        .as_any()
+                        .downcast_ref::<crate::widgets::combo_box::ComboBox>()
+                        .is_some_and(|combo| combo.window_popup_visible())
+            })
+        })
     }
 
     /// A clean fragment can be reused only while the overlay's placement basis
@@ -4381,7 +4454,7 @@ impl WidgetTree {
             let Some(region) = self.current_overlay_hit_region(&self.overlay_hit_regions[index], point) else {
                 continue;
             };
-            if region.abs_rect.contains(point) {
+            if self.overlay_hit_contains(&self.overlay_hit_regions[index], region, point) {
                 break;
             }
             let Some(owner) = self.find_node_by_widget_id(region.widget_id) else {
@@ -4426,7 +4499,7 @@ impl WidgetTree {
             let Some(region) = self.current_overlay_hit_region(entry, point) else {
                 continue;
             };
-            if region.abs_rect.contains(point) {
+            if self.overlay_hit_contains(entry, region, point) {
                 return None;
             }
             let owner = self.find_by_id(region.widget_id)?;
@@ -4467,12 +4540,94 @@ impl WidgetTree {
         }
     }
 
+    /// Captured document-strip input uses the current allocated host and ancestor clips.
+    pub(crate) fn tab_strip_visible_at(&self, owner: TreeWidgetId, local: (f32, f32)) -> bool {
+        fn child_clip(tree: &WidgetTree, node: NodeId, allocation_root: Option<NodeId>) -> Option<RectF> {
+            let parent = tree.node(node)?.parent.filter(|_| Some(node) != allocation_root);
+            let inherited = match parent {
+                Some(parent) => Some(child_clip(tree, parent, allocation_root)?),
+                None => None,
+            };
+            tree.hit_test_regions(node, tree.cumulative_scroll_offset(node), inherited)
+                .map(|(_, clip)| clip)
+        }
+        let Some(node) = self.find_by_id(owner) else { return false };
+        let Some(abs) = self.get_absolute_paint_rect(node) else { return false };
+        // Window hosts are laid out independently; their topology parent is not a clip.
+        let allocation_root = self.allocated_host(node);
+        let inherited = match self.node(node).and_then(|n| n.parent).filter(|_| Some(node) != allocation_root) {
+            Some(parent) => match child_clip(self, parent, allocation_root) {
+                Some(clip) => Some(clip),
+                None => return false,
+            },
+            None => None,
+        };
+        let scroll = self.cumulative_scroll_offset(node);
+        let point = Point::new(abs.x + local.0 - scroll.0, abs.y + local.1 - scroll.1);
+        Self::hit_test_region_contains(abs.translate(-scroll.0, -scroll.1), point)
+            && self
+                .hit_test_regions(node, scroll, inherited)
+                .is_some_and(|(region, _)| Self::hit_test_region_contains(region, point))
+    }
+
     /// Canonical presented containment shared by DFS and conservative grid collection.
+    pub(crate) fn document_tab_close_pose(&self, child: NodeId) -> Option<((f32, f32), Option<ControlSubtreeMember>)> {
+        let node = self.node(child)?;
+        let parent = node.parent?;
+        let host = self.node(parent)?;
+        let bar = host.widget.as_any().downcast_ref::<crate::widgets::tab_bar::TabBar>()?;
+        if !bar.reorder_preview_active() {
+            return None;
+        }
+        if !self.participates_in_frame(child) || !self.participates_in_frame(parent) || !node.widget.as_any().is::<crate::widgets::button::Button>() {
+            return None;
+        }
+        let order = self.control_subtree_orders.get(&parent)?;
+        if order.host != host.id
+            || order.placement != (ControlSubtreePlacement::Main { z_index: 16 })
+            || !order.members.iter().any(|&(id, owner)| id == child && owner == node.id)
+        {
+            return None;
+        }
+        let mount = self.concrete_mount(node.id)?;
+        if !mount.is_live() {
+            return None;
+        }
+        let (offset, source) = bar.reorder_close_pose(child)?;
+        Some((
+            (offset, 0.0),
+            source.then_some(ControlSubtreeMember {
+                scope:        host.id,
+                z_index:      32,
+                member_index: 0,
+            }),
+        ))
+    }
+
+    pub(crate) fn document_tab_passive_node(&self, node: NodeId) -> bool {
+        let mut current = Some(node);
+        while let Some(node) = current {
+            if self.document_tab_close_pose(node).is_some() {
+                return true;
+            }
+            current = self.parent(node);
+        }
+        false
+    }
+
+    pub(crate) fn invalidate_document_tab_preview(&mut self, owner: TreeWidgetId) {
+        if let Some(node) = self.find_by_id(owner) {
+            self.invalidate_hit_test_grid_for(node);
+            self.mark_paint_dirty(node);
+        }
+    }
+
     fn hit_test_regions(&self, node_id: NodeId, scroll: (f32, f32), inherited_clip: Option<RectF>) -> Option<(RectF, RectF)> {
         let node = self.node(node_id)?;
         if !self.participates_in_frame(node_id)
             || !crate::core::app::anchored_popover::branch_visible(self, node_id)
             || !self.composite_choice_input_ready(node)
+            || self.document_tab_passive_node(node_id)
         {
             return None;
         }
@@ -4888,7 +5043,7 @@ impl WidgetTree {
         // SPEC-HAL-086 Stage 8: Check overlay hit regions FIRST (scrollbars)
         // Overlays are rendered on top and should intercept hits before content
         let point = Point::new(x, y);
-        for overlay in self
+        for (entry, overlay) in self
             .overlay_hit_regions
             .iter()
             .rev()
@@ -4898,9 +5053,9 @@ impl WidgetTree {
                         .is_some_and(|node| self.is_descendant_or_same(node, root))
                 })
             })
-            .filter_map(|entry| self.current_overlay_hit_region(entry, point))
+            .filter_map(|entry| self.current_overlay_hit_region(entry, point).map(|region| (entry, region)))
         {
-            if overlay.abs_rect.contains(point) {
+            if self.overlay_hit_contains(entry, overlay, point) {
                 // Local coords must be *widget-local*, not track-local
                 let local_x = x - overlay.owner_abs_rect.x;
                 let local_y = y - overlay.owner_abs_rect.y;

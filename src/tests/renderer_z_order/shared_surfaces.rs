@@ -1,4 +1,7 @@
 use super::*;
+#[path = "../../../examples/showcase/main.rs"]
+#[allow(dead_code)]
+mod actual_showcase;
 use crate::{
     core::{
         app::RetainedSceneTestFrame,
@@ -51,6 +54,705 @@ fn tabs() -> TabBar {
     tabs.set_active_tab(Some(TabId(1)));
     tabs
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn listview_choice_current_window_showcase_actual_metal() {
+    use crate::{
+        core::{
+            app::{AppContext, ModalStack, Screen, ScreenContext, ScreenFrameContext, ScreenStack},
+            event::{InteractionDomains, PhysicalKeyCode, ScrollSource},
+        },
+        widgets::screen_host::ScreenHost,
+    };
+    use std::{io::Write, sync::Arc};
+
+    fn save(dir: &std::path::Path, name: &str, width: u32, height: u32, pixels: &[u8]) {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(format!("{name}.ppm")))
+            .unwrap();
+        write!(file, "P6\n{width} {height}\n255\n").unwrap();
+        for rgba in pixels.chunks_exact(4) {
+            file.write_all(&rgba[..3]).unwrap();
+        }
+    }
+    fn without(nodes: &[SceneNode], owners: &[Arc<[SceneNode]>], text: bool, inside: bool) -> Vec<SceneNode> {
+        nodes
+            .iter()
+            .filter_map(|node| {
+                if inside && (text && matches!(node, SceneNode::Text(_)) || !text && matches!(node, SceneNode::Path(path) if path.is_stroke)) {
+                    return None;
+                }
+                let mut node = node.clone();
+                match &mut node {
+                    SceneNode::RetainedFragment(fragment) => {
+                        let inside = inside || owners.iter().any(|owner| Arc::ptr_eq(owner, &fragment.children));
+                        fragment.children = without(&fragment.children, owners, text, inside).into();
+                    }
+                    SceneNode::Clip(clip) => clip.children = without(&clip.children, owners, text, inside),
+                    SceneNode::Layer(layer) => layer.children = without(&layer.children, owners, text, inside),
+                    SceneNode::Scroll(scroll) => scroll.children = without(&scroll.children, owners, text, inside),
+                    _ => {}
+                }
+                Some(node)
+            })
+            .collect()
+    }
+    fn pixels(renderer: &mut WgpuRenderer, compositor: &Compositor, target: SurfaceId, nodes: Vec<SceneNode>) -> Vec<u8> {
+        let mut scene = SceneBuilder::new();
+        scene.push_retained_fragment(nodes.into());
+        let plan = DrawPlanBuilder::new()
+            .build_multi(&HashMap::from([(target, scene.build())]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0)
+            .unwrap();
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("actual first-frame Choice");
+        read_compiled_surface(renderer, &compiled, target).unwrap()
+    }
+    fn changed(a: &[u8], b: &[u8], width: u32, region: RectF) -> usize {
+        let mut changed = 0;
+        for y in region.y.ceil().max(0.0) as u32..region.bottom().floor().max(0.0) as u32 {
+            for x in region.x.ceil().max(0.0) as u32..region.right().floor().min(width as f32).max(0.0) as u32 {
+                if distance(pixel_at(a, width, x, y), pixel_at(b, width, x, y)) > 8 {
+                    changed += 1;
+                }
+            }
+        }
+        changed
+    }
+    fn has_text(nodes: &[SceneNode], expected: &str) -> bool {
+        nodes.iter().any(|node| match node {
+            SceneNode::Text(text) => text.text == expected,
+            SceneNode::RetainedFragment(fragment) => has_text(&fragment.children, expected),
+            SceneNode::Clip(clip) => has_text(&clip.children, expected),
+            SceneNode::Layer(layer) => has_text(&layer.children, expected),
+            SceneNode::Scroll(scroll) => has_text(&scroll.children, expected),
+            _ => false,
+        })
+    }
+    fn vertical_thumb(nodes: &[SceneNode]) -> Option<RectF> {
+        nodes.iter().find_map(|node| match node {
+            SceneNode::Rect(rect) if rect.z_index == LAYER_SCROLLBAR && rect.rect.width < rect.rect.height => Some(rect.rect),
+            SceneNode::RetainedFragment(fragment) => vertical_thumb(&fragment.children),
+            SceneNode::Clip(clip) => vertical_thumb(&clip.children),
+            SceneNode::Layer(layer) => vertical_thumb(&layer.children),
+            SceneNode::Scroll(scroll) => vertical_thumb(&scroll.children),
+            _ => None,
+        })
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let output = std::env::temp_dir().join(format!("halcyon-choice-current-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&output).unwrap();
+    eprintln!("choice_current_metal evidence_dir={}", output.display());
+    let (width, height) = (1280u32, 720u32);
+    let (mut renderer, compositor, target) = setup_with_size_and_scale(width, height, 1.0).expect("ordinary Showcase Metal");
+    assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+    let mut failures = Vec::new();
+    let mut publications = 0;
+    for theme in [Theme::light(), Theme::dark()] {
+        let theme_name = if theme.is_dark() { "dark" } else { "light" };
+        let mut app = AppContext::new(theme.clone());
+        app.set_gpu_resources(renderer.gpu_resources());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut screen = actual_showcase::ShowcaseScreen::new();
+        Screen::mount(
+            &mut screen,
+            &mut ScreenFrameContext {
+                app:         &mut app,
+                tree:        &mut tree,
+                parent_node: root,
+            },
+        );
+        let mut retained = RetainedSceneTestHarness::new();
+        let icons = builtin_registry();
+        let constraints = Constraints::tight(Size::new(width as f32, height as f32));
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        retained.frame_with_appearance(&mut tree, root, constraints, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+        let (bar, steps) = tree
+            .iter_nodes()
+            .find_map(|(node, n)| {
+                n.widget
+                    .as_any()
+                    .downcast_ref::<TabBar>()
+                    .and_then(|bar| bar.entries().iter().position(|tab| tab.label == "List View").map(|steps| (node, steps)))
+            })
+            .expect("actual Showcase List View tab");
+        let bar_owner = tree.widget_id_for_node(bar).unwrap();
+        router.request_focus_for_widget(&mut tree, bar_owner, domains.primary_state_mut());
+        for (key_code, physical_key) in
+            std::iter::repeat_n((KeyCode::Right, PhysicalKeyCode::ArrowRight), steps).chain([(KeyCode::Enter, PhysicalKeyCode::Enter)])
+        {
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::KeyDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    key_code,
+                    physical_key,
+                    reservation: None,
+                    modifiers: Modifiers::default(),
+                    repeat: false,
+                },
+                Some(root),
+                renderer.text_engine_mut(),
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+        }
+        screen.flush_pending_actions(&mut ScreenContext::new(&mut app, &mut ScreenStack::new(), &mut ModalStack::new(), Some(&mut tree)));
+        assert!(screen.take_rebuild_flag());
+        for child in tree.children(root) {
+            tree.remove_node(child);
+        }
+        Screen::mount(
+            &mut screen,
+            &mut ScreenFrameContext {
+                app:         &mut app,
+                tree:        &mut tree,
+                parent_node: root,
+            },
+        );
+        // Genuine cold discovery still uses the ordinary following Phase 2.
+        for tick in 0..3 {
+            tree.process_composite_choice_work_in_root(&mut router, domains.primary_state_mut(), renderer.text_engine_mut(), tick * 16, Some(root));
+            retained.frame_with_appearance(&mut tree, root, constraints, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+        }
+        let body = tree
+            .iter_nodes()
+            .find_map(|(node, n)| (n.widget.debug_type_name() == "ListViewBody").then_some(node))
+            .unwrap();
+        let scroll = tree.node(body).unwrap().parent.unwrap();
+        let mut previous = HashMap::new();
+        let mut thumb: Option<RectF> = None;
+        let mut drag_origin = Point::new(0.0, 0.0);
+        let offsets = [0.0, 24.0, 96.0, 720.0, 1440.0, 360.0, 48.0, 1200.0, 240.0, 1536.0, 144.0, 0.0];
+        for index in 0..20 {
+            let event = if index < offsets.len() {
+                tree.node_mut(scroll)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<ScrollArea>()
+                    .unwrap()
+                    .scroll_to(0.0, offsets[index]);
+                tree.mark_layout_dirty(body);
+                None
+            } else if index < 16 {
+                Some(FusedInputEvent::Scroll {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    pos:       tree.get_absolute_paint_rect(scroll).unwrap().center(),
+                    delta:     (0.0, [-180.0, -240.0, 120.0, 240.0][index - 12]),
+                    source:    ScrollSource::Wheel,
+                })
+            } else if index == 16 {
+                drag_origin = thumb.expect("actual painted scrollbar thumb").center();
+                Some(FusedInputEvent::PointerDown {
+                    window_id:   WindowId::PRIMARY,
+                    time:        Instant::now(),
+                    pos:         drag_origin,
+                    device:      PointerDevice::Mouse,
+                    button:      PointerButton::Primary,
+                    click_count: 1,
+                })
+            } else if index < 19 {
+                let dy = if index == 17 { 180.0 } else { 50.0 };
+                Some(FusedInputEvent::PointerMove {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    pos:       Point::new(drag_origin.x, drag_origin.y + dy),
+                    delta:     (0.0, dy),
+                    device:    PointerDevice::Mouse,
+                    buttons:   PointerButtonsState {
+                        primary: true,
+                        ..Default::default()
+                    },
+                })
+            } else {
+                Some(FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    pos:       Point::new(drag_origin.x, drag_origin.y + 50.0),
+                    device:    PointerDevice::Mouse,
+                    button:    PointerButton::Primary,
+                })
+            };
+            if let Some(event) = event {
+                router.route_input_event(
+                    &mut tree,
+                    event,
+                    Some(root),
+                    renderer.text_engine_mut(),
+                    Some(retained.animation_context()),
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                );
+            }
+            {
+                let _update = crate::core::rect_authority::UpdateAuthorityGuard::enter();
+                tree.update_scroll_animations(1.0 / 60.0);
+            }
+            tree.process_composite_choice_work_in_root(
+                &mut router,
+                domains.primary_state_mut(),
+                renderer.text_engine_mut(),
+                64 + index as u64 * 16,
+                Some(root),
+            );
+            let ready = retained.frame_with_appearance(&mut tree, root, constraints, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+            let (expected, targets) = {
+                let mut owner = tree.node_mut(body).unwrap().widget.composite_choice_owner_mut().unwrap();
+                (owner.owner_mut().test_realized_choice_cells(), owner.owner_mut().mounted_composite_choice_targets())
+            };
+            let current: HashMap<_, _> = targets.iter().map(|(key, target)| (*key, target.owner())).collect();
+            assert!(current.len() < 50, "10,000 rows must retain only the existing bounded window");
+            for (key, owner) in &current {
+                if let Some(old) = previous.get(key) {
+                    assert_eq!(old, owner);
+                }
+            }
+            previous = current.clone();
+            let mut fragments = Vec::new();
+            for (_, target) in &targets {
+                let id = tree.composite_editor_id(target.owner()).unwrap();
+                for owner in [id.host, id.child] {
+                    if let Some(fragment) = retained.local_fragment(owner) {
+                        fragments.push(fragment);
+                    }
+                }
+            }
+            let actual = render(&mut renderer, &compositor, target, 1.0, &ready);
+            thumb = vertical_thumb(&ready.scene_root);
+            save(&output, &format!("{theme_name}-{index:02}"), width, height, &actual);
+            let no_text = pixels(&mut renderer, &compositor, target, without(&ready.scene_root, &fragments, true, false));
+            let no_arrow = pixels(&mut renderer, &compositor, target, without(&ready.scene_root, &fragments, false, false));
+            let viewport = tree.get_viewport(body).unwrap();
+            let origin = tree.get_absolute_paint_rect(body).unwrap();
+            let transform = tree.cumulative_scroll_offset(body);
+            let mut checked = 0;
+            for (key, cell, value) in expected {
+                let cell = cell.translate(origin.x - transform.0, origin.y - transform.1);
+                if cell.y >= viewport.bottom() || cell.bottom() <= viewport.y {
+                    continue;
+                }
+                checked += 1;
+                let Some(&owner) = current.get(&key) else {
+                    failures.push(format!("{theme_name}/{index}: missing {key:?}"));
+                    continue;
+                };
+                let id = tree.composite_editor_id(owner).unwrap();
+                let host = tree.find_by_id(id.host).unwrap();
+                let child = tree.find_by_id(id.child).unwrap();
+                assert!(tree.get_rect(host).unwrap().width > 0.0 && tree.get_rect(child).unwrap().height > 0.0);
+                assert_eq!(tree.node(host).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap().input_text(), value);
+                assert!(
+                    [id.child, id.host]
+                        .into_iter()
+                        .any(|owner| retained.local_fragment(owner).is_some_and(|fragment| has_text(&fragment, &value)))
+                );
+                if cell.y < viewport.y || cell.bottom() > viewport.bottom() {
+                    // The actual clip may legitimately cut the glyph/caret away;
+                    // partially visible rows still require the live current pair.
+                    continue;
+                }
+                let label = RectF::new(cell.x + 5.0, cell.y + 2.0, cell.width - theme.geometry.combo_box.affordance_width - 10.0, cell.height - 4.0);
+                let arrow = RectF::new(
+                    cell.right() - theme.geometry.combo_box.affordance_width + 3.0,
+                    cell.y + 3.0,
+                    theme.geometry.combo_box.affordance_width - 6.0,
+                    cell.height - 6.0,
+                );
+                assert!(changed(&actual, &no_text, width, label) > 2, "current label must reach Metal {theme_name}/{index}/{key:?}");
+                assert!(changed(&actual, &no_arrow, width, arrow) > 2, "actual caret must reach Metal {theme_name}/{index}/{key:?}");
+            }
+            assert!(checked > 10, "actual current window must be nonempty");
+            publications += 1;
+            assert!(!tree.has_pending_composite_choice_work(), "a final applied window supersedes intermediate measurement manifests");
+            let visual = tree
+                .node(scroll)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ScrollArea>()
+                .unwrap()
+                .visual_scroll_y();
+            if (16..19).contains(&index) {
+                assert_eq!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE), Some(tree.node(scroll).unwrap().id));
+            }
+            eprintln!(
+                "choice_current_metal dark={} frame={index} visual={visual} checked={checked} residents={} pending={}",
+                theme.is_dark(),
+                current.len(),
+                tree.has_pending_composite_choice_work()
+            );
+        }
+    }
+    eprintln!("choice_current_metal publications={publications} failures={failures:?}");
+    assert!(failures.is_empty(), "every first scrolled Showcase frame must have its actual current Choice");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn panel_data_body_order_actual_metal() {
+    use crate::{
+        core::composition::{list_view, tree_view},
+        engines::hierarchical::NodeMeta,
+        widgets::{tabular_view::column::ColumnModel, tree_view::TreeView},
+    };
+    use std::io::Write;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let output = std::env::temp_dir().join(format!("halcyon-panel-data-order-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&output).unwrap();
+    eprintln!("panel_data_order evidence_dir={}", output.display());
+    for (width, height) in [(720u32, 260u32), (733, 281)] {
+        let (mut renderer, compositor, target) = setup_with_size_and_scale(width, height, 1.0).expect("ordinary Panel/data Metal");
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+        for theme in [Theme::light(), Theme::dark()] {
+            let mut list = ListView::new(ComboListSource::new(2));
+            list.add_column_raw("Value", Column::new(220.0).with_flex(1.0));
+            list.set_footer_height(0.0);
+            let mut source = TreeView::new();
+            source.set_tree_data(vec![NodeMeta {
+                node_id:      1,
+                parent_index: None,
+                depth:        0,
+                has_children: false,
+                label:        "Actual tree row".into(),
+            }]);
+            let column = Column::new(220.0).with_flex(1.0);
+            let id = column.id;
+            let mut columns = ColumnModel::new();
+            columns.push(column);
+            source.set_columns(columns);
+            source.set_tree_column(id);
+            source.set_column_title(id, "Source");
+            source.set_footer_height(0.0);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
+            let (panel, (source, list)) = mount(
+                &mut tree,
+                root,
+                panel(flex(
+                    Flex::row().with_align_items(Alignment::Stretch),
+                    (
+                        tree_view(source).with_flex(FlexParams::flexible(1.0)).capture_with_body(),
+                        list_view(list).with_flex(FlexParams::flexible(1.0)).capture(),
+                    ),
+                ))
+                .with_padding(Padding::zero())
+                .with_border(crate::core::paint::Color::TRANSPARENT, 0.0)
+                .with_flex(FlexParams::flexible(1.0)),
+            )
+            .unwrap();
+            let panel_node = tree.resolve_widget(&panel).unwrap();
+            let members = tree.control_subtree_children(panel_node);
+            assert_eq!(members.len(), 1);
+            let member = members[0].1.as_ref().expect("Panel recipe declares its complete body interval");
+            assert_eq!(member.z_index, LAYER_CONTENT);
+            assert_eq!(member.member_index, 0);
+            let mut retained = RetainedSceneTestHarness::new();
+            let ready = frame(&mut tree, root, &mut retained, &mut renderer, &theme, width as f32, height as f32);
+            let pixels = render(&mut renderer, &compositor, target, 1.0, &ready);
+            let name = format!("{}-{width}x{height}.ppm", if theme.is_dark() { "dark" } else { "light" });
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(output.join(name)).unwrap();
+            write!(file, "P6\n{width} {height}\n255\n").unwrap();
+            for rgba in pixels.chunks_exact(4) {
+                file.write_all(&rgba[..3]).unwrap();
+            }
+            let mut samples = Vec::new();
+            for body in [source.body_node(&tree).unwrap(), list.body_node(&tree).unwrap()] {
+                let rect = tree.get_absolute_paint_rect(body).unwrap();
+                let scroll = tree.cumulative_scroll_offset(body);
+                let rect = rect.translate(-scroll.0, -scroll.1);
+                for y in [rect.y + 12.0, rect.bottom() - 20.0] {
+                    samples.push(at(&pixels, width, 1.0, rect.right() - 25.0, y));
+                }
+            }
+            eprintln!("panel_data_order dark={} width={width} panel={:?} samples={samples:?}", theme.is_dark(), rect(&tree, &panel));
+            let expected = theme.colors.list.row_background;
+            let expected = [
+                crate::core::scene::linear_to_srgb(expected.r),
+                crate::core::scene::linear_to_srgb(expected.g),
+                crate::core::scene::linear_to_srgb(expected.b),
+                expected.a,
+            ]
+            .map(|v| (v * 255.0).round() as u8);
+            for pixel in samples {
+                assert!(
+                    pixel.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+                    "actual row and blank body must cover Panel underlay: {pixel:?} vs {expected:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn workbench_data_surfaces_actual_metal() {
+    use crate::{
+        core::{
+            app::{AppContext, ModalStack, Screen, ScreenContext, ScreenFrameContext, ScreenStack},
+            event::{InteractionDomains, Modifiers, PhysicalKeyCode},
+            widget_tree::ControlSubtreePlacement,
+        },
+        widgets::{property_editor::PropertyEditor, screen_host::ScreenHost, tree_view::TreeViewBody},
+    };
+    use std::io::Write;
+    fn save(dir: &std::path::Path, name: &str, width: u32, height: u32, pixels: &[u8]) {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(format!("{name}.ppm")))
+            .unwrap();
+        write!(file, "P6\n{width} {height}\n255\n").unwrap();
+        for rgba in pixels.chunks_exact(4) {
+            file.write_all(&rgba[..3]).unwrap();
+        }
+    }
+    fn expected_color(color: crate::core::paint::Color) -> [u8; 4] {
+        [
+            crate::core::scene::linear_to_srgb(color.r),
+            crate::core::scene::linear_to_srgb(color.g),
+            crate::core::scene::linear_to_srgb(color.b),
+            color.a,
+        ]
+        .map(|c| (c * 255.0).round() as u8)
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let output = std::env::temp_dir().join(format!("halcyon-workbench-data-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&output).unwrap();
+    eprintln!("workbench_data evidence_dir={}", output.display());
+    let mut ordinary_failures = Vec::new();
+    for (width, height) in [(1280u32, 900u32), (1100, 823)] {
+        let (mut renderer, compositor, target) = setup_with_size_and_scale(width, height, 1.0).expect("ordinary Workbench Metal");
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+        for theme in [Theme::light(), Theme::dark()] {
+            let theme_name = if theme.is_dark() { "dark" } else { "light" };
+            let mut app = AppContext::new(theme.clone());
+            app.set_gpu_resources(renderer.gpu_resources());
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+            let mut screen = actual_showcase::ShowcaseScreen::new();
+            Screen::mount(
+                &mut screen,
+                &mut ScreenFrameContext {
+                    app:         &mut app,
+                    tree:        &mut tree,
+                    parent_node: root,
+                },
+            );
+            let mut retained = RetainedSceneTestHarness::new();
+            let icons = builtin_registry();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut bindings = BindingRegistry::new();
+            let constraints = Constraints::tight(Size::new(width as f32, height as f32));
+            retained.frame_with_appearance(&mut tree, root, constraints, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+            let (bar, steps) = tree
+                .iter_nodes()
+                .find_map(|(node, n)| {
+                    n.widget
+                        .as_any()
+                        .downcast_ref::<TabBar>()
+                        .and_then(|bar| bar.entries().iter().position(|tab| tab.id == TabId(15)).map(|steps| (node, steps)))
+                })
+                .expect("actual Showcase Workbench tab");
+            let bar_owner = tree.widget_id_for_node(bar).unwrap();
+            router.request_focus_for_widget(&mut tree, bar_owner, domains.primary_state_mut());
+            for (key_code, physical_key) in
+                std::iter::repeat_n((KeyCode::Right, PhysicalKeyCode::ArrowRight), steps).chain([(KeyCode::Enter, PhysicalKeyCode::Enter)])
+            {
+                router.route_input_event(
+                    &mut tree,
+                    FusedInputEvent::KeyDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        key_code,
+                        physical_key,
+                        reservation: None,
+                        modifiers: Modifiers::default(),
+                        repeat: false,
+                    },
+                    Some(root),
+                    renderer.text_engine_mut(),
+                    None,
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                );
+            }
+            let mut screens = ScreenStack::new();
+            let mut modals = ModalStack::new();
+            screen.flush_pending_actions(&mut ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree)));
+            assert!(screen.take_rebuild_flag(), "actual tab intent must select Workbench at its Screen owner");
+            for child in tree.children(root) {
+                tree.remove_node(child);
+            }
+            Screen::mount(
+                &mut screen,
+                &mut ScreenFrameContext {
+                    app:         &mut app,
+                    tree:        &mut tree,
+                    parent_node: root,
+                },
+            );
+            let ready = retained.frame_with_appearance(&mut tree, root, constraints, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+            let before = render(&mut renderer, &compositor, target, 1.0, &ready);
+            let name = format!("{theme_name}-{width}x{height}");
+            save(&output, &format!("{name}-ordinary"), width, height, &before);
+            let bodies: Vec<_> = tree
+                .iter_nodes()
+                .filter_map(|(node, n)| matches!(n.widget.debug_type_name(), "ListViewBody" | "TreeViewBody").then_some(node))
+                .collect();
+            assert_eq!(bodies.len(), 3, "actual Source, Preset and Pipeline bodies");
+            assert_eq!(tree.iter_nodes().filter(|(_, n)| n.widget.as_any().is::<PropertyEditor>()).count(), 1);
+            let mut points = Vec::new();
+            for &body in &bodies {
+                let rect = tree.get_absolute_paint_rect(body).unwrap();
+                let scroll = tree.cumulative_scroll_offset(body);
+                let rect = rect.translate(-scroll.0, -scroll.1);
+                let clip = tree.get_viewport(body).unwrap();
+                let rect = rect.intersection(&clip).expect("visible Workbench body");
+                points.push(Point::new(rect.right() - 25.0, rect.y + 22.0));
+                points.push(Point::new(rect.right() - 25.0, rect.bottom() - 12.0));
+            }
+            let panel_bodies: Vec<_> = tree
+                .iter_nodes()
+                .filter_map(|(node, n)| {
+                    n.widget
+                        .as_any()
+                        .downcast_ref::<Panel>()
+                        .filter(|panel| tree.node(panel.child).unwrap().widget.as_any().is::<SplitPane>())
+                        .map(|panel| (node, panel.child))
+                })
+                .collect();
+            assert_eq!(panel_bodies.len(), 2, "actual full-bleed Navigator and Workspace Panel recipes");
+            let local: Vec<_> = bodies
+                .iter()
+                .map(|&body| retained.local_fragment(tree.widget_id_for_node(body).unwrap()).unwrap())
+                .collect();
+            let geometry: Vec<_> = bodies.iter().map(|&body| tree.get_absolute_paint_rect(body).unwrap()).collect();
+            for &(panel, body) in &panel_bodies {
+                assert_eq!(tree.children(panel), [body]);
+                tree.set_control_subtree_order(panel, &[body], ControlSubtreePlacement::Main { z_index: LAYER_CONTENT })
+                    .unwrap();
+            }
+            // Redeclaring the already installed order is intentionally a no-op.
+            // Request a scene publication rather than rendering the harness's
+            // empty idle/no-publication result as a new black framebuffer.
+            tree.mark_paint_dirty(root);
+            let ordered = retained.frame_with_appearance(&mut tree, root, constraints, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+            assert!(ordered.scene_built);
+            let reference = render(&mut renderer, &compositor, target, 1.0, &ordered);
+            save(&output, &format!("{name}-ordered-reference"), width, height, &reference);
+            for (i, &body) in bodies.iter().enumerate() {
+                assert_eq!(tree.get_absolute_paint_rect(body).unwrap(), geometry[i]);
+                assert!(
+                    Arc::ptr_eq(&local[i], &retained.local_fragment(tree.widget_id_for_node(body).unwrap()).unwrap()),
+                    "closed order retains the actual data painter"
+                );
+            }
+            let expected = expected_color(theme.colors.list.row_background);
+            let observed: Vec<_> = points.iter().map(|p| at(&before, width, 1.0, p.x, p.y)).collect();
+            let corrected: Vec<_> = points.iter().map(|p| at(&reference, width, 1.0, p.x, p.y)).collect();
+            eprintln!("workbench_data {name} points={points:?} ordinary={observed:?} ordered={corrected:?} expected={expected:?}");
+            let alternate = expected_color(theme.list_view_alternate_background());
+            for (index, pixel) in corrected.iter().enumerate() {
+                let matches = |color: [u8; 4]| pixel.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 1);
+                assert!(
+                    matches(expected) || (index % 2 == 1 && matches(alternate)),
+                    "actual first-row/blank-or-terminal-row pixels: {pixel:?} vs {expected:?}/{alternate:?}"
+                );
+            }
+            if observed != corrected {
+                ordinary_failures.push(name);
+            }
+            let pipeline = bodies
+                .iter()
+                .copied()
+                .max_by(|a, b| {
+                    tree.get_absolute_paint_rect(*a)
+                        .unwrap()
+                        .x
+                        .total_cmp(&tree.get_absolute_paint_rect(*b).unwrap().x)
+                })
+                .unwrap();
+            let rect = tree.get_absolute_paint_rect(pipeline).unwrap();
+            let point = Point::new(rect.x + 95.0, rect.y + 54.0);
+            let pipeline_owner = tree.widget_id_for_node(pipeline).unwrap();
+            assert_eq!(tree.hit_test(point.x, point.y).unwrap().widget_id, pipeline_owner, "real Workbench row hit survives ordering");
+            for event in [
+                FusedInputEvent::PointerMove {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    pos:       point,
+                    delta:     (1.0, 0.0),
+                    device:    crate::core::event::PointerDevice::Mouse,
+                    buttons:   crate::core::event::PointerButtonsState {
+                        primary:   false,
+                        secondary: false,
+                        auxiliary: false,
+                    },
+                },
+                FusedInputEvent::PointerDown {
+                    window_id:   WindowId::PRIMARY,
+                    time:        Instant::now(),
+                    pos:         point,
+                    device:      crate::core::event::PointerDevice::Mouse,
+                    button:      crate::core::event::PointerButton::Primary,
+                    click_count: 1,
+                },
+                FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    pos:       point,
+                    device:    crate::core::event::PointerDevice::Mouse,
+                    button:    crate::core::event::PointerButton::Primary,
+                },
+            ] {
+                router.route_input_event(&mut tree, event, Some(root), renderer.text_engine_mut(), None, domains.primary_state_mut(), &mut bindings);
+            }
+            let selected =
+                retained.frame_with_appearance(&mut tree, root, constraints, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+            let selected_pixels = render(&mut renderer, &compositor, target, 1.0, &selected);
+            save(&output, &format!("{theme_name}-{width}x{height}-selected"), width, height, &selected_pixels);
+            assert_ne!(selected_pixels, reference, "real row selection and hover remain visible");
+            let property = tree
+                .iter_nodes()
+                .find_map(|(id, n)| n.widget.as_any().is::<PropertyEditor>().then_some(id))
+                .unwrap();
+            let property_geometry = tree.get_absolute_paint_rect(property);
+            let before_scroll = tree.cumulative_scroll_offset(pipeline);
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::Scroll {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    pos:       point,
+                    delta:     (0.0, -72.0),
+                    source:    crate::core::event::ScrollSource::Wheel,
+                },
+                Some(root),
+                renderer.text_engine_mut(),
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+            let scrolled =
+                retained.frame_with_appearance(&mut tree, root, constraints, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+            assert!(tree.cumulative_scroll_offset(pipeline).1 > before_scroll.1, "actual enclosing ListView ScrollArea retains scrolling");
+            assert_eq!(tree.get_absolute_paint_rect(property), property_geometry, "neighboring inspector remains allocated in place");
+            let scroll_pixels = render(&mut renderer, &compositor, target, 1.0, &scrolled);
+            save(&output, &format!("{theme_name}-{width}x{height}-scrolled"), width, height, &scroll_pixels);
+            assert_ne!(selected_pixels, scroll_pixels);
+        }
+    }
+    assert!(ordinary_failures.is_empty(), "ordinary Panel recipe must already order its real body above underlay: {ordinary_failures:?}");
+}
 fn surface() -> crate::core::composition::PanelRecipe<crate::core::composition::FlexRecipe<()>> {
     panel(flex(Flex::column(), ()))
         .with_padding(Padding::zero())
@@ -59,6 +761,172 @@ fn surface() -> crate::core::composition::PanelRecipe<crate::core::composition::
 }
 fn rect<W: crate::core::widget::Widget>(tree: &WidgetTree, handle: &WidgetHandle<W>) -> RectF {
     tree.get_absolute_paint_rect(tree.resolve_widget(handle).unwrap()).unwrap()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn tab_chrome_vertical_states_actual_metal() {
+    use crate::{
+        core::event::{FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, WindowId},
+        widgets::tab_bar::{TabEntries, TabEntry},
+    };
+    use std::{io::Write, time::Instant};
+    fn inactive_face(nodes: &[SceneNode], gradient: &crate::core::paint::GradientDef) -> Option<RectF> {
+        nodes.iter().find_map(|node| match node {
+            SceneNode::GradientRect(g) if &g.gradient == gradient => Some(g.rect),
+            SceneNode::Clip(n) => inactive_face(&n.children, gradient),
+            SceneNode::RetainedFragment(n) => inactive_face(&n.children, gradient),
+            SceneNode::Scroll(n) => inactive_face(&n.children, gradient),
+            SceneNode::Layer(n) => inactive_face(&n.children, gradient),
+            _ => None,
+        })
+    }
+    fn outer_faces(nodes: &[SceneNode], out: &mut Vec<(RectF, [f32; 4])>) {
+        for node in nodes {
+            match node {
+                SceneNode::Clip(c) => {
+                    if c.children
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::Rect(r) if r.z_index == crate::core::paint::LAYER_CONTENT + 2 && r.rect == c.rect))
+                    {
+                        out.push((c.rect, c.rounded.map_or([0.0; 4], |r| [r.tl, r.tr, r.bl, r.br])));
+                    }
+                    outer_faces(&c.children, out);
+                }
+                SceneNode::RetainedFragment(n) => outer_faces(&n.children, out),
+                SceneNode::Scroll(n) => outer_faces(&n.children, out),
+                SceneNode::Layer(n) => outer_faces(&n.children, out),
+                _ => {}
+            }
+        }
+    }
+    fn corner_pixels(pixels: &[u8], scale: f32, face: RectF, first: bool, last: bool) {
+        // A nonterminal bottom joint is open: its following row owns that
+        // separator. Only a terminal bottom has an edge to compare corners to.
+        for (y, rounded) in [(face.y + 0.5 / scale, first), (face.bottom() - 0.5 / scale, true)]
+            .into_iter()
+            .take(if last { 2 } else { 1 })
+        {
+            let edge = at(pixels, 260, scale, face.x + 4.5, y);
+            let left = at(pixels, 260, scale, face.x + 0.5 / scale, y);
+            let right = at(pixels, 260, scale, face.right() - 0.5 / scale, y);
+            if rounded {
+                assert!(distance(left, edge) > 3, "actual left corner cutout differs from bottom/top edge: {left:?} {edge:?}");
+            } else {
+                assert!(left.iter().zip(edge).all(|(a, b)| a.abs_diff(b) <= 1), "internal left corner remains square");
+            }
+            // Same edge color permits one RGBA8 quantization unit per channel.
+            assert!(right.iter().zip(edge).all(|(a, b)| a.abs_diff(b) <= 1), "the common right rail side remains square: {right:?} {edge:?}");
+        }
+    }
+    fn save_pixels(output: &std::path::Path, pixels: &[u8], name: &str) {
+        let path = output.join(name);
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
+        write!(file, "P6\n260 112\n255\n").unwrap();
+        for p in pixels.chunks_exact(4) {
+            file.write_all(&p[..3]).unwrap();
+        }
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let output = std::env::temp_dir().join(format!("halcyon-tab-chrome-vertical-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&output).unwrap();
+    eprintln!("tab_chrome_vertical evidence_dir={}", output.display());
+    for scale in [1.0, 1.25, 2.0] {
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(260, 112, scale).expect("ordinary vertical tabs require Metal");
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+        for (theme, name) in [(Theme::light(), "light"), (Theme::dark(), "dark")] {
+            let mut tabs = TabBar::new(tab_bar_sink()).with_axis(Axis::Vertical);
+            let mut disabled = TabEntry::new(TabId(3), "Unavailable");
+            disabled.enabled = false;
+            tabs.set_entries(TabEntries::try_new(vec![TabEntry::new(TabId(1), "Selected"), TabEntry::new(TabId(2), "Hovered"), disabled]).unwrap());
+            tabs.set_active_tab(Some(TabId(1)));
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(tabs), None, 0);
+            let owner = tree.widget_id_for_node(root).unwrap();
+            let mut retained = RetainedSceneTestHarness::new_at_scale(scale);
+            let mut domains = InteractionDomains::new();
+            let icons = builtin_registry();
+            let constraints = Constraints::tight(Size::new(260.0, 112.0));
+            retained.frame_with_appearance(&mut tree, root, constraints, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+            let mut router = crate::core::event_router::EventRouter::new();
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            let row = tree
+                .node(root)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<TabBar>()
+                .unwrap()
+                .primary_rect(TabId(2))
+                .unwrap();
+            let mut bindings = crate::runtime::binding_registry::BindingRegistry::new();
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::PointerMove {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    pos:       row.center(),
+                    delta:     (0.0, 0.0),
+                    device:    PointerDevice::Mouse,
+                    buttons:   PointerButtonsState {
+                        primary:   false,
+                        secondary: false,
+                        auxiliary: false,
+                    },
+                },
+                Some(root),
+                renderer.text_engine_mut(),
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+            let ready = retained.frame_with_appearance(&mut tree, root, constraints, &theme, renderer.text_engine_mut(), &icons, &domains, WindowId::PRIMARY);
+            let pixels = render(&mut renderer, &compositor, surface, scale, &ready);
+            let bar = tree.node(root).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap();
+            let enabled = [1, 2].map(|i| bar.primary_rect(TabId(i)).unwrap());
+            assert!(enabled.iter().all(|r| r.width == 260.0));
+            assert!(bar.primary_rect(TabId(3)).is_none(), "disabled entry is not an eligible navigation target");
+            let inactive = inactive_face(&ready.scene_root, &theme.tab_bar_recipe().unwrap().inactive.face).expect("actual disabled face emission");
+            assert!((inactive.right() - (260.0 - 1.0 / scale)).abs() < 0.001);
+            let cells = [enabled[0], enabled[1], inactive];
+            assert!(distance(at(&pixels, 260, scale, 200.0, cells[0].center().y), at(&pixels, 260, scale, 200.0, cells[1].center().y)) > 3);
+            assert!(distance(at(&pixels, 260, scale, 200.0, cells[1].center().y), at(&pixels, 260, scale, 200.0, cells[2].center().y)) > 3);
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            let mut faces = Vec::new();
+            outer_faces(&ready.scene_root, &mut faces);
+            assert_eq!(faces.iter().map(|(_, r)| *r).collect::<Vec<_>>(), vec![[3.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0, 0.0, 3.0, 0.0]]);
+            for (index, (face, _)) in faces.iter().enumerate() {
+                corner_pixels(&pixels, scale, *face, index == 0, index == 2);
+            }
+            if scale == 1.0 {
+                save_pixels(&output, &pixels, &format!("vertical-{name}-states.ppm"));
+            }
+            let mut single = TabBar::new(tab_bar_sink()).with_axis(Axis::Vertical);
+            single.set_tabs(&[(TabId(1), "Single", true)]);
+            single.set_active_tab(Some(TabId(1)));
+            let mut single_tree = WidgetTree::new();
+            let single_root = single_tree.create_root(Box::new(single), None, 0);
+            let single_frame = RetainedSceneTestHarness::new_at_scale(scale).frame_with_appearance(
+                &mut single_tree,
+                single_root,
+                constraints,
+                &theme,
+                renderer.text_engine_mut(),
+                &icons,
+                &InteractionDomains::new(),
+                WindowId::PRIMARY,
+            );
+            let single_pixels = render(&mut renderer, &compositor, surface, scale, &single_frame);
+            faces.clear();
+            outer_faces(&single_frame.scene_root, &mut faces);
+            assert_eq!(faces.len(), 1);
+            assert_eq!(faces[0].1, [3.0, 0.0, 3.0, 0.0]);
+            corner_pixels(&single_pixels, scale, faces[0].0, true, true);
+            if scale == 1.0 {
+                save_pixels(&output, &single_pixels, &format!("vertical-{name}-single.ppm"));
+            }
+        }
+    }
 }
 
 #[test]
@@ -834,5 +1702,143 @@ fn shared_surfaces_fractional_t_gives_only_actual_overlap_to_through_separator_g
                     .width,
             "only selected interior and exact divider footprint are removed"
         );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn document_tabs_shared_surface_aperture_withdraws_during_live_drag_and_restores_actual_metal() {
+    use crate::{
+        core::{
+            event::{InteractionDomainId, InteractionDomains, PointerButton, PointerDevice, RawButtonState, RawInputEvent, WindowId},
+            event_router::EventRouter,
+            input_fusion::InputFusion,
+        },
+        model::tab_bar::tab_reorder_sink,
+        runtime::binding_registry::BindingRegistry,
+        widgets::button::Button,
+    };
+    use std::time::{Duration, Instant};
+    for scale in [1.0, 1.25, 2.0] {
+        let (mut renderer, compositor, target) = setup_with_size_and_scale(360, 180, scale).expect("ordinary Metal renderer");
+        for theme in [Theme::light(), Theme::dark()] {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
+            let owner = tree.widget_handle::<Flex>(root).unwrap();
+            // This existing shared-edge profile admits direct siblings. Use its
+            // ordinary legacy mount with the same closed declared Close role;
+            // the real ScrollArea recipe is covered by the workspace frames.
+            let bar = mount(&mut tree, root, widget(tabs().with_reorder_sink(tab_reorder_sink())).capture()).unwrap();
+            let bar_node = tree.resolve_widget(&bar).unwrap();
+            let first = tree.add_child(bar_node, Box::new(Button::with_text("Close")), None, 0);
+            let close_node = tree.add_child(bar_node, Box::new(Button::with_text("Close")), None, 0);
+            tree.update_widget(&bar, |bar, effects| {
+                bar.set_close_roles(vec![(TabId(1), first), (TabId(2), close_node)]);
+                effects.invalidate_layout();
+            })
+            .unwrap();
+            tree.set_control_subtree_order(bar_node, &[first, close_node], crate::prelude::ControlSubtreePlacement::Main { z_index: 16 })
+                .unwrap();
+            let (panel, ()) = mount(&mut tree, root, surface().with_flex(FlexParams::flexible(1.0))).unwrap();
+            shared_surface(&mut tree, SharedSurfaceEdge::tabs(&owner, &bar, &panel)).unwrap();
+            let mut retained = RetainedSceneTestHarness::new_at_scale(scale);
+            let initial = frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
+            let baseline = render(&mut renderer, &compositor, target, scale, &initial);
+            let b = rect(&tree, &bar);
+            let pane = rect(&tree, &panel);
+            assert_eq!(b.bottom(), pane.y);
+            let span = tree
+                .read_widget(&bar, |bar| bar.selected_contact_span(b, scale, theme.ordinary_tab_bar()))
+                .unwrap()
+                .unwrap();
+            let center = span.x + span.width * 0.5;
+            let interior = at(&baseline, 360, scale, center, pane.y + 16.0);
+            assert!(distance(at(&baseline, 360, scale, center, pane.y + 0.5 / scale), interior) <= 3);
+            let epoch = tree.node(bar_node).unwrap().layout_epoch;
+            let point = |id| {
+                tree.read_widget(&bar, |bar| bar.primary_rect(id).unwrap())
+                    .unwrap()
+                    .translate(b.x, b.y)
+                    .center()
+            };
+            let (from, to) = (point(TabId(2)), point(TabId(1)));
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut fusion = InputFusion::new();
+            let mut bindings = BindingRegistry::new();
+            let mut now = Instant::now();
+            let mut input = |tree: &mut WidgetTree, raw| {
+                let mut events = Vec::new();
+                fusion.process_raw_with_gesture_sessions(
+                    raw,
+                    InteractionDomainId::PRIMARY,
+                    &mut domains.primary_state_mut().gesture_registry,
+                    tree,
+                    None,
+                    &mut events,
+                );
+                fusion.flush_with_gesture_sessions(&mut events);
+                for event in events {
+                    router.route_session_input_event(tree, event, Some(root), renderer.text_engine_mut(), None, domains.primary_state_mut(), &mut bindings);
+                }
+            };
+            input(
+                &mut tree,
+                RawInputEvent::PointerButton {
+                    window_id: WindowId::PRIMARY,
+                    time:      now,
+                    device:    PointerDevice::Mouse,
+                    button:    PointerButton::Primary,
+                    state:     RawButtonState::Pressed,
+                    position:  from,
+                },
+            );
+            for position in [to, crate::core::math::Point::new(to.x + 0.25, to.y)] {
+                now += Duration::from_millis(16);
+                input(
+                    &mut tree,
+                    RawInputEvent::PointerMoved {
+                        window_id: WindowId::PRIMARY,
+                        time: now,
+                        device: PointerDevice::Mouse,
+                        position,
+                        delta: (position.x - from.x, 0.0),
+                    },
+                );
+            }
+            drop(input);
+            let moving = frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
+            assert!(tree.read_widget(&bar, TabBar::reorder_preview_active).unwrap());
+            assert!(
+                tree.read_widget(&bar, |bar| bar.selected_contact_span(b, scale, theme.ordinary_tab_bar()))
+                    .unwrap()
+                    .is_none()
+            );
+            let moving = render(&mut renderer, &compositor, target, scale, &moving);
+            assert_eq!(rect(&tree, &panel), pane);
+            assert_eq!(tree.node(bar_node).unwrap().layout_epoch, epoch, "drag motion does not perform Layout");
+            assert_eq!(at(&moving, 360, scale, center, pane.y + 16.0), interior, "actual pane fill stays unchanged");
+            for x in 10..350 {
+                assert!(
+                    distance(at(&moving, 360, scale, x as f32, pane.y + 0.5 / scale), interior) > 3,
+                    "the ordinary Panel owns its entire top interval during preview: {x}"
+                );
+            }
+            router.cancel_pointer_session_with_tree(
+                &mut tree,
+                crate::core::event::PointerId::MOUSE,
+                crate::core::event::CancellationReason::SystemCancel,
+                domains.primary_state_mut(),
+            );
+            let restored = frame(&mut tree, root, &mut retained, &mut renderer, &theme, 360.0, 180.0);
+            let restored = render(&mut renderer, &compositor, target, scale, &restored);
+            assert_eq!(
+                tree.read_widget(&bar, |bar| bar.selected_contact_span(b, scale, theme.ordinary_tab_bar()))
+                    .unwrap(),
+                Some(span)
+            );
+            assert_eq!(at(&restored, 360, scale, center, pane.y + 0.5 / scale), at(&baseline, 360, scale, center, pane.y + 0.5 / scale));
+            assert_eq!(rect(&tree, &panel), pane);
+        }
     }
 }

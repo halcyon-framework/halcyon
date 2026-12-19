@@ -252,6 +252,7 @@ impl PresentationRuntime {
                             children:               occurrence.materialize()?,
                             control_subtree_member: None,
                             modal_band:             None,
+                            paint_translation:      (0.0, 0.0),
                         }));
                 }
                 let complete_cuts = cuts
@@ -322,6 +323,7 @@ fn substitute_fragment(fragment: &Arc<[SceneNode]>, cuts: &HashMap<usize, Arc<[S
                     children:               substitute_fragment(&value.children, cuts, affected),
                     control_subtree_member: None,
                     modal_band:             value.modal_band,
+                    paint_translation:      value.paint_translation,
                 }),
                 SceneNode::Clip(value) => {
                     let mut value = value.clone();

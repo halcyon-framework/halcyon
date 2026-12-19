@@ -2,6 +2,264 @@ use super::*;
 use crate::{core::paint::Color, engines::cell_source::Severity};
 
 #[test]
+fn listview_choice_current_window_first_frames_and_workload() {
+    let sequence = [0.0, 24.0, 96.0, 720.0, 1440.0, 360.0, 48.0, 1200.0, 240.0, 1536.0, 144.0, 0.0];
+    let mut f = MountedList::with_columns(ColumnScrollDomain::Scrollable, false);
+    let mut samples = Vec::new();
+    let mut missing = 0;
+    let mut peak = 0;
+    let mut created = 0;
+    let mut retired = 0;
+    let mut previous = f.cells();
+    let mut first_frames = Vec::new();
+    let source_counts = |f: &MountedList| {
+        let core = f.list().test_core_weak().upgrade().unwrap();
+        let core = core.borrow();
+        let source = core.adapter.source();
+        (source.read_count.get(), source.window_count.get(), source.policy_count.get())
+    };
+    let counts_before = source_counts(&f);
+    let execution_before = crate::widgets::list_view::ListViewBody::<Provider>::test_execution_counts();
+    for pass in 0..24 {
+        for &offset in &sequence {
+            f.request_scroll(offset);
+            let start = std::time::Instant::now();
+            let frame = f.frame(); // one ordinary Phase 2 followed by the ordinary frame
+            let cpu = start.elapsed().as_nanos();
+            let current = f.cells();
+            peak = peak.max(current.len());
+            created += current.values().filter(|id| !previous.values().any(|old| old == *id)).count();
+            retired += previous.values().filter(|id| !current.values().any(|next| next == *id)).count();
+            for (key, &owner) in &current {
+                if let Some(old) = previous.get(key) {
+                    assert_eq!(*old, owner, "overlapping resident identity must survive scrolling");
+                }
+            }
+            let viewport = f.tree.get_absolute_paint_rect(f.scroll).unwrap();
+            let body = f.tree.get_absolute_paint_rect(f.body).unwrap();
+            let scroll = f.tree.cumulative_scroll_offset(f.body);
+            let rows = f
+                .tree
+                .node(f.body)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<crate::widgets::list_view::ListViewBody<Provider>>()
+                .unwrap()
+                .test_realized_row_projections();
+            let mut absent = Vec::new();
+            for row in rows {
+                let top = body.y + row.y_offset - scroll.1;
+                if top >= viewport.bottom() || top + row.height <= viewport.y {
+                    continue;
+                }
+                let key = row.row_id.raw().to_string();
+                let ready = current.get(&key).is_some_and(|&owner| {
+                    let node = f.tree.find_by_id(owner).unwrap();
+                    let rect = f.tree.get_rect(node).unwrap();
+                    f.tree.composite_editor_id(owner).is_ok() && rect.width > 0.0 && rect.height > 0.0
+                });
+                if !ready {
+                    absent.push(row.row_id.raw());
+                }
+            }
+            missing += absent.len();
+            if pass == 0 {
+                first_frames.push((offset, absent, frame.scene_built, f.tree.has_pending_composite_choice_work()));
+            }
+            if pass >= 4 {
+                samples.push(cpu);
+            }
+            previous = current;
+        }
+    }
+    samples.sort_unstable();
+    let counts_after = source_counts(&f);
+    let execution_after = crate::widgets::list_view::ListViewBody::<Provider>::test_execution_counts();
+    assert_eq!(execution_after.0 - execution_before.0, 288);
+    assert_eq!(execution_after.1 - execution_before.1, 288);
+    eprintln!("choice_current_executions phase2={} layout={}", execution_after.0 - execution_before.0, execution_after.1 - execution_before.1);
+    eprintln!(
+        "choice_current_workload frames={} warm_samples={} resident_peak={peak} created={created} retired={retired} reads={} window_fetches={} policies={} median_ns={} p95_ns={} missing_visible={missing} first_frames={first_frames:?}",
+        24 * sequence.len(),
+        samples.len(),
+        counts_after.0 - counts_before.0,
+        counts_after.1 - counts_before.1,
+        counts_after.2 - counts_before.2,
+        samples[samples.len() / 2],
+        samples[samples.len() * 95 / 100]
+    );
+    assert_eq!(missing, 0, "every first scrolled publication needs actual current Ready Choice instances");
+}
+
+#[test]
+fn listview_choice_current_window_workload_phase_attribution() {
+    let sequence = [0.0, 24.0, 96.0, 720.0, 1440.0, 360.0, 48.0, 1200.0, 240.0, 1536.0, 144.0, 0.0];
+    let mut f = MountedList::with_columns(ColumnScrollDomain::Scrollable, false);
+    let mut samples = Vec::new();
+    let mut phase_samples = Vec::new();
+    let mut missing = 0;
+    let mut peak = 0;
+    let mut created = 0;
+    let mut retired = 0;
+    let mut previous = f.cells();
+    let mut first_frames = Vec::new();
+    let source_counts = |f: &MountedList| {
+        let core = f.list().test_core_weak().upgrade().unwrap();
+        let core = core.borrow();
+        let source = core.adapter.source();
+        (source.read_count.get(), source.window_count.get(), source.policy_count.get())
+    };
+    let counts_before = source_counts(&f);
+    let execution_before = crate::widgets::list_view::ListViewBody::<Provider>::test_execution_counts();
+    for pass in 0..24 {
+        for &offset in &sequence {
+            f.request_scroll(offset);
+            let start = std::time::Instant::now();
+            f.phase_two();
+            let phase_ns = start.elapsed().as_nanos();
+            let start = std::time::Instant::now();
+            let frame = f.compose();
+            let compose_ns = start.elapsed().as_nanos();
+            let current = f.cells();
+            peak = peak.max(current.len());
+            assert!(current.len() <= 11, "same bounded current resident window");
+            assert!(!f.tree.has_pending_composite_choice_work());
+            created += current.values().filter(|id| !previous.values().any(|old| old == *id)).count();
+            retired += previous.values().filter(|id| !current.values().any(|next| next == *id)).count();
+            for (key, &owner) in &current {
+                if let Some(old) = previous.get(key) {
+                    assert_eq!(*old, owner, "overlapping resident identity must survive scrolling");
+                }
+            }
+            let viewport = f.tree.get_absolute_paint_rect(f.scroll).unwrap();
+            let body = f.tree.get_absolute_paint_rect(f.body).unwrap();
+            let scroll = f.tree.cumulative_scroll_offset(f.body);
+            let rows = f
+                .tree
+                .node(f.body)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<crate::widgets::list_view::ListViewBody<Provider>>()
+                .unwrap()
+                .test_realized_row_projections();
+            let mut absent = Vec::new();
+            for row in rows {
+                let top = body.y + row.y_offset - scroll.1;
+                if top >= viewport.bottom() || top + row.height <= viewport.y {
+                    continue;
+                }
+                let key = row.row_id.raw().to_string();
+                let ready = current.get(&key).is_some_and(|&owner| {
+                    let node = f.tree.find_by_id(owner).unwrap();
+                    let rect = f.tree.get_rect(node).unwrap();
+                    assert_eq!(f.combo(owner).input_text(), key, "actual current resident value");
+                    f.tree.composite_editor_id(owner).is_ok() && rect.width > 0.0 && rect.height > 0.0
+                });
+                if !ready {
+                    absent.push(row.row_id.raw());
+                }
+            }
+            missing += absent.len();
+            if pass == 0 {
+                first_frames.push((offset, absent, frame.scene_built, f.tree.has_pending_composite_choice_work()));
+            }
+            if pass >= 4 {
+                phase_samples.push(phase_ns);
+                samples.push(compose_ns);
+            }
+            previous = current;
+        }
+    }
+    samples.sort_unstable();
+    phase_samples.sort_unstable();
+    let counts_after = source_counts(&f);
+    let execution_after = crate::widgets::list_view::ListViewBody::<Provider>::test_execution_counts();
+    assert_eq!(execution_after.0 - execution_before.0, 288);
+    assert_eq!(execution_after.1 - execution_before.1, 288);
+    eprintln!("choice_attribution_executions phase2={} layout={}", execution_after.0 - execution_before.0, execution_after.1 - execution_before.1);
+    eprintln!(
+        "choice_attribution_compose frames={} warm_samples={} resident_peak={peak} created={created} retired={retired} reads={} window_fetches={} policies={} median_ns={} p95_ns={} missing_visible={missing} first_frames={first_frames:?}",
+        24 * sequence.len(),
+        samples.len(),
+        counts_after.0 - counts_before.0,
+        counts_after.1 - counts_before.1,
+        counts_after.2 - counts_before.2,
+        samples[samples.len() / 2],
+        samples[samples.len() * 95 / 100]
+    );
+    eprintln!(
+        "choice_attribution_phase2 warm_samples={} median_ns={} p95_ns={}",
+        phase_samples.len(),
+        phase_samples[phase_samples.len() / 2],
+        phase_samples[phase_samples.len() * 95 / 100]
+    );
+    assert_eq!((counts_after.0 - counts_before.0, counts_after.1 - counts_before.1, counts_after.2 - counts_before.2), (6096, 288, 6096));
+    assert_eq!(peak, 11);
+    assert_eq!(missing, 0, "every first scrolled publication needs actual current Ready Choice instances");
+}
+
+#[test]
+fn listview_choice_current_window_domains_and_resize_fallback() {
+    for domain in [ColumnScrollDomain::PinnedLeft, ColumnScrollDomain::Scrollable] {
+        let mut f = MountedList::with_columns(domain, true);
+        let assert_current = |f: &MountedList| {
+            let core = f.list().test_core_weak().upgrade().unwrap();
+            let targets = core.borrow().cms.mounted_composite_choice_targets();
+            let origin = f.tree.get_absolute_paint_rect(f.body).unwrap();
+            let viewport = f.tree.get_absolute_paint_rect(f.scroll).unwrap();
+            let scroll = f.tree.cumulative_scroll_offset(f.body);
+            let mut checked = 0;
+            for row in f.list().test_realized_row_projections() {
+                let y = origin.y + row.y_offset - scroll.1;
+                if y >= viewport.bottom() || y + row.height <= viewport.y {
+                    continue;
+                }
+                let (_, target) = targets
+                    .iter()
+                    .find(|(key, _)| key.row_id == row.row_id.raw() && key.column_id == f.choice_column)
+                    .expect("first-frame current resident");
+                assert!(target.valid(&f.tree));
+                f.assert_editor_allocation(row.row_id, f.choice_column, target.owner());
+                assert_eq!(f.combo(target.owner()).input_text(), row.row_id.raw().to_string());
+                checked += 1;
+            }
+            assert!(checked > 3);
+            assert!(!f.tree.has_pending_composite_choice_work());
+        };
+        for offset in [720.0, 1440.0, 48.0, 360.0, 0.0] {
+            f.request_scroll(offset);
+            f.frame();
+            assert_current(&f);
+        }
+        let stable = f.cells();
+        f.request_scroll(960.0);
+        f.view_width += 40.0;
+        f.tree
+            .observe_geometry_allocation(f.root, Constraints::tight(Size::new(f.view_width, VIEW_HEIGHT)), 1.0);
+        f.phase_two();
+        assert_eq!(f.cells(), stable, "new allocation cannot prepare from the preceding viewport");
+        f.compose();
+        assert!(f.tree.has_pending_composite_choice_work(), "genuine resize retains Layout discovery");
+        f.frame();
+        assert_current(&f);
+        let stable = f.cells();
+        let row = f.rows[0];
+        f.tree
+            .node_mut(f.scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .set_anchor_row(row.raw(), 10.0);
+        f.phase_two();
+        assert_eq!(f.cells(), stable, "an unresolved anchor must not predict another window");
+    }
+}
+
+#[test]
 fn listview_cold_resident_manifest_requests_ordinary_next_frame_then_quiesces() {
     let mut f = MountedList::with_columns_unsettled(ColumnScrollDomain::Scrollable, true);
     let mut frame = f.compose();
@@ -55,7 +313,8 @@ fn listview_row_presentation_is_prepared_bounded_and_paint_only() {
     let body = f.tree.get_absolute_paint_rect(f.body).unwrap();
     let row_rect = RectF::new(body.x, body.y, body.width, ROW_HEIGHT);
     let theme = Theme::light();
-    let plain = f.frame();
+    let mut plain = f.frame();
+    plain.scene_root = f.published_nodes(&plain);
     let editors: Vec<_> = f
         .tree
         .children(f.body)

@@ -90,6 +90,26 @@ pub(crate) struct CompositeChoiceRole {
     pub rect:       RectF,
 }
 
+/// A structural request carries identity only; Layout retains rect authority.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CompositeChoiceIdentity {
+    pub key:        CompositeChoiceRoleKey,
+    pub widget_key: WidgetKey,
+}
+
+#[derive(Clone)]
+pub(crate) struct CompositeChoiceWindowBasis {
+    pub viewport: crate::core::math::Size,
+    pub visual_y: f32,
+    pub cutoff:   crate::core::widget_tree::GeometryCausalCutoff,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CompositeChoiceWindow {
+    pub viewport: crate::core::math::Size,
+    pub visual_y: f32,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct CompositeChoiceManifest {
     pub provider_revision: OrderRevision,
@@ -237,6 +257,23 @@ pub(crate) enum CompositeChoiceSettlement {
 
 /// Private data-owner hook; it grants no tree, event, or peer-widget access.
 pub(crate) trait CompositeChoiceOwner {
+    #[cfg(test)]
+    fn test_realized_choice_cells(&self) -> Vec<(CompositeChoiceRoleKey, RectF, String)> {
+        Vec::new()
+    }
+
+    fn composite_choice_window_basis(&self) -> Option<CompositeChoiceWindowBasis> {
+        None
+    }
+
+    fn collect_current_window_composite_choices(
+        &mut self,
+        _window: Option<CompositeChoiceWindow>,
+        manifest: Option<CompositeChoiceManifest>,
+        mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
+    ) -> Vec<CompositeChoiceWork> {
+        self.collect_composite_choice_work(manifest, mounts)
+    }
     /// Closed ListView ancestor notification; other cell consumers have no row hover.
     fn clear_list_view_row_hover(&mut self) -> bool {
         false
@@ -402,7 +439,7 @@ pub struct CellMechanicsSubstrate {
     /// Consumer-owned column configuration decides which string cells mount
     /// combo editors; CMS owns tree reconciliation and geometry.
     always_mounted_combo_box_editors:  HashMap<CompositeChoiceRoleKey, MountedCompositeChoice>,
-    composite_choice_desired:          HashMap<CompositeChoiceRoleKey, CompositeChoiceRole>,
+    composite_choice_desired:          HashMap<CompositeChoiceRoleKey, CompositeChoiceIdentity>,
     composite_choice_revision:         Option<OrderRevision>,
     composite_choice_waiting_manifest: HashSet<CompositeChoiceRoleKey>,
     composite_choice_readiness:        HashMap<CompositeChoiceRoleKey, CompositeChoiceReadiness>,
@@ -1160,6 +1197,53 @@ impl CellMechanicsSubstrate {
         manifest: Option<CompositeChoiceManifest>,
         provider_revision: OrderRevision,
         mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
+        read_current: F,
+        on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, ResidentCellCommit)>,
+    ) -> Vec<CompositeChoiceWork>
+    where
+        F: FnMut(CompositeChoiceRoleKey, bool) -> CompositeChoiceAdmission,
+    {
+        let identities = manifest.map(|manifest| {
+            (
+                manifest.provider_revision,
+                manifest
+                    .roles
+                    .into_iter()
+                    .map(|role| {
+                        (
+                            role.key,
+                            CompositeChoiceIdentity {
+                                key:        role.key,
+                                widget_key: role.widget_key,
+                            },
+                        )
+                    })
+                    .collect(),
+            )
+        });
+        self.collect_composite_choice_identities(identities, provider_revision, mounts, read_current, on_commit)
+    }
+
+    pub(crate) fn composite_choice_identities(&self) -> impl Iterator<Item = &CompositeChoiceIdentity> {
+        self.composite_choice_desired.values()
+    }
+
+    pub(crate) fn composite_choice_manifest_applied(&self, revision: OrderRevision, roles: &[CompositeChoiceRole]) -> bool {
+        self.composite_choice_revision == Some(revision)
+            && self.composite_choice_waiting_manifest.is_empty()
+            && self.composite_choice_desired.len() == roles.len()
+            && roles.iter().all(|role| {
+                self.composite_choice_desired
+                    .get(&role.key)
+                    .is_some_and(|desired| desired.widget_key == role.widget_key)
+            })
+    }
+
+    pub(crate) fn collect_composite_choice_identities<F>(
+        &mut self,
+        manifest: Option<(OrderRevision, HashMap<CompositeChoiceRoleKey, CompositeChoiceIdentity>)>,
+        provider_revision: OrderRevision,
+        mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
         mut read_current: F,
         on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, ResidentCellCommit)>,
     ) -> Vec<CompositeChoiceWork>
@@ -1167,10 +1251,10 @@ impl CellMechanicsSubstrate {
         F: FnMut(CompositeChoiceRoleKey, bool) -> CompositeChoiceAdmission,
     {
         let mut work = Vec::new();
-        if let Some(manifest) = manifest {
-            if manifest.provider_revision == provider_revision {
+        if let Some((revision, roles)) = manifest {
+            if revision == provider_revision {
                 self.composite_choice_revision = Some(provider_revision);
-                self.composite_choice_desired = manifest.roles.into_iter().map(|role| (role.key, role)).collect();
+                self.composite_choice_desired = roles;
                 self.composite_choice_waiting_manifest
                     .retain(|key| self.composite_choice_desired.contains_key(key) || self.always_mounted_combo_box_editors.contains_key(key));
                 for key in self.composite_choice_desired.keys() {
@@ -1180,7 +1264,7 @@ impl CellMechanicsSubstrate {
                     .retain(|key, _| self.composite_choice_desired.contains_key(key) || self.always_mounted_combo_box_editors.contains_key(key));
             } else {
                 // A rejected structural description does not disturb independent live roles.
-                for role in manifest.roles {
+                for role in roles.into_values() {
                     if !self.always_mounted_combo_box_editors.contains_key(&role.key) {
                         work.push(CompositeChoiceWork::NonReady {
                             role:   role.key,

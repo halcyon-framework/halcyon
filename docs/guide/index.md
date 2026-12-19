@@ -198,23 +198,25 @@ reading; reuse requires per-claim reverification (SPEC-HAL-309 §10).
   revision; content remains true of its pinned revision.
 - `legacy` — pre-contract material awaiting reverification or retirement.
 
-## Desktop chrome specifications — draft bookkeeping
+## Desktop chrome specifications — source and adoption bookkeeping
 
-These design records were registered on 2026-12-12. This table is bookkeeping,
-not a supported-usage reading path. HAL-420 sections 1–5 are now **adopted
-intent**; the other four retain **Draft** authority. New API availability
-and runtime conformance remain **unknown**. The original registration review
-used source `5ef8d81d897e3ddf047db521f5bb0173e0735f0d`; adoption does not
-advance any historical guide or qualification pin above.
+These design records were registered on 2026-12-12. This table records
+authority and bounded source evidence; it does not advance historical guide
+or qualification pins above. HAL-419 sections 1–9 and HAL-420 sections 1–5
+are adopted. HAL-421–423 retain Draft authority. Adoption alone supplies no
+API availability or runtime claim.
 
-| Specification | Design scope | Authority | Implementation claim |
+| Specification | Design scope | Authority | Implementation evidence |
 | --- | --- | --- | --- |
-| [HAL-419](../specs/SPEC-HAL-419-Command-Composition.md) | Command compositions | draft-intent | unknown |
-| [HAL-420](../specs/SPEC-HAL-420-Tab-Strip-Composition.md) | Tab strip presentation and associated controls | adopted-intent | unknown |
+| [HAL-419](../specs/SPEC-HAL-419-Command-Composition.md) | Command compositions | adopted-intent | Adoption makes no implementation claim; current-source usage is recorded separately |
+| [HAL-420](../specs/SPEC-HAL-420-Tab-Strip-Composition.md) | Tab strip presentation and associated controls | adopted-intent | Accepted source `de8cafcc3b5a752526d177b9812c3873f186b7a0`; native macOS Light/Dark observed |
 | [HAL-421](../specs/SPEC-HAL-421-Choice-Presentation-and-Associated-Actions.md) | Choice presentation and associated actions | draft-intent | unknown |
 | [HAL-422](../specs/SPEC-HAL-422-Status-Regions-and-Bar-Customization.md) | Status regions and local bar customization | draft-intent | unknown |
 | [HAL-423](../specs/SPEC-HAL-423-Workspace-Presets.md) | Named workspace arrangements | draft-intent | unknown |
 
 The [HAL-404 family reference](../specs/SPEC-HAL-404-Application-Chrome-and-Command-Surfaces.md#desktop-chrome-and-workspace-draft-family--2026-12-12)
 connects their ownership and integrated qualification target. Existing
-component contracts retain their declared statuses.
+component contracts retain their declared statuses. HAL-420's native
+observation does not assert Windows observation or product-owner pixel
+acceptance. The original registration review used source
+`5ef8d81d897e3ddf047db521f5bb0173e0735f0d`.

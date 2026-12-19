@@ -36,7 +36,7 @@ use crate::{
     engines::{
         cell_mechanics::{
             CompositeChoiceManifest, CompositeChoiceMountFacts, CompositeChoiceOwner, CompositeChoiceRole, CompositeChoiceRoleKey, CompositeChoiceSettlement,
-            CompositeChoiceWork, ResidentCellCommit, ResidentCellFamily, ResidentCellTarget,
+            CompositeChoiceWindow, CompositeChoiceWindowBasis, CompositeChoiceWork, ResidentCellCommit, ResidentCellFamily, ResidentCellTarget,
         },
         hierarchical::VisibleRow,
     },
@@ -52,7 +52,12 @@ use crate::{
     },
 };
 
-use super::core::{ListViewCore, RowId};
+use super::core::{ChoiceWindowBasis, ListViewCore, RowId};
+
+#[cfg(test)]
+std::thread_local! {
+    static CHOICE_EXECUTION_COUNTS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
 
 /// Separator hit zone half-width (±3px from separator center).
 /// Must match ListView::SEPARATOR_HIT_HALF_WIDTH for consistent behavior.
@@ -115,17 +120,20 @@ pub struct ListViewBody<S: DataSource> {
     host: ExpandableRowHost,
 
     /// Cached visible HTS rows from last layout.
-    visible_rows:     Vec<VisibleRow>,
+    visible_rows:                Vec<VisibleRow>,
     /// Cached ListView row projections from last layout.
-    realized_rows:    Vec<RowProjection>,
+    realized_rows:               Vec<RowProjection>,
     /// Sorted index of the first visible row.
-    first_sorted:     usize,
+    first_sorted:                usize,
     /// Viewport height from last layout.
-    viewport_height:  f32,
+    viewport_height:             f32,
     /// Cached content height from last layout.
-    content_height:   f32,
+    content_height:              f32,
     /// Current Layout's pure requested editor roles; never evidence of readiness.
-    choice_role_keys: HashSet<CompositeChoiceRoleKey>,
+    choice_role_keys:            HashSet<CompositeChoiceRoleKey>,
+    choice_window_basis:         Option<(ChoiceWindowBasis, CompositeChoiceWindowBasis)>,
+    prepared_choice_rows:        Option<(ChoiceWindowBasis, u64, CompositeChoiceWindow, Vec<VisibleRow>)>,
+    choice_sync_source_revision: Option<u64>,
 }
 
 impl<S: DataSource> ListViewBody<S> {
@@ -145,6 +153,9 @@ impl<S: DataSource> ListViewBody<S> {
             viewport_height: 0.0,
             content_height: 0.0,
             choice_role_keys: HashSet::new(),
+            choice_window_basis: None,
+            prepared_choice_rows: None,
+            choice_sync_source_revision: None,
         }
     }
 
@@ -155,6 +166,11 @@ impl<S: DataSource> ListViewBody<S> {
     #[cfg(test)]
     pub(crate) fn test_realized_row_projections(&self) -> &[RowProjection] {
         &self.realized_rows
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_execution_counts() -> (u64, u64) {
+        CHOICE_EXECUTION_COUNTS.with(std::cell::Cell::get)
     }
 
     /// Hit-test to find the RowId at a given local Y coordinate.
@@ -367,6 +383,11 @@ mod tests {
 
 impl<S: DataSource + 'static> ListViewBody<S> {
     fn layout_content(&mut self, cx: &mut LayoutContext, constraints: Constraints, settle: Option<&mut dyn FnMut(Size) -> f32>) -> LayoutResult {
+        #[cfg(test)]
+        CHOICE_EXECUTION_COUNTS.with(|counts| {
+            let (phase, layout) = counts.get();
+            counts.set((phase, layout + 1));
+        });
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
@@ -451,7 +472,15 @@ impl<S: DataSource + 'static> ListViewBody<S> {
 
         let (visible_rows, row_projections, choice_manifest, choice_paint_reservations) = {
             let mut core = self.core.borrow_mut();
-            let visible = core.visible_rows_for_viewport(available_height);
+            let prepared = self.prepared_choice_rows.take().filter(|(basis, revision, window, _)| {
+                core.choice_window_basis() == Some(*basis)
+                    && core.choice_source_revision == *revision
+                    && window.viewport == Size::new(available_width, available_height)
+                    && core.cms.hts().scroll_offset() == f64::from(window.visual_y)
+            });
+            let visible = prepared
+                .map(|(_, _, _, rows)| rows)
+                .unwrap_or_else(|| core.visible_rows_for_viewport(available_height));
             core.realize_visible_cells(&visible);
             let row_projections = core.project_visible_rows(&visible);
             let collapsed_height = core.item_height;
@@ -534,10 +563,13 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                 }
             }
             core.cms.layout_composite_choices(cx, &roles);
-            let manifest = CompositeChoiceManifest {
-                provider_revision: core.adapter.order_revision(),
+            let revision = core.adapter.order_revision();
+            let manifest = (self.choice_sync_source_revision != Some(core.choice_source_revision)
+                || !core.cms.composite_choice_manifest_applied(revision, &roles))
+            .then_some(CompositeChoiceManifest {
+                provider_revision: revision,
                 roles,
-            };
+            });
             if let Some(dragged_column_id) = core.dragged_column_id {
                 core.cms.park_always_mounted_editors_for_column(cx, dragged_column_id);
             }
@@ -545,7 +577,14 @@ impl<S: DataSource + 'static> ListViewBody<S> {
         };
 
         self.choice_role_keys = choice_paint_reservations;
-        cx.publish_composite_choice_manifest(choice_manifest);
+        if let Some(manifest) = choice_manifest {
+            cx.publish_composite_choice_manifest(manifest);
+        } else {
+            // A preceding measurement in this same ordinary Layout may have
+            // described an empty/different window. The final applied window
+            // supersedes that queued description just as a new manifest does.
+            cx.tree.clear_pending_composite_choice_manifest(body_node);
+        }
         self.visible_rows = visible_rows;
         self.first_sorted = self.visible_rows.first().map(|row| row.row_index).unwrap_or(0);
         self.viewport_height = available_height;
@@ -609,6 +648,21 @@ impl<S: DataSource + 'static> ListViewBody<S> {
         }
 
         let size = Size::new(available_width, available_height);
+        self.choice_window_basis = if [size.width, size.height].into_iter().all(|v| v.is_finite() && v > 0.0) {
+            let core = self.core.borrow();
+            core.choice_window_basis().map(|basis| {
+                (
+                    basis,
+                    CompositeChoiceWindowBasis {
+                        viewport: size,
+                        visual_y: core.cms.hts().scroll_offset() as f32,
+                        cutoff:   cx.tree.geometry_causal_cutoff(),
+                    },
+                )
+            })
+        } else {
+            None
+        };
         LayoutResult::new(size, content_size)
     }
 }
@@ -623,6 +677,40 @@ impl<S: DataSource + 'static> WidgetDowncast for ListViewBody<S> {
 }
 
 impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
+    fn composite_choice_window_basis(&self) -> Option<CompositeChoiceWindowBasis> {
+        self.choice_window_basis.as_ref().map(|(_, basis)| basis.clone())
+    }
+
+    #[cfg(test)]
+    fn test_realized_choice_cells(&self) -> Vec<(CompositeChoiceRoleKey, RectF, String)> {
+        let core = self.core.borrow();
+        let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
+        self.realized_rows
+            .iter()
+            .flat_map(|row| {
+                slots
+                    .iter()
+                    .filter_map(|slot| {
+                        if !core.combo_box_options.contains_key(&slot.column_id) {
+                            return None;
+                        }
+                        let ValueState::Ready(CellValue::String(value)) = core.realized_cell_value_state(row.row_id.raw(), slot.column_id) else {
+                            return None;
+                        };
+                        Some((
+                            CompositeChoiceRoleKey {
+                                row_id:    row.row_id.raw(),
+                                column_id: slot.column_id,
+                            },
+                            RectF::new(slot.x, row.y_offset, slot.width, row.height),
+                            value,
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     fn mounted_composite_choice_targets(&self) -> Vec<(CompositeChoiceRoleKey, ResidentCellTarget)> {
         self.core.borrow().cms.mounted_composite_choice_targets()
     }
@@ -697,7 +785,21 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
         manifest: Option<CompositeChoiceManifest>,
         mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
     ) -> Vec<CompositeChoiceWork> {
-        if manifest.as_ref().is_none_or(|manifest| manifest.roles.is_empty()) && !self.core.borrow().cms.has_composite_choice_roles() {
+        self.collect_current_window_composite_choices(None, manifest, mounts)
+    }
+
+    fn collect_current_window_composite_choices(
+        &mut self,
+        window: Option<CompositeChoiceWindow>,
+        manifest: Option<CompositeChoiceManifest>,
+        mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
+    ) -> Vec<CompositeChoiceWork> {
+        #[cfg(test)]
+        CHOICE_EXECUTION_COUNTS.with(|counts| {
+            let (phase, layout) = counts.get();
+            counts.set((phase + 1, layout));
+        });
+        if window.is_none() && manifest.as_ref().is_none_or(|manifest| manifest.roles.is_empty()) && !self.core.borrow().cms.has_composite_choice_roles() {
             return Vec::new();
         }
         let core = self.core.clone();
@@ -712,7 +814,20 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
                 ResidentCellCommit::DateTime(value) => core.commit_resident_date(role, value),
             }
         });
-        self.core.borrow_mut().collect_composite_choice_work(manifest, mounts, on_commit)
+        let mut core = self.core.borrow_mut();
+        core.sync_data_source();
+        let prepared = window.zip(self.choice_window_basis.as_ref()).and_then(|(window, (basis, layout))| {
+            if window.visual_y == layout.visual_y || core.choice_window_basis() != Some(*basis) {
+                return None;
+            }
+            core.cms.hts_mut().scroll_to(f64::from(window.visual_y));
+            let rows = core.try_visible_rows_for_viewport(window.viewport.height)?;
+            Some((*basis, core.choice_source_revision, window, rows))
+        });
+        let work = core.collect_composite_choice_work_for_rows(manifest, mounts, on_commit, prepared.as_ref().map(|(_, _, _, rows)| rows.as_slice()));
+        self.choice_sync_source_revision = Some(core.choice_source_revision);
+        self.prepared_choice_rows = prepared;
+        work
     }
 
     fn settle_composite_choice_work(&mut self, settlement: CompositeChoiceSettlement) {

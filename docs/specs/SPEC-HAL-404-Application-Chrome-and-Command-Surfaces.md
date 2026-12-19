@@ -1827,3 +1827,20 @@ selection separate using ordinary controls. No document service,
 docking, session recovery or other member of the draft family is
 adopted by reference. Existing horizontal shared-surface attachment
 keeps its separate owner. Adoption does not certify implementation.
+
+## Command composition adoption — 2026-12-12
+
+**Status: Binding, scoped continuation of the desktop-chrome family.** Adopt
+HAL-419 revision 3 sections 1–9 for the complete connected records-workspace
+command unit. Existing action providers, qualified current subjects, main-menu
+host, Toolbar/ToolbarGroup, ordinary Button/DropdownMenu/ComboBox/TabBar and
+HAL-415 section 7 Popover retain their owners. HAL-419 defines only the missing
+Button content policy, bounded sealed Toolbar recipes and explicit application
+composition/qualification. Pinned mounts persist across record/category changes;
+category notes remain bound to their captured category.
+
+HAL-420 remains accepted at its own source boundary. This adoption does not
+assert implementation, alter existing defaults or adopt HAL-421 through
+HAL-423 by reference. Future customization and presets retain separate
+application ownership and explicit adoption. No second command engine,
+menu host, popup/focus profile or window-wide arrangement is prescribed.

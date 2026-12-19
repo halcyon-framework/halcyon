@@ -137,6 +137,9 @@ pub(crate) fn admit_paint_values(
             }
             match node {
                 SceneNode::RetainedFragment(fragment) => {
+                    if fragment.paint_translation != (0.0, 0.0) {
+                        return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::SourceProducer));
+                    }
                     charge.add(PresentationCharge {
                         cpu_bytes: 2 * std::mem::size_of::<usize>(),
                         ..Default::default()
@@ -173,6 +176,21 @@ pub(crate) fn admit_paint_values(
                     valid_color(rect.color)?;
                     valid_z(rect.z_index)?;
                     if !rect.radius.is_finite() || rect.radius < 0.0 {
+                        return Err(PresentationFailure::RefusedSource);
+                    }
+                }
+                SceneNode::RoundedRectCorners(rect) => {
+                    valid_color(rect.color)?;
+                    valid_z(rect.z_index)?;
+                    if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) {
+                        return Err(PresentationFailure::RefusedSource);
+                    }
+                }
+                SceneNode::BorderRectCorners(rect) => {
+                    valid_color(rect.fill_color)?;
+                    valid_color(rect.border_color)?;
+                    valid_z(rect.z_index)?;
+                    if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) || !rect.border_width.is_finite() || rect.border_width < 0.0 {
                         return Err(PresentationFailure::RefusedSource);
                     }
                 }
@@ -290,11 +308,17 @@ fn project_nodes(
             .map_or_else(|| SceneNodeKey::anonymous_occurrence(occurrence.0, *ordinal), |key| key.for_occurrence(occurrence.0));
         *ordinal = ordinal.checked_add(1).ok_or(PresentationFailure::RefusedBudget)?;
         let value = match node {
-            SceneNode::RetainedFragment(fragment) => SceneNode::RetainedFragment(RetainedFragmentNode {
-                children:               project_nodes(&fragment.children, occurrence, role, translation, ordinal)?,
-                control_subtree_member: None,
-                modal_band:             fragment.modal_band,
-            }),
+            SceneNode::RetainedFragment(fragment) => {
+                if fragment.paint_translation != (0.0, 0.0) {
+                    return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::SourceProducer));
+                }
+                SceneNode::RetainedFragment(RetainedFragmentNode {
+                    children:               project_nodes(&fragment.children, occurrence, role, translation, ordinal)?,
+                    control_subtree_member: None,
+                    modal_band:             fragment.modal_band,
+                    paint_translation:      (0.0, 0.0),
+                })
+            }
             SceneNode::Clip(clip) => {
                 if clip.rounded.is_some() {
                     return Err(PresentationFailure::PendingCapability(PendingPresentationCapability::SoftMask));
@@ -324,6 +348,30 @@ fn project_nodes(
                 rect.rect = translate_rect(rect.rect, translation)?;
                 rect.key = Some(key);
                 SceneNode::RoundedRect(rect)
+            }
+            SceneNode::RoundedRectCorners(rect) => {
+                if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) {
+                    return Err(PresentationFailure::RefusedSource);
+                }
+                let mut rect = rect.clone();
+                rect.rect = translate_rect(rect.rect, translation)?;
+                if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) {
+                    return Err(PresentationFailure::RefusedCoverage);
+                }
+                rect.key = Some(key);
+                SceneNode::RoundedRectCorners(rect)
+            }
+            SceneNode::BorderRectCorners(rect) => {
+                if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) || !rect.border_width.is_finite() || rect.border_width < 0.0 {
+                    return Err(PresentationFailure::RefusedSource);
+                }
+                let mut rect = rect.clone();
+                rect.rect = translate_rect(rect.rect, translation)?;
+                if !crate::core::scene::valid_rect_corners(rect.rect, rect.corners) {
+                    return Err(PresentationFailure::RefusedCoverage);
+                }
+                rect.key = Some(key);
+                SceneNode::BorderRectCorners(rect)
             }
             SceneNode::Text(text) => {
                 let mut text = text.clone();
@@ -363,6 +411,7 @@ pub(crate) fn apply_presentation_mask(source: Arc<[SceneNode]>, mask: RectF) -> 
             children:               source,
             control_subtree_member: None,
             modal_band:             None,
+            paint_translation:      (0.0, 0.0),
         })],
         z_index:  0,
         key:      None,
@@ -370,25 +419,31 @@ pub(crate) fn apply_presentation_mask(source: Arc<[SceneNode]>, mask: RectF) -> 
 }
 
 pub(crate) fn paint_values_equal(a: &[SceneNode], b: &[SceneNode]) -> bool {
+    fn fill(node: &SceneNode) -> Option<(RectF, crate::core::scene::Color, [f32; 4], Option<SceneNodeKey>, u32)> {
+        match node {
+            SceneNode::RoundedRect(n) => Some((n.rect, n.color, [n.radius; 4], n.key, n.z_index)),
+            SceneNode::RoundedRectCorners(n) => Some((n.rect, n.color, n.corners.to_array(), n.key, n.z_index)),
+            _ => None,
+        }
+    }
+    fn border(node: &SceneNode) -> Option<(RectF, crate::core::scene::Color, crate::core::scene::Color, f32, [f32; 4], Option<SceneNodeKey>, u32)> {
+        match node {
+            SceneNode::BorderRect(n) => Some((n.rect, n.fill_color, n.border_color, n.border_width, [n.radius; 4], n.key, n.z_index)),
+            SceneNode::BorderRectCorners(n) => Some((n.rect, n.fill_color, n.border_color, n.border_width, n.corners.to_array(), n.key, n.z_index)),
+            _ => None,
+        }
+    }
     a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| match (a, b) {
-            (SceneNode::RetainedFragment(a), SceneNode::RetainedFragment(b)) => a.modal_band == b.modal_band && paint_values_equal(&a.children, &b.children),
+            _ if fill(a).is_some() && fill(b).is_some() => fill(a) == fill(b),
+            _ if border(a).is_some() && border(b).is_some() => border(a) == border(b),
+            (SceneNode::RetainedFragment(a), SceneNode::RetainedFragment(b)) => {
+                a.modal_band == b.modal_band && a.paint_translation == b.paint_translation && paint_values_equal(&a.children, &b.children)
+            }
             (SceneNode::Clip(a), SceneNode::Clip(b)) => {
                 a.rect == b.rect && a.rounded == b.rounded && a.key == b.key && a.z_index == b.z_index && paint_values_equal(&a.children, &b.children)
             }
             (SceneNode::Rect(a), SceneNode::Rect(b)) => a.rect == b.rect && a.color == b.color && a.key == b.key && a.z_index == b.z_index,
-            (SceneNode::RoundedRect(a), SceneNode::RoundedRect(b)) => {
-                a.rect == b.rect && a.color == b.color && a.radius == b.radius && a.key == b.key && a.z_index == b.z_index
-            }
-            (SceneNode::BorderRect(a), SceneNode::BorderRect(b)) => {
-                a.rect == b.rect
-                    && a.fill_color == b.fill_color
-                    && a.border_color == b.border_color
-                    && a.border_width == b.border_width
-                    && a.radius == b.radius
-                    && a.key == b.key
-                    && a.z_index == b.z_index
-            }
             (SceneNode::Text(a), SceneNode::Text(b)) => {
                 a.text == b.text
                     && a.font_size == b.font_size
@@ -401,4 +456,148 @@ pub(crate) fn paint_values_equal(a: &[SceneNode], b: &[SceneNode]) -> bool {
             }
             _ => false,
         })
+}
+
+#[cfg(test)]
+mod per_corner_tests {
+    use super::*;
+    use crate::core::{
+        paint::{self, PaintSink},
+        scene::{BorderRectCornersNode, RoundedRectCornersNode, SceneBuilder},
+    };
+
+    #[test]
+    fn per_corner_occurrence_admission_translation_and_family_values() {
+        let limits = PresentationLimits {
+            groups:                  1,
+            queued_requests:         1,
+            sources:                 1,
+            source_widgets:          1,
+            occurrences:             1,
+            generations:             1,
+            nodes:                   16,
+            depth:                   4,
+            dependency_edges:        16,
+            cpu_bytes:               65536,
+            text_bytes:              1024,
+            font_bytes:              1024,
+            resource_bytes:          0,
+            in_flight_bytes:         65536,
+            capture_nodes_per_frame: 16,
+            max_duration_secs:       1.0,
+            max_historical_age_ms:   1000,
+        };
+        let rect = RectF::new(1.25, 2.5, 40.0, 20.0);
+        let corners = paint::RoundedCorners::new(1.0, 3.0, 7.0, 5.0);
+        let key = SceneNodeKey::new(61);
+        let edge_key = SceneNodeKey::new(62);
+        let fill_color = paint::Color::from_hex(0xE0A020);
+        let border_color = paint::Color::from_hex(0x387FC8);
+        let make = |corners| {
+            let mut scene = SceneBuilder::new();
+            PaintSink::push_rounded_rect(&mut scene, rect, fill_color, corners, 3, Some(key));
+            PaintSink::push_border_rounded_rect(&mut scene, rect, border_color, 1.5, corners, 4, Some(edge_key));
+            scene.build().root
+        };
+        let source = make(corners);
+        let charge = admit_paint_values(&source, None, limits).unwrap();
+        assert_eq!(charge.nodes, 2);
+        let projected = project_paint_values(&source, OccurrenceId(17), SourceRole::Historical, Point::new(4.5, -0.75)).unwrap();
+        let [SceneNode::RoundedRectCorners(fill), SceneNode::BorderRectCorners(border)] = projected.as_ref() else {
+            panic!()
+        };
+        let moved = RectF::new(5.75, 1.75, 40.0, 20.0);
+        assert_eq!((fill.rect, fill.corners, fill.key, fill.z_index), (moved, corners, Some(key.for_occurrence(17)), 3));
+        assert_eq!((border.rect, border.corners, border.key, border.z_index, border.border_width), (moved, corners, Some(edge_key.for_occurrence(17)), 4, 1.5));
+        assert_eq!(fill.color, crate::core::scene::Color::from(fill_color));
+        assert_eq!(border.fill_color, crate::core::scene::Color::TRANSPARENT);
+        assert_eq!(border.border_color, crate::core::scene::Color::from(border_color));
+        assert!(paint_values_equal(&source, &source.clone()));
+        for slot in 0..4 {
+            let mut values = corners.to_array();
+            values[slot] += 0.25;
+            let mutation = make(paint::RoundedCorners::new(values[0], values[1], values[3], values[2]));
+            for family in 0..2 {
+                let mut changed = source.clone();
+                changed[family] = mutation[family].clone();
+                assert!(!paint_values_equal(&source, &changed), "family {family}, corner {slot}");
+                assert!(!paint_values_equal(&changed, &source), "reverse family {family}, corner {slot}");
+                let unchanged = 1 - family;
+                assert!(paint_values_equal(&source[unchanged..=unchanged], &changed[unchanged..=unchanged]));
+            }
+        }
+        let scalar = make(paint::RoundedCorners::uniform(4.0));
+        let expand_scalar = |nodes: &[SceneNode]| {
+            nodes
+                .iter()
+                .map(|node| match node {
+                    SceneNode::RoundedRect(n) => SceneNode::RoundedRectCorners(RoundedRectCornersNode {
+                        rect:    n.rect,
+                        color:   n.color,
+                        corners: paint::RoundedCorners::uniform(n.radius),
+                        key:     n.key,
+                        z_index: n.z_index,
+                    }),
+                    SceneNode::BorderRect(n) => SceneNode::BorderRectCorners(BorderRectCornersNode {
+                        rect:         n.rect,
+                        fill_color:   n.fill_color,
+                        border_color: n.border_color,
+                        border_width: n.border_width,
+                        corners:      paint::RoundedCorners::uniform(n.radius),
+                        key:          n.key,
+                        z_index:      n.z_index,
+                    }),
+                    _ => panic!(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let expanded = expand_scalar(&scalar);
+        assert!(paint_values_equal(&scalar, &expanded) && paint_values_equal(&expanded, &scalar));
+        let zero = make(paint::RoundedCorners::uniform(0.0));
+        let zero_corners = expand_scalar(&zero);
+        assert!(paint_values_equal(&zero, &zero_corners) && paint_values_equal(&zero_corners, &zero));
+        for (rect, translation) in [
+            (RectF::new(0.0, 0.0, 2.0e38, 20.0), Point::new(2.0e38, 0.0)),
+            (RectF::new(0.0, 0.0, 20.0, 2.0e38), Point::new(0.0, 2.0e38)),
+        ] {
+            let mut huge = SceneBuilder::new();
+            let corners = paint::RoundedCorners::new(2.0, 0.0, 2.0, 0.0);
+            PaintSink::push_rounded_rect(&mut huge, rect, paint::Color::WHITE, corners, 3, Some(key));
+            PaintSink::push_border_rounded_rect(&mut huge, rect, paint::Color::WHITE, 1.5, corners, 4, Some(edge_key));
+            let huge = huge.build();
+            assert!(admit_paint_values(&huge.root, None, limits).is_ok(), "finite source edges are valid before translation");
+            for node in &huge.root {
+                assert!(matches!(
+                    project_paint_values(std::slice::from_ref(node), OccurrenceId(17), SourceRole::Historical, translation),
+                    Err(PresentationFailure::RefusedCoverage)
+                ));
+            }
+            let mut legacy = SceneBuilder::new();
+            let corners = paint::RoundedCorners::uniform(2.0);
+            PaintSink::push_rounded_rect(&mut legacy, rect, paint::Color::WHITE, corners, 3, Some(key));
+            PaintSink::push_border_rounded_rect(&mut legacy, rect, paint::Color::WHITE, 1.5, corners, 4, Some(edge_key));
+            assert!(
+                project_paint_values(&legacy.build().root, OccurrenceId(17), SourceRole::Historical, translation).is_ok(),
+                "legacy scalar translation behavior is unchanged"
+            );
+        }
+        for invalid in [
+            paint::RoundedCorners::new(-1.0, 2.0, 3.0, 4.0),
+            paint::RoundedCorners::new(1.0, 2.0, 3.0, 11.0),
+            paint::RoundedCorners::new(1.0, f32::NAN, 3.0, 4.0),
+        ] {
+            let mut nodes = source.clone();
+            let SceneNode::RoundedRectCorners(fill) = &mut nodes[0] else { panic!() };
+            fill.corners = invalid;
+            let SceneNode::BorderRectCorners(border) = &mut nodes[1] else { panic!() };
+            border.corners = invalid;
+            for node in nodes {
+                assert!(matches!(admit_paint_values(std::slice::from_ref(&node), None, limits), Err(PresentationFailure::RefusedSource)));
+                assert!(matches!(
+                    project_paint_values(&[node], OccurrenceId(17), SourceRole::Historical, Point::new(0.0, 0.0)),
+                    Err(PresentationFailure::RefusedSource)
+                ));
+            }
+        }
+    }
 }

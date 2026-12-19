@@ -371,3 +371,69 @@ fn toolbar_real_dropdown_reanchors_after_wrap_and_retires_an_armed_row_on_remova
     assert_eq!(selected.get(), None, "a removed armed row cannot emit its command");
     assert!(tree.hit_test(point.x, point.y).is_none_or(|hit| hit.widget_id != owner));
 }
+
+#[test]
+fn toolbar_cross_alignment_is_explicit_and_legacy_centered() {
+    use crate::core::composition::{mount, toolbar, toolbar_group, widget};
+    for captured in [false, true] {
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            for start in [false, true] {
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(Flex::column()), None, 0);
+                let mut bar = Toolbar::new().with_axis(axis).with_padding(EdgeInsets::zero()).with_group_spacing(8.0);
+                if start {
+                    bar = bar.with_cross_alignment(Alignment::Start);
+                }
+                let first = axes(40.0, 20.0, axis);
+                let second = axes(70.0, 40.0, axis);
+                let (bar, a, b) = if captured {
+                    let (bar, ((a, ((),)), (b, ((),)))) = mount(
+                        &mut tree,
+                        root,
+                        toolbar(
+                            bar,
+                            (
+                                toolbar_group(ToolbarGroup::with_axis(axis), (widget(FixedSpacer::new(first.width, first.height)),)).capture(),
+                                toolbar_group(
+                                    ToolbarGroup::with_axis(axis).with_boundary(ToolbarGroupBoundary::Divider),
+                                    (widget(FixedSpacer::new(second.width, second.height)),),
+                                )
+                                .capture(),
+                            ),
+                        )
+                        .capture(),
+                    )
+                    .unwrap();
+                    (tree.resolve_widget(&bar).unwrap(), tree.resolve_widget(&a).unwrap(), tree.resolve_widget(&b).unwrap())
+                } else {
+                    let mounted = bar.mount(&mut tree, root);
+                    let a = tree.add_child(mounted.content, Box::new(ToolbarGroup::with_axis(axis)), None, 0);
+                    tree.add_child(a, Box::new(FixedSpacer::new(first.width, first.height)), None, 0);
+                    let b = tree.add_child(mounted.content, Box::new(ToolbarGroup::with_axis(axis).with_boundary(ToolbarGroupBoundary::Divider)), None, 1);
+                    tree.add_child(b, Box::new(FixedSpacer::new(second.width, second.height)), None, 0);
+                    (mounted.toolbar, a, b)
+                };
+                let mut frames = RetainedSceneTestHarness::new();
+                frames.frame(
+                    &mut tree,
+                    root,
+                    Constraints::tight(axes(160.0, 120.0, axis)),
+                    &Theme::light(),
+                    &mut FontManagerTextEngine::new(),
+                    &builtin_registry(),
+                );
+                assert!(tree.node(bar).unwrap().widget.deferred_wiring().unwrap().is_sealed());
+                let ar = tree.get_rect(a).unwrap();
+                let br = tree.get_rect(b).unwrap();
+                if start {
+                    assert_eq!(rect_cross(ar, axis), rect_cross(br, axis));
+                    assert_eq!(rect_cross(ar, axis), 0.0);
+                } else {
+                    let extent = |r: RectF| if axis == Axis::Horizontal { r.height } else { r.width };
+                    assert_eq!(rect_cross(ar, axis) + extent(ar) * 0.5, rect_cross(br, axis) + extent(br) * 0.5);
+                    assert_ne!(rect_cross(ar, axis), rect_cross(br, axis), "default remains centered for both direct and captured mounts");
+                }
+            }
+        }
+    }
+}

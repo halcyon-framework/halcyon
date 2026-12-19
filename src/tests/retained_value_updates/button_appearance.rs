@@ -1,5 +1,303 @@
 use super::*;
 
+fn button_presentation_projection(mark: crate::runtime::actions::ActionMark, label: &str, token: u64) -> crate::runtime::actions::ActionProjection {
+    use crate::{core::icon::IconId, runtime::actions::*};
+    let mut facts = ActionFacts::enabled();
+    facts.mark = mark;
+    facts.label = Some(label.into());
+    ActionProjection {
+        action: ActionId(9619),
+        facts,
+        label: "Apply draft".into(),
+        description: "Apply the qualified draft".into(),
+        icon: Some(IconId::CHECK),
+        shortcut: None,
+        activation: ActionActivationToken(token),
+    }
+}
+
+fn button_presentation_frame(f: &mut ButtonAppearanceFixture, icons: &IconRegistry, constraints: Constraints) -> crate::core::app::RetainedSceneTestFrame {
+    f.harness
+        .frame_with_appearance(&mut f.tree, f.nodes[0], constraints, &f.theme, &mut f.text, icons, &f.domains, crate::core::event::WindowId::PRIMARY)
+}
+
+fn button_presentation_nodes(frame: &crate::core::app::RetainedSceneTestFrame) -> Vec<&crate::core::scene::SceneNode> {
+    use crate::core::scene::SceneNode;
+    fn walk<'a>(node: &'a SceneNode, out: &mut Vec<&'a SceneNode>) {
+        out.push(node);
+        match node {
+            SceneNode::RetainedFragment(v) => {
+                for n in v.children.iter() {
+                    walk(n, out)
+                }
+            }
+            SceneNode::Clip(v) => {
+                for n in &v.children {
+                    walk(n, out)
+                }
+            }
+            SceneNode::Scroll(v) => {
+                for n in &v.children {
+                    walk(n, out)
+                }
+            }
+            SceneNode::Layer(v) => {
+                for n in &v.children {
+                    walk(n, out)
+                }
+            }
+            _ => {}
+        }
+    }
+    let [SceneNode::RetainedFragment(root)] = frame.scene_root.as_slice() else {
+        panic!("retained fixture root")
+    };
+    let mut out = Vec::new();
+    walk(&root.children[1], &mut out);
+    out
+}
+
+#[test]
+fn button_inline_chrome_resolves_theme_states_metrics_and_explicit_material_precedence() {
+    use crate::{
+        core::{appearance::*, theme::DensityMode},
+        widgets::button::{Button, ButtonPresentation, ButtonSdfRestingProfile},
+    };
+    for density in [DensityMode::Regular, DensityMode::Compact] {
+        let mut f = ButtonAppearanceFixture::new();
+        f.theme = Theme::light_with_density(density);
+        f.tree.replace_widget_only(
+            f.nodes[1],
+            Box::new(
+                Button::with_text("Close record")
+                    .try_with_presentation(ButtonPresentation::Icon)
+                    .unwrap()
+                    .with_inline_chrome(),
+            ),
+        );
+        let mut projection = button_presentation_projection(crate::runtime::actions::ActionMark::None, "Close record", 1);
+        projection.icon = Some(crate::core::icon::IconId::CLOSE);
+        f.button_mut().set_action_projection(Some(projection));
+        f.button_mut().request_sdf_material(Some(ButtonSdfRestingProfile::LightV3)).unwrap();
+        let owner = f.owner(1);
+        let icons = crate::core::icons::builtin_registry();
+        let constraints = Constraints::loose(Size::new(320.0, 180.0));
+        for theme in [Theme::light_with_density(density), Theme::dark_with_density(density)] {
+            f.theme = theme;
+            button_presentation_frame(&mut f, &icons, constraints);
+            assert_eq!(f.owner(1), owner);
+            assert!(f.button().sdf_request_snapshot().is_none());
+            let appearance = f.button().resolved_appearance().unwrap();
+            assert_eq!(appearance.metrics().padding, crate::core::layout::Padding::symmetric(f.theme.spacing.xxs, 0.0));
+            assert_eq!(appearance.content_color(), f.theme.colors.typography.primary);
+            assert!(
+                appearance
+                    .composition()
+                    .iter()
+                    .all(|l| !matches!(l.role, AppearanceRole::Underlay | AppearanceRole::Border))
+            );
+            assert!(
+                appearance
+                    .composition()
+                    .iter()
+                    .any(|l| matches!(l.primitive, AppearancePrimitive::Surface(AppearanceSurface::Solid(c)) if c == Color::TRANSPARENT))
+            );
+            let size = f.button().layout_bounds;
+            assert!(size.width <= size.height + 2.0 * f.theme.spacing.xxs && size.width < 40.0);
+        }
+        let mut router = crate::core::event_router::EventRouter::new();
+        router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+        button_presentation_frame(&mut f, &icons, constraints);
+        assert!(f.button().resolved_appearance().unwrap().request().input.framework().focused());
+        assert!(f.button().resolved_appearance().unwrap().composition().iter().any(
+            |l| matches!(l.primitive, AppearancePrimitive::Stroke(s) if s.color == f.theme.colors.borders.focus && s.width == f.theme.focus_ring.focused_width)
+        ));
+        f.event(|button, cx| button.on_hover_enter(cx));
+        button_presentation_frame(&mut f, &icons, constraints);
+        assert!(
+            f.button()
+                .resolved_appearance()
+                .unwrap()
+                .composition()
+                .iter()
+                .any(|l| matches!(l.primitive, AppearancePrimitive::Surface(AppearanceSurface::Solid(c)) if c == f.theme.colors.controls.background_hover))
+        );
+        f.event(|button, cx| button.on_hover_leave(cx));
+        router.clear_focus(&mut f.tree, f.domains.primary_state_mut());
+        f.button_mut().apply_availability_policy(false);
+        f.tree.mark_paint_dirty(f.nodes[1]);
+        button_presentation_frame(&mut f, &icons, constraints);
+        let unavailable = f.button().resolved_appearance().unwrap();
+        assert_eq!(unavailable.content_color(), f.theme.colors.typography.muted);
+        assert!(unavailable.composition().iter().all(|l| !matches!(l.primitive, AppearancePrimitive::Stroke(_))));
+        assert!(
+            unavailable
+                .composition()
+                .iter()
+                .any(|l| matches!(l.primitive, AppearancePrimitive::Surface(AppearanceSurface::Solid(c)) if c == Color::TRANSPARENT))
+        );
+        f.button_mut().apply_availability_policy(true);
+        let contract = ButtonAppearanceContract::standard();
+        let values = button_product_values(&contract, crate::core::layout::Padding::all(7.0));
+        f.button_mut()
+            .set_appearance(button_product_style(contract, values, 4196).unwrap(), None)
+            .unwrap();
+        button_presentation_frame(&mut f, &icons, constraints);
+        assert_eq!(f.button().resolved_appearance().unwrap().metrics().padding, crate::core::layout::Padding::all(7.0));
+        assert!(f.button().sdf_request_snapshot().is_none());
+        f.button_mut().use_default_appearance();
+        button_presentation_frame(&mut f, &icons, constraints);
+        assert_eq!(f.button().sdf_request_snapshot().unwrap().profile, ButtonSdfRestingProfile::LightV3);
+        f.button_mut().request_sdf_material(None).unwrap();
+        button_presentation_frame(&mut f, &icons, constraints);
+        assert!(f.button().sdf_request_snapshot().is_none());
+        assert_eq!(f.owner(1), owner);
+        assert_eq!(
+            f.button().resolved_appearance().unwrap().metrics().padding,
+            crate::core::layout::Padding::symmetric(f.theme.geometry.button.padding_x, f.theme.geometry.button.padding_y)
+        );
+    }
+}
+
+#[test]
+fn button_presentation_modes_use_published_padding_real_icons_and_off_mark_reserve() {
+    use crate::{
+        core::{
+            icon::IconSize,
+            scene::SceneNode,
+            text_engine::{TextEngine, compute_control_line_height},
+        },
+        runtime::actions::ActionMark,
+        widgets::button::{Button, ButtonPresentation as P},
+    };
+    let constraints = Constraints::loose(Size::new(320.0, 180.0));
+    for theme in [Theme::light(), Theme::dark()] {
+        let mut sizes = Vec::new();
+        for policy in [P::TextAndIcon, P::Text, P::Icon] {
+            let mut f = ButtonAppearanceFixture::new();
+            f.theme = theme.clone();
+            f.tree
+                .replace_widget_only(f.nodes[1], Box::new(Button::with_text("Authored name").try_with_presentation(policy).unwrap()));
+            f.button_mut()
+                .set_action_projection(Some(button_presentation_projection(ActionMark::Off, "Resolved command", 1)));
+            let frame = button_presentation_frame(&mut f, &crate::core::icons::builtin_registry(), constraints);
+            let size = f.button().layout_bounds;
+            assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap().size(), size);
+            let nodes = button_presentation_nodes(&frame);
+            let paths = nodes.iter().filter(|n| matches!(n, SceneNode::Path(_))).count();
+            let captions = ui_typography_texts(&frame.scene_root);
+            if policy == P::Text {
+                assert_eq!(paths, 0)
+            } else {
+                assert!(paths > 0)
+            }
+            assert_eq!(captions.iter().any(|n| n.text == "Resolved command"), policy != P::Icon);
+            if policy == P::Icon {
+                let p = f.button().resolved_appearance().unwrap().metrics().padding;
+                let metrics = f.text.font_metrics(f.theme.typography.font_size);
+                let c = compute_control_line_height(f.theme.typography.line_height, &metrics, f.theme.typography.baseline_offset);
+                let s = IconSize::S.logical_px();
+                let reserve = s + f.theme.spacing.s;
+                assert!((size.width - ((c + p.vertical()).max(s + p.horizontal()) + reserve)).abs() < 0.001);
+                assert!((size.height - (c.max(s) + p.vertical())).abs() < 0.001);
+                assert!(
+                    f.button_mut()
+                        .set_action_projection(Some(button_presentation_projection(ActionMark::None, "Resolved command", 2)))
+                );
+                f.tree.mark_layout_dirty(f.nodes[1]);
+                let after = button_presentation_frame(&mut f, &crate::core::icons::builtin_registry(), constraints);
+                assert!((size.width - f.button().layout_bounds.width - reserve).abs() < 0.001);
+                // Removing the mark changes preferred width and schedules
+                // the fixture root's layout. Only that root and this Button
+                // recompose; the two retained siblings keep their fragments.
+                assert_focus_appearance_recomposition(&frame, &after, &[0, 1]);
+                assert!(!button_presentation_frame(&mut f, &crate::core::icons::builtin_registry(), constraints).scene_built);
+            }
+            sizes.push(size);
+        }
+        assert!((sizes[0].width - sizes[1].width - IconSize::S.logical_px() - theme.spacing.s).abs() < 0.001);
+        assert_eq!(sizes[0].height, sizes[1].height);
+    }
+}
+
+#[test]
+fn button_presentation_missing_icon_fits_actual_style_gap_face_baseline_and_tight_box() {
+    use crate::{
+        core::{
+            paragraph::TextStyle,
+            scene::SceneNode,
+            text_engine::{TextEngine, compute_control_text_baseline_y},
+        },
+        platform::font_manager::FontWeight,
+        widgets::button::{Button, ButtonPresentation as P},
+    };
+    let name = "Complete descriptive command name";
+    let style = TextStyle::new()
+        .with_size(23.0)
+        .with_weight(FontWeight::Bold)
+        .with_italic(true)
+        .with_cluster_gap(9.0)
+        .unwrap();
+    for theme in [Theme::light(), Theme::dark()] {
+        let mut f = ButtonAppearanceFixture::new();
+        f.theme = theme;
+        f.theme.typography.baseline_offset = 1.25;
+        f.tree
+            .replace_widget_only(f.nodes[1], Box::new(Button::with_text(name).with_padding(2.0).with_typography(style.clone()).unwrap()));
+        let plain = f.frame();
+        let original = ui_typography_texts(&plain.scene_root).into_iter().find(|t| t.text == name).unwrap();
+        f.tree.replace_widget_only(
+            f.nodes[1],
+            Box::new(
+                Button::with_text(name)
+                    .with_padding(2.0)
+                    .with_typography(style.clone())
+                    .unwrap()
+                    .try_with_presentation(P::Icon)
+                    .unwrap()
+                    .with_text_offset_y(0.5)
+                    .unwrap(),
+            ),
+        );
+        for offer in [
+            Constraints::loose(Size::new(320.0, 180.0)),
+            Constraints::tight(Size::new(12.0, 10.0)),
+            Constraints::tight(Size::new(4.0, 4.0)),
+            Constraints::tight(Size::new(0.0, 0.0)),
+        ] {
+            let frame = button_presentation_frame(&mut f, &IconRegistry::new(&[]), offer);
+            let rect = f.tree.get_absolute_paint_rect(f.nodes[1]).unwrap();
+            assert_eq!(f.button().layout_bounds, rect.size());
+            let texts = ui_typography_texts(&frame.scene_root);
+            let caption = texts.iter().find(|t| t.text == name);
+            if rect.width > 4.0 && rect.height > 4.0 {
+                let caption = caption.expect("positive actual content fits the full descriptive name");
+                assert!(caption.font_size > 0.0 && caption.font_size < style.font_size);
+                let binding = caption.binding.as_ref().unwrap();
+                assert_eq!(binding.face(), original.binding.as_ref().unwrap().face());
+                let ratio = caption.font_size / style.font_size;
+                assert!((binding.cluster_gap().value() - style.cluster_gap.value() * ratio).abs() < 0.0001);
+                let mut fitted = style.clone();
+                fitted.font_size = caption.font_size;
+                fitted = fitted.with_cluster_gap(style.cluster_gap.value() * ratio).unwrap();
+                let run = f.text.shape_styled(name, Some(&fitted), caption.font_size).unwrap();
+                let metrics = f.text.metrics_styled(Some(&fitted), caption.font_size).unwrap();
+                assert!(caption.position.x >= rect.x + 2.0 - 0.001 && caption.position.x + run.width <= rect.right() - 2.0 + 0.001);
+                assert!(caption.position.y >= rect.y + 2.0 - 0.001 && caption.position.y + metrics.ascent + metrics.descent <= rect.bottom() - 2.0 + 0.001);
+                let baseline = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, f.theme.typography.baseline_offset) + 0.5;
+                assert!((caption.position.y - (baseline - metrics.ascent)).abs() < 0.001);
+                assert!(
+                    button_presentation_nodes(&frame)
+                        .iter()
+                        .any(|n| matches!(n,SceneNode::Clip(v) if v.rect.width==(rect.width-4.0).max(0.0)))
+                );
+            } else {
+                assert!(caption.is_none(), "no invalid zero-size shaping or visible exhausted content")
+            }
+        }
+    }
+}
+
 struct ButtonAppearanceFixture {
     tree:    WidgetTree,
     nodes:   [NodeId; 4],

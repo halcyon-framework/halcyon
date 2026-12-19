@@ -806,9 +806,11 @@ mod tests {
             panic!("ordinary bar must clip its allocation")
         };
         assert_eq!(clip.rect, bounds);
-        assert!(clip.children.iter().any(|node| matches!(
-            node, SceneNode::BorderRect(border) if border.rect.right() > bounds.right()
-        )));
+        assert!(clip.children.iter().any(|node| match node {
+            SceneNode::BorderRect(border) => border.rect.right() > bounds.right(),
+            SceneNode::BorderRectCorners(border) => border.rect.right() > bounds.right(),
+            _ => false,
+        }));
         let labels: Vec<_> = clip
             .children
             .iter()
@@ -818,6 +820,131 @@ mod tests {
             })
             .collect();
         assert_eq!(labels, ["Live"]);
+    }
+
+    #[test]
+    fn segmented_control_selected_and_focus_perimeters_keep_first_internal_last_corners() {
+        use crate::{
+            core::{
+                app::RetainedSceneTestHarness,
+                event::{FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, WindowId},
+                event_router::EventRouter,
+                math::Point,
+                scene::SceneNode,
+            },
+            runtime::binding_registry::BindingRegistry,
+        };
+        use std::{cell::RefCell, rc::Rc, time::Instant};
+        fn leaves<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a SceneNode>) {
+            for node in nodes {
+                out.push(node);
+                if let SceneNode::Clip(clip) = node {
+                    leaves(&clip.children, out);
+                }
+            }
+        }
+        for theme in [Theme::light(), Theme::dark()] {
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let observed = calls.clone();
+            let control = SegmentedControl::new(vec![Segment::new("First"), Segment::new("Middle"), Segment::new("Last")], 0)
+                .with_fill_width(true)
+                .on_change(move |index| observed.borrow_mut().push(index));
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let node = tree.add_child(root, Box::new(control), None, 0);
+            let owner = tree.node(node).unwrap().id;
+            let mut text = FontManagerTextEngine::new();
+            let icons = crate::core::icons::builtin_registry();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut bindings = BindingRegistry::new();
+            let mut harness = RetainedSceneTestHarness::new();
+            let frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness, text: &mut FontManagerTextEngine, domains: &InteractionDomains| {
+                harness.frame_with_appearance(tree, root, Constraints::tight(Size::new(360.0, 100.0)), &theme, text, &icons, domains, WindowId::PRIMARY)
+            };
+            frame(&mut tree, &mut harness, &mut text, &domains);
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            let bounds = tree.get_absolute_paint_rect(node).unwrap();
+            let input = |tree: &mut WidgetTree,
+                         domains: &mut InteractionDomains,
+                         router: &mut EventRouter,
+                         text: &mut FontManagerTextEngine,
+                         bindings: &mut BindingRegistry,
+                         code,
+                         physical,
+                         down| {
+                let event = if down {
+                    FusedInputEvent::KeyDown {
+                        window_id:    WindowId::PRIMARY,
+                        time:         Instant::now(),
+                        key_code:     code,
+                        physical_key: physical,
+                        reservation:  None,
+                        modifiers:    Modifiers::default(),
+                        repeat:       false,
+                    }
+                } else {
+                    FusedInputEvent::KeyUp {
+                        window_id:    WindowId::PRIMARY,
+                        time:         Instant::now(),
+                        key_code:     code,
+                        physical_key: physical,
+                        reservation:  None,
+                        modifiers:    Modifiers::default(),
+                    }
+                };
+                router.route_input_event(tree, event, Some(root), text, None, domains.primary_state_mut(), bindings);
+            };
+            for index in 0..3 {
+                if index > 0 {
+                    input(&mut tree, &mut domains, &mut router, &mut text, &mut bindings, KeyCode::Right, PhysicalKeyCode::ArrowRight, true);
+                    input(&mut tree, &mut domains, &mut router, &mut text, &mut bindings, KeyCode::Right, PhysicalKeyCode::ArrowRight, false);
+                }
+                input(&mut tree, &mut domains, &mut router, &mut text, &mut bindings, KeyCode::Enter, PhysicalKeyCode::Enter, true);
+                input(&mut tree, &mut domains, &mut router, &mut text, &mut bindings, KeyCode::Enter, PhysicalKeyCode::Enter, false);
+                assert!(frame(&mut tree, &mut harness, &mut text, &domains).scene_built);
+                let control = tree.node(node).unwrap().widget.as_any().downcast_ref::<SegmentedControl>().unwrap();
+                assert_eq!((control.selected, control.focused_index), (index, Some(index)));
+                assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+                assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), bounds);
+                let target = RectF::new(bounds.x + control.segment_x_offsets[index], bounds.y, control.segment_widths[index], bounds.height);
+                let radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, theme.geometry.segmented_control.radius, false);
+                let corners = control.selected_corners(index, radius).to_array();
+                let ring_radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, radius, false);
+                let ring_corners = control.selected_corners(index, ring_radius).to_array();
+                let fragment = harness.local_fragment(owner).unwrap();
+                let mut nodes = Vec::new();
+                leaves(&fragment, &mut nodes);
+                let perimeters = nodes
+                    .iter()
+                    .filter_map(|node| match node {
+                        SceneNode::BorderRect(n) => Some((n.rect, [n.radius; 4], n.z_index)),
+                        SceneNode::BorderRectCorners(n) => Some((n.rect, n.corners.to_array(), n.z_index)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert!(perimeters.contains(&(target, corners, LAYER_CONTENT + 4)), "selected edge retains all four corners");
+                assert!(perimeters.contains(&(target, ring_corners, LAYER_CONTENT + 7)), "framework focus retains all four corners");
+                let clip = nodes
+                    .iter()
+                    .find_map(|node| match node {
+                        SceneNode::Clip(c)
+                            if c.children
+                                .iter()
+                                .any(|child| matches!(child, SceneNode::GradientRect(n) if n.z_index == LAYER_CONTENT + 1)) =>
+                        {
+                            Some(c)
+                        }
+                        _ => None,
+                    })
+                    .expect("ordinary mechanical selected fill keeps its existing rounded clip");
+                let actual = clip.rounded.unwrap();
+                assert_eq!((clip.rect, [actual.tl, actual.tr, actual.br, actual.bl]), (target, corners));
+                let center = Point::new(target.x + target.width * 0.5, target.y + target.height * 0.5);
+                assert_eq!(tree.hit_test(center.x, center.y).unwrap().widget_id, owner);
+                assert_eq!(*calls.borrow(), (1..=index).collect::<Vec<_>>());
+            }
+        }
     }
 
     #[test]
@@ -899,8 +1026,9 @@ mod tests {
             let fills = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::RoundedRect(rect) => Some((rect.rect, rect.color, rect.radius, rect.z_index)),
-                    SceneNode::GradientRect(rect) => Some((rect.rect, rect.gradient.stops[0].color.into(), rect.radius, rect.z_index)),
+                    SceneNode::RoundedRect(rect) => Some((rect.rect, rect.color, [rect.radius; 4], rect.z_index)),
+                    SceneNode::RoundedRectCorners(rect) => Some((rect.rect, rect.color, rect.corners.to_array(), rect.z_index)),
+                    SceneNode::GradientRect(rect) => Some((rect.rect, rect.gradient.stops[0].color.into(), [rect.radius; 4], rect.z_index)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -915,7 +1043,10 @@ mod tests {
                 .iter()
                 .filter_map(|node| match node {
                     SceneNode::BorderRect(border) if border.z_index != focus_layer => {
-                        Some((border.rect, border.fill_color, border.border_color, border.border_width, border.radius, border.z_index))
+                        Some((border.rect, border.fill_color, border.border_color, border.border_width, [border.radius; 4], border.z_index))
+                    }
+                    SceneNode::BorderRectCorners(border) if border.z_index != focus_layer => {
+                        Some((border.rect, border.fill_color, border.border_color, border.border_width, border.corners.to_array(), border.z_index))
                     }
                     _ => None,
                 })
@@ -981,16 +1112,14 @@ mod tests {
         assert_eq!(resting.3.len(), 2);
         let radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, theme.geometry.segmented_control.radius, false);
         let ring_radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, radius, false);
-        let ring_radii = (0..2)
-            .map(|index| control.selected_corners(index, ring_radius).max_radius())
-            .collect::<Vec<_>>();
+        let ring_radii = (0..2).map(|index| control.selected_corners(index, ring_radius).to_array()).collect::<Vec<_>>();
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
         let check_projection = |nodes: &[SceneNode], target: Option<usize>, phase: &str| {
             let rings = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) if border.z_index == focus_layer => Some(border),
+                    SceneNode::BorderRectCorners(border) if border.z_index == focus_layer => Some(border),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1001,7 +1130,7 @@ mod tests {
                 assert_eq!(ring.rect, targets[index]);
                 assert_eq!(ring.border_color, chrome.focus_color.into());
                 assert_eq!(ring.border_width, chrome.focus_width);
-                assert_eq!(ring.radius, ring_radii[index]);
+                assert_eq!(ring.corners.to_array(), ring_radii[index]);
                 assert_eq!(ring.fill_color.a, 0.0);
                 assert_eq!(ring.z_index, focus_layer);
                 assert!(ring.rect.x >= origin.x && ring.rect.x + ring.rect.width <= origin.x + origin.width);
@@ -1161,21 +1290,29 @@ mod tests {
             paint
         }
         fn overlay(nodes: &[SceneNode]) -> Option<(RectF, Option<[f32; 4]>, RectNode)> {
-            nodes.iter().find_map(|node| {
-                let SceneNode::Clip(clip) = node else {
-                    return None;
-                };
-                let [SceneNode::Rect(surface)] = clip.children.as_slice() else {
-                    panic!("hover clip must retain its one overlay")
-                };
-                Some((clip.rect, clip.rounded.as_ref().map(|corners| [corners.tl, corners.tr, corners.bl, corners.br]), surface.clone()))
-            })
+            let mut overlays = nodes
+                .iter()
+                .filter_map(|node| {
+                    let SceneNode::Clip(clip) = node else {
+                        return None;
+                    };
+                    let surface = match clip.children.as_slice() {
+                        [SceneNode::GradientRect(_)] => return None,
+                        [SceneNode::Rect(surface)] => surface,
+                        _ => panic!("mechanical clip must retain its selected gradient or one hover Rect"),
+                    };
+                    Some((clip.rect, clip.rounded.as_ref().map(|corners| [corners.tl, corners.tr, corners.bl, corners.br]), surface.clone()))
+                })
+                .collect::<Vec<_>>();
+            assert!(overlays.len() <= 1, "one real hover occurrence");
+            overlays.pop()
         }
         let ordinary = |nodes: &[SceneNode]| {
             let fills = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::RoundedRect(rect) => Some((rect.rect, rect.color, rect.radius, rect.z_index)),
+                    SceneNode::RoundedRect(rect) => Some((rect.rect, rect.color, [rect.radius; 4], rect.z_index)),
+                    SceneNode::RoundedRectCorners(rect) => Some((rect.rect, rect.color, rect.corners.to_array(), rect.z_index)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1190,7 +1327,10 @@ mod tests {
                 .iter()
                 .filter_map(|node| match node {
                     SceneNode::BorderRect(border) => {
-                        Some((border.rect, border.fill_color, border.border_color, border.border_width, border.radius, border.z_index))
+                        Some((border.rect, border.fill_color, border.border_color, border.border_width, [border.radius; 4], border.z_index))
+                    }
+                    SceneNode::BorderRectCorners(border) => {
+                        Some((border.rect, border.fill_color, border.border_color, border.border_width, border.corners.to_array(), border.z_index))
                     }
                     _ => None,
                 })
@@ -1202,7 +1342,28 @@ mod tests {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            (fills, edges, borders, labels)
+            let gradients = nodes
+                .iter()
+                .flat_map(|node| match node {
+                    SceneNode::GradientRect(n) => vec![(None, n.rect, n.radius, n.gradient.clone(), n.z_index)],
+                    SceneNode::Clip(clip) => clip
+                        .children
+                        .iter()
+                        .filter_map(|child| match child {
+                            SceneNode::GradientRect(n) => Some((
+                                Some((clip.rect, clip.rounded.map(|corners| [corners.tl, corners.tr, corners.br, corners.bl]))),
+                                n.rect,
+                                n.radius,
+                                n.gradient.clone(),
+                                n.z_index,
+                            )),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                })
+                .collect::<Vec<_>>();
+            (fills, edges, borders, labels, gradients)
         };
         let calls = Rc::new(Cell::new(0));
         let observed = calls.clone();
@@ -1299,6 +1460,15 @@ mod tests {
         let original = harness.local_fragment(owner).unwrap();
         let resting = ordinary(&original);
         assert_eq!(resting.2.iter().filter(|border| border.5 == LAYER_CONTENT + 3).count(), 1);
+        let recipe = theme.segmented_control_recipe(true).expect("stock mechanical fixture");
+        let radius = theme.chrome_radius(ControlChromeCategory::BinarySelector, theme.geometry.segmented_control.radius, false);
+        let selected = RectF::new(origin.x + control.segment_x_offsets[0], origin.y, control.segment_widths[0], origin.height);
+        assert_eq!(resting.4.len(), 2, "snapshot must contain actual background and selected gradients");
+        assert_eq!(resting.4[0], (None, origin, radius, recipe.face.clone(), LAYER_CONTENT));
+        assert_eq!(
+            resting.4[1],
+            (Some((selected, Some(control.selected_corners(0, radius).to_array()))), selected, 0.0, recipe.selected.clone(), LAYER_CONTENT + 1)
+        );
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
         let check_overlay = |nodes: &[SceneNode], progress: Option<f32>| {
@@ -1311,8 +1481,10 @@ mod tests {
                 assert_eq!(rounded, Some(RoundedCorners::uniform(radius).to_array()));
                 assert_eq!(surface.rect, target);
                 let alpha = progress * progress * theme.styles.hover.max_alpha;
-                assert_eq!(surface.color, Color::from_srgb(1.0, 1.0, 1.0, alpha).into());
-                assert_eq!(surface.z_index, LAYER_CONTENT + 1);
+                let mut color = theme.colors.surfaces.level2;
+                color.a = alpha;
+                assert_eq!(surface.color, color.into());
+                assert_eq!(surface.z_index, LAYER_CONTENT + 2);
             }
         };
         let check_stable = |tree: &WidgetTree, harness: &RetainedSceneTestHarness| {

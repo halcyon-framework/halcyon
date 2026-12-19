@@ -257,7 +257,8 @@ pub struct SdfRectVertex {
     pub border_color:   [f32; 4],
     pub rect_center:    [f32; 2],
     pub rect_half_size: [f32; 2],
-    pub radius:         f32,
+    /// [top-left, top-right, bottom-right, bottom-left], SPEC-R-022 §11.
+    pub radii:          [f32; 4],
     pub border_width:   f32,
 }
 
@@ -297,19 +298,44 @@ impl SdfRectVertex {
                     shader_location: 4,
                     format:          wgpu::VertexFormat::Float32x2,
                 },
-                // radius
+                // radii [tl, tr, br, bl]
                 wgpu::VertexAttribute {
                     offset:          56,
                     shader_location: 5,
-                    format:          wgpu::VertexFormat::Float32,
+                    format:          wgpu::VertexFormat::Float32x4,
                 },
                 // border_width
                 wgpu::VertexAttribute {
-                    offset:          60,
+                    offset:          72,
                     shader_location: 6,
                     format:          wgpu::VertexFormat::Float32,
                 },
             ],
         }
+    }
+}
+
+#[cfg(test)]
+mod per_corner_tests {
+    use super::*;
+
+    #[test]
+    fn per_corner_ordinary_sdf_vertex_abi_matches_the_upload() {
+        assert_eq!(std::mem::size_of::<SdfRectVertex>(), 76);
+        assert_eq!(std::mem::offset_of!(SdfRectVertex, radii), 56);
+        assert_eq!(std::mem::offset_of!(SdfRectVertex, border_width), 72);
+        let desc = SdfRectVertex::desc();
+        assert_eq!(desc.array_stride, 76);
+        assert_eq!(desc.attributes.iter().map(|attribute| attribute.offset).collect::<Vec<_>>(), [0, 8, 24, 40, 48, 56, 72]);
+        assert_eq!(desc.attributes[5].format, wgpu::VertexFormat::Float32x4);
+        assert_eq!(desc.attributes[6].format, wgpu::VertexFormat::Float32);
+        let vertex = SdfRectVertex {
+            radii: [1.0, 2.0, 3.0, 4.0],
+            border_width: 1.5,
+            ..SdfRectVertex::zeroed()
+        };
+        let bytes = bytemuck::bytes_of(&vertex);
+        assert_eq!(bytemuck::cast_slice::<u8, f32>(&bytes[56..72]), [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(bytemuck::cast_slice::<u8, f32>(&bytes[72..]), [1.5]);
     }
 }

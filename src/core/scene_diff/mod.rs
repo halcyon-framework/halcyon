@@ -372,7 +372,9 @@ fn extract_key(node: &SceneNode) -> Option<SceneNodeKey> {
         SceneNode::RetainedFragment(_) => None,
         SceneNode::Rect(n) => n.key,
         SceneNode::BorderRect(n) => n.key,
+        SceneNode::BorderRectCorners(n) => n.key,
         SceneNode::RoundedRect(n) => n.key,
+        SceneNode::RoundedRectCorners(n) => n.key,
         SceneNode::Text(n) => n.key,
         SceneNode::Image(n) => n.key,
         SceneNode::Clip(n) => n.key,
@@ -1178,6 +1180,16 @@ impl CacheReadinessConsumer {
 
         // Check that geometry values are finite and valid
         match node {
+            SceneNode::RoundedRectCorners(n) => {
+                assert!(crate::core::scene::valid_rect_corners(n.rect, n.corners), "SPEC-R-022: invalid effective RoundedRect corners for {:?}", key);
+            }
+            SceneNode::BorderRectCorners(n) => {
+                assert!(
+                    crate::core::scene::valid_rect_corners(n.rect, n.corners) && n.border_width.is_finite() && n.border_width >= 0.0,
+                    "SPEC-R-022: invalid effective BorderRect corners for {:?}",
+                    key
+                );
+            }
             SceneNode::Rect(n) => {
                 assert!(n.rect.width.is_finite() && n.rect.height.is_finite(), "SPEC-HAL-083 Phase-14: Rect node {:?} has invalid geometry: {:?}", key, n.rect);
             }
@@ -2871,6 +2883,51 @@ mod tests {
         scene.root = nodes;
         scene.clear_color = Color::BLACK;
         scene
+    }
+
+    #[test]
+    fn per_corner_family_transitions_preserve_keys_kinds_and_cache_handles() {
+        use crate::core::{
+            paint::{self, PaintSink},
+            scene::SceneBuilder,
+        };
+        let fill = SceneNodeKey::new(51);
+        let border = SceneNodeKey::new(52);
+        let mut cache = SceneCache::new();
+        let handles = [
+            cache.insert_with_handle(fill, SceneNodeKind::RoundedRect),
+            cache.insert_with_handle(border, SceneNodeKind::BorderRect),
+        ];
+        let mut consumers = CacheConsumers::new();
+        consumers.register(Box::new(BasicCacheConsumer::new()));
+        let mut previous = Some(vec![fill, border]);
+        for corners in [
+            paint::RoundedCorners::uniform(4.0),
+            paint::RoundedCorners::new(4.0, 0.0, 3.0, 1.0),
+            paint::RoundedCorners::uniform(4.0),
+        ] {
+            let mut builder = SceneBuilder::new();
+            let rect = RectF::new(1.5, 2.25, 40.0, 20.0);
+            PaintSink::push_rounded_rect(&mut builder, rect, paint::Color::WHITE, corners, 1, Some(fill));
+            PaintSink::push_border_rounded_rect(&mut builder, rect, paint::Color::WHITE, 1.0, corners, 2, Some(border));
+            let scene = builder.build();
+            let (keys, delta) = compute_scene_diff_for_cache(previous.as_ref(), &scene, &cache);
+            assert_eq!(keys.len(), 2);
+            assert_eq!(scene.root.iter().map(SceneNode::kind).collect::<Vec<_>>(), [SceneNodeKind::RoundedRect, SceneNodeKind::BorderRect]);
+            for node in &scene.root {
+                CacheReadinessConsumer::new().validate_geometry_data(&node.key().unwrap(), node);
+            }
+            if previous.is_some() {
+                assert!(delta.is_empty(), "semantic identity remains unchanged; no fabricated value delta");
+            }
+            dispatch_cache_operations(SceneCacheExecutionMode::Enabled, &mut consumers, &delta, &scene, &mut cache);
+            assert_eq!(cache.entry_count(), 2);
+            assert_eq!(cache.dirty_count(), 0);
+            for handle in handles {
+                assert!(cache.get_by_handle(handle).is_some());
+            }
+            previous = Some(keys);
+        }
     }
 
     #[test]

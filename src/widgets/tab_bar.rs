@@ -23,20 +23,21 @@
 
 use crate::{
     core::{
-        event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind},
+        animation::{Animation, Easing, TransitionHandle},
+        event::{CancellationReason, Event, EventPhase, GestureKind, KeyCode, PointerButton, PointerEventKind, PointerId, PointerType},
         icon::IconId,
         layout::{Axis, Constraints, LayoutResult},
         math::{RectF, Size, snap_to_physical},
         paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners},
         paragraph::TextStyle,
         theme::TabBarRecipe,
-        widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
+        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::{
             NodeId,
             shared_surfaces::{Rects, TabsContact},
         },
     },
-    model::tab_bar::TabBarSink,
+    model::tab_bar::{TabBarSink, TabReorderRequest, TabReorderSink},
     platform::font_manager::FontWeight,
     utils::id::WidgetInternalId,
 };
@@ -56,13 +57,14 @@ fn paint_tab_face(
     hovered: bool,
     active_neighbor_on_right: Option<bool>,
     contact: Option<&TabsContact>,
+    base: u32,
 ) {
     let extent = face.width.min(face.height);
     if extent <= 0.0 {
         return;
     }
     let radius = 3.0_f32.min(extent * 0.5);
-    let layer = LAYER_CONTENT + 2;
+    let layer = base + 2;
     let surface = if active {
         &recipe.selected
     } else if hovered {
@@ -122,7 +124,7 @@ fn paint_tab_face(
     cx.scene.end_clip();
 
     let bevel_width = snap_to_physical(1.5, cx.scale_factor).max(pixel);
-    let has_bevel = face_inset(face, cx.scale_factor, active) > pixel;
+    let has_bevel = recipe.selected_relief && face_inset(face, cx.scale_factor, active) > pixel;
     let (face_inset, face_layer) = if has_bevel {
         let bevel = bounds_at(pixel);
         cx.scene.begin_clip(bevel, Some(corners_at(pixel)));
@@ -140,7 +142,7 @@ fn paint_tab_face(
         cx.scene.push_gradient_rect(bounds, 0.0, &surface.face, face_layer, None);
         cx.scene.end_clip();
     }
-    if let Some(on_right) = active_neighbor_on_right {
+    if let Some(on_right) = active_neighbor_on_right.filter(|_| recipe.selected_relief) {
         // The selected face casts a short contact shade onto the neighboring
         // face. The rail and the selected face keep their original bounds.
         let width = snap_to_physical(2.0, cx.scale_factor).max(pixel).min(face.width);
@@ -148,6 +150,59 @@ fn paint_tab_face(
         cx.scene.begin_clip(face, Some(corners_at(0.0)));
         cx.scene
             .push_gradient_rect(RectF::new(x, face.y, width, face.height), 0.0, &recipe.adjacent_shade[usize::from(on_right)], layer + 3, None);
+        cx.scene.end_clip();
+    }
+}
+
+fn paint_vertical_tab_face(
+    cx: &mut PaintContext,
+    face: RectF,
+    recipe: &crate::core::theme::TabBarRecipe,
+    active: bool,
+    hovered: bool,
+    first: bool,
+    last: bool,
+) {
+    if face.width <= 0.0 || face.height <= 0.0 {
+        return;
+    }
+    let pixel = cx.one_px();
+    let radius = 3.0f32.min(face.width * 0.5).min(face.height * 0.5);
+    let corners =
+        |inset: f32| RoundedCorners::new(if first { (radius - inset).max(0.0) } else { 0.0 }, 0.0, if last { (radius - inset).max(0.0) } else { 0.0 }, 0.0);
+    // Each shared row boundary belongs to its following row, exactly once.
+    let bounds = |inset: f32| RectF::new(face.x + inset, face.y + inset, face.width - inset, face.height - inset - if last { pixel } else { 0.0 });
+    let surface = if active {
+        &recipe.selected
+    } else if hovered {
+        &recipe.hovered
+    } else {
+        &recipe.inactive
+    };
+    cx.scene.begin_clip(face, Some(corners(0.0)));
+    cx.scene.push_rect(face, surface.edge, LAYER_CONTENT + 2, None);
+    cx.scene.end_clip();
+    let bevel = snap_to_physical(1.5, cx.scale_factor).max(pixel);
+    let inset = if recipe.selected_relief && active && face.width.min(face.height) > 2.0 * (pixel + bevel) {
+        let inner = bounds(pixel);
+        cx.scene.begin_clip(inner, Some(corners(pixel)));
+        cx.scene.push_gradient_rect(inner, 0.0, &recipe.selected_bevel, LAYER_CONTENT + 3, None);
+        cx.scene.push_gradient_rect(
+            RectF::new(inner.x, inner.y, inner.width, (2.0 * bevel).min(inner.height)),
+            0.0,
+            &recipe.selected_upper_light,
+            LAYER_CONTENT + 4,
+            None,
+        );
+        cx.scene.end_clip();
+        pixel + bevel
+    } else {
+        pixel
+    };
+    let inner = bounds(inset);
+    if inner.width > 0.0 && inner.height > 0.0 {
+        cx.scene.begin_clip(inner, Some(corners(inset)));
+        cx.scene.push_gradient_rect(inner, 0.0, &surface.face, LAYER_CONTENT + 5, None);
         cx.scene.end_clip();
     }
 }
@@ -278,11 +333,36 @@ pub struct TabItemSemantics<'a> {
     pub dirty:       bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct ReorderPress {
+    pointer:     PointerId,
+    source:      TabId,
+    dragging:    bool,
+    cancelled:   bool,
+    destination: Option<Option<TabId>>,
+    grip:        f32,
+    current_x:   f32,
+}
+
+struct ReorderSlide {
+    id:       TabId,
+    value:    f32,
+    target:   f32,
+    handle:   Option<TransitionHandle>,
+    retarget: bool,
+}
+
 pub struct TabBar {
     id:              WidgetInternalId,
     /// External selection sink. Written on activation, read by caller.
     /// Widget retains zero knowledge of emitted values.
     sink:            TabBarSink,
+    reorder_sink:    Option<TabReorderSink>,
+    reorder:         Option<ReorderPress>,
+    reorder_slides:  Vec<ReorderSlide>,
+    // Input callbacks may have no animation service. Retain the bounded set of
+    // retired handles until the same owner's ordinary Update can release them.
+    reorder_retired: Vec<TransitionHandle>,
     /// Tab definitions: (id, label, enabled). Owned snapshot, replace-only.
     tabs:            Vec<TabEntry>,
     axis:            Axis,
@@ -318,6 +398,10 @@ impl TabBar {
         Self {
             id: WidgetInternalId::new(),
             sink,
+            reorder_sink: None,
+            reorder: None,
+            reorder_slides: Vec::new(),
+            reorder_retired: Vec::new(),
             tabs: Vec::new(),
             axis: Axis::Horizontal,
             composed: false,
@@ -340,6 +424,109 @@ impl TabBar {
     pub fn with_axis(mut self, axis: Axis) -> Self {
         self.axis = axis;
         self
+    }
+
+    /// HAL-420 section 7: author mouse reordering for a composed horizontal strip.
+    /// Other roles retain their ordinary selection timing.
+    pub fn with_reorder_sink(mut self, sink: TabReorderSink) -> Self {
+        self.reorder_sink = Some(sink);
+        self
+    }
+
+    fn reorder_authored(&self) -> bool {
+        self.composed && self.axis == Axis::Horizontal && self.reorder_sink.is_some()
+    }
+
+    fn cancel_reorder(&mut self) {
+        if let Some(press) = &mut self.reorder {
+            press.cancelled = true;
+            press.destination = None;
+        }
+    }
+
+    pub(crate) fn reorder_preview_active(&self) -> bool {
+        self.reorder_authored() && !self.disabled && self.reorder.is_some_and(|press| press.dragging && !press.cancelled)
+    }
+
+    fn reorder_offset(&self, index: usize) -> f32 {
+        if !self.reorder_preview_active() {
+            return 0.0;
+        }
+        let press = self.reorder.unwrap();
+        if self.tabs[index].id == press.source {
+            let cell = self.tab_rects[index];
+            press.current_x - cell.x - press.grip.clamp(0.0, cell.width)
+        } else {
+            self.reorder_slides
+                .get(index)
+                .filter(|slide| slide.id == self.tabs[index].id)
+                .map_or(0.0, |slide| slide.value)
+        }
+    }
+
+    pub(crate) fn reorder_close_pose(&self, child: NodeId) -> Option<(f32, bool)> {
+        if !self.reorder_preview_active() {
+            return None;
+        }
+        let id = self.close_roles.iter().find(|(_, node)| *node == child)?.0;
+        let index = self.tabs.iter().position(|tab| tab.id == id)?;
+        let offset = self.reorder_offset(index);
+        offset.is_finite().then_some((offset, id == self.reorder.unwrap().source))
+    }
+
+    fn update_reorder_targets(&mut self) {
+        if !self.reorder_preview_active() {
+            return;
+        }
+        let press = self.reorder.unwrap();
+        let Some(source) = self.tabs.iter().position(|tab| tab.id == press.source) else {
+            return;
+        };
+        let Some(cell) = self.tab_rects.get(source) else { return };
+        let destination = press
+            .destination
+            .map(|before| before.and_then(|id| self.tabs.iter().position(|tab| tab.id == id)).unwrap_or(self.tabs.len()));
+        for (index, slide) in self.reorder_slides.iter_mut().enumerate() {
+            let target = match destination {
+                Some(destination) if index > source && index < destination => -cell.width,
+                Some(destination) if index < source && index >= destination => cell.width,
+                _ => 0.0,
+            };
+            if slide.target != target {
+                slide.target = target;
+                slide.retarget = true;
+            }
+        }
+    }
+
+    fn retire_reorder_animations(&mut self, cx: &mut EventContext) {
+        for slide in std::mem::take(&mut self.reorder_slides) {
+            if let Some(handle) = slide.handle {
+                cx.cancel_animation(handle);
+                self.reorder_retired.push(handle);
+            }
+        }
+    }
+
+    fn clear_reorder_with_context(&mut self, cx: &mut EventContext) {
+        self.retire_reorder_animations(cx);
+        self.reorder = None;
+        cx.invalidate_document_tab_preview();
+    }
+
+    fn reorder_destination(&self, cx: &EventContext, local: (f32, f32), source: TabId) -> Option<Option<TabId>> {
+        if !cx.tab_strip_visible_at(local) {
+            return None;
+        }
+        let source_index = self.tabs.iter().position(|tab| tab.id == source && tab.enabled)?;
+        let x = local.0 + self.scroll_x;
+        let before = self
+            .tabs
+            .iter()
+            .zip(&self.tab_rects)
+            .find(|(tab, rect)| tab.id != source && x < rect.center().x)
+            .map(|(tab, _)| tab.id);
+        if before == self.tabs.get(source_index + 1).map(|tab| tab.id) { None } else { Some(before) }
     }
 
     pub fn axis(&self) -> Axis {
@@ -365,6 +552,13 @@ impl TabBar {
 
     /// Project checked entries without selection, focus transfer or reveal.
     pub fn set_entries(&mut self, entries: TabEntries) {
+        if !self.tabs.iter().map(|tab| tab.id).eq(entries.0.iter().map(|tab| tab.id))
+            || self
+                .reorder
+                .is_some_and(|press| !entries.0.iter().any(|tab| tab.id == press.source && tab.enabled))
+        {
+            self.cancel_reorder();
+        }
         let previous = self.roving_target();
         let ordinal = self.focus_index.min(entries.0.len());
         let next = if let Some(id) = previous {
@@ -427,6 +621,9 @@ impl TabBar {
 
     /// Set global disabled state.
     pub fn set_disabled(&mut self, disabled: bool) {
+        if disabled {
+            self.cancel_reorder();
+        }
         self.disabled = disabled;
     }
 
@@ -544,6 +741,13 @@ impl TabBar {
     fn mechanical_face(&self, index: usize, rect: RectF, scale: f32) -> RectF {
         let tab = self.tab_rects[index];
         let abs = RectF::new(rect.x + tab.x - self.scroll_x, rect.y + tab.y - self.scroll_y, tab.width, tab.height);
+        if self.axis == Axis::Vertical {
+            let left = snap_to_physical(abs.x, scale);
+            let right = snap_to_physical(abs.right(), scale) - 1.0 / scale;
+            let top = snap_to_physical(abs.y, scale);
+            let bottom = snap_to_physical(abs.bottom(), scale);
+            return RectF::new(left, top, (right - left).max(0.0), bottom - top);
+        }
         let inset = if abs.width.min(abs.height) > 2.0 { 1.0 } else { 0.0 };
         let left = snap_to_physical(abs.x, scale);
         let boundary = self.tab_rects.get(index + 1).map_or(abs.right(), |next| rect.x + next.x - self.scroll_x);
@@ -559,8 +763,166 @@ impl TabBar {
             RectF::new(rect.x + tab.x - self.scroll_x, rect.y + tab.y - self.scroll_y, tab.width, tab.height)
         }
     }
+    fn paint_entry(&self, cx: &mut PaintContext, rect: RectF, i: usize, layer: u32, recipe: Option<&TabBarRecipe>, contact: Option<&TabsContact>) {
+        let font_size = cx.theme.typography.font_size;
+        let controls = &cx.theme.colors.controls;
+        let mechanical = recipe.is_some();
+        let stroke = cx.theme.focus_ring.focused_width;
+        let scroll = contact.map_or((0.0, 0.0), |contact| contact.scroll);
+        let entry = &self.tabs[i];
+        let TabEntry { id, label, enabled, .. } = entry;
+        let abs_rect = self.displayed_face(i, rect, cx.scale_factor, false);
+        let primary = self.primary_rects[i].translate(rect.x - self.scroll_x, rect.y - self.scroll_y);
+
+        // Current keyboard ownership is distinct from selected content.
+        let focused = !self.disabled
+            && *enabled
+            && i == self.focus_index
+            && cx.has_focus_cue()
+            && stroke > 0.0
+            && stroke.is_finite()
+            && abs_rect.x.is_finite()
+            && abs_rect.y.is_finite()
+            && abs_rect.width > 0.0
+            && abs_rect.width.is_finite()
+            && abs_rect.height > 0.0
+            && abs_rect.height.is_finite();
+
+        // Background
+        let is_active = self.active_tab == Some(*id);
+        let is_hovered = self.hovered_index == Some(i) && *enabled && ((!mechanical && self.axis == Axis::Horizontal) || !self.disabled);
+        let face = if self.axis == Axis::Vertical {
+            let face = self.displayed_face(i, rect, cx.scale_factor, true);
+            if let Some(recipe) = &recipe {
+                paint_vertical_tab_face(cx, face, recipe, is_active, is_hovered, i == 0, i + 1 == self.tabs.len());
+            } else {
+                let bg = if is_active {
+                    controls.background_pressed
+                } else if is_hovered {
+                    controls.background_hover
+                } else {
+                    controls.background
+                };
+                let edge = snap_to_physical(cx.theme.borders.b1.max(0.0), cx.scale_factor)
+                    .min(face.width * 0.5)
+                    .min(face.height * 0.5);
+                cx.scene.push_rect(face, cx.theme.colors.borders.default, layer, None);
+                let inner = RectF::new(face.x + edge, face.y + edge, face.width - edge, face.height - edge - if i + 1 == self.tabs.len() { edge } else { 0.0 });
+                cx.scene.push_rect(inner, bg, layer + 1, None);
+                cx.scene
+                    .push_rect(RectF::new(face.right(), face.y, cx.one_px(), face.height), cx.theme.colors.borders.default, layer, None);
+            }
+            Some(face)
+        } else if let Some(recipe) = &recipe {
+            let face = self
+                .displayed_face(i, rect.translate(-scroll.0, -scroll.1), cx.scale_factor, true)
+                .translate(scroll.0, scroll.1);
+            let active_neighbor_on_right = self.active_tab.filter(|_| !is_active && !self.reorder_preview_active()).and_then(|active| {
+                if self.tabs.get(i + 1).is_some_and(|tab| tab.id == active) {
+                    Some(true)
+                } else if i > 0 && self.tabs[i - 1].id == active {
+                    Some(false)
+                } else {
+                    None
+                }
+            });
+            paint_tab_face(cx, face, recipe, is_active, is_hovered, active_neighbor_on_right, contact, layer);
+            Some(face)
+        } else {
+            let attached = contact.filter(|c| is_active && c.joined.iter().next().is_some());
+            let bg = if let Some(attached) = attached {
+                attached.fill
+            } else if is_active {
+                controls.background_pressed
+            } else if is_hovered {
+                controls.background_hover
+            } else {
+                controls.background
+            };
+            cx.scene.push_rect(abs_rect, bg, layer, None);
+            if is_active {
+                let indicator_height = 2.0;
+                let indicator_rect = RectF::new(abs_rect.x, abs_rect.bottom() - indicator_height, abs_rect.width, indicator_height);
+                let mut indicator = Rects::default();
+                indicator.add(indicator_rect);
+                if let Some(attached) = attached {
+                    for run in attached.joined.iter() {
+                        indicator.subtract(RectF::new(run.x, indicator_rect.y, run.width, indicator_rect.height));
+                    }
+                }
+                for run in indicator.iter() {
+                    cx.scene.push_rect(run, cx.theme.colors.borders.focus, layer + 1, None);
+                }
+            }
+            None
+        };
+
+        // Text label
+        let text_color = if !*enabled || ((mechanical || self.axis == Axis::Vertical) && self.disabled) {
+            cx.theme.colors.typography.muted
+        } else if mechanical {
+            cx.theme.colors.typography.primary
+        } else {
+            controls.text
+        };
+        let run = cx.text_engine.shape(label, font_size);
+        let gap = cx.theme.geometry.button.padding_x * 0.5;
+        let text_width = if entry.display == TabDisplay::Icon { 0.0 } else { run.width };
+        let icon_width = if entry.display == TabDisplay::Text {
+            0.0
+        } else {
+            font_size + if text_width > 0.0 { gap } else { 0.0 }
+        };
+        let dirty_width = if entry.dirty { font_size * 0.5 + gap } else { 0.0 };
+        let content_width = text_width + icon_width + dirty_width;
+        let start = if self.axis == Axis::Vertical && entry.display != TabDisplay::Icon {
+            primary.x + cx.theme.geometry.button.padding_x
+        } else {
+            primary.x + (primary.width - content_width) * 0.5
+        };
+        let text_y = primary.y + (primary.height - run.height) * 0.5;
+        let text_x = start + icon_width;
+        let content_layer = layer + if mechanical { 6 } else { 1 };
+        if entry.display != TabDisplay::Text {
+            if let Some(glyph) = entry.icon.and_then(|icon| cx.icon_registry.get(icon)) {
+                cx.scene
+                    .push_icon(glyph, start, primary.center().y - font_size * 0.5, font_size, text_color, content_layer);
+            }
+        }
+        if entry.display != TabDisplay::Icon {
+            cx.scene
+                .push_text_with_backgrounds(&run, text_x, text_y, text_color, vec![], content_layer, None);
+        }
+        if entry.dirty {
+            let diameter = (font_size * 0.3).max(cx.one_px());
+            cx.scene.push_rounded_rect(
+                RectF::new(start + content_width - font_size * 0.5, primary.center().y - diameter * 0.5, diameter, diameter),
+                text_color,
+                RoundedCorners::uniform(diameter * 0.5),
+                content_layer,
+                None,
+            );
+        }
+
+        if focused {
+            if let Some(face) = face {
+                // A small graphite mark locates the keyboard target without
+                // competing with the active tab's perimeter.
+                let caption = RectF::new(start, text_y, content_width, run.height);
+                let focus_face = if self.composed { face.intersection(&primary).unwrap_or_default() } else { face };
+                if let Some((mark, corners)) = tab_focus_mark(focus_face, rect, caption, abs_rect.center().y, stroke, cx.scale_factor) {
+                    let ink = if mechanical { cx.theme.tab_focus_color() } else { cx.theme.colors.borders.focus };
+                    cx.scene.push_rounded_rect(mark, ink, corners, layer + 7, None);
+                }
+            } else {
+                cx.scene
+                    .push_border_rect(abs_rect, cx.theme.colors.borders.focus, stroke, if layer == LAYER_CONTENT { LAYER_FOCUS } else { layer + 7 }, None);
+            }
+        }
+    }
+
     pub(crate) fn selected_contact_span(&self, rect: RectF, scale: f32, mechanical: bool) -> Option<RectF> {
-        if self.axis != Axis::Horizontal {
+        if self.axis != Axis::Horizontal || self.reorder_preview_active() {
             return None;
         }
         let index = self.tabs.iter().position(|tab| Some(tab.id) == self.active_tab)?;
@@ -573,6 +935,65 @@ impl TabBar {
 }
 
 impl Widget for TabBar {
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        for handle in self.reorder_retired.drain(..) {
+            cx.cancel_animation(handle);
+        }
+        if !self.reorder_preview_active() {
+            for slide in std::mem::take(&mut self.reorder_slides) {
+                if let Some(handle) = slide.handle {
+                    cx.cancel_animation(handle);
+                }
+            }
+            return;
+        }
+        self.update_reorder_targets();
+        let mut changed = false;
+        for slide in &mut self.reorder_slides {
+            let current = slide
+                .handle
+                .and_then(|handle| cx.sample_animation::<f32>(handle).and_then(|sample| sample.into_value()))
+                .unwrap_or(slide.value);
+            if slide.retarget {
+                if let Some(handle) = slide.handle.take() {
+                    cx.cancel_animation(handle);
+                }
+                slide.handle = (current != slide.target)
+                    .then(|| {
+                        cx.start_animation(Animation {
+                            from:     current,
+                            to:       slide.target,
+                            duration: 0.22,
+                            easing:   Easing::EaseOut,
+                        })
+                    })
+                    .flatten();
+                slide.retarget = false;
+            }
+            let value = if slide.handle.is_some_and(|handle| cx.animation_is_active(handle)) {
+                current
+            } else {
+                if let Some(handle) = slide.handle.take() {
+                    cx.cancel_animation(handle);
+                }
+                slide.target
+            };
+            changed |= slide.value != value;
+            slide.value = value;
+        }
+        if changed {
+            cx.invalidate_paint();
+        }
+    }
+
+    fn needs_update(&self) -> bool {
+        !self.reorder_retired.is_empty() || self.reorder_slides.iter().any(|slide| slide.handle.is_some() || slide.retarget)
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.needs_update()
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let font_size = cx.theme.typography.font_size;
         let padding_x = cx.theme.geometry.button.padding_x;
@@ -582,7 +1003,7 @@ impl Widget for TabBar {
             weight: FontWeight::Medium,
             ..TextStyle::default()
         };
-        let mechanical = cx.theme.ordinary_tab_bar() && self.axis == Axis::Horizontal;
+        let mechanical = cx.theme.ordinary_tab_bar();
 
         self.tab_rects.clear();
         self.primary_rects.clear();
@@ -614,13 +1035,25 @@ impl Widget for TabBar {
             });
             let cell_height = height.max(close_size.height);
             height = height.max(cell_height);
-            let width = primary_width + close_size.width;
+            let gutter = if close.is_some() { cx.theme.spacing.xxs } else { 0.0 };
+            let width = primary_width + close_size.width + gutter;
             let (x, y) = if self.axis == Axis::Horizontal { (cursor, 0.0) } else { (0.0, cursor) };
             self.tab_rects.push(RectF::new(x, y, width, cell_height));
             self.primary_rects.push(RectF::new(x, y, primary_width, cell_height));
             cross_width = cross_width.max(width);
             cursor += if self.axis == Axis::Horizontal { width } else { cell_height };
         }
+        let natural = if self.axis == Axis::Horizontal {
+            Size::new(cursor, height)
+        } else {
+            Size::new(cross_width, cursor)
+        };
+        let size = if self.composed || self.axis == Axis::Vertical {
+            constraints.constrain(natural)
+        } else {
+            Size::new(natural.width.min(constraints.max_width), natural.height.min(constraints.max_height))
+        };
+        let allocated_cross = cross_width.max(size.width);
         for (index, entry) in self.tabs.iter().enumerate() {
             let cell = &mut self.tab_rects[index];
             let primary = &mut self.primary_rects[index];
@@ -628,25 +1061,16 @@ impl Widget for TabBar {
                 cell.height = height;
                 primary.height = height;
             } else {
-                primary.width += cross_width - cell.width;
-                cell.width = cross_width;
+                primary.width += allocated_cross - cell.width;
+                cell.width = allocated_cross;
             }
             if let Some((_, child)) = self.close_roles.iter().find(|(id, _)| *id == entry.id) {
                 let size = cx.layout_child(*child, Constraints::unbounded());
                 cx.set_child_rect(*child, RectF::new(primary.right(), cell.y + (cell.height - size.height) * 0.5, size.width, size.height));
             }
         }
-        let natural = if self.axis == Axis::Horizontal {
-            Size::new(cursor, height)
-        } else {
-            Size::new(cross_width, cursor)
-        };
-        let size = if self.composed {
-            constraints.constrain(natural)
-        } else {
-            Size::new(natural.width.min(constraints.max_width), natural.height.min(constraints.max_height))
-        };
         self.content_width = cursor;
+        self.update_reorder_targets();
         self.viewport_width = if self.axis == Axis::Horizontal { size.width } else { size.height };
         if self.composed {
             self.scroll_x = 0.0;
@@ -655,7 +1079,11 @@ impl Widget for TabBar {
             let offset = if self.axis == Axis::Horizontal { &mut self.scroll_x } else { &mut self.scroll_y };
             *offset = offset.clamp(0.0, (cursor - self.viewport_width).max(0.0));
         }
-        if self.composed { LayoutResult::new(size, natural) } else { LayoutResult::fit(size) }
+        if self.composed || self.axis == Axis::Vertical {
+            LayoutResult::new(size, natural)
+        } else {
+            LayoutResult::fit(size)
+        }
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -663,10 +1091,8 @@ impl Widget for TabBar {
             return;
         }
 
-        let font_size = cx.theme.typography.font_size;
-        let controls = &cx.theme.colors.controls;
-        let mut recipe = if self.axis == Axis::Horizontal { cx.theme.tab_bar_recipe() } else { None };
-        let contact = *self.surface_contact.borrow();
+        let mut recipe = cx.theme.tab_bar_recipe();
+        let contact = if self.axis == Axis::Horizontal { *self.surface_contact.borrow() } else { None };
         if let (Some(recipe), Some(contact)) = (&mut recipe, contact) {
             if contact.joined.iter().next().is_some() {
                 if let Some(stop) = recipe.selected.face.stops.last_mut() {
@@ -675,7 +1101,6 @@ impl Widget for TabBar {
             }
         }
         let mechanical = recipe.is_some();
-        let stroke = cx.theme.focus_ring.focused_width;
 
         // Clip to widget bounds; tabs are translated left by scroll_x (scroll
         // overflow policy). Content outside the viewport is clipped.
@@ -685,147 +1110,148 @@ impl Widget for TabBar {
         let rail_y = snap_to_physical(rect.bottom() - scroll.1, cx.scale_factor) + scroll.1 - cx.one_px();
         if let Some(recipe) = &recipe {
             cx.scene.push_gradient_rect(rect, 0.0, &recipe.rail, LAYER_CONTENT, None);
-            let mut rail = Rects::default();
-            rail.add(RectF::new(rect.x, rail_y, rect.width, cx.one_px()));
-            if let Some(contact) = contact {
-                for cut in contact.rail_cuts.iter() {
-                    rail.subtract(cut)
+            if self.axis == Axis::Horizontal {
+                let mut rail = Rects::default();
+                rail.add(RectF::new(rect.x, rail_y, rect.width, cx.one_px()));
+                if let Some(contact) = contact {
+                    for cut in contact.rail_cuts.iter() {
+                        rail.subtract(cut)
+                    }
                 }
-            }
-            for run in rail.iter() {
-                cx.scene.push_rect(run, recipe.boundary, LAYER_CONTENT + 1, None);
+                for run in rail.iter() {
+                    cx.scene.push_rect(run, recipe.boundary, LAYER_CONTENT + 1, None);
+                }
+            } else {
+                let x = snap_to_physical(rect.right(), cx.scale_factor) - cx.one_px();
+                cx.scene
+                    .push_rect(RectF::new(x, rect.y, cx.one_px(), rect.height), recipe.boundary, LAYER_CONTENT + 1, None);
             }
         }
 
-        for (i, (entry, _)) in self.tabs.iter().zip(self.tab_rects.iter()).enumerate() {
-            let TabEntry { id, label, enabled, .. } = entry;
-            let abs_rect = self.displayed_face(i, rect, cx.scale_factor, false);
-            let primary = self.primary_rects[i].translate(rect.x - self.scroll_x, rect.y - self.scroll_y);
+        let source = self
+            .reorder
+            .filter(|_| self.reorder_preview_active())
+            .and_then(|press| self.tabs.iter().position(|tab| tab.id == press.source));
+        for i in 0..self.tabs.len() {
+            if Some(i) != source {
+                self.paint_entry(cx, rect.translate(self.reorder_offset(i), 0.0), i, LAYER_CONTENT, recipe.as_ref(), contact.as_ref());
+            }
+        }
+        if let Some(source) = source {
+            let moved = rect.translate(self.reorder_offset(source), 0.0);
+            let face = self.displayed_face(source, moved, cx.scale_factor, mechanical);
+            let shadow = RectF::new(face.x - 2.0, face.y + 3.0, face.width + 4.0, face.height + 2.0);
+            cx.scene.push_rect(shadow, cx.theme.colors.surfaces.base0.with_alpha(0.35), 23, None);
+            cx.scene.push_rect(face, cx.theme.colors.surfaces.level3.with_alpha(1.0), 24, None);
+            self.paint_entry(cx, moved, source, 24, recipe.as_ref(), None);
+            cx.scene.push_border_rect(face, cx.theme.colors.accents.primary, cx.one_px(), 31, None);
+        }
 
-            // Current keyboard ownership is distinct from selected content.
-            let focused = !self.disabled
-                && *enabled
-                && i == self.focus_index
-                && cx.has_focus_cue()
-                && stroke > 0.0
-                && stroke.is_finite()
-                && abs_rect.x.is_finite()
-                && abs_rect.y.is_finite()
-                && abs_rect.width > 0.0
-                && abs_rect.width.is_finite()
-                && abs_rect.height > 0.0
-                && abs_rect.height.is_finite();
-
-            // Background
-            let is_active = self.active_tab == Some(*id);
-            let is_hovered = self.hovered_index == Some(i) && *enabled && ((!mechanical && self.axis == Axis::Horizontal) || !self.disabled);
-            let face = if let Some(recipe) = &recipe {
-                let face = self
-                    .displayed_face(i, rect.translate(-scroll.0, -scroll.1), cx.scale_factor, true)
-                    .translate(scroll.0, scroll.1);
-                let active_neighbor_on_right = self.active_tab.filter(|_| !is_active).and_then(|active| {
-                    if self.tabs.get(i + 1).is_some_and(|tab| tab.id == active) {
-                        Some(true)
-                    } else if i > 0 && self.tabs[i - 1].id == active {
-                        Some(false)
-                    } else {
-                        None
-                    }
-                });
-                paint_tab_face(cx, face, recipe, is_active, is_hovered, active_neighbor_on_right, contact.as_ref());
-                Some(face)
-            } else {
-                let attached = contact.as_ref().filter(|c| is_active && c.joined.iter().next().is_some());
-                let bg = if let Some(attached) = attached {
-                    attached.fill
-                } else if is_active {
-                    controls.background_pressed
-                } else if is_hovered {
-                    controls.background_hover
-                } else {
-                    controls.background
+        if let Some(press) = self.reorder.filter(|press| press.dragging && !press.cancelled) {
+            let pixel = cx.one_px();
+            let ink = cx.theme.colors.accents.primary;
+            if let Some(before) = press.destination {
+                let x = match before {
+                    Some(id) => self.tabs.iter().position(|tab| tab.id == id).map(|i| self.tab_rects[i].x),
+                    None => self.tab_rects.last().map(|cell| cell.right()),
                 };
-                cx.scene.push_rect(abs_rect, bg, LAYER_CONTENT, None);
-                if is_active {
-                    let indicator_height = 2.0;
-                    let indicator_rect = RectF::new(abs_rect.x, abs_rect.bottom() - indicator_height, abs_rect.width, indicator_height);
-                    let mut indicator = Rects::default();
-                    indicator.add(indicator_rect);
-                    if let Some(attached) = attached {
-                        for run in attached.joined.iter() {
-                            indicator.subtract(RectF::new(run.x, indicator_rect.y, run.width, indicator_rect.height));
+                if let Some(mut x) = x {
+                    if let Some(source) = source {
+                        if before.is_none()
+                            || before
+                                .and_then(|id| self.tabs.iter().position(|tab| tab.id == id))
+                                .is_some_and(|target| target > source)
+                        {
+                            x -= self.tab_rects[source].width;
                         }
                     }
-                    for run in indicator.iter() {
-                        cx.scene.push_rect(run, cx.theme.colors.borders.focus, LAYER_CONTENT + 1, None);
-                    }
-                }
-                None
-            };
-
-            // Text label
-            let text_color = if !*enabled || ((mechanical || self.axis == Axis::Vertical) && self.disabled) {
-                cx.theme.colors.typography.muted
-            } else if mechanical {
-                cx.theme.colors.typography.primary
-            } else {
-                controls.text
-            };
-            let run = cx.text_engine.shape(label, font_size);
-            let gap = cx.theme.geometry.button.padding_x * 0.5;
-            let text_width = if entry.display == TabDisplay::Icon { 0.0 } else { run.width };
-            let icon_width = if entry.display == TabDisplay::Text {
-                0.0
-            } else {
-                font_size + if text_width > 0.0 { gap } else { 0.0 }
-            };
-            let dirty_width = if entry.dirty { font_size * 0.5 + gap } else { 0.0 };
-            let content_width = text_width + icon_width + dirty_width;
-            let start = primary.x + (primary.width - content_width) * 0.5;
-            let text_y = primary.y + (primary.height - run.height) * 0.5;
-            let text_x = start + icon_width;
-            let content_layer = LAYER_CONTENT + if mechanical { 6 } else { 1 };
-            if entry.display != TabDisplay::Text {
-                if let Some(glyph) = entry.icon.and_then(|icon| cx.icon_registry.get(icon)) {
                     cx.scene
-                        .push_icon(glyph, start, primary.center().y - font_size * 0.5, font_size, text_color, content_layer);
-                }
-            }
-            if entry.display != TabDisplay::Icon {
-                cx.scene
-                    .push_text_with_backgrounds(&run, text_x, text_y, text_color, vec![], content_layer, None);
-            }
-            if entry.dirty {
-                let diameter = (font_size * 0.3).max(cx.one_px());
-                cx.scene.push_rounded_rect(
-                    RectF::new(start + content_width - font_size * 0.5, primary.center().y - diameter * 0.5, diameter, diameter),
-                    text_color,
-                    RoundedCorners::uniform(diameter * 0.5),
-                    content_layer,
-                    None,
-                );
-            }
-
-            if focused {
-                if let Some(face) = face {
-                    // A small graphite mark locates the keyboard target without
-                    // competing with the active tab's perimeter.
-                    let caption = RectF::new(start, text_y, content_width, run.height);
-                    if let Some((mark, corners)) = tab_focus_mark(face, rect, caption, abs_rect.center().y, stroke, cx.scale_factor) {
-                        cx.scene.push_rounded_rect(mark, cx.theme.tab_focus_color(), corners, LAYER_CONTENT + 7, None);
-                    }
-                } else {
-                    cx.scene.push_border_rect(abs_rect, cx.theme.colors.borders.focus, stroke, LAYER_FOCUS, None);
+                        .push_rect(RectF::new(rect.x + x - self.scroll_x, rect.y + pixel, pixel, (rect.height - 2.0 * pixel).max(0.0)), ink, 40, None);
                 }
             }
         }
-
         cx.scene.end_clip();
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
+        }
+        if let Event::Pointer(pe) = event {
+            if let Some(mut press) = self.reorder.filter(|press| press.pointer == pe.id) {
+                if self.disabled || press.cancelled || pe.pointer_type != PointerType::Mouse || !cx.has_pointer_capture() {
+                    self.clear_reorder_with_context(cx);
+                    cx.release_pointer();
+                    cx.invalidate_paint();
+                    return true;
+                }
+                match pe.kind {
+                    PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
+                        self.cancel_reorder();
+                        self.retire_reorder_animations(cx);
+                        cx.invalidate_document_tab_preview();
+                        return true;
+                    }
+                    PointerEventKind::DragStart => {
+                        if press.dragging {
+                            return true;
+                        }
+                        press.dragging = true;
+                        press.current_x = pe.local_pos.0 + self.scroll_x;
+                        press.destination = self.reorder_destination(cx, pe.local_pos, press.source);
+                        self.reorder = Some(press);
+                        self.reorder_slides = self
+                            .tabs
+                            .iter()
+                            .map(|tab| ReorderSlide {
+                                id:       tab.id,
+                                value:    0.0,
+                                target:   0.0,
+                                handle:   None,
+                                retarget: false,
+                            })
+                            .collect();
+                        self.update_reorder_targets();
+                        cx.request_gesture_commit();
+                        cx.invalidate_document_tab_preview();
+                        return true;
+                    }
+                    PointerEventKind::Move if press.dragging => {
+                        press.current_x = pe.local_pos.0 + self.scroll_x;
+                        press.destination = self.reorder_destination(cx, pe.local_pos, press.source);
+                        if self.reorder != Some(press) {
+                            self.reorder = Some(press);
+                            self.update_reorder_targets();
+                            cx.invalidate_paint();
+                        }
+                        return true;
+                    }
+                    PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
+                        self.clear_reorder_with_context(cx);
+                        cx.release_pointer();
+                        if press.dragging {
+                            if let Some(before) = self.reorder_destination(cx, pe.local_pos, press.source) {
+                                self.reorder_sink.as_ref().expect("authored reorder sink").set(Some(TabReorderRequest {
+                                    dragged: press.source,
+                                    before,
+                                    order: self.tabs.iter().map(|tab| tab.id).collect(),
+                                }));
+                            }
+                        } else if cx.tab_strip_visible_at(pe.local_pos) {
+                            if let Some(index) = self.tabs.iter().position(|tab| tab.id == press.source && tab.enabled) {
+                                let point = crate::core::math::Point::new(pe.local_pos.0 + self.scroll_x, pe.local_pos.1 + self.scroll_y);
+                                let primary = self.primary_rects[index];
+                                if point.x >= primary.x && point.x < primary.right() && point.y >= primary.y && point.y < primary.bottom() {
+                                    self.activate_tab(index);
+                                }
+                            }
+                        }
+                        cx.invalidate_paint();
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
         }
         // INV-E2: Disabled TabBar is absolute.
         if self.disabled {
@@ -869,6 +1295,22 @@ impl Widget for TabBar {
                                     return true;
                                 }
                                 self.focus_index = i;
+                                if self.reorder_authored() && pe.pointer_type == PointerType::Mouse {
+                                    if self.reorder.is_none() {
+                                        self.reorder = Some(ReorderPress {
+                                            pointer:     pe.id,
+                                            source:      self.tabs[i].id,
+                                            dragging:    false,
+                                            cancelled:   false,
+                                            destination: None,
+                                            grip:        content_x - self.tab_rects[i].x,
+                                            current_x:   content_x,
+                                        });
+                                        cx.capture_pointer(PointerButton::Primary);
+                                    }
+                                    cx.invalidate_paint();
+                                    return true;
+                                }
                                 self.activate_tab(i);
                                 cx.invalidate_paint();
                                 return true;
@@ -945,6 +1387,28 @@ impl Widget for TabBar {
         }
     }
 
+    fn on_blur(&mut self, cx: &mut EventContext) {
+        if self.reorder.is_some() {
+            self.cancel_reorder();
+            self.clear_reorder_with_context(cx);
+        }
+    }
+
+    fn gesture_surface(&self) -> &'static [GestureKind] {
+        if self.reorder_authored() { &[GestureKind::Drag] } else { &[] }
+    }
+
+    fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, pointer: PointerId, _: CancellationReason) {
+        if self.reorder.is_some_and(|press| press.pointer == pointer) {
+            self.clear_reorder_with_context(cx);
+        }
+    }
+
+    fn on_gesture_cancel(&mut self, cx: &mut EventContext, _: GestureKind) {
+        self.cancel_reorder();
+        self.clear_reorder_with_context(cx);
+    }
+
     /// Pointer left the strip: drop the hover highlight. Per-tab hover is
     /// tracked positionally in `handle_event` (`PointerEventKind::Move`); this
     /// clears it when the pointer is no longer over any tab and invalidates
@@ -1003,6 +1467,229 @@ mod tests {
         widgets::{flex::Flex, label::Label},
     };
     use std::{sync::Arc, time::Instant};
+
+    #[test]
+    fn document_tabs_live_pose_and_unavailable_animation_are_bounded_and_semantic_free() {
+        let selection = tab_bar_sink();
+        let reorder = crate::model::tab_bar::tab_reorder_sink();
+        let mut bar = TabBar::new(selection.clone()).with_reorder_sink(reorder.clone());
+        bar.set_tabs(&[(TabId(1), "One", true), (TabId(2), "Two", true), (TabId(3), "Three", true)]);
+        bar.set_close_roles(Vec::new());
+        bar.tab_rects = vec![
+            RectF::new(0.0, 0.0, 90.0, 28.0),
+            RectF::new(90.0, 0.0, 120.0, 28.0),
+            RectF::new(210.0, 0.0, 100.0, 28.0),
+        ];
+        bar.set_active_tab(Some(TabId(1)));
+        bar.reorder = Some(ReorderPress {
+            pointer:     PointerId::MOUSE,
+            source:      TabId(2),
+            dragging:    true,
+            cancelled:   false,
+            destination: Some(Some(TabId(1))),
+            grip:        20.25,
+            current_x:   44.75,
+        });
+        bar.reorder_slides = bar
+            .tabs
+            .iter()
+            .map(|tab| ReorderSlide {
+                id:       tab.id,
+                value:    0.0,
+                target:   0.0,
+                handle:   None,
+                retarget: false,
+            })
+            .collect();
+        let before = (bar.tabs.clone(), bar.active_tab, bar.focus_index, bar.tab_rects.clone());
+        bar.update(0.0, &mut UpdateContext::new(None));
+        assert_eq!(bar.reorder_offset(1), -65.5, "source follows the current pointer and original grip without interpolation");
+        assert_eq!(bar.reorder_offset(0), 120.0, "without Animation the crossed neighbor goes directly to its current gap");
+        assert_eq!(bar.reorder_offset(2), 0.0, "uncrossed neighbor is unchanged");
+        assert!(!bar.needs_update(), "settled preview does not request idle Update");
+        bar.reorder.as_mut().unwrap().destination = Some(None);
+        bar.reorder.as_mut().unwrap().current_x = 270.5;
+        bar.update(0.0, &mut UpdateContext::new(None));
+        assert_eq!(bar.reorder_offset(0), 0.0);
+        assert_eq!(bar.reorder_offset(2), -120.0);
+        assert_eq!(bar.reorder_offset(1), 160.25);
+        bar.cancel_reorder();
+        bar.update(0.0, &mut UpdateContext::new(None));
+        assert_eq!((bar.tabs.clone(), bar.active_tab, bar.focus_index, bar.tab_rects.clone()), before);
+        assert!(!bar.reorder_preview_active());
+        assert!(!bar.needs_update());
+        assert!(selection.take().is_none() && reorder.take().is_none());
+    }
+
+    #[test]
+    fn tab_chrome_vertical_allocation_material_caption_and_bounded_focus() {
+        fn walk<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a SceneNode>) {
+            for node in nodes {
+                out.push(node);
+                match node {
+                    SceneNode::Clip(n) => walk(&n.children, out),
+                    SceneNode::RetainedFragment(n) => walk(&n.children, out),
+                    SceneNode::Scroll(n) => walk(&n.children, out),
+                    SceneNode::Layer(n) => walk(&n.children, out),
+                    _ => {}
+                }
+            }
+        }
+        fn outer_corners(nodes: &[&SceneNode]) -> Vec<[f32; 4]> {
+            nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Clip(c)
+                        if c.children
+                            .iter()
+                            .any(|n| matches!(n, SceneNode::Rect(r) if r.z_index == LAYER_CONTENT + 2 && r.rect == c.rect)) =>
+                    {
+                        Some(c.rounded.map_or([0.0; 4], |r| [r.tl, r.tr, r.bl, r.br]))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+        let mut custom = Theme::light();
+        custom.colors.controls.background_hover = crate::core::paint::Color::from_hex(0xB3C4B7);
+        for theme in [
+            Theme::light(),
+            Theme::dark(),
+            Theme::light_with_density(crate::core::theme::DensityMode::Compact),
+            custom,
+        ] {
+            let mut entries = vec![
+                TabEntry::new(TabId(1), "One"),
+                TabEntry::new(TabId(2), "A longer caption"),
+                TabEntry::new(TabId(3), "Unavailable"),
+                TabEntry::new(TabId(4), "Icon"),
+            ];
+            entries[2].enabled = false;
+            entries[3].display = TabDisplay::Icon;
+            entries[3].icon = Some(crate::core::icon::IconId::FILE);
+            let mut bar = TabBar::new(tab_bar_sink()).with_axis(Axis::Vertical);
+            bar.set_entries(TabEntries::try_new(entries.clone()).unwrap());
+            bar.set_active_tab(Some(TabId(1)));
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(bar), None, 0);
+            let owner = tree.widget_id_for_node(root).unwrap();
+            let mut text = FontManagerTextEngine::new();
+            let icons = crate::core::icons::builtin_registry();
+            let mut domains = InteractionDomains::new();
+            let mut frames = RetainedSceneTestHarness::new();
+            let mut router = EventRouter::new();
+            frames.frame_with_appearance(&mut tree, root, Constraints::unbounded(), &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            let natural = tree.get_rect(root).unwrap().size();
+            assert!(natural.width < 260.0);
+            // Both stock axes reserve the same caption face metrics. Compare actual
+            // ordinary horizontal cells rather than copying the shaping algorithm.
+            let mut horizontal = TabBar::new(tab_bar_sink());
+            horizontal.set_entries(TabEntries::try_new(entries).unwrap());
+            let mut horizontal_tree = WidgetTree::new();
+            let horizontal_root = horizontal_tree.create_root(Box::new(horizontal), None, 0);
+            RetainedSceneTestHarness::new().frame_with_appearance(
+                &mut horizontal_tree,
+                horizontal_root,
+                Constraints::unbounded(),
+                &theme,
+                &mut text,
+                &icons,
+                &domains,
+                WindowId::PRIMARY,
+            );
+            let horizontal = horizontal_tree.node(horizontal_root).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap();
+            let reserved_width = horizontal.tab_rects.iter().map(|r| r.width).fold(0.0f32, f32::max);
+            assert_eq!(natural.width, reserved_width, "vertical natural width retains the ordinary stock caption reservation");
+            let constraints = Constraints::tight(Size::new(260.0, 240.0));
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            {
+                let bar = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<TabBar>().unwrap();
+                bar.hovered_index = Some(1);
+                bar.focus_index = 3;
+            }
+            tree.mark_paint_dirty(root);
+            let frame = frames.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            let bar = tree.node(root).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap();
+            let geometry = bar.tab_rects.clone();
+            assert!(geometry.iter().all(|r| r.width == 260.0));
+            for pair in geometry.windows(2) {
+                assert_eq!(pair[0].bottom(), pair[1].y);
+            }
+            assert_eq!(bar.primary_rects, geometry);
+            assert_eq!(bar.content_width, natural.height);
+            let mut nodes = Vec::new();
+            walk(&frame.scene_root, &mut nodes);
+            if let Some(recipe) = theme.tab_bar_recipe() {
+                assert_eq!(
+                    outer_corners(&nodes),
+                    vec![[3.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0, 0.0, 3.0, 0.0]],
+                    "TL/TR/BL/BR: only the outer left corners round"
+                );
+                for gradient in [&recipe.selected.face, &recipe.hovered.face, &recipe.inactive.face] {
+                    assert!(nodes.iter().any(|n| matches!(n, SceneNode::GradientRect(g) if &g.gradient == gradient)));
+                }
+                assert_eq!(recipe.selected_relief, !theme.is_dark());
+                assert_eq!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::GradientRect(g) if g.gradient == recipe.selected_bevel)),
+                    recipe.selected_relief,
+                    "stock Dark omits the selected bevel while Light retains it"
+                );
+            } else {
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::Rect(r) if r.color == theme.colors.controls.background_hover.into()))
+                );
+            }
+            let captions: Vec<_> = nodes
+                .iter()
+                .filter_map(|n| if let SceneNode::Text(t) = n { Some((t.text.clone(), t.position, t.font_size)) } else { None })
+                .collect();
+            assert_eq!(captions.len(), 3);
+            assert!(captions.iter().all(|(_, p, _)| p.x == theme.geometry.button.padding_x));
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| matches!(n, SceneNode::Text(t) if t.text == "Unavailable" && t.color == theme.colors.typography.muted.into()))
+            );
+            let marks: Vec<_> = nodes
+                .iter()
+                .filter_map(|n| if let SceneNode::RoundedRect(r) = n { (r.z_index == LAYER_CONTENT + 7).then_some(r) } else { None })
+                .collect();
+            assert_eq!(marks.len(), 1);
+            assert!(geometry[3].contains(marks[0].rect.center()));
+            assert!(marks[0].rect.width <= 6.0);
+            {
+                let bar = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<TabBar>().unwrap();
+                bar.set_active_tab(Some(TabId(2)));
+                bar.hovered_index = None;
+            }
+            tree.mark_paint_dirty(root);
+            let after = frames.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            let mut nodes = Vec::new();
+            walk(&after.scene_root, &mut nodes);
+            let after_captions: Vec<_> = nodes
+                .iter()
+                .filter_map(|n| if let SceneNode::Text(t) = n { Some((t.text.clone(), t.position, t.font_size)) } else { None })
+                .collect();
+            assert_eq!(captions, after_captions);
+            assert_eq!(tree.node(root).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap().tab_rects, geometry);
+            frames.frame_with_appearance(&mut tree, root, Constraints::unbounded(), &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            assert_eq!(tree.get_rect(root).unwrap().size(), natural, "allocation does not become natural content extent");
+            if theme.ordinary_tab_bar() {
+                let bar = tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<TabBar>().unwrap();
+                bar.set_entries(TabEntries::try_new(vec![TabEntry::new(TabId(1), "Single")]).unwrap());
+                bar.set_active_tab(Some(TabId(1)));
+                tree.mark_layout_dirty(root);
+                let single = frames.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+                let mut nodes = Vec::new();
+                walk(&single.scene_root, &mut nodes);
+                assert_eq!(outer_corners(&nodes), vec![[3.0, 0.0, 3.0, 0.0]], "single row rounds both outer left corners and neither rail corner");
+            }
+        }
+    }
 
     #[test]
     fn tab_entries_checked_refusal_and_identity_reconciliation_are_selection_free() {
@@ -1108,94 +1795,109 @@ mod tests {
         };
         for theme in [Theme::light(), Theme::dark()] {
             for axis in [Axis::Horizontal, Axis::Vertical] {
-                let sink = tab_bar_sink();
-                let mut entries: Vec<_> = (1..=12).map(|id| TabEntry::new(TabId(id), "Repeated caption")).collect();
-                entries[0].display = TabDisplay::Icon;
-                entries[0].icon = Some(IconId::FILE);
-                entries[0].dirty = true;
-                entries[0].description = Some("Unsaved changes".into());
-                entries[1].display = TabDisplay::TextAndIcon;
-                entries[1].icon = Some(IconId::FOLDER);
-                let mut bar = TabBar::new(sink.clone()).with_axis(axis);
-                bar.set_entries(TabEntries::try_new(entries).unwrap());
-                bar.set_active_tab(Some(TabId(2)));
-                let mut tree = WidgetTree::new();
-                let root = tree.create_root(Box::new(Flex::column()), None, 0);
-                let strip = mount(
-                    &mut tree,
-                    root,
-                    document_tabs(
-                        bar,
-                        (1..=12)
-                            .map(|id| (TabId(id), Button::with_text(if id == 1 { "Close item" } else { "×" }).with_enabled(id != 1)))
-                            .collect(),
-                    )
-                    .unwrap(),
-                )
-                .unwrap();
-                let viewport = tree.children(root)[0];
-                let selector = tree.children(viewport)[0];
-                let disabled = tree.resolve_widget(&strip.close_handle(TabId(1)).unwrap()).unwrap();
-                let last = tree.resolve_widget(&strip.close_handle(TabId(12)).unwrap()).unwrap();
-                let icons = crate::core::icons::builtin_registry();
-                let mut text = FontManagerTextEngine::new();
-                let mut domains = InteractionDomains::new();
-                let mut harness = RetainedSceneTestHarness::new();
-                let mut router = EventRouter::new();
-                let mut bindings = BindingRegistry::new();
-                let frame = harness.frame_with_appearance(
-                    &mut tree,
-                    root,
-                    Constraints::tight(Size::new(240.0, 80.0)),
-                    &theme,
-                    &mut text,
-                    &icons,
-                    &domains,
-                    WindowId::PRIMARY,
-                );
-                assert!(frame.scene_built);
-                let control = tree.node(selector).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap();
-                assert!(!control.wants_scroll());
-                let primary = control.primary_rect(TabId(1)).unwrap();
-                let origin = tree.get_absolute_paint_rect(selector).unwrap();
-                let suffix = tree.get_absolute_paint_rect(disabled).unwrap();
-                assert_eq!(primary.right(), suffix.x - origin.x);
-                assert!(suffix.width > 20.0 && suffix.height > 0.0, "measure the real configured Button");
-                assert!(!primary.intersects(&suffix.translate(-origin.x, -origin.y)));
-                assert_eq!(control.item_semantics(TabId(1)).unwrap().label, "Repeated caption");
-                assert_eq!(control.item_semantics(TabId(1)).unwrap().description, Some("Unsaved changes"));
-                let area = tree.node(viewport).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
-                assert!(area.wants_scroll());
-                let last_rect = tree.get_absolute_paint_rect(last).unwrap();
-                let hit = tree.hit_test(last_rect.center().x, last_rect.center().y);
-                assert!(hit.is_none_or(|hit| hit.widget_id != tree.widget_id_for_node(last).unwrap()), "clipped Close is not a hit target");
-                let time = Instant::now();
-                for position in [suffix.center(), primary.translate(origin.x, origin.y).center()] {
-                    for down in [true, false] {
-                        let event = if down {
-                            FusedInputEvent::PointerDown {
-                                window_id: WindowId::PRIMARY,
-                                time,
-                                pos: position,
-                                button: PointerButton::Primary,
-                                device: PointerDevice::Mouse,
-                                click_count: 1,
-                            }
-                        } else {
-                            FusedInputEvent::PointerUp {
-                                window_id: WindowId::PRIMARY,
-                                time,
-                                pos: position,
-                                button: PointerButton::Primary,
-                                device: PointerDevice::Mouse,
-                            }
-                        };
-                        router.route_input_event(&mut tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+                for reorder in [false, true] {
+                    let sink = tab_bar_sink();
+                    let reorder_sink = crate::model::tab_bar::tab_reorder_sink();
+                    let mut entries: Vec<_> = (1..=12).map(|id| TabEntry::new(TabId(id), "Repeated caption")).collect();
+                    entries[0].display = TabDisplay::Icon;
+                    entries[0].icon = Some(IconId::FILE);
+                    entries[0].dirty = true;
+                    entries[0].description = Some("Unsaved changes".into());
+                    entries[1].display = TabDisplay::TextAndIcon;
+                    entries[1].icon = Some(IconId::FOLDER);
+                    let mut bar = TabBar::new(sink.clone()).with_axis(axis);
+                    if reorder {
+                        bar = bar.with_reorder_sink(reorder_sink.clone());
                     }
-                    if position == suffix.center() {
-                        assert_eq!(sink.take(), None, "disabled suffix never becomes primary selection");
-                    } else {
-                        assert_eq!(sink.take(), Some(TabId(1)));
+                    bar.set_entries(TabEntries::try_new(entries).unwrap());
+                    bar.set_active_tab(Some(TabId(2)));
+                    let mut tree = WidgetTree::new();
+                    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+                    let strip = mount(
+                        &mut tree,
+                        root,
+                        document_tabs(
+                            bar,
+                            (1..=12)
+                                .map(|id| (TabId(id), Button::with_text(if id == 1 { "Close item" } else { "×" }).with_enabled(id != 1)))
+                                .collect(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    let viewport = tree.children(root)[0];
+                    let selector = tree.children(viewport)[0];
+                    let disabled = tree.resolve_widget(&strip.close_handle(TabId(1)).unwrap()).unwrap();
+                    let last = tree.resolve_widget(&strip.close_handle(TabId(12)).unwrap()).unwrap();
+                    let icons = crate::core::icons::builtin_registry();
+                    let mut text = FontManagerTextEngine::new();
+                    let mut domains = InteractionDomains::new();
+                    let mut harness = RetainedSceneTestHarness::new();
+                    let mut router = EventRouter::new();
+                    let mut bindings = BindingRegistry::new();
+                    let frame = harness.frame_with_appearance(
+                        &mut tree,
+                        root,
+                        Constraints::tight(Size::new(240.0, 80.0)),
+                        &theme,
+                        &mut text,
+                        &icons,
+                        &domains,
+                        WindowId::PRIMARY,
+                    );
+                    assert!(frame.scene_built);
+                    let control = tree.node(selector).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap();
+                    assert!(!control.wants_scroll());
+                    let primary = control.primary_rect(TabId(1)).unwrap();
+                    let origin = tree.get_absolute_paint_rect(selector).unwrap();
+                    let suffix = tree.get_absolute_paint_rect(disabled).unwrap();
+                    assert_eq!(primary.right(), suffix.x - origin.x);
+                    assert!(suffix.width > 20.0 && suffix.height > 0.0, "measure the real configured Button");
+                    assert!(!primary.intersects(&suffix.translate(-origin.x, -origin.y)));
+                    assert_eq!(control.item_semantics(TabId(1)).unwrap().label, "Repeated caption");
+                    assert_eq!(control.item_semantics(TabId(1)).unwrap().description, Some("Unsaved changes"));
+                    let area = tree.node(viewport).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
+                    assert!(area.wants_scroll());
+                    let last_rect = tree.get_absolute_paint_rect(last).unwrap();
+                    let hit = tree.hit_test(last_rect.center().x, last_rect.center().y);
+                    assert!(hit.is_none_or(|hit| hit.widget_id != tree.widget_id_for_node(last).unwrap()), "clipped Close is not a hit target");
+                    let time = Instant::now();
+                    for position in [suffix.center(), primary.translate(origin.x, origin.y).center()] {
+                        for down in [true, false] {
+                            let event = if down {
+                                FusedInputEvent::PointerDown {
+                                    window_id: WindowId::PRIMARY,
+                                    time,
+                                    pos: position,
+                                    button: PointerButton::Primary,
+                                    device: PointerDevice::Mouse,
+                                    click_count: 1,
+                                }
+                            } else {
+                                FusedInputEvent::PointerUp {
+                                    window_id: WindowId::PRIMARY,
+                                    time,
+                                    pos: position,
+                                    button: PointerButton::Primary,
+                                    device: PointerDevice::Mouse,
+                                }
+                            };
+                            router.route_input_event(&mut tree, event, Some(root), &mut text, None, domains.primary_state_mut(), &mut bindings);
+                            if down && position != suffix.center() {
+                                assert_eq!(
+                                    sink.get(),
+                                    if reorder && axis == Axis::Horizontal { None } else { Some(TabId(1)) },
+                                    "only the authored horizontal role defers primary selection"
+                                );
+                            }
+                        }
+                        if position == suffix.center() {
+                            assert_eq!(sink.take(), None, "disabled suffix never becomes primary selection");
+                            assert!(domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE).is_none());
+                        } else {
+                            assert_eq!(sink.take(), Some(TabId(1)));
+                        }
+                        assert!(reorder_sink.take().is_none(), "click/suffix does not emit reorder");
                     }
                 }
             }

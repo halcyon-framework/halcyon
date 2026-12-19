@@ -15,3 +15,18 @@ pub type TabBarSink = Rc<Cell<Option<TabId>>>;
 pub fn tab_bar_sink() -> TabBarSink {
     Rc::new(Cell::new(None))
 }
+
+/// HAL-420 section 7: one application-owned move against an exact ordered preimage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabReorderRequest {
+    pub dragged: TabId,
+    pub before:  Option<TabId>,
+    pub order:   Vec<TabId>,
+}
+
+/// Separate from selection; written once by a successfully completed mouse drop.
+pub type TabReorderSink = Rc<Cell<Option<TabReorderRequest>>>;
+
+pub fn tab_reorder_sink() -> TabReorderSink {
+    Rc::new(Cell::new(None))
+}

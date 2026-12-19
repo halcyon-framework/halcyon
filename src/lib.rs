@@ -1,5 +1,8 @@
 #![cfg_attr(test, allow(deprecated, non_snake_case, unused_imports))]
 
+#[cfg(test)]
+extern crate self as halcyon;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub extern crate winit;
 #[cfg(target_arch = "wasm32")]

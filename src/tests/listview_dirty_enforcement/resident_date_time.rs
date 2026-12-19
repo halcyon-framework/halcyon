@@ -115,6 +115,51 @@ fn open(mounted: &mut MountedList, node: NodeId) {
 }
 
 #[test]
+fn listview_choice_current_window_preserves_known_date_family_and_pending_truth() {
+    let (mut f, column) = mounted(value());
+    for offset in [720.0, 1440.0, 48.0, 1200.0] {
+        f.request_scroll(offset);
+        f.frame();
+        let rows = f.list().test_realized_row_projections();
+        assert!(!rows.is_empty());
+        for row in rows {
+            let (node, _) = target(&f, column, row.row_id);
+            assert!(input_ready(&f, node));
+            assert_eq!(picker(&f, node).value(), value());
+            assert!(f.tree.get_rect(node).unwrap().height > 0.0);
+        }
+        assert!(!f.tree.has_pending_composite_choice_work());
+    }
+    f.change_provider(|source| {
+        source.date_value = ValueState::Pending;
+        source.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    source.rows.clone(),
+            columns: ColumnInvalidationScope::Specific(vec![column]),
+        });
+    });
+    f.request_scroll(480.0);
+    f.frame();
+    let core = f.list().test_core_weak().upgrade().unwrap();
+    for (key, target) in core.borrow().cms.mounted_composite_choice_targets() {
+        if key.column_id == column {
+            assert!(!input_ready(&f, f.tree.find_by_id(target.owner()).unwrap()));
+        }
+    }
+    f.change_provider(|source| {
+        source.date_value = ValueState::Ready(CellValue::DateTime(value()));
+        source.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows:    source.rows.clone(),
+            columns: ColumnInvalidationScope::Specific(vec![column]),
+        });
+    });
+    f.request_scroll(960.0);
+    f.frame();
+    for row in f.list().test_realized_row_projections() {
+        assert!(input_ready(&f, target(&f, column, row.row_id).0));
+    }
+}
+
+#[test]
 fn listview_resident_date_time_all_five_modes_are_real_full_cell_mounts() {
     let time = TimeValue::new(10, 20, None);
     let start = DateTimeValue::new(date(20), time).unwrap();
@@ -140,7 +185,8 @@ fn listview_resident_date_time_all_five_modes_are_real_full_cell_mounts() {
         assert_eq!(rect.height, ROW_HEIGHT);
         assert_eq!(mounted.tree.node(node).unwrap().parent, Some(mounted.body));
         let count = presentation_reads(&mounted);
-        let frame = mounted.compose();
+        let mut frame = mounted.compose();
+        frame.scene_root = mounted.published_nodes(&frame);
         assert_eq!(presentation_reads(&mounted), count, "Paint must not query the source");
         assert!(scene_has_text(&frame, "Prepared due date"));
         assert!(

@@ -4,7 +4,19 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
-- **Retained tab strips** - Add checked text/icon/dirty entries, both axes, stable selection-free navigation and composed ordinary Close controls in one viewport, with a retained records workspace example preserving each record's draft and view.
+- Direct scene painting can now consume current window/domain appearance facts through `paint_tree_with_appearance`, while `paint_tree` remains source-compatible.
+
+- Keep real ListView Choice editors present in the first frame of a qualified current scroll window, retaining the existing bounded residency and cold-discovery path.
+
+- Align composed vertical tabs and compact icon Close with the ordinary themed tab chrome.
+
+- **Ordinary per-corner rectangles** - Preserve independent rounded fill, selected-edge and focus-border corners through the ordinary Scene/SDF path, including square SegmentedControl joins.
+
+- **Retained command composition** - Add standalone Button content presentations and checked Toolbar/ToolbarGroup recipes. The records workspace shares qualified Apply across its main menu, pinned strip and retained command categories, with compact theme-framed Group details, an inspection selector and independent secondary actions. The workspace uses a compact persistent header and a stable two-row command deck with immediate category replacement. Ordinary standalone ComboBox popups retain their window contribution beyond intermediate content clips, with unchanged reveal timing and qualified input ownership.
+
+- **Retained tab strips** - Add checked text/icon/dirty entries, both axes, stable selection-free navigation and composed ordinary Close controls in one viewport, with a retained records workspace example preserving each record's draft and view. Explicit document strips support captured Mouse reordering without changing the active record or Close ownership; stock Dark selected tabs use restrained flat material. Dragged document tabs present their live content and current Close above sliding neighbors.
+
+- **Panel content order** - Keep composed Panel bodies above their underlay, preserving ordinary Workbench list and tree surfaces across clips and resizing.
 
 - **Switch primary press** - Toggle once on a direct primary press across the track or label; release and cancellation only end the press, while qualified touch taps and keyboard activation retain their behavior.
 

@@ -667,3 +667,276 @@ fn canonical_button_default_gpu_evidence() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn document_tabs_current_sdf_close_fragment_keeps_canonical_binding_and_custody_actual_metal() {
+    use crate::{
+        core::{
+            composition::{document_tabs, mount},
+            event::{InteractionDomainId, PointerButton, PointerDevice, RawButtonState, RawInputEvent},
+            event_router::EventRouter,
+            input_fusion::InputFusion,
+        },
+        model::tab_bar::{tab_bar_sink, tab_reorder_sink},
+        renderer::sdf_frame_custody::SdfFramePlan,
+        runtime::binding_registry::BindingRegistry,
+        widgets::{TabBar, TabId},
+    };
+    use std::io::Write;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let output_dir = std::env::temp_dir().join(format!("halcyon-document-tabs-sdf-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&output_dir).unwrap();
+    println!("document_tabs_sdf evidence_dir={}", output_dir.display());
+    for (dark, scale) in [(false, 1.0), (false, 2.0), (true, 1.0), (true, 2.0)] {
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("actual Metal SDF registrar");
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+        let gpu = renderer.gpu_resources();
+        let size = Size::new(480.0, 200.0);
+        let bounds = RectF::new(0.0, 0.0, size.width, size.height);
+        let (width, height) = ((size.width * scale) as u32, (size.height * scale) as u32);
+        let mut compositor = Compositor::new(bounds);
+        let surface = compositor.create_surface(0, bounds, SceneKey::BASE);
+        renderer.register_headless_render_target(surface, (width, height), scale).unwrap();
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(20.0)).with_background(theme.colors.surfaces.base0)), None, 0);
+        tree.set_overflow(root, crate::core::widget_tree::OverflowMode::Clip);
+        let mut bar = TabBar::new(tab_bar_sink()).with_reorder_sink(tab_reorder_sink());
+        bar.set_tabs(&[(TabId(1), "Document one", true), (TabId(2), "Document two", true)]);
+        bar.set_active_tab(Some(TabId(1)));
+        let mut close = Button::with_text("Close");
+        close
+            .request_sdf_material(Some(if dark { ButtonSdfRestingProfile::Dark } else { ButtonSdfRestingProfile::Light }))
+            .unwrap();
+        let strip = mount(&mut tree, root, document_tabs(bar, vec![(TabId(1), Button::with_text("Close")), (TabId(2), close)]).unwrap()).unwrap();
+        let handle = strip.close_handle(TabId(2)).unwrap();
+        let node = tree.resolve_widget(&handle).unwrap();
+        let owner = tree.widget_id_for_node(node).unwrap();
+        let bar_node = tree.parent(node).unwrap();
+        let bar_handle = tree.widget_handle::<TabBar>(bar_node).unwrap();
+        let mut domains = InteractionDomains::new();
+        let icons = crate::core::icons::builtin_registry();
+        let mut harness = RetainedSceneTestHarness::new();
+        let frame = |tree: &mut WidgetTree, renderer: &mut WgpuRenderer, harness: &mut RetainedSceneTestHarness, domains: &InteractionDomains| {
+            test_begin_frame_layout_tracking();
+            let target = renderer.custom_render_target_snapshot(surface).unwrap();
+            let mut triggers = Vec::new();
+            let outcome = build_canonical_scene_reusing(
+                tree,
+                root,
+                Constraints::tight(size),
+                &theme,
+                renderer,
+                &icons,
+                harness.frame_time_ms,
+                0.0,
+                &mut harness.transition_layer,
+                &mut harness.active_layout_transitions,
+                None,
+                scale,
+                Some(target),
+                &mut harness.custom_render_presentation_bindings,
+                None,
+                None,
+                false,
+                &mut triggers,
+                TooltipSceneInput::Explicit(None),
+                domains.primary_state().focus_manager.focused(),
+                KeyboardAuthorityMode::Navigation,
+                Some((domains, WindowId::PRIMARY)),
+                false,
+                &mut harness.recycled_scene,
+                &mut harness.cache,
+                None,
+                Some(prepare_canonical_sdf_materials),
+                None,
+            );
+            harness.frame_time_ms += 16;
+            outcome
+        };
+        frame(&mut tree, &mut renderer, &mut harness, &domains);
+        let prepared = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let callback = prepared.clone();
+        gpu.queue
+            .on_submitted_work_done(move || callback.store(true, std::sync::atomic::Ordering::Release));
+        poll_until(&gpu.device, || prepared.load(std::sync::atomic::Ordering::Acquire));
+        assert!(harness.cache.admit_sdf_materials_after_paint(&mut renderer, &tree));
+        renderer.drain_pending_image_registrations();
+        frame(&mut tree, &mut renderer, &mut harness, &domains);
+        let key = harness.cache.qualified_sdf_requests.as_ref().unwrap()[0].key.clone();
+        let ready = harness.cache.sdf_paint_inputs.as_ref().unwrap()[&owner].image.as_ref().unwrap().clone();
+        let identity = ready.binding.identity();
+        let canonical = harness.local_fragment(owner).unwrap();
+        let geometry = tree.get_absolute_paint_rect(node).unwrap();
+        let epoch = tree.node(node).unwrap().layout_epoch;
+        assert!(harness.cache.sdf_scene_custody.has_reference(&key, identity));
+        let mut fusion = InputFusion::new();
+        let mut input_text = crate::platform::font_manager_text_engine::FontManagerTextEngine::new_with_system_ui();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        let rect = tree.get_absolute_paint_rect(bar_node).unwrap();
+        let point = |id| {
+            tree.read_widget(&bar_handle, |bar| bar.primary_rect(id).unwrap())
+                .unwrap()
+                .translate(rect.x, rect.y)
+                .center()
+        };
+        let (from, to) = (point(TabId(2)), point(TabId(1)));
+        let mut now = Instant::now();
+        let mut input = |tree: &mut WidgetTree, domains: &mut InteractionDomains, _renderer: &mut WgpuRenderer, raw| {
+            let mut events = Vec::new();
+            fusion.process_raw_with_gesture_sessions(
+                raw,
+                InteractionDomainId::PRIMARY,
+                &mut domains.primary_state_mut().gesture_registry,
+                tree,
+                None,
+                &mut events,
+            );
+            fusion.flush_with_gesture_sessions(&mut events);
+            for event in events {
+                router.route_session_input_event(tree, event, Some(root), &mut input_text, None, domains.primary_state_mut(), &mut bindings);
+            }
+        };
+        input(
+            &mut tree,
+            &mut domains,
+            &mut renderer,
+            RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
+                time:      now,
+                device:    PointerDevice::Mouse,
+                button:    PointerButton::Primary,
+                state:     RawButtonState::Pressed,
+                position:  from,
+            },
+        );
+        for position in [to, Point::new(to.x + 0.25, to.y)] {
+            now += Duration::from_millis(16);
+            input(
+                &mut tree,
+                &mut domains,
+                &mut renderer,
+                RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY,
+                    time: now,
+                    device: PointerDevice::Mouse,
+                    position,
+                    delta: (position.x - from.x, 0.0),
+                },
+            );
+        }
+        drop(input);
+        let drag = frame(&mut tree, &mut renderer, &mut harness, &domains).scene.unwrap();
+        let (pose, lift) = tree.document_tab_close_pose(node).unwrap();
+        assert!(pose.0 < -20.0 && lift.is_some());
+        assert!(Arc::ptr_eq(&canonical, &harness.local_fragment(owner).unwrap()), "motion reuses the actual canonical Close fragment");
+        assert_eq!(tree.get_absolute_paint_rect(node), Some(geometry));
+        assert_eq!(tree.node(node).unwrap().layout_epoch, epoch);
+        assert_eq!(key.metrics().final_logical_rect, geometry, "SDF key stays canonical, never translated or re-shaded");
+        let images = leaves(&harness.local_fragment(owner).unwrap())
+            .into_iter()
+            .filter_map(|n| if let SceneNode::Image(i) = n { Some(i) } else { None })
+            .collect::<Vec<_>>();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].rect, ready.coverage);
+        assert_eq!(images[0].uv_rect, ready.uv);
+        assert_eq!(images[0].texture_source, ImageTextureSource::Admitted(identity));
+        assert_eq!(harness.cache.sdf_scene_custody.references(), vec![(key.clone(), identity)]);
+        let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label:                          Some("current translated canonical Close"),
+            size:                           wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count:                1,
+            sample_count:                   1,
+            dimension:                      wgpu::TextureDimension::D2,
+            format:                         gpu.format,
+            usage:                          wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats:                   &[],
+            texture_binding_view_dimension: None,
+        });
+        let render = |renderer: &mut WgpuRenderer, scene: SceneGraph, custody: crate::renderer::sdf_frame_custody::SdfSceneCustody| {
+            let plan = DrawPlanBuilder::new()
+                .build_multi(&HashMap::from([(surface, scene)]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
+                .unwrap();
+            let sampled = renderer
+                .compile_sdf_frame(SdfFramePlan::new(plan, custody), None)
+                .unwrap()
+                .expect_ready("real current SDF Close with same-key custody");
+            let batches = &sampled.plan().surface_compiled_data(surface).unwrap().frame_batches.batches;
+            let image = batches.iter().find(|b| b.key.pipeline == PipelineId::Image).unwrap();
+            assert_eq!(image.key.texture_id, Some(identity.texture_id()));
+            assert_eq!(image.key.image_generation, Some(identity.generation()));
+            let completed = sampled
+                .submit_headless_for_test(renderer, surface, &output.create_view(&Default::default()))
+                .unwrap();
+            poll_until(&gpu.device, &completed);
+            read_pixels(&gpu, &output, width, height)
+        };
+        let actual = render(&mut renderer, drag.clone(), harness.cache.sdf_scene_custody.clone());
+        fn omit_image(nodes: &[SceneNode], identity: crate::renderer::image_binding::ImageBindingIdentity) -> Vec<SceneNode> {
+            nodes
+                .iter()
+                .filter_map(|n| {
+                    let mut n = n.clone();
+                    match &mut n {
+                        SceneNode::Image(i) if i.texture_source == ImageTextureSource::Admitted(identity) => return None,
+                        SceneNode::RetainedFragment(f) => f.children = Arc::from(omit_image(&f.children, identity)),
+                        SceneNode::Clip(f) => f.children = omit_image(&f.children, identity),
+                        SceneNode::Scroll(f) => f.children = omit_image(&f.children, identity),
+                        SceneNode::Layer(f) => f.children = omit_image(&f.children, identity),
+                        _ => {}
+                    }
+                    Some(n)
+                })
+                .collect()
+        }
+        let mut without = drag;
+        without.root = omit_image(&without.root, identity);
+        let plan = DrawPlanBuilder::new()
+            .build_multi(&HashMap::from([(surface, without)]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0)
+            .unwrap();
+        let sampled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("counterfactual has no SDF image or sampling obligation");
+        let command = renderer
+            .encode_compiled_target_for_test(&sampled, surface, &output.create_view(&Default::default()))
+            .unwrap();
+        renderer.submit_compiled_target_for_test(command);
+        let without = read_pixels(&gpu, &output, width, height);
+        let moved = ready.coverage.translate(pose.0, pose.1);
+        let mut changed = 0;
+        for y in (moved.y.max(0.0) * scale).ceil() as u32..(moved.bottom().min(size.height) * scale).floor() as u32 {
+            for x in (moved.x.max(0.0) * scale).ceil() as u32..(moved.right().min(size.width) * scale).floor() as u32 {
+                let at = (y * width + x) as usize;
+                changed += usize::from(actual[at] != without[at]);
+            }
+        }
+        assert!(changed > 20, "the current admitted image must be visibly sampled at the translated location");
+        let path = output_dir.join(format!("{}-{scale}x-current-close.ppm", if dark { "dark" } else { "light" }));
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
+        write!(file, "P6\n{width} {height}\n255\n").unwrap();
+        for pixel in &actual {
+            file.write_all(&pixel[..3]).unwrap();
+        }
+        println!(
+            "document_tabs_sdf dark={dark} scale={scale} identity={identity:?} canonical={geometry:?} coverage={:?} pose={pose:?} changed_image_pixels={changed}",
+            ready.coverage
+        );
+        router.cancel_pointer_session_with_tree(
+            &mut tree,
+            crate::core::event::PointerId::MOUSE,
+            crate::core::event::CancellationReason::SystemCancel,
+            domains.primary_state_mut(),
+        );
+        frame(&mut tree, &mut renderer, &mut harness, &domains);
+        assert!(tree.document_tab_close_pose(node).is_none());
+        assert_eq!(ready.binding.availability(), Ok(()));
+        assert!(harness.cache.sdf_scene_custody.has_reference(&key, identity));
+    }
+}

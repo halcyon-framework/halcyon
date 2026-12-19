@@ -49,6 +49,9 @@ const VIEW_HEIGHT: f32 = 168.0;
 const PICKED: &str = "Picked";
 
 struct Provider {
+    read_count:              std::cell::Cell<usize>,
+    window_count:            std::cell::Cell<usize>,
+    policy_count:            std::cell::Cell<usize>,
     rows:                    Vec<RowId>,
     revision:                OrderRevision,
     extent:                  Extent,
@@ -71,6 +74,9 @@ struct Provider {
 impl Provider {
     fn new() -> Self {
         Self {
+            read_count:              std::cell::Cell::new(0),
+            window_count:            std::cell::Cell::new(0),
+            policy_count:            std::cell::Cell::new(0),
             rows:                    (0..ROW_COUNT).map(|i| RowId::from_raw(10_000 + i as u64 * 17)).collect(),
             revision:                OrderRevision(1),
             extent:                  Extent::LowerBound(ROW_COUNT - 1),
@@ -106,6 +112,7 @@ impl DataSource for Provider {
     }
 
     fn order_window(&self, request: OrderWindowRequest) -> ValueState<OrderWindow> {
+        self.window_count.set(self.window_count.get() + 1);
         if request.revision != self.revision {
             return ValueState::Error {
                 error: Some("stale order revision".into()),
@@ -141,6 +148,7 @@ impl DataSource for Provider {
     }
 
     fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
+        self.read_count.set(self.read_count.get() + 1);
         if let Some((_, _, value)) = self
             .writes
             .iter()
@@ -163,6 +171,7 @@ impl DataSource for Provider {
     }
 
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
+        self.policy_count.set(self.policy_count.get() + 1);
         if self.date_column == Some(column)
             && let Some(policy) = self.date_capabilities
         {
@@ -314,6 +323,26 @@ impl MountedList {
     fn frame(&mut self) -> RetainedSceneTestFrame {
         self.phase_two();
         self.compose()
+    }
+
+    fn published_nodes(&self, frame: &RetainedSceneTestFrame) -> Vec<SceneNode> {
+        if frame.scene_built {
+            return frame.scene_root.clone();
+        }
+        // A quiescent frame publishes nothing. Inspect the actual retained
+        // contributions, without forcing a new Paint or changing idle flags.
+        assert!(!frame.visual_changed);
+        self.tree
+            .iter_nodes()
+            .filter(|(node, _)| self.tree.get_rect(*node).is_some_and(|rect| rect.width > 0.0 && rect.height > 0.0))
+            .flat_map(|(_, node)| {
+                self.frames
+                    .local_fragment(node.id)
+                    .into_iter()
+                    .chain(self.frames.overlay_fragment(node.id))
+                    .flat_map(|fragment| fragment.to_vec())
+            })
+            .collect()
     }
 
     fn settle(&mut self) {

@@ -542,8 +542,8 @@ Escape — the framework owns that input route.
 ## Current-source addition: retained records workspace
 
 [`records_workspace.rs`](../../examples/records_workspace.rs) demonstrates
-HAL-420 with Regular stock Light/Dark themes. Run it with
-`cargo run --locked --example records_workspace`. This unreleased entry does
+HAL-419/420 with Regular stock Light/Dark themes. Run it with
+`cargo run --locked --offline --example records_workspace`. This unreleased entry does
 not change the historical source pins or coverage counts above.
 
 The application prepares `TabEntries`, composes `document_tabs`, and binds
@@ -553,9 +553,31 @@ projection; only new roles are enrolled. The horizontal document strip and
 vertical view strip each have one ScrollArea. Add/Reopen, independent command
 and palette categories, and tool mode use ordinary controls.
 
+One qualified `ApplyDraft` operation is exposed through the ordinary Record
+main menu, Application dropdown, persistent pinned Icon Button and selected
+command band. `Button::try_with_presentation` chooses standalone Text, Icon
+or TextAndIcon content while retaining the descriptive action name and input
+owner. `toolbar` and `toolbar_group` consume ordinary tuples or `build`
+children; optional `capture` returns the concrete root and child outputs.
+Legacy direct Toolbar mounting remains available.
+
+An ordinary Edit/Inspect TabBar replaces only the selected Toolbar band using
+`replace_single_child`; Edit is horizontal and Inspect vertical, both using
+the existing Scroll overflow owner and actual Record/Options groups. The
+pinned strip and other workspace controls remain mounted. Inspection detail
+uses a real Summary/Full ComboBox and an independent retained readout. The
+split Text Apply default and Related actions dropdown have separate targets:
+a clean disabled Apply does not disable Close in the secondary menu.
+
+Group details opens an ordinary editable `open_popover` body from the Screen's
+existing `update`. Each category retains its own Group note, drained through
+its captured FormBinder owner before dismissal state or an old band retires.
+Opening or dismissing it does not select a category or execute a record action.
+
 The record model owns committed and draft values and each record's current
 view. Real TextField/FormBinder emissions drain before switching content or
-evaluating Close. Dirty Close is refused; clean nonactive Close preserves
+executing Apply or Close. Apply revalidates the frozen active record; a stale
+nonactive Apply is refused. Dirty Close is refused; clean nonactive Close preserves
 selection. Clean active Close chooses the next record at the former position,
 otherwise the preceding record, otherwise none. Content changes use the
 checked retained single-child replacement. No persistence or recovery is

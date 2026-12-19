@@ -5181,6 +5181,92 @@ pub fn paint_tree(
     focused_widget: Option<crate::utils::id::TreeWidgetId>,
     keyboard_mode: crate::core::event::KeyboardAuthorityMode,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
+    paint_tree_with_snapshot(
+        tree,
+        root,
+        theme,
+        text_engine,
+        icon_registry,
+        frame_time_ms,
+        timeline,
+        interpolated_rects,
+        scale_factor,
+        active_drag,
+        tooltip_triggers,
+        tooltip_render,
+        focused_widget,
+        keyboard_mode,
+        None,
+    )
+}
+
+/// Paint already-updated, layout-complete widgets using their current window/domain appearance.
+///
+/// This paint-only entry captures the existing root-qualified publication from
+/// `domains` and `window`. It returns `None` before painting or appending tooltip
+/// output when that publication or root is absent. A valid inactive domain is
+/// preserved as inactive, not replaced with default facts.
+///
+/// Callers must have completed ordinary Update and Layout against the same
+/// current framework state. This function performs neither phase nor repairs
+/// stale appearance; the existing Update/Paint coherence assertion still applies.
+/// It does not supply or admit Button SDF resources. The legacy [`paint_tree`]
+/// entry retains its signature and unbound behavior.
+pub fn paint_tree_with_appearance(
+    tree: &WidgetTree,
+    root: NodeId,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
+    frame_time_ms: u64,
+    timeline: &crate::core::animation::Timeline,
+    interpolated_rects: &InterpolatedVisualRects,
+    scale_factor: f32,
+    active_drag: Option<&crate::core::drag_drop::DragSession>,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: Option<&TooltipRenderState>,
+    domains: &InteractionDomains,
+    window: WindowId,
+) -> Option<(SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>)> {
+    let appearance = FrameworkAppearanceSnapshot::capture_for_root(domains, window, tree, root)?;
+    let focused_widget = appearance.active_focused_owner();
+    let keyboard_mode = appearance.keyboard_mode();
+    Some(paint_tree_with_snapshot(
+        tree,
+        root,
+        theme,
+        text_engine,
+        icon_registry,
+        frame_time_ms,
+        timeline,
+        interpolated_rects,
+        scale_factor,
+        active_drag,
+        tooltip_triggers,
+        tooltip_render,
+        focused_widget,
+        keyboard_mode,
+        Some(&appearance),
+    ))
+}
+
+fn paint_tree_with_snapshot(
+    tree: &WidgetTree,
+    root: NodeId,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
+    frame_time_ms: u64,
+    timeline: &crate::core::animation::Timeline,
+    interpolated_rects: &InterpolatedVisualRects,
+    scale_factor: f32,
+    active_drag: Option<&crate::core::drag_drop::DragSession>,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: Option<&TooltipRenderState>,
+    focused_widget: Option<crate::utils::id::TreeWidgetId>,
+    keyboard_mode: crate::core::event::KeyboardAuthorityMode,
+    appearance: Option<&FrameworkAppearanceSnapshot>,
+) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
     let mut scene_builder = SceneBuilder::with_scale_factor(scale_factor);
 
     // Set clear color from theme (fixes black background issue)
@@ -5189,7 +5275,7 @@ pub fn paint_tree(
     // Collect overlay hit regions during paint (scrollbars, etc.)
     let mut overlay_hit_regions = Vec::new();
 
-    let retained_composition = tree.has_control_subtree_main_affordances() || subtree_has_date_time_popup(tree, root) || tree.has_modal_composition_for(root);
+    let retained_composition = tree.has_control_subtree_main_affordances() || subtree_has_window_popup(tree, root) || tree.has_modal_composition_for(root);
     tree.assert_modal_composition_current();
     if retained_composition {
         tree.assert_control_subtree_orders_current();
@@ -5205,15 +5291,16 @@ pub fn paint_tree(
             scale_factor,
             focused_widget,
             keyboard_mode,
-            appearance: None,
+            appearance,
             cache: &mut cache,
             cleaned_nodes: Vec::new(),
             recomposed_fragments: 0,
         };
-        let fragment = environment.build_fragment(root).unwrap_or_default();
+        let mut fragment = environment.build_fragment(root).unwrap_or_default();
         assert!(fragment.main_affordances.is_empty(), "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root");
         scene_builder.push_retained_fragment(fragment.composed);
-        append_date_time_window_popups(&mut scene_builder, tree, &fragment.window_popups);
+        append_window_popups(&mut scene_builder, tree, &fragment.window_popups);
+        order_window_popup_hits(tree, &fragment.window_popups, &mut fragment.overlay_hit_regions);
         overlay_hit_regions.extend(fragment.overlay_hit_regions.into_iter().map(|entry| entry.region));
         tooltip_triggers.extend(fragment.tooltip_triggers);
         #[cfg(debug_assertions)]
@@ -5221,9 +5308,11 @@ pub fn paint_tree(
     }
 
     {
+        let output = std::cell::RefCell::new(&mut scene_builder);
+        let mut sink = document_tab_paint::CurrentSceneSink(&output);
         let mut cx = PaintContext::new(
             tree,
-            &mut scene_builder,
+            &mut sink,
             theme,
             text_engine,
             icon_registry,
@@ -5240,8 +5329,9 @@ pub fn paint_tree(
         // SPEC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
         // SPEC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
         if !retained_composition {
+            cx.set_appearance_snapshot(appearance);
             tree.assert_control_subtree_orders_current();
-            paint_node(root, &mut cx, tree.any_widget_needs_animation());
+            paint_node(root, &mut cx, tree.any_widget_needs_animation(), &output);
         }
     }
     let mut transient_hits = Vec::new();
@@ -5284,7 +5374,7 @@ struct RetainedWidgetScene {
     own_tooltip_triggers:    Vec<crate::model::tooltip::TooltipTrigger>,
     composed:                Arc<[SceneNode]>,
     main_affordances:        Vec<MainAffordanceExport>,
-    window_popups:           Vec<DateTimeWindowPopup>,
+    window_popups:           Vec<WindowPopup>,
     overlay_hit_regions:     Vec<OverlayHitEntry>,
     tooltip_triggers:        Vec<crate::model::tooltip::TooltipTrigger>,
     #[cfg(debug_assertions)]
@@ -5293,10 +5383,10 @@ struct RetainedWidgetScene {
     key_widget_map:          HashMap<SceneNodeKey, u64>,
 }
 
-// Closed DateTimePicker/ColorPickerField/shared MenuSurface contribution. It is not a generic unclipped overlay
-// export or a MAIN-affordance member. Original popup Z and input owner survive.
+// Closed stock popup family, including the ordinary standalone ComboBox profile.
+// This is not a generic unclipped overlay or a MAIN-affordance export.
 #[derive(Clone)]
-struct DateTimeWindowPopup {
+struct WindowPopup {
     owner: TreeWidgetId,
     nodes: Arc<[SceneNode]>,
 }
@@ -5313,25 +5403,68 @@ pub(crate) fn date_time_window_popup_open(widget: &dyn crate::core::widget::Widg
             .is_some_and(|picker| picker.window_popup_open())
 }
 
-fn subtree_has_date_time_popup(tree: &WidgetTree, node_id: NodeId) -> bool {
+fn standalone_combo_window_popup_visible(node: &crate::core::widget_tree::WidgetNode) -> bool {
+    node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::Standalone
+        && node
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::combo_box::ComboBox>()
+            .is_some_and(|combo| combo.window_popup_visible())
+}
+
+fn window_popup_visible(node: &crate::core::widget_tree::WidgetNode) -> bool {
+    date_time_window_popup_open(node.widget.as_ref()) || standalone_combo_window_popup_visible(node)
+}
+
+fn subtree_has_window_popup(tree: &WidgetTree, node_id: NodeId) -> bool {
     let Some(node) = tree.node(node_id) else {
         return false;
     };
     !tree.is_collapsed_split_child(node_id)
         && tree.composite_presentation_visible(node_id)
-        && (date_time_window_popup_open(node.widget.as_ref()) || tree.children(node_id).into_iter().any(|child| subtree_has_date_time_popup(tree, child)))
+        && (window_popup_visible(node) || tree.children(node_id).into_iter().any(|child| subtree_has_window_popup(tree, child)))
 }
 
-fn append_date_time_window_popups(builder: &mut SceneBuilder, tree: &WidgetTree, popups: &[DateTimeWindowPopup]) {
+fn append_window_popups(builder: &mut SceneBuilder, tree: &WidgetTree, popups: &[WindowPopup]) {
     for popup in popups {
-        if tree
-            .find_by_id(popup.owner)
-            .and_then(|id| tree.node(id))
-            .is_some_and(|node| date_time_window_popup_open(node.widget.as_ref()))
-        {
+        let Some(id) = tree.find_by_id(popup.owner) else {
+            continue;
+        };
+        let Some(node) = tree.node(id).filter(|node| window_popup_visible(node)) else {
+            continue;
+        };
+        if standalone_combo_window_popup_visible(node) {
+            if !tree.participates_in_frame(id) || !anchored_popover::branch_visible(tree, id) || !tree.composite_presentation_visible(id) {
+                continue;
+            }
+            let Some(viewport) = tree.allocated_host(id).or(tree.root).and_then(|host| tree.get_rect(host)) else {
+                continue;
+            };
+            // ComboBox paints in the pre-scroll basis used by its retained
+            // scrollbar layout. Its popup hit region uses this same offset.
+            let mut window = SceneBuilder::with_scale_factor(builder.scale_factor());
+            window.begin_clip(RectF::new(0.0, 0.0, viewport.width, viewport.height), None);
+            window.begin_scroll(tree.cumulative_scroll_offset(id));
+            window.push_retained_fragment(popup.nodes.clone());
+            window.end_scroll();
+            window.end_clip();
+            builder.push_modal_fragment(Arc::from(window.build().root), tree.modal_band(popup.owner));
+        } else {
             builder.push_modal_fragment(popup.nodes.clone(), tree.modal_band(popup.owner));
         }
     }
+}
+
+fn order_window_popup_hits(tree: &WidgetTree, popups: &[WindowPopup], hits: &mut [OverlayHitEntry]) {
+    if !hits.iter().any(|entry| popups.iter().any(|popup| popup.owner == entry.region.widget_id)) {
+        return;
+    }
+    // Match the existing per-window paint contribution order within each
+    // modal band. Hit and outside-dismiss both consume this publication in reverse.
+    hits.sort_by_key(|entry| {
+        let owner = entry.region.widget_id;
+        (tree.modal_band(owner), popups.iter().position(|popup| popup.owner == owner))
+    });
 }
 
 struct PaintedLocalFragments {
@@ -5373,7 +5506,7 @@ impl MainAffordanceEligibility {
         for node in nodes {
             let z = match node {
                 SceneNode::RetainedFragment(n) => {
-                    if n.control_subtree_member.is_some() || n.modal_band.is_some() {
+                    if n.control_subtree_member.is_some() || n.modal_band.is_some() || n.paint_translation != (0.0, 0.0) {
                         return Some("source composition scope");
                     }
                     if let Some(reason) = Self::scene_violation(&n.children) {
@@ -5398,7 +5531,9 @@ impl MainAffordanceEligibility {
                 }
                 SceneNode::Rect(n) => n.z_index,
                 SceneNode::BorderRect(n) => n.z_index,
+                SceneNode::BorderRectCorners(n) => n.z_index,
                 SceneNode::RoundedRect(n) => n.z_index,
+                SceneNode::RoundedRectCorners(n) => n.z_index,
                 SceneNode::Text(n) => n.z_index,
                 SceneNode::Image(n) => n.z_index,
                 SceneNode::Circle(n) => n.z_index,
@@ -6445,7 +6580,8 @@ impl RetainedPaintEnvironment<'_> {
         debug_assert!(node.layout_epoch > 0 && !node.dirty_layout, "SPEC-HAL-354: retained paint requires valid completed geometry for {:?}", node_id);
 
         let widget_id = node.id;
-        let date_time_popup = date_time_window_popup_open(node.widget.as_ref());
+        let window_popup = window_popup_visible(node);
+        let empty_combo_popup = window_popup && standalone_combo_window_popup_visible(node);
         let cached = self.cache.entries.get(&widget_id).cloned();
         if !node.dirty_composition {
             if let Some(cached) = cached {
@@ -6519,12 +6655,17 @@ impl RetainedPaintEnvironment<'_> {
                 }
             }
             if let Some(child) = self.build_fragment(child_id) {
+                let preview = self.tree.document_tab_close_pose(child_id);
                 let band = self.tree.node(child_id).and_then(|node| self.tree.modal_root_band(node.id));
-                if band.is_some() {
+                if let Some((translation, lifted)) = preview {
+                    debug_assert!(band.is_none() && child.main_affordances.is_empty() && child.window_popups.is_empty());
+                    builder.push_document_tab_fragment(child.composed.clone(), member, translation, lifted);
+                } else if band.is_some() {
                     let fragment = SceneNode::RetainedFragment(crate::core::scene::RetainedFragmentNode {
                         children:               child.composed.clone(),
                         control_subtree_member: member,
                         modal_band:             band,
+                        paint_translation:      (0.0, 0.0),
                     });
                     builder.push_retained_fragment(Arc::from([fragment]));
                 } else {
@@ -6560,10 +6701,12 @@ impl RetainedPaintEnvironment<'_> {
                         });
                     }
                 }
-                overlay_hit_regions.extend(child.overlay_hit_regions);
+                if preview.is_none() {
+                    overlay_hit_regions.extend(child.overlay_hit_regions);
+                    tooltip_triggers.extend(child.tooltip_triggers.iter().cloned());
+                }
                 // A window contribution never inherits content clip/scroll scopes.
                 window_popups.extend(child.window_popups);
-                tooltip_triggers.extend(child.tooltip_triggers.iter().cloned());
                 #[cfg(debug_assertions)]
                 merge_retained_key_widget_map(&mut key_widget_map, &child.key_widget_map);
             }
@@ -6578,8 +6721,8 @@ impl RetainedPaintEnvironment<'_> {
         if spec088_clip.is_some() {
             builder.end_clip();
         }
-        if date_time_popup && !overlay.is_empty() {
-            window_popups.push(DateTimeWindowPopup {
+        if window_popup && (!overlay.is_empty() || empty_combo_popup) {
+            window_popups.push(WindowPopup {
                 owner: widget_id,
                 nodes: overlay.clone(),
             });
@@ -6884,12 +7027,13 @@ fn paint_tree_reusing(
     let transient_changed = retained_cache.transient_state.as_ref() != Some(&transient_state);
     retained_cache.transient_state = Some(transient_state);
     let mut overlay_hit_regions = root_scene.overlay_hit_regions;
+    order_window_popup_hits(tree, &root_scene.window_popups, &mut overlay_hit_regions);
     let mut scene_builder = recycled_scene
         .take()
         .map_or_else(|| SceneBuilder::with_scale_factor(scale_factor), |storage| SceneBuilder::with_recycled_storage(scale_factor, storage));
     scene_builder.set_clear_color(theme.colors.surfaces.base0.into());
     scene_builder.push_retained_fragment(root_scene.composed);
-    append_date_time_window_popups(&mut scene_builder, tree, &root_scene.window_popups);
+    append_window_popups(&mut scene_builder, tree, &root_scene.window_popups);
     #[cfg(debug_assertions)]
     scene_builder.extend_retained_key_widget_map(&root_scene.key_widget_map);
 
@@ -6930,7 +7074,300 @@ fn paint_tree_reusing(
 ///
 /// SPEC-HAL-035: ancestor_dirty indicates whether any ancestor is dirty.
 /// If this node AND all ancestors are Unchanged, we can skip painting entirely.
-fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
+// Fresh traversal keeps its current PaintContext; only the engine redirects
+// the existing SceneBuilder while capturing a declared passive Close subtree.
+mod document_tab_paint {
+    use crate::{
+        core::{
+            math::{Point, RectF},
+            paint::*,
+            scene::SceneBuilder,
+            scene_identity::SceneNodeKey,
+            text_engine::GlyphRun,
+        },
+        renderer::path::{FillRule, PathFillError},
+    };
+    use std::{cell::RefCell, sync::Arc};
+    pub(super) struct CurrentSceneSink<'a, 'b>(pub(super) &'a RefCell<&'b mut SceneBuilder>);
+    impl PaintSink for CurrentSceneSink<'_, '_> {
+        fn push_frosted_glass(
+            &mut self,
+            _rect: RectF,
+            _corners: RoundedCorners,
+            _appearance: &FrostedGlassAppearance,
+            _z_index: ZIndex,
+            _key: Option<SceneNodeKey>,
+        ) -> Result<(), FrostedGlassError> {
+            PaintSink::push_frosted_glass(&mut **self.0.borrow_mut(), _rect, _corners, _appearance, _z_index, _key)
+        }
+        fn push_analytic_surface(
+            &mut self,
+            _rect: RectF,
+            _corners: RoundedCorners,
+            _material: &SurfaceAnalytic,
+            _z_index: ZIndex,
+            _key: Option<SceneNodeKey>,
+        ) -> Result<(), AnalyticSurfaceError> {
+            PaintSink::push_analytic_surface(&mut **self.0.borrow_mut(), _rect, _corners, _material, _z_index, _key)
+        }
+        fn push_local_ambient_glow(
+            &mut self,
+            _rect: RectF,
+            _appearance: LocalAmbientGlowAppearance,
+            _z_index: ZIndex,
+            _key: Option<SceneNodeKey>,
+        ) -> Result<(), LocalAmbientGlowError> {
+            PaintSink::push_local_ambient_glow(&mut **self.0.borrow_mut(), _rect, _appearance, _z_index, _key)
+        }
+        fn begin_control_subtree_member(&mut self, _member: ControlSubtreeMember) {
+            PaintSink::begin_control_subtree_member(&mut **self.0.borrow_mut(), _member)
+        }
+        fn end_control_subtree_member(&mut self) {
+            PaintSink::end_control_subtree_member(&mut **self.0.borrow_mut())
+        }
+        fn scale_factor(&self) -> f32 {
+            PaintSink::scale_factor(&**self.0.borrow())
+        }
+        fn begin_clip(&mut self, rect: RectF, rounded: Option<RoundedCorners>) {
+            PaintSink::begin_clip(&mut **self.0.borrow_mut(), rect, rounded)
+        }
+        fn end_clip(&mut self) {
+            PaintSink::end_clip(&mut **self.0.borrow_mut())
+        }
+        fn begin_scroll(&mut self, offset: (f32, f32)) {
+            PaintSink::begin_scroll(&mut **self.0.borrow_mut(), offset)
+        }
+        fn end_scroll(&mut self) {
+            PaintSink::end_scroll(&mut **self.0.borrow_mut())
+        }
+        fn push_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_rect(&mut **self.0.borrow_mut(), rect, color, z_index, key)
+        }
+        fn push_surface_fill(&mut self, rect: RectF, fill: &SurfaceFill, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_surface_fill(&mut **self.0.borrow_mut(), rect, fill, z_index, key)
+        }
+        fn push_border_rect(&mut self, rect: RectF, color: Color, border_width: f32, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_border_rect(&mut **self.0.borrow_mut(), rect, color, border_width, z_index, key)
+        }
+        fn push_rounded_rect(&mut self, rect: RectF, color: Color, corners: RoundedCorners, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_rounded_rect(&mut **self.0.borrow_mut(), rect, color, corners, z_index, key)
+        }
+        fn push_border_rounded_rect(
+            &mut self,
+            rect: RectF,
+            color: Color,
+            border_width: f32,
+            corners: RoundedCorners,
+            z_index: ZIndex,
+            key: Option<SceneNodeKey>,
+        ) {
+            PaintSink::push_border_rounded_rect(&mut **self.0.borrow_mut(), rect, color, border_width, corners, z_index, key)
+        }
+        fn push_shadow(
+            &mut self,
+            shape_rect: RectF,
+            shape_radius: f32,
+            mode: ShadowMode,
+            offset: (f32, f32),
+            spread: f32,
+            blur_radius: f32,
+            color: Color,
+            z_index: ZIndex,
+            key: Option<SceneNodeKey>,
+        ) {
+            PaintSink::push_shadow(&mut **self.0.borrow_mut(), shape_rect, shape_radius, mode, offset, spread, blur_radius, color, z_index, key)
+        }
+        fn push_gradient_rect(&mut self, rect: RectF, radius: f32, gradient: &GradientDef, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_gradient_rect(&mut **self.0.borrow_mut(), rect, radius, gradient, z_index, key)
+        }
+        fn push_color_picker_sv(&mut self, rect: RectF, hue: f32, radius: f32, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_color_picker_sv(&mut **self.0.borrow_mut(), rect, hue, radius, z_index, key)
+        }
+        fn push_radial_gauge(
+            &mut self,
+            rect: RectF,
+            fill: f32,
+            thickness: f32,
+            track_color: Color,
+            fill_color: Color,
+            fill_color_negative: Color,
+            start_angle: f32,
+            sweep_angle: f32,
+            origin_fill: f32,
+            mode: u32,
+            fill_style: u32,
+            zone_count: u32,
+            zones: [(f32, f32, [f32; 4]); 4],
+            major_divisions: u32,
+            minor_per_major: u32,
+            tick_length_major: f32,
+            tick_length_minor: f32,
+            tick_color: [f32; 4],
+            z_index: ZIndex,
+            key: Option<SceneNodeKey>,
+        ) {
+            PaintSink::push_radial_gauge(
+                &mut **self.0.borrow_mut(),
+                rect,
+                fill,
+                thickness,
+                track_color,
+                fill_color,
+                fill_color_negative,
+                start_angle,
+                sweep_angle,
+                origin_fill,
+                mode,
+                fill_style,
+                zone_count,
+                zones,
+                major_divisions,
+                minor_per_major,
+                tick_length_major,
+                tick_length_minor,
+                tick_color,
+                z_index,
+                key,
+            )
+        }
+        fn push_circle(&mut self, center: crate::core::math::Point, radius: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_circle(&mut **self.0.borrow_mut(), center, radius, color, z_index, key)
+        }
+        fn push_ellipse(
+            &mut self,
+            center: crate::core::math::Point,
+            radii: crate::core::math::Point,
+            color: Color,
+            z_index: ZIndex,
+            key: Option<SceneNodeKey>,
+        ) {
+            PaintSink::push_ellipse(&mut **self.0.borrow_mut(), center, radii, color, z_index, key)
+        }
+        fn push_path(&mut self, path: crate::renderer::path::Path, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_path(&mut **self.0.borrow_mut(), path, color, z_index, key)
+        }
+        fn push_path_with_fill_rule(
+            &mut self,
+            path: crate::renderer::path::Path,
+            rule: FillRule,
+            color: Color,
+            z_index: ZIndex,
+            key: Option<SceneNodeKey>,
+        ) -> Result<(), PathFillError> {
+            PaintSink::push_path_with_fill_rule(&mut **self.0.borrow_mut(), path, rule, color, z_index, key)
+        }
+        fn push_stroked_path(
+            &mut self,
+            _path: crate::renderer::path::Path,
+            _stroke: crate::renderer::path::StrokeParams,
+            _color: Color,
+            _z_index: ZIndex,
+            _key: Option<SceneNodeKey>,
+        ) {
+            PaintSink::push_stroked_path(&mut **self.0.borrow_mut(), _path, _stroke, _color, _z_index, _key)
+        }
+        fn push_gradient_stroked_path(
+            &mut self,
+            _path: crate::renderer::path::Path,
+            _stroke: crate::renderer::path::StrokeParams,
+            _gradient: PathGradient,
+            _z_index: ZIndex,
+            _key: Option<SceneNodeKey>,
+        ) -> Result<(), PathGradientError> {
+            PaintSink::push_gradient_stroked_path(&mut **self.0.borrow_mut(), _path, _stroke, _gradient, _z_index, _key)
+        }
+        fn push_icon(&mut self, definition: &crate::core::icon::IconDefinition, x: f32, y: f32, size: f32, color: Color, z_index: ZIndex) {
+            PaintSink::push_icon(&mut **self.0.borrow_mut(), definition, x, y, size, color, z_index)
+        }
+        fn push_rect_mesh(&mut self, rects: &[RectF], color: Color, z_index: ZIndex) {
+            PaintSink::push_rect_mesh(&mut **self.0.borrow_mut(), rects, color, z_index)
+        }
+        fn push_text_with_backgrounds(
+            &mut self,
+            run: &GlyphRun,
+            x: f32,
+            y: f32,
+            color: Color,
+            backgrounds: Vec<TextBackgroundSpan>,
+            z_index: ZIndex,
+            key: Option<SceneNodeKey>,
+        ) {
+            PaintSink::push_text_with_backgrounds(&mut **self.0.borrow_mut(), run, x, y, color, backgrounds, z_index, key)
+        }
+        fn push_image(&mut self, rect: RectF, texture_id: u64, uv_rect: RectF, tint: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_image(&mut **self.0.borrow_mut(), rect, texture_id, uv_rect, tint, z_index, key)
+        }
+        fn push_admitted_image(
+            &mut self,
+            _rect: RectF,
+            _binding: &crate::renderer::image_binding::ImageBinding,
+            _uv_rect: RectF,
+            _tint: Color,
+            _z_index: ZIndex,
+            _key: Option<SceneNodeKey>,
+        ) {
+            PaintSink::push_admitted_image(&mut **self.0.borrow_mut(), _rect, _binding, _uv_rect, _tint, _z_index, _key)
+        }
+        fn push_admitted_surface_fill(
+            &mut self,
+            rect: RectF,
+            fill: &SurfaceFill<crate::renderer::image_binding::ImageBinding>,
+            z_index: ZIndex,
+            key: Option<SceneNodeKey>,
+        ) {
+            PaintSink::push_admitted_surface_fill(&mut **self.0.borrow_mut(), rect, fill, z_index, key)
+        }
+        fn push_target_bound_image(
+            &mut self,
+            _rect: RectF,
+            _presentation_id: crate::renderer::CustomRenderPresentationId,
+            _uv_rect: RectF,
+            _tint: Color,
+            _z_index: ZIndex,
+            _key: Option<SceneNodeKey>,
+        ) {
+            PaintSink::push_target_bound_image(&mut **self.0.borrow_mut(), _rect, _presentation_id, _uv_rect, _tint, _z_index, _key)
+        }
+        fn push_line(
+            &mut self,
+            a: crate::core::math::Point,
+            b: crate::core::math::Point,
+            width: f32,
+            color: Color,
+            z_index: ZIndex,
+            key: Option<SceneNodeKey>,
+        ) {
+            PaintSink::push_line(&mut **self.0.borrow_mut(), a, b, width, color, z_index, key)
+        }
+        fn push_polyline(&mut self, points: Vec<crate::core::math::Point>, width: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_polyline(&mut **self.0.borrow_mut(), points, width, color, z_index, key)
+        }
+        fn push_luminous_contour(
+            &mut self,
+            points: Arc<[Point]>,
+            core_width: f32,
+            color: Color,
+            appearance: LuminousContourAppearance,
+            fronts: LuminousContourFronts,
+            z_index: ZIndex,
+            key: Option<SceneNodeKey>,
+        ) -> Result<(), LuminousContourError> {
+            PaintSink::push_luminous_contour(&mut **self.0.borrow_mut(), points, core_width, color, appearance, fronts, z_index, key)
+        }
+        fn set_current_painting_widget(&mut self, widget_id: u64) {
+            PaintSink::set_current_painting_widget(&mut **self.0.borrow_mut(), widget_id)
+        }
+        fn clear_current_painting_widget(&mut self) {
+            PaintSink::clear_current_painting_widget(&mut **self.0.borrow_mut())
+        }
+        #[cfg(debug_assertions)]
+        fn push_text_probe(&mut self, position: (f32, f32), text: &str, font_size: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>) {
+            PaintSink::push_text_probe(&mut **self.0.borrow_mut(), position, text, font_size, color, z_index, key)
+        }
+    }
+}
+
+fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, output: &std::cell::RefCell<&mut SceneBuilder>) {
     // Get node
     let node = match cx.tree.node(node_id) {
         Some(n) => n,
@@ -7092,12 +7529,21 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
                 continue;
             }
         }
-        if let Some(member) = member {
-            cx.scene.begin_control_subtree_member(member);
-        }
-        paint_node(child_id, cx, subtree_dirty);
-        if member.is_some() {
-            cx.scene.end_control_subtree_member();
+        if let Some((translation, lifted)) = cx.tree.document_tab_close_pose(child_id) {
+            let enclosing = std::mem::replace(&mut **output.borrow_mut(), SceneBuilder::with_scale_factor(cx.scale_factor));
+            paint_node(child_id, cx, subtree_dirty, output);
+            let current = std::mem::replace(&mut **output.borrow_mut(), enclosing).build();
+            #[cfg(debug_assertions)]
+            output.borrow_mut().extend_retained_key_widget_map(current.key_widget_map());
+            output.borrow_mut().push_document_tab_fragment(current.root.into(), member, translation, lifted);
+        } else {
+            if let Some(member) = member {
+                cx.scene.begin_control_subtree_member(member);
+            }
+            paint_node(child_id, cx, subtree_dirty, output);
+            if member.is_some() {
+                cx.scene.end_control_subtree_member();
+            }
         }
     }
 

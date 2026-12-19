@@ -1878,3 +1878,20 @@ same owner update before publication. Structural success does not
 promise rollback of separate action-binding failures or external
 effects. Application records, views, drafts and replacement selection
 remain application-owned. No source conformance is asserted here.
+
+## 29. Toolbar recipes and admitted scoped child owners — 2026-12-12
+
+**Status: Binding, additive to sections 11, 12 and 24.** HAL-419 section 7
+specifies the sealed toolbar and toolbar_group recipes and opt-in capture
+wrappers. Their outer roots use the existing installer, including reserved
+root slots. Complete ordinary Toolbar infrastructure and child output are
+ready before success. Existing candidate-only cleanup and checked whole
+replacement remain the sole structural owners.
+
+For exactly these recipes, section 12's containing-Flex wording additionally
+admits the actual private ToolbarStrip and the actual ToolbarGroup as the
+supplied MountScope's direct parent. Tuple/build output, synchronous single
+consumption, construction borrow, order and returned-error propagation are
+unchanged. No synthetic Flex wrapper, public tree/parent capability, generic
+arbitrary-container installer, stored App capability or second runtime is
+introduced. Legacy direct construction and all existing recipes remain valid.

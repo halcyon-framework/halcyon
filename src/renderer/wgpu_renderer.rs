@@ -4295,7 +4295,7 @@ impl WgpuRenderer {
                 border_color,
                 rect_center,
                 rect_half_size,
-                radius,
+                radii,
                 border_width,
             } = &prim.data
             {
@@ -4311,7 +4311,7 @@ impl WgpuRenderer {
                     border_color:   bc,
                     rect_center:    center,
                     rect_half_size: half,
-                    radius:         *radius,
+                    radii:          *radii,
                     border_width:   *border_width,
                 };
 

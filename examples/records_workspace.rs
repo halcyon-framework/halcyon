@@ -1,18 +1,27 @@
-//! Retained document and view navigation (HAL-420). No persistence or recovery.
-//! Run with `cargo run --locked --example records_workspace`.
+// Retained records, views and qualified command composition (HAL-419/420).
+// No persistence or recovery.
+// Run with `cargo run --locked --example records_workspace`.
 
-use halcyon::{
+use halcyon as records_framework;
+use records_framework::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
-        composition::{MountedDocumentTabs, build, document_tabs, flex, mount, replace_single_child, widget},
+        composition::{
+            MountedDocumentTabs, PopoverHandle, PopoverStatus, build, document_tabs, flex, mount, open_popover, panel, replace_single_child, toolbar,
+            toolbar_group, widget,
+        },
         icon::IconId,
-        layout::{Axis, EdgeInsets, FlexParams},
+        layout::{Alignment, Axis, EdgeInsets, FlexParams},
         theme::{DensityMode, Theme},
         widget_tree::{WidgetHandle, WidgetTree},
     },
     model::{
+        dropdown_menu::dropdown_menu_handle,
         form_binder::{FormBinder, ValueSlot},
-        tab_bar::{TabBarSink, tab_bar_sink},
+        menu_item::MenuItem,
+        menu_model::MenuModel,
+        selection_resolver::{CommittedValue, OptionId},
+        tab_bar::{TabBarSink, TabReorderRequest, TabReorderSink, tab_bar_sink, tab_reorder_sink},
     },
     prelude::{Button, Flex, Label, TextField},
     runtime::actions::{
@@ -21,12 +30,25 @@ use halcyon::{
     },
     widgets::{
         TabBar, TabDisplay, TabEntries, TabEntry, TabId,
+        button::ButtonPresentation,
+        combo_box::ComboBox,
+        dropdown_menu::DropdownMenu,
         segmented_control::{Segment, SegmentedControl},
+        toolbar::{Toolbar, ToolbarGroup, ToolbarGroupBoundary, ToolbarOverflow},
     },
 };
+use std::{cell::RefCell as IntentCell, rc::Rc as IntentOwner};
 
 const CLOSE: ActionKey<()> = ActionKey::unit(ActionId(7201));
-const ACTIONS: &[ActionDefinition] = &[CLOSE.definition("records.close", "Close record", "Close this exact record; unsaved drafts refuse", "Records")];
+const APPLY_DRAFT: ActionKey<()> = ActionKey::unit(ActionId(7202));
+const ACTIONS: &[ActionDefinition] = &[
+    CLOSE
+        .definition("records.close", "Close record", "Close this exact record; unsaved drafts refuse", "Records")
+        .with_icon(IconId::CLOSE),
+    APPLY_DRAFT
+        .definition("records.apply-draft", "Apply draft", "Apply the current record's draft", "Records")
+        .with_icon(IconId::CHECK),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RecordId(u32);
@@ -38,6 +60,11 @@ struct CommandCategory(usize);
 struct PaletteCategory(usize);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ToolMode(usize);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InspectionDetail {
+    Summary,
+    Full,
+}
 
 const VIEWS: &[&str] = &["Details", "Notes", "History", "Links", "Activity", "Metadata", "References", "Preview"];
 
@@ -73,12 +100,13 @@ enum Command {
 }
 
 struct Values {
-    form:     FormBinder,
-    draft:    ValueSlot<String>,
-    command:  ValueSlot<Command>,
-    commands: ValueSlot<CommandCategory>,
-    palette:  ValueSlot<PaletteCategory>,
-    tool:     ValueSlot<ToolMode>,
+    form:       FormBinder,
+    draft:      ValueSlot<String>,
+    command:    ValueSlot<Command>,
+    commands:   ValueSlot<CommandCategory>,
+    palette:    ValueSlot<PaletteCategory>,
+    tool:       ValueSlot<ToolMode>,
+    inspection: ValueSlot<InspectionDetail>,
 }
 impl Values {
     fn new() -> Self {
@@ -89,62 +117,117 @@ impl Values {
             commands: form.slot(),
             palette: form.slot(),
             tool: form.slot(),
+            inspection: form.slot(),
             form,
         }
     }
 }
 
+struct BandControls {
+    record_group:  WidgetHandle<ToolbarGroup>,
+    options_group: WidgetHandle<ToolbarGroup>,
+    apply:         WidgetHandle<Button>,
+    close:         WidgetHandle<Button>,
+    details:       WidgetHandle<Button>,
+    inspection:    WidgetHandle<ComboBox>,
+    split_apply:   WidgetHandle<Button>,
+    related:       WidgetHandle<DropdownMenu>,
+}
+
+struct CommandBand {
+    toolbar:  WidgetHandle<Toolbar>,
+    controls: BandControls,
+}
+
+struct DetailsIntent {
+    category: CommandCategory,
+    anchor:   WidgetHandle<Button>,
+}
+type DetailsRequests = IntentOwner<IntentCell<Option<DetailsIntent>>>;
+
+struct GroupDetails {
+    handle:   PopoverHandle,
+    form:     FormBinder,
+    note:     ValueSlot<String>,
+    category: CommandCategory,
+}
+
 struct Mounted {
-    documents: MountedDocumentTabs,
-    views:     MountedDocumentTabs,
-    body:      WidgetHandle<Flex>,
-    slot:      WidgetHandle<Flex>,
-    editor:    WidgetHandle<Flex>,
-    status:    WidgetHandle<Label>,
+    documents:    MountedDocumentTabs,
+    views:        MountedDocumentTabs,
+    body:         WidgetHandle<Flex>,
+    slot:         WidgetHandle<Flex>,
+    editor:       WidgetHandle<Flex>,
+    status:       WidgetHandle<Label>,
+    layout:       WidgetHandle<Flex>,
+    header:       WidgetHandle<Flex>,
+    deck:         WidgetHandle<Flex>,
+    footer:       WidgetHandle<Flex>,
+    category:     WidgetHandle<TabBar>,
+    band_slot:    WidgetHandle<Flex>,
+    band:         CommandBand,
+    pinned_strip: WidgetHandle<Toolbar>,
+    pinned_apply: WidgetHandle<Button>,
+    application:  WidgetHandle<DropdownMenu>,
+    inspection:   WidgetHandle<Label>,
 }
 
 struct RecordsWorkspace {
-    records:          Vec<Record>,
-    closed:           Vec<Record>,
-    active:           Option<RecordId>,
-    next_id:          u32,
-    command_category: CommandCategory,
-    palette_category: PaletteCategory,
-    tool_mode:        ToolMode,
-    values:           Values,
-    document_sink:    TabBarSink,
-    view_sink:        TabBarSink,
-    root:             Option<WidgetHandle<Flex>>,
-    mounted:          Option<Mounted>,
-    provider:         Option<ActionProviderId>,
-    tabs_dirty:       bool,
-    content_dirty:    bool,
-    readout_dirty:    bool,
-    dark:             bool,
-    notice:           String,
+    records:           Vec<Record>,
+    closed:            Vec<Record>,
+    active:            Option<RecordId>,
+    next_id:           u32,
+    command_category:  CommandCategory,
+    palette_category:  PaletteCategory,
+    tool_mode:         ToolMode,
+    values:            Values,
+    document_sink:     TabBarSink,
+    reorder_sink:      TabReorderSink,
+    view_sink:         TabBarSink,
+    category_sink:     TabBarSink,
+    inspection_detail: InspectionDetail,
+    group_notes:       [String; 2],
+    details_intent:    DetailsRequests,
+    group_details:     Option<GroupDetails>,
+    root:              Option<WidgetHandle<Flex>>,
+    mounted:           Option<Mounted>,
+    provider:          Option<ActionProviderId>,
+    tabs_dirty:        bool,
+    content_dirty:     bool,
+    readout_dirty:     bool,
+    actions_dirty:     bool,
+    dark:              bool,
+    notice:            String,
 }
 
 impl RecordsWorkspace {
     fn new() -> Self {
         Self {
-            records:          vec![Record::new(1), Record::new(2)],
-            closed:           Vec::new(),
-            active:           Some(RecordId(1)),
-            next_id:          3,
-            command_category: CommandCategory(0),
-            palette_category: PaletteCategory(0),
-            tool_mode:        ToolMode(0),
-            values:           Values::new(),
-            document_sink:    tab_bar_sink(),
-            view_sink:        tab_bar_sink(),
-            root:             None,
-            mounted:          None,
-            provider:         None,
-            tabs_dirty:       true,
-            content_dirty:    false,
-            readout_dirty:    true,
-            dark:             false,
-            notice:           "Ready".into(),
+            records:           vec![Record::new(1), Record::new(2)],
+            closed:            Vec::new(),
+            active:            Some(RecordId(1)),
+            next_id:           3,
+            command_category:  CommandCategory(0),
+            palette_category:  PaletteCategory(0),
+            tool_mode:         ToolMode(0),
+            values:            Values::new(),
+            document_sink:     tab_bar_sink(),
+            reorder_sink:      tab_reorder_sink(),
+            view_sink:         tab_bar_sink(),
+            category_sink:     tab_bar_sink(),
+            inspection_detail: InspectionDetail::Summary,
+            group_notes:       [String::new(), String::new()],
+            details_intent:    IntentOwner::new(IntentCell::new(None)),
+            group_details:     None,
+            root:              None,
+            mounted:           None,
+            provider:          None,
+            tabs_dirty:        true,
+            content_dirty:     false,
+            readout_dirty:     true,
+            actions_dirty:     true,
+            dark:              false,
+            notice:            "Ready".into(),
         }
     }
 
@@ -189,7 +272,7 @@ impl RecordsWorkspace {
         bar
     }
 
-    fn editor(&self) -> impl halcyon::core::composition::Mount<Output = (WidgetHandle<Flex>, ())> + use<> {
+    fn editor(&self) -> impl records_framework::core::composition::Mount<Output = (WidgetHandle<Flex>, ())> + use<> {
         let record = self.active_record();
         let heading = record.map_or_else(|| "No open record".into(), |record| format!("{} / {}", record.caption, VIEWS[record.view.0 as usize]));
         let committed = record.map_or_else(String::new, |record| format!("Committed: {}", record.committed));
@@ -212,43 +295,262 @@ impl RecordsWorkspace {
         .capture()
     }
 
-    fn initialize(&mut self, tree: &mut WidgetTree, app: &mut halcyon::core::app::AppContext, provider: ActionProviderId) {
-        let mut bar = TabBar::new(self.document_sink.clone());
+    fn current_exposure(provider: &ActionProviderId, key: ActionKey<()>) -> ActionExposure {
+        ActionExposure::new(key.request(()), ActionTarget::current_subject(provider.clone()))
+    }
+
+    fn menu_item(id: u32, label: &str) -> MenuItem {
+        MenuItem::ActionRow {
+            id,
+            label: label.into(),
+            icon: None,
+            shortcut: None,
+            disabled: false,
+            submenu: None,
+        }
+    }
+
+    // One application allocation for both authored Toolbar axes.
+    fn band_extent(theme: &Theme) -> f32 {
+        2.0 * theme.geometry.button.height + 2.0 * theme.spacing.xs + theme.spacing.s + theme.scrollbar_geom.thickness + theme.scrollbar_geom.hit_expansion
+    }
+
+    fn command_band(
+        &self,
+        category: CommandCategory,
+        theme: &Theme,
+    ) -> impl records_framework::core::composition::Mount<Output = (WidgetHandle<Toolbar>, BandControls)> + use<> {
+        let axis = if category.0 == 0 { Axis::Horizontal } else { Axis::Vertical };
+        let spacing = theme.spacing.s;
+        let caption_gap = theme.spacing.xs;
+        let caption_params = if axis == Axis::Vertical {
+            FlexParams::fixed(2.0 * theme.geometry.button.height)
+        } else {
+            FlexParams::default()
+        };
+        let inspection = self.values.inspection.writer();
+        let mut combo = ComboBox::simple(vec!["Summary".into(), "Full".into()]);
+        combo.set_text_input_enabled(false);
+        let (option, caption) = match self.inspection_detail {
+            InspectionDetail::Summary => (0, "Summary"),
+            InspectionDetail::Full => (1, "Full"),
+        };
+        combo
+            .set_display_selection(Some(OptionId::from_raw(option)), caption.into())
+            .expect("authored inspection option");
+        combo.set_on_committed(move |value| {
+            if let CommittedValue::ExistingOption(id) = value {
+                inspection.set(if *id == OptionId::from_raw(1) { InspectionDetail::Full } else { InspectionDetail::Summary });
+            }
+        });
+        let (related, _) = dropdown_menu_handle();
+        toolbar(
+            Toolbar::new()
+                .with_axis(axis)
+                .with_cross_alignment(if axis == Axis::Vertical { Alignment::Start } else { Alignment::Center })
+                .with_overflow(ToolbarOverflow::Scroll)
+                .with_padding(EdgeInsets::all(caption_gap))
+                .with_group_spacing(spacing),
+            build(move |scope| {
+                let group_layout = || {
+                    if axis == Axis::Horizontal {
+                        Flex::column().with_spacing(caption_gap).with_align_items(Alignment::Start)
+                    } else {
+                        Flex::row().with_spacing(spacing).with_align_items(Alignment::Center)
+                    }
+                };
+                let (record_group, (((), (apply, close, details)),)) = scope.mount(
+                    toolbar_group(
+                        ToolbarGroup::with_axis(Axis::Horizontal),
+                        (flex(
+                            group_layout(),
+                            (
+                                widget(Label::new("Record")).with_flex(caption_params),
+                                flex(
+                                    Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
+                                    (
+                                        widget(Button::with_text("Apply draft")).capture(),
+                                        widget(
+                                            Button::with_text("Close current")
+                                                .try_with_presentation(ButtonPresentation::Text)
+                                                .expect("standalone Close"),
+                                        )
+                                        .capture(),
+                                        widget(Button::with_text("Group details")).capture(),
+                                    ),
+                                ),
+                            ),
+                        ),),
+                    )
+                    .capture(),
+                )?;
+                let (options_group, (((), ((), inspection, (split_apply, related))),)) = scope.mount(
+                    toolbar_group(
+                        ToolbarGroup::with_axis(Axis::Horizontal).with_boundary(ToolbarGroupBoundary::Divider),
+                        (flex(
+                            group_layout(),
+                            (
+                                widget(Label::new("Options")).with_flex(caption_params),
+                                flex(
+                                    Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
+                                    (
+                                        widget(Label::new("Inspection detail")),
+                                        widget(combo).capture(),
+                                        flex(
+                                            Flex::row().with_spacing(caption_gap).with_align_items(Alignment::Center),
+                                            (
+                                                widget(
+                                                    Button::with_text("Apply draft")
+                                                        .try_with_presentation(ButtonPresentation::Text)
+                                                        .expect("standalone split default"),
+                                                )
+                                                .capture(),
+                                                widget(DropdownMenu::new(related, "Related actions")).capture(),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),),
+                    )
+                    .capture(),
+                )?;
+                Ok(BandControls {
+                    record_group,
+                    options_group,
+                    apply,
+                    close,
+                    details,
+                    inspection,
+                    split_apply,
+                    related,
+                })
+            }),
+        )
+        .with_flex(FlexParams::flexible(1.0))
+        .capture()
+    }
+
+    fn enroll_band(
+        tree: &mut WidgetTree,
+        app: &mut records_framework::core::app::AppContext,
+        provider: &ActionProviderId,
+        band: &BandControls,
+        category: CommandCategory,
+        details: &DetailsRequests,
+    ) {
+        for handle in [&band.apply, &band.split_apply] {
+            app.bind_action_button_handle(tree, handle, Self::current_exposure(provider, APPLY_DRAFT))
+                .expect("new Apply mount enrolled once");
+        }
+        app.bind_action_button_handle(tree, &band.close, Self::current_exposure(provider, CLOSE))
+            .expect("new current Close enrolled once");
+        app.set_action_dropdown_bindings_handle(
+            tree,
+            &band.related,
+            vec![Self::menu_item(1, "Close current")],
+            vec![(1, Self::current_exposure(provider, CLOSE))],
+        )
+        .expect("new independent Related menu enrolled once");
+        let requests = details.clone();
+        let anchor = band.details.clone();
+        tree.update_widget(&band.details, |button, _| {
+            button.on_click = Some(Box::new(move || {
+                *requests.borrow_mut() = Some(DetailsIntent {
+                    category,
+                    anchor: anchor.clone(),
+                })
+            }));
+        })
+        .expect("opening intent captures this exact ordinary anchor once");
+    }
+
+    fn document_close() -> Button {
+        Button::with_text("Close record")
+            .try_with_presentation(ButtonPresentation::Icon)
+            .expect("named standalone Close")
+            .with_inline_chrome()
+    }
+
+    fn initialize(&mut self, tree: &mut WidgetTree, app: &mut records_framework::core::app::AppContext, provider: ActionProviderId) {
+        let mut bar = TabBar::new(self.document_sink.clone()).with_reorder_sink(self.reorder_sink.clone());
         bar.set_entries(self.entries());
         bar.set_active_tab(self.active.map(|id| TabId(id.0)));
-        let close_buttons = self
-            .records
-            .iter()
-            .map(|record| (TabId(record.id.0), Button::with_text("×").with_padding(5.0)))
-            .collect();
+        let close_buttons = self.records.iter().map(|record| (TabId(record.id.0), Self::document_close())).collect();
         let documents = document_tabs(bar, close_buttons).expect("authored Close membership");
         let views = document_tabs(self.views(), Vec::new()).expect("ordinary vertical view strip");
         let add = self.values.command.writer();
         let reopen = self.values.command.writer();
         let theme = self.values.command.writer();
-        let commands = self.values.commands.writer();
         let palette = self.values.palette.writer();
         let tool = self.values.tool.writer();
+        let mut category = TabBar::new(self.category_sink.clone());
+        category.set_entries(TabEntries::try_new(vec![TabEntry::new(TabId(0), "Edit"), TabEntry::new(TabId(1), "Inspect")]).expect("command categories"));
+        category.set_active_tab(Some(TabId(self.command_category.0 as u32)));
+        let band = self.command_band(self.command_category, &app.theme);
+        let band_extent = Self::band_extent(&app.theme);
+        let spacing = app.theme.spacing.s;
+        let padding = app.theme.spacing.xs;
+        let pinned_extent = 4.0 * app.theme.geometry.button.height;
+        let (application, _) = dropdown_menu_handle();
         let editor = self.editor();
         let root = tree.resolve_widget(self.root.as_ref().expect("mounted owner")).expect("live workspace owner");
-        let mounted = mount(
+        let (layout, mounted) = mount(
             tree,
             root,
             flex(
-                Flex::column().with_spacing(10.0),
+                Flex::column().with_spacing(spacing).with_align_items(Alignment::Stretch),
                 build(move |scope| {
-                    scope.mount(flex(
-                        Flex::row().with_spacing(8.0).with_wrap(),
-                        (
-                            widget(Button::with_text("Add").on_click(move || add.set(Command::Add))),
-                            widget(Button::with_text("Reopen").on_click(move || reopen.set(Command::Reopen))),
-                            widget(Button::with_text("Light / Dark").on_click(move || theme.set(Command::Theme))),
-                        ),
-                    ))?;
-                    let documents = scope.mount(documents.with_flex(FlexParams::fixed(42.0)))?;
+                    let (header, (application, (), (), (pinned_strip, ((), pinned_apply)), ())) = scope.mount(
+                        flex(
+                            Flex::row().with_spacing(spacing).with_align_items(Alignment::Center).with_wrap(),
+                            (
+                                widget(DropdownMenu::new(application, "Application"))
+                                    .with_flex(FlexParams::fixed(120.0))
+                                    .capture(),
+                                widget(Button::with_text("Add").on_click(move || add.set(Command::Add))),
+                                widget(Button::with_text("Reopen").on_click(move || reopen.set(Command::Reopen))),
+                                toolbar(
+                                    Toolbar::new()
+                                        .with_axis(Axis::Horizontal)
+                                        .with_padding(EdgeInsets::all(padding))
+                                        .with_group_spacing(spacing),
+                                    (
+                                        widget(Label::new("Pinned")),
+                                        widget(
+                                            Button::with_text("Apply draft")
+                                                .try_with_presentation(ButtonPresentation::Icon)
+                                                .expect("named standalone pinned Apply"),
+                                        )
+                                        .capture(),
+                                    ),
+                                )
+                                .with_flex(FlexParams::fixed(pinned_extent))
+                                .capture(),
+                                widget(Button::with_text("Light / Dark").on_click(move || theme.set(Command::Theme))),
+                            ),
+                        )
+                        .capture(),
+                    )?;
+                    let (deck, (category, (band_slot, (band_toolbar, band_controls)))) = scope.mount(
+                        flex(
+                            Flex::column().with_spacing(0.0).with_align_items(Alignment::Stretch),
+                            build(move |scope| {
+                                let category = scope.mount(widget(category).capture())?;
+                                let band = scope.mount(
+                                    flex(Flex::column().with_align_items(Alignment::Stretch), build(move |scope| scope.mount(band)))
+                                        .with_flex(FlexParams::fixed(band_extent))
+                                        .capture(),
+                                )?;
+                                Ok((category, band))
+                            }),
+                        )
+                        .capture(),
+                    )?;
+                    let documents = scope.mount(documents)?;
                     let (body, (views, (slot, editor))) = scope.mount(
                         flex(
-                            Flex::row().with_spacing(16.0),
+                            Flex::row().with_spacing(spacing),
                             (
                                 views.with_flex(FlexParams::fixed(142.0)),
                                 flex(Flex::column(), build(move |scope| scope.mount(editor).map(|(editor, ())| editor)))
@@ -259,44 +561,96 @@ impl RecordsWorkspace {
                         .with_flex(FlexParams::flexible(1.0))
                         .capture(),
                     )?;
-                    scope.mount(flex(
-                        Flex::row().with_spacing(10.0).with_wrap(),
-                        (
-                            widget(Label::new("Commands")),
-                            widget(
-                                SegmentedControl::new(vec![Segment::new("Edit"), Segment::new("Inspect")], 0)
-                                    .on_change(move |index| commands.set(CommandCategory(index))),
-                            ),
-                            widget(Label::new("Palette")),
-                            widget(
-                                SegmentedControl::new(vec![Segment::new("Basic"), Segment::new("Extra")], 0)
-                                    .on_change(move |index| palette.set(PaletteCategory(index))),
-                            ),
-                        ),
-                    ))?;
-                    scope.mount(flex(
-                        Flex::row().with_spacing(10.0),
-                        (
-                            widget(Label::new("Tool")),
-                            widget(
-                                SegmentedControl::new(vec![Segment::new("Select"), Segment::new("Draw")], 0).on_change(move |index| tool.set(ToolMode(index))),
-                            ),
-                        ),
-                    ))?;
-                    let status = scope.mount(widget(Label::new("")).capture())?;
-                    Ok(Mounted {
+                    let (footer, (inspection, status)) = scope.mount(
+                        flex(
+                            Flex::column().with_spacing(padding),
+                            build(move |scope| {
+                                let ((), (), (), (), inspection) = scope.mount(flex(
+                                    Flex::row().with_spacing(spacing).with_align_items(Alignment::Center).with_wrap(),
+                                    (
+                                        widget(Label::new("Palette")),
+                                        widget(
+                                            SegmentedControl::new(vec![Segment::new("Basic"), Segment::new("Extra")], 0)
+                                                .on_change(move |index| palette.set(PaletteCategory(index))),
+                                        ),
+                                        widget(Label::new("Tool")),
+                                        widget(
+                                            SegmentedControl::new(vec![Segment::new("Select"), Segment::new("Draw")], 0)
+                                                .on_change(move |index| tool.set(ToolMode(index))),
+                                        ),
+                                        widget(Label::new("")).capture(),
+                                    ),
+                                ))?;
+                                let status = scope.mount(widget(Label::new("")).capture())?;
+                                Ok((inspection, status))
+                            }),
+                        )
+                        .capture(),
+                    )?;
+                    Ok((
                         documents,
                         views,
                         body,
                         slot,
                         editor,
                         status,
-                    })
+                        category,
+                        band_slot,
+                        CommandBand {
+                            toolbar:  band_toolbar,
+                            controls: band_controls,
+                        },
+                        pinned_strip,
+                        pinned_apply,
+                        application,
+                        inspection,
+                        header,
+                        deck,
+                        footer,
+                    ))
                 }),
             )
-            .with_flex(FlexParams::flexible(1.0)),
+            .with_flex(FlexParams::flexible(1.0))
+            .capture(),
         )
         .expect("ordinary retained records composition");
+        let (
+            documents,
+            views,
+            body,
+            slot,
+            editor,
+            status,
+            category,
+            band_slot,
+            band,
+            pinned_strip,
+            pinned_apply,
+            application,
+            inspection,
+            header,
+            deck,
+            footer,
+        ) = mounted;
+        let mounted = Mounted {
+            header,
+            deck,
+            footer,
+            documents,
+            views,
+            body,
+            slot,
+            editor,
+            status,
+            layout,
+            category,
+            band_slot,
+            band,
+            pinned_strip,
+            pinned_apply,
+            application,
+            inspection,
+        };
         for record in &self.records {
             let handle = mounted.documents.close_handle(TabId(record.id.0)).expect("declared Close");
             app.bind_action_button_handle(
@@ -306,43 +660,136 @@ impl RecordsWorkspace {
             )
             .expect("new Close enrolled once before publication");
         }
+        Self::enroll_band(tree, app, &provider, &mounted.band.controls, self.command_category, &self.details_intent);
+        app.bind_action_button_handle(tree, &mounted.pinned_apply, Self::current_exposure(&provider, APPLY_DRAFT))
+            .expect("persistent pinned Apply enrolled once");
+        app.set_action_dropdown_bindings_handle(
+            tree,
+            &mounted.application,
+            vec![Self::menu_item(1, "Apply draft"), Self::menu_item(2, "Close current")],
+            vec![
+                (1, Self::current_exposure(&provider, APPLY_DRAFT)),
+                (2, Self::current_exposure(&provider, CLOSE)),
+            ],
+        )
+        .expect("ordinary Application subset enrolled once");
+        let mut menu = MenuModel::new();
+        menu.add_title("Record", vec![Self::menu_item(1, "Apply draft"), Self::menu_item(2, "Close current")]);
+        menu.bind_action(1, Self::current_exposure(&provider, APPLY_DRAFT))
+            .expect("main Apply enrollment");
+        menu.bind_action(2, Self::current_exposure(&provider, CLOSE)).expect("main Close enrollment");
+        app.set_menu_model(menu);
         self.provider = Some(provider);
         self.mounted = Some(mounted);
         self.tabs_dirty = false;
     }
 
-    /// Drain the real TextField producer before every domain transition.
-    fn drain(&mut self, cx: &ScreenContext<'_>) -> Option<Command> {
-        let mut batch = (None, None, None, None, None);
+    /// A body can already be dismissed while its last producer value still
+    /// awaits settlement. Its captured category survives that tree retirement.
+    fn drain_group_note(&mut self, cx: &ScreenContext<'_>) {
+        if let Some(body) = &mut self.group_details {
+            let mut note = None;
+            body.form.bind(cx, |values| note = values.take(&body.note).expect("captured note form owner"));
+            if let Some(note) = note {
+                if self.group_notes[body.category.0] != note {
+                    self.group_notes[body.category.0] = note;
+                    self.readout_dirty = true;
+                }
+            }
+            if matches!(body.handle.status(), PopoverStatus::Closed(_)) {
+                self.group_details = None;
+            }
+        }
+    }
+
+    /// Direct typed actions drain only values belonging to their record
+    /// boundary. Other pending commands stay with the ordinary owner reducer.
+    fn drain_record_values(&mut self, cx: &ScreenContext<'_>) {
+        self.drain_group_note(cx);
+        let mut draft = None;
         self.values.form.bind(cx, |values| {
-            batch.0 = values.take(&self.values.draft).expect("draft form owner");
-            batch.1 = values.take(&self.values.command).expect("command form owner");
-            batch.2 = values.take(&self.values.commands).expect("category form owner");
-            batch.3 = values.take(&self.values.palette).expect("palette form owner");
-            batch.4 = values.take(&self.values.tool).expect("tool form owner");
+            draft = values.take(&self.values.draft).expect("draft form owner");
         });
-        if let Some(draft) = batch.0 {
+        if let Some(draft) = draft {
             if let Some(record) = self.records.iter_mut().find(|record| Some(record.id) == self.active) {
                 if record.draft != draft {
+                    let was_dirty = record.dirty();
                     record.draft = draft;
+                    self.actions_dirty |= was_dirty != record.dirty();
                     self.tabs_dirty = true;
                     self.readout_dirty = true;
                 }
             }
         }
+    }
+
+    fn drain(&mut self, cx: &ScreenContext<'_>) -> (Option<Command>, Option<CommandCategory>) {
+        self.drain_record_values(cx);
+        let mut batch = (None, None, None, None, None);
+        self.values.form.bind(cx, |values| {
+            batch.0 = values.take(&self.values.command).expect("command form owner");
+            batch.1 = values.take(&self.values.commands).expect("category form owner");
+            batch.2 = values.take(&self.values.palette).expect("palette form owner");
+            batch.3 = values.take(&self.values.tool).expect("tool form owner");
+            batch.4 = values.take(&self.values.inspection).expect("inspection form owner");
+        });
         if let Some(value) = batch.2 {
-            self.command_category = value;
-            self.readout_dirty = true;
-        }
-        if let Some(value) = batch.3 {
             self.palette_category = value;
             self.readout_dirty = true;
         }
-        if let Some(value) = batch.4 {
+        if let Some(value) = batch.3 {
             self.tool_mode = value;
             self.readout_dirty = true;
         }
-        batch.1
+        if let Some(value) = batch.4 {
+            if self.inspection_detail != value {
+                self.inspection_detail = value;
+                self.readout_dirty = true;
+            }
+        }
+        (batch.0, self.category_sink.take().map(|id| CommandCategory(id.0 as usize)).or(batch.1))
+    }
+
+    fn select_category(&mut self, category: CommandCategory, cx: &mut ScreenContext<'_>) {
+        if category.0 > 1 || self.command_category == category {
+            return;
+        }
+        let recipe = self.command_band(category, &cx.app.theme);
+        if let Some(mounted) = &mut self.mounted {
+            let Some(tree) = cx.tree.as_deref_mut() else {
+                return;
+            };
+            match replace_single_child(tree, &mounted.deck, &mounted.band_slot, &mounted.band.toolbar, recipe) {
+                Ok((toolbar, controls)) => {
+                    Self::enroll_band(tree, cx.app, self.provider.as_ref().expect("current provider"), &controls, category, &self.details_intent);
+                    mounted.band = CommandBand { toolbar, controls };
+                    tree.update_widget(&mounted.category, |bar, effects| {
+                        bar.set_active_tab(Some(TabId(category.0 as u32)));
+                        effects.invalidate_paint();
+                    })
+                    .expect("application owns the admitted category selection");
+                }
+                Err(error) => {
+                    self.notice = format!("Category change refused: {error}");
+                    self.readout_dirty = true;
+                    tree.update_widget(&mounted.category, |bar, effects| {
+                        bar.set_active_tab(Some(TabId(self.command_category.0 as u32)));
+                        effects.invalidate_paint();
+                    })
+                    .expect("retained category projection");
+                    return;
+                }
+            }
+        }
+        self.details_intent.borrow_mut().take(); // It cannot target the replacement anchor.
+        self.command_category = category;
+        self.readout_dirty = true;
+    }
+
+    fn publish_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        if std::mem::take(&mut self.actions_dirty) {
+            cx.invalidate_actions();
+        }
     }
 
     fn select_record(&mut self, id: RecordId) {
@@ -351,7 +798,31 @@ impl RecordsWorkspace {
             self.tabs_dirty = true;
             self.content_dirty = true;
             self.readout_dirty = true;
+            self.actions_dirty = true;
         }
+    }
+
+    fn reorder_records(&mut self, request: TabReorderRequest) {
+        if !self.records.iter().map(|record| TabId(record.id.0)).eq(request.order.iter().copied()) || request.before == Some(request.dragged) {
+            return;
+        }
+        let Some(from) = self.records.iter().position(|record| TabId(record.id.0) == request.dragged) else {
+            return;
+        };
+        let to = match request.before {
+            Some(id) => match self.records.iter().position(|record| TabId(record.id.0) == id) {
+                Some(index) => index,
+                None => return,
+            },
+            None => self.records.len(),
+        };
+        if to == from || to == from + 1 {
+            return;
+        }
+        let record = self.records.remove(from);
+        self.records.insert(if to > from { to - 1 } else { to }, record);
+        self.tabs_dirty = true;
+        self.readout_dirty = true;
     }
     fn select_view(&mut self, id: ViewId) {
         if (id.0 as usize) < VIEWS.len() {
@@ -381,6 +852,7 @@ impl RecordsWorkspace {
         self.notice = format!("Closed record {}", id.0);
         self.tabs_dirty = true;
         self.readout_dirty = true;
+        self.actions_dirty = true;
         true
     }
 
@@ -398,7 +870,7 @@ impl RecordsWorkspace {
             let added = keys
                 .iter()
                 .filter(|id| mounted.documents.close_handle(**id).is_none())
-                .map(|id| (*id, Button::with_text("×").with_padding(5.0)))
+                .map(|id| (*id, Self::document_close()))
                 .collect();
             let handles = mounted.documents.project(tree, entries, &keys, added).expect("checked record projection");
             for (id, handle) in handles {
@@ -437,17 +909,26 @@ impl RecordsWorkspace {
         }
         if self.readout_dirty {
             let active = self.records.iter().find(|record| Some(record.id) == self.active);
+            let inspection = match (active, self.inspection_detail) {
+                (None, _) => "No active record".into(),
+                (Some(record), InspectionDetail::Summary) => record.caption.clone(),
+                (Some(record), InspectionDetail::Full) => {
+                    format!("{} · {} · {}", record.caption, VIEWS[record.view.0 as usize], if record.dirty() { "dirty" } else { "clean" })
+                }
+            };
+            tree.set_label_text(&mounted.inspection, format!("Inspection: {inspection}"))
+                .expect("retained inspection readout");
             let status = format!(
-                "{} | record {:?} · view {:?} · command {} · palette {} · tool {}",
+                "{} · Record: {} · View: {} · Commands: {} · Palette: {} · Tool: {}",
                 self.notice,
-                self.active.map(|id| id.0),
-                active.map(|record| record.view.0),
+                self.active.map_or_else(|| "none".into(), |id| id.0.to_string()),
+                active.map_or_else(|| "none".into(), |record| record.view.0.to_string()),
                 self.command_category.0,
                 self.palette_category.0,
                 self.tool_mode.0
             );
             tree.set_label_text(&mounted.status, status).expect("live status");
-            tracing::info!(target: "records_workspace", active = ?self.active, records = ?self.records, command = ?self.command_category, palette = ?self.palette_category, tool = ?self.tool_mode, notice = %self.notice, "records workspace settled");
+            tracing::info!(target: "records_workspace", active = ?self.active, records = ?self.records, command = ?self.command_category, palette = ?self.palette_category, tool = ?self.tool_mode, inspection = ?self.inspection_detail, notes = ?self.group_notes, notice = %self.notice, "records workspace settled");
             self.readout_dirty = false;
         }
     }
@@ -456,7 +937,7 @@ impl RecordsWorkspace {
 impl Screen for RecordsWorkspace {
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         self.root = Some(
-            cx.mount(flex(Flex::column().with_padding(EdgeInsets::all(16.0)), ()).capture())
+            cx.mount(flex(Flex::column().with_padding(EdgeInsets::all(16.0)).with_align_items(Alignment::Stretch), ()).capture())
                 .expect("workspace root")
                 .0,
         );
@@ -468,41 +949,82 @@ impl Screen for RecordsWorkspace {
         ACTIONS
     }
     fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
-        if CLOSE.arguments(request).is_none() {
+        let apply = request.id() == APPLY_DRAFT.id();
+        if !apply && request.id() != CLOSE.id() {
             return ActionClaim::Absent;
         }
-        let Some(id) = subject.and_then(|subject| subject.value::<RecordId>()) else {
-            return ActionClaim::Rejected(ActionRefusal::AmbiguousSubject);
-        };
-        if !self.records.iter().any(|record| record.id == *id) {
-            return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
+        if (apply && APPLY_DRAFT.arguments(request).is_none()) || (!apply && CLOSE.arguments(request).is_none()) {
+            return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
         }
-        ActionClaim::present(ActionSubject::new(*id), ActionFacts::enabled())
+        let id = match subject {
+            Some(subject) => match subject.value::<RecordId>() {
+                Some(id) => *id,
+                None => return ActionClaim::Rejected(ActionRefusal::InvalidRequest),
+            },
+            None => match self.active {
+                Some(id) => id,
+                None => return ActionClaim::Rejected(ActionRefusal::BlockedContext),
+            },
+        };
+        let Some(record) = self.records.iter().find(|record| record.id == id) else {
+            return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
+        };
+        if apply && self.active != Some(id) {
+            return ActionClaim::Rejected(ActionRefusal::BlockedContext);
+        }
+        ActionClaim::present(
+            ActionSubject::new(id),
+            if apply && !record.dirty() {
+                ActionFacts::disabled(Some("No unsaved changes".into()))
+            } else {
+                ActionFacts::enabled()
+            },
+        )
     }
     fn execute_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
-        self.drain(cx);
+        self.drain_record_values(cx);
         // Direct typed invocation may execute before the Screen reducer.
         // Preserve the displayed record's view before an active Close.
         if let Some(id) = self.view_sink.take() {
             self.select_view(ViewId(id.0));
         }
-        if CLOSE.arguments(request).is_none() {
-            return ActionOutcome::Rejected(ActionRefusal::Absent);
-        }
-        let Some(id) = subject.value::<RecordId>().copied() else {
-            return ActionOutcome::Rejected(ActionRefusal::InvalidRequest);
+        let rejection = match self.evaluate_action(request, Some(subject)) {
+            ActionClaim::Absent => Some(ActionRefusal::Absent),
+            ActionClaim::Rejected(reason) => Some(reason),
+            ActionClaim::Present { facts, .. } => match facts.availability {
+                records_framework::runtime::actions::ActionAvailability::Enabled => None,
+                records_framework::runtime::actions::ActionAvailability::Disabled(reason) => Some(ActionRefusal::Disabled(reason)),
+                records_framework::runtime::actions::ActionAvailability::Hidden => Some(ActionRefusal::Hidden),
+            },
         };
-        let closed = self.close(id);
+        if let Some(reason) = rejection {
+            self.project(cx);
+            self.publish_actions(cx);
+            return ActionOutcome::Rejected(reason);
+        }
+        let id = *subject.value::<RecordId>().expect("qualified concrete subject");
+        let handled = if request.id() == APPLY_DRAFT.id() {
+            let record = self.records.iter_mut().find(|record| record.id == id).expect("revalidated active record");
+            record.committed.clone_from(&record.draft);
+            self.notice = format!("Applied draft to {}", record.caption);
+            self.tabs_dirty = true;
+            self.content_dirty = true;
+            self.readout_dirty = true;
+            self.actions_dirty = true;
+            true
+        } else {
+            self.close(id)
+        };
         self.project(cx);
-        cx.invalidate_actions();
-        if closed {
+        self.publish_actions(cx);
+        if handled {
             ActionOutcome::Handled
         } else {
             ActionOutcome::Rejected(ActionRefusal::Disabled(Some(self.notice.clone())))
         }
     }
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-        let command = self.drain(cx);
+        let (command, category) = self.drain(cx);
         if self.mounted.is_none() && self.root.is_some() {
             let provider = cx.action_provider().expect("ordinary Screen settlement provider");
             if let Some(tree) = cx.tree.as_deref_mut() {
@@ -514,6 +1036,9 @@ impl Screen for RecordsWorkspace {
         if let Some(id) = self.view_sink.take() {
             self.select_view(ViewId(id.0));
         }
+        if let Some(request) = self.reorder_sink.take() {
+            self.reorder_records(request);
+        }
         if let Some(id) = self.document_sink.take() {
             self.select_record(RecordId(id.0));
         }
@@ -523,12 +1048,14 @@ impl Screen for RecordsWorkspace {
                 self.next_id += 1;
                 self.tabs_dirty = true;
                 self.readout_dirty = true;
+                self.actions_dirty = true;
             }
             Some(Command::Reopen) => {
                 if let Some(record) = self.closed.pop() {
                     self.records.push(record);
                     self.tabs_dirty = true;
                     self.readout_dirty = true;
+                    self.actions_dirty = true;
                 }
             }
             Some(Command::Theme) => {
@@ -541,9 +1068,66 @@ impl Screen for RecordsWorkspace {
             }
             None => {}
         }
+        if let Some(category) = category {
+            self.select_category(category, cx);
+        }
         self.project(cx);
-        if command.is_some() {
-            cx.invalidate_actions();
+        self.publish_actions(cx);
+    }
+    fn update(&mut self, tree: &mut WidgetTree) {
+        // A closed body is retained until flush drains its final value.
+        let Some(intent) = self.details_intent.borrow_mut().take() else {
+            return;
+        };
+        if self.group_details.is_some() || intent.category != self.command_category {
+            return;
+        }
+        let Some(mounted) = &self.mounted else {
+            return;
+        };
+        if !tree
+            .resolve_widget(&intent.anchor)
+            .is_ok_and(|node| tree.resolve_widget(&mounted.band.controls.details) == Ok(node))
+        {
+            return;
+        }
+        let form = FormBinder::new();
+        let note: ValueSlot<String> = form.slot();
+        let writer = note.writer();
+        let mut input = TextField::new().with_text(&self.group_notes[intent.category.0]);
+        input.set_on_change(move |text| writer.set(text.to_owned()));
+        let category = if intent.category.0 == 0 { "Edit" } else { "Inspect" };
+        let body = flex(
+            Flex::row().with_align_items(Alignment::Start),
+            (panel(flex(
+                Flex::column().with_spacing(8.0).with_align_items(Alignment::Stretch),
+                (
+                    widget(Label::new(format!("{category} — Group note"))),
+                    widget(input).with_flex(FlexParams::fixed(34.0)),
+                    widget(Label::new("Saved in this category")),
+                ),
+            ))
+            .with_theme_border()
+            .with_flex(FlexParams {
+                grow:   0.0,
+                shrink: 1.0,
+                basis:  320.0,
+            }),),
+        );
+        match open_popover(tree, &intent.anchor, body) {
+            Ok((handle, _)) => {
+                self.group_details = Some(GroupDetails {
+                    handle,
+                    form,
+                    note,
+                    category: intent.category,
+                });
+                tracing::info!(target: "records_workspace", category, "Group details opened");
+            }
+            Err(error) => {
+                self.notice = format!("Group details refused: {error}");
+                self.readout_dirty = true;
+            }
         }
     }
     fn take_rebuild_flag(&mut self) -> bool {
@@ -555,7 +1139,7 @@ fn main() {
     tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
     App::new(
         AppConfig::new("Halcyon — Records Workspace")
-            .with_size(860.0, 560.0)
+            .with_size(1100.0, 850.0)
             .with_theme(Theme::light_with_density(DensityMode::Regular)),
     )
     .run(RecordsWorkspace::new());

@@ -2175,6 +2175,7 @@ pub(crate) struct GroupBoxRecipe {
 }
 
 pub(crate) struct TabBarRecipe {
+    pub selected_relief:      bool,
     pub rail:                 GradientDef,
     pub boundary:             Color,
     pub inactive:             TabBarFaceRecipe,
@@ -2672,6 +2673,7 @@ impl Theme {
         };
         Some(if self.is_dark {
             TabBarRecipe {
+                selected_relief:      false,
                 rail:                 vertical(0x292b2c, 0x2c2e2f),
                 boundary:             Color::from_hex(0x4b4e50),
                 inactive:             face(0x3a3d3f, 0x292b2c, 0x2d3031),
@@ -2684,6 +2686,7 @@ impl Theme {
             }
         } else {
             TabBarRecipe {
+                selected_relief:      true,
                 rail:                 vertical(0xe6e8e9, 0xe8eaeb),
                 boundary:             Color::from_hex(0xb5b9bc),
                 inactive:             face(0xc6cacd, 0xe3e5e6, 0xe8eaeb),
@@ -3201,6 +3204,43 @@ impl Theme {
         values
     }
     // Explicit material requests retain their existing companion chrome.
+    pub(crate) fn button_inline_appearance_values(
+        &self,
+        contract: &crate::core::appearance::ButtonAppearanceContract,
+    ) -> crate::core::appearance::ButtonAppearanceValues {
+        use crate::core::{
+            appearance::{AppearanceStroke, AppearanceSurface, ButtonAppearanceMetrics, ButtonAppearanceValues, ButtonPaintValues},
+            layout::Padding,
+        };
+        let paint = |surface, content_color, border| ButtonPaintValues {
+            surface: AppearanceSurface::Solid(surface),
+            radius: self.radii.s,
+            content_color,
+            underlay: None,
+            border,
+            overlay: None,
+        };
+        let edge = Some(AppearanceStroke {
+            color: self.colors.borders.default,
+            width: self.borders.b1,
+        });
+        let active = |surface| paint(surface, self.colors.typography.primary, edge.clone());
+        ButtonAppearanceValues {
+            metrics:  Some(ButtonAppearanceMetrics {
+                padding: Padding::symmetric(self.spacing.xxs, 0.0),
+            }),
+            resting:  Some(paint(Color::TRANSPARENT, self.colors.typography.primary, None)),
+            hovered:  Some(active(self.colors.controls.background_hover)),
+            pressed:  Some(active(self.colors.controls.background_pressed)),
+            disabled: Some(paint(Color::TRANSPARENT, self.colors.typography.muted, None)),
+            selected: contract.selection_owner().map(|_| active(self.colors.controls.background_pressed)),
+            focus:    Some(AppearanceStroke {
+                color: self.colors.borders.focus,
+                width: self.focus_ring.focused_width,
+            }),
+        }
+    }
+
     pub(crate) fn button_material_appearance_values(
         &self,
         contract: &crate::core::appearance::ButtonAppearanceContract,

@@ -599,6 +599,24 @@ impl ScrollArea {
         self.smooth.visual_offset().1 + self.active_layout_anchor.map_or(0.0, |anchor| anchor.tail_slack_y)
     }
 
+    pub(crate) fn composite_choice_window(&self) -> Option<crate::engines::cell_mechanics::CompositeChoiceWindow> {
+        if !self.sealed
+            || self.pending_layout_anchor.is_some()
+            || self.pending_horizontal_restore
+            || self.pending_vertical_restore
+            || self.has_pending_anchor_resolution()
+        {
+            return None;
+        }
+        let viewport = self.container_size;
+        let visual_y = self.visual_scroll_y();
+        [viewport.width, viewport.height]
+            .into_iter()
+            .all(|v| v.is_finite() && v > 0.0)
+            .then_some(crate::engines::cell_mechanics::CompositeChoiceWindow { viewport, visual_y })
+            .filter(|window| window.visual_y.is_finite())
+    }
+
     /// SPEC-HAL-352: Read-only owner-local snapshot used by WidgetTree before
     /// applying a live layout mutation.
     pub(crate) fn layout_anchor_request_snapshot(&self) -> Option<(f32, f32, Size)> {

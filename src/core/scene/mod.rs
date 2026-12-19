@@ -450,8 +450,12 @@ pub enum SceneNode {
     Rect(RectNode),
     /// Rectangle with border
     BorderRect(BorderRectNode),
+    /// Alternate ordinary border representation with independent corner radii.
+    BorderRectCorners(BorderRectCornersNode),
     /// Rectangle with rounded corners
     RoundedRect(RoundedRectNode),
+    /// Alternate ordinary rounded-fill representation with independent radii.
+    RoundedRectCorners(RoundedRectCornersNode),
     /// Text run with positioned glyphs
     Text(TextNode),
     /// Textured image quad
@@ -512,7 +516,9 @@ impl SceneNode {
             SceneNode::RetainedFragment(_) => None,
             SceneNode::Rect(n) => n.key,
             SceneNode::BorderRect(n) => n.key,
+            SceneNode::BorderRectCorners(n) => n.key,
             SceneNode::RoundedRect(n) => n.key,
+            SceneNode::RoundedRectCorners(n) => n.key,
             SceneNode::Text(n) => n.key,
             SceneNode::Image(n) => n.key,
             SceneNode::Clip(n) => n.key,
@@ -545,7 +551,9 @@ impl SceneNode {
             SceneNode::RetainedFragment(_) => SceneNodeKind::RetainedFragment,
             SceneNode::Rect(_) => SceneNodeKind::Rect,
             SceneNode::BorderRect(_) => SceneNodeKind::BorderRect,
+            SceneNode::BorderRectCorners(_) => SceneNodeKind::BorderRect,
             SceneNode::RoundedRect(_) => SceneNodeKind::RoundedRect,
+            SceneNode::RoundedRectCorners(_) => SceneNodeKind::RoundedRect,
             SceneNode::Text(_) => SceneNodeKind::Text,
             SceneNode::Image(_) => SceneNodeKind::Image,
             SceneNode::Clip(_) => SceneNodeKind::Clip,
@@ -573,10 +581,12 @@ impl SceneNode {
 /// SPEC-HAL-354: Immutable scene nodes retained across presentation frames.
 #[derive(Debug, Clone)]
 pub struct RetainedFragmentNode {
-    pub children:               Arc<[SceneNode]>,
-    pub(crate) modal_band:      Option<paint::ModalPaintBand>,
+    pub children:                 Arc<[SceneNode]>,
+    pub(crate) modal_band:        Option<paint::ModalPaintBand>,
+    /// HAL420: engine-owned passive placement of the same current fragment.
+    pub(crate) paint_translation: (f32, f32),
     /// Optional engine composition wrapper; child primitives and keys are unchanged.
-    pub control_subtree_member: Option<paint::ControlSubtreeMember>,
+    pub control_subtree_member:   Option<paint::ControlSubtreeMember>,
 }
 
 /// Solid filled rectangle.
@@ -610,28 +620,71 @@ pub struct BorderRectNode {
     pub key:          Option<SceneNodeKey>,
 }
 
+/// SPEC-R-022 §11: admitted effective geometry in the ordinary border family.
+#[derive(Debug, Clone)]
+pub struct BorderRectCornersNode {
+    pub rect:         RectF,
+    pub fill_color:   Color,
+    pub border_color: Color,
+    pub border_width: f32,
+    pub corners:      paint::RoundedCorners,
+    pub z_index:      ZIndex,
+    pub key:          Option<SceneNodeKey>,
+}
+
 /// Rectangle with rounded corners.
 ///
 /// **Semantic Contract (Shape-Owned Silhouette):**
-/// RoundedRect defines the **silhouette** (shape boundary) via real geometry.
-/// The silhouette is NOT clip-defined - it uses PathBuilder::rounded_rect
-/// for true curved corners (4 quadratic arcs + 4 lines).
+/// RoundedRect defines its own silhouette through the ordinary rounded-box SDF;
+/// an enclosing clip only restricts that shape's coverage.
 ///
 /// The silhouette must be invariant across visual states (hover, pressed, focus).
 /// Overlay layers must NOT redefine the shape - only fill color changes.
 ///
 /// **Implementation:**
-/// Routed through the path pipeline (SPEC-R-004) for tessellated rendering.
+/// One ordinary SdfRect quad with per-batch scissor (SPEC-R-021/R-022).
 ///
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct RoundedRectNode {
     pub rect:    RectF,
     pub color:   Color,
-    /// Corner radius defining the silhouette. Used by path tessellation.
+    /// Corner radius defining the ordinary SDF silhouette.
     pub radius:  f32,
     pub z_index: ZIndex,
     pub key:     Option<SceneNodeKey>,
+}
+
+/// SPEC-R-022 §11: admitted effective geometry in the ordinary rounded-fill family.
+#[derive(Debug, Clone)]
+pub struct RoundedRectCornersNode {
+    pub rect:    RectF,
+    pub color:   Color,
+    pub corners: paint::RoundedCorners,
+    pub z_index: ZIndex,
+    pub key:     Option<SceneNodeKey>,
+}
+
+fn rect_corner_limit(rect: RectF) -> Option<f32> {
+    ([rect.x, rect.y, rect.width, rect.height, rect.right(), rect.bottom()]
+        .iter()
+        .all(|v| v.is_finite())
+        && rect.width > 0.0
+        && rect.height > 0.0)
+        .then(|| rect.width.min(rect.height) * 0.5)
+}
+
+/// Validate effective per-corner geometry without changing its admitted values.
+pub(crate) fn valid_rect_corners(rect: RectF, corners: paint::RoundedCorners) -> bool {
+    rect_corner_limit(rect).is_some_and(|limit| corners.to_array().iter().all(|r| r.is_finite() && *r >= 0.0 && *r <= limit))
+}
+
+fn normalize_rect_corners(rect: RectF, corners: paint::RoundedCorners) -> Option<paint::RoundedCorners> {
+    let limit = rect_corner_limit(rect)?;
+    if !corners.to_array().iter().all(|r| r.is_finite() && *r >= 0.0) {
+        return None;
+    }
+    Some(paint::RoundedCorners::new(corners.tl.min(limit), corners.tr.min(limit), corners.bl.min(limit), corners.br.min(limit)))
 }
 
 /// Background span for text-native selection/caret rendering.
@@ -1494,9 +1547,29 @@ impl SceneBuilder {
             self.nodes.push(SceneNode::RetainedFragment(RetainedFragmentNode {
                 children,
                 modal_band: None,
+                paint_translation: (0.0, 0.0),
                 control_subtree_member,
             }));
         }
+    }
+
+    pub(crate) fn push_document_tab_fragment(
+        &mut self,
+        children: Arc<[SceneNode]>,
+        member: Option<paint::ControlSubtreeMember>,
+        translation: (f32, f32),
+        lifted: Option<paint::ControlSubtreeMember>,
+    ) {
+        if children.is_empty() || !translation.0.is_finite() || !translation.1.is_finite() {
+            return;
+        }
+        let current = SceneNode::RetainedFragment(RetainedFragmentNode {
+            children,
+            modal_band: None,
+            control_subtree_member: member,
+            paint_translation: translation,
+        });
+        self.push_control_subtree_fragment(Arc::from([current]), lifted);
     }
 
     pub(crate) fn push_modal_fragment(&mut self, children: Arc<[SceneNode]>, band: Option<paint::ModalPaintBand>) {
@@ -1504,6 +1577,7 @@ impl SceneBuilder {
             self.nodes.push(SceneNode::RetainedFragment(RetainedFragmentNode {
                 children,
                 modal_band: band,
+                paint_translation: (0.0, 0.0),
                 control_subtree_member: None,
             }));
         }
@@ -2765,25 +2839,19 @@ impl PaintSink for SceneBuilder {
     }
 
     fn push_rounded_rect(&mut self, rect: RectF, color: paint::Color, corners: paint::RoundedCorners, z_index: paint::ZIndex, key: Option<SceneNodeKey>) {
-        // Proper handling of corners:
-        // - Uniform corners → pass single radius to SceneBuilder
-        // - Non-uniform corners → log warning in debug, use max radius as fallback
-        //   (SceneBuilder only supports uniform radius currently)
-        let radius = if let Some(r) = corners.uniform_radius() {
-            r
-        } else {
+        if let Some(radius) = corners.uniform_radius() {
+            self.push_rounded_rect(rect, color.into(), radius, z_index, key);
+        } else if let Some(corners) = normalize_rect_corners(rect, corners) {
             #[cfg(debug_assertions)]
-            tracing::warn!(
-                "push_rounded_rect: non-uniform corners not supported, using max radius. \
-                 corners: tl={}, tr={}, bl={}, br={}",
-                corners.tl,
-                corners.tr,
-                corners.bl,
-                corners.br
-            );
-            corners.tl.max(corners.tr).max(corners.bl).max(corners.br)
-        };
-        self.push_rounded_rect(rect, color.into(), radius, z_index, key);
+            self.assert_key_unique(key.as_ref());
+            self.nodes.push(SceneNode::RoundedRectCorners(RoundedRectCornersNode {
+                rect,
+                color: color.into(),
+                corners,
+                z_index,
+                key,
+            }));
+        }
     }
 
     fn push_border_rounded_rect(
@@ -2795,28 +2863,21 @@ impl PaintSink for SceneBuilder {
         z_index: paint::ZIndex,
         key: Option<SceneNodeKey>,
     ) {
-        // Proper handling of corners:
-        // - Uniform corners → pass single radius to SceneBuilder.push_border_rect
-        // - Non-uniform corners → log warning in debug, use max radius as fallback
-        let radius = if let Some(r) = corners.uniform_radius() {
-            r
-        } else {
+        if let Some(radius) = corners.uniform_radius() {
+            self.push_border_rect(rect, Color::TRANSPARENT, color.into(), border_width, radius, z_index, key);
+        } else if let Some(corners) = normalize_rect_corners(rect, corners) {
             #[cfg(debug_assertions)]
-            tracing::warn!(
-                "push_border_rounded_rect: non-uniform corners not supported, using max radius. \
-                 corners: tl={}, tr={}, bl={}, br={}",
-                corners.tl,
-                corners.tr,
-                corners.bl,
-                corners.br
-            );
-            corners.tl.max(corners.tr).max(corners.bl).max(corners.br)
-        };
-        // Map to SceneBuilder's 7-param push_border_rect with:
-        // - transparent fill (border-only)
-        // - color as border_color
-        // - extracted radius
-        self.push_border_rect(rect, Color::TRANSPARENT, color.into(), border_width, radius, z_index, key);
+            self.assert_key_unique(key.as_ref());
+            self.nodes.push(SceneNode::BorderRectCorners(BorderRectCornersNode {
+                rect,
+                fill_color: Color::TRANSPARENT,
+                border_color: color.into(),
+                border_width,
+                corners,
+                z_index,
+                key,
+            }));
+        }
     }
 
     fn push_shadow(
@@ -3256,6 +3317,79 @@ mod scene_text_ownership_tests {
 mod scene_identity_tests {
     use super::*;
     use crate::core::scene_identity::SceneNodeKey;
+
+    #[test]
+    fn per_corner_paint_sink_preserves_fill_outline_and_scalar_ingress() {
+        let rect = RectF::new(1.25, 2.5, 40.0, 20.0);
+        for corners in [
+            paint::RoundedCorners::new(8.0, 0.0, 8.0, 0.0),
+            paint::RoundedCorners::new(0.0, 8.0, 0.0, 8.0),
+            paint::RoundedCorners::new(1.0, 3.0, 7.0, 5.0),
+            paint::RoundedCorners::uniform(0.0),
+        ] {
+            let mut builder = SceneBuilder::new();
+            let fill_key = Some(SceneNodeKey::new(41));
+            let edge_key = Some(SceneNodeKey::new(42));
+            PaintSink::push_rounded_rect(&mut builder, rect, paint::Color::WHITE, corners, 3, fill_key);
+            PaintSink::push_border_rounded_rect(&mut builder, rect, paint::Color::WHITE, 1.75, corners, 7, edge_key);
+            let scene = builder.build();
+            assert_eq!(scene.root.len(), 2);
+            assert_eq!(scene.root[0].key(), fill_key);
+            assert_eq!(scene.root[1].key(), edge_key);
+            assert_eq!(scene.root[0].kind(), SceneNodeKind::RoundedRect);
+            assert_eq!(scene.root[1].kind(), SceneNodeKind::BorderRect);
+            let (fill_rect, color, radii, z) = match &scene.root[0] {
+                SceneNode::RoundedRectCorners(n) => (n.rect, n.color, n.corners.to_array(), n.z_index),
+                SceneNode::RoundedRect(n) => (n.rect, n.color, [n.radius; 4], n.z_index),
+                _ => panic!("one ordinary rounded fill required"),
+            };
+            assert_eq!((fill_rect, color, radii, z), (rect, Color::WHITE, corners.to_array(), 3));
+            let (edge_rect, fill, color, width, radii, z) = match &scene.root[1] {
+                SceneNode::BorderRectCorners(n) => (n.rect, n.fill_color, n.border_color, n.border_width, n.corners.to_array(), n.z_index),
+                SceneNode::BorderRect(n) => (n.rect, n.fill_color, n.border_color, n.border_width, [n.radius; 4], n.z_index),
+                _ => panic!("one ordinary outline required"),
+            };
+            assert_eq!((edge_rect, fill, color, width, radii, z), (rect, Color::TRANSPARENT, Color::WHITE, 1.75, corners.to_array(), 7));
+            assert_eq!(matches!(scene.root[0], SceneNode::RoundedRect(_)), corners.is_uniform());
+            assert_eq!(matches!(scene.root[1], SceneNode::BorderRect(_)), corners.is_uniform());
+        }
+    }
+
+    #[test]
+    fn per_corner_adapter_normalizes_once_and_refuses_invalid_new_geometry() {
+        let rect = RectF::new(0.25, 0.5, 40.0, 20.0);
+        let corners = paint::RoundedCorners::new(0.0, 3.0, 100.0, 9.0);
+        let mut builder = SceneBuilder::new();
+        PaintSink::push_rounded_rect(&mut builder, rect, paint::Color::WHITE, corners, 0, None);
+        PaintSink::push_border_rounded_rect(&mut builder, rect, paint::Color::WHITE, 2.0, corners, 1, None);
+        let scene = builder.build();
+        let [SceneNode::RoundedRectCorners(fill), SceneNode::BorderRectCorners(edge)] = scene.root.as_slice() else {
+            panic!()
+        };
+        assert_eq!(fill.corners.to_array(), [0.0, 3.0, 9.0, 10.0]);
+        assert_eq!(edge.corners, fill.corners);
+        for (rect, corners) in [
+            (RectF::new(f32::NAN, 0.0, 40.0, 20.0), corners),
+            (RectF::new(0.0, 0.0, 0.0, 20.0), corners),
+            (RectF::new(0.0, 0.0, 40.0, -1.0), corners),
+            (RectF::new(0.0, 0.0, f32::INFINITY, 20.0), corners),
+            (rect, paint::RoundedCorners::new(-1.0, 2.0, 3.0, 4.0)),
+            (rect, paint::RoundedCorners::new(1.0, f32::NAN, 3.0, 4.0)),
+            (rect, paint::RoundedCorners::new(1.0, 2.0, f32::INFINITY, 4.0)),
+        ] {
+            let mut invalid = SceneBuilder::new();
+            PaintSink::push_rounded_rect(&mut invalid, rect, paint::Color::WHITE, corners, 0, None);
+            PaintSink::push_border_rounded_rect(&mut invalid, rect, paint::Color::WHITE, 2.0, corners, 1, None);
+            assert!(invalid.build().root.is_empty());
+        }
+        // Legacy uniform inputs retain their scalar behavior, including the radius.
+        let mut scalar = SceneBuilder::new();
+        PaintSink::push_rounded_rect(&mut scalar, rect, paint::Color::WHITE, paint::RoundedCorners::uniform(100.0), 0, None);
+        PaintSink::push_border_rounded_rect(&mut scalar, rect, paint::Color::WHITE, 2.0, paint::RoundedCorners::uniform(100.0), 1, None);
+        let scalar = scalar.build();
+        assert!(matches!(&scalar.root[0], SceneNode::RoundedRect(n) if n.radius == 100.0));
+        assert!(matches!(&scalar.root[1], SceneNode::BorderRect(n) if n.radius == 100.0));
+    }
 
     /// SPEC-HAL-083 Phase-2: Negative example - duplicate keys must panic.
     ///

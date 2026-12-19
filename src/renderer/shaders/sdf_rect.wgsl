@@ -18,7 +18,7 @@ struct VertexInput {
     @location(2) border_color: vec4<f32>,
     @location(3) rect_center: vec2<f32>,
     @location(4) rect_half_size: vec2<f32>,
-    @location(5) radius: f32,
+    @location(5) radii: vec4<f32>,
     @location(6) border_width: f32,
 }
 
@@ -29,7 +29,7 @@ struct VertexOutput {
     @location(2) @interpolate(flat) border_color: vec4<f32>,
     @location(3) @interpolate(flat) rect_center: vec2<f32>,
     @location(4) @interpolate(flat) rect_half_size: vec2<f32>,
-    @location(5) @interpolate(flat) radius: f32,
+    @location(5) @interpolate(flat) radii: vec4<f32>,
     @location(6) @interpolate(flat) border_width: f32,
 }
 
@@ -42,7 +42,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.border_color = input.border_color;
     output.rect_center = input.rect_center;
     output.rect_half_size = input.rect_half_size;
-    output.radius = input.radius;
+    output.radii = input.radii;
     output.border_width = input.border_width;
     return output;
 }
@@ -59,11 +59,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let scale_factor = globals.view_proj[0][0] * globals.surface_size.x / 2.0;
     let aa = 0.5 / scale_factor;
 
+    // Logical +Y points down. Payload order is [tl, tr, br, bl].
+    let right = input.world_pos.x > input.rect_center.x;
+    let bottom = input.world_pos.y > input.rect_center.y;
+    let radius = select(select(input.radii.x, input.radii.y, right),
+                        select(input.radii.w, input.radii.z, right), bottom);
     let sd = sd_rounded_rect(
         input.world_pos,
         input.rect_center,
         input.rect_half_size,
-        input.radius,
+        radius,
     );
 
     var result = vec4<f32>(0.0);

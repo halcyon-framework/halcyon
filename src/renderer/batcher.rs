@@ -650,7 +650,8 @@ pub enum PrimitiveData {
         rect_center:    (f32, f32),
         /// Rect half-size for SDF evaluation
         rect_half_size: (f32, f32),
-        radius:         f32,
+        /// [top-left, top-right, bottom-right, bottom-left].
+        radii:          [f32; 4],
         border_width:   f32,
     },
 }
@@ -861,6 +862,7 @@ pub struct Batcher {
     /// SPEC-HAL-086 Stage 7: Current cumulative scroll offset (sum of stack).
     /// Applied to all primitive positions during insertion.
     current_scroll_offset:      (f32, f32),
+    current_paint_translation:  (f32, f32),
     /// Next batch ID
     next_batch_id:              u32,
     /// SPEC-R-002: Next order key to assign to primitives.
@@ -911,6 +913,7 @@ impl Batcher {
             current_clip_state:         ClipState::none(),
             scroll_offset_stack:        Vec::new(),
             current_scroll_offset:      (0.0, 0.0),
+            current_paint_translation:  (0.0, 0.0),
             next_batch_id:              0,
             next_order_key:             0,
             next_path_order:            0,
@@ -970,6 +973,7 @@ impl Batcher {
         // SPEC-HAL-086 Stage 7: Clear scroll offset state
         self.scroll_offset_stack.clear();
         self.current_scroll_offset = (0.0, 0.0);
+        self.current_paint_translation = (0.0, 0.0);
         self.next_batch_id = 0;
         self.next_order_key = 0;
         self.next_path_order = 0;
@@ -1095,13 +1099,19 @@ impl Batcher {
     /// Content is shifted by -offset (scroll moves content up/left).
     fn apply_scroll_to_rect(&self, rect: RectF) -> RectF {
         let (scroll_x, scroll_y) = self.current_scroll_offset;
-        RectF::new(rect.x - scroll_x, rect.y - scroll_y, rect.width, rect.height)
+        if self.current_paint_translation == (0.0, 0.0) {
+            return RectF::new(rect.x - scroll_x, rect.y - scroll_y, rect.width, rect.height);
+        }
+        RectF::new(rect.x - scroll_x + self.current_paint_translation.0, rect.y - scroll_y + self.current_paint_translation.1, rect.width, rect.height)
     }
 
     /// SPEC-HAL-086 Stage 7: Apply scroll offset to a point.
     fn apply_scroll_to_point(&self, point: Point) -> Point {
         let (scroll_x, scroll_y) = self.current_scroll_offset;
-        Point::new(point.x - scroll_x, point.y - scroll_y)
+        if self.current_paint_translation == (0.0, 0.0) {
+            return Point::new(point.x - scroll_x, point.y - scroll_y);
+        }
+        Point::new(point.x - scroll_x + self.current_paint_translation.0, point.y - scroll_y + self.current_paint_translation.1)
     }
 
     /// Get current clip rectangle (None if no clipping active)
@@ -1245,36 +1255,7 @@ impl Batcher {
             return;
         }
 
-        let scrolled_rect = self.apply_scroll_to_rect(rect);
-
-        // Expand quad by 1px for AA blending room
-        let expand = 1.0;
-        let quad_rect = RectF::new(scrolled_rect.x - expand, scrolled_rect.y - expand, scrolled_rect.width + expand * 2.0, scrolled_rect.height + expand * 2.0);
-
-        let cx = scrolled_rect.x + scrolled_rect.width / 2.0;
-        let cy = scrolled_rect.y + scrolled_rect.height / 2.0;
-        let hx = scrolled_rect.width / 2.0;
-        let hy = scrolled_rect.height / 2.0;
-
-        let fill_premul = Color::premul(color.r, color.g, color.b, color.a);
-
-        let clip_state = self.clip_state();
-        let key = DrawBatchKey::sdf_rect(clip_state.hash, z_index);
-        let order_key = self.next_order_key();
-        self.primitives.push(FlatPrimitive {
-            key,
-            data: PrimitiveData::SdfRect {
-                quad_rect,
-                fill_color: fill_premul,
-                border_color: Color::TRANSPARENT,
-                rect_center: (cx, cy),
-                rect_half_size: (hx, hy),
-                radius,
-                border_width: 0.0,
-            },
-            clip_state,
-            order_key,
-        });
+        self.add_sdf_rect(rect, color, Color::TRANSPARENT, 0.0, [radius; 4], z_index);
     }
 
     /// Add a rounded border (fill + optional border) via the SDF rect pipeline.
@@ -1312,6 +1293,14 @@ impl Batcher {
             return;
         }
 
+        self.add_sdf_rect(rect, fill_color, border_color, border_width, [radius; 4], z_index);
+    }
+
+    /// One ordinary occurrence, shared by scalar and admitted per-corner inputs.
+    fn add_sdf_rect(&mut self, rect: RectF, fill_color: Color, border_color: Color, border_width: f32, radii: [f32; 4], z_index: ZIndex) {
+        if fill_color.a < 0.001 && (border_color.a < 0.001 || border_width <= 0.0) {
+            return;
+        }
         let scrolled_rect = self.apply_scroll_to_rect(rect);
 
         // Expand quad by 1px for AA + border outer edge
@@ -1338,7 +1327,7 @@ impl Batcher {
                 border_color: border_premul,
                 rect_center: (cx, cy),
                 rect_half_size: (hx, hy),
-                radius,
+                radii,
                 border_width,
             },
             clip_state,
@@ -2106,9 +2095,13 @@ impl Batcher {
             path_draw.transform[2] -= scroll_x;
             path_draw.transform[5] -= scroll_y;
         }
+        if self.current_paint_translation != (0.0, 0.0) {
+            path_draw.transform[2] += self.current_paint_translation.0;
+            path_draw.transform[5] += self.current_paint_translation.1;
+        }
         // Stage 19: Bounds in scroll-adjusted space (matches transform).
         let mesh_bounds = path_draw.mesh.bounds;
-        path_draw.bounds = RectF::new(mesh_bounds.x - scroll_x, mesh_bounds.y - scroll_y, mesh_bounds.width, mesh_bounds.height);
+        path_draw.bounds = self.apply_scroll_to_rect(mesh_bounds);
         // SPEC-HAL-081A: scene_key is now required at PathDraw construction (typed SceneKey)
         self.path_draws.push(path_draw);
     }
@@ -2195,6 +2188,12 @@ impl Batcher {
         let is_container = matches!(node, SceneNode::RetainedFragment(_) | SceneNode::Clip(_) | SceneNode::Scroll(_) | SceneNode::Layer(_));
         match node {
             SceneNode::RetainedFragment(fragment) => {
+                let enclosing_translation = self.current_paint_translation;
+                let translation = (enclosing_translation.0 + fragment.paint_translation.0, enclosing_translation.1 + fragment.paint_translation.1);
+                if !translation.0.is_finite() || !translation.1.is_finite() {
+                    return;
+                }
+                self.current_paint_translation = translation;
                 let enclosing = self.control_subtree_order.clone();
                 let enclosing_band = self.modal_band;
                 if let Some(band) = fragment.modal_band {
@@ -2210,6 +2209,7 @@ impl Batcher {
                 }
                 self.control_subtree_order = enclosing;
                 self.modal_band = enclosing_band;
+                self.current_paint_translation = enclosing_translation;
             }
             SceneNode::Rect(rect_node) => {
                 self.add_rect(rect_node.rect, rect_node.color, rect_node.z_index);
@@ -2252,6 +2252,24 @@ impl Batcher {
                     scale_factor,
                     current_frame,
                 );
+            }
+            SceneNode::RoundedRectCorners(n) => {
+                if crate::core::scene::valid_rect_corners(n.rect, n.corners) {
+                    if n.corners.is_zero() {
+                        self.add_rounded_rect(n.rect, n.color, 0.0, n.z_index, mesh_cache, scale_factor, current_frame);
+                    } else {
+                        self.add_sdf_rect(n.rect, n.color, Color::TRANSPARENT, 0.0, n.corners.to_array(), n.z_index);
+                    }
+                }
+            }
+            SceneNode::BorderRectCorners(n) => {
+                if crate::core::scene::valid_rect_corners(n.rect, n.corners) && n.border_width.is_finite() && n.border_width >= 0.0 {
+                    if n.corners.is_zero() {
+                        self.add_border_rect(n.rect, n.fill_color, n.border_color, n.border_width, 0.0, n.z_index);
+                    } else {
+                        self.add_sdf_rect(n.rect, n.fill_color, n.border_color, n.border_width, n.corners.to_array(), n.z_index);
+                    }
+                }
             }
             SceneNode::Text(text_node) => {
                 // SPEC-EXIT-A1: Pass backgrounds for selection/caret rendering
@@ -2826,6 +2844,200 @@ mod tests {
     use super::*;
     use crate::renderer::path::FillRule;
 
+    #[test]
+    fn document_tabs_current_fragment_translation_is_once_only_and_keeps_ancestor_clip() {
+        use crate::core::{
+            paint::{self, ControlSubtreeMember, PaintSink},
+            scene::SceneBuilder,
+            text_engine::TextEngine,
+        };
+        let rect = RectF::new(12.5, 23.75, 40.0, 20.0);
+        let ancestor = RectF::new(0.0, 0.0, 100.0, 80.0);
+        let descendant = RectF::new(10.0, 20.0, 60.0, 40.0);
+        let mut current = SceneBuilder::new();
+        current.begin_clip(descendant, None);
+        PaintSink::push_rect(&mut current, rect, paint::Color::WHITE, 2, None);
+        PaintSink::push_border_rounded_rect(&mut current, rect, paint::Color::WHITE, 1.0, paint::RoundedCorners::new(1.0, 2.0, 3.0, 4.0), 3, None);
+        let mut text = crate::platform::font_manager_text_engine::FontManagerTextEngine::new_with_system_ui();
+        let run = text.shape("Close", 13.0);
+        PaintSink::push_text_with_backgrounds(&mut current, &run, 20.0, 30.0, paint::Color::WHITE, vec![], 4, None);
+        let icons = crate::core::icons::builtin_registry();
+        PaintSink::push_icon(&mut current, icons.get(crate::core::icon::IconId::CLOSE).unwrap(), 20.0, 30.0, 13.0, paint::Color::WHITE, 5);
+        current.end_clip();
+        let current: Arc<[SceneNode]> = current.build().root.into();
+        let member = ControlSubtreeMember {
+            scope:        crate::utils::id::TreeWidgetId(10),
+            z_index:      16,
+            member_index: 1,
+        };
+        let lifted = ControlSubtreeMember {
+            z_index: 32,
+            member_index: 0,
+            ..member
+        };
+        let mut scene = SceneBuilder::new();
+        scene.begin_clip(ancestor, None);
+        scene.begin_scroll((3.5, 4.25));
+        scene.push_document_tab_fragment(current.clone(), Some(member), (7.25, -2.5), Some(lifted));
+        PaintSink::push_rect(&mut scene, RectF::new(80.0, 60.0, 10.0, 10.0), paint::Color::BLACK, 40, None);
+        scene.end_scroll();
+        scene.end_clip();
+        let scene = scene.build();
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+        batcher.flatten_scene(&scene.root, &mut MeshCache::new(), 1.25, 0);
+        let expected = rect.translate(3.75, -6.75);
+        let clip = descendant.translate(3.75, -6.75).intersection(&ancestor).unwrap();
+        let PrimitiveData::Rect { rect: actual, .. } = batcher.primitives()[0].data else {
+            panic!()
+        };
+        assert_eq!(actual, expected);
+        let PrimitiveData::SdfRect {
+            rect_center,
+            rect_half_size,
+            radii,
+            ..
+        } = batcher.primitives()[1].data
+        else {
+            panic!()
+        };
+        assert_eq!(rect_center, (expected.center().x, expected.center().y));
+        assert_eq!(rect_half_size, (20.0, 10.0));
+        assert_eq!(radii, [1.0, 2.0, 4.0, 3.0]);
+        let PrimitiveData::Text { position, .. } = &batcher.primitives()[2].data else {
+            panic!()
+        };
+        assert_eq!(*position, Point::new(23.75, 23.25));
+        assert!(batcher.primitives()[..3].iter().all(|primitive| primitive.clip_state.rect == clip));
+        assert!(!batcher.path_draws().is_empty());
+        for path in batcher.path_draws() {
+            assert_eq!(path.transform[2], 3.75);
+            assert_eq!(path.transform[5], -6.75);
+            assert_eq!(path.bounds, path.mesh.bounds.translate(3.75, -6.75));
+            assert_eq!(path.control_subtree_order.as_deref().unwrap(), [lifted, member]);
+        }
+        let PrimitiveData::Rect { rect: following, .. } = batcher.primitives().last().unwrap().data else {
+            panic!()
+        };
+        assert_eq!(following, RectF::new(76.5, 55.75, 10.0, 10.0), "paint translation is restored before the next ordinary sibling");
+        assert_eq!(batcher.primitives().last().unwrap().clip_state.rect, ancestor);
+        let SceneNode::Clip(original) = &current[0] else { panic!() };
+        assert_eq!(original.rect, descendant);
+        let SceneNode::Rect(original_rect) = &original.children[0] else { panic!() };
+        assert_eq!(original_rect.rect, rect, "canonical fragment payload never receives a pretranslation");
+    }
+
+    #[test]
+    fn per_corner_batcher_preserves_payload_clip_z_and_once_only_scroll() {
+        use crate::core::{
+            paint::{self, PaintSink},
+            scene::SceneBuilder,
+        };
+        let rect = RectF::new(12.5, 23.75, 40.0, 20.0);
+        let corners = paint::RoundedCorners::new(1.0, 3.0, 7.0, 5.0);
+        let clip = RectF::new(0.0, 0.0, 90.0, 80.0);
+        let mut scene = SceneBuilder::new();
+        scene.begin_clip(clip, None);
+        scene.begin_scroll((2.25, 3.5));
+        PaintSink::push_rounded_rect(&mut scene, rect, paint::Color::from_srgb(0.5, 0.25, 1.0, 0.5), corners, 3, None);
+        PaintSink::push_border_rounded_rect(&mut scene, rect, paint::Color::WHITE, 1.75, corners, 7, None);
+        scene.end_scroll();
+        scene.end_clip();
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+        batcher.flatten_scene(&scene.build().root, &mut MeshCache::new(), 2.0, 0);
+        assert_eq!(batcher.primitives().len(), 2);
+        assert!(batcher.path_draws().is_empty());
+        for (index, primitive) in batcher.primitives().iter().enumerate() {
+            let PrimitiveData::SdfRect {
+                quad_rect,
+                rect_center,
+                rect_half_size,
+                radii,
+                border_width,
+                fill_color,
+                border_color,
+            } = &primitive.data
+            else {
+                panic!()
+            };
+            assert_eq!(primitive.key.pipeline, PipelineId::SdfRect);
+            assert_eq!(primitive.key.z_layer, [3, 7][index]);
+            assert_eq!(primitive.clip_state.rect, clip);
+            assert_eq!(*quad_rect, RectF::new(9.25, 19.25, 42.0, 22.0));
+            assert_eq!(*rect_center, (30.25, 30.25));
+            assert_eq!(*rect_half_size, (20.0, 10.0));
+            assert_eq!(*radii, [1.0, 3.0, 5.0, 7.0]);
+            assert_eq!(*border_width, [0.0, 1.75][index]);
+            assert_eq!(fill_color.a, [0.5, 0.0][index]);
+            assert_eq!(border_color.a, [0.0, 1.0][index]);
+            if index == 0 {
+                assert!(fill_color.r <= fill_color.a && fill_color.g <= fill_color.a && fill_color.b <= fill_color.a);
+            }
+        }
+        let mut zero = SceneBuilder::new();
+        PaintSink::push_rounded_rect(&mut zero, rect, paint::Color::WHITE, paint::RoundedCorners::uniform(0.0), 3, None);
+        PaintSink::push_border_rounded_rect(&mut zero, rect, paint::Color::WHITE, 1.75, paint::RoundedCorners::uniform(0.0), 7, None);
+        PaintSink::push_rounded_rect(&mut zero, rect, paint::Color::WHITE, corners, 3, None);
+        PaintSink::push_border_rounded_rect(&mut zero, rect, paint::Color::WHITE, 1.75, corners, 7, None);
+        let mut zero = zero.build();
+        let SceneNode::RoundedRectCorners(fill) = &mut zero.root[2] else { panic!() };
+        fill.corners = paint::RoundedCorners::uniform(0.0);
+        let SceneNode::BorderRectCorners(border) = &mut zero.root[3] else { panic!() };
+        border.corners = paint::RoundedCorners::uniform(0.0);
+        batcher.begin_frame(SceneKey::BASE);
+        batcher.push_clip(clip, None);
+        batcher.push_scroll((2.25, 3.5));
+        batcher.flatten_scene(&zero.root, &mut MeshCache::new(), 2.0, 0);
+        assert_eq!(batcher.primitives().len(), 4);
+        for (old, new) in [(0, 2), (1, 3)] {
+            let (old, new) = (&batcher.primitives()[old], &batcher.primitives()[new]);
+            assert_eq!(old.key, new.key);
+            assert_eq!(old.clip_state.rect, new.clip_state.rect);
+            match (&old.data, &new.data) {
+                (PrimitiveData::Rect { rect: a, color: ac }, PrimitiveData::Rect { rect: b, color: bc }) => {
+                    assert_eq!((*a, *ac), (*b, *bc));
+                    assert_eq!(*b, RectF::new(10.25, 20.25, 40.0, 20.0));
+                }
+                (
+                    PrimitiveData::BorderRect {
+                        rect: a,
+                        fill_color: af,
+                        border_color: ac,
+                        border_width: aw,
+                        radius: ar,
+                    },
+                    PrimitiveData::BorderRect {
+                        rect: b,
+                        fill_color: bf,
+                        border_color: bc,
+                        border_width: bw,
+                        radius: br,
+                    },
+                ) => {
+                    assert_eq!((*a, *af, *ac, *aw, *ar), (*b, *bf, *bc, *bw, *br));
+                    assert_eq!((*b, bf.a, *bw, *br), (RectF::new(10.25, 20.25, 40.0, 20.0), 0.0, 1.75, 0.0));
+                }
+                _ => panic!("equal zero-corner geometry must retain its corresponding scalar-family route"),
+            }
+        }
+        let mut invalid = SceneBuilder::new();
+        PaintSink::push_rounded_rect(&mut invalid, rect, paint::Color::WHITE, corners, 1, None);
+        PaintSink::push_border_rounded_rect(&mut invalid, rect, paint::Color::WHITE, 1.0, corners, 2, None);
+        let mut invalid = invalid.build();
+        let SceneNode::RoundedRectCorners(fill) = &mut invalid.root[0] else {
+            panic!()
+        };
+        fill.corners.tl = 11.0;
+        let SceneNode::BorderRectCorners(border) = &mut invalid.root[1] else {
+            panic!()
+        };
+        border.border_width = f32::NAN;
+        batcher.begin_frame(SceneKey::BASE);
+        batcher.flatten_scene(&invalid.root, &mut MeshCache::new(), 1.0, 1);
+        assert!(batcher.primitives().is_empty(), "invalid direct per-corner data never reaches GPU transport");
+    }
+
     fn debug_path_draw_count(batcher: &Batcher) -> usize {
         batcher.path_draws().iter().filter(|path| path.color == [1.0, 0.0, 1.0, 1.0]).count()
     }
@@ -2839,11 +3051,12 @@ mod tests {
                     quad_rect,
                     rect_center,
                     rect_half_size,
-                    radius,
+                    radii,
                     ..
                 } = &prim.data
                 {
-                    Some((*quad_rect, *rect_center, *rect_half_size, *radius))
+                    assert!(radii.iter().all(|radius| *radius == radii[0]));
+                    Some((*quad_rect, *rect_center, *rect_half_size, radii[0]))
                 } else {
                     None
                 }
