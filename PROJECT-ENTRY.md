@@ -57,9 +57,25 @@ under examples. The separate composition consumer workspace is
 examples/composition/Cargo.toml; it is not a mandatory application architecture.
 
 Select the actual owner and listed test pattern for each change. Ordinary
-root checks use Grip's package/workspace verification. Documentation-only
-changes require their actual reference, status and whitespace checks and do
-not require unrelated Rust or native replay.
+Rust checks in the selected checkout use this Grip proxy command:
+
+```text
+verify changed refresh check timeout 300
+```
+
+One existing focused test command is:
+
+```text
+verify package halcyon-rs test atomic_availability_stale_request_does_not_follow_replacement timeout 300
+```
+
+That example belongs to the availability owner in
+src/core/event_router/availability_atomic_tests.rs. Use it when that boundary
+is affected; it is not a general regression gate. Select other actual owner
+patterns in the task. These are Grip proxy commands, not shell commands.
+Check output establishes the action and scope it actually ran, not automatic
+package-isolated proof. Documentation-only changes require their actual
+reference, status and whitespace checks and no unrelated Rust or native replay.
 
 Cargo.toml, Cargo.lock, CHANGELOG.md and examples/composition's manifests and
 lockfile contain the existing package and exact consumer-version declarations.

@@ -2,7 +2,7 @@
 
 - **Author:** JC
 - **Date:** 2026-12-20
-- **Revision:** 1
+- **Revision:** 2
 - **Status:** DRAFT / INACTIVE - source-grounded architectural proposal. No public API, runtime behavior or implementation authority is adopted.
 - **Layer:** Ordinary application command emission and existing Screen settlement.
 - **Depends on:** HAL-002/002A, HAL-406, HAL-407, HAL-408, HAL-409, HAL-410 and HAL-425.
@@ -278,8 +278,8 @@ does not satisfy them.
 
 | Identifier | Actual witness and required result |
 | --- | --- |
-| REQ-425F-COUNTER | An ordinary public-API App/Screen counter accepts several real routed activations before settlement; every accepted activation changes the count once, with retained Label projection and no application-written shared pending storage. |
-| REQ-425F-COMMANDS | Repeated and distinct commands, including Increment and Reset, preserve the declared per-scope order. Two independently mounted instances cannot consume each other's work. |
+| REQ-425F-COUNTER | An ordinary public-API App/Screen counter processes several genuine routed activations; every accepted activation changes the count once, whether lawful checkpoints settle between inputs or process an admitted batch. Preserve retained Label projection and no application-written shared pending storage. Do not suppress legal checkpoints to manufacture batching. |
+| REQ-425F-COMMANDS | Repeated and distinct commands, including Increment and Reset, preserve the declared per-scope order. Two independently mounted instances cannot consume each other's work. Where the selected production intake admits batching, also prove multiple accepted pending commands at its actual receiver/settlement boundary. That owner-level batch witness supplements, and does not replace, the ordinary App/Screen route. |
 | REQ-425F-EDITOR | Actual routed editor input and local Submit settle the preceding value; ab, Clear, x in one admitted input batch ends at x in both model and actual editor after successful Clear. Verify the genuine editor state, not only a reducer fed idealized values. |
 | REQ-425F-LIFETIME | Remount, subject retargeting and genuine retirement refuse old emissions without successor contamination. Cover loss/recovery of active role distinctly from receiver destruction; retain unrelated application state and mounts. |
 | REQ-425F-OVERLOAD | Reach the declared item and payload/resource boundaries through ordinary emission. Observe refusal through direct and convenience paths, bounded admitted work and responsive cancellation/teardown. Enqueue success is not reported as domain completion. |
