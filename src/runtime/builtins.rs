@@ -24,7 +24,9 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         shortcut:    Some(Shortcut::ctrl_shift(KeyCode::Character('l'))),
         scope:       ActionScope::Global,
         handler:     |cx| {
-            cx.theme.toggle();
+            let mut theme = cx.theme.clone();
+            theme.toggle();
+            cx.set_theme(theme);
             tracing::info!("Theme toggled to {}", if cx.theme.is_dark() { "dark" } else { "light" });
         },
     });

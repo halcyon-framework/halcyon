@@ -2143,7 +2143,7 @@ impl App {
                     }
 
                     // Check throttling
-                    if app_root.context.ui_scale.pending().is_some() || scale_geometry_pending {
+                    if app_root.context.ui_scale.pending().is_some() || scale_geometry_pending || app_root.context.theme_changed {
                         ticker.notify_reason(FrameReason::Forced);
                         animation_needed = true;
                         pending_render = true;
@@ -2153,10 +2153,8 @@ impl App {
                     }
 
                     // Runtime theme switch: sync local theme from AppContext if changed
-                    if app_root.context.take_theme_changed() {
-                        theme = app_root.context.theme.clone();
-                        widget_tree.mark_subtree_dirty(widget_tree.root.unwrap_or(active_root));
-                    }
+                    let theme_root = widget_tree.root.unwrap_or(active_root);
+                    app_root.context.publish_pending_theme(&mut theme, &mut widget_tree, theme_root);
 
                     // SPEC-HAL-031: Apply signal-driven dirty marks before layout
                     let dirty_nodes = app_root.context.signals.take_pending_dirty();

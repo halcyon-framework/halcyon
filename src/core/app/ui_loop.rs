@@ -648,6 +648,9 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         if !fused_events.is_empty() {
             ticker.notify_reason(FrameReason::Input);
         }
+        if app_root.context.theme_changed {
+            ticker.notify_reason(FrameReason::Forced);
+        }
         if ticker.should_throttle(frame_time.now) {
             // Sleep briefly instead of busy-spinning. 4ms keeps input latency low
             // while reducing idle CPU from 100% to ~1%.
@@ -656,10 +659,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         }
 
         // 9.1 Runtime theme switch: sync local theme from AppContext if changed
-        if app_root.context.take_theme_changed() {
-            theme = app_root.context.theme.clone();
-            widget_tree.mark_subtree_dirty(root);
-        }
+        app_root.context.publish_pending_theme(&mut theme, &mut widget_tree, root);
 
         // 9.2 SPEC-HAL-031: Apply signal-driven dirty marks before layout
         let dirty_nodes = app_root.context.signals.take_pending_dirty();

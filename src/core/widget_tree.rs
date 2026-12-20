@@ -4031,11 +4031,23 @@ impl WidgetTree {
 
     /// SPEC-HAL-354: Invalidate paint for a node and all descendants.
     pub fn mark_subtree_paint_dirty(&mut self, node_id: NodeId) {
+        self.mark_subtree_paint_dirty_with_theme(node_id, None);
+    }
+
+    pub(crate) fn invalidate_theme(&mut self, node_id: NodeId, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) {
+        self.mark_subtree_paint_dirty_with_theme(node_id, Some((previous, next)));
+    }
+
+    fn mark_subtree_paint_dirty_with_theme(&mut self, node_id: NodeId, theme: Option<(&crate::core::theme::Theme, &crate::core::theme::Theme)>) {
         self.mark_paint_dirty(node_id);
         let mut stack = vec![node_id];
 
         while let Some(id) = stack.pop() {
+            let mut requires_layout = false;
             if let Some(node) = self.nodes.get_mut(id.0).and_then(|n| n.as_mut()) {
+                // INV-425E-LAYOUT: only this concrete owner's read-only guarantee
+                // can preserve its layout; children and existing dirtiness remain independent.
+                requires_layout = theme.is_some_and(|(previous, next)| node.widget.theme_change_requires_layout(previous, next));
                 node.dirty_paint = true;
                 node.dirty_composition = true;
                 node.dirty_flags = if node.dirty_layout { WidgetDirty::LayoutAndPaint } else { WidgetDirty::PaintOnly };
@@ -4045,6 +4057,9 @@ impl WidgetTree {
                     stack.push(cid);
                     child_id = self.nodes.get(cid.0).and_then(|n| n.as_ref()).and_then(|n| n.next_sibling);
                 }
+            }
+            if requires_layout {
+                self.mark_layout_dirty(id);
             }
         }
     }

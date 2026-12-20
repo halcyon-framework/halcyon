@@ -353,7 +353,7 @@ impl DecorationStack {
 ///
 /// Do NOT add new knobs (elevation, shadow, multi-layer borders) until
 /// this system proves itself on Button → Checkbox → TextField → List.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StyleSpec {
     /// Focus style defaults for Button (StrokeRect pattern)
     pub focus_button:   FocusButtonDefaults,
@@ -367,7 +367,7 @@ pub struct StyleSpec {
 
 /// Focus style defaults for Button (StrokeRect pattern).
 /// Color comes from theme.colors.borders.focus at runtime.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusButtonDefaults {
     /// Focus ring thickness (Button: 1.5)
     pub thickness: f32,
@@ -377,7 +377,7 @@ pub struct FocusButtonDefaults {
 
 /// Focus style defaults for Checkbox (FillExpandedRect pattern).
 /// Color comes from theme.colors.borders.focus at runtime.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusCheckboxDefaults {
     /// Expansion amount in pixels (Checkbox: focus_ring_padding)
     pub expansion: f32,
@@ -386,14 +386,14 @@ pub struct FocusCheckboxDefaults {
 }
 
 /// Hover style defaults
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoverStyleDefaults {
     /// Maximum hover overlay alpha (Button: 0.20)
     pub max_alpha: f32,
 }
 
 /// Pressed style defaults
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PressedStyleDefaults {
     /// Maximum pressed overlay alpha (Button: 0.18)
     pub max_alpha: f32,

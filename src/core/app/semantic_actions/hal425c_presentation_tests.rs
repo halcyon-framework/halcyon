@@ -31,18 +31,19 @@ mod managed_action;
 use managed_action::{ADD_CREDIT, CreditCommand, CreditHost, CreditMounts, CreditRecord, CreditScreen, ManagedActionControl, Offer};
 
 struct Fixture {
-    app:         AppRoot,
-    tree:        WidgetTree,
-    root:        NodeId,
-    host:        CreditHost,
-    mounts:      CreditMounts,
-    router:      EventRouter,
-    domains:     InteractionDomains,
-    fusion:      InputFusion,
-    text:        FontManagerTextEngine,
-    retained:    RetainedSceneTestHarness,
-    time:        Instant,
-    frame_index: u64,
+    app:             AppRoot,
+    tree:            WidgetTree,
+    root:            NodeId,
+    host:            CreditHost,
+    mounts:          CreditMounts,
+    router:          EventRouter,
+    domains:         InteractionDomains,
+    fusion:          InputFusion,
+    text:            FontManagerTextEngine,
+    retained:        RetainedSceneTestHarness,
+    time:            Instant,
+    frame_index:     u64,
+    published_theme: Theme,
 }
 
 impl Fixture {
@@ -68,6 +69,7 @@ impl Fixture {
             retained: RetainedSceneTestHarness::new(),
             time: Instant::now(),
             frame_index: 0,
+            published_theme: Theme::light(),
         };
         f.settle();
         f.frame();
@@ -97,9 +99,7 @@ impl Fixture {
         self.app.observe_action_route(&self.tree, self.domains.primary_state());
         self.app.publish_action_exposures(&mut self.tree);
         self.availability();
-        if self.app.context.take_theme_changed() {
-            self.tree.mark_subtree_dirty(self.root);
-        }
+        self.app.context.publish_pending_theme(&mut self.published_theme, &mut self.tree, self.root);
     }
 
     fn frame(&mut self) -> RetainedSceneTestFrame {
@@ -110,7 +110,7 @@ impl Fixture {
             &mut self.tree,
             self.root,
             Constraints::tight(Size::new(780.0, 420.0)),
-            &self.app.context.theme,
+            &self.published_theme,
             &mut self.text,
             &crate::core::icons::builtin_registry(),
             &FrameTime {
@@ -378,6 +378,39 @@ fn hal425d_component_replacement_uses_real_update_layout_paint_and_action() {
     assert!(Arc::ptr_eq(&local, &f.retained.local_fragment(owner).unwrap()));
     f.click(&custom);
     assert_eq!(f.credits(), [2, 0]);
+}
+
+#[test]
+fn hal425e_published_theme_preserves_actual_managed_press_focus_and_peers() {
+    let mut f = Fixture::new();
+    let custom = f.mounts.managed.clone();
+    let owner = f.owner(&custom);
+    let mount = f.tree.concrete_mount(owner).unwrap();
+    let peer = f.tree.concrete_mount(f.owner(&f.mounts.peer)).unwrap();
+    let token = f.projection(&custom).unwrap().activation;
+    let position = f.center(&custom);
+    f.mouse(position, RawButtonState::Pressed);
+    f.frame();
+    f.command(CreditCommand::TintTheme);
+    assert!(f.armed(&custom).0);
+    assert_eq!(f.projection(&custom).unwrap().activation, token);
+    assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(crate::core::event::PointerId::MOUSE),
+        Some(owner)
+    );
+    assert_eq!(f.tree.concrete_mount(owner), Some(mount));
+    assert_eq!(f.tree.concrete_mount(f.owner(&f.mounts.peer)), Some(peer));
+    let style = f.tree.read_widget(&custom, |widget| widget.appearance_snapshot().unwrap().clone()).unwrap();
+    assert!(style.body().request().input.component().pressed, "the selected pressed case remains truthful");
+    assert_eq!(style.body().request().configuration.generation, 2, "the explicitly regenerated snapshot published during the press");
+    f.mouse(position, RawButtonState::Released);
+    f.settle();
+    f.frame();
+    assert_eq!(f.credits(), [1, 0]);
 }
 
 #[test]

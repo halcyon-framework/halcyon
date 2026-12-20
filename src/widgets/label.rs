@@ -137,6 +137,10 @@ impl WidgetDowncast for Label {
 }
 
 impl Widget for Label {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        self.typography.is_none() && self.size.is_none() && previous.typography.font_size != next.typography.font_size
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Resolve font size: explicit override or theme default
         let font_size = self

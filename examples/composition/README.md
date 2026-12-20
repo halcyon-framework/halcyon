@@ -73,6 +73,14 @@ buttons.
 
 ## Independent ordinary managed action presentation
 
+The same application also offers **Tint theme** and **Larger text**. These
+author and select complete Themes through `AppContext::set_theme`, then
+explicitly regenerate the control's owned prepared appearance. The custom
+control declares its actual font-size/slot-spacing layout dependencies with
+`Widget::theme_change_requires_layout`; its prepared padding is settled in
+ordinary Update. Omitting that query keeps conservative layout invalidation.
+Theme changes preserve the mounted control, its operation and interaction.
+
 The `managed_action_presentation` example binds an independent painted
 `ManagedActionControl` and an ordinary Button to the same current-record
 credit operation. The root-packaged shared source is

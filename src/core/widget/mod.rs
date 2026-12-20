@@ -3572,6 +3572,16 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// children: NodeIds of this widget's children from the tree
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[crate::core::widget_tree::NodeId]) -> LayoutResult;
 
+    /// Whether a complete Theme change requires this widget's own layout to run.
+    ///
+    /// Return false only when all Theme-dependent layout inputs and cached
+    /// layout-owned state remain valid. This does not suppress existing dirty
+    /// work, changed constraints, child layout or Update-owned invalidation.
+    /// The conservative default admits arbitrary application layout policies.
+    fn theme_change_requires_layout(&self, _previous: &crate::core::theme::Theme, _next: &crate::core::theme::Theme) -> bool {
+        true
+    }
+
     /// SPEC-HAL-367: optionally supply current logical metrics before realization.
     /// A supporting layout invokes `settle` exactly once, consumes its presented Y,
     /// and returns that same extent as content_size. Declining does no layout work

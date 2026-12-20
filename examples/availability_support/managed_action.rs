@@ -106,6 +106,12 @@ impl WidgetDowncast for ManagedActionControl {
 }
 
 impl Widget for ManagedActionControl {
+    fn theme_change_requires_layout(&self, previous: &halcyon::core::theme::Theme, next: &halcyon::core::theme::Theme) -> bool {
+        // Prepared body/part metrics settle and invalidate in Update. Layout
+        // additionally reads the current text size and decorative-slot spacing.
+        previous.typography.font_size != next.typography.font_size || previous.spacing.s != next.spacing.s
+    }
+
     fn id(&self) -> WidgetInternalId {
         self.id
     }
@@ -373,6 +379,8 @@ pub enum CreditCommand {
     Skin(ControlSkin),
     Roomier,
     Theme(bool),
+    TintTheme,
+    LargerText,
 }
 
 #[derive(Clone)]
@@ -502,6 +510,8 @@ impl Screen for CreditScreen {
                     widget(self.host.button("Roomier style", CreditCommand::Roomier)),
                     widget(self.host.button("Light", CreditCommand::Theme(false))),
                     widget(self.host.button("Dark", CreditCommand::Theme(true))),
+                    widget(self.host.button("Tint theme", CreditCommand::TintTheme)),
+                    widget(self.host.button("Larger text", CreditCommand::LargerText)),
                 ),
             ),
         )
@@ -585,6 +595,22 @@ impl Screen for CreditScreen {
                 }
                 CreditCommand::Theme(dark) => {
                     cx.app.set_theme(if dark { halcyon::core::theme::Theme::dark() } else { halcyon::core::theme::Theme::light() });
+                    appearance_changed = true;
+                }
+                CreditCommand::TintTheme => {
+                    let mut theme = cx.app.theme.clone();
+                    theme.colors.typography.primary = if theme.colors.typography.primary == Color::from_hex(0x195C50) {
+                        Color::from_hex(0x493E81)
+                    } else {
+                        Color::from_hex(0x195C50)
+                    };
+                    cx.app.set_theme(theme);
+                    appearance_changed = true;
+                }
+                CreditCommand::LargerText => {
+                    let mut theme = cx.app.theme.clone();
+                    theme.typography.font_size += 2.0;
+                    cx.app.set_theme(theme);
                     appearance_changed = true;
                 }
             }

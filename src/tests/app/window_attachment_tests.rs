@@ -184,6 +184,144 @@ impl Screen for Owner {
     }
 }
 
+#[test]
+fn hal425e_common_publication_reaches_both_actual_target_caches() {
+    let mut owners = Owners::new();
+    owners.queue("B");
+    let (handle, b_host, mut view) = owners.attach();
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("actual offscreen backend");
+    let a_surface = owners.compositor.create_surface(0, RectF::new(0.0, 0.0, 300.0, 180.0), SceneKey::BASE);
+    let b_surface = owners.compositor.create_surface(0, RectF::new(0.0, 0.0, 420.0, 230.0), SceneKey::BASE);
+    renderer.register_headless_render_target(a_surface, (300, 180), 1.0).unwrap();
+    renderer.register_headless_render_target(b_surface, (840, 460), 2.0).unwrap();
+    let mut published = owners.root.context.theme.clone();
+    let mut a_cache = RetainedSceneCache::default();
+    let mut a_router = EventRouter::new();
+    let mut a_recycled = None;
+    let mut b_recycled = None;
+    let mut layer = TransitionLayer::new();
+    let mut transitions = ActiveLayoutTransitions::default();
+    let mut fusion = InputFusion::new();
+    let mut bindings = CustomRenderPresentationBindings::default();
+    let icons = crate::core::icons::builtin_registry();
+    let mut frame = |owners: &mut Owners, theme: &Theme| {
+        frame_begin_layout_tracking();
+        let mut targets = [
+            WindowFrameTarget {
+                allocation:               WindowAllocation {
+                    window:      WindowId::PRIMARY,
+                    host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(owners.primary).unwrap()).unwrap(),
+                    root:        owners.primary,
+                    constraints: Constraints::tight(Size::new(300.0, 180.0)),
+                    scale:       1.0,
+                    target:      Some(renderer.custom_render_target_snapshot(a_surface).unwrap()),
+                },
+                cache:                    &mut a_cache,
+                router:                   &mut a_router,
+                pending_focus_reveal:     None,
+                pending_tab_strip_reveal: None,
+                strip_input_root:         None,
+                content_ready:            true,
+                requires_output:          false,
+            },
+            WindowFrameTarget {
+                allocation:               WindowAllocation {
+                    window:      handle.window_id(),
+                    host:        owners.tree.concrete_mount(owners.tree.widget_id_for_node(b_host).unwrap()).unwrap(),
+                    root:        b_host,
+                    constraints: Constraints::tight(Size::new(420.0, 230.0)),
+                    scale:       2.0,
+                    target:      Some(renderer.custom_render_target_snapshot(b_surface).unwrap()),
+                },
+                cache:                    &mut view.cache,
+                router:                   &mut view.router,
+                pending_focus_reveal:     None,
+                pending_tab_strip_reveal: None,
+                strip_input_root:         None,
+                content_ready:            true,
+                requires_output:          false,
+            },
+        ];
+        let prepared = prepare_window_frames(
+            &mut owners.tree,
+            owners.topology,
+            &mut targets,
+            theme,
+            &mut renderer,
+            1,
+            0.016,
+            &mut layer,
+            &mut transitions,
+            &mut owners.domains,
+            &mut fusion,
+            &mut owners.root.context.signals,
+            &mut bindings,
+            None,
+        );
+        assert!(LAYOUT_TREE_CALLS_THIS_FRAME.with(|count| count.get()) <= 1);
+        drop(targets);
+        renderer.drain_pending_image_registrations();
+        let mut prepared = prepared.into_iter();
+        renderer.text_engine_mut().set_scale(1.0);
+        let a = finish_canonical_scene(
+            prepared.next().unwrap(),
+            &mut owners.tree,
+            theme,
+            &mut renderer,
+            &icons,
+            &layer,
+            &mut Vec::new(),
+            TooltipSceneInput::Explicit(None),
+            &mut a_recycled,
+            &mut a_cache,
+            None,
+        );
+        renderer.text_engine_mut().set_scale(2.0);
+        let b = finish_canonical_scene(
+            prepared.next().unwrap(),
+            &mut owners.tree,
+            theme,
+            &mut renderer,
+            &icons,
+            &layer,
+            &mut Vec::new(),
+            TooltipSceneInput::Explicit(None),
+            &mut b_recycled,
+            &mut view.cache,
+            None,
+        );
+        (a, b)
+    };
+    frame(&mut owners, &published);
+    frame(&mut owners, &published);
+    let label_a = owners.a.borrow().label.clone().unwrap();
+    let a_node = owners.tree.resolve_widget(&label_a).unwrap();
+    let a_mount = owners.tree.concrete_mount(owners.tree.widget_id_for_node(a_node).unwrap()).unwrap();
+    let mut next = published.clone();
+    next.colors.typography.primary = crate::core::paint::Color::from_hex(0x173F92);
+    owners.root.context.set_theme(next.clone());
+    assert!(owners.root.context.publish_pending_theme(&mut published, &mut owners.tree, owners.topology));
+    assert_eq!(published, next);
+    let (a, b) = frame(&mut owners, &published);
+    fn contains(nodes: &[SceneNode], text: &str, color: crate::core::scene::Color) -> bool {
+        nodes.iter().any(|node| match node {
+            SceneNode::Text(value) => value.text == text && value.color == color,
+            SceneNode::Clip(value) => contains(&value.children, text, color),
+            SceneNode::Layer(value) => contains(&value.children, text, color),
+            SceneNode::RetainedFragment(value) => contains(&value.children, text, color),
+            _ => false,
+        })
+    }
+    let color = published.colors.typography.primary.into();
+    assert!(contains(&a.scene.unwrap().root, "A", color));
+    assert!(contains(&b.scene.unwrap().root, "B", color));
+    assert_eq!(owners.tree.concrete_mount(owners.tree.widget_id_for_node(a_node).unwrap()).unwrap(), a_mount);
+    owners.root.context.set_theme(published.clone());
+    assert!(!owners.root.context.publish_pending_theme(&mut published, &mut owners.tree, owners.topology));
+    let (a, b) = frame(&mut owners, &published);
+    assert!(a.scene.is_none() && b.scene.is_none(), "equal selection preserves both actual caches");
+}
+
 /// Engine-owner fixture: actual topology, mounts, lifecycle, domains and
 /// projection registry. It does not create or claim an OS window/presentation.
 struct Owners {

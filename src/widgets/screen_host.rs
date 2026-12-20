@@ -114,6 +114,11 @@ impl WidgetDowncast for ScreenHost {
 }
 
 impl Widget for ScreenHost {
+    fn theme_change_requires_layout(&self, _: &crate::core::theme::Theme, _: &crate::core::theme::Theme) -> bool {
+        // Child/theme changes still propagate their own ordinary layout work.
+        false
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         // =======================================================================
         // INV-SCREENHOST-NO-INSET: ScreenHost MUST NOT apply root_inset.

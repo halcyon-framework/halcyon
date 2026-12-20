@@ -76,6 +76,8 @@ use std::{
 use web_time::{Duration, Instant};
 
 mod cursor_output;
+#[cfg(test)]
+mod hal425e_theme_tests;
 mod screen;
 mod ui_scale;
 #[cfg(target_arch = "wasm32")]
@@ -8269,6 +8271,9 @@ impl AppContext {
         self.system_themes = None;
         self.theme = theme;
         self.theme_changed = true;
+        if let Some(wake) = &self.ui_waker {
+            let _ = wake.wake();
+        }
     }
 
     /// Follow the primary window's observed color scheme with complete authored
@@ -8304,20 +8309,33 @@ impl AppContext {
         }
         self.observed_color_scheme = Some(scheme);
         let Some((light, dark)) = &self.system_themes else { return false };
-        if self.theme.is_dark() == (scheme == SystemColorScheme::Dark) {
-            return false;
-        }
-        self.theme = match scheme {
+        let next = match scheme {
             SystemColorScheme::Light => light.clone(),
             SystemColorScheme::Dark => dark.clone(),
         };
+        if self.theme == next {
+            return false;
+        }
+        self.theme = next;
         self.theme_changed = true;
         true
     }
 
-    /// Check and clear the theme-changed flag.
+    /// Check and clear the pending Theme-selection flag. A pending selection
+    /// may still equal the runtime's last published value.
     pub fn take_theme_changed(&mut self) -> bool {
         std::mem::take(&mut self.theme_changed)
+    }
+
+    /// Settle the final requested value at the existing pre-layout cutoff.
+    /// INV-425E-EQUIVALENCE: policy changes and request churn are not visual changes.
+    fn publish_pending_theme(&mut self, published: &mut Theme, tree: &mut WidgetTree, root: NodeId) -> bool {
+        if !self.take_theme_changed() || *published == self.theme {
+            return false;
+        }
+        let previous = std::mem::replace(published, self.theme.clone());
+        tree.invalidate_theme(root, &previous, published);
+        true
     }
 
     /// SPEC-HAL-295: Get GPU resources for custom widget rendering.

@@ -534,6 +534,8 @@ polling.
 
 ## 13. Runtime skin replacement
 
+Live complete Theme publication and owner-qualified layout preservation use the scoped admission in SPEC-HAL-425E.
+
 A supported runtime replacement MUST preserve stable widget identity, component semantics, focus/capture ownership, selection, navigation and content ownership. It changes configuration through the existing authorized update path.
 
 The owner MUST publish a coherent new configuration and invalidate all actually affected dependencies. Paint-only changes invalidate appearance/local fragments and necessary composition reuse. Metric changes invalidate the relevant measurement/text/layout dependencies and paint. No-op effective changes require no new work.

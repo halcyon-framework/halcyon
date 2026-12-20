@@ -71,7 +71,7 @@ pub enum DensityMode {
 // ============================================================================
 
 /// TextField geometry values
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextFieldGeometry {
     pub height:       f32,
     pub padding_x:    f32,
@@ -82,7 +82,7 @@ pub struct TextFieldGeometry {
 }
 
 /// Button geometry values
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ButtonGeometry {
     pub height:    f32,
     pub padding_x: f32,
@@ -91,7 +91,7 @@ pub struct ButtonGeometry {
 }
 
 /// Checkbox geometry values
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CheckboxGeometry {
     pub size:                 f32,
     pub radius:               f32,
@@ -107,7 +107,7 @@ pub struct CheckboxGeometry {
 }
 
 /// Icon geometry values
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IconGeometry {
     pub size_small:   f32,
     pub size_regular: f32,
@@ -115,27 +115,27 @@ pub struct IconGeometry {
 }
 
 /// Palette (command palette, action palette) geometry values
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PaletteGeometry {
     pub width:  f32,
     pub height: f32,
 }
 
 /// TextArea geometry values
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextAreaGeometry {
     pub min_height: f32,
 }
 
 /// ComboBox geometry values
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ComboBoxGeometry {
     pub affordance_width: f32,
     pub radius:           f32,
 }
 
 /// Switch / Toggle geometry values (SPEC-HAL-209)
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwitchGeometry {
     pub track_width:      f32,
     pub track_height:     f32,
@@ -147,7 +147,7 @@ pub struct SwitchGeometry {
 }
 
 /// Slider geometry values (SPEC-HAL-210)
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SliderGeometry {
     pub track_length:     f32,
     pub track_thickness:  f32,
@@ -158,7 +158,7 @@ pub struct SliderGeometry {
 }
 
 /// ProgressBar geometry values (SPEC-HAL-211)
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProgressBarGeometry {
     pub track_length:     f32,
     pub track_thickness:  f32,
@@ -169,7 +169,7 @@ pub struct ProgressBarGeometry {
 }
 
 /// BusyIndicator geometry values (SPEC-HAL-211)
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BusyIndicatorGeometry {
     pub track_length:     f32,
     pub track_thickness:  f32,
@@ -182,7 +182,7 @@ pub struct BusyIndicatorGeometry {
 }
 
 /// SpinBox geometry values (SPEC-HAL-212)
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpinBoxGeometry {
     pub height:           f32,
     pub value_width:      f32,
@@ -194,12 +194,12 @@ pub struct SpinBoxGeometry {
 }
 
 /// Divider geometry values (SPEC-HAL-213)
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DividerGeometry {
     pub thickness: f32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorPickerGeometry {
     /// Width of the SV (saturation/value) square.
     pub sv_size:          f32,
@@ -222,7 +222,7 @@ pub struct ColorPickerGeometry {
 }
 
 /// SegmentedControl geometry values (SPEC-HAL-274)
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SegmentedControlGeometry {
     /// Height of the control.
     pub height:            f32,
@@ -237,7 +237,7 @@ pub struct SegmentedControlGeometry {
 }
 
 /// TimePicker geometry values (SPEC-HAL-273)
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimePickerGeometry {
     /// Width of each time column (hour, minute).
     pub column_width:    f32,
@@ -258,7 +258,7 @@ pub struct TimePickerGeometry {
 }
 
 /// SPEC-HAL-278: Bar-style track widget geometry.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackBarGeometry {
     /// Height of the bar (vertical extent).
     pub bar_height:          f32,
@@ -271,7 +271,7 @@ pub struct TrackBarGeometry {
 }
 
 /// SPEC-HAL-276: TagInput widget geometry.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TagInputGeometry {
     pub chip_height:            f32,
     pub chip_padding_x:         f32,
@@ -285,7 +285,7 @@ pub struct TagInputGeometry {
 }
 
 /// Master geometry specification holding all widget geometries
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GeometrySpec {
     pub text_field:        TextFieldGeometry,
     pub button:            ButtonGeometry,
@@ -901,7 +901,7 @@ impl GeometrySpec {
 // ============================================================================
 
 /// Typography specification
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypographySpec {
     pub font_size:                  f32,
     /// Editable values; captions and surrounding labels keep `font_size`.
@@ -952,7 +952,7 @@ impl Default for TypographySpec {
 // ============================================================================
 
 /// Surface colors — background layers per SPEC-HAL-096 Section 2
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceColors {
     /// Window frame, title bar, toolbar backgrounds
     pub chrome:  Color,
@@ -972,7 +972,7 @@ pub struct SurfaceColors {
 }
 
 /// Text colors — typography per SPEC-HAL-096 Section 3.1
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextColors {
     /// Body text, data, labels
     pub primary:   Color,
@@ -985,7 +985,7 @@ pub struct TextColors {
 }
 
 /// Icon colors — per SPEC-HAL-096 Section 3.2
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IconColors {
     /// Default icon color
     pub primary:   Color,
@@ -1002,7 +1002,7 @@ pub struct IconColors {
 }
 
 /// Border colors — per SPEC-HAL-096 Section 3.3
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BorderColors {
     /// Panel dividers, inactive separators
     pub subtle:    Color,
@@ -1019,7 +1019,7 @@ pub struct BorderColors {
 }
 
 /// Accent colors — per SPEC-HAL-096 Section 3.4
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AccentColors {
     /// Primary actions, active selections
     pub primary:    Color,
@@ -1032,7 +1032,7 @@ pub struct AccentColors {
 }
 
 /// Semantic state colors — per SPEC-HAL-096 Section 3.5
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SemanticColors {
     /// Confirmations, valid states
     pub success: Color,
@@ -1045,7 +1045,7 @@ pub struct SemanticColors {
 }
 
 /// Scrollbar colors — per SPEC-HAL-096 Section 8
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollbarColors {
     /// Scrollbar background
     pub track:       Color,
@@ -1057,7 +1057,7 @@ pub struct ScrollbarColors {
 
 /// Control colors — dedicated tokens for interactive controls (buttons, etc.)
 /// These provide proper contrast against surfaces without using accent colors.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ControlColors {
     /// Default control background (clearly visible against base0/level1)
     pub background:         Color,
@@ -1077,7 +1077,7 @@ pub struct ControlColors {
 ///
 /// Lists are structural data views, not decorative UI. Selection is expressed
 /// by luminance/value contrast only — no accent hues, no brand colors.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ListColors {
     /// Header and footer background (distinct from content rows). Used for
     /// the top-level Section row archetype in PropertyEditor v2 per
@@ -1137,7 +1137,7 @@ pub struct ListColors {
 ///
 /// Subtle background tints that communicate interaction state
 /// without text messages, icons, or intrusive indicators.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ComboBoxInputColors {
     /// Suggestions active or list item selected
     pub browsing: Color,
@@ -1149,7 +1149,7 @@ pub struct ComboBoxInputColors {
     pub loading:  Color,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GaugeColors {
     /// Track background (unfilled bar / arc).
     pub track:      Color,
@@ -1168,7 +1168,7 @@ pub struct GaugeColors {
 /// These tokens cover Plot-owned chrome and the default appearance of built-in
 /// series. Consumer-provided Plot schemes, series styles, and per-point colors
 /// remain authoritative.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlotColors {
     pub background:                 Color,
     pub grid:                       Color,
@@ -1227,7 +1227,7 @@ pub struct PlotColors {
 /// - **controls**: Interactive control surfaces (background, hover, pressed, border, text)
 /// - **semantic**: States (success, warning, error, info)
 /// - **scrollbars**: Scrollbar theming (track, thumb, thumb_hover)
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorSpec {
     pub surfaces:        SurfaceColors,
     pub typography:      TextColors,
@@ -1591,7 +1591,7 @@ impl ColorSpec {
 ///
 /// SPEC-HAL-091 defines density scaling for XS through XL. XXS and 2XL have no
 /// density rows in the spec, so they remain at their SPEC-HAL-090 base values.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpacingSpec {
     /// XXS = 2U — Micro gaps, gutter spacing, tight internal margins
     pub xxs: f32,
@@ -1697,7 +1697,7 @@ impl Default for SpacingSpec {
 ///
 /// Padding is specialized spacing for internal element boundaries.
 /// All values in logical pixels (1U = 1px @ 96 DPI).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PaddingSpec {
     /// P-XS = 4U — Vertical padding in controls
     pub xs: f32,
@@ -1729,7 +1729,7 @@ impl Default for PaddingSpec {
 ///
 /// Border thicknesses for controls and containers.
 /// B-0/B-1/B-2 as defined in SPEC-HAL-093.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BorderSpec {
     /// B-0 = 0px — No border
     pub b0: f32,
@@ -1761,7 +1761,7 @@ impl Default for BorderSpec {
 /// SPEC-HAL-093 corner radius tokens.
 ///
 /// R-0 through R-L as defined in SPEC-HAL-093.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RadiusSpec {
     /// R-0 = 0px — No rounding (sharp corners)
     pub r0: f32,
@@ -1797,7 +1797,7 @@ impl Default for RadiusSpec {
 /// Scrollbar geometry values.
 ///
 /// Default values match existing literals exactly (visual output unchanged).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollbarGeometrySpec {
     /// Scrollbar track thickness (width for vertical, height for horizontal)
     pub thickness:      f32,
@@ -1829,7 +1829,7 @@ impl Default for ScrollbarGeometrySpec {
 ///
 /// Density-aware geometry for native desktop list density.
 /// Compact mode matches Win32/Qt/Cocoa native list spacing.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ListGeometrySpec {
     /// Minimum row height for list items (fallback when no child content)
     pub row_height_min: f32,
@@ -1886,7 +1886,7 @@ impl Default for ListGeometrySpec {
 // ============================================================================
 
 /// Interaction timing specification
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractionSpec {
     pub caret_blink_ms:    u16,
     pub click_interval_ms: u16,
@@ -1911,7 +1911,7 @@ impl Default for InteractionSpec {
 
 /// SPEC-R-013-v2: Shadow elevation parameters.
 /// Each elevation level defines near (sharp) and far (soft) layer params.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ElevationLevel {
     pub near_blur:     f32,
     pub near_offset_y: f32,
@@ -1922,7 +1922,7 @@ pub struct ElevationLevel {
 }
 
 /// SPEC-R-013-v2: Shadow configuration.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShadowSpec {
     /// Elevation levels 0-4 (0 = no shadow)
     pub elevation:            [ElevationLevel; 5],
@@ -1943,7 +1943,7 @@ pub struct ShadowSpec {
 }
 
 /// SPEC-HAL-226A: Tooltip timing and gap configuration.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TooltipSpec {
     pub show_delay_ms:    u32,
     pub hide_delay_ms:    u32,
@@ -2022,7 +2022,7 @@ impl Default for ShadowSpec {
 }
 
 /// SPEC-R-015-v2: Focus ring configuration.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusRingSpec {
     pub spread:         f32,
     pub softness:       f32,
@@ -2234,7 +2234,7 @@ pub(crate) struct SliderTrackRecipe {
 ///
 /// Immutable during layout/paint. Stored globally in App, exposed through
 /// LayoutContext and PaintContext.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
     pub density:                DensityMode,
     pub button_material_policy: ButtonMaterialPolicy,

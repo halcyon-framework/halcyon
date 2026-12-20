@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.287.0-beta] - 2026-12-20
+
+- Publish coalesced complete live Themes through one ordinary owner, suppress equivalent-value invalidation, and let inspected built-in and application widgets preserve layout through an explicit local dependency guarantee.
+
 ## [0.286.0-beta] - 2026-12-20
 
 - Add checked application component and decorative-part appearance through the common finite resolver, with coherent live style replacement and ordinary managed-control integration.

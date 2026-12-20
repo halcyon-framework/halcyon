@@ -1080,6 +1080,11 @@ impl WidgetDowncast for Flex {
 }
 
 impl Widget for Flex {
+    fn theme_change_requires_layout(&self, previous: &crate::core::theme::Theme, next: &crate::core::theme::Theme) -> bool {
+        self.scrollbar_clearance
+            && previous.scrollbar_geom.thickness + previous.scrollbar_geom.hit_expansion != next.scrollbar_geom.thickness + next.scrollbar_geom.hit_expansion
+    }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         if self.toolbar {
             return self.layout_wrap(cx, constraints, children);

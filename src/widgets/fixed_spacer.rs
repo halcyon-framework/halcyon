@@ -63,6 +63,10 @@ impl WidgetDowncast for FixedSpacer {
 }
 
 impl Widget for FixedSpacer {
+    fn theme_change_requires_layout(&self, _: &crate::core::theme::Theme, _: &crate::core::theme::Theme) -> bool {
+        false
+    }
+
     fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Return fixed size, clamped to constraints
         let size = Size::new(self.width.clamp(constraints.min_width, constraints.max_width), self.height.clamp(constraints.min_height, constraints.max_height));
