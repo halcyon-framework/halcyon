@@ -3157,6 +3157,8 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 }
                 return false.into();
             }
+            // Reserved keys do not reach engine dispatch or ordinary routing.
+            crate::core::widget_availability::observe_keyboard_boundary(tree, state, input.event(), true);
             if key.is_down {
                 router.interrupt_physical_keyboard_capture(
                     tree,
@@ -3292,7 +3294,15 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
             };
         }
     }
+    let key_focus = matches!(input.event(), FusedInputEvent::KeyDown { .. } | FusedInputEvent::KeyUp { .. })
+        .then(|| state.focus_manager.focused_mount(tree))
+        .flatten();
     let consumed = app.handle_fused_input_modal_first(input.event(), tree);
+    if consumed && key_focus.is_some() && state.focus_manager.focused_mount(tree) == key_focus {
+        // A Screen/App-consumed raw key cannot deliver a later ordinary
+        // terminal to the original focused participant or to its successor.
+        crate::core::widget_availability::observe_keyboard_boundary(tree, state, input.event(), true);
+    }
     let current = prepare_session_input_for_app(tree, router, state, input);
     if consumed || !current {
         input.finish_delivery(true);
@@ -7756,7 +7766,7 @@ fn dispatch_engine_action(
     animation: Option<crate::core::animation::AnimationContext<'_>>,
 ) -> bool {
     use crate::core::event::KeyboardAuthorityMode;
-    crate::core::widget_availability::observe_keyboard_boundary(widget_tree, domain_state, event);
+    crate::core::widget_availability::observe_keyboard_boundary(widget_tree, domain_state, event, false);
     // KeyDown: control keys (arrows, Tab, Enter, Escape, Space, F-keys)
     if let FusedInputEvent::KeyDown {
         time,
@@ -7819,7 +7829,8 @@ fn dispatch_engine_action(
                     return false;
                 }
                 match action_id {
-                    // INV-112-K3: a held key cannot arm a newly focused Button.
+                    // INV-425B-K2: a held key cannot arm a focus successor in
+                    // the shared ordinary discrete activation role.
                     Some(id)
                         if *repeat
                             && matches!(id, crate::runtime::actions::ActionId::ACTIVATE | crate::runtime::actions::ActionId::ENTER_WIDGET)
@@ -7828,7 +7839,7 @@ fn dispatch_engine_action(
                                 .focused()
                                 .and_then(|owner| widget_tree.find_node_by_widget_id(owner))
                                 .and_then(|node| widget_tree.node(node))
-                                .is_some_and(|node| node.widget.as_any().is::<crate::widgets::button::Button>()) =>
+                                .is_some_and(|node| node.widget.discrete_activation_state().is_some()) =>
                     {
                         true
                     }
@@ -7844,7 +7855,10 @@ fn dispatch_engine_action(
 
                         let activating = !*repeat && matches!(id, ActionId::ACTIVATE | ActionId::ENTER_WIDGET);
                         let activation_mount = if activating { domain_state.focus_manager.focused_mount(widget_tree) } else { None };
-                        let handled = event_router.handle_engine_action(widget_tree, id, Some(active_root), domain_state, text_engine, animation);
+                        let activation_key = if activating { event.key_event() } else { None };
+                        let handled = event_router.handle_engine_action_with_key(
+                            widget_tree, id, Some(active_root), domain_state, text_engine, animation, activation_key.as_ref()
+                        );
                         if handled {
                             let mount = if matches!(id, ActionId::FOCUS_NEXT | ActionId::FOCUS_PREV) {
                                 domain_state.focus_manager.focused_mount(widget_tree)

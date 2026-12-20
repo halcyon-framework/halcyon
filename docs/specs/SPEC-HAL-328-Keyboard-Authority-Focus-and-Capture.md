@@ -720,6 +720,8 @@ Activate on i/Enter/Space. No capture. No scope.
 Navigation: arrows → framework navigates. i/Enter/Space →
 activate. Escape → pop scope or no-op.
 
+For admitted ordinary discrete activation participants, INV-425B-K1–K3 govern raw activation identity and retirement within this existing dispatch.
+
 ### 11.2 Category S: Scope Containers
 
 Compound widgets with internal navigable items. i enters

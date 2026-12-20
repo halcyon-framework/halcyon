@@ -53,7 +53,26 @@ press. Each instance maintains its own local interaction and consumes the
 ordinary gesture/capture terminal callbacks. Halcyon retains ownership of
 arbitration, capture, focus, deferred settlement and retained invalidation.
 
+## Independent ordinary discrete activation
+
+The separate `discrete_activation` example mounts two independent
+`ActivationCounter` widgets from the shared, root-packaged
+`examples/availability_support/discrete_activation.rs`. Each uses the
+public `DiscreteActivationState`, owns only its count and presentation, and
+uses the ordinary handle-based availability requests.
+
+```sh
+cargo run --manifest-path examples/composition/Cargo.toml --locked --offline -p halcyon-composition-host --example discrete_activation
+```
+
+Press and release inside a counter to increment it once. Leaving during a
+press disarms it even if the pointer returns. With the default navigation
+policy a focused counter also increments on the matching activation-key
+release. Enable and disable each instance independently using the host
+buttons.
+
 ## Try the ordinary application
+
 
 The initial window has two independent editors for document A and one passive
 summary for B. Editing uses the stock single-line `TextField` and its ordinary

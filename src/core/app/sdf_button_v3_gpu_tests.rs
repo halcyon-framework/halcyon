@@ -880,7 +880,7 @@ fn canonical_button_sdf_v3_press_release_publication_trace() {
                 "elapsed_ms": self.start.elapsed().as_secs_f64() * 1000.0,
                 "monotonic": format!("{:?}", Instant::now()),
                 "button_state": format!("{:?}", button.state),
-                "keyboard_pressed": button.keyboard_pulse_active.get(),
+                "keyboard_pressed": button.keyboard_pulse_active(),
                 "request_revision": request.map(|request| format!("{:?}", request.revision)),
                 "basis_revision": request.map(|request| format!("{:?}", request.basis_revision)),
                 "request_pressed": request.map(|request| request.pressed),

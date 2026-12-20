@@ -4,20 +4,19 @@ mod tests;
 use crate::{
     core::{
         appearance::{AppearanceProblem, AppearanceStroke, ReadoutAppearance, ReadoutMetrics, ReadoutPaintValues, ReadoutRegionPaint, component_paint_case},
-        event::{CancellationReason, Event, EventPhase, KeyCode, PointerButton, PointerEventKind, PointerId},
+        event::{CancellationReason, Event, EventPhase, PointerId},
         icon::IconId,
         layout::{Alignment, Constraints, LayoutResult, Padding},
         math::{RectF, Size, snap_to_physical},
         paint::{Color, RoundedCorners},
         paragraph::TextStyle,
         theme::Theme,
-        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget::{DiscreteActivationState, DiscretePointerTransition, EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
     engines::cell_source::Severity,
     platform::font_manager::FontWeight,
     utils::id::WidgetInternalId,
-    widgets::button::ButtonPointerActivation,
 };
 
 pub struct StatusBadge {
@@ -120,26 +119,7 @@ macro_rules! compact_widget {
             }
             pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
                 self.inner.enabled = enabled;
-                if !enabled {
-                    self.inner.cancel_activation();
-                }
                 self.inner.paint_changed = true;
-            }
-            pub(crate) fn observe_availability_key_boundary(&mut self, event: &crate::core::event::FusedInputEvent) {
-                use crate::core::event::FusedInputEvent;
-                if matches!(
-                    event,
-                    FusedInputEvent::KeyDown {
-                        key_code: KeyCode::Enter | KeyCode::Space | KeyCode::Character('i'),
-                        repeat: false,
-                        ..
-                    } | FusedInputEvent::KeyUp {
-                        key_code: KeyCode::Enter | KeyCode::Space | KeyCode::Character('i'),
-                        ..
-                    }
-                ) {
-                    self.inner.keyboard_retired = false;
-                }
             }
             pub fn with_selected(mut self, selected: bool) -> Self {
                 self.inner.selected = selected;
@@ -207,21 +187,29 @@ macro_rules! compact_widget {
                 self.inner.interactive()
             }
             fn has_unfinished_touch_press(&self, pointer: PointerId) -> bool {
-                self.inner.interactive() && self.inner.pointer.owns(pointer)
+                self.inner.interactive() && self.inner.activation.owns_pointer(pointer)
+            }
+            fn discrete_activation_state(&self) -> Option<&DiscreteActivationState> {
+                self.inner.action.is_some().then_some(&self.inner.activation)
+            }
+            fn discrete_activation_state_mut(&mut self) -> Option<&mut DiscreteActivationState> {
+                self.inner.action.is_some().then_some(&mut self.inner.activation)
+            }
+            fn on_mount(&mut self) {
+                self.inner.activation = DiscreteActivationState::new();
             }
             fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
-                if self.inner.interactive() && !self.inner.keyboard_retired && !self.inner.keyboard_pressed {
-                    self.inner.keyboard_pressed = true;
+                let eligible = self.inner.interactive();
+                if self.inner.activation.arm_keyboard(cx, eligible) {
                     cx.invalidate_paint();
                 }
             }
             fn on_blur(&mut self, cx: &mut EventContext) {
-                self.inner.cancel_activation();
+                self.inner.activation.retire();
                 cx.invalidate_paint();
             }
             fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, pointer: PointerId, _: CancellationReason) {
-                if self.inner.pointer.owns(pointer) {
-                    self.inner.pointer.take();
+                if self.inner.activation.cancel_pointer(pointer).is_some() {
                     cx.invalidate_paint();
                 }
             }
@@ -257,9 +245,7 @@ struct CompactReadout {
     enabled:                    bool,
     selected:                   bool,
     hovered:                    bool,
-    pointer:                    ButtonPointerActivation,
-    keyboard_pressed:           bool,
-    keyboard_retired:           bool,
+    activation:                 DiscreteActivationState,
     action:                     Option<Box<dyn FnMut()>>,
     allocated:                  Size,
     resolved_metrics:           Option<ReadoutMetrics>,
@@ -281,9 +267,7 @@ impl CompactReadout {
             enabled: true,
             selected: false,
             hovered: false,
-            pointer: Default::default(),
-            keyboard_pressed: false,
-            keyboard_retired: false,
+            activation: DiscreteActivationState::new(),
             action: None,
             allocated: Size::new(0.0, 0.0),
             resolved_metrics: None,
@@ -306,13 +290,6 @@ impl CompactReadout {
             self.label_icon = label;
             self.value_icon = value;
             self.layout_changed = true;
-        }
-    }
-    fn cancel_activation(&mut self) {
-        self.pointer.take();
-        if self.keyboard_pressed {
-            self.keyboard_retired = true;
-            self.keyboard_pressed = false;
         }
     }
     fn appearance(&self, theme: &Theme) -> ReadoutAppearance {
@@ -395,56 +372,37 @@ impl CompactReadout {
         point.0 >= 0.0 && point.1 >= 0.0 && point.0 < s.width && point.1 < s.height
     }
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if phase != EventPhase::Target {
-            return false;
-        }
-        if let Event::Key(key) = event {
-            if !key.is_down && matches!(key.key_code, KeyCode::Enter | KeyCode::Space | KeyCode::Character('i')) {
-                if std::mem::take(&mut self.keyboard_retired) {
-                    return false;
-                }
-                if self.interactive() && std::mem::take(&mut self.keyboard_pressed) {
-                    if let Some(action) = &mut self.action {
-                        action();
-                    }
-                    cx.invalidate_paint();
-                    return true;
-                }
+        let eligible = self.interactive();
+        if let Event::Key(key) = event
+            && let Some(activated) = self.activation.release_keyboard(key, phase, eligible)
+        {
+            if activated && let Some(action) = &mut self.action {
+                action();
             }
+            cx.invalidate_paint();
+            return true;
         }
-        if !self.interactive() {
+        if !eligible {
             return false;
         }
-        let Event::Pointer(p) = event else {
+        let Event::Pointer(pointer) = event else {
             return false;
         };
-        match p.kind {
-            PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
-                if p.button != Some(PointerButton::Primary) || !self.contains(p.local_pos) || !self.pointer.begin(p.id) {
-                    return false;
-                }
-                cx.capture_pointer(PointerButton::Primary);
+        let inside = self.contains(pointer.local_pos);
+        match self.activation.pointer_event(cx, pointer, phase, eligible, inside) {
+            DiscretePointerTransition::Armed | DiscretePointerTransition::Disarmed => {
                 cx.invalidate_paint();
                 true
             }
-            PointerEventKind::Move if self.pointer.owns(p.id) => {
-                if self.pointer.is_eligible() && !self.contains(p.local_pos) {
-                    self.pointer.cancel();
-                    cx.invalidate_paint();
-                }
-                true
-            }
-            PointerEventKind::Up if p.button == Some(PointerButton::Primary) && self.pointer.owns(p.id) => {
-                let eligible = self.pointer.take();
-                if eligible && self.contains(p.local_pos) {
-                    if let Some(action) = &mut self.action {
-                        action();
-                    }
+            DiscretePointerTransition::OwnedMotion | DiscretePointerTransition::DisarmedMotion => true,
+            DiscretePointerTransition::Released { activated } => {
+                if activated && let Some(action) = &mut self.action {
+                    action();
                 }
                 cx.invalidate_paint();
                 true
             }
-            _ => false,
+            DiscretePointerTransition::Unrelated => false,
         }
     }
     fn paint(&self, cx: &mut PaintContext, rect: RectF) {
@@ -452,7 +410,7 @@ impl CompactReadout {
             return;
         }
         let a = self.appearance(cx.theme);
-        let case = component_paint_case(self.enabled, self.pointer.is_eligible() || self.keyboard_pressed, self.hovered, self.selected);
+        let case = component_paint_case(self.enabled, self.activation.pointer_eligible() || self.activation.keyboard_armed(), self.hovered, self.selected);
         let p = a.paint(case);
         let m = a.metrics;
         let scale = cx.scale_factor;

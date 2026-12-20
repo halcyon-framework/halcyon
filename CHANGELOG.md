@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.284.0-beta] - 2026-12-20
+
+- **Shared discrete activation** - Ordinary external widgets can reuse the same qualified pointer press, capture, keyboard activation, and retirement behavior as Button and interactive compact readouts. Keyboard releases pair with the original admitted key, while availability changes retire local activation at the existing mounted update boundary.
+
 ## [0.283.0-beta] - 2026-12-20
 
 - **Ordinary widget availability** - Custom widgets can opt into checked, deferred enabled-state changes with ordinary interaction retirement and retained paint invalidation. Original gesture enrollment excludes disabled participants while preserving static declarations and other eligible owners.

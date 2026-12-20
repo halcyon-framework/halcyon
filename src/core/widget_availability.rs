@@ -212,6 +212,16 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
 }
 
 pub(crate) fn publish(widget: &mut dyn Widget, policy: EffectiveWidgetAvailability) {
+    // INV-425B-A1: the existing executor has retired router-owned roles before
+    // publication. Retire any remaining local activation under the old policy.
+    if !policy.enabled
+        && let Some(state) = widget.discrete_activation_state_mut()
+    {
+        let retired = state.retire();
+        if retired.changed() {
+            widget.on_discrete_activation_retired(retired);
+        }
+    }
     if let Some(spin) = widget.as_any_mut().downcast_mut::<SpinBox>() {
         spin.apply_availability_policy(policy.enabled);
     } else if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
@@ -251,20 +261,22 @@ pub(crate) fn observe_keyboard_boundary(
     tree: &mut crate::core::widget_tree::WidgetTree,
     state: &crate::core::event::InteractionDomainState,
     event: &crate::core::event::FusedInputEvent,
+    suppressed: bool,
 ) {
-    if let Some(node) = state
-        .focus_manager
-        .focused()
-        .and_then(|owner| tree.find_node_by_widget_id(owner))
-        .and_then(|id| tree.node_mut(id))
-    {
-        if let Some(button) = node.widget.as_any_mut().downcast_mut::<Button>() {
-            button.observe_availability_key_boundary(event);
-        } else if let Some(value) = node.widget.as_any_mut().downcast_mut::<LabelValueReadout>() {
-            value.observe_availability_key_boundary(event);
-        } else if let Some(value) = node.widget.as_any_mut().downcast_mut::<StatusBadge>() {
-            value.observe_availability_key_boundary(event);
-        }
+    let Some(key) = event.key_event() else {
+        return;
+    };
+    let Some(id) = state.focus_manager.focused().and_then(|owner| tree.find_node_by_widget_id(owner)) else {
+        return;
+    };
+    let Some(node) = tree.node_mut(id) else {
+        return;
+    };
+    // INV-425B-K3: the raw boundary is local bookkeeping for the current
+    // focused participant, even when its ordinary key delivery is suppressed.
+    if node.widget.discrete_activation_state_mut().is_some_and(|activation| activation.observe_keyboard_boundary(&key, suppressed)) {
+        node.widget.on_discrete_activation_retired(crate::core::widget::DiscreteActivationRetirement { pointer: false, keyboard: true });
+        tree.mark_paint_dirty(id);
     }
 }
 

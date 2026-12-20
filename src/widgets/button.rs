@@ -14,7 +14,7 @@ use crate::{
             ButtonMaterialPolicy, FocusCueModality, PreparedButtonStyle, ProductSelectionFact, ResolvedButtonAppearance, UnresolvedAppearance,
             UnresolvedButtonStyle,
         },
-        event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind, PointerType},
+        event::{CursorIcon, Event, EventPhase, PointerEventKind, PointerType},
         icon::{IconId, IconSize},
         layout::{Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints},
         math::{RectF, Size},
@@ -23,7 +23,7 @@ use crate::{
         scene_identity::SceneNodeKey,
         text_engine::{compute_control_line_height, compute_control_text_baseline_y, draw_text_debug_overlay},
         theme::Theme,
-        widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget::{DiscreteActivationRetirement, DiscreteActivationState, DiscretePointerTransition, EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::{NodeId, WidgetHandle},
     },
     model::form_binder::{BindingKey, ChangeWriter},
@@ -72,40 +72,6 @@ impl std::fmt::Display for ButtonPresentationError {
     }
 }
 impl std::error::Error for ButtonPresentationError {}
-
-#[derive(Default)]
-pub(crate) struct ButtonPointerActivation {
-    eligible: bool,
-    pointer:  Option<crate::core::event::PointerId>,
-}
-
-impl ButtonPointerActivation {
-    pub(crate) fn begin(&mut self, pointer: crate::core::event::PointerId) -> bool {
-        if self.pointer.is_some_and(|owner| owner != pointer) {
-            return false;
-        }
-        self.pointer = Some(pointer);
-        self.eligible = true;
-        true
-    }
-
-    pub(crate) fn owns(&self, pointer: crate::core::event::PointerId) -> bool {
-        self.pointer == Some(pointer)
-    }
-
-    pub(crate) fn cancel(&mut self) {
-        self.eligible = false;
-    }
-
-    pub(crate) fn take(&mut self) -> bool {
-        self.pointer = None;
-        std::mem::take(&mut self.eligible)
-    }
-
-    pub(crate) fn is_eligible(&self) -> bool {
-        self.eligible
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ButtonAppearanceError {
@@ -369,7 +335,6 @@ pub struct Button {
     id:                          WidgetInternalId,
     enabled:                     bool,
     pointer_cursor:              bool,
-    keyboard_activation_retired: bool,
     dialog_neighbors:            Option<[WidgetHandle<Button>; 2]>,
     /// Child Label node (canonical pattern). `None` when constructed
     /// standalone via `Button::with_text` for SPEC-HAL-319 composition.
@@ -387,7 +352,7 @@ pub struct Button {
     pub padding:                 Option<Padding>,
     /// Legacy visual projection; activation eligibility is stored separately.
     pub state:                   ButtonState,
-    pointer_activation:          ButtonPointerActivation,
+    activation:                  DiscreteActivationState,
     pub on_click:                Option<Box<dyn FnMut()>>,
     /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
@@ -409,9 +374,6 @@ pub struct Button {
     /// SPEC-HAL-021-A: Handle to active pressed animation (if any)
     /// Exposed for testing.
     pub pressed_anim:            Cell<Option<TransitionHandle>>,
-    /// Existing keyboard press lifetime: key release activates, blur cancels.
-    /// Appearance reads this Button-owned fact; animation never clears it.
-    pub keyboard_pulse_active:   Cell<bool>,
     // Preserve the event's existing animation admission; Timeline writes occur
     // only in update. A false admission publishes the instant terminal value.
     pending_hover_animation:     Option<(Animation<f32>, bool)>,
@@ -533,7 +495,6 @@ impl Button {
             id:                          WidgetInternalId::new(),
             enabled:                     true,
             pointer_cursor:              false,
-            keyboard_activation_retired: false,
             dialog_neighbors:            None,
             child:                       explicit_child,
             text:                        None,
@@ -544,7 +505,7 @@ impl Button {
             // None = use theme.geometry.button.padding_x/padding_y
             padding:                     None,
             state:                       ButtonState::Normal,
-            pointer_activation:          ButtonPointerActivation::default(),
+            activation:                  DiscreteActivationState::new(),
             on_click:                    None,
             layout_bounds:               Size::zero(),
             hovered:                     false,
@@ -552,7 +513,6 @@ impl Button {
             hover_anim:                  Cell::new(None),
             pressed_t:                   Cell::new(0.0),
             pressed_anim:                Cell::new(None),
-            keyboard_pulse_active:       Cell::new(false),
             pending_hover_animation:     None,
             pending_pressed_animation:   None,
             requested_appearance:        None,
@@ -580,7 +540,6 @@ impl Button {
             id:                          WidgetInternalId::new(),
             enabled:                     true,
             pointer_cursor:              false,
-            keyboard_activation_retired: false,
             dialog_neighbors:            None,
             child:                       None,
             text:                        Some(text.into()),
@@ -590,7 +549,7 @@ impl Button {
             caption_alignment:           TextAlign::Center,
             padding:                     None,
             state:                       ButtonState::Normal,
-            pointer_activation:          ButtonPointerActivation::default(),
+            activation:                  DiscreteActivationState::new(),
             on_click:                    None,
             layout_bounds:               Size::zero(),
             hovered:                     false,
@@ -598,7 +557,6 @@ impl Button {
             hover_anim:                  Cell::new(None),
             pressed_t:                   Cell::new(0.0),
             pressed_anim:                Cell::new(None),
-            keyboard_pulse_active:       Cell::new(false),
             pending_hover_animation:     None,
             pending_pressed_animation:   None,
             requested_appearance:        None,
@@ -651,10 +609,14 @@ impl Button {
     pub(crate) fn set_action_enrolled(&mut self, enrolled: bool) {
         if self.action_enrolled != enrolled {
             self.action_enrolled = enrolled;
-            self.pointer_activation.cancel();
-            self.keyboard_activation_retired |= self.keyboard_pulse_active.get();
+            let pointer_eligible = self.activation.pointer_eligible();
+            self.activation.disarm_pointer();
+            let keyboard_retired = self.activation.retire_keyboard();
             self.pointer_action = None;
             self.keyboard_action = None;
+            if pointer_eligible || keyboard_retired {
+                self.reconcile_retired_press(false);
+            }
         }
     }
 
@@ -816,6 +778,23 @@ impl Button {
         x >= 0.0 && x <= self.layout_bounds.width && y >= 0.0 && y <= self.layout_bounds.height
     }
 
+    /// The common keyboard lifetime's paint-consumed held fact.
+    pub fn keyboard_pulse_active(&self) -> bool {
+        self.activation.keyboard_armed()
+    }
+
+    fn animate_press(&mut self, to: f32, duration: f32, easing: Easing, admitted: bool) {
+        let animation = Animation { from: self.pressed_t.get(), to, duration, easing };
+        self.pressed_t.set(to);
+        self.pending_pressed_animation = Some((animation, admitted));
+    }
+
+    fn reconcile_retired_press(&mut self, admitted: bool) {
+        let pressed = self.activation.pointer_eligible() || self.activation.keyboard_armed();
+        self.state = if pressed { ButtonState::Pressed } else if self.hovered { ButtonState::Hovered } else { ButtonState::Normal };
+        self.animate_press(if pressed { 1.0 } else { 0.0 }, 0.08, Easing::EaseIn, admitted);
+    }
+
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.action_gate_revision += 1;
@@ -825,9 +804,6 @@ impl Button {
         if !enabled {
             self.pointer_action = None;
             self.keyboard_action = None;
-            self.pointer_activation.cancel();
-            self.keyboard_activation_retired |= self.keyboard_pulse_active.get();
-            self.keyboard_pulse_active.set(false);
             self.hovered = false;
             self.state = ButtonState::Normal;
             self.pending_hover_animation = None;
@@ -840,23 +816,6 @@ impl Button {
                 },
                 false,
             ));
-        }
-    }
-
-    pub(crate) fn observe_availability_key_boundary(&mut self, event: &crate::core::event::FusedInputEvent) {
-        use crate::core::event::FusedInputEvent;
-        if matches!(
-            event,
-            FusedInputEvent::KeyDown {
-                repeat: false,
-                key_code: KeyCode::Enter | KeyCode::Space | KeyCode::Character('i'),
-                ..
-            } | FusedInputEvent::KeyUp {
-                key_code: KeyCode::Enter | KeyCode::Space | KeyCode::Character('i'),
-                ..
-            }
-        ) {
-            self.keyboard_activation_retired = false;
         }
     }
 
@@ -1090,7 +1049,7 @@ impl Button {
         ButtonAppearanceFacts {
             enabled: self.enabled,
             hovered: self.hovered,
-            pressed: self.pointer_activation.eligible || self.keyboard_pulse_active.get(),
+            pressed: self.activation.pointer_eligible() || self.activation.keyboard_armed(),
         }
     }
 
@@ -1521,11 +1480,18 @@ impl Widget for Button {
             return false;
         }
 
-        if self.keyboard_activation_retired
-            && matches!(event, Event::Key(key) if !key.is_down && matches!(key.key_code, KeyCode::Enter | KeyCode::Space | KeyCode::Character('i')))
+        if let Event::Key(key) = event
+            && !key.is_down
         {
-            self.keyboard_activation_retired = false;
-            return false;
+            let Some(activated) = self.activation.release_keyboard(key, phase, self.enabled) else {
+                return false;
+            };
+            self.animate_press(0.0, 0.08, Easing::EaseIn, cx.has_animation());
+            let activation = self.keyboard_action.take();
+            if activated {
+                self.activate(cx, activation);
+            }
+            return true;
         }
 
         if !self.enabled {
@@ -1559,156 +1525,39 @@ impl Widget for Button {
             cx.request_cursor(CursorIcon::Pointer);
         }
 
-        match event {
-            Event::Pointer(pe) => match pe.kind {
-                // Treat DoubleClick/TripleClick same as Down for buttons.
-                // Multi-click semantics are only relevant for text selection, not button activation.
-                PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
-                    // Only react to primary (left) button
-                    if pe.button != Some(PointerButton::Primary) {
-                        return false;
-                    }
-                    if !self.pointer_activation.begin(pe.id) {
-                        return false;
-                    }
-                    self.pointer_action = self.action_activation();
-
-                    // SPEC-HAL-011: On PointerDown inside rect → Pressed + capture
-                    self.state = ButtonState::Pressed;
-                    if let Some(button) = pe.button {
-                        cx.capture_pointer(button);
-                    }
-
-                    // SPEC-HAL-021-A: Start pressed-in visual transition (visual only)
-                    let anim = Animation {
-                        from:     self.pressed_t.get(),
-                        to:       1.0,
-                        duration: 0.035, // ~35ms for snappy tactile response
-                        easing:   Easing::EaseOut,
-                    };
-                    // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
-                    self.pressed_t.set(anim.to);
-                    self.pending_pressed_animation = Some((anim, cx.has_animation()));
-
-                    true
-                }
-                PointerEventKind::Move => {
-                    if !self.pointer_activation.owns(pe.id) {
-                        return false;
-                    }
-                    // SPEC-HAL-038 Stage 7: Hover state now handled by on_hover_enter/leave
-                    // During pointer capture: update visual state based on position (for feedback)
-                    if self.pointer_activation.eligible {
-                        let (local_x, local_y) = pe.local_pos;
-                        let inside = self.contains_local_point(pe.local_pos);
-
-                        tracing::debug!("Button {:?}: Move during press, local=({:.1}, {:.1}), inside={}", self.id.0, local_x, local_y, inside);
-
-                        // Visual feedback: show pressed state only when inside
-                        if inside {
-                            self.state = ButtonState::Pressed;
-                        } else {
-                            self.pointer_activation.cancel();
-                            self.state = ButtonState::Normal;
-                            // SPEC-HAL-021-A: Clear pressed visual when leaving bounds
-                            let anim = Animation {
-                                from:     self.pressed_t.get(),
-                                to:       0.0,
-                                duration: 0.06, // Quick fade, ≤100ms
-                                easing:   Easing::EaseIn,
-                            };
-                            // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
-                            self.pressed_t.set(anim.to);
-                            self.pending_pressed_animation = Some((anim, cx.has_animation()));
-                        }
-
-                        return true; // Consume while captured
-                    }
-                    false // Not captured, let hover lifecycle handle it
-                }
-                PointerEventKind::Up => {
-                    // Only react to primary (left) button
-                    if pe.button != Some(PointerButton::Primary) {
-                        return false;
-                    }
-                    if !self.pointer_activation.owns(pe.id) {
-                        return false;
-                    }
-
-                    // SPEC-HAL-011: On PointerUp → check if inside for click
-                    // Router auto-releases capture after Up, so we don't call release_pointer()
-
-                    // Check if pointer is inside bounds at release time
-                    let inside = self.contains_local_point(pe.local_pos);
-
-                    let activation_eligible = self.pointer_activation.take();
-                    let activation = self.pointer_action.take();
-
-                    // Only a surviving primary press can activate on release.
-                    if activation_eligible && inside {
-                        self.activate(cx, activation);
-                    }
-
-                    // Always reset to Normal on Up
-                    self.state = ButtonState::Normal;
-
-                    // SPEC-HAL-021-A: Start pressed-out visual transition
-                    let anim = Animation {
-                        from:     self.pressed_t.get(),
-                        to:       0.0,
-                        duration: 0.08, // ≤100ms per spec
-                        easing:   Easing::EaseIn,
-                    };
-                    // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
-                    self.pressed_t.set(anim.to);
-                    self.pending_pressed_animation = Some((anim, cx.has_animation()));
-
-                    true
-                }
-                _ => false,
-            },
-            // SPEC-HAL-038 Stage 6 + SPEC-HAL-021-A: Paired keyboard release
-            // matching mouse PointerUp. KeyUp clears the press visual,
-            // animates pressed_t 1→0 in 80ms (identical to mouse Up), and
-            // fires on_click — identical semantics to PointerUp inside.
-            Event::Key(ke) if !ke.is_down => {
-                use crate::core::event::KeyCode;
-                // Match all activation keys: hard Enter/Space plus the
-                // Navigation-mode Enter alias 'i'. The framework's
-                // KeyDown 'i'→Enter translation in route_input_event
-                // does NOT apply to KeyUp (the KeyUp handler dispatches
-                // raw key_code), so we accept KeyCode::Character('i')
-                // here directly.
-                let is_activation_key = matches!(ke.key_code, KeyCode::Enter | KeyCode::Space | KeyCode::Character('i'));
-                if !is_activation_key {
-                    return false;
-                }
-                // Only release if we engaged the press in on_keyboard_activate.
-                // Without this guard, an unrelated KeyUp for the focused
-                // widget (e.g., Tab release after focus moved here) could
-                // fire on_click spuriously.
-                if !self.keyboard_pulse_active.get() {
-                    return false;
-                }
-                self.keyboard_pulse_active.set(false);
-
-                // SPEC-HAL-021-A: Mirror mouse PointerUp press-out animation
-                // (80ms EaseIn, pressed_t 1→0).
-                let anim = Animation {
-                    from:     self.pressed_t.get(),
-                    to:       0.0,
-                    duration: 0.08,
-                    easing:   Easing::EaseIn,
-                };
-                self.pressed_t.set(anim.to);
-                self.pending_pressed_animation = Some((anim, cx.has_animation()));
-
-                // SPEC-HAL-011: Fire on_click — matches mouse PointerUp inside.
-                let activation = self.keyboard_action.take();
-                self.activate(cx, activation);
+        let Event::Pointer(pointer) = event else {
+            return false;
+        };
+        // Button's original Down admission is the routed target. Movement
+        // and release use its existing inclusive allocation.
+        let inside = matches!(pointer.kind, PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick)
+            || self.contains_local_point(pointer.local_pos);
+        match self.activation.pointer_event(cx, pointer, phase, self.enabled, inside) {
+            DiscretePointerTransition::Armed => {
+                self.pointer_action = self.action_activation();
+                self.state = ButtonState::Pressed;
+                self.animate_press(1.0, 0.035, Easing::EaseOut, cx.has_animation());
                 true
             }
-            _ => false,
+            DiscretePointerTransition::OwnedMotion => {
+                self.state = ButtonState::Pressed;
+                true
+            }
+            DiscretePointerTransition::Disarmed => {
+                self.state = ButtonState::Normal;
+                self.animate_press(0.0, 0.06, Easing::EaseIn, cx.has_animation());
+                true
+            }
+            DiscretePointerTransition::Released { activated } => {
+                let activation = self.pointer_action.take();
+                if activated {
+                    self.activate(cx, activation);
+                }
+                self.state = ButtonState::Normal;
+                self.animate_press(0.0, 0.08, Easing::EaseIn, cx.has_animation());
+                true
+            }
+            DiscretePointerTransition::DisarmedMotion | DiscretePointerTransition::Unrelated => false,
         }
     }
 
@@ -1721,7 +1570,25 @@ impl Widget for Button {
     }
 
     fn has_unfinished_touch_press(&self, pointer: crate::core::event::PointerId) -> bool {
-        self.enabled && self.pointer_activation.owns(pointer)
+        self.enabled && self.activation.owns_pointer(pointer)
+    }
+
+    fn discrete_activation_state(&self) -> Option<&DiscreteActivationState> {
+        Some(&self.activation)
+    }
+
+    fn discrete_activation_state_mut(&mut self) -> Option<&mut DiscreteActivationState> {
+        Some(&mut self.activation)
+    }
+
+    fn on_discrete_activation_retired(&mut self, retired: DiscreteActivationRetirement) {
+        if retired.pointer {
+            self.pointer_action = None;
+        }
+        if retired.keyboard {
+            self.keyboard_action = None;
+        }
+        self.reconcile_retired_press(false);
     }
 
     // ========================================================================
@@ -1741,46 +1608,25 @@ impl Widget for Button {
         tracing::debug!("Button {:?}: lost focus", self.id.0);
 
         // SPEC-HAL-112 INV-H2: Focus loss cancels either activation lifetime.
-        let pointer_active = self.pointer_activation.take();
+        let pressed = self.activation.pointer_eligible() || self.activation.keyboard_armed();
+        self.activation.retire();
         self.pointer_action = None;
         self.keyboard_action = None;
-        if pointer_active || self.keyboard_pulse_active.get() {
-            self.keyboard_pulse_active.set(false);
-            self.state = if self.hovered { ButtonState::Hovered } else { ButtonState::Normal };
-            let release_anim = Animation {
-                from:     self.pressed_t.get(),
-                to:       0.0,
-                duration: 0.08,
-                easing:   Easing::EaseIn,
-            };
-            self.pressed_t.set(release_anim.to);
-            self.pending_pressed_animation = Some((release_anim, cx.has_animation()));
+        if pressed {
+            self.reconcile_retired_press(cx.has_animation());
         }
     }
 
     fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, pointer_id: crate::core::event::PointerId, _reason: crate::core::event::CancellationReason) {
-        if !self.pointer_activation.owns(pointer_id) || !self.pointer_activation.take() {
+        let Some(eligible) = self.activation.cancel_pointer(pointer_id) else {
             return;
-        }
+        };
         self.pointer_action = None;
         // INV-H2: Cancel only the pointer lifetime; a held keyboard press is
         // independent and must still activate on its own valid release.
-        let keyboard_pressed = self.keyboard_pulse_active.get();
-        self.state = if keyboard_pressed {
-            ButtonState::Pressed
-        } else if self.hovered {
-            ButtonState::Hovered
-        } else {
-            ButtonState::Normal
-        };
-        let release_anim = Animation {
-            from:     self.pressed_t.get(),
-            to:       if keyboard_pressed { 1.0 } else { 0.0 },
-            duration: 0.08,
-            easing:   Easing::EaseIn,
-        };
-        self.pressed_t.set(release_anim.to);
-        self.pending_pressed_animation = Some((release_anim, cx.has_animation()));
+        if eligible {
+            self.reconcile_retired_press(cx.has_animation());
+        }
     }
 
     // ========================================================================
@@ -1792,36 +1638,15 @@ impl Widget for Button {
     }
 
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
-        if !self.enabled || self.keyboard_activation_retired {
+        if !self.activation.arm_keyboard(cx, self.enabled) {
             return;
         }
-        // SPEC-HAL-038 Stage 6 + SPEC-HAL-021-A: Paired keyboard press matching
-        // mouse Down/Up. KeyDown engages the press visual (held); the paired
-        // KeyUp event in handle_event releases the press and fires on_click.
-        // Identical semantics to PointerDown→PointerUp.
-        //
-        // Autorepeat guard: the framework fires on_keyboard_activate repeatedly
-        // while the key is held (KeyDown autorepeat for Enter/Space, TextInput
-        // autorepeat for 'i'). Subsequent invocations while the press is
-        // already engaged are no-ops — the visual stays held without
-        // re-triggering the press-in animation.
-        if self.keyboard_pulse_active.get() {
-            return;
-        }
-        self.keyboard_pulse_active.set(true);
         self.keyboard_action = self.action_activation();
 
         // SPEC-HAL-021-A: Mirror mouse PointerDown press-in animation
         // (35ms EaseOut, pressed_t 0→1). After completion pressed_t stays
-        // at 1.0 (held); update sampling cannot clear keyboard_pulse_active.
-        let anim = Animation {
-            from:     self.pressed_t.get(),
-            to:       1.0,
-            duration: 0.035,
-            easing:   Easing::EaseOut,
-        };
-        self.pressed_t.set(anim.to);
-        self.pending_pressed_animation = Some((anim, cx.has_animation()));
+        // at 1.0 (held); update sampling cannot clear the common keyboard pulse.
+        self.animate_press(1.0, 0.035, Easing::EaseOut, cx.has_animation());
     }
 
     // ========================================================================
@@ -1869,7 +1694,7 @@ impl Widget for Button {
     // ========================================================================
 
     fn on_mount(&mut self) {
-        self.keyboard_activation_retired = false;
+        self.activation = DiscreteActivationState::new();
         // Reset all animation caches to neutral (zero) values.
         // This ensures no visual contamination from prior state or
         // uninitialized memory on first paint.
@@ -1877,8 +1702,6 @@ impl Widget for Button {
         self.hover_anim.set(None);
         self.pressed_t.set(0.0);
         self.pressed_anim.set(None);
-        self.keyboard_pulse_active.set(false);
-        self.pointer_activation.cancel();
         self.pending_hover_animation = None;
         self.pending_pressed_animation = None;
         self.hovered = false;

@@ -10,6 +10,9 @@ use crate::{
 };
 use web_time::Instant;
 
+#[path = "hal425b_key_tests.rs"]
+mod hal425b_key_tests;
+
 const DOCUMENT_TABS_CLOSE: crate::runtime::actions::ActionKey<()> = crate::runtime::actions::ActionKey::unit(crate::runtime::actions::ActionId(9188));
 const DOCUMENT_TABS_ACTIONS: &[crate::runtime::actions::ActionDefinition] =
     &[DOCUMENT_TABS_CLOSE.definition("test.document-close", "Close", "Close the explicit document", "Test")];
@@ -2429,8 +2432,7 @@ fn atomic_availability_preserves_paired_text_across_deferred_cutoff() {
                 .as_any()
                 .downcast_ref::<Button>()
                 .unwrap()
-                .keyboard_pulse_active
-                .get(),
+                .keyboard_pulse_active(),
             engine_consumed
         );
         assert!(next_qualified_widget_input(&tree, &mut intake, &mut deferred).is_none());
@@ -2452,8 +2454,7 @@ fn atomic_availability_preserves_paired_text_across_deferred_cutoff() {
                 .as_any()
                 .downcast_ref::<Button>()
                 .unwrap()
-                .keyboard_pulse_active
-                .get()
+                .keyboard_pulse_active()
         );
         assert_eq!(state.swallow_text_at, Some(time), "availability does not own paired consumption");
         assert_eq!(clicks.get(), 0);
@@ -2593,8 +2594,7 @@ fn atomic_availability_held_key_cannot_arm_focus_successor() {
             .as_any()
             .downcast_ref::<Button>()
             .unwrap()
-            .keyboard_pulse_active
-            .get()
+            .keyboard_pulse_active()
     };
     for policy in [UiInteractionPolicy::NavigationAndCapture, UiInteractionPolicy::PointerDriven] {
         for (key_code, physical_key, paired_text, action) in [

@@ -404,7 +404,7 @@ fn test_keyboard_activation_fires_callback() {
     button.on_keyboard_activate(&mut cx);
 
     assert_eq!(*click_count.borrow(), 0, "KeyDown alone must not activate the button");
-    assert!(button.keyboard_pulse_active.get(), "KeyDown should arm the keyboard activation cycle");
+    assert!(button.keyboard_pulse_active(), "KeyDown should arm the keyboard activation cycle");
 
     let key_up = key_event(KeyCode::Enter, false);
     let consumed = button.handle_event(&mut cx, &key_up, EventPhase::Target);

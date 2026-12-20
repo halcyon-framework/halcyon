@@ -90,6 +90,8 @@ Enforce this through the existing scroll-intent admission owners, not by a new g
 
 ## 5. Transfer of an unfinished Button press
 
+INV-425B-P3 extends this same qualified transfer source to ordinary discrete activation participants; no other transfer source or qualification is introduced.
+
 An unfinished Button press is its still-owned interaction for this qualified physical press, whether activation-eligible or permanently first-exit-disarmed. A visual pressed flag or Hard capture alone does not establish this role.
 
 The engine must obtain an explicit owner-local unfinished-press query from the existing Widget policy, defaulting to false and implemented by Button using its actual PointerId ownership. This query supplements, and never replaces, proof of the same live mount, window, domain, PointerId, immutable physical press and gesture session. No downcast or direct Button reference from ScrollArea is permitted.

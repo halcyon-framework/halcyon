@@ -18,6 +18,8 @@ mod documents;
 pub use documents::*;
 #[path = "../../../availability_support/availability_drag.rs"]
 pub mod availability_drag;
+#[path = "../../../availability_support/discrete_activation.rs"]
+pub mod discrete_activation;
 
 use halcyon::{
     core::{

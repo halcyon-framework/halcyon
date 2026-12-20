@@ -2628,10 +2628,10 @@ impl EventRouter {
                     return;
                 };
                 if !domain_state.pointer_capture_manager.owns_touch_press(scroll.source.press, &mount)
-                    || !tree
-                        .find_node_by_widget_id(owner)
-                        .and_then(|node| tree.node(node))
-                        .is_some_and(|node| node.widget.has_unfinished_touch_press(pointer_id))
+                    || !Self::available_gesture_owner(tree, owner).is_some_and(|node| {
+                        node.widget.accepts_touch_pointer_input()
+                            && node.widget.discrete_activation_state().is_some_and(|activation| activation.owns_pointer(pointer_id))
+                    })
                 {
                     return;
                 }
@@ -3473,6 +3473,17 @@ impl EventRouter {
         action: crate::core::input_projection::ProjectedAction,
         domain_state: &mut InteractionDomainState,
     ) -> bool {
+        self.dispatch_projected_input_with_key(tree, hit, action, domain_state, None)
+    }
+
+    fn dispatch_projected_input_with_key(
+        &mut self,
+        tree: &mut WidgetTree,
+        hit: &crate::core::input_projection::ProjectedHitResult,
+        action: crate::core::input_projection::ProjectedAction,
+        domain_state: &mut InteractionDomainState,
+        activation_key: Option<&KeyEvent>,
+    ) -> bool {
         use crate::core::{input_projection::ProjectedAction, widget::EventContext};
 
         if !tree
@@ -3515,6 +3526,7 @@ impl EventRouter {
                         ProjectedAction::Activate => {
                             // Activate can go directly to the realized widget
                             if node.widget.accepts_keyboard_activation() {
+                                cx.set_keyboard_activation_key(activation_key);
                                 node.widget.on_keyboard_activate(&mut cx);
                                 return true;
                             }
@@ -4513,6 +4525,16 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) -> bool {
+        self.activate_focused_widget_with_key(tree, domain_state, animation, None)
+    }
+
+    fn activate_focused_widget_with_key(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        activation_key: Option<&KeyEvent>,
+    ) -> bool {
         use crate::core::widget::EventContext;
 
         // Get currently focused widget
@@ -4547,6 +4569,7 @@ impl EventRouter {
                 false,     // SPEC-HAL-268: Not relevant for lifecycle callbacks
                 domain_state.keyboard_mode,
             );
+            cx.set_keyboard_activation_key(activation_key);
             node.widget.on_keyboard_activate(&mut cx);
             // Propagate continuous-frames request from the widget so the
             // visual update lands on the same frame as the activation.
@@ -4578,6 +4601,19 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
         animation: Option<crate::core::animation::AnimationContext<'_>>,
+    ) -> bool {
+        self.handle_engine_action_with_key(tree, action_id, root, domain_state, text_engine, animation, None)
+    }
+
+    pub(crate) fn handle_engine_action_with_key(
+        &mut self,
+        tree: &mut WidgetTree,
+        action_id: crate::runtime::actions::ActionId,
+        root: Option<crate::core::widget_tree::NodeId>,
+        domain_state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        activation_key: Option<&KeyEvent>,
     ) -> bool {
         use crate::{core::event::KeyboardAuthorityMode, runtime::actions::ActionId};
 
@@ -4629,9 +4665,9 @@ impl EventRouter {
                     if !eligible {
                         return false;
                     }
-                    self.handle_engine_action(tree, ActionId::ENTER_WIDGET, root, domain_state, text_engine, animation)
+                    self.handle_engine_action_with_key(tree, ActionId::ENTER_WIDGET, root, domain_state, text_engine, animation, activation_key)
                 } else {
-                    self.activate_focused_widget(tree, domain_state, animation)
+                    self.activate_focused_widget_with_key(tree, domain_state, animation, activation_key)
                 }
             }
             ActionId::EXIT_SCOPE => self.handle_escape(tree, domain_state),
@@ -4677,7 +4713,7 @@ impl EventRouter {
                 if is_activate {
                     // SPEC-HAL-328 §3.1 + §3.3: non-capturable widget with
                     // accepts_keyboard_activation() → fire activation.
-                    return self.activate_focused_widget(tree, domain_state, animation);
+                    return self.activate_focused_widget_with_key(tree, domain_state, animation, activation_key);
                 }
                 // defines_focus_scope → Phase 3 (push scope, not yet implemented)
                 false
@@ -5420,7 +5456,9 @@ impl EventRouter {
         touch_motion: Option<QualifiedTouchMotion>,
         mut captured_app: Option<(&CapturedAppKeyTarget, &mut CapturedAppKeyOutcome)>,
     ) {
-        crate::core::widget_availability::observe_keyboard_boundary(tree, domain_state, &event);
+        if matches!(&event, FusedInputEvent::KeyDown { .. }) {
+            crate::core::widget_availability::observe_keyboard_boundary(tree, domain_state, &event, false);
+        }
         let (input_pointer_id, input_pointer_type) = match &event {
             FusedInputEvent::TouchDown { pointer_id, .. }
             | FusedInputEvent::TouchMove { pointer_id, .. }
@@ -6686,7 +6724,7 @@ impl EventRouter {
                         // Verify container still has focus
                         if domain_state.focus_manager.focused() == Some(hit.container_id) {
                             let action = crate::core::input_projection::ProjectedAction::Activate;
-                            if self.dispatch_projected_input(tree, &hit, action, domain_state) {
+                            if self.dispatch_projected_input_with_key(tree, &hit, action, domain_state, Some(&key_event)) {
                                 // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                                 self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
                                 return; // Projected routing handled the activation
@@ -6701,7 +6739,7 @@ impl EventRouter {
                     }
 
                     let mount = domain_state.focus_manager.focused_mount(tree);
-                    if self.activate_focused_widget(tree, domain_state, animation.take()) {
+                    if self.activate_focused_widget_with_key(tree, domain_state, animation.take(), Some(&key_event)) {
                         self.note_keyboard_focus_cue(mount, domain_state);
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                         self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -6931,10 +6969,13 @@ impl EventRouter {
                 modifiers,
                 ..
             } => {
-                if reservation.is_some()
+                let reservation_refused = reservation.is_some()
                     && !(reservation == Some(crate::core::event::KeyboardKeyReservation::Clipboard)
-                        && Self::physical_keyboard_capture_owner(tree, domain_state).is_some())
-                {
+                        && Self::physical_keyboard_capture_owner(tree, domain_state).is_some());
+                let route_key = domain_state.ui_interaction_policy() != crate::core::event::UiInteractionPolicy::PointerDriven
+                    || domain_state.keyboard_mode == KeyboardAuthorityMode::Capture;
+                crate::core::widget_availability::observe_keyboard_boundary(tree, domain_state, &event, reservation_refused || !route_key);
+                if reservation_refused {
                     return;
                 }
                 // SPEC-HAL-079 Phase-2: Full pipeline enforcement for KeyUp
@@ -6981,9 +7022,7 @@ impl EventRouter {
                     modifiers,
                     text: None,
                 };
-                if domain_state.ui_interaction_policy() != crate::core::event::UiInteractionPolicy::PointerDriven
-                    || domain_state.keyboard_mode == KeyboardAuthorityMode::Capture
-                {
+                if route_key {
                     self.route_focused_key_event(tree, key_event, domain_state, animation.take());
                 }
 

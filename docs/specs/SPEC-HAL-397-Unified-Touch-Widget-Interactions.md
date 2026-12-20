@@ -37,6 +37,8 @@ Owners: existing InputFusion, EventRouter, GestureRegistry, pointer capture and 
 5. Preserve HAL-112 Button unfinished-press transfer unchanged. For other controls use an additive typed owner-qualified pending-touch admission/cancel hook; DO NOT reinterpret the Button-specific has_unfinished_touch_press method as generic state. All fallible checks precede capture/registry publication. No whole-session cancellation for local transfer.
 6. Click/tap and drag/pan are resolved only once; no duplicate activation after pointer terminal. Other contacts, Mouse capture and keyboard focus are unaffected except through existing explicitly admitted focus actions.
 
+The scoped ordinary discrete press transport admitted by INV-425B-P3 does not change this typed Tap target contract.
+
 ## 3. Widget behavior
 - Button: retain HAL-112 exact press/tap/cancel, including exit-disarmed press; existing Mouse and keyboard paths unchanged.
 - Checkbox, Switch, RadioButton: accepted Tap invokes the same existing Activate exactly once; pan/cancel restores reversible press paint without changing selected value. Keep their old Mouse Down/Up visuals and keyboard behaviors.

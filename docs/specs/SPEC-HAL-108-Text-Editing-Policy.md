@@ -415,6 +415,8 @@ This adopts no Proposed 363/364 or Draft cadence/typography clauses.
 The scoped enabled-only participant extension is adopted in
 [HAL-425A](SPEC-HAL-425A-Ordinary-Widget-Availability-Participation.md) §2.
 
+For an ordinary discrete activation participant, the existing availability retirement cut includes INV-425B-A1–A2.
+
 The existing App deferred executor owns one shared private
 `apply_pending_widget_availability` operation with the live WidgetTree,
 EventRouter, InputFusion/binding state and that tree's actual interaction domain.

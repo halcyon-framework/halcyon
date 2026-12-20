@@ -99,6 +99,8 @@ A button MUST emit **at most one activation** for a single user interaction, reg
 
 Double activation is **forbidden**.
 
+The shared ordinary discrete activation participation and exact raw-key pairing contract are defined by SPEC-HAL-425B, INV-425B-S1–S2, P1–P3 and K1–K3; Button retains its local presentation and activation payload policy.
+
 ---
 
 ## 5. Pointer Interaction Contract

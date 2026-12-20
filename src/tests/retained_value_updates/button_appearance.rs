@@ -908,7 +908,7 @@ fn button_appearance_window_loss_cancels_keyboard_press_without_late_activation(
                 repeat: false,
             },
         );
-        assert!(f.button().keyboard_pulse_active.get());
+        assert!(f.button().keyboard_pulse_active());
         let pressed = f.frame();
         let resolved = f.button().resolved_appearance().unwrap();
         assert!(resolved.request().input.button().pressed);
@@ -925,7 +925,7 @@ fn button_appearance_window_loss_cancels_keyboard_press_without_late_activation(
                 focused:   false,
             },
         );
-        assert!(!f.button().keyboard_pulse_active.get(), "window loss must deliver the existing press cancellation");
+        assert!(!f.button().keyboard_pulse_active(), "window loss must deliver the existing press cancellation");
         let inactive = f.frame();
         assert_focus_appearance_recomposition(&pressed, &inactive, &[1]);
         let resolved = f.button().resolved_appearance().unwrap();

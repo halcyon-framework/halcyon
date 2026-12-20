@@ -4,6 +4,7 @@
 
 pub mod forbidden;
 pub mod guard;
+mod discrete_activation;
 
 // ============================================================================
 
@@ -52,6 +53,7 @@ mod sealed {
 /// External widgets explicitly implement both methods by returning self.
 pub use sealed::WidgetDowncast;
 pub use crate::core::widget_availability::WidgetEnabledState;
+pub use discrete_activation::{DiscreteActivationRetirement, DiscreteActivationState, DiscretePointerTransition};
 
 /// SPEC-HAL-035: Stable, cheap key for widget paint/content state.
 /// Widgets that don't care can just return None from content_key().
@@ -2256,6 +2258,7 @@ pub struct EventContext<'a> {
     /// change values (Capture) or be ignored for navigation
     /// (Navigation).
     pub keyboard_mode:      crate::core::event::KeyboardAuthorityMode,
+    keyboard_activation_key: Option<crate::core::event::KeyEvent>,
 
     /// SPEC-HAL-326 §12.x INV-F9: When focus is changing via directional
     /// keyboard navigation (Up/Down/Left/Right arrows or hjkl aliases),
@@ -2319,6 +2322,7 @@ impl<'a> EventContext<'a> {
             // SPEC-HAL-268: Double-tap Ctrl state
             ctrl_double_tap_active,
             keyboard_mode,
+            keyboard_activation_key: None,
             focus_entry_direction: None,
             composite_request: None,
             composite_authority: None,
@@ -2326,6 +2330,16 @@ impl<'a> EventContext<'a> {
             composite_host_capture: false,
             composite_local_position: None,
         }
+    }
+
+    /// The original nonrepeat key admitted to this keyboard activation
+    /// callback. Legacy and non-key activation calls have no raw key fact.
+    pub fn keyboard_activation_key(&self) -> Option<&crate::core::event::KeyEvent> {
+        self.keyboard_activation_key.as_ref()
+    }
+
+    pub(crate) fn set_keyboard_activation_key(&mut self, key: Option<&crate::core::event::KeyEvent>) {
+        self.keyboard_activation_key = key.cloned();
     }
 
     /// Request pointer capture for drag operations (hard capture by default)
@@ -3474,6 +3488,21 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
+    /// HAL-425B: stable, widget-local ordinary discrete activation state.
+    fn discrete_activation_state(&self) -> Option<&DiscreteActivationState> {
+        None
+    }
+
+    /// Exclusive access to the same embedded state for existing owner
+    /// settlement. Participation remains stable for the concrete mount.
+    fn discrete_activation_state_mut(&mut self) -> Option<&mut DiscreteActivationState> {
+        None
+    }
+
+    /// Reconcile local payload or presentation after owner-driven retirement.
+    /// This notification confers no input or action execution authority.
+    fn on_discrete_activation_retired(&mut self, _retired: DiscreteActivationRetirement) {}
+
     /// Definitions offered by this concrete component.
     fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] {
         &[]
@@ -4124,10 +4153,10 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         true
     }
 
-    /// HAL-396 unfinished Button press policy. An exit-disarmed press remains
-    /// owned by its initiating pointer until release or cancellation.
-    fn has_unfinished_touch_press(&self, _pointer: crate::core::event::PointerId) -> bool {
-        false
+    /// HAL-396 / HAL-425B unfinished discrete press. An exit-disarmed press
+    /// remains owned by its initiating pointer until release or cancellation.
+    fn has_unfinished_touch_press(&self, pointer: crate::core::event::PointerId) -> bool {
+        self.discrete_activation_state().is_some_and(|state| state.owns_pointer(pointer))
     }
 
     /// Static motion representation for one declared gesture kind.

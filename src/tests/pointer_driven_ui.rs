@@ -415,7 +415,7 @@ fn pointer_driven_button_pointer_lifecycle_and_keyboard_boundary() {
         assert_eq!(fixture.domains.primary_state().focus_manager.focused(), Some(fixture.owner(0)));
         assert_eq!(fixture.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
         assert_eq!(fixture.clicks.get(), 1);
-        assert!(!fixture.widget::<Button>(0).keyboard_pulse_active.get());
+        assert!(!fixture.widget::<Button>(0).keyboard_pulse_active());
     }
     let commands = Rc::new(Cell::new(0));
     let count = Rc::clone(&commands);
@@ -461,7 +461,7 @@ fn pointer_driven_preserves_default_navigation_activation_and_cue() {
             .any(|layer| layer.role == AppearanceRole::FocusCue)
     );
     fixture.key(KeyCode::Enter);
-    assert!(fixture.widget::<Button>(0).keyboard_pulse_active.get());
+    assert!(fixture.widget::<Button>(0).keyboard_pulse_active());
     fixture.raw(RawInputEvent::Key {
         window_id:    WindowId::PRIMARY,
         time:         Instant::now(),

@@ -1039,7 +1039,11 @@ mod records_command_consumer {
                 self.tree.resolve_widget(&m.application).unwrap(),
             ];
             let layout = self.tree.resolve_widget(&m.layout).unwrap();
-            let documents = self.tree.children(layout)[2];
+            let close = m.documents.close_handle(TabId(screen.active.expect("active record").0)).expect("mounted document close");
+            let close = self.tree.resolve_widget(&close).unwrap();
+            let tab_bar = self.tree.parent(close).expect("mounted document tab bar");
+            let documents = self.tree.parent(tab_bar).expect("mounted document viewport");
+            assert_eq!(self.tree.parent(documents), Some(layout));
             assert!(
                 self.tree
                     .node(documents)

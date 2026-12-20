@@ -41,6 +41,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../examples/availability_support/discrete_activation.rs"]
+mod discrete_activation;
+use discrete_activation::ActivationCounter;
+
 struct TouchButtonFixture {
     tree:     WidgetTree,
     root:     NodeId,
@@ -661,6 +665,77 @@ fn touch_scroll_button_handoff_armed_and_disarmed() {
         f.touch(7, TouchPhase::Started, tapped);
         f.touch(7, TouchPhase::Ended, tapped);
         assert_eq!(f.clicks[0].get(), 1);
+    }
+}
+
+#[test]
+fn hal425b_external_discrete_touch_handoff_and_independent_contacts() {
+    let viewport = Size::new(320.0, 170.0);
+    for disarm_first in [false, true] {
+        let (mut f, content) = TouchButtonFixture::scrollable(viewport, Size::new(320.0, 800.0), false);
+        let first = f.push_content_child(content, RectF::new(20.0, 100.0, 100.0, 40.0), Box::new(ActivationCounter::new(0, true)));
+        let second = f.push_content_child(content, RectF::new(150.0, 100.0, 100.0, 40.0), Box::new(ActivationCounter::new(10, true)));
+        f.layout(viewport);
+        let observe = |f: &TouchButtonFixture, node| {
+            f.tree.node(node).unwrap().widget().as_any().downcast_ref::<ActivationCounter>().unwrap().observation()
+        };
+        let root = f.root;
+        let scroll_owner = f.owner(root);
+        let first_owner = f.owner(first);
+        let second_owner = f.owner(second);
+        let first_rect = f.tree.get_absolute_paint_rect(first).unwrap();
+        let second_center = f.tree.get_absolute_paint_rect(second).unwrap().center();
+        let start = if disarm_first { Point::new(first_rect.center().x, first_rect.y + 1.0) } else { first_rect.center() };
+        assert_eq!(f.tree.hit_test(start.x, start.y).unwrap().widget_id, first_owner);
+        let pointer = f.touch(11, TouchPhase::Started, start).unwrap();
+        let session = f.domain.gesture_registry.session_id(pointer).unwrap();
+        assert_eq!(f.captured(pointer), Some(first_owner));
+        assert!(observe(&f, first).pointer_eligible);
+
+        // A second identity on the same target cannot replace or release
+        // the first press. A later contact on another counter is independent.
+        let unrelated = f.touch(12, TouchPhase::Started, first_rect.center()).unwrap();
+        assert_ne!(unrelated, pointer);
+        assert_eq!(f.captured(unrelated), None);
+        f.touch(12, TouchPhase::Ended, first_rect.center());
+        assert_eq!(observe(&f, first).pointer, Some(pointer));
+        assert_eq!(observe(&f, first).count, 0);
+        let peer = f.touch(13, TouchPhase::Started, second_center).unwrap();
+        assert_eq!(f.captured(peer), Some(second_owner));
+
+        if disarm_first {
+            f.touch(11, TouchPhase::Moved, Point::new(start.x, start.y - 2.0));
+            assert_eq!(f.captured(pointer), Some(first_owner));
+            assert!(!observe(&f, first).pointer_eligible);
+            assert_eq!(observe(&f, first).pointer, Some(pointer));
+        }
+        let end = Point::new(start.x, start.y - 4.0);
+        f.touch(11, TouchPhase::Moved, end);
+        assert_eq!(f.captured(pointer), Some(scroll_owner));
+        assert_eq!(f.domain.gesture_registry.session_id(pointer), Some(session));
+        assert_eq!(f.domain.gesture_registry.committed_candidate(pointer).unwrap().kind, GestureKind::Scroll);
+        assert_eq!(f.area(root).visual_scroll_y(), 4.0);
+        assert!(observe(&f, first).pointer.is_none());
+        assert_eq!(observe(&f, first).retirements, 1);
+        assert_eq!(observe(&f, first).count, 0);
+        assert_eq!(f.captured(peer), Some(second_owner));
+        assert!(observe(&f, second).pointer_eligible);
+        f.touch(11, TouchPhase::Ended, end);
+        assert_eq!(f.captured(pointer), None);
+        f.touch(13, TouchPhase::Ended, Point::new(second_center.x, second_center.y - 4.0));
+        assert_eq!(observe(&f, second).count, 11);
+        assert_eq!(observe(&f, first).count, 0);
+
+        let tap = Point::new(first_rect.center().x, first_rect.center().y - f.area(root).visual_scroll_y());
+        assert_eq!(f.tree.hit_test(tap.x, tap.y).unwrap().widget_id, first_owner);
+        f.touch(14, TouchPhase::Started, tap);
+        f.touch(14, TouchPhase::Cancelled, tap);
+        assert_eq!(observe(&f, first).count, 0);
+        assert!(observe(&f, first).pointer.is_none());
+        f.touch(15, TouchPhase::Started, tap);
+        f.touch(15, TouchPhase::Ended, tap);
+        assert_eq!(observe(&f, first).count, 1);
+        assert_eq!(observe(&f, second).count, 11);
     }
 }
 
