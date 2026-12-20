@@ -222,17 +222,17 @@ pub(crate) struct ObservedWorkspace(IntentOwner<IntentCell<RecordsWorkspace>>, I
 
 #[allow(dead_code)]
 pub(crate) struct PresetControls {
-    pub target: WorkspaceTarget,
-    pub menu: WidgetHandle<DropdownMenu>,
-    pub label: WidgetHandle<Label>,
-    pub branch: WidgetHandle<Flex>,
-    pub slot: WidgetHandle<Flex>,
-    pub split: WidgetHandle<records_framework::widgets::split_pane::SplitPane>,
-    pub body: WidgetHandle<Flex>,
-    pub inspector: WidgetHandle<records_framework::widgets::panel::Panel>,
-    pub input: Option<WidgetHandle<TextField>>,
-    pub category: WidgetHandle<TabBar>,
-    pub details: WidgetHandle<Button>,
+    pub target:    WorkspaceTarget,
+    pub menu:      WidgetHandle<DropdownMenu>,
+    pub label:     WidgetHandle<Label>,
+    pub branch:    WidgetHandle<Flex>,
+    pub slot:      WidgetHandle<Flex>,
+    pub split:     WidgetHandle<records_framework::widgets::split_pane::SplitPane>,
+    pub body:      WidgetHandle<Flex>,
+    pub inspector: WidgetHandle<Flex>,
+    pub input:     Option<WidgetHandle<TextField>>,
+    pub category:  WidgetHandle<TabBar>,
+    pub details:   WidgetHandle<Button>,
 }
 
 #[allow(dead_code)]

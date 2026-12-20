@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.287.1-beta] - 2026-12-20
+
+- Align ordinary menu triggers with rounded themed controls, improve shared builtin icon ink at compact sizes, and give Records Workspace attached bands, a single Inspector seam and clear command-group separators.
+
 ## [0.287.0-beta] - 2026-12-20
 
 - Publish coalesced complete live Themes through one ordinary owner, suppress equivalent-value invalidation, and let inspected built-in and application widgets preserve layout through an explicit local dependency guarantee.

@@ -715,7 +715,7 @@ impl RecordsWorkspace {
                 build(move |scope| {
                     let (header, (application, (), (), (pinned_root, ((pinned_strip, ((), pinned_items)), pinned_customization)), (), (preset_label, preset_menu))) = scope.mount(
                         flex(
-                            Flex::row().with_spacing(spacing).with_align_items(Alignment::Center).with_wrap(),
+                            Flex::row().with_spacing(spacing).with_padding(EdgeInsets::all(spacing)).with_align_items(Alignment::Center).with_wrap(),
                             (
                                 widget(DropdownMenu::new(application, "Application"))
                                     .with_flex(FlexParams::fixed(120.0))
@@ -1161,7 +1161,7 @@ impl RecordsWorkspace {
 impl Screen for RecordsWorkspace {
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         self.root = Some(
-            cx.mount(flex(Flex::column().with_padding(EdgeInsets::all(16.0)).with_align_items(Alignment::Stretch), ()).capture())
+            cx.mount(flex(Flex::column().with_align_items(Alignment::Stretch), ()).capture())
                 .expect("workspace root")
                 .0,
         );

@@ -4,8 +4,6 @@ mod hal421_choice_tests;
 pub(crate) use hal421_choice_tests::hal421_render_witness;
 #[path = "hal422_bar_tests.rs"]
 mod bar_customization_tests;
-#[cfg(target_os = "macos")]
-pub(crate) use bar_customization_tests::hal422_render_witness;
 use crate::{
     core::{
         app::anchored_popover::{self, PopoverCloseReason, PopoverHandle, PopoverOpenError, PopoverStatus},
@@ -17,6 +15,10 @@ use crate::{
     model::{date_time::DateTimeSelection, date_value::DateValue},
     widgets::{button::Button, date_time_picker::DateTimePicker, flex::Flex, label::Label},
 };
+#[cfg(target_os = "macos")]
+pub(crate) use bar_customization_tests::hal422_render_witness;
+#[cfg(target_os = "macos")]
+pub(crate) use bar_customization_tests::records_trigger_render_witness;
 
 #[derive(Default)]
 struct Observed {

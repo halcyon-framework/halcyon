@@ -752,3 +752,13 @@ This is the identity and semantic layer for all iconography in Halcyon.
 ## Scoped built-in directional symbol addition — 2026-11-29
 
 For HAL-223 §5, admit canonical CHEVRON_LEFT as IconId(21), name "chevron-left", IconRole::Navigation, IconRenderMode::Stroke, 24 logical authored viewbox. Exact mirror of the existing CHEVRON_RIGHT in the existing IconBuilder: line(15.0, 6.0, 9.0, 12.0, 1.5), line(9.0, 12.0, 15.0, 18.0, 1.5). Register with existing builtin_registry, preserve all existing identities/geometries/hashes and extend its normal identity/geometry validation. No Unicode fallback, ad hoc per-menu geometry, new transform/registry or renderer authority.
+
+## Scoped builtin icon legibility refinement — 2026-12-20
+
+**Status:** Adopted / Binding for this scoped refinement only; the remainder retains its existing status.
+
+**INV-265-BUILTIN-LEGIBILITY.** Builtin icon definitions retain their existing IDs, semantic names, supported sizes and the existing registry/rendering owner. Their silhouette, useful occupied area and visual weight must remain readable and consistent at their actual ordinary control sizes, including disabled presentation. Judge the rendered ink, not only the nominal viewbox. The shared CHECK, chevrons, CLOSE and FILE used by the connected workspace are mandatory witnesses. Inspect the remaining current builtin set together for the same defects and correct evidenced substandard definitions within this family; no mandatory new icon inventory is introduced.
+
+**INV-265-NO-LOCAL-GLYPH-PATCH.** Correct common authored geometry or a source-established defect in its existing projection owner. Widgets shall not compensate with bespoke glyph paths, textual emoji, larger hit targets, or out-of-clip ink. Preserve the existing theme colors, state distinction, coordinate conversion and vector/cache/resource contracts. Any projection defect requiring a changed rendering contract returns to Primary with exact evidence before semantic expansion.
+
+**REQ-265-BUILTIN-LEGIBILITY.** Inspect one compact sheet from the actual existing icon rendering path for the current builtin set at the ordinary 12/14/16 logical sizes in Light/Dark and representative 1x/2x scales. Confirm readable strokes/silhouettes and comparable optical weight without clipped ink. Retain the connected Apply/chevron/file witnesses, and existing icon identity/geometry guards where changed. Broader claims about proposed icon specifications are not inferred.

@@ -593,6 +593,130 @@ pub(crate) struct BarGpuWitness {
     pub(crate) frames: Vec<(String, u32, u32, RetainedSceneTestFrame)>,
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn records_trigger_render_witness(theme: Theme, width: u32) -> BarGpuWitness {
+    use crate::{
+        core::{paint::LAYER_CONTENT, scene::SceneNode, theme::ControlChromeCategory},
+        model::{
+            dropdown_menu::{DropdownMenuHandle, dropdown_menu_handle},
+            menu_item::MenuItem,
+        },
+        widgets::{combo_box::ComboBox, dropdown_menu::DropdownMenu},
+    };
+    type Handles = (WidgetHandle<DropdownMenu>, WidgetHandle<Button>, WidgetHandle<ComboBox>);
+    struct Comparison {
+        handles:    Rc<RefCell<Option<Handles>>>,
+        controller: DropdownMenuHandle,
+        width:      f32,
+    }
+    impl Screen for Comparison {
+        fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+            let mut menu = DropdownMenu::new(self.controller.clone(), "Menu actions");
+            menu.set_actions(vec![MenuItem::ActionRow {
+                id:       1,
+                label:    "First command".into(),
+                icon:     None,
+                shortcut: None,
+                disabled: false,
+                submenu:  None,
+            }]);
+            let mut choice = ComboBox::simple(vec!["Choice".into()]);
+            choice.set_text_input_enabled(false);
+            let params = FlexParams::fixed((self.width - 40.0) / 3.0);
+            let handles = cx
+                .mount(flex(
+                    Flex::row()
+                        .with_spacing(8.0)
+                        .with_padding(EdgeInsets::all(12.0))
+                        .with_align_items(Alignment::Start),
+                    (
+                        widget(menu).with_flex(params).capture(),
+                        widget(Button::with_text("Action")).with_flex(params).capture(),
+                        widget(choice).with_flex(params).capture(),
+                    ),
+                ))
+                .unwrap();
+            self.handles.replace(Some(handles));
+        }
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+    }
+    let mut s = Scenario::new();
+    s.f.app.context.window_views.bind_native_primary();
+    s.f.app.context.theme = theme;
+    let handles = Rc::new(RefCell::new(None));
+    let (controller, _) = dropdown_menu_handle();
+    s.f.app.push_screen(Box::new(Comparison {
+        handles:    handles.clone(),
+        controller: controller.clone(),
+        width:      width as f32,
+    }));
+    s.f.app.rebuild_active_view(&mut s.f.tree);
+    let (menu, button, choice) = handles.borrow().clone().unwrap();
+    let mut frames = Vec::new();
+    let mut time = 0.0;
+    capture_frame(&mut s, &mut time, &mut frames, "rest", width, 200);
+    let rect = visible(&s, &menu).unwrap();
+    s.raw(RawInputEvent::PointerMoved {
+        window_id: WindowId::PRIMARY,
+        time:      Instant::now(),
+        device:    PointerDevice::Mouse,
+        position:  rect.center(),
+        delta:     (0.0, 0.0),
+    });
+    capture_frame(&mut s, &mut time, &mut frames, "hover", width, 200);
+    s.key(KeyCode::Tab);
+    assert_eq!(s.f.domains.primary_state().focus_manager.focused(), Some(id(&s, &menu)));
+    capture_frame(&mut s, &mut time, &mut frames, "focus", width, 200);
+    let theme = &s.f.app.context.theme;
+    let radius = theme
+        .chrome_radius(ControlChromeCategory::RaisedClickable, theme.radii.s, false)
+        .min(rect.width.max(0.0) * 0.5)
+        .min(rect.height.max(0.0) * 0.5);
+    let fragment = s.frames.local_fragment(id(&s, &menu)).unwrap();
+    let surface = fragment.iter().find_map(|node| match node {
+        SceneNode::RoundedRect(node) if node.z_index == LAYER_CONTENT => Some(node.radius),
+        _ => None,
+    });
+    let border = fragment.iter().find_map(|node| match node {
+        SceneNode::BorderRect(node) if node.z_index == LAYER_CONTENT + 1 => Some(node.radius),
+        _ => None,
+    });
+    let focus = fragment.iter().find_map(|node| match node {
+        SceneNode::BorderRect(node) if node.z_index == LAYER_CONTENT + 4 => Some(node.radius),
+        _ => None,
+    });
+    assert_eq!(surface, Some(radius), "actual retained trigger surface uses the admitted contour");
+    assert_eq!(border, Some(radius), "actual retained trigger border uses the same contour");
+    assert_eq!(focus, Some(radius), "actual focused trigger uses the same contour");
+    if theme.geometry.button.radius == 0.0 && theme.radii.s > 0.0 {
+        assert!(
+            surface.unwrap() > 0.0 && border.unwrap() > 0.0 && focus.unwrap() > 0.0,
+            "zero legacy Button geometry does not erase the actual rounded surface/border/focus"
+        );
+    }
+    println!(
+        "RECORDS trigger width={width}, requested surface radius={}, legacy button radius={}, palette={}, admitted={radius}",
+        theme.radii.s, theme.geometry.button.radius, theme.radii.r0
+    );
+    click(&mut s, &menu);
+    capture_frame(&mut s, &mut time, &mut frames, "open", width, 200);
+    assert!(controller.borrow().is_open());
+    assert_eq!(visible(&s, &menu).unwrap(), rect, "opening does not move its trigger");
+    s.key(KeyCode::Escape);
+    settle(&mut s, &mut time, width as f32, 200.0);
+    assert!(!controller.borrow().is_open());
+    s.f.tree.request_widget_enabled_handle(&menu, false).unwrap();
+    s.f.tree.request_widget_enabled_handle(&button, false).unwrap();
+    s.f.tree.request_widget_enabled_handle(&choice, false).unwrap();
+    capture_frame(&mut s, &mut time, &mut frames, "disabled", width, 200);
+    s.click(rect.center());
+    settle(&mut s, &mut time, width as f32, 200.0);
+    assert!(!controller.borrow().is_open());
+    BarGpuWitness { _tree: s.f.tree, frames }
+}
+
 #[test]
 fn hal422_reducer_membership_refuses_navigation_and_settles_connected_bar() {
     let mut s = Scenario::new();
@@ -1155,6 +1279,11 @@ pub(crate) fn hal422_render_witness(theme: Theme, full_workflow: bool) -> BarGpu
     let status = workspace.bar(false);
     let pins = workspace.bar(true);
     assert_eq!(header_rows(&s, &pins.root), 1, "roomy header retains its compact single row");
+    let status_surface = visible(&s, &status.root).unwrap();
+    assert_eq!(status_surface.x, 0.0, "attached status surface reaches the client edge");
+    assert_eq!(status_surface.right(), wide as f32);
+    let pane = workspace.preset_controls().inspector;
+    assert!(s.f.tree.read_widget(&pane, |pane| !pane.focusable()).unwrap(), "the docked surface creates no new input role");
     let label = workspace.readout(STATUS_READOUT).unwrap();
     let palette = workspace.selector(PALETTE).unwrap();
     let tool = workspace.selector(TOOL).unwrap();
@@ -1278,10 +1407,20 @@ pub(crate) fn hal422_render_witness(theme: Theme, full_workflow: bool) -> BarGpu
     assert!(visible(&s, &status.trigger).is_some());
     assert!(visible(&s, &pins.trigger).is_some());
     assert!(visible(&s, &label).is_some());
-    reach_horizontal(&mut s, &mut time, &pins.strip, &close, w, height);
+    // At 380 the configured pins now fit. Allocate their measured content
+    // width to the whole header: its internal padding then requires real
+    // local overflow, without depending on the former workspace padding.
+    let pinned_width = (s.f.tree.get_content_size(s.f.tree.resolve_widget(&pins.strip).unwrap()).unwrap().width
+        + s.f.tree.get_rect(s.f.tree.resolve_widget(&pins.trigger).unwrap()).unwrap().width
+        + s.f.app.context.theme.spacing.s)
+        .floor() as u32;
+    assert!(pinned_width < narrow);
+    capture_frame(&mut s, &mut time, &mut frames, "narrow-pinned-scroll", pinned_width, height);
+    reach_horizontal(&mut s, &mut time, &pins.strip, &close, pinned_width, height);
     let pinned_scroll = s.f.tree.cumulative_scroll_offset(s.f.tree.resolve_widget(&close).unwrap()).0;
     assert!(pinned_scroll > 0.0, "narrow pinned viewport exposes Close by ordinary horizontal scrolling");
     assert_eq!(s.f.tree.cumulative_scroll_offset(s.f.tree.resolve_widget(&pins.trigger).unwrap()).0, 0.0);
+    settle(&mut s, &mut time, w as f32, height as f32);
     reach_horizontal(&mut s, &mut time, &status.strip, &tool, w, height);
     if full_workflow {
         let current_editor = workspace.editor();
@@ -1367,6 +1506,33 @@ pub(crate) fn hal422_render_witness(theme: Theme, full_workflow: bool) -> BarGpu
     choose_preset(&mut s, &workspace, PresetIntent::RestoreDefault, &mut time, wide as f32, height as f32);
     capture_frame(&mut s, &mut time, &mut frames, "presets-restored", wide, height);
     assert_arrangement(&s, &workspace, DEFAULT_PRESET);
+    assert_eq!(workspace.records(), expected);
+    let controls = workspace.preset_controls();
+    let category = s.f.tree.resolve_widget(&controls.category).unwrap();
+    let geometry = s.f.tree.own_presentation_geometry(category, s.scale).unwrap();
+    let inspect =
+        s.f.tree
+            .read_widget(&controls.category, |tabs| tabs.primary_rect(crate::widgets::tab_bar::TabId(1)))
+            .unwrap()
+            .unwrap()
+            .translate(geometry.rect.x - geometry.cumulative_scroll.0, geometry.rect.y - geometry.cumulative_scroll.1)
+            .intersection(&geometry.clip)
+            .unwrap()
+            .intersection(&geometry.root_viewport)
+            .unwrap();
+    let point = inspect.center();
+    assert_eq!(
+        s.f.tree
+            .hit_test_for_routing_in_root(point.x, point.y, Some(s.f.root))
+            .map(|(hit, _)| hit.widget_id),
+        Some(id(&s, &controls.category))
+    );
+    s.click(point);
+    capture_frame(&mut s, &mut time, &mut frames, "inspect-category", wide, height);
+    capture_frame(&mut s, &mut time, &mut frames, "inspect-category", narrow, height);
+    assert_eq!(s.f.tree.read_widget(&controls.category, |tabs| tabs.roving_target()).unwrap(), Some(crate::widgets::tab_bar::TabId(1)));
+    assert_eq!(workspace.preset_controls().branch, controls.branch);
+    assert_eq!(workspace.action(true, PIN_APPLY), Some(apply));
     assert_eq!(workspace.records(), expected);
     BarGpuWitness { _tree: s.f.tree, frames }
 }

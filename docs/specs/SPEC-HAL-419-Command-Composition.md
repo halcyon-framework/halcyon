@@ -4,7 +4,7 @@
 **Date:** 2026-12-11
 **Revision:** 3; scoped technical adoption 2026-12-12
 
-**Status: Binding, sections 1–9.** Primary adopts this complete command
+**Status: Binding, sections 1–12.** Primary adopts this complete command
 composition unit under JC's 2026-12-12 control-audit and back-to-back mandate.
 The original sections 1–5 retain their requirements; sections 6–9 define
 the missing public seams and the connected consumer/qualification boundary.
@@ -428,3 +428,15 @@ The complete workspace uses existing Halcyon surfaces, mechanical tab material, 
 ## 11. Compact GroupDetails and record reorder (2026-12-13)
 
 GroupDetails uses a compact theme-framed ordinary body; its anchored placement and category note ownership remain under sections 8.3 and HAL415. The record strip explicitly authors the HAL420 section 7 reorder sink; the record owner accepts the order-only projection without remounting content.
+
+## 12. Records Workspace visual coherence — 2026-12-20
+
+**Status:** Adopted / Binding scoped visual refinement of the existing consumer.
+
+**INV-419-SURFACE-CONTINUITY.** In Records Workspace, the header/command and status bands are attached window surfaces. Their background and attached edge continue to their owning client allocation; content insets belong inside the band. Do not create a visible outer background strip by placing the entire attached surface inside the workspace's content padding. Use the existing ordinary composition and surface owners; no global window-band system follows. Ordinary compact scrolling/wrapping remains usable.
+
+**INV-419-SINGLE-PANE-BOUNDARY.** The docked Inspector is a working pane, with a continuous themed surface and internal content padding. Its boundary with the editor is presented once by the existing SplitPane seam; do not place a second rounded card frame immediately alongside it. Keep the existing splitter hit area, drag/capture, placement/collapse, saved ratios and Left/Right/Bottom behavior. A pane heading stays readable within that pane. This does not change the default appearance of unrelated Panels.
+
+**INV-419-GROUP-EDGE.** A visible command-group separator lies in the existing inter-group gap with visible clearance on both sides. It must not overlap a neighboring control or caption. Placement uses actual settled group allocations, axis and Theme spacing. Preserve existing layout, overflow, action and group membership owners; decorative stroke placement must not repair or cover input geometry.
+
+**REQ-419-VISUAL-COHERENCE.** Inspect the connected ordinary Records Workspace in both stock themes, wide and constrained, with current ordinary Application/Presets/Related triggers, disabled and enabled Apply, the actual pinned icon, command categories and inspector placements. Verify continuous attached bands, uncluttered pane boundary, separator clearance and retained input reachability. Preserve all working record/view/draft/action/customization/preset behavior. Use the existing mounted/renderer route for actual output; no physical desktop claim follows from offscreen frames.

@@ -1,7 +1,7 @@
 //! Built-in icon set; SPEC-HAL-360 owns the SETTINGS addition.
 //!
 //! Icons are authored using `IconBuilder` geometric primitives.
-//! Stroke-style icons use thin filled polygons (~1.5px width).
+//! Stroke-style icons use filled polygons calibrated for ordinary control sizes.
 
 use crate::core::{icon::*, icon_builder::IconBuilder};
 
@@ -15,7 +15,9 @@ fn def_close() -> IconDefinition {
 }
 
 fn def_chevron_right() -> IconDefinition {
-    IconBuilder::new(24.0).line(9.0, 6.0, 15.0, 12.0, 1.5).line(15.0, 12.0, 9.0, 18.0, 1.5).build(
+    // At 12 logical pixels, a two-unit diagonal can collapse under the
+    // existing filled-path vertex snapping. Three units preserve its ink.
+    IconBuilder::new(24.0).line(8.0, 4.5, 16.0, 12.0, 3.0).line(16.0, 12.0, 8.0, 19.5, 3.0).build(
         IconId::CHEVRON_RIGHT,
         "chevron-right",
         IconRole::Navigation,
@@ -24,7 +26,7 @@ fn def_chevron_right() -> IconDefinition {
 }
 
 fn def_chevron_down() -> IconDefinition {
-    IconBuilder::new(24.0).line(6.0, 9.0, 12.0, 15.0, 1.5).line(12.0, 15.0, 18.0, 9.0, 1.5).build(
+    IconBuilder::new(24.0).line(4.5, 8.0, 12.0, 16.0, 3.0).line(12.0, 16.0, 19.5, 8.0, 3.0).build(
         IconId::CHEVRON_DOWN,
         "chevron-down",
         IconRole::Navigation,
@@ -33,7 +35,7 @@ fn def_chevron_down() -> IconDefinition {
 }
 
 fn def_chevron_left() -> IconDefinition {
-    IconBuilder::new(24.0).line(15.0, 6.0, 9.0, 12.0, 1.5).line(9.0, 12.0, 15.0, 18.0, 1.5).build(
+    IconBuilder::new(24.0).line(16.0, 4.5, 8.0, 12.0, 3.0).line(8.0, 12.0, 16.0, 19.5, 3.0).build(
         IconId::CHEVRON_LEFT,
         "chevron-left",
         IconRole::Navigation,
@@ -58,7 +60,7 @@ fn def_minus() -> IconDefinition {
 }
 
 fn def_check() -> IconDefinition {
-    IconBuilder::new(24.0).line(6.0, 12.0, 10.0, 17.0, 1.5).line(10.0, 17.0, 18.0, 7.0, 1.5).build(
+    IconBuilder::new(24.0).line(4.0, 12.0, 10.0, 18.0, 3.0).line(10.0, 18.0, 20.0, 6.0, 3.0).build(
         IconId::CHECK,
         "check",
         IconRole::Status,
@@ -67,7 +69,7 @@ fn def_check() -> IconDefinition {
 }
 
 fn def_search() -> IconDefinition {
-    IconBuilder::new(24.0).ring(10.0, 10.0, 4.25, 5.75).line(14.0, 14.0, 19.0, 19.0, 1.5).build(
+    IconBuilder::new(24.0).ring(10.0, 10.0, 4.0, 6.0).line(14.0, 14.0, 20.0, 20.0, 3.0).build(
         IconId::SEARCH,
         "search",
         IconRole::Action,
@@ -77,17 +79,17 @@ fn def_search() -> IconDefinition {
 
 fn def_arrow_up() -> IconDefinition {
     IconBuilder::new(24.0)
-        .line(12.0, 19.0, 12.0, 7.0, 1.5)
-        .line(12.0, 5.0, 7.0, 10.0, 1.5)
-        .line(12.0, 5.0, 17.0, 10.0, 1.5)
+        .line(12.0, 20.0, 12.0, 5.0, 2.0)
+        .line(12.0, 4.0, 6.0, 10.0, 3.0)
+        .line(12.0, 4.0, 18.0, 10.0, 3.0)
         .build(IconId::ARROW_UP, "arrow-up", IconRole::Navigation, IconRenderMode::Stroke)
 }
 
 fn def_arrow_down() -> IconDefinition {
     IconBuilder::new(24.0)
-        .line(12.0, 5.0, 12.0, 17.0, 1.5)
-        .line(12.0, 19.0, 7.0, 14.0, 1.5)
-        .line(12.0, 19.0, 17.0, 14.0, 1.5)
+        .line(12.0, 4.0, 12.0, 19.0, 2.0)
+        .line(12.0, 20.0, 6.0, 14.0, 3.0)
+        .line(12.0, 20.0, 18.0, 14.0, 3.0)
         .build(IconId::ARROW_DOWN, "arrow-down", IconRole::Navigation, IconRenderMode::Stroke)
 }
 
@@ -116,19 +118,15 @@ fn def_folder() -> IconDefinition {
 
 fn def_file() -> IconDefinition {
     use crate::core::icon::LayerRole;
-    // Document page with dog-ear fold in upper-right.
-    // Rendered back-to-front.
+    // Open interior keeps the page and folded corner readable even when
+    // all existing layer tones resolve to the same monochrome ink.
     IconBuilder::new(24.0)
-        // Layer 0: page body with corner cut (base tone)
         .layer(LayerRole::Base)
-        .polygon(&[(4.0, 2.0), (16.0, 2.0), (20.0, 6.0), (20.0, 22.0), (4.0, 22.0)])
-        // Layer 1: fold face — the visible folded triangle (highlight tone)
+        .polyline(&[(14.0, 3.0), (5.0, 3.0), (5.0, 21.0), (19.0, 21.0), (19.0, 8.0)], 2.0)
         .layer(LayerRole::Highlight)
-        .polygon(&[(16.0, 2.0), (20.0, 6.0), (16.0, 6.0)])
-        // Layer 2: fold crease shadow — thin line under the fold (shadow tone)
+        .polyline(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)], 2.0)
         .layer(LayerRole::Shadow)
-        .line(16.0, 6.0, 20.0, 6.0, 0.6)
-        .line(16.0, 2.0, 16.0, 6.0, 0.6)
+        .line(14.0, 3.0, 19.0, 8.0, 3.0)
         .build(IconId::FILE, "file", IconRole::Structural, IconRenderMode::Fill)
 }
 
@@ -263,65 +261,24 @@ fn def_globe() -> IconDefinition {
 }
 
 fn def_mail() -> IconDefinition {
-    // Keep each layer a simple contour: the current fill path does not carry holes.
     IconBuilder::new(24.0)
-        .polygon(&[
-            (3.0, 5.0),
-            (4.5, 5.0),
-            (4.5, 17.5),
-            (19.5, 17.5),
-            (19.5, 5.0),
-            (21.0, 5.0),
-            (21.0, 19.0),
-            (3.0, 19.0),
-        ])
+        .polyline(&[(3.0, 5.0), (3.0, 19.0), (21.0, 19.0), (21.0, 5.0)], 2.0)
         .layer(LayerRole::Base)
-        .rect(4.5, 5.0, 15.0, 1.5)
+        .line(3.0, 5.0, 21.0, 5.0, 2.0)
         .layer(LayerRole::Base)
-        .polygon(&[(4.5, 6.5), (12.0, 12.0), (19.5, 6.5), (19.5, 8.25), (12.0, 13.75), (4.5, 8.25)])
+        .polyline(&[(3.0, 5.0), (12.0, 12.0), (21.0, 5.0)], 3.0)
         .build(IconId::MAIL, "mail", IconRole::Entity, IconRenderMode::Fill)
 }
 
 fn def_briefcase() -> IconDefinition {
     IconBuilder::new(24.0)
-        .polygon(&[
-            (3.0, 8.0),
-            (4.5, 8.0),
-            (4.5, 18.5),
-            (19.5, 18.5),
-            (19.5, 8.0),
-            (21.0, 8.0),
-            (21.0, 20.0),
-            (3.0, 20.0),
-        ])
+        .polyline(&[(3.0, 8.0), (3.0, 20.0), (21.0, 20.0), (21.0, 8.0)], 2.0)
         .layer(LayerRole::Base)
-        .rect(4.5, 8.0, 15.0, 1.5)
+        .line(3.0, 8.0, 21.0, 8.0, 2.0)
         .layer(LayerRole::Base)
-        .polygon(&[
-            (8.0, 8.0),
-            (8.0, 5.5),
-            (9.5, 4.0),
-            (14.5, 4.0),
-            (16.0, 5.5),
-            (16.0, 8.0),
-            (14.5, 8.0),
-            (14.5, 6.0),
-            (14.0, 5.5),
-            (10.0, 5.5),
-            (9.5, 6.0),
-            (9.5, 8.0),
-        ])
+        .polyline(&[(8.0, 8.0), (8.0, 5.5), (9.5, 4.0), (14.5, 4.0), (16.0, 5.5), (16.0, 8.0)], 2.0)
         .layer(LayerRole::Base)
-        .polygon(&[
-            (4.5, 12.0),
-            (19.5, 12.0),
-            (19.5, 13.5),
-            (13.0, 13.5),
-            (13.0, 15.0),
-            (11.0, 15.0),
-            (11.0, 13.5),
-            (4.5, 13.5),
-        ])
+        .polyline(&[(3.0, 12.0), (11.0, 12.0), (11.0, 14.0), (13.0, 14.0), (13.0, 12.0), (21.0, 12.0)], 2.0)
         .build(IconId::BRIEFCASE, "briefcase", IconRole::Entity, IconRenderMode::Fill)
 }
 
@@ -360,13 +317,13 @@ fn def_moon() -> IconDefinition {
 
 fn def_trash() -> IconDefinition {
     IconBuilder::new(24.0)
-        .polyline(&[(6.0, 8.0), (7.5, 20.0), (16.5, 20.0), (18.0, 8.0)], 1.5)
+        .polyline(&[(6.0, 8.0), (7.5, 20.0), (16.5, 20.0), (18.0, 8.0)], 2.0)
         .layer(LayerRole::Base)
-        .line(4.0, 6.0, 20.0, 6.0, 1.5)
-        .polyline(&[(9.0, 6.0), (9.0, 3.5), (15.0, 3.5), (15.0, 6.0)], 1.5)
+        .line(4.0, 6.0, 20.0, 6.0, 2.0)
+        .polyline(&[(9.0, 6.0), (9.0, 3.5), (15.0, 3.5), (15.0, 6.0)], 2.0)
         .layer(LayerRole::Base)
-        .line(10.0, 10.0, 10.0, 17.0, 1.5)
-        .line(14.0, 10.0, 14.0, 17.0, 1.5)
+        .line(10.0, 10.0, 10.0, 17.0, 2.0)
+        .line(14.0, 10.0, 14.0, 17.0, 2.0)
         .build(IconId::TRASH, "trash", IconRole::Action, IconRenderMode::Stroke)
 }
 
@@ -406,6 +363,31 @@ pub fn builtin_registry() -> IconRegistry {
 mod tests {
     use super::*;
     use crate::renderer::path::PathCommand;
+
+    #[test]
+    fn records_visual_builtin_identity_geometry_and_control_ink() {
+        let registry = builtin_registry();
+        for raw in 1..=24 {
+            let icon = registry.get(IconId(raw)).unwrap();
+            validate_icon(icon).unwrap_or_else(|error| panic!("{}: {error:?}", icon.name));
+        }
+        for (id, name) in [
+            (IconId::CHECK, "check"),
+            (IconId::CLOSE, "close"),
+            (IconId::FILE, "file"),
+            (IconId::CHEVRON_LEFT, "chevron-left"),
+            (IconId::CHEVRON_RIGHT, "chevron-right"),
+            (IconId::CHEVRON_DOWN, "chevron-down"),
+        ] {
+            let icon = registry.get(id).unwrap();
+            assert_eq!(icon.name, name);
+            assert_eq!((icon.viewbox_width, icon.viewbox_height), (24.0, 24.0));
+        }
+        let check = registry.get(IconId::CHECK).unwrap().layers[0].path.bounds();
+        assert!(check.width * 12.0 / 24.0 > 8.0 && check.height * 12.0 / 24.0 > 6.0);
+        let chevron = registry.get(IconId::CHEVRON_DOWN).unwrap().layers[0].path.bounds();
+        assert!(chevron.width * 12.0 / 24.0 > 8.0 && chevron.height * 12.0 / 24.0 > 4.0);
+    }
 
     #[test]
     fn modal_trash_has_stable_action_identity_and_valid_geometry() {

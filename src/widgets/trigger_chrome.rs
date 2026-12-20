@@ -12,8 +12,9 @@
 use crate::core::{
     icon::{IconId, IconSize},
     math::RectF,
-    paint::LAYER_CONTENT,
+    paint::{LAYER_CONTENT, RoundedCorners},
     text_engine::compute_control_text_baseline_y,
+    theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
     widget::PaintContext,
 };
 
@@ -40,17 +41,33 @@ pub struct TriggerChromeAdornments {
 /// Pure visual — no state, no caching, no behavior.
 pub fn paint_trigger_chrome(cx: &mut PaintContext, rect: RectF, label: &str, flags: &TriggerChromeFlags, adornments: &TriggerChromeAdornments) {
     let font_size = cx.theme.typography.font_size;
-    let padding_x = cx.theme.list_geom.padding_x;
-    let list_colors = &cx.theme.colors.list;
-    let content_color = if flags.enabled { list_colors.text } else { cx.theme.colors.typography.muted };
-
-    let background_color = if flags.enabled && flags.hovered { list_colors.row_hover } else { list_colors.row_background };
-
-    // Background
-    cx.scene.push_rect(rect, background_color, LAYER_CONTENT, None);
-
-    // Border
-    cx.scene.push_border_rect(rect, cx.theme.colors.borders.default, 1.0, LAYER_CONTENT + 1, None);
+    let padding_x = cx.theme.geometry.button.padding_x;
+    let state = if !flags.enabled {
+        ControlChromeState::Disabled
+    } else if flags.pressed || flags.open {
+        ControlChromeState::Pressed
+    } else if flags.hovered {
+        ControlChromeState::Hovered
+    } else {
+        ControlChromeState::Idle
+    };
+    // INV-225-STANDARD-CHROME: the existing raised palette and standard
+    // rounded-control perimeter, without acquiring Button appearance identity.
+    let chrome = cx
+        .theme
+        .control_chrome(ControlChromeCategory::RaisedClickable, state, ControlValidationState::Neutral);
+    let radius = cx
+        .theme
+        .chrome_radius(ControlChromeCategory::RaisedClickable, cx.theme.radii.s, false)
+        .min(rect.width.max(0.0) * 0.5)
+        .min(rect.height.max(0.0) * 0.5);
+    let corners = RoundedCorners::uniform(radius);
+    let content_color = chrome.content_color;
+    if let Some(fill) = chrome.fill {
+        cx.scene.push_rounded_rect(rect, fill, corners, LAYER_CONTENT, None);
+    }
+    cx.scene
+        .push_border_rounded_rect(rect, chrome.border_color, chrome.border_width, corners, LAYER_CONTENT + 1, None);
 
     // Label text
     let label_run = cx.text_engine.shape(label, font_size);
@@ -59,9 +76,9 @@ pub fn paint_trigger_chrome(cx: &mut PaintContext, rect: RectF, label: &str, fla
     let metrics = cx.text_engine.font_metrics(font_size);
     let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
     let label_y = baseline_y - metrics.ascent;
-    let caret_width = if adornments.caret { IconSize::S.logical_px() + padding_x * 2.0 } else { 0.0 };
+    let caret_width = if adornments.caret { IconSize::S.logical_px() + padding_x } else { 0.0 };
     cx.scene
-        .begin_clip(RectF::new(rect.x, rect.y, (rect.width - caret_width).max(0.0), rect.height), None);
+        .begin_clip(RectF::new(label_x, rect.y, (rect.width - padding_x - caret_width - padding_x).max(0.0), rect.height), None);
     cx.text_engine.draw(&label_run, label_x, label_y, content_color, LAYER_CONTENT + 2, cx.scene);
     cx.scene.end_clip();
 
@@ -69,7 +86,7 @@ pub fn paint_trigger_chrome(cx: &mut PaintContext, rect: RectF, label: &str, fla
     if adornments.caret {
         if let Some(icon) = cx.icon_registry.get(IconId::CHEVRON_DOWN) {
             let size = IconSize::S.logical_px();
-            cx.scene.begin_clip(rect, None);
+            cx.scene.begin_clip(rect, Some(corners));
             cx.scene
                 .push_icon(icon, rect.x + rect.width - padding_x - size, rect.y + (rect.height - size) * 0.5, size, content_color, LAYER_CONTENT + 3);
             cx.scene.end_clip();
@@ -77,8 +94,11 @@ pub fn paint_trigger_chrome(cx: &mut PaintContext, rect: RectF, label: &str, fla
     }
 
     // Focus ring
-    if flags.focused {
-        let (focus_color, focus_width) = cx.theme.control_border(true, false, false);
-        cx.scene.push_border_rect(rect, focus_color, focus_width, LAYER_FOCUS, None);
+    if flags.enabled && flags.focused {
+        let focus = cx
+            .theme
+            .control_chrome(ControlChromeCategory::RaisedClickable, ControlChromeState::Focused, ControlValidationState::Neutral);
+        cx.scene
+            .push_border_rounded_rect(rect, focus.focus_color, focus.focus_width, corners, LAYER_FOCUS, None);
     }
 }

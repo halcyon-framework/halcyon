@@ -1020,11 +1020,11 @@ impl Flex {
                     }
                     if self.toolbar && it.divider && it.leading > 0.0 {
                         let thickness = cx.theme.geometry.divider.thickness;
-                        let center = main_cursor - it.leading * 0.5;
+                        let center = main_cursor - it.leading * 0.5 - thickness * 0.5;
                         let inset = cx.theme.spacing.s.min(line_cross * 0.5);
                         self.toolbar_dividers.push(match self.axis {
-                            Axis::Horizontal => RectF::new(center, cross_cursor + inset, thickness, (line_cross - 2.0 * inset).max(0.0)),
-                            Axis::Vertical => RectF::new(cross_cursor + inset, center, (line_cross - 2.0 * inset).max(0.0), thickness),
+                            Axis::Horizontal => RectF::new(content_offset_x + center, content_offset_y + cross_cursor + inset, thickness, (line_cross - 2.0 * inset).max(0.0)),
+                            Axis::Vertical => RectF::new(content_offset_x + cross_cursor + inset, content_offset_y + center, (line_cross - 2.0 * inset).max(0.0), thickness),
                         });
                     }
 
@@ -1122,5 +1122,67 @@ impl Widget for Flex {
 
     fn layout_axis(&self) -> Option<crate::core::layout::Axis> {
         Some(self.axis)
+    }
+}
+
+#[cfg(test)]
+mod visual_tests {
+    use super::*;
+    use crate::{
+        core::{
+            app::RetainedSceneTestHarness,
+            composition::{mount, toolbar_group, widget},
+            theme::Theme,
+            widget_tree::WidgetTree,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        widgets::{
+            fixed_spacer::FixedSpacer,
+            toolbar::{ToolbarGroup, ToolbarGroupBoundary},
+        },
+    };
+
+    #[test]
+    fn records_visual_toolbar_separator_uses_actual_padded_group_gap() {
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Flex::toolbar(axis, false, 8.0).with_padding(EdgeInsets {
+                    left:   13.0,
+                    right:  7.0,
+                    top:    11.0,
+                    bottom: 5.0,
+                })),
+                None,
+                0,
+            );
+            let (a, _) = mount(&mut tree, root, toolbar_group(ToolbarGroup::with_axis(axis), (widget(FixedSpacer::new(72.0, 28.0)),)).capture()).unwrap();
+            let (b, _) = mount(
+                &mut tree,
+                root,
+                toolbar_group(ToolbarGroup::with_axis(axis).with_boundary(ToolbarGroupBoundary::Divider), (widget(FixedSpacer::new(72.0, 28.0)),)).capture(),
+            )
+            .unwrap();
+            let mut frames = RetainedSceneTestHarness::new();
+            let mut text = FontManagerTextEngine::new();
+            let theme = Theme::light();
+            frames.frame(&mut tree, root, Constraints::tight(Size::new(280.0, 180.0)), &theme, &mut text, &crate::core::icons::builtin_registry());
+            let a = tree.get_rect(tree.resolve_widget(&a).unwrap()).unwrap();
+            let b = tree.get_rect(tree.resolve_widget(&b).unwrap()).unwrap();
+            let flex = tree.node(root).unwrap().widget.as_any().downcast_ref::<Flex>().unwrap();
+            assert_eq!(flex.toolbar_dividers.len(), 1);
+            let stroke = flex.toolbar_dividers[0];
+            let (start, end, stroke_start, stroke_end, cross_start, cross_end) = match axis {
+                Axis::Horizontal => (a.right(), b.x, stroke.x, stroke.right(), stroke.y, stroke.bottom()),
+                Axis::Vertical => (a.bottom(), b.y, stroke.y, stroke.bottom(), stroke.x, stroke.right()),
+            };
+            assert!(stroke_start > start && stroke_end < end, "stroke {stroke:?} stays in the real gap between {a:?} and {b:?}");
+            assert!(((stroke_start + stroke_end) - (start + end)).abs() < 0.001);
+            let (low, high) = match axis {
+                Axis::Horizontal => (b.y, b.bottom()),
+                Axis::Vertical => (b.x, b.right()),
+            };
+            assert!(cross_start >= low && cross_end <= high, "cross-axis offsets use the same content allocation");
+        }
     }
 }

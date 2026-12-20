@@ -8,7 +8,6 @@ use records_framework::{
     },
     model::dropdown_menu::SelectionSink,
     widgets::{
-        panel::Panel,
         split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy, SplitPanePlacement, SplitPaneRatios, SplitPaneSide},
     },
 };
@@ -245,10 +244,10 @@ pub(super) struct WorkAreaContent {
 }
 
 pub(super) struct InspectorControls {
-    pub(super) root: WidgetHandle<Panel>,
+    pub(super) root:   WidgetHandle<Flex>,
     pub(super) record: WidgetHandle<Label>,
     pub(super) detail: WidgetHandle<Label>,
-    pub(super) state: WidgetHandle<Label>,
+    pub(super) state:  WidgetHandle<Label>,
 }
 
 pub(super) struct MountedSwitcher {
@@ -403,7 +402,7 @@ impl RecordsWorkspace {
                         ),
                     )
                     .capture(),
-                    panel(flex(
+                    flex(
                         Flex::column()
                             .with_spacing(spacing)
                             .with_padding(EdgeInsets::all(spacing))
@@ -414,8 +413,7 @@ impl RecordsWorkspace {
                             widget(Label::new(detail)).capture(),
                             widget(Label::new(state)).capture(),
                         ),
-                    ))
-                    .with_theme_border(),
+                    ).capture(),
                 )
                 .initial_ratio(0.72)
                 .with_preferred_ratios(pane.ratios)
