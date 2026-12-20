@@ -29,6 +29,30 @@ The local workspace has its own lockfile. It changes no root dependencies,
 features, workspace membership or package versions. Offline commands require
 the existing Halcyon dependencies in the local Cargo cache.
 
+## Independent ordinary widget availability
+
+The `widget_availability` example uses the components package's
+`AvailabilityDrag`, an independent absolute Drag widget. Its implementation
+in `examples/availability_support/availability_drag.rs` is shared with the
+root mounted tests and is included in the Halcyon package. Each instance owns
+one `WidgetEnabledState` by value, returns its reference through
+`Widget::enabled_state` for the whole mount, and reads `is_enabled` for its
+local input, focus eligibility and paint. The state has no public setter.
+
+```sh
+cargo build --manifest-path examples/composition/Cargo.toml --locked --offline -p halcyon-composition-host --example widget_availability
+cargo run --manifest-path examples/composition/Cargo.toml --locked --offline -p halcyon-composition-host --example widget_availability
+```
+
+Drag an enabled surface to change its preview and release to settle its value.
+Right-click a surface to request its own disable. The host buttons request
+enabledness through the concrete `WidgetHandle`. Requests leave the old value
+effective until ordinary engine settlement. A disable retires a tentative or
+active drag and preserves the settled value; enabling again requires a fresh
+press. Each instance maintains its own local interaction and consumes the
+ordinary gesture/capture terminal callbacks. Halcyon retains ownership of
+arbitration, capture, focus, deferred settlement and retained invalidation.
+
 ## Try the ordinary application
 
 The initial window has two independent editors for document A and one passive

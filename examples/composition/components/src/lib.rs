@@ -16,6 +16,8 @@
 
 mod documents;
 pub use documents::*;
+#[path = "../../../availability_support/availability_drag.rs"]
+pub mod availability_drag;
 
 use halcyon::{
     core::{

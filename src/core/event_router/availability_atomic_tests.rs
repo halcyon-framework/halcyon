@@ -21,6 +21,8 @@ use std::{
 
 #[path = "inspector_editor_availability_tests.rs"]
 mod inspector_editor_availability_tests;
+#[path = "hal425a_availability_tests.rs"]
+mod hal425a_availability_tests;
 
 struct Fixture {
     tree:       WidgetTree,

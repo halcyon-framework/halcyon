@@ -31,7 +31,7 @@ use crate::{
             RelativePointerMotionEvent, RelativePointerTerminalOutcome,
         },
         relative_pointer_authority::{RelativePointerAdmissionFacts, RelativePointerHardCaptureFacts},
-        widget_tree::{NodeId, WidgetMountToken, WidgetTree},
+        widget_tree::{NodeId, WidgetMountToken, WidgetNode, WidgetTree},
     },
     utils::id::TreeWidgetId,
     widgets::scroll_area::ScrollArea,
@@ -2232,11 +2232,15 @@ impl EventRouter {
         self.dispatch_to_widget(tree, widget_id, event, EventPhase::Target, text_engine_ptr, domain_state, animation);
     }
 
-    fn gesture_owner_available(tree: &WidgetTree, owner: TreeWidgetId) -> bool {
+    fn available_gesture_owner(tree: &WidgetTree, owner: TreeWidgetId) -> Option<&WidgetNode> {
         tree.find_node_by_widget_id(owner)
             .filter(|node| tree.participates_in_frame(*node))
             .and_then(|id| tree.node(id))
-            .is_some_and(|node| crate::core::widget_availability::effective(node.widget.as_ref()).is_none_or(|state| state.enabled))
+            .filter(|node| crate::core::widget_availability::effective(node.widget.as_ref()).is_none_or(|state| state.enabled))
+    }
+
+    fn gesture_owner_available(tree: &WidgetTree, owner: TreeWidgetId) -> bool {
+        Self::available_gesture_owner(tree, owner).is_some()
     }
 
     fn touch_tap_at(
@@ -2801,7 +2805,8 @@ impl EventRouter {
         geometry_only: bool,
     ) {
         for &widget_id in event_path {
-            let Some(node) = tree.find_node_by_widget_id(widget_id).and_then(|id| tree.node(id)) else {
+            // INV-425A-GESTURE: qualify enabledness before original enrollment.
+            let Some(node) = Self::available_gesture_owner(tree, widget_id) else {
                 continue;
             };
             if domain_state.gesture_registry.session_pointer_type(pointer_id) == Some(PointerType::Touch) && !node.widget.accepts_touch_pointer_input() {
@@ -5858,7 +5863,7 @@ impl EventRouter {
                         };
                         for &owner in scroll_path {
                             if root.is_none_or(|root| tree.is_descendant_of_node(owner, root))
-                                && tree.find_node_by_widget_id(owner).and_then(|id| tree.node(id)).is_some_and(|node| {
+                                && Self::available_gesture_owner(tree, owner).is_some_and(|node| {
                                     node.widget.accepts_touch_scroll_gesture()
                                         && (!node.widget.touch_scroll_requires_overlay() || *route_origin == PointerRouteOrigin::Overlay)
                                         && node.widget.gesture_surface().contains(&GestureKind::Scroll)

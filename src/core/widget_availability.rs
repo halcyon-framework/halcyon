@@ -22,6 +22,29 @@ use crate::{
         text_field::TextField,
     },
 };
+use std::cell::Cell;
+
+/// Widget-local effective availability for an ordinary enabled-only participant
+/// (HAL-425A). Store this value in the widget and return a reference to it from
+/// `Widget::enabled_state` for the whole concrete mount lifetime.
+///
+/// Construction selects the initial state. Mounted changes are requested
+/// through the existing availability lane and published by its engine owner.
+/// The getter always reads the effective state, including during old-role
+/// cancellation before publication.
+pub struct WidgetEnabledState {
+    enabled: Cell<bool>,
+}
+
+impl WidgetEnabledState {
+    pub fn new(enabled: bool) -> Self {
+        Self { enabled: Cell::new(enabled) }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.get()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidgetAvailabilityError {
@@ -175,9 +198,16 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
             read_only: Some(area.is_read_only()),
         });
     }
-    any.downcast_ref::<TextEdit>().map(|edit| EffectiveWidgetAvailability {
-        enabled:   edit.is_enabled(),
-        read_only: Some(edit.is_read_only()),
+    if let Some(edit) = any.downcast_ref::<TextEdit>() {
+        return Some(EffectiveWidgetAvailability {
+            enabled:   edit.is_enabled(),
+            read_only: Some(edit.is_read_only()),
+        });
+    }
+    // INV-425A-ENROLL: ordinary enabled-only opt-in shares the existing adapter.
+    widget.enabled_state().map(|state| EffectiveWidgetAvailability {
+        enabled:   state.is_enabled(),
+        read_only: None,
     })
 }
 
@@ -208,6 +238,10 @@ pub(crate) fn publish(widget: &mut dyn Widget, policy: EffectiveWidgetAvailabili
         area.apply_availability_policy(policy.enabled, policy.read_only.unwrap());
     } else if let Some(edit) = widget.as_any_mut().downcast_mut::<TextEdit>() {
         edit.apply_availability_policy(policy.enabled, policy.read_only.unwrap());
+    } else if let Some(state) = widget.enabled_state() {
+        // INV-425A-STATE/SETTLE: this owner holds exclusive widget access.
+        debug_assert!(policy.read_only.is_none());
+        state.enabled.set(policy.enabled);
     } else {
         unreachable!("availability target prevalidated by engine");
     }

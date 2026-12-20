@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.283.0-beta] - 2026-12-20
+
+- **Ordinary widget availability** - Custom widgets can opt into checked, deferred enabled-state changes with ordinary interaction retirement and retained paint invalidation. Original gesture enrollment excludes disabled participants while preserving static declarations and other eligible owners.
+
 ## [0.282.0-beta] - 2026-12-19
 
 - **Workspace presets** - Capture and recall named arrangements in Records Workspace, including the inspector's settled side, collapse and split preferences and the two independent bar preferences. Prepare replacement split and bar mounts together through the scoped bar companion, retaining records, drafts, views and unaffected controls on success or refusal.

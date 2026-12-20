@@ -51,6 +51,7 @@ mod sealed {
 /// Public downcasting support required by Widget implementations.
 /// External widgets explicitly implement both methods by returning self.
 pub use sealed::WidgetDowncast;
+pub use crate::core::widget_availability::WidgetEnabledState;
 
 /// SPEC-HAL-035: Stable, cheap key for widget paint/content state.
 /// Widgets that don't care can just return None from content_key().
@@ -3462,6 +3463,17 @@ impl<'a> CompositeChoiceOwnerHandle<'a> {
 /// support trait. Both `as_any` and `as_any_mut` return `self`; there is no
 /// automatic blanket implementation of this prerequisite.
 pub trait Widget: Any + sealed::WidgetDowncast {
+    /// HAL-425A: opt this concrete mount into ordinary enabled-only settlement.
+    ///
+    /// Return the same owned state for the lifetime of the mount. The widget
+    /// reads effective enabledness for its local input, eligibility and paint;
+    /// mounted changes use the existing handle or self availability request.
+    /// Ordinary lifecycle callbacks retire local interaction state before the
+    /// engine publishes disable. Static gesture and hit declarations stay intact.
+    fn enabled_state(&self) -> Option<&WidgetEnabledState> {
+        None
+    }
+
     /// Definitions offered by this concrete component.
     fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] {
         &[]
