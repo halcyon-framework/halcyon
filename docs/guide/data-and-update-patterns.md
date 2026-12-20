@@ -75,41 +75,38 @@ cargo run --locked -p halcyon-rs --example hello_world
 
 Click **Click me** to change the displayed count. The Screen owns that count.
 The Button callback records pending activations in an instance-local sink.
-`flush_pending_actions` consumes the pending count once. `Screen::update`
-then passes a changed count's caption to the mounted Label. Equal counts
-return before formatting.
+`flush_pending_actions` consumes the pending count once and passes the resulting
+caption to the mounted Label through the supplied live tree. With no pending
+clicks it returns before formatting.
 
 The Screen stores `Option<WidgetHandle<Label>>`, not a Label reference. WidgetTree
 owns the Label. Construction captures its handle immediately after installing
-the widget, and a deliberate rebuild captures a new handle. The complete source
-uses unit-returning `Screen::mount` and its existing rebuild flag, with no
-placeholder widget. The current-source mount hook also retains the legacy
+the widget, and a later mount captures a new handle. The complete source uses
+unit-returning `Screen::mount` and returns `false` from `take_rebuild_flag` for
+its static structure, with no rebuild flag or placeholder widget. The
+current-source mount hook also retains the legacy
 `build` bridge; neither addition is attributed to the published crate.
 
 The current-source HAL-408 construction API makes that capture part of the
 consumed recipe. The complete example configures its existing Button callback
 first, then builds its actual column with `cx.mount(flex(layout, children))`.
-Here is the construction excerpt (`button` and `self.displayed_clicks` come
+Here is the construction excerpt (`button` and `self.clicks` come
 from that same Screen):
 
 ```rust
-let ((), (), status) = cx.mount(flex(
+self.status = Some(cx.mount(flex(
     Flex::column()
         .with_padding(EdgeInsets::all(20.0))
         .with_spacing(12.0),
-    (
-        widget(Label::new("Hello, world!"))
-            .with_flex(FlexParams::fixed(24.0)),
-        widget(button).with_flex(FlexParams::fixed(42.0)),
-        widget(Label::new(format!("Clicks: {}", self.displayed_clicks)))
-            .with_flex(FlexParams::fixed(23.0))
-            .capture(),
-    ),
-)).expect("Hello World composition");
-self.status = Some(status);
+    build(|scope| {
+        scope.mount(widget(Label::new("Hello, world!")))?;
+        scope.mount(widget(button))?;
+        scope.mount(widget(Label::new(format!("Clicks: {}", self.clicks))).capture())
+    }),
+)).expect("Hello World composition"));
 ```
 
-Import `flex` and `widget` from `halcyon::core::composition`. This additive
+Import `build`, `flex` and `widget` from `halcyon::core::composition`. This additive
 unreleased API is also absent from the published `0.274.0-beta` crate. Existing
 constructors and `mount_child` still work. Construction itself introduces no
 automatic property observation. The [TODO footer](../../examples/todo/views/footer.rs)
@@ -119,15 +116,18 @@ values still report layout on change, while the ProgressBar still reports
 only paint on change. These controls all stay mounted.
 
 For plain text on an existing Label, pass the desired value through the
-checked property operation. At the counter's `Screen::update` boundary it
+checked property operation. At the counter's `flush_pending_actions` boundary it
 looks like this.
 
 ```rust
-tree.set_label_text(status, text).expect("current HelloWorld status mount");
+let status = self.status.as_ref().expect("mounted HelloWorld status");
+let tree = cx.tree.as_deref_mut().expect("HelloWorld post-route tree");
+tree.set_label_text(status, format!("Clicks: {}", self.clicks))
+    .expect("current HelloWorld status mount");
 ```
 
-`status` identifies this particular mounted Label and `text` is the finished
-caption. The caller chooses that value explicitly. The operation accepts
+`status` identifies this particular mounted Label. The caller explicitly
+formats the caption from its application state. The operation accepts
 borrowed text such as `"Ready"` or an owned `String` such as the caption above.
 Equal text returns `Ok(false)` without replacing the value or invalidating
 layout or paint. Changed text returns `Ok(true)` and records local layout
@@ -135,8 +135,8 @@ invalidation, which includes paint. The helper passes an owned `String` to the
 existing Label setter without a second copy. The call does not request a frame.
 
 The Screen still chooses the caption. If a second action changes the count,
-it updates the same application state. `Screen::update` is still the one
-place that passes the resulting text to this Label.
+it updates the same application state and projects the resulting text at
+the established settlement boundary.
 
 The helper uses the same phase, role and lifetime checks as `update_widget`.
 Even an equal caption is refused if the handle is from the wrong tree or an

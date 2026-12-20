@@ -107,36 +107,24 @@ command; your separate application's command is `cargo run --locked --bin halcyo
 //! Run with `cargo run --example hello_world`.
 
 use halcyon::{
-    core::{
-        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
-        appearance::ButtonMaterialPolicy,
-        composition::{flex, widget},
-        event::FusedInputEvent,
-        layout::{EdgeInsets, FlexParams},
-        widget_tree::{WidgetHandle, WidgetTree},
-    },
-    prelude::{Button, Flex, Label},
+    core::composition::{build, flex, widget},
+    prelude::*,
 };
 use std::{cell::Cell, rc::Rc};
 
 fn main() {
-    let mut config = AppConfig::new("Halcyon - Hello World").with_size(440.0, 260.0);
-    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    let config = AppConfig::new("Halcyon - Hello World").with_size(440.0, 260.0);
     App::new(config).run(HelloWorld {
-        rebuild:          true,
-        clicks:           0,
-        pending_clicks:   Rc::new(Cell::new(0)),
-        status:           None,
-        displayed_clicks: 0,
+        clicks:         0,
+        pending_clicks: Rc::new(Cell::new(0)),
+        status:         None,
     });
 }
 
 struct HelloWorld {
-    rebuild:          bool,
-    clicks:           u64,
-    pending_clicks:   Rc<Cell<u64>>,
-    status:           Option<WidgetHandle<Label>>,
-    displayed_clicks: u64,
+    clicks:         u64,
+    pending_clicks: Rc<Cell<u64>>,
+    status:         Option<WidgetHandle<Label>>,
 }
 
 impl Screen for HelloWorld {
@@ -145,50 +133,33 @@ impl Screen for HelloWorld {
         let button = Button::with_text("Click me").on_click(move || {
             pending_clicks.set(pending_clicks.get().checked_add(1).expect("pending click count overflow"));
         });
-        self.displayed_clicks = self.clicks;
-        let ((), (), status) = cx
-            .mount(flex(
+        self.status = Some(
+            cx.mount(flex(
                 Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0),
-                (
-                    widget(Label::new("Hello, world!")).with_flex(FlexParams::fixed(24.0)),
-                    widget(button).with_flex(FlexParams::fixed(42.0)),
-                    widget(Label::new(format!("Clicks: {}", self.displayed_clicks)))
-                        .with_flex(FlexParams::fixed(23.0))
-                        .capture(),
-                ),
+                build(|scope| {
+                    scope.mount(widget(Label::new("Hello, world!")))?;
+                    scope.mount(widget(button))?;
+                    scope.mount(widget(Label::new(format!("Clicks: {}", self.clicks))).capture())
+                }),
             ))
-            .expect("Hello World composition");
-        self.status = Some(status);
+            .expect("Hello World composition"),
+        );
     }
 
-    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
-        false
-    }
-
-    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         let pending = self.pending_clicks.replace(0);
-        self.clicks = self.clicks.checked_add(pending).expect("click count overflow");
-    }
-
-    fn update(&mut self, tree: &mut WidgetTree) {
-        let clicks = self.clicks;
-        if clicks == self.displayed_clicks {
+        if pending == 0 {
             return;
         }
-        let Some(status) = self.status.as_ref() else {
-            return;
-        };
-        let text = format!("Clicks: {clicks}");
-        tree.set_label_text(status, text).expect("current HelloWorld status mount");
-        self.displayed_clicks = clicks;
-    }
-
-    fn mark_rebuild(&mut self) {
-        self.rebuild = true;
+        self.clicks = self.clicks.checked_add(pending).expect("click count overflow");
+        let status = self.status.as_ref().expect("mounted HelloWorld status");
+        let tree = cx.tree.as_deref_mut().expect("HelloWorld post-route tree");
+        tree.set_label_text(status, format!("Clicks: {}", self.clicks))
+            .expect("current HelloWorld status mount");
     }
 
     fn take_rebuild_flag(&mut self) -> bool {
-        std::mem::take(&mut self.rebuild)
+        false
     }
 }
 ~~~
@@ -203,8 +174,6 @@ a callback handoff and an identity for a mounted control:
 | `clicks: u64` | The application count. |
 | `pending_clicks: Rc<Cell<u64>>` | An instance-local count of Button activations awaiting the Screen's normal settlement hook. The callback and Screen share this sink. |
 | `status: Option<WidgetHandle<Label>>` | The identity of the installed status Label; `None` before mounting. |
-| `displayed_clicks: u64` | The count already projected into the Label. This skips formatting when the count has not changed. |
-| `rebuild: bool` | Whether the Screen needs its structure mounted again. |
 
 **The Screen does not own the Label through `status`, and the handle is not a
 reference to it.** `WidgetTree` owns the installed widget. The typed handle
@@ -217,35 +186,29 @@ The callback records an activation without borrowing the Screen or the tree.
 The application count remains in `clicks`; there is no global store or
 automatic property observation.
 
-### Mount, settle, update
+### Mount and settle
 
-1. **`main` starts the application.** It chooses the title, initial size and
-   the existing `SdfV3` Button material, then supplies one Screen instance.
-   The material choice affects appearance, not the state or lifecycle contract.
+1. **`main` starts the application.** It chooses the title and initial size,
+   then supplies one Screen instance using the default Theme and material policy.
 2. **`mount` creates the UI structure.** `flex` describes the column and
    `widget` describes each child. `cx.mount` consumes this recipe and installs
-   the widgets in the tree. Padding, spacing and the three fixed heights are
-   explicit layout choices. Only the changing Label calls `.capture()`, so
-   the result is `((), (), WidgetHandle<Label>)`. The first two unit values
-   mean that no handles were requested for those children.
+   the widgets in the tree. Padding and spacing are explicit; the children use
+   their intrinsic sizes. `build` returns only the changing Label's captured
+   `WidgetHandle<Label>`, which the Screen stores in `status`.
 3. **The Button callback records intent.** It increments the pending count.
-   Returning `false` from `Screen::handle_input` leaves ordinary event
-   handling to the framework; it does not disable Button input.
-4. **`flush_pending_actions` changes application state.** At the framework's
-   action-settlement boundary, the Screen drains the pending count once and
-   adds it to `clicks`. Recording an activation and applying it to the model
-   are separate operations.
-5. **`update` projects that state into the existing Label.** Equal counts
-   return before formatting. With a changed count, the Screen formats the
-   caption and passes it to `tree.set_label_text`. The column and Button
-   stay mounted.
+   The framework retains its ordinary event handling; no input override is needed.
+4. **`flush_pending_actions` reduces and projects.** At the framework's
+   post-route settlement boundary, the Screen drains the pending count once.
+   Zero pending clicks return before formatting. Otherwise it adds every pending
+   increment to `clicks` and passes the caption to `tree.set_label_text` through
+   the supplied live tree. The column and Button stay mounted.
 
 `Screen::mount` returns `()` because its job is to install the Screen's
 structure. The separate `cx.mount(...)` operation returns the recipe's captured
 values, which the Screen stores for later use. The legacy `Screen::build`
 bridge remains supported; this example needs no placeholder Widget.
 
-`update` receives `&mut WidgetTree` so it can resolve the stored identity.
+`flush_pending_actions` obtains `&mut WidgetTree` from `cx.tree` at this cut.
 `set_label_text` checks that the handle still names this Label, then compares
 its current text with the requested caption. Equal text returns `Ok(false)`.
 For changed text the call moves the formatted String into the Label, records
@@ -253,22 +216,18 @@ layout invalidation (which includes paint), and returns `Ok(true)`. The
 normal frame performs the necessary layout and paint. The call does not
 subscribe to `clicks` or request a new frame.
 
-You do not need a second copy of the Label text. `displayed_clicks` avoids
-formatting a String when the count has not changed. It advances only after
-the checked call succeeds.
-
-The explicit rebuild flag matters: `mark_rebuild` sets it and
-`take_rebuild_flag` consumes it. Ordinary count changes use retained update.
-The current legacy default rebuild behavior is still supported; omitting
-these overrides would not preserve this example's explicit retained policy.
-After a deliberate rebuild, `mount` initializes the new Label from the
-current count and replaces the stored handle.
+No displayed-count mirror or separate `update` projection is needed. This
+static Screen returns `false` from `take_rebuild_flag`; the engine still
+performs its initial mount. Ordinary count changes update the retained Label.
+The legacy default rebuild behavior remains supported, so the explicit
+`false` override preserves this example's static structure without a flag.
 
 ### Why the example uses expect
 
 The fixed recipe must mount successfully, the `u64` counters must not overflow,
-and the status handle must still name this Screen's current Label when the
-Screen updates. The corresponding `expect` calls assert those invariants.
+and the live tree and current status handle must be available during post-route
+settlement. The corresponding `expect` calls assert those invariants rather
+than silently skipping a missing projection target.
 
 A removable inspector has a different lifetime. A delayed result for a removed
 widget can return `RetiredMount`; discard work for that retired view rather

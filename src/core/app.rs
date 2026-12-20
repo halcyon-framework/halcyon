@@ -8529,8 +8529,8 @@ pub struct ScreenContext<'a> {
     pub app:           &'a mut AppContext,
     pub screens:       &'a mut ScreenStack,
     pub modals:        &'a mut ModalStack,
-    /// Stage 44: Widget tree access for directive polling.
-    /// Only available in handle_input (None during lifecycle methods).
+    /// Live widget tree during input handling and post-route action settlement.
+    /// Lifecycle callbacks may receive `None`.
     pub tree:          Option<&'a mut WidgetTree>,
     composite_editors: Option<CompositeEditorScreenResources<'a>>,
     window_binding:    Option<window_views::WindowContextBinding>,

@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.287.2-beta] - 2026-12-20
+
+- Simplify Hello World's retained Screen lifecycle and intrinsic layout while preserving every counted callback and projecting the count through checked Label access at post-route settlement. Clarify the live tree available at that boundary.
+
 ## [0.287.1-beta] - 2026-12-20
 
 - Align ordinary menu triggers with rounded themed controls, improve shared builtin icon ink at compact sizes, and give Records Workspace attached bands, a single Inspector seam and clear command-group separators.
