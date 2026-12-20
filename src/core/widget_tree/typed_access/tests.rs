@@ -17,6 +17,29 @@ use crate::{
 use std::cell::Cell;
 
 #[test]
+fn hal425c_wrong_type_enrollment_refuses_before_role_validation() {
+    use crate::{
+        core::app::{ActionBindingError, AppContext},
+        runtime::actions::{ActionExposure, ActionId, ActionKey, ActionTarget},
+        widgets::button::Button,
+    };
+
+    let mut tree = WidgetTree::new();
+    let label = tree.create_root(Box::new(Label::new("unchanged")), None, 0);
+    let handle = tree.widget_handle::<Label>(label).unwrap();
+    let wrong = WidgetHandle::<Button> {
+        mount:       handle.mount.clone(),
+        widget_type: PhantomData,
+    };
+    let mut app = AppContext::new(Theme::light());
+    let exposure = ActionExposure::new(ActionKey::unit(ActionId::ACTIVATE).request(()), ActionTarget::contextual());
+
+    assert!(matches!(app.bind_action_widget_handle(&mut tree, &wrong, exposure), Err(ActionBindingError::Access(WidgetAccessError::TypeMismatch { .. }))));
+    assert!(matches!(app.set_action_widget_gate_handle(&tree, &wrong, false), Err(ActionBindingError::Access(WidgetAccessError::TypeMismatch { .. }))));
+    assert_eq!(tree.read_widget(&handle, |label| label.text.clone()).unwrap(), "unchanged");
+}
+
+#[test]
 fn hal407_label_text_validates_before_conversion_in_the_normal_refusal_order() {
     struct Input<'a>(&'a Cell<usize>);
     impl<'a> From<Input<'a>> for Cow<'a, str> {

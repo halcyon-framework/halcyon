@@ -214,12 +214,20 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
 pub(crate) fn publish(widget: &mut dyn Widget, policy: EffectiveWidgetAvailability) {
     // INV-425B-A1: the existing executor has retired router-owned roles before
     // publication. Retire any remaining local activation under the old policy.
-    if !policy.enabled
+    // INV-425C-I2: a restored effective gate never revives a queued delivery.
+    let changed_managed_gate =
+        widget.discrete_activation_state().is_some_and(|state| state.is_managed()) && effective(widget).is_some_and(|old| old.enabled != policy.enabled);
+    if (changed_managed_gate || !policy.enabled)
         && let Some(state) = widget.discrete_activation_state_mut()
     {
-        let retired = state.retire();
-        if retired.changed() {
-            widget.on_discrete_activation_retired(retired);
+        if changed_managed_gate {
+            state.advance_managed_gate_revision();
+        }
+        if !policy.enabled {
+            let retired = state.retire();
+            if retired.changed() {
+                widget.on_discrete_activation_retired(retired);
+            }
         }
     }
     if let Some(spin) = widget.as_any_mut().downcast_mut::<SpinBox>() {

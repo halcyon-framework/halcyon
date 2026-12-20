@@ -115,7 +115,7 @@ struct LiveProjection {
     source_participation: u64,
 }
 
-struct ButtonExposure {
+struct DiscreteExposure {
     mount:    WidgetMountToken,
     exposure: ActionExposure,
     gate:     bool,
@@ -154,7 +154,7 @@ pub(super) struct SemanticActions {
     observed_registry:       usize,
     publication:             u64,
     next_activation:         Rc<Cell<u64>>,
-    buttons:                 Vec<ButtonExposure>,
+    discrete_presentations:  Vec<DiscreteExposure>,
     dropdowns:               Vec<DropdownExposure>,
     menu:                    HashMap<crate::model::menu_item::MenuItemId, LiveProjection>,
     palette:                 HashMap<ActionActivationToken, QualifiedAction>,
@@ -186,7 +186,7 @@ impl SemanticActions {
             observed_registry:       0,
             publication:             0,
             next_activation:         Rc::new(Cell::new(0)),
-            buttons:                 Vec::new(),
+            discrete_presentations:  Vec::new(),
             dropdowns:               Vec::new(),
             menu:                    HashMap::new(),
             palette:                 HashMap::new(),
@@ -273,7 +273,14 @@ impl AppContext {
         let Some(mount) = tree.widget_id_for_node(node).and_then(|owner| tree.concrete_mount(owner)) else {
             return false;
         };
-        let Some(binding) = self.semantic_actions.buttons.iter_mut().find(|entry| entry.mount == mount) else {
+        if !tree.node(node).is_some_and(|node| node.widget.as_any().is::<Button>()) {
+            return false;
+        }
+        self.set_discrete_action_gate(&mount, enabled)
+    }
+
+    fn set_discrete_action_gate(&mut self, mount: &WidgetMountToken, enabled: bool) -> bool {
+        let Some(binding) = self.semantic_actions.discrete_presentations.iter_mut().find(|entry| &entry.mount == mount) else {
             return false;
         };
         if binding.gate != enabled {
@@ -302,6 +309,45 @@ impl AppContext {
     ) -> Result<(), ActionBindingError> {
         let node = tree.resolve_widget_for_mutation(handle).map_err(ActionBindingError::Access)?;
         self.bind_action_button(tree, node, exposure).map_err(ActionBindingError::Refused)
+    }
+
+    /// Bind an explicitly admitted ordinary discrete presentation to an existing
+    /// typed operation. Checks HAL-407 access first, then managed role eligibility;
+    /// the binding remains tied to this concrete mount until retirement.
+    pub fn bind_action_widget_handle<W: crate::core::widget::Widget>(
+        &mut self,
+        tree: &mut WidgetTree,
+        handle: &WidgetHandle<W>,
+        exposure: ActionExposure,
+    ) -> Result<(), ActionBindingError> {
+        let node = tree.resolve_widget_for_mutation(handle).map_err(ActionBindingError::Access)?;
+        self.bind_discrete_action(tree, node, exposure, false).map_err(ActionBindingError::Refused)
+    }
+
+    /// Set the authored gate of a current managed discrete presentation.
+    /// Operation availability and effective widget availability retain their
+    /// existing owners. A changed gate retires the previous live qualification.
+    pub fn set_action_widget_gate_handle<W: crate::core::widget::Widget>(
+        &mut self,
+        tree: &WidgetTree,
+        handle: &WidgetHandle<W>,
+        enabled: bool,
+    ) -> Result<(), ActionBindingError> {
+        let node = tree.resolve_widget_for_mutation(handle).map_err(ActionBindingError::Access)?;
+        let mount = tree
+            .widget_id_for_node(node)
+            .and_then(|owner| tree.concrete_mount(owner))
+            .ok_or(ActionBindingError::Refused(ActionRefusal::ObsoleteLifetime))?;
+        if discrete_presentation_enabled(tree, node).is_none()
+            || !tree
+                .node(node)
+                .and_then(|node| node.widget.discrete_activation_state())
+                .is_some_and(|state| state.is_managed())
+            || !self.set_discrete_action_gate(&mount, enabled)
+        {
+            return Err(ActionBindingError::Refused(ActionRefusal::InvalidRequest));
+        }
+        Ok(())
     }
 
     /// Enroll an ordinary mounted DropdownMenu through its HAL-407 handle.
@@ -382,37 +428,64 @@ impl AppContext {
 
     /// Enroll an actual mounted Button. The Button's own activation replaces authored callbacks.
     pub fn bind_action_button(&mut self, tree: &mut WidgetTree, node: NodeId, exposure: ActionExposure) -> Result<(), ActionRefusal> {
+        self.bind_discrete_action(tree, node, exposure, true)
+    }
+
+    fn bind_discrete_action(&mut self, tree: &mut WidgetTree, node: NodeId, exposure: ActionExposure, button_only: bool) -> Result<(), ActionRefusal> {
         let mount = tree
             .widget_id_for_node(node)
             .and_then(|owner| tree.concrete_mount(owner))
             .ok_or(ActionRefusal::ObsoleteLifetime)?;
-        let button = tree
-            .node_mut(node)
-            .and_then(|node| node.widget.as_any_mut().downcast_mut::<Button>())
-            .ok_or(ActionRefusal::InvalidRequest)?;
-        if !button.can_enroll_action() {
+        if button_only && !tree.node(node).is_some_and(|node| node.widget.as_any().is::<Button>()) {
             return Err(ActionRefusal::InvalidRequest);
         }
-        let bindings = &mut self.semantic_actions.buttons;
+        let gate = discrete_presentation_enabled(tree, node).ok_or(ActionRefusal::InvalidRequest)?;
+        let managed = tree
+            .node(node)
+            .and_then(|node| node.widget.discrete_activation_state())
+            .is_some_and(|state| state.is_managed());
+        let bindings = &mut self.semantic_actions.discrete_presentations;
         if let Some(entry) = bindings.iter_mut().find(|entry| entry.mount == mount) {
+            if !managed {
+                return Err(ActionRefusal::InvalidRequest);
+            }
             if entry.exposure != exposure {
                 entry.exposure = exposure;
                 entry.live = LiveProjection::default();
+                self.semantic_actions.dirty = true;
             }
-        } else {
-            let gate = button.is_enabled();
-            button.set_action_enrolled(true);
-            bindings.push(ButtonExposure {
-                mount,
-                exposure,
-                gate,
-                enabled: Some(gate),
-                live: LiveProjection::default(),
-            });
+            return Ok(());
         }
+        if managed {
+            return Err(ActionRefusal::InvalidRequest);
+        }
+        tree.update_widget_with_effects(node, |widget, effects| {
+            let state = widget.discrete_activation_state_mut().ok_or(ActionRefusal::InvalidRequest)?;
+            let retired = state.enroll_managed();
+            if retired.changed() {
+                widget.on_discrete_activation_retired(retired);
+                effects.invalidate_paint();
+            }
+            Ok(())
+        })?;
+        bindings.push(DiscreteExposure {
+            mount,
+            exposure,
+            gate,
+            enabled: Some(gate),
+            live: LiveProjection::default(),
+        });
         self.semantic_actions.dirty = true;
         Ok(())
     }
+}
+
+fn discrete_presentation_enabled(tree: &WidgetTree, node: NodeId) -> Option<bool> {
+    let widget = &tree.node(node)?.widget;
+    if !widget.supports_managed_action_presentation() || widget.discrete_activation_state().is_none() {
+        return None;
+    }
+    tree.admitted_widget_enabled(node)
 }
 
 impl ScreenContext<'_> {
@@ -999,32 +1072,42 @@ impl AppRoot {
         }
         self.context.semantic_actions.publication += 1;
         self.context.semantic_actions.publishing.set(true);
-        let mut buttons = std::mem::take(&mut self.context.semantic_actions.buttons);
-        buttons.retain(|entry| entry.mount.is_live() && tree.owns_mount_tree(&entry.mount));
-        for entry in &mut buttons {
-            let Some(node) = tree.find_node_by_widget_id(entry.mount.owner()) else {
+        let mut presentations = std::mem::take(&mut self.context.semantic_actions.discrete_presentations);
+        presentations.retain(|entry| entry.mount.is_live() && tree.owns_mount_tree(&entry.mount));
+        for entry in &mut presentations {
+            let Some(node) = tree
+                .find_node_by_widget_id(entry.mount.owner())
+                .filter(|_| tree.concrete_mount(entry.mount.owner()).as_ref() == Some(&entry.mount))
+            else {
                 continue;
             };
-            let participation = tree.split_pane_participation_revision(node);
+            let activation = tree.node(node).and_then(|node| node.widget.discrete_activation_state());
+            let admitted = discrete_presentation_enabled(tree, node).is_some() && activation.is_some_and(|state| state.is_managed());
+            let participation = if admitted { tree.split_pane_participation_revision(node) } else { None };
             let live = participation.map_or_else(LiveProjection::default, |participation| {
                 let candidate = self.resolve_action(tree, &entry.exposure, true).ok();
                 self.projection(tree, candidate, &entry.live, entry.gate, participation)
             });
             let enabled = live.presentation.as_ref().is_some_and(|p| p.facts.availability == ActionAvailability::Enabled);
+            // Binding/gate changes retire the live qualification before publication.
+            // The installed snapshot is still the actual presentation to compare.
+            let projection_changed = activation.is_some_and(|state| state.action_projection() != live.presentation.as_ref());
             if participation.is_some() && entry.enabled != Some(enabled) && tree.request_widget_enabled(node, enabled).is_ok() {
                 entry.enabled = Some(enabled);
             }
-            if live.presentation != entry.live.presentation
-                && tree
-                    .node_mut(node)
-                    .and_then(|n| n.widget.as_any_mut().downcast_mut::<Button>())
-                    .is_some_and(|button| button.set_action_projection(live.presentation.clone()))
-            {
-                tree.mark_layout_dirty(node);
+            if projection_changed {
+                tree.update_widget_with_effects(node, |widget, effects| {
+                    if let Some(previous) = widget
+                        .discrete_activation_state_mut()
+                        .and_then(|state| state.replace_action_projection(live.presentation.clone()))
+                    {
+                        widget.on_action_projection_changed(previous.as_ref(), effects);
+                    }
+                });
             }
             entry.live = live;
         }
-        self.context.semantic_actions.buttons = buttons;
+        self.context.semantic_actions.discrete_presentations = presentations;
 
         let bindings: Vec<_> = self
             .context
@@ -1611,21 +1694,21 @@ impl AppRoot {
                     None
                 }
                 PendingAction::Widget(mount, token, session, revision) => {
-                    let widget = tree
+                    let node = tree
                         .find_node_by_widget_id(mount.owner())
-                        .filter(|node| tree.concrete_mount(mount.owner()).as_ref() == Some(&mount) && tree.participates_in_frame(*node))
-                        .and_then(|node| tree.node(node));
+                        .filter(|node| tree.concrete_mount(mount.owner()).as_ref() == Some(&mount) && tree.participates_in_frame(*node));
                     if let Some(session) = session {
-                        widget
+                        node.and_then(|node| tree.node(node))
                             .and_then(|node| node.widget.as_any().downcast_ref::<DropdownMenu>())
                             .filter(|widget| !widget.is_disabled() && widget.action_session() == session && widget.action_gate_revision() == revision)
                             .and_then(|_| state.dropdowns.iter().find(|entry| entry.mount == mount))
                             .and_then(|entry| entry.rows.iter().find_map(|(_, live)| find(live, token)))
                     } else {
-                        widget
-                            .and_then(|node| node.widget.as_any().downcast_ref::<Button>())
-                            .filter(|button| button.is_enabled() && button.action_gate_revision() == revision)
-                            .and_then(|_| state.buttons.iter().find(|entry| entry.gate && entry.mount == mount))
+                        node.filter(|&node| discrete_presentation_enabled(tree, node) == Some(true))
+                            .and_then(|node| tree.node(node))
+                            .and_then(|node| node.widget.discrete_activation_state())
+                            .filter(|activation| activation.managed_gate_revision() == Some(revision))
+                            .and_then(|_| state.discrete_presentations.iter().find(|entry| entry.gate && entry.mount == mount))
                             .and_then(|entry| find(&entry.live, token))
                     }
                 }

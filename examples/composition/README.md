@@ -71,6 +71,25 @@ policy a focused counter also increments on the matching activation-key
 release. Enable and disable each instance independently using the host
 buttons.
 
+## Independent ordinary managed action presentation
+
+The `managed_action_presentation` example binds an independent painted
+`ManagedActionControl` and an ordinary Button to the same current-record
+credit operation. The root-packaged shared source is
+`examples/availability_support/managed_action.rs`. Its widget owns the
+ordinary enabled and discrete activation states, reads the current action
+projection, reports changed measurement or paint dependencies, and lets the
+common release operation settle managed delivery.
+
+```sh
+cargo run --manifest-path examples/composition/Cargo.toml --locked --offline -p halcyon-composition-host --example managed_action_presentation
+```
+
+Invoke either control, switch the current record, pause or hide the operation,
+and set each presentation's gate independently. The application Screen owns the
+credits, subject and availability. Collapse and expand the independent panel
+using the ordinary split owner.
+
 ## Try the ordinary application
 
 

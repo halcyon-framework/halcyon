@@ -12,6 +12,9 @@ use crate::{
 };
 use std::rc::Rc;
 
+#[path = "hal425c_presentation_tests.rs"]
+mod hal425c_presentation_tests;
+
 // Exercise the actual application reducer and composed widgets in this
 // existing App owner. The native-primary registration/settlement is private
 // framework authority; it is not a new consumer or production test endpoint.
@@ -1251,7 +1254,7 @@ mod records_command_consumer {
             self.app
                 .context
                 .semantic_actions
-                .buttons
+                .discrete_presentations
                 .iter()
                 .find(|e| e.mount.owner() == owner)
                 .unwrap()
@@ -1266,7 +1269,7 @@ mod records_command_consumer {
             self.app
                 .context
                 .semantic_actions
-                .buttons
+                .discrete_presentations
                 .iter()
                 .find(|e| e.mount.owner() == owner)
                 .unwrap()
@@ -3411,10 +3414,26 @@ mod records_command_consumer {
             assert!(s.tree.resolve_widget(handle).is_ok());
         }
         assert!(s.tree.resolve_widget(&strip).is_ok() && s.tree.resolve_widget(&toolbar).is_ok());
-        let count = s.app.context.semantic_actions.buttons.iter().filter(|e| e.mount.owner() == owner).count();
+        let count = s
+            .app
+            .context
+            .semantic_actions
+            .discrete_presentations
+            .iter()
+            .filter(|e| e.mount.owner() == owner)
+            .count();
         s.settle();
         s.settle();
-        assert_eq!(s.app.context.semantic_actions.buttons.iter().filter(|e| e.mount.owner() == owner).count(), count);
+        assert_eq!(
+            s.app
+                .context
+                .semantic_actions
+                .discrete_presentations
+                .iter()
+                .filter(|e| e.mount.owner() == owner)
+                .count(),
+            count
+        );
         assert_eq!(count, 1, "persistent pinned enrollment is not repeated");
 
         // An actual opened Application occurrence freezes both row subjects.
@@ -3912,14 +3931,14 @@ fn typed_button_binding_checks_live_mount_and_phase() {
         );
     }
     assert_eq!(app.context.bind_action_button_handle(&mut tree, &foreign, exposure.clone()), Err(ActionBindingError::Access(WidgetAccessError::WrongTree)));
-    assert!(app.context.semantic_actions.buttons.is_empty());
+    assert!(app.context.semantic_actions.discrete_presentations.is_empty());
 
     let handle = tree.widget_handle(button).unwrap();
     app.context.bind_action_button_handle(&mut tree, &handle, exposure.clone()).unwrap();
     app.publish_action_exposures(&mut tree);
     let owner = tree.widget_id_for_node(button).unwrap();
     let original_mount = tree.concrete_mount(owner).unwrap();
-    let [binding] = app.context.semantic_actions.buttons.as_slice() else {
+    let [binding] = app.context.semantic_actions.discrete_presentations.as_slice() else {
         panic!("expected one managed Button")
     };
     assert_eq!(binding.mount, original_mount);
@@ -3935,7 +3954,7 @@ fn typed_button_binding_checks_live_mount_and_phase() {
     let replacement_mount = tree.concrete_mount(owner).unwrap();
     assert_ne!(replacement_mount, original_mount);
     assert_eq!(app.context.bind_action_button_handle(&mut tree, &handle, exposure.clone()), Err(ActionBindingError::Access(WidgetAccessError::RetiredMount)));
-    let [binding] = app.context.semantic_actions.buttons.as_slice() else {
+    let [binding] = app.context.semantic_actions.discrete_presentations.as_slice() else {
         panic!("expected only the original binding")
     };
     assert_eq!(binding.mount, original_mount);
@@ -3943,7 +3962,7 @@ fn typed_button_binding_checks_live_mount_and_phase() {
     let replacement = tree.widget_handle(button).unwrap();
     app.context.bind_action_button_handle(&mut tree, &replacement, exposure).unwrap();
     app.publish_action_exposures(&mut tree);
-    let [binding] = app.context.semantic_actions.buttons.as_slice() else {
+    let [binding] = app.context.semantic_actions.discrete_presentations.as_slice() else {
         panic!("expected one replacement binding")
     };
     assert_eq!(binding.mount, replacement_mount);
@@ -4229,12 +4248,30 @@ fn action_widget_delivery_retires_restored_gates_and_dropdown_sessions() {
         .set_action_dropdown_bindings(&mut tree, dropdown, vec![item(1)], vec![(1, exposure)])
         .unwrap();
     app.flush_pending_actions_all(&mut tree);
-    let token = app.context.semantic_actions.buttons[0].live.presentation.as_ref().unwrap().activation;
+    let token = app.context.semantic_actions.discrete_presentations[0]
+        .live
+        .presentation
+        .as_ref()
+        .unwrap()
+        .activation;
     let owner = tree.widget_id_for_node(button).unwrap();
     tree.push_action_activation(owner, token, None);
-    let widget = tree.node_mut(button).unwrap().widget.as_any_mut().downcast_mut::<Button>().unwrap();
-    widget.apply_availability_policy(false);
-    widget.apply_availability_policy(true);
+    let widget = tree.node_mut(button).unwrap().widget.as_mut();
+    use crate::core::widget_availability::{EffectiveWidgetAvailability, publish};
+    publish(
+        widget,
+        EffectiveWidgetAvailability {
+            enabled:   false,
+            read_only: None,
+        },
+    );
+    publish(
+        widget,
+        EffectiveWidgetAvailability {
+            enabled:   true,
+            read_only: None,
+        },
+    );
     app.flush_pending_actions_all(&mut tree);
     assert!(!app.context.theme.is_dark(), "local availability restoration cannot revive queued Button delivery");
     tree.push_action_activation(owner, token, None);

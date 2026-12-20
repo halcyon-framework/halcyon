@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.285.0-beta] - 2026-12-20
+
+- **Ordinary managed action presentation** - External discrete widgets can bind their exact mounted handles to existing typed operations, receive current action presentation facts, and share Button's arm-time qualification and deferred delivery. Independent presentation gates and effective availability retirement preserve the established operation, scope and mount owners.
+
 ## [0.284.0-beta] - 2026-12-20
 
 - **Shared discrete activation** - Ordinary external widgets can reuse the same qualified pointer press, capture, keyboard activation, and retirement behavior as Button and interactive compact readouts. Keyboard releases pair with the original admitted key, while availability changes retire local activation at the existing mounted update boundary.

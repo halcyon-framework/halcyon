@@ -1,10 +1,14 @@
 //! HAL-425B: local lifetimes of an ordinary discrete activation participant.
 
 use super::EventContext;
-use crate::core::event::{EventPhase, KeyCode, KeyEvent, PhysicalKeyCode, PointerButton, PointerEvent, PointerEventKind, PointerId};
+use crate::{
+    core::event::{EventPhase, KeyCode, KeyEvent, PhysicalKeyCode, PointerButton, PointerEvent, PointerEventKind, PointerId},
+    runtime::actions::{ActionActivationToken, ActionAvailability, ActionProjection},
+};
 
 /// Result of an already routed pointer event. An activated release authorizes
-/// the widget's local response; it does not confer any action-owner authority.
+/// the widget's local response. Managed releases consume their bound payload
+/// internally and return `activated: false`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiscretePointerTransition {
     Unrelated,
@@ -15,8 +19,8 @@ pub enum DiscretePointerTransition {
     Released { activated: bool },
 }
 
-/// Local lifetimes cleared by an ordinary owner retirement. An exit-disarmed
-/// pointer still counts as an owned pointer until its terminal.
+/// Local activation retired by an ordinary owner operation. An exit-disarmed
+/// or enrollment-disarmed pointer may retain ownership until its terminal.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DiscreteActivationRetirement {
     pub pointer:  bool,
@@ -32,6 +36,7 @@ impl DiscreteActivationRetirement {
 struct PointerPress {
     pointer:  PointerId,
     eligible: bool,
+    token:    Option<ActionActivationToken>,
 }
 
 #[derive(Clone, Copy)]
@@ -68,18 +73,26 @@ impl KeyboardPress {
 enum KeyboardLifetime {
     #[default]
     Idle,
-    Armed(KeyboardPress),
+    Armed(KeyboardPress, Option<ActionActivationToken>),
     Retired(KeyboardPress),
 }
 
+#[derive(Default)]
+struct ManagedPresentation {
+    projection:    Option<ActionProjection>,
+    gate_revision: u64,
+}
+
 /// The ordinary discrete press/release state, owned by value by one Widget
-/// mount (HAL-425B). It consumes routed facts and requests capture through
-/// the existing EventContext. Hit geometry, enabledness, presentation and
-/// the action performed on activation remain the widget's responsibilities.
+/// mount (HAL-425B/C). It consumes routed facts and requests capture through
+/// the existing EventContext. Hit geometry, enabledness and presentation
+/// remain the widget's responsibilities. Only the existing action owner may
+/// enroll and publish a managed presentation.
 #[derive(Default)]
 pub struct DiscreteActivationState {
     pointer:  Option<PointerPress>,
     keyboard: KeyboardLifetime,
+    managed:  Option<Box<ManagedPresentation>>,
 }
 
 impl DiscreteActivationState {
@@ -100,7 +113,80 @@ impl DiscreteActivationState {
     }
 
     pub fn keyboard_armed(&self) -> bool {
-        matches!(self.keyboard, KeyboardLifetime::Armed(_))
+        matches!(self.keyboard, KeyboardLifetime::Armed(..))
+    }
+
+    /// Current owner-published presentation facts for ordinary layout and paint.
+    /// The projection is observational. A copied token is not an activation.
+    pub fn action_projection(&self) -> Option<&ActionProjection> {
+        self.managed.as_ref()?.projection.as_ref()
+    }
+
+    pub(crate) fn is_managed(&self) -> bool {
+        self.managed.is_some()
+    }
+
+    pub(crate) fn managed_gate_revision(&self) -> Option<u64> {
+        self.managed.as_ref().map(|managed| managed.gate_revision)
+    }
+
+    pub(crate) fn advance_managed_gate_revision(&mut self) {
+        if let Some(managed) = self.managed.as_mut() {
+            managed.gate_revision = managed.gate_revision.checked_add(1).expect("action gate revision exhausted");
+        }
+    }
+
+    /// INV-425C-I1: enrollment cannot convert a local arm into a managed one.
+    pub(crate) fn enroll_managed(&mut self) -> DiscreteActivationRetirement {
+        if self.is_managed() {
+            return DiscreteActivationRetirement::default();
+        }
+        let pointer = self.pointer_eligible();
+        self.disarm_pointer();
+        let keyboard = self.retire_keyboard();
+        self.managed = Some(Box::default());
+        DiscreteActivationRetirement { pointer, keyboard }
+    }
+
+    /// Return the previous snapshot only for an actual projection change.
+    pub(crate) fn replace_action_projection(&mut self, projection: Option<ActionProjection>) -> Option<Option<ActionProjection>> {
+        let managed = self.managed.as_mut()?;
+        if managed.projection == projection {
+            return None;
+        }
+        let token_changed = managed.projection.as_ref().map(|p| p.activation) != projection.as_ref().map(|p| p.activation);
+        let previous = std::mem::replace(&mut managed.projection, projection);
+        if token_changed {
+            if let Some(press) = self.pointer.as_mut() {
+                press.token = None;
+            }
+            if let KeyboardLifetime::Armed(_, token) = &mut self.keyboard {
+                *token = None;
+            }
+        }
+        Some(previous)
+    }
+
+    fn enabled_projection_token(&self) -> Option<ActionActivationToken> {
+        self.action_projection()
+            .filter(|projection| projection.facts.availability == ActionAvailability::Enabled)
+            .map(|projection| projection.activation)
+    }
+
+    fn finish_activation(&self, cx: Option<&mut EventContext<'_>>, eligible: bool, token: Option<ActionActivationToken>) -> bool {
+        let Some(managed) = &self.managed else {
+            return eligible;
+        };
+        if eligible
+            && let Some(token) = token
+            && self.enabled_projection_token() == Some(token)
+            && let Some(cx) = cx
+        {
+            // The common state's surviving original arm alone supplies this
+            // private emission. AppRoot still qualifies the queued delivery.
+            cx.emit_action_activation(token, managed.gate_revision);
+        }
+        false
     }
 
     /// Use the widget's actual containment/admission fact for this routed
@@ -127,6 +213,7 @@ impl DiscreteActivationState {
                 self.pointer = Some(PointerPress {
                     pointer:  event.id,
                     eligible: true,
+                    token:    self.enabled_projection_token(),
                 });
                 cx.capture_pointer(PointerButton::Primary);
                 Transition::Armed
@@ -141,15 +228,16 @@ impl DiscreteActivationState {
                     Transition::OwnedMotion
                 } else {
                     press.eligible = false;
+                    press.token = None;
                     Transition::Disarmed
                 }
             }
             PointerEventKind::Up if event.button == Some(PointerButton::Primary) => {
-                let Some(armed) = self.cancel_pointer(event.id) else {
+                let Some(press) = self.take_pointer(event.id) else {
                     return Transition::Unrelated;
                 };
                 Transition::Released {
-                    activated: armed && eligible && inside,
+                    activated: self.finish_activation(Some(cx), press.eligible && eligible && inside, press.token),
                 }
             }
             _ => Transition::Unrelated,
@@ -159,7 +247,11 @@ impl DiscreteActivationState {
     /// Clear a matching capture lifetime. Returns its previous eligibility,
     /// or None when this state did not own the pointer.
     pub fn cancel_pointer(&mut self, pointer: PointerId) -> Option<bool> {
-        self.owns_pointer(pointer).then(|| self.pointer.take().expect("owned pointer").eligible)
+        self.take_pointer(pointer).map(|press| press.eligible)
+    }
+
+    fn take_pointer(&mut self, pointer: PointerId) -> Option<PointerPress> {
+        if self.owns_pointer(pointer) { self.pointer.take() } else { None }
     }
 
     /// Process the existing semantic keyboard activation callback. A raw key
@@ -178,25 +270,37 @@ impl DiscreteActivationState {
             None if matches!(self.keyboard, KeyboardLifetime::Idle) => KeyboardPress::Legacy,
             None => return false,
         };
-        self.keyboard = KeyboardLifetime::Armed(press);
+        self.keyboard = KeyboardLifetime::Armed(press, self.enabled_projection_token());
         true
     }
 
-    /// Consume an admitted matching key release. Some(true) is an activation,
-    /// Some(false) is a live lifetime retired without activation, and None is
-    /// unrelated input or a terminal of an already retired lifetime.
+    /// Consume an admitted matching key release for local activation.
+    /// Some(true) authorizes a local response, Some(false) consumes a lifetime
+    /// without that permission, and None is unrelated or already retired.
+    /// A managed terminal is consumed here without emitting an action.
     pub fn release_keyboard(&mut self, key: &KeyEvent, phase: EventPhase, eligible: bool) -> Option<bool> {
+        self.release_keyboard_inner(None, key, phase, eligible)
+    }
+
+    /// Consume the same terminal with its ordinary routed context. A managed
+    /// release emits its surviving original token internally and authorizes
+    /// no local response. Local participants retain the ordinary result.
+    pub fn release_keyboard_with_context(&mut self, cx: &mut EventContext<'_>, key: &KeyEvent, phase: EventPhase, eligible: bool) -> Option<bool> {
+        self.release_keyboard_inner(Some(cx), key, phase, eligible)
+    }
+
+    fn release_keyboard_inner(&mut self, cx: Option<&mut EventContext<'_>>, key: &KeyEvent, phase: EventPhase, eligible: bool) -> Option<bool> {
         if phase != EventPhase::Target || key.is_down {
             return None;
         }
         match self.keyboard {
-            KeyboardLifetime::Armed(press) => {
+            KeyboardLifetime::Armed(press, token) => {
                 let pairing = press.pairing(key);
                 if pairing == KeyPairing::Unrelated {
                     return None;
                 }
                 self.keyboard = KeyboardLifetime::Idle;
-                Some(eligible && pairing == KeyPairing::Matching)
+                Some(self.finish_activation(cx, eligible && pairing == KeyPairing::Matching, token))
             }
             KeyboardLifetime::Retired(press) if press.pairing(key) != KeyPairing::Unrelated => {
                 self.keyboard = KeyboardLifetime::Idle;
@@ -217,11 +321,12 @@ impl DiscreteActivationState {
     pub(crate) fn disarm_pointer(&mut self) {
         if let Some(press) = &mut self.pointer {
             press.eligible = false;
+            press.token = None;
         }
     }
 
     pub(crate) fn retire_keyboard(&mut self) -> bool {
-        if let KeyboardLifetime::Armed(press) = self.keyboard {
+        if let KeyboardLifetime::Armed(press, _) = self.keyboard {
             self.keyboard = KeyboardLifetime::Retired(press);
             true
         } else {
@@ -237,7 +342,7 @@ impl DiscreteActivationState {
                 self.keyboard = KeyboardLifetime::Idle;
                 false
             }
-            KeyboardLifetime::Armed(press) if !key.is_down && suppressed && press.pairing(key) != KeyPairing::Unrelated => {
+            KeyboardLifetime::Armed(press, _) if !key.is_down && suppressed && press.pairing(key) != KeyPairing::Unrelated => {
                 self.keyboard = KeyboardLifetime::Idle;
                 true
             }

@@ -5,20 +5,28 @@
 - **Status:** Binding - architectural design and qualification requirements. No new runtime capability or implementation is adopted here.
 - **Layer:** Consumer-facing extension design.
 - **Depends on:** HAL-002, HAL-002A, HAL-406 and the effective governing contracts of each extended capability.
-- **Scope:** Independent custom widgets, components, interaction behavior, appearance systems and specialized rendering built on Halcyon's ordinary public contracts.
+- **Scope:** Application-authored custom widgets, components, interaction behavior, appearance systems and specialized rendering built directly on Halcyon's ordinary public contracts.
 
 ## 1. Purpose
 
-Halcyon is a foundation on which independently authored UI systems can be built.
-A consumer must be able to create a widget comparable in sophistication,
-correctness, performance and integration to a framework widget while reusing the
-relevant framework infrastructure.
+Halcyon is a general-purpose GUI framework for application developers.
+An ordinary application developer must be able to create a widget comparable
+in sophistication, correctness, performance and integration to a framework
+widget, directly within an application, with minimal unnecessary ceremony.
+Maximum reuse of relevant existing Halcyon infrastructure is the highest
+and non-negotiable design priority of this initiative.
 
-This extends the design objective of HAL-406 to authors of new UI mechanisms
-and independent UI libraries, not merely users of supplied widgets. The design
-priority is infrastructure reuse. A closed collection of predefined controls, or
-an API that permits external drawing while requiring the consumer to recreate
-the retained interaction and rendering machinery, does not satisfy this purpose.
+This extends the design objective of HAL-406 to application authors creating
+their own widgets, components, presentations, interactions and rendering
+solutions, not merely users of supplied widgets. Independent widget libraries,
+component kits, theme packs and design systems are valuable consequences
+of the same supported capabilities, not the primary architectural driver.
+Do not introduce library-oriented abstraction layers, packaging requirements,
+registration mechanisms or architectural responsibilities solely to support
+a hypothetical extension ecosystem. A closed collection of predefined
+controls, or an API that permits external drawing while requiring the consumer
+to recreate the retained interaction and rendering machinery, does not satisfy
+this purpose.
 
 The unit of reuse is an actual capability with its established semantics,
 ownership and execution contract, not an internal Rust type or its visibility.
@@ -40,9 +48,11 @@ contract must establish the concrete public expression before implementation.
 
 ## 3. Definitions
 
-- **External consumer:** a separate Rust crate depending on the public Halcyon
-  package. It does not possess crate-private access, privileged framework
-  registration, test-only injection or permission to patch Halcyon.
+- **External consumer:** ordinary application or other consumer Rust code
+  using the public Halcyon package. It may be compiled directly as an
+  application or example target, or in a separate consumer workspace; it
+  does not possess crate-private access, privileged framework registration,
+  test-only injection or permission to patch Halcyon.
 - **Framework capability:** an existing implemented mechanism, with the
   effective normative contract and actual execution path that make its
   behavior possible.
@@ -143,8 +153,8 @@ their actual distinctions. A shared implementation must be reusable without
 forcing an unrelated widget to adopt one of those policies.
 
 The ordinary path does not require feature flags, a private registration list
-of consumer types, or change to Halcyon every time another independent library
-introduces a conforming participant. Where an exact admitted role cannot yet
+of consumer types, or change to Halcyon every time an application introduces
+a conforming participant. Where an exact admitted role cannot yet
 meet this requirement, its limitation remains explicit pending owner
 reconciliation.
 
@@ -212,8 +222,8 @@ the referenced contracts or a claim of full implementation.
 
 The initial implementation sequence addresses shared ordinary control
 participation (availability/retirement, then relevant shared activation
-behavior and action presentation), appearance contracts and independent
-consumer composition, followed by additional high-complexity reusable data,
+behavior and action presentation), appearance contracts and ordinary
+application composition, followed by additional high-complexity reusable data,
 editing, animation, semantic and rendering capabilities based on the actual
 gaps. Independent owner units may proceed when their dependencies are ready.
 This sequence is not an exhaustive feature list or a requirement to redesign
@@ -227,12 +237,17 @@ historical work. HAL-424's held candidate is not the supported baseline.
 
 ### REQ-425-EXTERNAL
 
-For each material capability extension, qualify an ordinary separate Cargo
-consumer using the supported public dependency. A consumer may use an existing
-independent test/example workspace where that establishes the actual boundary.
-No crate-private import, special framework patch or harness-only capability
-may stand in for the promised public path. Internal tests may establish owner
-invariants, but do not substitute for external use.
+For each material capability extension, qualify a representative ordinary
+application workflow using supported public imports. An ordinary application
+or Cargo example target compiled as a consumer of the public library suffices;
+a separate consumer workspace or independent library may additionally be
+used when it demonstrates a meaningful capability. No mandatory independent
+library, packaging arrangement or extra registration follows. No crate-private
+import, special framework patch or harness-only capability may stand in for
+the promised public path. Internal tests may establish owner invariants,
+but do not substitute for actual application use. The representative workflow
+must establish that the developer can express the intended extension directly
+with minimal unnecessary ceremony and maximum reuse under INV-425-REUSE.
 
 ### REQ-425-PARITY
 

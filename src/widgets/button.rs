@@ -23,15 +23,18 @@ use crate::{
         scene_identity::SceneNodeKey,
         text_engine::{compute_control_line_height, compute_control_text_baseline_y, draw_text_debug_overlay},
         theme::Theme,
-        widget::{DiscreteActivationRetirement, DiscreteActivationState, DiscretePointerTransition, EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
-        widget_tree::{NodeId, WidgetHandle},
+        widget::{
+            DiscreteActivationRetirement, DiscreteActivationState, DiscretePointerTransition, EventContext, LayoutContext, PaintContext, UpdateContext, Widget,
+            WidgetDowncast,
+        },
+        widget_tree::{NodeId, WidgetHandle, WidgetInvalidation},
     },
     model::form_binder::{BindingKey, ChangeWriter},
     renderer::{
         image_binding::{ImageBindingFailure, ImageBindingIdentity, ImageBindingSampling},
         sdf_material_status::{CHAMPAGNE_V4_RADIUS, ChampagneV4Basis, SdfMaterialRevision, SdfMaterialSource},
     },
-    runtime::actions::{ActionActivationToken, ActionMark, ActionProjection},
+    runtime::actions::{ActionMark, ActionProjection},
     utils::id::WidgetInternalId,
 };
 
@@ -393,11 +396,6 @@ pub struct Button {
     default_relief_published:    bool,
     /// SPEC-HAL-207: Binding for click emission via ChangeWriter.
     binding:                     Option<(BindingKey, ChangeWriter)>,
-    action_enrolled:             bool,
-    action_projection:           Option<ActionProjection>,
-    action_gate_revision:        u64,
-    pointer_action:              Option<ActionActivationToken>,
-    keyboard_action:             Option<ActionActivationToken>,
 }
 
 impl Button {
@@ -525,11 +523,6 @@ impl Button {
             pending_ordinary_appearance: None,
             default_relief_published:    false,
             binding:                     None,
-            action_enrolled:             false,
-            action_projection:           None,
-            action_gate_revision:        0,
-            pointer_action:              None,
-            keyboard_action:             None,
         }
     }
 
@@ -569,11 +562,6 @@ impl Button {
             pending_ordinary_appearance: None,
             default_relief_published:    false,
             binding:                     None,
-            action_enrolled:             false,
-            action_projection:           None,
-            action_gate_revision:        0,
-            pointer_action:              None,
-            keyboard_action:             None,
         }
     }
 
@@ -598,62 +586,33 @@ impl Button {
         self.enabled
     }
 
-    pub(crate) fn action_gate_revision(&self) -> u64 {
-        self.action_gate_revision
-    }
-
-    pub(crate) fn can_enroll_action(&self) -> bool {
-        self.on_click.is_none() && self.binding.is_none()
-    }
-
-    pub(crate) fn set_action_enrolled(&mut self, enrolled: bool) {
-        if self.action_enrolled != enrolled {
-            self.action_enrolled = enrolled;
-            let pointer_eligible = self.activation.pointer_eligible();
-            self.activation.disarm_pointer();
-            let keyboard_retired = self.activation.retire_keyboard();
-            self.pointer_action = None;
-            self.keyboard_action = None;
-            if pointer_eligible || keyboard_retired {
-                self.reconcile_retired_press(false);
-            }
-        }
-    }
-
+    /// Existing isolated appearance fixtures inject presentation only.
+    #[cfg(test)]
     pub(crate) fn set_action_projection(&mut self, projection: Option<ActionProjection>) -> bool {
-        if self.action_projection == projection {
-            return false;
+        let retired = self.activation.enroll_managed();
+        if retired.changed() {
+            self.on_discrete_activation_retired(retired);
         }
-        let token_changed = self.action_projection.as_ref().map(|p| p.activation) != projection.as_ref().map(|p| p.activation);
-        if token_changed {
-            self.pointer_action = None;
-            self.keyboard_action = None;
-        }
-        let previous = std::mem::replace(&mut self.action_projection, projection);
-        self.content_from_projection(previous.as_ref()) != self.action_content()
+        self.activation
+            .replace_action_projection(projection)
+            .is_some_and(|previous| self.action_content_changed(previous.as_ref()))
     }
 
-    fn action_activation(&self) -> Option<ActionActivationToken> {
-        self.action_projection.as_ref().map(|projection| projection.activation)
+    fn action_content_changed(&self, previous: Option<&ActionProjection>) -> bool {
+        self.content_from_projection(previous) != self.action_content()
     }
 
-    fn activate(&mut self, cx: &mut EventContext, activation: Option<ActionActivationToken>) {
-        if self.action_enrolled {
-            if let Some(token) = activation {
-                cx.emit_action_activation(token);
-            }
-        } else {
-            if let Some(callback) = &mut self.on_click {
-                callback();
-            }
-            if let Some((key, writer)) = &self.binding {
-                writer.set_bool(*key, true);
-            }
+    fn activate_local(&mut self) {
+        if let Some(callback) = &mut self.on_click {
+            callback();
+        }
+        if let Some((key, writer)) = &self.binding {
+            writer.set_bool(*key, true);
         }
     }
 
     fn action_content(&self) -> (ActionMark, Option<IconId>, Option<&str>) {
-        self.content_from_projection(self.action_projection.as_ref())
+        self.content_from_projection(self.activation.action_projection())
     }
 
     fn content_from_projection<'a>(&self, projection: Option<&'a ActionProjection>) -> (ActionMark, Option<IconId>, Option<&'a str>) {
@@ -796,14 +755,9 @@ impl Button {
     }
 
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
-        if self.enabled != enabled {
-            self.action_gate_revision += 1;
-        }
         self.enabled = enabled;
         self.appearance_pending = true;
         if !enabled {
-            self.pointer_action = None;
-            self.keyboard_action = None;
             self.hovered = false;
             self.state = ButtonState::Normal;
             self.pending_hover_animation = None;
@@ -1483,13 +1437,12 @@ impl Widget for Button {
         if let Event::Key(key) = event
             && !key.is_down
         {
-            let Some(activated) = self.activation.release_keyboard(key, phase, self.enabled) else {
+            let Some(activated) = self.activation.release_keyboard_with_context(cx, key, phase, self.enabled) else {
                 return false;
             };
             self.animate_press(0.0, 0.08, Easing::EaseIn, cx.has_animation());
-            let activation = self.keyboard_action.take();
             if activated {
-                self.activate(cx, activation);
+                self.activate_local();
             }
             return true;
         }
@@ -1534,7 +1487,6 @@ impl Widget for Button {
             || self.contains_local_point(pointer.local_pos);
         match self.activation.pointer_event(cx, pointer, phase, self.enabled, inside) {
             DiscretePointerTransition::Armed => {
-                self.pointer_action = self.action_activation();
                 self.state = ButtonState::Pressed;
                 self.animate_press(1.0, 0.035, Easing::EaseOut, cx.has_animation());
                 true
@@ -1549,9 +1501,8 @@ impl Widget for Button {
                 true
             }
             DiscretePointerTransition::Released { activated } => {
-                let activation = self.pointer_action.take();
                 if activated {
-                    self.activate(cx, activation);
+                    self.activate_local();
                 }
                 self.state = ButtonState::Normal;
                 self.animate_press(0.0, 0.08, Easing::EaseIn, cx.has_animation());
@@ -1581,14 +1532,18 @@ impl Widget for Button {
         Some(&mut self.activation)
     }
 
-    fn on_discrete_activation_retired(&mut self, retired: DiscreteActivationRetirement) {
-        if retired.pointer {
-            self.pointer_action = None;
-        }
-        if retired.keyboard {
-            self.keyboard_action = None;
-        }
+    fn on_discrete_activation_retired(&mut self, _: DiscreteActivationRetirement) {
         self.reconcile_retired_press(false);
+    }
+
+    fn supports_managed_action_presentation(&self) -> bool {
+        self.on_click.is_none() && self.binding.is_none()
+    }
+
+    fn on_action_projection_changed(&mut self, previous: Option<&ActionProjection>, effects: &mut WidgetInvalidation) {
+        if self.action_content_changed(previous) {
+            effects.invalidate_layout();
+        }
     }
 
     // ========================================================================
@@ -1610,8 +1565,6 @@ impl Widget for Button {
         // SPEC-HAL-112 INV-H2: Focus loss cancels either activation lifetime.
         let pressed = self.activation.pointer_eligible() || self.activation.keyboard_armed();
         self.activation.retire();
-        self.pointer_action = None;
-        self.keyboard_action = None;
         if pressed {
             self.reconcile_retired_press(cx.has_animation());
         }
@@ -1621,7 +1574,6 @@ impl Widget for Button {
         let Some(eligible) = self.activation.cancel_pointer(pointer_id) else {
             return;
         };
-        self.pointer_action = None;
         // INV-H2: Cancel only the pointer lifetime; a held keyboard press is
         // independent and must still activate on its own valid release.
         if eligible {
@@ -1641,8 +1593,6 @@ impl Widget for Button {
         if !self.activation.arm_keyboard(cx, self.enabled) {
             return;
         }
-        self.keyboard_action = self.action_activation();
-
         // SPEC-HAL-021-A: Mirror mouse PointerDown press-in animation
         // (35ms EaseOut, pressed_t 0→1). After completion pressed_t stays
         // at 1.0 (held); update sampling cannot clear the common keyboard pulse.

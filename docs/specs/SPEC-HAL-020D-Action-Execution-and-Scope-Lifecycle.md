@@ -314,6 +314,8 @@ Buttons and all existing material/focus/layout policies. Owner-state
 publication uses HAL-020A and the actual atomic availability adapter;
 do not directly set an enabled bit around the router.
 
+The ordinary discrete presentation's arm-time qualification, single emission and existing owner delivery are shared under INV-425C-I1–I3.
+
 Menus: retain MenuItemId, existing structure, ordinary popup/menu
 routing, SelectionSink and host authority. Managed item binding names
 the request and target policy, not a menu-local handler or business
@@ -425,6 +427,8 @@ foreground. No SDF material or generic toggle redesign is implied.
 ### Typed enrollment of retained action surfaces
 
 AppContext supports managed action binding on an ordinary mounted Button and enrollment and managed-row publication on a mounted DropdownMenu using the family's concrete HAL-407 WidgetHandle. The app supplies the owning WidgetTree. The operation requires a mutation-legal UI phase and checks that phase, tree, concrete mount, temporary lease, role and widget type in HAL-407 order. The validated node is used immediately under the same tree borrow by the existing action-binding owner. The caller does not resolve or keep a recyclable slot.
+
+In addition to the existing Button and DropdownMenu entries, ordinary managed discrete presentation participation and checked enrollment are admitted by SPEC-HAL-425C, INV-425C-E1–E3; DropdownMenu retains its separate session transport.
 
 An access failure returns ActionBindingError::Access with the exact WidgetAccessError and does not change action enrollment, projections, widget state or managed rows. The access check precedes binding validation. A valid mount uses the existing node-based operation once and preserves its refusal as ActionBindingError::Refused. A replacement must be deliberately captured and bound anew. There is no fallback to another owner or repeated invocation.
 

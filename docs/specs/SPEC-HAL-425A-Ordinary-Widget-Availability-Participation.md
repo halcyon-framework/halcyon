@@ -197,8 +197,8 @@ raw event filter, keyboard activation policy or capture manager is adopted.
 
 ## 6. Qualification
 
-**REQ-425A-EXTERNAL.** Compile and use an ordinary separately authored
-Cargo consumer with public imports only. Implement a small but genuine
+**REQ-425A-EXTERNAL.** Compile and use an ordinary application workflow with
+public imports only, under REQ-425-EXTERNAL. Implement a small but genuine
 non-Button absolute Drag widget, with owned enabled state, value, tentative
 and committed local state, static Drag declaration, canonical layout/paint,
 and existing context and gesture/capture terminal callbacks. It must mount
@@ -207,11 +207,13 @@ use public handle and self requests, and project effective enabledness
 without reproducing any framework interaction machinery.
 
 The same public implementation must participate in the actual mounted
-production owner workflow. Use the available independent consumer workspace
-or a small separately compiled consumer fixture. Internal mounted tests may
-exercise and observe the real deferred executor and retained output using
-the same public consumer implementation. Private test observation is not
-a consumer API and cannot substitute for separate-crate compilation.
+production owner workflow.
+An ordinary application or Cargo example target compiled through the public
+library contract suffices; use an existing independent consumer workspace
+where it is useful. Internal mounted tests may exercise and observe the real
+deferred executor and retained output using the same public consumer
+implementation. Private test observation is not a consumer API and cannot
+substitute for the public application path.
 Establish normal consumer usage in the ordinary App, including display and
 input when that is required for public runtime qualification; distinguish
 deterministic routed-owner evidence from native physical input.

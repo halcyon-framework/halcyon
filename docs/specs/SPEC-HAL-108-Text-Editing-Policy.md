@@ -417,6 +417,8 @@ The scoped enabled-only participant extension is adopted in
 
 For an ordinary discrete activation participant, the existing availability retirement cut includes INV-425B-A1–A2.
 
+For an ordinary managed discrete presentation participant, the existing actual changed availability cut advances the delivery revision under INV-425C-I2.
+
 The existing App deferred executor owns one shared private
 `apply_pending_widget_availability` operation with the live WidgetTree,
 EventRouter, InputFusion/binding state and that tree's actual interaction domain.

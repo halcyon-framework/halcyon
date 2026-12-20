@@ -458,6 +458,15 @@ impl WidgetTree {
         let node = self.resolve_widget_for_mutation(handle)?;
         let current = self.node(node).expect("validated widget node");
         let mismatch = Self::widget_type_error::<W>(current);
+        self.update_widget_with_effects(node, |widget, effects| {
+            let widget = widget.as_any_mut().downcast_mut::<W>().ok_or(mismatch)?;
+            Ok(update(widget, effects))
+        })
+    }
+
+    /// Apply reports after the same concrete widget borrow as typed access.
+    /// Internal owners must already have qualified the phase and exact node.
+    pub(crate) fn update_widget_with_effects<R>(&mut self, node: NodeId, update: impl FnOnce(&mut dyn Widget, &mut WidgetInvalidation) -> R) -> R {
         let mut operation = WidgetUpdate {
             tree: self,
             node,
@@ -465,10 +474,9 @@ impl WidgetTree {
         };
         // Direct owner access avoids node_mut's unconditional hit-test eviction.
         let current = operation.tree.nodes[node.0].as_mut().expect("validated widget node");
-        let widget = current.widget.as_any_mut().downcast_mut::<W>().ok_or(mismatch)?;
-        let result = update(widget, &mut operation.effects);
+        let result = update(current.widget.as_mut(), &mut operation.effects);
         drop(operation);
-        Ok(result)
+        result
     }
 
     /// Project text into this exact mounted Label (HAL-407 section 13).

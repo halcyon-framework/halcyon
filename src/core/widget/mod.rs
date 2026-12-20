@@ -3074,10 +3074,10 @@ impl<'a> EventContext<'a> {
     }
 
     /// Buffer one accepted control activation for AppRoot's ordinary post-route settlement.
-    pub(crate) fn emit_action_activation(&mut self, activation: crate::runtime::actions::ActionActivationToken) {
+    pub(crate) fn emit_action_activation(&mut self, activation: crate::runtime::actions::ActionActivationToken, gate_revision: u64) {
         // The existing event-context tree pointer is valid during dispatch.
         if let Some(tree) = unsafe { self.tree.as_mut() } {
-            tree.push_action_activation(self.widget_id, activation, None);
+            tree.push_discrete_action_activation(self.widget_id, activation, gate_revision);
         }
     }
 
@@ -3502,6 +3502,25 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Reconcile local payload or presentation after owner-driven retirement.
     /// This notification confers no input or action execution authority.
     fn on_discrete_activation_retired(&mut self, _retired: DiscreteActivationRetirement) {}
+
+    /// HAL-425C: explicitly admit this ordinary discrete presentation to the
+    /// existing managed action owner. Supply the stable discrete state and
+    /// existing enabled-state participation, without a competing local
+    /// callback or FormBinder effect for the same activation.
+    fn supports_managed_action_presentation(&self) -> bool {
+        false
+    }
+
+    /// The action owner has installed a changed snapshot in the common state.
+    /// Read the current projection there and report only actual presentation
+    /// dependencies through the ordinary effect collector. This notification
+    /// grants no action execution or tree mutation authority.
+    fn on_action_projection_changed(
+        &mut self,
+        _previous: Option<&crate::runtime::actions::ActionProjection>,
+        _effects: &mut crate::core::widget_tree::WidgetInvalidation,
+    ) {
+    }
 
     /// Definitions offered by this concrete component.
     fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] {

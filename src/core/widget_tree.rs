@@ -701,6 +701,13 @@ pub struct WidgetTree {
 }
 
 impl WidgetTree {
+    /// Read the effective enabled value of an installed availability target.
+    pub(crate) fn admitted_widget_enabled(&self, node: NodeId) -> Option<bool> {
+        let node = self.node(node)?;
+        self.availability_targets.get(&node.id)?;
+        crate::core::widget_availability::effective(node.widget.as_ref()).map(|policy| policy.enabled)
+    }
+
     /// Enqueue a mount-qualified request; effective policy changes only at the engine cutoff.
     pub fn request_widget_enabled(&mut self, node: NodeId, enabled: bool) -> Result<(), WidgetAvailabilityError> {
         self.enqueue_widget_availability(node, Some(enabled), None)
@@ -3292,16 +3299,41 @@ impl WidgetTree {
     }
 
     pub(crate) fn push_action_activation(&mut self, owner: TreeWidgetId, activation: crate::runtime::actions::ActionActivationToken, session: Option<u64>) {
+        let revision = self.find_node_by_widget_id(owner).and_then(|node| self.node(node)).map_or(0, |node| {
+            if session.is_some() {
+                node.widget
+                    .as_any()
+                    .downcast_ref::<crate::widgets::dropdown_menu::DropdownMenu>()
+                    .map_or(0, |menu| menu.action_gate_revision())
+            } else {
+                node.widget
+                    .discrete_activation_state()
+                    .and_then(|state| state.managed_gate_revision())
+                    .unwrap_or_default()
+            }
+        });
+        self.enqueue_action_activation(owner, activation, session, revision);
+    }
+
+    /// The actual admitting discrete state supplies its current revision at
+    /// release. Do not reborrow the widget while its routed handler is active.
+    pub(crate) fn push_discrete_action_activation(
+        &mut self,
+        owner: TreeWidgetId,
+        activation: crate::runtime::actions::ActionActivationToken,
+        gate_revision: u64,
+    ) {
+        self.enqueue_action_activation(owner, activation, None, gate_revision);
+    }
+
+    fn enqueue_action_activation(
+        &mut self,
+        owner: TreeWidgetId,
+        activation: crate::runtime::actions::ActionActivationToken,
+        session: Option<u64>,
+        revision: u64,
+    ) {
         if let Some(mount) = self.concrete_mount(owner) {
-            let revision = self.find_node_by_widget_id(owner).and_then(|node| self.node(node)).map_or(0, |node| {
-                if let Some(button) = node.widget.as_any().downcast_ref::<crate::widgets::button::Button>() {
-                    button.action_gate_revision()
-                } else if let Some(menu) = node.widget.as_any().downcast_ref::<crate::widgets::dropdown_menu::DropdownMenu>() {
-                    menu.action_gate_revision()
-                } else {
-                    0
-                }
-            });
             self.action_activations.push_back((mount, activation, session, revision));
         }
     }
