@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.286.0-beta] - 2026-12-20
+
+- Add checked application component and decorative-part appearance through the common finite resolver, with coherent live style replacement and ordinary managed-control integration.
+
 ## [0.285.0-beta] - 2026-12-20
 
 - **Ordinary managed action presentation** - External discrete widgets can bind their exact mounted handles to existing typed operations, receive current action presentation facts, and share Button's arm-time qualification and deferred delivery. Independent presentation gates and effective availability retirement preserve the established operation, scope and mount owners.

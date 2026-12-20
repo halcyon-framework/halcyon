@@ -90,6 +90,15 @@ and set each presentation's gate independently. The application Screen owns the
 credits, subject and availability. Collapse and expand the independent panel
 using the ordinary split owner.
 
+The same application also demonstrates application-owned component appearance.
+Choose Solid style or Outlined style while using the managed operation. The
+body and two repeated decorative marks use an exact Product declaration and
+the common checked appearance preparation and resolver. The marks separately
+show credited state and operation availability. Roomier style changes actual
+padding through Update and Layout. Light and Dark explicitly derive a new
+owned skin from the current theme. These replacements keep the mounted control,
+its shared activation state and the actual operation provider.
+
 ## Try the ordinary application
 
 

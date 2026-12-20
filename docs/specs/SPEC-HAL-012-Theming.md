@@ -573,6 +573,8 @@ move framework facts into layout or expand Button typography ownership.
 
 ## 15. Standard controls and custom-painted components
 
+Application-authored ordinary discrete bodies and decorative parts use the scoped admission in SPEC-HAL-425D.
+
 Standard widgets and custom-painted components use the same request/value boundary while preserving their own existing behavior and geometry contracts.
 
 ControlChromeSpec may remain a specific resolved representation for control chrome. It is not the universal appearance container for all components, and ControlChromeState is not the universal model of independent facts. A complete consumer must preserve relevant facts and consume the applicable surface, border, content and decorative outputs.

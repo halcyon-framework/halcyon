@@ -8,6 +8,9 @@ use halcyon::core::{
     theme::Theme,
 };
 
+#[path = "appearance_contract/hal425d.rs"]
+mod hal425d;
+
 const PRODUCT: ProductAppearanceOwner = ProductAppearanceOwner(42);
 const CONFIGURATION: AppearanceConfigurationId = AppearanceConfigurationId {
     owner:      AppearanceConfigurationOwner::Product(PRODUCT),
@@ -200,7 +203,8 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
         assert!(gradient.definition().stops.iter().all(|stop| stop.color.a == 1.0));
         let resting_radius = resting.radius;
         let resting_border = resting.border;
-        assert!(resting.underlay.is_none() && resting.overlay.is_none());
+        assert!(matches!(&resting.underlay, Some(AppearanceSurface::Gradient(_))));
+        assert!(resting.overlay.is_none());
         assert_eq!(
             values.metrics,
             Some(ButtonAppearanceMetrics {
@@ -209,6 +213,7 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
         );
         let config = configuration(contract.clone(), values.clone());
         for (facts, expected_case, paint) in [
+            (ButtonAppearanceFacts::default(), ButtonPaintCase::Resting, resting),
             (
                 ButtonAppearanceFacts {
                     hovered: true,
@@ -247,7 +252,9 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
             assert_eq!(state_value.content_color(), paint.content_color);
             assert_eq!(layer(&state_value, AppearanceRole::Surface), Some(AppearancePrimitive::Surface(paint.surface.clone())));
             assert_eq!(layer(&state_value, AppearanceRole::Border), paint.border.map(AppearancePrimitive::Stroke));
-            assert!(paint.underlay.is_none() && paint.overlay.is_none());
+            assert!(matches!(&paint.underlay, Some(AppearanceSurface::Gradient(_))));
+            assert_eq!(layer(&state_value, AppearanceRole::Underlay), paint.underlay.clone().map(AppearancePrimitive::Surface));
+            assert!(paint.overlay.is_none());
             assert_eq!(layer(&state_value, AppearanceRole::FocusCue), None);
         }
         let focused = values.focus.unwrap();
@@ -259,12 +266,14 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
         let unfocused = resolved(&config, &unfocused_request);
         assert_eq!(layer(&unfocused, AppearanceRole::Surface), Some(AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient.clone()))));
         assert_eq!(unfocused.radius(), resting_radius);
+        assert_eq!(layer(&unfocused, AppearanceRole::Underlay), resting.underlay.clone().map(AppearancePrimitive::Surface));
         assert_eq!(layer(&unfocused, AppearanceRole::Border), resting_border.map(AppearancePrimitive::Stroke));
         assert_eq!(layer(&unfocused, AppearanceRole::FocusCue), None);
         let focused_value = resolved(&config, &request);
         assert_eq!(layer(&focused_value, AppearanceRole::Surface), layer(&unfocused, AppearanceRole::Surface));
         assert_eq!(focused_value.metrics(), unfocused.metrics());
         assert_eq!(focused_value.radius(), unfocused.radius());
+        assert_eq!(layer(&focused_value, AppearanceRole::Underlay), layer(&unfocused, AppearanceRole::Underlay));
         assert_eq!(layer(&focused_value, AppearanceRole::Border), layer(&unfocused, AppearanceRole::Border));
         assert_eq!(layer(&focused_value, AppearanceRole::FocusCue), Some(AppearancePrimitive::Stroke(focused)));
     }
@@ -496,6 +505,7 @@ fn appearance_contract_optional_absence_differs_from_missing_required_values() {
     let contract = ButtonAppearanceContract::standard();
     let mut values = Theme::dark().button_appearance_values(&contract);
     values.resting.as_mut().unwrap().border = None;
+    values.resting.as_mut().unwrap().underlay = None;
     let request = request(AppearanceSelector::button(), false);
     let config = configuration(contract.clone(), values.clone());
     let complete = resolved(&config, &request);

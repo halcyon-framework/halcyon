@@ -3,13 +3,17 @@
 use halcyon::{
     core::{
         app::{Screen, ScreenContext, ScreenFrameContext},
+        appearance::{AppearanceSurface, ComponentAppearanceFacts, ContentSide},
         composition::{flex, mount, split_pane, widget},
         event::{CancellationReason, Event, EventPhase, PointerId},
         icon::{IconId, IconSize},
-        layout::{Alignment, Axis, Constraints, EdgeInsets, FlexParams, LayoutResult},
+        layout::{Alignment, Axis, Constraints, EdgeInsets, FlexParams, LayoutResult, Padding},
         math::{RectF, Size},
         paint::Color,
-        widget::{DiscreteActivationState, DiscretePointerTransition, EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast, WidgetEnabledState},
+        widget::{
+            DiscreteActivationState, DiscretePointerTransition, EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+            WidgetEnabledState,
+        },
         widget_tree::{NodeId, WidgetHandle, WidgetInvalidation},
     },
     prelude::{Button, Flex, Label},
@@ -22,13 +26,21 @@ use halcyon::{
 };
 use std::{any::Any, cell::RefCell, rc::Rc};
 
+#[path = "managed_action/appearance.rs"]
+mod appearance;
+pub use appearance::{ControlAppearanceError, ControlSkin, ManagedActionAppearance, ManagedActionAppearanceSnapshot};
+
 /// A painted presentation with no business callback or independent action
 /// selection. The existing managed owner supplies the operation and facts.
 pub struct ManagedActionControl {
-    id:         WidgetInternalId,
-    enabled:    WidgetEnabledState,
-    activation: DiscreteActivationState,
-    allocated:  Size,
+    id:                   WidgetInternalId,
+    enabled:              WidgetEnabledState,
+    activation:           DiscreteActivationState,
+    allocated:            Size,
+    requested_appearance: ManagedActionAppearance,
+    appearance:           Option<ManagedActionAppearanceSnapshot>,
+    appearance_pending:   bool,
+    hovered:              bool,
 }
 
 impl ManagedActionControl {
@@ -38,6 +50,11 @@ impl ManagedActionControl {
             enabled:    WidgetEnabledState::new(enabled),
             activation: DiscreteActivationState::new(),
             allocated:  Size::zero(),
+            requested_appearance: ManagedActionAppearance::from_theme(&halcyon::core::theme::Theme::light(), ControlSkin::Solid, Padding::symmetric(12.0, 10.0), 0)
+                .expect("authored default solid profile"),
+            appearance: None,
+            appearance_pending: true,
+            hovered: false,
         }
     }
 
@@ -45,15 +62,17 @@ impl ManagedActionControl {
         projection.map_or(("Unavailable", None, ActionMark::None), |p| (p.label.as_str(), p.icon, p.facts.mark))
     }
 
-    fn slots(icon: Option<IconId>, mark: ActionMark) -> u8 {
-        u8::from(icon.is_some()) + u8::from(mark != ActionMark::None)
-    }
-
     fn contains(&self, (x, y): (f32, f32)) -> bool {
         x >= 0.0 && y >= 0.0 && x < self.allocated.width && y < self.allocated.height
     }
 
     pub fn surface_color(&self) -> Color {
+        if let Some(appearance) = &self.appearance {
+            let AppearanceSurface::Solid(color) = &appearance.body().paint_values().surface else {
+                unreachable!("admitted solid")
+            };
+            return *color;
+        }
         if !self.enabled.is_enabled() {
             Color::from_hex(0x59636F)
         } else if self.activation.pointer_eligible() || self.activation.keyboard_armed() {
@@ -61,6 +80,19 @@ impl ManagedActionControl {
         } else {
             Color::from_hex(0x24566A)
         }
+    }
+
+    pub fn set_appearance(&mut self, appearance: ManagedActionAppearance) -> Result<(), ControlAppearanceError> {
+        appearance.validate()?;
+        if self.requested_appearance != appearance {
+            self.requested_appearance = appearance;
+            self.appearance_pending = true;
+        }
+        Ok(())
+    }
+
+    pub fn appearance_snapshot(&self) -> Option<&ManagedActionAppearanceSnapshot> {
+        self.appearance.as_ref()
     }
 }
 
@@ -93,7 +125,7 @@ impl Widget for ManagedActionControl {
     fn on_action_projection_changed(&mut self, previous: Option<&ActionProjection>, effects: &mut WidgetInvalidation) {
         let (old_label, old_icon, old_mark) = Self::content(previous);
         let (label, icon, mark) = Self::content(self.activation.action_projection());
-        if old_label != label || Self::slots(old_icon, old_mark) != Self::slots(icon, mark) {
+        if old_label != label {
             effects.invalidate_layout();
         } else if old_icon != icon || old_mark != mark {
             effects.invalidate_paint();
@@ -101,44 +133,96 @@ impl Widget for ManagedActionControl {
     }
 
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
-        let (label, icon, mark) = Self::content(self.activation.action_projection());
+        let (label, _, _) = Self::content(self.activation.action_projection());
         let glyph = IconSize::S.logical_px();
-        let slot = glyph + cx.theme.spacing.s;
+        let body = self
+            .appearance
+            .as_ref()
+            .map_or_else(|| self.requested_appearance.body().metrics(), |a| *a.body().metrics());
+        let marks = self
+            .appearance
+            .as_ref()
+            .map_or_else(|| self.requested_appearance.marks().metrics(), |a| *a.marks()[0].metrics());
+        let slot = glyph + marks.padding.horizontal() + cx.theme.spacing.s;
         let (width, height) = cx.text_engine.measure(label, cx.theme.typography.font_size);
-        self.allocated = constraints.constrain(Size::new(width + slot * f32::from(Self::slots(icon, mark)) + 24.0, height.max(glyph) + 20.0));
+        self.allocated = constraints
+            .constrain(Size::new(width + slot * 2.0 + body.padding.horizontal(), height.max(glyph + marks.padding.vertical()) + body.padding.vertical()));
         LayoutResult::fit(self.allocated)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+        let Some(appearance) = &self.appearance else { return };
+        assert_eq!(cx.appearance_facts(), Some(appearance.body().request().input.framework()), "paint uses the settled Update publication");
         let (label, icon, mark) = Self::content(self.activation.action_projection());
         let glyph = IconSize::S.logical_px();
-        let slot = glyph + cx.theme.spacing.s;
         cx.scene.begin_clip(rect, None);
-        cx.scene.push_rect(rect, self.surface_color(), 0, None);
-        let mut x = rect.x + 12.0;
+        appearance::paint_layers(cx, rect, appearance.body(), ContentSide::BeforeContent, true);
+        let mut x = rect.x + appearance.body().metrics().padding.left;
         let mark_icon = match mark {
             ActionMark::On => Some(IconId::CHECK),
             ActionMark::Mixed => Some(IconId::MINUS),
             ActionMark::Off | ActionMark::None => None,
         };
-        if let Some(definition) = mark_icon.and_then(|id| cx.icon_registry.get(id)) {
-            cx.scene.push_icon(definition, x, rect.center().y - glyph * 0.5, glyph, Color::WHITE, 1);
-        }
-        if mark != ActionMark::None {
-            x += slot;
-        }
-        if let Some(icon) = icon {
-            if let Some(definition) = cx.icon_registry.get(icon) {
-                cx.scene.push_icon(definition, x, rect.center().y - glyph * 0.5, glyph, Color::WHITE, 1);
+        for (part, icon) in appearance.marks().iter().zip([mark_icon, icon]) {
+            let padding = part.metrics().padding;
+            let part_rect = RectF::new(x, rect.center().y - (glyph + padding.vertical()) * 0.5, glyph + padding.horizontal(), glyph + padding.vertical());
+            appearance::paint_layers(cx, part_rect, part, ContentSide::BeforeContent, false);
+            if let Some(definition) = icon.and_then(|id| cx.icon_registry.get(id)) {
+                cx.scene
+                    .push_icon(definition, x + padding.left, rect.center().y - glyph * 0.5, glyph, part.content_color(), 6);
             }
-            x += slot;
+            appearance::paint_layers(cx, part_rect, part, ContentSide::AfterContent, false);
+            x += part_rect.width + cx.theme.spacing.s;
         }
         let run = cx.text_engine.shape(label, cx.theme.typography.font_size);
-        cx.text_engine.draw(&run, x, rect.center().y - run.height * 0.5, Color::WHITE, 1, cx.scene);
-        if self.enabled.is_enabled() && cx.appearance_facts().is_some_and(|facts| facts.focus_cue_visible()) {
-            cx.scene.push_border_rect(rect, Color::from_hex(0xA5DAFF), 2.0, 2, None);
-        }
+        cx.text_engine
+            .draw(&run, x, rect.center().y - run.height * 0.5, appearance.body().content_color(), 6, cx.scene);
+        appearance::paint_layers(cx, rect, appearance.body(), ContentSide::AfterContent, true);
         cx.scene.end_clip();
+    }
+
+    fn update(&mut self, _: f32, cx: &mut UpdateContext) {
+        let Some(framework) = cx.appearance_facts() else { return };
+        let projection = self.activation.action_projection();
+        let selected = [
+            projection.is_some_and(|p| matches!(p.facts.mark, ActionMark::On | ActionMark::Mixed)),
+            projection.is_some_and(|p| p.facts.availability == ActionAvailability::Enabled),
+        ];
+        let facts = ComponentAppearanceFacts {
+            enabled: self.enabled.is_enabled(),
+            hovered: self.hovered,
+            pressed: self.activation.pointer_eligible() || self.activation.keyboard_armed(),
+        };
+        let next = self
+            .requested_appearance
+            .resolve(framework, facts, selected)
+            .expect("validated ordinary discrete profile and owned selection facts");
+        let layout_changed = self
+            .appearance
+            .as_ref()
+            .is_none_or(|old| old.body().metrics() != next.body().metrics() || old.marks()[0].metrics() != next.marks()[0].metrics());
+        let paint_changed = self.appearance.as_ref().is_none_or(|old| !old.same_paint(&next));
+        self.appearance = Some(next);
+        self.appearance_pending = false;
+        if layout_changed {
+            cx.invalidate_layout();
+        }
+        if paint_changed {
+            cx.invalidate_paint();
+        }
+    }
+
+    fn needs_update(&self) -> bool {
+        self.appearance_pending
+    }
+
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        self.hovered = true;
+        cx.invalidate_paint();
+    }
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        self.hovered = false;
+        cx.invalidate_paint();
     }
 
     fn focusable(&self) -> bool {
@@ -286,6 +370,9 @@ pub enum CreditCommand {
     CustomGate(bool),
     ButtonGate(bool),
     CollapseCustom(bool),
+    Skin(ControlSkin),
+    Roomier,
+    Theme(bool),
 }
 
 #[derive(Clone)]
@@ -330,18 +417,33 @@ impl CreditHost {
 }
 
 pub struct CreditScreen {
-    host:  CreditHost,
-    bound: bool,
+    host:             CreditHost,
+    bound:            bool,
+    skin:             ControlSkin,
+    padding:          Padding,
+    style_generation: u64,
 }
 
 impl CreditScreen {
     pub fn new(host: CreditHost) -> Self {
-        Self { host, bound: false }
+        Self {
+            host,
+            bound: false,
+            skin: ControlSkin::Solid,
+            padding: Padding::symmetric(12.0, 10.0),
+            style_generation: 1,
+        }
     }
 }
 
 impl Screen for CreditScreen {
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        let mut managed_control = ManagedActionControl::new(true);
+        managed_control
+            .set_appearance(
+                ManagedActionAppearance::from_theme(&cx.app.theme, self.skin, self.padding, self.style_generation).expect("authored current-theme selection"),
+            )
+            .expect("ordinary solid profile");
         let (root, ()) = cx
             .mount(
                 flex(
@@ -389,6 +491,21 @@ impl Screen for CreditScreen {
             ),
         )
         .expect("presentation command row");
+        mount(
+            cx.tree,
+            parent,
+            flex(
+                row(),
+                (
+                    widget(self.host.button("Solid style", CreditCommand::Skin(ControlSkin::Solid))),
+                    widget(self.host.button("Outlined style", CreditCommand::Skin(ControlSkin::Outline))),
+                    widget(self.host.button("Roomier style", CreditCommand::Roomier)),
+                    widget(self.host.button("Light", CreditCommand::Theme(false))),
+                    widget(self.host.button("Dark", CreditCommand::Theme(true))),
+                ),
+            ),
+        )
+        .expect("ordinary appearance commands");
         let (split, (((), button), ((), managed))) = mount(
             cx.tree,
             parent,
@@ -400,7 +517,7 @@ impl Screen for CreditScreen {
                 ),
                 flex(
                     Flex::column().with_spacing(8.0).with_align_items(Alignment::Start),
-                    (widget(Label::new("Independent control")), widget(ManagedActionControl::new(true)).capture()),
+                    (widget(Label::new("Independent control")), widget(managed_control).capture()),
                 ),
             )
             .initial_ratio(0.38)
@@ -438,6 +555,7 @@ impl Screen for CreditScreen {
             self.bound = true;
         }
         let mut changed = false;
+        let mut appearance_changed = false;
         for command in self.host.commands.borrow_mut().drain(..) {
             match command {
                 CreditCommand::Current(record) => {
@@ -457,7 +575,27 @@ impl Screen for CreditScreen {
                     placement.collapsed = collapsed;
                     tree.request_split_pane_placement(&mounts.split, placement).expect("live pane placement");
                 }
+                CreditCommand::Skin(skin) => {
+                    self.skin = skin;
+                    appearance_changed = true;
+                }
+                CreditCommand::Roomier => {
+                    self.padding = Padding::symmetric(22.0, 14.0);
+                    appearance_changed = true;
+                }
+                CreditCommand::Theme(dark) => {
+                    cx.app.set_theme(if dark { halcyon::core::theme::Theme::dark() } else { halcyon::core::theme::Theme::light() });
+                    appearance_changed = true;
+                }
             }
+        }
+        if appearance_changed {
+            self.style_generation += 1;
+            let appearance =
+                ManagedActionAppearance::from_theme(&cx.app.theme, self.skin, self.padding, self.style_generation).expect("authored current-theme skin");
+            tree.update_widget(&mounts.managed, |widget, _| widget.set_appearance(appearance))
+                .expect("live appearance target")
+                .expect("solid consumer admission");
         }
         tree.set_label_text(&mounts.status, self.host.snapshot().status()).expect("live credit status");
         if changed {

@@ -246,6 +246,229 @@ impl Fixture {
 }
 
 #[test]
+fn hal425d_component_replacement_uses_real_update_layout_paint_and_action() {
+    use crate::core::{appearance::*, layout::Padding};
+    use managed_action::{ControlSkin, ManagedActionAppearance};
+    let mut f = Fixture::new();
+    let custom = f.mounts.managed.clone();
+    let owner = f.owner(&custom);
+    let peer = f.owner(&f.mounts.peer);
+    let mount = f.tree.concrete_mount(owner).unwrap();
+    let inspect = |f: &Fixture| f.tree.read_widget(&custom, |widget| widget.appearance_snapshot().unwrap().clone()).unwrap();
+    let first = inspect(&f);
+    assert_eq!(
+        first
+            .marks()
+            .iter()
+            .map(|mark| mark.request().input.selection().unwrap().selected)
+            .collect::<Vec<_>>(),
+        [false, true]
+    );
+    assert_eq!(first.marks()[0].request().selector, first.marks()[1].request().selector);
+    assert!(matches!(first.body().request().selector.address().component, ComponentAddress::Product { .. }));
+    assert!(
+        first
+            .marks()
+            .iter()
+            .all(|mark| !mark.composition().iter().any(|layer| layer.role == AppearanceRole::FocusCue))
+    );
+
+    let position = f.center(&custom);
+    f.time += Duration::from_millis(32);
+    f.raw(RawInputEvent::PointerMoved {
+        window_id: WindowId::PRIMARY,
+        time: f.time,
+        device: PointerDevice::Mouse,
+        position,
+        delta: (0.0, 0.0),
+    });
+    f.frame();
+    assert!(inspect(&f).body().request().input.component().hovered);
+    f.mouse(position, RawButtonState::Pressed);
+    f.frame();
+    let armed = inspect(&f);
+    assert!(armed.body().request().input.component().pressed);
+    assert!(armed.body().request().input.framework().focused());
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(crate::core::event::PointerId::MOUSE),
+        Some(owner)
+    );
+    let allocation = f.tree.get_absolute_paint_rect(f.node(&custom)).unwrap();
+    let epoch = f.tree.node(f.node(&custom)).unwrap().layout_epoch;
+    let token = f.projection(&custom).unwrap().activation;
+    let peer_fragment = f.retained.local_fragment(peer).unwrap();
+    let outline = ManagedActionAppearance::from_theme(&f.app.context.theme, ControlSkin::Outline, Padding::symmetric(12.0, 10.0), 10).unwrap();
+    f.tree.update_widget(&custom, |widget, _| widget.set_appearance(outline)).unwrap().unwrap();
+    assert_eq!(inspect(&f), armed, "requested styles publish only in ordinary Update");
+    f.frame();
+    let outlined = inspect(&f);
+    assert_eq!(outlined.body().request().configuration.generation, 10);
+    assert!(outlined.body().request().input.component().pressed);
+    assert_ne!(outlined.body().paint_values(), armed.body().paint_values());
+    assert_eq!(f.tree.get_absolute_paint_rect(f.node(&custom)).unwrap(), allocation);
+    assert_eq!(f.tree.node(f.node(&custom)).unwrap().layout_epoch, epoch);
+    assert!(Arc::ptr_eq(&peer_fragment, &f.retained.local_fragment(peer).unwrap()));
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(crate::core::event::PointerId::MOUSE),
+        Some(owner)
+    );
+
+    fn leaves(nodes: &[SceneNode], output: &mut Vec<SceneNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::Clip(clip) => leaves(&clip.children, output),
+                SceneNode::Layer(layer) => leaves(&layer.children, output),
+                SceneNode::RetainedFragment(fragment) => leaves(&fragment.children, output),
+                node => output.push(node.clone()),
+            }
+        }
+    }
+    let mut actual = Vec::new();
+    leaves(&f.retained.local_fragment(owner).unwrap(), &mut actual);
+    let focus: Vec<_> = actual
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::BorderRect(value) if value.z_index == 9 => Some(value),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(focus.len(), 1, "one body cue encloses the complete actual control");
+    assert_eq!(focus[0].rect.width, allocation.width);
+    assert_eq!(focus[0].rect.height, allocation.height);
+    for z in [0, 1, 2, 3, 4, 5, 7, 8, 9] {
+        assert!(
+            actual.iter().any(|node| match node {
+                SceneNode::RoundedRect(value) => value.z_index == z,
+                SceneNode::BorderRect(value) => value.z_index == z,
+                _ => false,
+            }),
+            "resolved layer {z} is actually drawn"
+        );
+    }
+    f.mouse(position, RawButtonState::Released);
+    f.settle();
+    f.frame();
+    assert_eq!(f.credits(), [1, 0]);
+    assert_eq!(f.projection(&custom).unwrap().activation, token);
+    let before_padding = f.tree.get_absolute_paint_rect(f.node(&custom)).unwrap();
+    let roomy = ManagedActionAppearance::from_theme(&f.app.context.theme, ControlSkin::Outline, Padding::symmetric(22.0, 14.0), 11).unwrap();
+    f.tree.update_widget(&custom, |widget, _| widget.set_appearance(roomy)).unwrap().unwrap();
+    assert_eq!(f.tree.get_absolute_paint_rect(f.node(&custom)).unwrap(), before_padding);
+    f.frame();
+    let after_padding = f.tree.get_absolute_paint_rect(f.node(&custom)).unwrap();
+    assert_eq!(after_padding.width, before_padding.width + 20.0);
+    assert_eq!(after_padding.height, before_padding.height + 8.0);
+    assert!(f.tree.node(f.node(&custom)).unwrap().layout_epoch > epoch);
+    assert_eq!(inspect(&f).body().metrics().padding, Padding::symmetric(22.0, 14.0));
+    assert_eq!(f.tree.concrete_mount(owner), Some(mount));
+
+    let local = f.retained.local_fragment(owner).unwrap();
+    let settled_epoch = f.tree.node(f.node(&custom)).unwrap().layout_epoch;
+    let equal = ManagedActionAppearance::from_theme(&f.app.context.theme, ControlSkin::Outline, Padding::symmetric(22.0, 14.0), 12).unwrap();
+    f.tree.update_widget(&custom, |widget, _| widget.set_appearance(equal)).unwrap().unwrap();
+    assert!(!f.frame().scene_built);
+    assert_eq!(inspect(&f).body().request().configuration.generation, 12);
+    assert_eq!(f.tree.node(f.node(&custom)).unwrap().layout_epoch, settled_epoch);
+    assert!(Arc::ptr_eq(&local, &f.retained.local_fragment(owner).unwrap()));
+    f.click(&custom);
+    assert_eq!(f.credits(), [2, 0]);
+}
+
+#[test]
+fn hal425d_failed_solid_profile_replacement_preserves_live_press_and_complete_selection() {
+    use crate::core::{appearance::*, layout::Padding};
+    use managed_action::{ControlAppearanceError, ControlSkin, ManagedActionAppearance};
+    let mut f = Fixture::new();
+    let custom = f.mounts.managed.clone();
+    let owner = f.owner(&custom);
+    let position = f.center(&custom);
+    f.mouse(position, RawButtonState::Pressed);
+    f.frame();
+    let before = f.tree.read_widget(&custom, |widget| widget.appearance_snapshot().unwrap().clone()).unwrap();
+    let local = f.retained.local_fragment(owner).unwrap();
+    let body_selector = before.body().request().selector.clone();
+    let mark_selector = before.marks()[0].request().selector.clone();
+    let selection_owner = before.marks()[0].request().input.selection().unwrap().owner;
+    let contract = ComponentAppearanceContract::new(
+        body_selector.address().component,
+        vec![
+            ComponentAppearancePart {
+                part:            body_selector.address().part,
+                selectors:       vec![body_selector.clone()],
+                selection_owner: None,
+            },
+            ComponentAppearancePart {
+                part:            mark_selector.address().part,
+                selectors:       vec![mark_selector.clone()],
+                selection_owner: Some(selection_owner),
+            },
+        ],
+    )
+    .unwrap();
+    let body = f.app.context.theme.button_appearance_values(&ButtonAppearanceContract::standard());
+    let mut marks = body.clone();
+    marks.focus = None;
+    marks.selected = marks.resting.clone();
+    let configuration = ComponentAppearanceConfiguration::new(
+        before.body().request().configuration,
+        contract,
+        vec![
+            ComponentAppearanceDefinition {
+                selector: body_selector.clone(),
+                values:   body,
+            },
+            ComponentAppearanceDefinition {
+                selector: mark_selector.clone(),
+                values:   marks,
+            },
+        ],
+        vec![],
+    )
+    .unwrap();
+    let unsupported = ManagedActionAppearance {
+        body:  configuration.prepare_style(body_selector, AppearanceFallbackPolicy::Reject).unwrap(),
+        marks: configuration.prepare_style(mark_selector, AppearanceFallbackPolicy::Reject).unwrap(),
+    };
+    assert_eq!(f.tree.update_widget(&custom, |widget, _| widget.set_appearance(unsupported)).unwrap(), Err(ControlAppearanceError::UnsupportedSurface));
+    let valid = ManagedActionAppearance::from_theme(&f.app.context.theme, ControlSkin::Outline, Padding::symmetric(12.0, 10.0), 2).unwrap();
+    let wrong = ManagedActionAppearance {
+        body:  valid.marks.clone(),
+        marks: valid.body.clone(),
+    };
+    assert_eq!(f.tree.update_widget(&custom, |widget, _| widget.set_appearance(wrong)).unwrap(), Err(ControlAppearanceError::WrongPart));
+    assert!(!f.frame().scene_built);
+    assert_eq!(f.tree.read_widget(&custom, |widget| widget.appearance_snapshot().unwrap().clone()).unwrap(), before);
+    assert!(Arc::ptr_eq(&local, &f.retained.local_fragment(owner).unwrap()));
+    assert!(f.armed(&custom).0);
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(crate::core::event::PointerId::MOUSE),
+        Some(owner)
+    );
+    f.mouse(position, RawButtonState::Released);
+    f.settle();
+    f.frame();
+    assert_eq!(f.credits(), [1, 0]);
+    f.command(CreditCommand::Skin(ControlSkin::Outline));
+    f.click(&custom);
+    assert_eq!(f.credits(), [2, 0]);
+    f.command(CreditCommand::Theme(true));
+    assert!(f.app.context.theme.is_dark());
+    let dark = f.tree.read_widget(&custom, |widget| widget.appearance_snapshot().unwrap().clone()).unwrap();
+    assert_eq!(dark.body().content_color(), f.app.context.theme.colors.typography.primary);
+    f.click(&custom);
+    assert_eq!(f.credits(), [3, 0]);
+}
+
+#[test]
 fn hal425c_public_managed_control_and_button_share_current_owner() {
     let mut f = Fixture::new();
     let custom = f.mounts.managed.clone();
