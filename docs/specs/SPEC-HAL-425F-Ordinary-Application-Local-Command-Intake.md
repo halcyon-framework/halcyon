@@ -2,12 +2,13 @@
 
 - **Author:** JC
 - **Date:** 2026-12-20
-- **Revision:** 2
+- **Revision:** 3
+- **Revised:** 2026-12-21
 - **Status:** DRAFT / INACTIVE - source-grounded architectural proposal. No public API, runtime behavior or implementation authority is adopted.
 - **Layer:** Ordinary application command emission and existing Screen settlement.
 - **Depends on:** HAL-002/002A, HAL-406, HAL-407, HAL-408, HAL-409, HAL-410 and HAL-425.
 - **Canonical neighboring owners:** HAL-207 for value transfer; HAL-020/A-D for managed semantic operations; HAL-354 for retained effects.
-- **Inspected baseline:** e12619f864abe344a5b3cfdd000420e2585b7e1c, halcyon-rs 0.287.2-beta.
+- **Inspected baseline:** ce89aa19c56e7161278ffa96bf9804e26f010acf, halcyon-rs 0.287.2-beta; accepted implementation without the held HAL-424 overlay.
 
 ## 1. Consumer problem
 
@@ -55,7 +56,7 @@ evidence, not runtime qualification of this proposal.
 | Existing owner | Exact source reference | Established operation and remaining boundary |
 | --- | --- | --- |
 | Ordinary Screen | [screen.rs](../../src/core/app/screen.rs), Screen::mount, flush_pending_actions, update, on_enter, on_leave and take_rebuild_flag | Already exposes construction, settlement, retained projection and the complete Screen capabilities. The legacy rebuild default remains true. |
-| Screen reducers | [app_root.rs](../../src/core/app/app_root.rs), flush_screen_action_reducers, lines 1079-1128 | Supplies the live tree to the top modal and active base at existing post-route settlement. No new host is needed to obtain that cut. |
+| Screen reducers | [app_root.rs](../../src/core/app/app_root.rs), flush_screen_action_reducers, lines 1079-1128 | Supplies the live tree to the top modal and active base at existing post-route settlement. It does not traverse covered modals or arbitrary child composition objects. No new host is needed to obtain that cut. |
 | Local Button callback | [button.rs](../../src/widgets/button.rs), Button::on_click | Accepts a context-free callback. The ordinary counter supplies its own pending accumulator; the callback does not receive application model or tree authority. |
 | Owned value slots | [form_binder.rs](../../src/model/form_binder.rs), ValueWriter::set, lines 232-235, FormBinder::slot and bind | Pending Option<T> is replaced by the latest value. This does not preserve several independent command activations. |
 | Existing typed intents | [widget/mod.rs](../../src/core/widget/mod.rs), EventContext::emit_intent, lines 3121-3141; [app.rs](../../src/core/app.rs), run_deferred_mutation_phase_in_roots, lines 1535-1565 | Uses a live context to locate an ancestor Widget AuthorityOwner and drain that owner's buffer. It is not a Screen inbox or an emission capability supplied to Button's context-free callback. Requiring a new ancestor-widget hierarchy would change the ordinary application workflow. |
@@ -63,8 +64,8 @@ evidence, not runtime qualification of this proposal.
 | Checked projection | [typed_access.rs](../../src/core/widget_tree/typed_access.rs), WidgetTree::set_label_text, line 498 | Already compares text and reports the actual retained effect after checked access. Application code need not duplicate its equality or invalidation. |
 | Qualified input intake | [app.rs](../../src/core/app.rs), AppInputDelivery::drain_ready, lines 2354-2403 | Checks pending semantic work before the next qualified envelope. It does not inspect a proposed application command slot. |
 | UI-thread intake | [ui_loop.rs](../../src/core/app/ui_loop.rs), lines 270-285 and 515-527 | Has the corresponding semantic checkpoint and ordinary post-route settlement. |
-| Native wake | [app.rs](../../src/core/app.rs), UiWakeHandle::wake, lines 8050-8058 and AppContext::ui_waker, lines 8178-8182; [run.rs](../../src/core/app/run.rs), lines 3460-3477 | A native wake enqueues the existing UserEvent. Its success certifies enqueueing only. Manually constructed AppContexts have no native sender. |
-| UI-thread continuation | [ui_loop.rs](../../src/core/app/ui_loop.rs), lines 111-179, 517-527 and 646-658 | Settlement runs before the throttle check in the continuing loop. The absence of a native waker alone does not establish a stalled queue. |
+| Native wake | [app.rs](../../src/core/app.rs), UiWakeHandle::wake, lines 8050-8058 and AppContext::ui_waker, lines 8178-8182; [run.rs](../../src/core/app/run.rs), lines 3460-3477 | A native wake enqueues UserEvent; its handler sets pending_render and notifies FrameReason::Forced. Success certifies enqueueing only, not effect-based continuation or settlement. Manually constructed AppContexts have no native sender. |
+| UI-thread continuation | [ui_loop.rs](../../src/core/app/ui_loop.rs), lines 111-179, 517-527 and 646-658 | Settlement runs before the throttle check; throttled iterations sleep for 4 ms. This existing route is not a proposed polling side service. Neither periodic iteration nor the absence of a native waker proves integration of a new intake. |
 | Navigation activation | [app_root.rs](../../src/core/app/app_root.rs), push_screen, lines 109-147; [screen.rs](../../src/core/app/screen.rs), lines 133-137 | on_leave can run while the old Screen object is retained in the stack. It is not a universal object destructor. |
 | Current complete counter | [hello_world.rs](../../examples/hello_world.rs), lines 19-53 | Preserves accepted callback multiplicity through checked pending arithmetic and retained projection, but requires application-authored handoff storage. Its mutable-state expect calls are a separate unresolved error-handling defect, not an accepted pattern for the proposed API. |
 
@@ -100,15 +101,37 @@ settlement machinery. A FormBinder extension and a separate local public
 type remain alternatives to resolve under section 9. Neither location alone
 establishes mount qualification, pending-work visibility or causal ordering.
 
+Context-free storage construction remains possible. Construction and connection
+to an actual settlement owner are distinct decisions. A constructor alone does
+not establish integrated App/Screen guarantees; section 9 must define binding
+and pending-work visibility without application-written tracking.
+
 An implementation may compact repeated commands only when the operation
 permits a lossless count and preserves their relevant order. A FIFO collection
 is a possible implementation, not a requirement to duplicate an existing owner.
+
+### DEC-425F-PROJECTION - Publish causal effects during existing settlement
+
+The containing Screen/component reducer owns command application and the
+projection needed before later dependent input. Use the existing
+flush_pending_actions boundary, its live tree and qualified editor operations
+after emitting and model borrows end, as in HAL-409 section 10.2. Tree access
+does not bypass editor/IME, interaction, phase or checked-mutation admission.
+
+Screen::update retains HAL-410's once-per-ordinary-traversal role. It may project
+other retained output, but it is not called again inside input draining and
+cannot be the sole publisher of an effect needed before the next input.
+Section 9 must identify the exact projection operations and checkpoint
+completion/refusal contract; this disposition does not supply those APIs.
 
 ## 5. Definitions
 
 - **Intake scope:** one explicitly identified receiving component/session
   within an existing application owner. It is distinct from domain-object,
   Screen-object, concrete widget-mount and window lifetimes.
+- **Owner binding:** the explicit connection between an intake scope and its
+  actual settlement/eligibility owner. Issuing an opaque identity does not
+  transfer application domain-subject or retargeting decisions.
 - **Accepted command:** an owned command admitted to that scope's pending work.
   Admission is not execution, domain success or presentation.
 - **Causal checkpoint:** an existing lawful settlement opportunity at which a
@@ -166,6 +189,12 @@ cannot complete within its admitted work budget, preserve the unconsumed
 qualified tail under its existing owner. Cancellation, retirement and teardown
 retain their existing admission.
 
+Publish causally required editor effects during settlement under
+DEC-425F-PROJECTION. A refused required projection is not a completed checkpoint
+and must not let later dependent input use the superseded editor basis.
+Section 9 must define the completion/refusal and input-tail policy; domain
+success alone does not establish successful editor projection.
+
 This guarantee concerns the declared synchronous ordinary input workflow.
 It does not impose total ordering on arbitrary asynchronous producers or
 replace composite editor/IME settlement contracts.
@@ -186,6 +215,15 @@ Previously admitted work MUST be settled or explicitly cancelled under its
 original scope before replacement where required by HAL-409. No hidden replay,
 retargeting or successor reconstruction is permitted.
 
+Application subject retargeting remains an explicit application-owner operation,
+including when the Screen object, outer mount and window remain unchanged.
+Framework-issued identity, if selected, does not detect or decide TaskId(A) to
+TaskId(B). The binding contract must expose the legitimate owner's retirement
+and fresh-scope operation without requiring Screen remount or on_leave.
+Mount retirement is a separate cause; intake retirement does not replace
+HAL-409's actual field/widget cleanup. Old emitters cannot be rebound to a
+successor receiver.
+
 ### INV-425F-BOUNDED - Bound storage and settlement work
 
 Apply INV-409-BOUNDED. The concrete public contract MUST establish item and
@@ -202,6 +240,12 @@ The actual limits, payload-cost expression and ordinary defaults remain
 unselected in this draft and MUST be resolved before adoption. Do not assert
 that arbitrary generic payload cost is mechanically known from size_of alone.
 
+A fixed-size command with bounded retained resources may have a fixed admitted
+cost. A simple counter must not require application-written generic payload
+metering when the selected fixed-payload contract can enforce its bounds.
+Variable-size or indirectly retained payloads still require a truthful bound.
+Neither a mandatory cost trait nor a particular generic signature is selected.
+
 ### INV-425F-REFUSAL - Make rejection observable through ordinary use
 
 A direct emitter MUST distinguish relevant capacity/resource refusal and
@@ -214,6 +258,13 @@ Expected stale emissions may terminate as an intentional no-op under a
 documented lifecycle policy. That does not make capacity rejection a no-op.
 A structured owner-readable outcome is a candidate expression; its exact
 shape, consumption and counter-exhaustion behavior require section 9.
+
+Bounded refusal bookkeeping need not promise an exact unbounded count. If the
+selected receipt counts refusals, it must distinguish an exact count from a
+documented lower bound or exhausted-precision state. Exhaustion cannot panic,
+wrap, silently lose a refusal category or report a saturated value as exact.
+Such explicit bounded reporting does not authorize saturating application
+results or treating refused commands as accepted.
 
 Recording a refusal does not restore an operation or establish lossless
 delivery. Recovery/retry remains explicit and MUST NOT duplicate admitted work.
@@ -236,6 +287,25 @@ Any continuation signal must be scoped to its actual receiving owner/window.
 It cannot keep retired or unrelated scopes active or redirect work after
 navigation. An empty intake must quiesce through existing owners.
 
+Pending storage, execution eligibility and a scheduling wake are distinct.
+Covered-modal update under HAL-410 is not local-command execution permission.
+The actual owner must retain discoverability of suspended work or explicitly
+cancel it under the selected lifecycle policy. Ineligible backlog must not
+cause a busy continuation loop, block unrelated eligible input or migrate to
+the top modal. Eligibility recovery must recheck retained pending work.
+
+For a plain child component or deliberately nested Screen, the containing
+owner forwards settlement under HAL-410 sections 4.1-4.2. Section 9 must define
+how each participating intake becomes visible through that owner without
+application-authored pending flags, hidden object traversal or a second host.
+Forwarding ordinary component reduction is not framework scheduling ownership.
+
+Continuation must account for native UserEvent/Forced behavior and the existing
+UI-thread throttle. Their existence does not justify a new polling side service
+or a Forced notification per command. Section 9 must select owner-scoped
+notification/coalescing and budget resumption; neither enqueueing nor eventual
+periodic iteration proves continuing settlement.
+
 ### INV-425F-EFFECT - Reuse retained publication and truthful failure
 
 Use HAL-409 section 3.2 and HAL-407/HAL-354 for model-to-widget projection.
@@ -247,7 +317,9 @@ Domain acceptance and successful view projection remain separate facts.
 A retired projection does not roll back an already committed domain operation
 or certify the view as current. Expected refusal uses the owning typed result.
 Mutable-state overflow and ordinary access failure must not be hidden with
-expect, unwrap, saturation, fabricated success or unconditional log-and-continue.
+expect, unwrap, unreported saturation, fabricated success or unconditional
+log-and-continue. Explicit bounded refusal reporting follows INV-425F-REFUSAL;
+it is not successful command execution or an exact count after loss of precision.
 Existing hard construction/identity invariants retain their lawful disposition.
 
 ## 7. Required consumer expression
@@ -280,10 +352,10 @@ does not satisfy them.
 | --- | --- |
 | REQ-425F-COUNTER | An ordinary public-API App/Screen counter processes several genuine routed activations; every accepted activation changes the count once, whether lawful checkpoints settle between inputs or process an admitted batch. Preserve retained Label projection and no application-written shared pending storage. Do not suppress legal checkpoints to manufacture batching. |
 | REQ-425F-COMMANDS | Repeated and distinct commands, including Increment and Reset, preserve the declared per-scope order. Two independently mounted instances cannot consume each other's work. Where the selected production intake admits batching, also prove multiple accepted pending commands at its actual receiver/settlement boundary. That owner-level batch witness supplements, and does not replace, the ordinary App/Screen route. |
-| REQ-425F-EDITOR | Actual routed editor input and local Submit settle the preceding value; ab, Clear, x in one admitted input batch ends at x in both model and actual editor after successful Clear. Verify the genuine editor state, not only a reducer fed idealized values. |
-| REQ-425F-LIFETIME | Remount, subject retargeting and genuine retirement refuse old emissions without successor contamination. Cover loss/recovery of active role distinctly from receiver destruction; retain unrelated application state and mounts. |
-| REQ-425F-OVERLOAD | Reach the declared item and payload/resource boundaries through ordinary emission. Observe refusal through direct and convenience paths, bounded admitted work and responsive cancellation/teardown. Enqueue success is not reported as domain completion. |
-| REQ-425F-CONTINUE | Leave genuine backlog and emit during reduction; demonstrate continuing owner settlement on the native and UI-thread execution routes, correct affected-window isolation, no lost idle continuation and quiescence after the last item. A manually drained queue test is insufficient. |
+| REQ-425F-EDITOR | Actual routed editor input and local Submit settle the preceding value; ab, Clear, x in one admitted input batch ends at x in both model and actual editor after successful Clear. Establish required editor projection before x is interpreted, without an extra Screen::update. Verify genuine editor state, projection refusal and budget-preserved dependent input, not only a reducer fed idealized values. |
+| REQ-425F-LIFETIME | Remount, subject retargeting and genuine retirement refuse old emissions without successor contamination. Retarget while the Screen object, outer mount and window survive, without relying on mount/on_leave. Cover loss/recovery of active role distinctly from receiver destruction; retain unrelated application state and mounts. |
+| REQ-425F-OVERLOAD | Reach the declared item and payload/resource boundaries through ordinary emission. Observe refusal through direct and convenience paths, including refusal-bookkeeping exhaustion without panic, wrap or fabricated exactness. Prove bounded admitted work and responsive cancellation/teardown. Enqueue success is not reported as domain completion. |
+| REQ-425F-CONTINUE | Leave genuine backlog and emit during reduction; demonstrate continuing owner settlement on native and UI-thread routes, affected-window isolation, no lost idle/budget continuation and final quiescence. Include a participating plain child and covered-modal pending work under the selected suspension/cancellation policy: no blocked execution or busy wake loop, and correct recovery or retirement. A manually drained queue test is insufficient. |
 | REQ-425F-RETAINED | Retain actual editor draft/caret and unrelated peer identities during normal commands where the command does not intentionally replace them. Prove real no-op, paint and layout effects at their changed owners. |
 | REQ-425F-PUBLIC | Compile a complete ordinary application through public imports and preserve existing Screen implementations, hooks and current value/semantic-action paths. Document supported source/package revision and actual evidence limits. |
 
@@ -299,10 +371,12 @@ implementation choices or requests for a new product decision from JC.
 
 | Identifier | Decision still required |
 | --- | --- |
-| OPEN-425F-PUBLIC | Select the exact ordinary public creation/emission/drain expression and supported module. Determine whether extending FormBinder reuses its real owner without conflating command and latest-value semantics. Publish complete signatures, result meanings and normal use. |
-| OPEN-425F-SCOPE | Establish the actual framework-issued receiver scope and its connection to construction, remount, retargeting and retirement. Identify the existing owner evidence reused and any narrowly missing binding operation. A type name or consumer assertion is insufficient. |
-| OPEN-425F-INGRESS | Establish the concrete pending-work and causal-checkpoint integration in AppInputDelivery, AppRoot and the UI-thread route, including affected-window admission, budgets and unconsumed input. Review any necessary scoped amendments to existing owners. No unsupported claim that one extra hook is sufficient. |
-| OPEN-425F-LIMITS | Decide the actual default/configured limits, generic payload-cost boundary, bounded drain and refusal receipt, including exhaustion and reentrant emission. Preserve the simple counter path without hiding its costs or refusal. |
+| OPEN-425F-PUBLIC | Select the ordinary public creation/binding/emission/drain expression and supported module. Decide whether construction is context-free or owner-bound; integrated guarantees require actual owner binding either way. Determine whether FormBinder extension reuses its real owner without conflating command and latest-value semantics. Publish complete signatures, result meanings and normal use. |
+| OPEN-425F-SCOPE | Establish receiver identity and its actual settlement/eligibility binding. Separate framework mount retirement from application-owned subject retargeting without mount/on_leave. Decide identity issuance and the legitimate owner's settle/cancel, retire and fresh-scope operations, using existing owner evidence. No automatic domain inference, successor rebinding, type-name-only qualification or consumer assertion as proof. |
+| OPEN-425F-INGRESS | Establish pending-work and causal-checkpoint integration in AppInputDelivery, AppRoot and the UI-thread route, including affected-window admission, budgets and ownership of unconsumed input. Account for native UserEvent/Forced behavior, wake coalescing, idle and budget resumption, and the existing UI-thread throttle. Review necessary scoped owner amendments. One extra hook or a wake per emission is not an established solution. |
+| OPEN-425F-PROJECTION | Complete DEC-425F-PROJECTION with actual retained/editor operations used from settlement, checked/composite-editor admission, and the completion/refusal result governing later dependent input. Define budget-preserved tail resumption and retirement without a second Screen::update or silent stale-editor routing. |
+| OPEN-425F-PARTICIPATION | Define discovery, eligibility, settlement and suspension/cancellation for intake owned by active base, top/covered modals, plain children and deliberately nested Screens. Name containing-owner binding/forwarding responsibilities and how pending visibility reaches ingress/continuation without application-written tracking. Preserve HAL-410 modality and exactly-once hook forwarding; no implicit arbitrary-object scan or command authority from update. |
+| OPEN-425F-LIMITS | Decide default/configured item/resource limits, fixed/variable payload-cost expression, bounded drain and refusal receipt, including bookkeeping exhaustion and reentrant emission. Do not claim exact unbounded refusal counts. Preserve the simple fixed-payload counter path with enforced defaults and explicit refusal; do not predetermine a generic cost signature. |
 
 Resolve these against the existing source and governing contracts before
 adopting the proposal or commissioning implementation. Any required HAL-207,
