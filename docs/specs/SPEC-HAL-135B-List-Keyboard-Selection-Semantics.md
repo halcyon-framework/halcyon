@@ -215,7 +215,7 @@ Focus MUST NOT be used as implicit anchor after range completion.
 
 After any range selection completes via **Shift+Drag (DragEnd)**:
 
-* Focus is cleared (per INV-RANGE-FINALIZE-1)
+* Focus is cleared (per SPEC-HAL-135 INV-RANGE-FINALIZE-1)
 * Subsequent Shift+Click MUST NOT fall back to focus
 * Anchor only via explicit user action
 

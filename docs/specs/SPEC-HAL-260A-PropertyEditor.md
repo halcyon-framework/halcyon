@@ -899,7 +899,7 @@ Concrete behavior:
 
 - **Navigation Tab in PE.** PE Outer's `handle_keyboard` consumes Tab in Navigation mode: advances cursor cell-by-cell per `tab_at_row_end` / `tab_at_last_cell`; returns `true` to consume.
 - **Capture Tab in editor.** Editor commits, fires `on_exit(CommitAndAdvance, value)`, returns `true`. PE's exit closure advances cursor + mounts next editor + requests capture.
-- **At PE's last cell with `tab_at_last_cell = NoOp` (default).** Tab is consumed as a no-op (INV-F8 trap inside PE scope).
+- **At PE's last cell with `tab_at_last_cell = NoOp` (default).** Tab is consumed as a no-op (SPEC-HAL-126 INV-F8 trap inside PE scope).
 - **At PE's last cell with `tab_at_last_cell = WrapToFirstCell`.** Tab wraps to the first navigable cell of the first visible row.
 
 The framework's release + focus_next + auto-capture chain (§3.7 of HAL-328) is reserved for boundary transitions out of PE entirely; it is not invoked for PE-internal cell traversal.

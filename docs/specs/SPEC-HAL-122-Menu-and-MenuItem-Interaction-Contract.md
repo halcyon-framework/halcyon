@@ -62,7 +62,7 @@ While a menu is open:
 At most **one MenuItem** may be focused at any time.
 
 * Focus is required for keyboard activation
-* Hover MAY move focus (see INV-H1)
+* Hover MAY move focus (see INV-A2)
 
 ---
 

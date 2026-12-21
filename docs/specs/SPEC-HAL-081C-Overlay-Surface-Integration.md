@@ -225,7 +225,7 @@ Recommended: Base surfaces use z-index range [0, 999]. Overlay surfaces use z-in
 ### 6.1 Authority Boundary
 
 **INV-ROUTE-01**
-Compositor exposes overlay surfaces via `SurfaceStackSnapshot` (INV-COMP-P03).
+Compositor exposes overlay surfaces via `SurfaceStackSnapshot` (SPEC-HAL-081A INV-COMP-P03).
 
 **INV-ROUTE-02**
 Upstream routing (SPEC-127/137/137B) is SOLE AUTHORITY for:

@@ -598,7 +598,7 @@ uses colors.typography.primary; code/table-header surfaces use surfaces.level1;
 table/quote/thematic rules use borders.subtle; selection uses the existing
 accents.muted plus typography.selection_alpha recipe. No theme schema change.
 
-Declared em geometry under INV-MD-GEOMETRY: block gap 0.75em, list indentation
+**INV-MD-GEOMETRY.** Declared em geometry: block gap 0.75em, list indentation
 1.5em, quote inset 1em, code padding 0.5em, table cell padding 0.5em horizontally
 and 0.25em vertically. Heading multipliers are [1.75,1.5,1.25,1.125,1,1], weight
 700, with preceding gap 1em except at the start. Body and code use the base size.
