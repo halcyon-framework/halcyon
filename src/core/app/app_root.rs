@@ -287,6 +287,7 @@ impl AppRoot {
         // 2. Add to stack
         self.modals.open_entry(entry);
 
+        self.sync_local_command_entries();
         // 3. S2.INV1: Mirror to OverlayRoot (mounted_node is None until rebuild)
         // S4.INV1: Pass dismiss_policy captured from the modal
         self.overlay_root.push_modal(None, dismiss_policy);
@@ -325,6 +326,7 @@ impl AppRoot {
             self.overlay_root.assert_in_sync(self.modals.len());
 
             self.index_revealed_modal_actions();
+            self.sync_local_command_entries();
             true
         } else {
             false
@@ -420,6 +422,8 @@ impl AppRoot {
     /// - Skips build entirely for screens that don't need rebuild
     /// - Order: base screen first, then modals in stack order (bottom-to-top)
     pub fn rebuild_active_view(&mut self, tree: &mut WidgetTree) {
+        self.sync_local_command_entries();
+        self.context.local_commands.attach_lifecycle(&self.context.window_views.lifecycle);
         // Process pending widget teardowns (deferred from close_modal/close_all_modals)
         for node in self.pending_widget_teardowns.drain(..) {
             tree.remove_node(node);
@@ -452,6 +456,10 @@ impl AppRoot {
                 // Build and mount new widget.
                 let before_children = tree.children(self.root_node);
                 {
+                    let _owner =
+                        self.context
+                            .local_commands
+                            .construction(&entry.local_commands, self.composition_window, tree, self.root_node, &before_children);
                     let mut frame_cx = ScreenFrameContext {
                         app: &mut self.context,
                         tree,
@@ -468,6 +476,9 @@ impl AppRoot {
                 assert_eq!(mounted_children.len(), 1, "INV-REBUILD-ROOT: base Screen::mount must mount exactly one root widget");
                 self.base_screen_node = mounted_children.first().copied();
                 entry.mounted_node = self.base_screen_node;
+                self.context
+                    .local_commands
+                    .complete_mount(&entry.local_commands, tree, self.base_screen_node.expect("one Screen root"));
 
                 // Mark root dirty so layout re-runs for new children
                 tree.mark_layout_dirty(self.root_node);
@@ -519,6 +530,10 @@ impl AppRoot {
                     // Build and mount new widget.
                     let before_children = tree.children(self.root_node);
                     {
+                        let _owner =
+                            self.context
+                                .local_commands
+                                .construction(&entry.local_commands, self.composition_window, tree, self.root_node, &before_children);
                         let mut frame_cx = ScreenFrameContext {
                             app: &mut self.context,
                             tree,
@@ -532,6 +547,9 @@ impl AppRoot {
                     let mounted_children: Vec<NodeId> = after_children.iter().copied().filter(|node| !before_children.contains(node)).collect();
                     assert_eq!(mounted_children.len(), 1, "INV-REBUILD-MODAL: modal[{idx}] Screen::mount must mount exactly one root widget");
                     entry.mounted_node = mounted_children.first().copied();
+                    self.context
+                        .local_commands
+                        .complete_mount(&entry.local_commands, tree, entry.mounted_node.expect("one modal root"));
                     self.overlay_root.iter_mut().nth(idx).expect("INV-359-MODAL-OVERLAY-PARITY").mounted_node = entry.mounted_node;
 
                     // Modal subtrees must be hit-tested BEFORE the base screen.
@@ -1077,10 +1095,16 @@ impl AppRoot {
     }
 
     pub(super) fn flush_screen_action_reducers(&mut self, tree: &mut WidgetTree, mut resources: Option<CompositeEditorScreenResources<'_>>) {
+        self.sync_local_command_entries();
+        let _checkpoint = self.context.local_commands.checkpoint(self.composition_window);
         // 1. Modal flush (if any)
         self.begin_action_settlement(true);
         if let Some(mut entry) = self.modals.pop_entry() {
             {
+                let _owner = self
+                    .context
+                    .local_commands
+                    .settlement(&entry.local_commands, self.composition_window, entry.mounted_node);
                 let mut cx = ScreenContext {
                     window_binding:    self.window_context_binding(&entry.action_lifetime, true),
                     app:               &mut self.context,
@@ -1104,6 +1128,10 @@ impl AppRoot {
         self.begin_action_settlement(false);
         if let Some(mut entry) = self.screens.pop_entry() {
             {
+                let _owner = self
+                    .context
+                    .local_commands
+                    .settlement(&entry.local_commands, self.composition_window, entry.mounted_node);
                 let _bar_membership = self.base_screen_node
                     .filter(|base| entry.mounted_node == Some(*base))
                     .and_then(|base| super::anchored_popover::bar_reducer_scope(self, tree, base, &entry.action_lifetime));
@@ -1131,6 +1159,10 @@ impl AppRoot {
         for index in (0..self.modals.stack.len().saturating_sub(1)).rev() {
             let mut entry = self.modals.stack.remove(index);
             {
+                let _owner = self
+                    .context
+                    .local_commands
+                    .settlement(&entry.local_commands, self.composition_window, entry.mounted_node);
                 let mut cx = ScreenContext {
                     window_binding:    self.window_context_binding(&entry.action_lifetime, true),
                     app:               &mut self.context,

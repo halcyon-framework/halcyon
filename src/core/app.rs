@@ -57,6 +57,7 @@ use crate::{
     },
     runtime::ActionRegistry,
 };
+pub(crate) mod local_commands;
 mod semantic_actions;
 use crate::{
     platform::window::AppLoopEvent,
@@ -2314,6 +2315,7 @@ impl AppBrowserEditor {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppInputDrain {
+    LocalCommandsPending,
     Drained,
     AvailabilityPending,
     #[cfg(any(target_arch = "wasm32", test))]
@@ -2410,10 +2412,21 @@ impl AppInputDelivery<'_> {
         let Some(target_domain) = interaction_domains.domain_for_window(target_window) else {
             return AppInputDrain::Drained;
         };
+
+        if fused_events
+            .iter()
+            .any(|input| input.event().window_id() == target_window && !input.is_replayed())
+        {
+            app_root.observe_local_command_input();
+        }
+
         let mut availability_intake = std::mem::take(fused_events).into_iter();
         loop {
             app_root.observe_action_window(interaction_domains.active_window());
-            if app_root.has_pending_semantic_actions(widget_tree) {
+            if app_root.has_pending_semantic_actions(widget_tree)
+                || app_root.has_pending_local_commands()
+                || (!availability_intake.as_slice().is_empty() && app_root.local_command_input_fence() != local_commands::InputFence::Ready)
+            {
                 app_root.flush_pending_actions_with_composite_editors(
                     widget_tree,
                     event_router,
@@ -2433,6 +2446,33 @@ impl AppInputDelivery<'_> {
             else {
                 break;
             };
+
+            let event_window_id = qualified.event().window_id();
+            let relative_facts = interaction_domains
+                .domain_for_window(event_window_id)
+                .map(|interaction_domain_id| RelativePointerWindowFacts {
+                    window_id: event_window_id,
+                    interaction_domain_id,
+                    focused_window_id: interaction_domains.active_window(),
+                    client_bounds: *viewport,
+                });
+
+            match local_command_admit_input(
+                app_root,
+                widget_tree,
+                event_router,
+                interaction_domains.state_mut(target_domain).expect("admitted input domain"),
+                text_engine,
+                input_fusion,
+                relative_facts,
+                &qualified,
+                fused_events,
+            ) {
+                local_commands::InputFence::Ready => {}
+                local_commands::InputFence::BudgetPending => continue,
+                local_commands::InputFence::ProjectionRefused => continue,
+            }
+
             #[cfg(any(target_arch = "wasm32", test))]
             if browser.pending_paste.as_ref().is_some_and(|paste| {
                 app_root
@@ -2506,20 +2546,11 @@ impl AppInputDelivery<'_> {
                 continue;
             }
 
-            let event_window_id = event.window_id();
             if matches!(&event, FusedInputEvent::FocusChanged { focused: true, .. }) {
                 // Native App menus are installed by the selected composition's
                 // existing host, rather than whichever window was created last.
                 app_root.context.menu_model_installed = false;
             }
-            let relative_facts = interaction_domains
-                .domain_for_window(event_window_id)
-                .map(|interaction_domain_id| RelativePointerWindowFacts {
-                    window_id: event_window_id,
-                    interaction_domain_id,
-                    focused_window_id: interaction_domains.active_window(),
-                    client_bounds: *viewport,
-                });
             if let FusedInputEvent::FocusChanged { window_id, focused: false, .. } = &event {
                 if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
                     #[cfg(all(target_os = "macos", debug_assertions))]
@@ -2736,6 +2767,8 @@ impl AppInputDelivery<'_> {
         }
         if widget_tree.has_pending_widget_availability_in_root(app_root.active_root_node()) {
             AppInputDrain::AvailabilityPending
+        } else if !fused_events.is_empty() {
+            AppInputDrain::LocalCommandsPending
         } else {
             AppInputDrain::Drained
         }
@@ -3046,6 +3079,100 @@ fn cancel_window_touch_input(
         )
     });
     app.modal_dismiss_touch_sequences.retain(|(window, _)| *window != window_id);
+}
+
+fn local_command_admit_input(
+    root: &AppRoot,
+    tree: &mut WidgetTree,
+    router: &mut EventRouter,
+    domain: &mut crate::core::event::InteractionDomainState,
+    text: &mut dyn TextEngine,
+    fusion: &mut InputFusion,
+    relative_facts: Option<RelativePointerWindowFacts>,
+    input: &SessionQualifiedInput,
+    deferred: &mut Vec<SessionQualifiedInput>,
+) -> local_commands::InputFence {
+    use local_commands::InputFence;
+    let fence = root.local_command_input_fence();
+    let cancellation = |event: &FusedInputEvent| matches!(event, FusedInputEvent::FocusChanged { .. } | FusedInputEvent::TouchCancel { .. });
+
+    if fence == InputFence::Ready || cancellation(input.event()) {
+        return InputFence::Ready;
+    }
+
+    if fence == InputFence::BudgetPending {
+        cancel_fenced_relative_input(tree, router, domain, fusion, input, relative_facts);
+
+        deferred.push(input.clone());
+    } else {
+        // INV-425F-CAUSAL: cancel dependent delivery through its session owner.
+        // Continue the existing intake in order so focus/cancellation owners
+        // settle before the next envelope's current relative-pointer facts.
+        cancel_fenced_relative_input(tree, router, domain, fusion, input, relative_facts);
+
+        if let Some(press) = &input.press {
+            router.cancel_pointer_session_with_tree(tree, press.pointer, crate::core::event::CancellationReason::SystemCancel, domain);
+        }
+
+        crate::core::widget_availability::observe_keyboard_boundary(tree, domain, input.event(), true);
+        input.finish_delivery(true);
+
+        let input_root = root.active_input_root_node();
+        if EventRouter::physical_keyboard_capture_owner(tree, domain)
+            .and_then(|owner| tree.find_node_by_widget_id(owner))
+            .is_some_and(|node| tree.is_descendant_or_same(node, input_root))
+        {
+            router.interrupt_physical_keyboard_capture(
+                tree,
+                domain,
+                crate::core::event::KeyboardCaptureInterruption {
+                    reason: crate::core::event::KeyboardCaptureInterruptionReason::AppConsumed,
+                    key:    None,
+                },
+                text,
+            );
+        }
+    }
+
+    fence
+}
+
+fn cancel_fenced_relative_input(
+    tree: &mut WidgetTree,
+    router: &mut EventRouter,
+    domain: &mut crate::core::event::InteractionDomainState,
+    fusion: &mut InputFusion,
+    input: &SessionQualifiedInput,
+    facts: Option<RelativePointerWindowFacts>,
+) {
+    if !matches!(
+        input.event(),
+        FusedInputEvent::KeyDown {
+            key_code: crate::core::event::KeyCode::Escape,
+            ..
+        }
+    ) {
+        return;
+    }
+
+    let Some(facts) = facts.filter(|facts| {
+        facts.window_id == input.event().window_id()
+            && facts.focused_window_id == Some(facts.window_id)
+            && facts.interaction_domain_id == domain.focus_manager.interaction_domain_id
+            && EventRouter::relative_ingress_gate(domain).is_some_and(|gate| gate.window_id() == facts.window_id)
+    }) else {
+        return;
+    };
+
+    // The existing relative owner may cancel its current lease. That effect
+    // grants no ordinary key delivery across INV-425F-CAUSAL's blocked view.
+    if !prepare_session_input_for_app(tree, router, domain, input) {
+        return;
+    }
+
+    if router.cancel_active_relative_with_tree(tree, domain, RelativePointerCancellationReason::ExplicitSemanticCancel, Some(facts)) {
+        fusion.discard_pending_relative_pointer();
+    }
 }
 
 fn prepare_session_input_for_app(
@@ -5628,7 +5755,7 @@ struct RetainedSceneCache {
     presentation:           Option<Box<PresentationRuntime>>,
     interpolated_rects:     InterpolatedVisualRects,
     image_dependencies:     Option<Box<RetainedImageDependencies>>,
-    image_wake:             Option<winit::event_loop::EventLoopProxy<()>>,
+    image_wake:             Option<crate::platform::window::AppWakeProxy>,
     qualified_sdf_requests: Option<Box<Vec<TargetQualifiedButtonSdfRequest>>>,
     sdf_material_staging:   Option<Box<crate::renderer::wgpu_renderer::SdfMaterialStaging>>,
     selected_sdf_materials: Option<Box<HashMap<TreeWidgetId, Option<SdfMaterialPublication>>>>,
@@ -6099,7 +6226,7 @@ struct RetainedImageDependencies {
 }
 
 impl RetainedImageDependencies {
-    fn new(wake: Option<&winit::event_loop::EventLoopProxy<()>>) -> Self {
+    fn new(wake: Option<&crate::platform::window::AppWakeProxy>) -> Self {
         let wake = wake.cloned().map(|proxy| {
             Box::new(move || {
                 let _ = proxy.send_event(());
@@ -7908,7 +8035,13 @@ fn dispatch_engine_action(
                         let activation_mount = if activating { domain_state.focus_manager.focused_mount(widget_tree) } else { None };
                         let activation_key = if activating { event.key_event() } else { None };
                         let handled = event_router.handle_engine_action_with_key(
-                            widget_tree, id, Some(active_root), domain_state, text_engine, animation, activation_key.as_ref()
+                            widget_tree,
+                            id,
+                            Some(active_root),
+                            domain_state,
+                            text_engine,
+                            animation,
+                            activation_key.as_ref(),
                         );
                         if handled {
                             let mount = if matches!(id, ActionId::FOCUS_NEXT | ActionId::FOCUS_PREV) {
@@ -8086,7 +8219,7 @@ pub struct ChildWindowPaintContext<'a> {
 /// ```
 #[derive(Clone, Debug)]
 pub struct UiWakeHandle {
-    proxy: Arc<winit::event_loop::EventLoopProxy<()>>,
+    proxy: Arc<crate::platform::window::AppWakeProxy>,
 }
 
 /// The native loop no longer accepts wake notifications.
@@ -8097,7 +8230,7 @@ pub enum UiWakeError {
 }
 
 impl UiWakeHandle {
-    /// Queue the existing unit `UserEvent(())` on this App's native event loop.
+    /// Queue the existing external wake on this App's native event loop.
     ///
     /// `Ok(())` reports enqueueing only, not a frame, result installation or
     /// presentation. Hidden-window retention and redraw stay with `App::run`;
@@ -8133,6 +8266,7 @@ pub struct AppContext {
     system_themes:                            Option<(Theme, Theme)>,
     developer_shortcuts_enabled:              bool,
     ui_waker:                                 Option<UiWakeHandle>,
+    pub(crate) local_commands:                Rc<local_commands::CommandRegistry>,
     ui_scale:                                 UiScaleState,
     ui_scale_runtime:                         bool,
     /// SPEC-HAL-018 Stage 9: Queue of navigation commands to be processed by AppRoot.
@@ -8191,6 +8325,7 @@ impl AppContext {
             system_themes: None,
             developer_shortcuts_enabled: false,
             ui_waker: None,
+            local_commands: local_commands::CommandRegistry::new(),
             ui_scale: UiScaleState::initial(UiScale::ONE),
             ui_scale_runtime: false,
             nav_queue: Vec::new(),
@@ -8382,8 +8517,11 @@ impl AppContext {
         if !self.take_theme_changed() || *published == self.theme {
             return false;
         }
+
         let previous = std::mem::replace(published, self.theme.clone());
         tree.invalidate_theme(root, &previous, published);
+        self.local_commands.dependency_recovered(None);
+
         true
     }
 
@@ -8547,6 +8685,10 @@ fn trace_native_layout_transition_members(
 #[cfg(test)]
 #[path = "../tests/app/ui_wake_tests.rs"]
 mod ui_wake_tests;
+
+#[cfg(test)]
+#[path = "../tests/app/local_commands_tests.rs"]
+mod local_commands_tests;
 
 /// SPEC-HAL-018: Per-screen context.
 ///
@@ -8814,13 +8956,19 @@ impl<'a> ScreenFrameContext<'a> {
     ///
     /// Returns the NodeId of the newly mounted widget.
     pub fn mount_child(&mut self, widget: Box<dyn crate::core::widget::Widget>) -> NodeId {
-        self.tree.add_child(self.parent_node, widget, None, 0)
+        let node = self.tree.add_child(self.parent_node, widget, None, 0);
+        self.app.local_commands.reconstructed();
+
+        node
     }
 
     /// Consume an ordinary Widget/Flex recipe under this construction parent.
     /// Uses the same tree installation and checked capture as composition::mount.
     pub fn mount<R: crate::core::composition::Mount>(&mut self, recipe: R) -> Result<R::Output, crate::core::composition::MountError> {
-        crate::core::composition::mount(self.tree, self.parent_node, recipe)
+        let output = crate::core::composition::mount(self.tree, self.parent_node, recipe)?;
+        self.app.local_commands.reconstructed();
+
+        Ok(output)
     }
 }
 

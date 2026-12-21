@@ -179,6 +179,20 @@ The remaining rebuild-flag ceremony is a separate ergonomic cost. Removing
 it must preserve legacy behavior through a source-grounded contract; the
 unit-returning mount change does not claim to solve it.
 
+### 3.2 Local command settlement - binding scoped amendment (2026-12-21)
+
+[HAL-425F](SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
+uses existing flush_pending_actions for application reduction and causally
+required checked/editor projection. Screen::update is not called again inside
+input draining and is not the sole publisher of an effect needed before the
+next qualified input.
+
+Genuine eligible local work permits the ordinary retained traversal even if
+prior primary/ticker paint state was idle. Preserve INV-410-UPDATE's one call,
+base-before-modals order, construction decisions and precise retained effects.
+A logical command checkpoint does not force reconstruction, dirty Paint/Layout
+or establish command execution permission for a covered modal.
+
 ## 4. Lifecycle and nested composition
 
 Activation, visibility, attachment and ownership are separate facts.
@@ -240,6 +254,19 @@ Where the existing NavigationHost, overlay, focus and domain contracts apply,
 they remain authoritative. Ordinary non-navigation component composition is
 not forced into a navigation model. No second stack, authoritative current
 screen global or universal component navigation enum is added.
+
+### 4.4 Local command participation - binding scoped amendment (2026-12-21)
+
+HAL-425F binding uses the actual containing entry, composition window and
+concrete mount. Plain and deliberately nested components retain the explicit
+once-only forwarding required above. Framework pending discovery does not
+traverse arbitrary objects or create another App-managed Screen entry.
+
+Covered-modal intake is discoverable but suspended; its retained update
+cannot execute blocked commands. Reveal rechecks actual pending work through
+the existing owner. Actual root removal retires intake even if the Screen
+object survives; application subject retargeting is a separate explicit
+retire/fresh-binding operation. HAL-425F sections 9.2-9.5 own those policies.
 
 ## 5. Existing MWA and its precise boundary
 

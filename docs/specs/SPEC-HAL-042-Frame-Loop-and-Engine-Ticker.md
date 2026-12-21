@@ -491,6 +491,31 @@ If the window is **not** focused:
 
 ---
 
+### 6.9 Local command logical work - binding scoped amendment (2026-12-21)
+
+**INV-042-LOCAL-SETTLEMENT.** The local command intake adopted in
+[HAL-425F](SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
+participates at existing qualified input and Screen settlement checkpoints.
+It adds no frame phase, ticker, Timeline advance or per-window update loop.
+Each actual ordinary App attempt still begins its ticker/accounting once.
+
+Eligible command work or a completed logical settlement permits that attempt's
+one ordinary retained Update even when prior ticker/primary paint state was
+idle. This is not Paint/Layout dirtiness, Animation or a Forced render request.
+Use actual receiving-window eligibility and precise effect owners. Empty,
+stale, suspended or blocked work does not keep the loop active.
+
+Bounded eligible continuation uses the existing stable engine pacing owner.
+Preserve pending work arriving after a cutoff or during suspended compilation,
+and resume the original compiled attempt without rerunning its phases.
+Do not infer local work from the UI-thread loop's periodic sleep or add polling,
+a new timer, producer-controlled cadence or one render per message.
+
+This scoped amendment does not adopt the Draft/Proposed presentation or
+animation clauses elsewhere in this document. HAL-425F owns the concrete
+intake, budget, projection-refusal and input-tail policy; existing frame,
+input, layout and output owners remain authoritative.
+
 ## 7. Integration with Existing Systems
 
 ### 7.1 InputFusion (SPEC-HAL-036)

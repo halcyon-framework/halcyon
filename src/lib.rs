@@ -29,6 +29,7 @@ mod tests;
 pub mod prelude {
     pub use crate::{
         core::{app::*, event::*, layout::*, math::*, scene::*, scheduler::*, text_engine::*, text_linebreaker::*, theme::*, widget::*, widget_tree::*},
+        model::local_commands::*,
         platform::{font_manager_text_engine::*, window::*},
         renderer::wgpu_renderer::*,
         utils::id::*,

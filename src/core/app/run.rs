@@ -245,7 +245,7 @@ impl App {
         {
             use winit::event::{Event, StartCause};
 
-            let event_loop_proxy = event_loop.create_proxy();
+            let event_loop_proxy = crate::platform::window::AppWakeProxy::new(event_loop.create_proxy());
             let mut initial = Some((self, screen, on_startup_error));
             let mut event_handler = None;
             #[allow(deprecated)]
@@ -273,7 +273,7 @@ impl App {
                         }
                     }
                     if let Some(handler) = event_handler.as_mut() {
-                        handler(AppLoopEvent::Native(event), Some(active));
+                        handler(AppLoopEvent::from_native(event), Some(active));
                     } else {
                         assert!(initial.is_none(), "macOS App must receive Init before other events");
                     }
@@ -300,7 +300,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             let platform_density = window_obj.scale_factor;
             let window = Arc::new(window_obj.winit_window);
-            let event_loop_proxy = event_loop.create_proxy();
+            let event_loop_proxy = crate::platform::window::AppWakeProxy::new(event_loop.create_proxy());
             #[cfg(target_arch = "wasm32")]
             let mut browser_loop = crate::platform::web::BrowserAppLoop::start(event_loop, window.id());
             #[cfg(target_arch = "wasm32")]
@@ -342,7 +342,7 @@ impl App {
                 #[allow(deprecated)]
                 event_loop
                     .run(move |event, active| {
-                        event_handler(AppLoopEvent::Native(event), Some(active));
+                        event_handler(AppLoopEvent::from_native(event), Some(active));
                     })
                     .unwrap();
             }
@@ -353,7 +353,7 @@ impl App {
         mut self,
         screen: S,
         window: std::sync::Arc<winit::window::Window>,
-        event_loop_proxy: winit::event_loop::EventLoopProxy<()>,
+        event_loop_proxy: crate::platform::window::AppWakeProxy,
         #[cfg(not(target_arch = "wasm32"))] mut platform_density: f32,
     ) -> Result<impl FnMut(AppLoopEvent, Option<&winit::event_loop::ActiveEventLoop>) + 'static, AppStartupError> {
         use crate::{
@@ -487,6 +487,10 @@ impl App {
             app_context.observe_system_color_scheme(scheme.into());
         }
         app_context.ui_waker = Some(ui_waker);
+        let command_wake = event_loop_proxy.clone();
+        app_context
+            .local_commands
+            .set_notifier(Rc::new(move |scope| command_wake.local_commands(scope)));
         #[cfg(not(target_arch = "wasm32"))]
         app_context.window_views.bind_native_primary();
         #[cfg(not(target_arch = "wasm32"))]
@@ -767,7 +771,6 @@ impl App {
         let mut linux_redraw_pending: bool = false;
         #[cfg(target_os = "linux")]
         let mut linux_frame_cost_ema_ms: Option<f64> = None;
-        #[cfg(not(target_os = "linux"))]
         let mut continuous_frame_pacer = ContinuousFramePacer::new(window.current_monitor().and_then(|monitor| monitor.refresh_rate_millihertz()));
 
         #[cfg(any(target_arch = "wasm32", test))]
@@ -775,9 +778,29 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         let browser_paste_wake = event_loop_proxy.clone();
         let event_handler = move |input: AppLoopEvent, active: Option<&winit::event_loop::ActiveEventLoop>| {
+            // A local notice is logical work, not an external/resource Forced wake.
+            // Record it before suspended-Compile custody can return early.
+            let input = match input {
+                AppLoopEvent::LocalCommands(scope) => {
+                    if app_root.context.local_commands.consume_notice(&scope) {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        native_redraw_admission.request_work();
+                        window.request_redraw();
+                    }
+
+                    AppLoopEvent::Native(WinitEvent::AboutToWait)
+                }
+                input @ AppLoopEvent::Native(WinitEvent::UserEvent(())) => {
+                    app_root.context.local_commands.dependency_recovered(None);
+
+                    input
+                }
+                input => input,
+            };
             #[cfg(target_arch = "wasm32")]
             let (event, browser_text) = match input {
                 AppLoopEvent::Native(event) => (event, None),
+                AppLoopEvent::LocalCommands(_) => unreachable!("local notice normalized above"),
                 AppLoopEvent::BrowserNative { event, text } => (event, Some(text)),
                 AppLoopEvent::BrowserChoice(reply) => {
                     if !app_root.context.exit_requested() {
@@ -965,7 +988,9 @@ impl App {
                 }
             };
             #[cfg(not(target_arch = "wasm32"))]
-            let AppLoopEvent::Native(event) = input;
+            let AppLoopEvent::Native(event) = input else {
+                unreachable!("native App event");
+            };
             let Some(elwt) = active else {
                 return;
             };
@@ -1176,7 +1201,7 @@ impl App {
             #[cfg(not(target_os = "linux"))]
             {
                 let now = Instant::now();
-                if let Some(target) = continuous_frame_pacer.deadline(now, animation_needed) {
+                if let Some(target) = continuous_frame_pacer.deadline(now, animation_needed || app_root.context.local_commands.has_work(None)) {
                     // A stable deadline must survive through AboutToWait.
                     // Replacing it on each callback would bypass the wait.
                     elwt.set_control_flow(ControlFlow::WaitUntil(target));
@@ -1192,6 +1217,8 @@ impl App {
                     } else {
                         elwt.set_control_flow(ControlFlow::Wait);
                     }
+                } else if let Some(deadline) = continuous_frame_pacer.deadline(Instant::now(), app_root.context.local_commands.has_work(None)) {
+                    elwt.set_control_flow(ControlFlow::WaitUntil(deadline));
                 } else {
                     elwt.set_control_flow(ControlFlow::Wait);
                 }
@@ -1218,6 +1245,16 @@ impl App {
             };
             let startup_frame =
                 (!primary_startup_complete || primary_inactive) && matches!(&event, WinitEvent::AboutToWait) && (pending_render || pending_resize.is_some());
+            // Logical continuation shares the existing App/display-rate pacer,
+            // including while first output is pending. It is not Forced Paint.
+            #[cfg(target_os = "linux")]
+            let local_pacer_eligible = !in_resize_burst;
+            #[cfg(not(target_os = "linux"))]
+            let local_pacer_eligible = true;
+            let local_frame = local_pacer_eligible
+                && matches!(&event, WinitEvent::AboutToWait)
+                && app_root.context.local_commands.has_work(None)
+                && continuous_frame_pacer.take_due(Instant::now(), true);
             #[cfg(target_arch = "wasm32")]
             let redraw_frame = primary_startup_complete
                 && matches!(
@@ -1362,7 +1399,7 @@ impl App {
                     ticker.notify_reason(FrameReason::Forced);
                     tracing::info!(target: "halcyon::core::app", frame_number, "iOS resumed; canonical frame requested");
                 }
-                _ if startup_frame || redraw_frame || browser_touch_frame => {
+                _ if startup_frame || redraw_frame || browser_touch_frame || local_frame => {
                     #[cfg(target_os = "ios")]
                     if ios_restore_target {
                         let size = window.inner_size();
@@ -1470,6 +1507,7 @@ impl App {
 
                     // SPEC-HAL-041/042: Canonical frame timing
                     let frame_time = ticker.begin_frame();
+                    let _local_command_attempt = app_root.context.local_commands.attempt();
                     #[cfg(not(target_arch = "wasm32"))]
                     tracing::debug!(target: "halcyon::native_redraw", ?redraw_origin, index = frame_time.frame_index, "common App frame admitted");
 
@@ -3646,6 +3684,7 @@ impl App {
                             || native_redraw_admission.has_pending_work()
                             || linux_continuous_redraw_latch
                             || event_router.continuous_frames_requested()
+                            || (in_resize_burst && app_root.context.local_commands.has_work(None))
                             || animation_needed;
 
                         // During resize burst, pace frames adaptively based on EMA frame cost
@@ -3690,7 +3729,8 @@ impl App {
                     #[cfg(not(target_os = "linux"))]
                     {
                         let continuous_input = event_router.continuous_frames_requested();
-                        let pacer_due = !continuous_input && continuous_frame_pacer.take_due(Instant::now(), animation_needed);
+                        let pacer_due = !continuous_input
+                            && continuous_frame_pacer.take_due(Instant::now(), animation_needed || app_root.context.local_commands.has_work(None));
                         if continuous_input || pacer_due {
                             #[cfg(not(target_arch = "wasm32"))]
                             native_redraw_admission.request_work();

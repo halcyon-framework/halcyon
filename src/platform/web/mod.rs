@@ -2,7 +2,7 @@
 
 use crate::{
     core::event_router::browser_paste::{PASTE_SCRATCH_UNITS, PasteRefusal, PasteTextBuffer, PasteTextPolicy, paste_chunk_end},
-    platform::window::AppLoopEvent,
+    platform::window::{AppLoopEvent, AppWakeEvent},
 };
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
@@ -112,9 +112,9 @@ pub(crate) fn read_paste_text(event: &web_sys::ClipboardEvent, policy: PasteText
 
 struct BrowserEventHandler<F>(F);
 
-impl<F> winit::application::ApplicationHandler<()> for BrowserEventHandler<F>
+impl<F> winit::application::ApplicationHandler<AppWakeEvent> for BrowserEventHandler<F>
 where
-    F: FnMut(Event<()>, &ActiveEventLoop),
+    F: FnMut(Event<AppWakeEvent>, &ActiveEventLoop),
 {
     fn new_events(&mut self, active: &ActiveEventLoop, cause: StartCause) {
         (self.0)(Event::NewEvents(cause), active);
@@ -128,7 +128,7 @@ where
         (self.0)(Event::DeviceEvent { device_id, event }, active);
     }
 
-    fn user_event(&mut self, active: &ActiveEventLoop, event: ()) {
+    fn user_event(&mut self, active: &ActiveEventLoop, event: AppWakeEvent) {
         (self.0)(Event::UserEvent(event), active);
     }
 
@@ -159,11 +159,11 @@ pub(crate) struct BrowserAppLoop {
     handler: Rc<RefCell<Option<Handler>>>,
     text:    Rc<RefCell<Option<BrowserTextBridge>>>,
     ready:   Option<JsFuture>,
-    proxy:   EventLoopProxy<()>,
+    proxy:   EventLoopProxy<AppWakeEvent>,
 }
 
 impl BrowserAppLoop {
-    pub(crate) fn start(event_loop: EventLoop<()>, primary: WindowId) -> Self {
+    pub(crate) fn start(event_loop: EventLoop<AppWakeEvent>, primary: WindowId) -> Self {
         let proxy = event_loop.create_proxy();
         let handler: Rc<RefCell<Option<Handler>>> = Rc::new(RefCell::new(None));
         let target = handler.clone();
@@ -180,7 +180,7 @@ impl BrowserAppLoop {
                 if let Some(text) = text.as_ref() {
                     text.begin_dispatch();
                 }
-                handler(AppLoopEvent::Native(event), Some(active));
+                handler(AppLoopEvent::from_native(event), Some(active));
                 drop(target);
                 if let Some(text) = text.as_ref() {
                     text.finish_dispatch();
@@ -224,7 +224,7 @@ impl BrowserAppLoop {
             _ => {}
         })));
         assert!(previous.is_none(), "App startup refusal precedes runtime installation");
-        if self.proxy.send_event(()).is_err() {
+        if self.proxy.send_event(AppWakeEvent::External).is_err() {
             self.handler.replace(None);
         }
     }
@@ -248,7 +248,7 @@ impl BrowserAppLoop {
             handler(event, active);
         })));
         assert!(previous.is_none(), "browser runtime is installed exactly once");
-        self.proxy.send_event(()).expect("browser activation wake failed");
+        self.proxy.send_event(AppWakeEvent::External).expect("browser activation wake failed");
         Ok(())
     }
 }

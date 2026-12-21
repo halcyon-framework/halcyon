@@ -20,6 +20,7 @@ use winit::{
 /// Private ordinary-App transport; browser Paste retains its trusted source type.
 pub(crate) enum AppLoopEvent {
     Native(winit::event::Event<()>),
+    LocalCommands(std::sync::Weak<()>),
     #[cfg(target_arch = "wasm32")]
     BrowserNative {
         event: winit::event::Event<()>,
@@ -46,6 +47,38 @@ pub(crate) enum AppLoopEvent {
         window: winit::window::WindowId,
         event:  web_sys::ClipboardEvent,
     },
+}
+
+/// Private App transport. Public low-level unit-event factories remain unchanged.
+#[derive(Debug)]
+pub(crate) enum AppWakeEvent {
+    External,
+    LocalCommands(std::sync::Weak<()>),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct AppWakeProxy(winit::event_loop::EventLoopProxy<AppWakeEvent>);
+
+impl AppWakeProxy {
+    pub(crate) fn new(proxy: winit::event_loop::EventLoopProxy<AppWakeEvent>) -> Self {
+        Self(proxy)
+    }
+    pub(crate) fn send_event(&self, _: ()) -> Result<(), ()> {
+        self.0.send_event(AppWakeEvent::External).map_err(|_| ())
+    }
+    pub(crate) fn local_commands(&self, scope: std::sync::Weak<()>) -> bool {
+        self.0.send_event(AppWakeEvent::LocalCommands(scope)).is_ok()
+    }
+}
+
+impl AppLoopEvent {
+    pub(crate) fn from_native(event: winit::event::Event<AppWakeEvent>) -> Self {
+        match event {
+            winit::event::Event::UserEvent(AppWakeEvent::External) => Self::Native(winit::event::Event::UserEvent(())),
+            winit::event::Event::UserEvent(AppWakeEvent::LocalCommands(scope)) => Self::LocalCommands(scope),
+            other => Self::Native(other.map_nonuser_event().expect("non-user App event")),
+        }
+    }
 }
 
 /// Application window — OS transport binding only.
@@ -115,8 +148,8 @@ impl Window {
         )
     }
 
-    pub(crate) fn with_endpoint_and_fullscreen(
-        event_loop: &EventLoop<()>,
+    pub(crate) fn with_endpoint_and_fullscreen<T: 'static>(
+        event_loop: &EventLoop<T>,
         title: &str,
         width: u32,
         height: u32,
@@ -884,8 +917,13 @@ fn event_loop_builder() -> winit::event_loop::EventLoopBuilder<()> {
 
 /// HAL333 §7: ordinary App owns the mediated menu from startup. The public
 /// low-level event-loop factory retains winit's original platform defaults.
-pub(crate) fn create_app_event_loop() -> EventLoop<()> {
-    let mut builder = event_loop_builder();
+pub(crate) fn create_app_event_loop() -> EventLoop<AppWakeEvent> {
+    let mut builder = EventLoop::<AppWakeEvent>::with_user_event();
+    #[cfg(target_os = "windows")]
+    {
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+        builder.with_any_thread(true);
+    }
     #[cfg(target_os = "macos")]
     {
         use winit::platform::macos::EventLoopBuilderExtMacOS;

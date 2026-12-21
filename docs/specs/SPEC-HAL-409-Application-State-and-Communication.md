@@ -420,6 +420,20 @@ destination eligibility at delivery. No synchronous recursion into routing,
 layout, painting or a closed/replacement window. A live window alone does not
 make its retired component/session an eligible recipient.
 
+### 6.2 Ordinary local commands - binding scoped amendment (2026-12-21)
+
+[HAL-425F](SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
+adopts the ordinary local command receiver/emitter expression at the existing
+Screen settlement boundary. Its concrete mount/owner binding, bounded charge,
+work budget, refusal receipts and continuation are canonical there.
+FormBinder retains latest-value transfer, while SignalBus retains its distinct
+transport and overflow policy. Neither is silently converted into this intake.
+
+Preceding owned editor values settle before a dependent local command. Required
+checked/editor projection settles before later dependent input; domain
+application alone is insufficient. Preserve actual composite-editor admission,
+and never repeat a delivered domain command to retry projection.
+
 ## 7. Drafts, schema change and shared views
 
 A draft retains its subject, base revision, relevant schema and explicit owner.
@@ -577,6 +591,11 @@ Retirement also covers hiding/closing the inspector, removed subjects and
 Screen teardown. Reopening the same TaskId creates fresh binding storage.
 The host's list focus may change while the inspector stays pinned; this
 does not retarget the form or its pending values.
+
+When that form owns a HAL-425F command intake, explicitly retire the old
+subject's scope and bind a fresh one under section 9.2 of that SPEC. Existing
+outer mount survival does not redirect an old emitter. Intake retirement does
+not replace the actual field/editor removal and cleanup required above.
 
 ### 10.4 Phase, invalidation and qualification
 

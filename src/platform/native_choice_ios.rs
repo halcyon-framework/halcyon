@@ -20,7 +20,6 @@ use std::{
     rc::Rc,
 };
 use winit::{
-    event_loop::EventLoopProxy,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::Window,
 };
@@ -29,7 +28,7 @@ struct PickerData {
     picker:   Retained<UIPickerView>,
     request:  ChoiceRequest,
     reply:    Rc<RefCell<Option<ChoiceReply>>>,
-    wake:     EventLoopProxy<()>,
+    wake:     crate::platform::window::AppWakeProxy,
     terminal: Cell<bool>,
 }
 
@@ -140,11 +139,11 @@ struct Presentation {
 pub(crate) struct NativeChoiceHost {
     active: Option<Presentation>,
     reply:  Rc<RefCell<Option<ChoiceReply>>>,
-    wake:   EventLoopProxy<()>,
+    wake:   crate::platform::window::AppWakeProxy,
 }
 
 impl NativeChoiceHost {
-    pub(crate) fn new(wake: EventLoopProxy<()>) -> Self {
+    pub(crate) fn new(wake: crate::platform::window::AppWakeProxy) -> Self {
         Self {
             active: None,
             reply: Rc::default(),

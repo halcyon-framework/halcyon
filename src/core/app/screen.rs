@@ -184,9 +184,11 @@ pub trait Screen {
 
     /// Flush pending actions after widget tree routing, before build_scene.
     ///
-    /// Called once per frame after all events have been routed through the widget tree.
-    /// Use this to poll pending actions from widgets and apply them to models,
-    /// ensuring same-frame application of discrete actions (e.g., auto-size).
+    /// Called at the existing post-route settlement cut and, when needed, before
+    /// a later qualified input envelope. Several lawful checkpoints may occur in
+    /// one frame; this hook is not an extra `Screen::update` traversal.
+    /// Take owned values, settle local commands and complete required checked
+    /// projection here before later dependent input (HAL-425F).
     ///
     /// This runs after route_input_event but before build_scene, so any model
     /// changes made here will be reflected in the same frame's render.
@@ -259,6 +261,7 @@ pub trait Screen {
 pub(crate) struct ScreenEntry {
     pub(super) screen:          Box<dyn Screen>,
     pub(super) action_lifetime: crate::runtime::actions::ActionLifetime,
+    pub(super) local_commands:  std::rc::Rc<super::local_commands::EntryIdentity>,
     pub(super) needs_rebuild:   bool,
     /// The NodeId of this screen's mounted root widget (if any).
     /// Used for per-screen conditional rebuild: we remove only this node
@@ -272,6 +275,7 @@ impl ScreenEntry {
         Self {
             screen,
             action_lifetime: crate::runtime::actions::ActionLifetime::new(),
+            local_commands: super::local_commands::EntryIdentity::new(),
             // New screens always need initial build
             needs_rebuild: true,
             // No mounted widget yet
@@ -316,12 +320,20 @@ impl ScreenStack {
 
     /// Push a new screen onto the stack.
     pub fn push(&mut self, screen: Box<dyn Screen>) {
+        if let Some(entry) = self.stack.last() {
+            entry.local_commands.set_active(false);
+        }
         self.stack.push(ScreenEntry::new(screen));
     }
 
     /// Pop the top screen from the stack.
     pub fn pop(&mut self) -> Option<Box<dyn Screen>> {
-        self.stack.pop().map(|e| e.screen)
+        let screen = self.stack.pop().map(|e| e.screen);
+        if let Some(entry) = self.stack.last() {
+            entry.local_commands.set_active(true);
+        }
+
+        screen
     }
 
     /// Replace the top screen with a new one.
@@ -409,6 +421,9 @@ impl ModalStack {
     ///
     /// Note: AppRoot::open_modal wraps this with lifecycle calls.
     pub fn open(&mut self, modal: Box<dyn Screen>) {
+        if let Some(entry) = self.stack.last() {
+            entry.local_commands.set_active(false);
+        }
         self.stack.push(ScreenEntry::new(modal));
     }
 
@@ -424,7 +439,12 @@ impl ModalStack {
     ///
     /// Stage 6: Returns the modal so AppRoot can call on_leave.
     pub fn close_top(&mut self) -> Option<Box<dyn Screen>> {
-        self.stack.pop().map(|e| e.screen)
+        let screen = self.stack.pop().map(|e| e.screen);
+        if let Some(entry) = self.stack.last() {
+            entry.local_commands.set_active(true);
+        }
+
+        screen
     }
 
     /// SPEC-HAL-018 Stage 12: Pop the top entry (modal + rebuild flag).

@@ -37,6 +37,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
     let mut constraints = config.initial_constraints;
 
     let mut ticker = EngineTicker::new(Instant::now());
+    let mut local_command_pacer = ContinuousFramePacer::default();
     let mut input_fusion = InputFusion::new();
     let mut event_router = EventRouter::new();
     // SPEC-HAL-046: High-frequency scheduler for animations/charts
@@ -115,6 +116,10 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             match input_rx.try_recv() {
                 Ok(raw_event) => {
                     had_input = true;
+                    if raw_event.window_id() == WindowId::PRIMARY {
+                        app_root.observe_local_command_input();
+                    }
+
                     // SPEC-HAL-044: Handle resize events to update constraints
                     if let RawInputEvent::Resize { width, height, .. } = &raw_event {
                         constraints = Constraints::loose(Size::new(*width, *height));
@@ -170,6 +175,13 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         }
 
         // 2. Determine frame reason
+        if !had_input && app_root.context.local_commands.has_work(None) && !local_command_pacer.take_due(Instant::now(), true) {
+            // Reuse the loop's existing idle wait and the common stable pacer;
+            // queued commands do not invent animation or a Forced render reason.
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            continue;
+        }
+
         if had_input {
             ticker.notify_reason(FrameReason::Input);
         }
@@ -177,6 +189,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         // SPEC-HAL-041: begin_frame() is the ONLY place that calls Instant::now()
         // All timing below uses frame_time.now exclusively
         let frame_time = ticker.begin_frame();
+        let _local_command_attempt = app_root.context.local_commands.attempt();
 
         // SPEC-HAL-133: Begin linked scroll frame (clears seen tokens)
         scroll_link.begin_frame();
@@ -272,7 +285,10 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             app_root.observe_action_window(interaction_domains.active_window());
             app_root.observe_action_route(&widget_tree, interaction_domains.primary_state());
             app_root.publish_action_exposures(&mut widget_tree);
-            if app_root.has_pending_semantic_actions(&widget_tree) {
+            if app_root.has_pending_semantic_actions(&widget_tree)
+                || app_root.has_pending_local_commands()
+                || (!availability_intake.as_slice().is_empty() && app_root.local_command_input_fence() != local_commands::InputFence::Ready)
+            {
                 app_root.flush_pending_actions_with_composite_editors(
                     &mut widget_tree,
                     &mut event_router,
@@ -284,6 +300,33 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             let Some(qualified) = next_qualified_widget_input(&widget_tree, &mut availability_intake, &mut fused_events) else {
                 break;
             };
+
+            let event_window_id = qualified.event().window_id();
+            let relative_facts = interaction_domains
+                .domain_for_window(event_window_id)
+                .map(|interaction_domain_id| RelativePointerWindowFacts {
+                    window_id: event_window_id,
+                    interaction_domain_id,
+                    focused_window_id: interaction_domains.active_window(),
+                    client_bounds: compositor.viewport(),
+                });
+
+            match local_command_admit_input(
+                &app_root,
+                &mut widget_tree,
+                &mut event_router,
+                interaction_domains.primary_state_mut(),
+                text_engine.as_mut(),
+                &mut input_fusion,
+                relative_facts,
+                &qualified,
+                &mut fused_events,
+            ) {
+                local_commands::InputFence::Ready => {}
+                local_commands::InputFence::BudgetPending => continue,
+                local_commands::InputFence::ProjectionRefused => continue,
+            }
+
             publish_ui_cursor(
                 cursor_output.as_ref(),
                 &mut event_router,
@@ -328,15 +371,6 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 continue;
             }
 
-            let event_window_id = event.window_id();
-            let relative_facts = interaction_domains
-                .domain_for_window(event_window_id)
-                .map(|interaction_domain_id| RelativePointerWindowFacts {
-                    window_id: event_window_id,
-                    interaction_domain_id,
-                    focused_window_id: interaction_domains.active_window(),
-                    client_bounds: compositor.viewport(),
-                });
             if let FusedInputEvent::FocusChanged { window_id, focused: false, .. } = &event {
                 if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
                     event_router.cancel_active_relative_with_tree(&mut widget_tree, state, RelativePointerCancellationReason::FocusLost, None);

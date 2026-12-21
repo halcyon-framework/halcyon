@@ -13,6 +13,7 @@ pub mod default_selection_resolver;
 pub mod dialog;
 pub mod dropdown_menu;
 pub mod form_binder;
+pub mod local_commands;
 pub mod menu_item;
 pub mod menu_model;
 pub mod menu_surface;

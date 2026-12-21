@@ -843,7 +843,7 @@ pub(super) fn admit_retained_windows(
     coordinator: &crate::core::navigation_application::NavigationApplicationCoordinator,
     bindings: &crate::core::frame_projection_binding_registry::FrameProjectionBindingRegistry,
     children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>,
-    image_wake: Option<winit::event_loop::EventLoopProxy<()>>,
+    image_wake: Option<crate::platform::window::AppWakeProxy>,
 ) {
     use crate::core::frame_projection_binding_registry::{FrameProjectionAuthorityAccess, FrameProjectionBinding, ScreenHostProjectionKey};
     while let Some(request) = take_window_open_request(root) {

@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.288.0-beta] - 2026-12-21
+
+- Add ordinary instance-local typed commands with weak emitters, exact Screen/component mount binding, bounded storage and shared window budgets. Settle commands and required checked editor/readout projection before dependent input, with explicit refusal, retirement and paced continuation through the existing App and UI-thread owners. Hello World and the local-commands example use the public path without application-written pending queues.
+
 - Let live retained secondary windows admit the common App frame directly from their native redraw, coalescing already-consumed peer callbacks while preserving current target metrics, shared phases and later work.
 
 ## [0.287.2-beta] - 2026-12-20
