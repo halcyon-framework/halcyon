@@ -164,7 +164,7 @@ impl RowComparator for NullComparator {
 /// SPEC-HAL-171 INVARIANT-SORT-3: Given same inputs, output is deterministic.
 /// SPEC-HAL-171 INVARIANT-SORT-4: RowIds are not changed, only order.
 ///
-/// Returns a Vec<usize> of row indices in sorted order.
+/// Returns a `Vec<usize>` of row indices in sorted order.
 pub fn compute_sorted_order<C: RowComparator + ?Sized>(row_count: usize, sort_state: &SortState, comparator: &C) -> Vec<usize> {
     // Start with natural order
     let mut indices: Vec<usize> = (0..row_count).collect();

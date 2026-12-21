@@ -1182,7 +1182,7 @@ impl SoftWrapGrid {
     /// Build a SoftWrapGrid from cluster boundaries.
     ///
     /// Rules:
-    /// - A new visual line begins whenever boundaries[i].line_index changes
+    /// - A new visual line begins whenever `boundaries[i].line_index` changes
     /// - End of visual line = last cluster with that line_index
     /// - Sentinel belongs to last visual line
     pub fn from_boundaries(boundaries: &[ClusterBoundary]) -> Self {

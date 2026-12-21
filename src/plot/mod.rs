@@ -598,8 +598,10 @@ pub struct Plot {
 
     /// Shared render pool.
     render_pool:            Option<Arc<PlotRenderPool>>,
-    /// Renderer wrapped in Arc<Mutex> for pool access.
+
+    /// Renderer wrapped in `Arc<Mutex>` for pool access.
     renderer:               Option<Arc<Mutex<PlotRenderer>>>,
+
     /// Target-dependent resource identity supplied by SPEC-HAL-266A preparation.
     target_state:           Option<PlotTargetState>,
     /// Texture identity currently safe for Image emission.

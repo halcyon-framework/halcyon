@@ -149,7 +149,7 @@ impl RadioGroup {
 
     /// SPEC-HAL-207: Configure binding for change store emission.
     ///
-    /// On selection change, emits the new selected RadioId (as Option<u32>) into the change store.
+    /// On selection change, emits the new selected RadioId (as `Option<u32>`) into the change store.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));

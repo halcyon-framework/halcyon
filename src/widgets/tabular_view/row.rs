@@ -158,7 +158,7 @@ pub enum RowRealizationState {
 /// SPEC-HAL-167: The Body Domain owns row realization lifecycle.
 ///
 /// Composes RowHeights (engine-grade height oracle) with widget-only
-/// identity registry (rows: Vec<RowId>).
+/// identity registry (rows: `Vec<RowId>`).
 ///
 /// INV-ROWMODEL-SYNC: `self.rows.len() == self.heights.len()` must hold
 /// at all times. Enforced by debug_assert in every public method.

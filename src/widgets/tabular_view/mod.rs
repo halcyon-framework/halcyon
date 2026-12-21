@@ -449,7 +449,7 @@ pub struct TabularSubstrate {
     virtualization: Box<dyn crate::engines::virtualization::VirtualizationStrategy>,
 
     /// Single-use cached visible range from VirtualizationEngine.
-    /// INV-VZ-30: Represented as Option<VisibleRangeToken>.
+    /// INV-VZ-30: Represented as `Option<VisibleRangeToken>`.
     /// INV-VZ-31: Consumed exactly once via take() in prepare_evaluation.
     /// INV-VZ-33: Layout path never produces a token.
     visible_range: Option<VisibleRangeToken>,

@@ -846,14 +846,14 @@ impl Default for HierarchicalTabularSubstrate {
     }
 }
 
-/// OrderedIndex<u64> impl for HTS — selection oracle using node_id as key.
+/// `OrderedIndex<u64>` impl for HTS — selection oracle using node_id as key.
 ///
 /// Ordering source: `topology.sorted_indices()` — same ordering used by
 /// `visible_rows_with_total()` (full projection, not viewport-windowed).
 ///
 /// All trait methods are allocation-free:
 /// - `len()`: slice len
-/// - `key_at()`: two array lookups (sorted_indices[index] → node_id)
+/// - `key_at()`: two array lookups (`sorted_indices[index]` → node_id)
 /// - `index_of()`: HashMap O(1) for physical index, then O(n) linear scan
 ///   of sorted_indices for sorted position (no reverse map exists; same
 ///   fallback pattern as ListView's RowHeights impl)

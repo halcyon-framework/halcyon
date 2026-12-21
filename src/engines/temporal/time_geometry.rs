@@ -156,14 +156,19 @@ pub struct HeaderTier {
 /// INV-335-G5: computed once per frame; all consumers share one instance.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimeGeometryResolution {
+    /// Visible time interval represented by this shared per-frame resolution.
     pub visible_range: TimeRange,
-    /// tiers[0] = coarse (top), tiers[1] = fine (bottom). INV-335-G6.
+
+    /// `tiers[0]` = coarse (top), `tiers[1]` = fine (bottom). INV-335-G6.
     pub tiers:         Vec<HeaderTier>,
-    /// x of fine-unit boundaries within [0, viewport_width].
+
+    /// x of fine-unit boundaries within `[0, viewport_width]`.
     pub gridlines:     Vec<f32>,
+
     /// x-spans (start, end) where the default calendar is non-working,
     /// merged where contiguous and clamped to the viewport.
     pub non_working:   Vec<(f32, f32)>,
+
     /// x of the application-fed `now`, if inside the viewport.
     pub now_x:         Option<f32>,
 }

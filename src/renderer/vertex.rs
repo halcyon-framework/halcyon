@@ -189,8 +189,8 @@ impl BakedVertex {
 /// SPEC-HAL-085: RectVertex is a minimal Path B variant.
 ///
 /// Uses only position and color (no UV, no extra), matching rect.wgsl:
-/// - location(0): position vec2<f32>
-/// - location(1): color vec4<f32>
+/// - location(0): position `vec2<f32>`
+/// - location(1): color `vec4<f32>`
 ///
 /// This is valid Path B usage - pipelines may use subsets of BakedVertex
 /// when extra fields are not needed.
@@ -203,14 +203,19 @@ pub type RectVertex = crate::renderer::draw_plan::RectVertex;
 /// SPEC-HAL-263: Pre-expanded vertex for image quads.
 ///
 /// Matches image.wgsl VertexInput:
-/// - location(0): position vec2<f32>  (Absolute Logical coords)
-/// - location(1): uv vec2<f32>        (texture coordinates)
-/// - location(2): color vec4<f32>     (straight-linear tint RGBA)
+/// - location(0): position `vec2<f32>`  (Absolute Logical coords)
+/// - location(1): uv `vec2<f32>`        (texture coordinates)
+/// - location(2): color `vec4<f32>`     (straight-linear tint RGBA)
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct ImageVertex {
+    /// Vertex position in Absolute Logical coordinates.
     pub position: [f32; 2],
+
+    /// Texture coordinates consumed by the image shader.
     pub uv:       [f32; 2],
+
+    /// Straight-linear RGBA tint.
     pub color:    [f32; 4],
 }
 

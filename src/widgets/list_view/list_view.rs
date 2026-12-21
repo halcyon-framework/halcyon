@@ -621,8 +621,8 @@ impl<S: DataSource> ListView<S> {
     ///
     /// ## Child Order
     ///
-    /// - children[0]: ScrollArea (body, required)
-    /// - children[1]: ListViewFooter (required for resize completeness)
+    /// - `children[0]`: ScrollArea (body, required)
+    /// - `children[1]`: ListViewFooter (required for resize completeness)
     ///
     /// # Panics
     /// Panics if called more than once.

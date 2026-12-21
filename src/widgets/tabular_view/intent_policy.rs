@@ -233,7 +233,7 @@ impl TabularIntentPolicy {
     /// Interpret a semantic input event into zero or more tabular intents.
     ///
     /// SPEC-HAL-200 §8: Single interpretation entry point.
-    /// Returns a Vec<TabularIntent>; a single input may produce multiple intents.
+    /// Returns a `Vec<TabularIntent>`; a single input may produce multiple intents.
     ///
     /// INV-INTENT-PURE-1: This method is a pure function. It reads input and
     /// context, returns intents, and mutates nothing.

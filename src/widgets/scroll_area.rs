@@ -407,7 +407,7 @@ impl ScrollArea {
 
     /// SPEC-HAL-319: Standalone empty ScrollArea for runtime composition.
     /// Renders an empty viewport without requiring content wiring.
-    /// The Deferred<content> stays unset; layout/paint short-circuit on
+    /// The `Deferred<content>` stays unset; layout/paint short-circuit on
     /// the `standalone_empty` flag rather than calling `content.get()`.
     pub fn empty() -> Self {
         let mut s = Self::new_unwired();

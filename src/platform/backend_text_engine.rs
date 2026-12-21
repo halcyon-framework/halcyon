@@ -1,4 +1,4 @@
-//! SPEC-HAL-047 + SPEC-HAL-065: BackendTextEngine<B> adapter.
+//! SPEC-HAL-047 + SPEC-HAL-065: `BackendTextEngine<B>` adapter.
 //!
 //! Wraps any `NativeFontBackend` to implement the existing `TextEngine` trait.
 //! Per SPEC-HAL-065, shaping is handled by TextShaper (rustybuzz), not the backend.
