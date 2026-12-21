@@ -995,6 +995,10 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     let b_surface = owners.compositor.create_surface(0, RectF::new(0.0, 0.0, 420.0, 230.0), SceneKey::BASE);
     renderer.register_headless_render_target(a_surface, (300, 180), 1.0).unwrap();
     renderer.register_headless_render_target(b_surface, (840, 460), 2.0).unwrap();
+    view.acquired_target = true;
+    assert!(!view.startup_complete);
+    assert!(retained_redraw_is_live(&owners.root, &owners.tree, &owners.domains, window, &view), "hidden startup retains its live attachment");
+    assert!(!retained_redraw_is_live(&owners.root, &owners.tree, &owners.domains, WindowId::PRIMARY, &view));
     let a_counts = Rc::new(RefCell::new(FrameCounts::default()));
     let b_counts = Rc::new(RefCell::new(FrameCounts::default()));
     let mut add = |host, counts| {
@@ -1187,9 +1191,14 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
         (a, b)
     };
     b_state.borrow_mut().startup_pending = true;
+    let mut redraw = NativeRedrawAdmission::default();
+    redraw.new_events();
+    assert!(redraw.can_enter(true), "the retained native origin admits the common frame");
+    redraw.consume();
     let (a, b) = frame(&mut owners, 420.0, true, false, Vec::new());
     assert!(a.scene.is_some() && b.scene.is_none());
     assert_eq!((a_counts.borrow().update, b_counts.borrow().update), (1, 1));
+    assert!(!redraw.can_enter(true), "redundant primary/secondary redraws do not repeat common phases");
     owners
         .root
         .context
@@ -1209,6 +1218,9 @@ fn window_attachment_tests_common_frame_has_independent_allocations_hits_and_qui
     assert_eq!(b_state.borrow().startup_signals, 1);
     assert!(!b_state.borrow().startup_pending);
     owners.tree.mark_paint_dirty(a_probe);
+    redraw.request_work();
+    assert!(redraw.can_enter(true), "the newly delivered signal is later work in the same batch");
+    redraw.consume();
     let (a, b) = frame(&mut owners, 420.0, true, false, Vec::new());
     assert!(a.scene.is_some() && b.scene.is_some());
     assert_eq!((a_counts.borrow().update, b_counts.borrow().update), (2, 2));

@@ -736,6 +736,37 @@ fn frame_interval_for_refresh_rate(refresh_rate_millihertz: Option<u32>) -> Dura
     Duration::from_nanos(nanos.max(1))
 }
 
+/// HAL-411 §4.5: one App admission cutoff for a native event batch.
+#[derive(Default)]
+pub(crate) struct NativeRedrawAdmission {
+    consumed_in_batch: bool,
+    work_after_cutoff: bool,
+}
+
+impl NativeRedrawAdmission {
+    pub(crate) fn new_events(&mut self) {
+        self.consumed_in_batch = false;
+    }
+
+    pub(crate) fn request_work(&mut self) {
+        self.work_after_cutoff = true;
+    }
+
+    #[cfg(any(test, target_os = "linux"))]
+    pub(crate) fn has_pending_work(&self) -> bool {
+        self.work_after_cutoff
+    }
+
+    pub(crate) fn can_enter(&self, live_origin: bool) -> bool {
+        live_origin && (!self.consumed_in_batch || self.work_after_cutoff)
+    }
+
+    pub(crate) fn consume(&mut self) {
+        self.consumed_in_batch = true;
+        self.work_after_cutoff = false;
+    }
+}
+
 /// Owns the stable platform deadline for continuous engine work.
 ///
 /// A deadline persists across event-loop callbacks. Recomputing `now + interval`
@@ -6189,6 +6220,8 @@ struct CompiledAppAttempt {
     build_scene_started:  Instant,
     compile_started:      Instant,
     draw_plan_us:         u128,
+    #[cfg(not(target_arch = "wasm32"))]
+    native_redraw_origin: Option<WindowId>,
 }
 
 impl CompiledAppAttempt {
@@ -6411,6 +6444,22 @@ fn finish_compiled_app_attempt(
         }
         if let Some(recorder) = &mut attempt.recorder {
             recorder.submitted_and_presented(surface_id);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(origin) = attempt.native_redraw_origin {
+            use std::io::Write;
+
+            if let Err(error) = writeln!(
+                std::io::stderr().lock(),
+                "HAL411 redraw_output origin={} attempt={} surface={} target={:?} submitted_and_presented=true",
+                origin.0,
+                attempt.id.sequence(),
+                surface_id.raw(),
+                renderer.custom_render_target_snapshot(surface_id)
+            ) {
+                tracing::warn!(?error, "native redraw output observation unavailable");
+            }
         }
     }
     let submit_us = submit_start.elapsed().as_micros();

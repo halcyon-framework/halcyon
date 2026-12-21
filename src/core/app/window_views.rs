@@ -2436,6 +2436,107 @@ fn with_native_window_input<R>(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) fn retained_redraw_is_live(root: &AppRoot, tree: &WidgetTree, domains: &InteractionDomains, window: WindowId, view: &NativeWindowView) -> bool {
+    // INV-411-REDRAW-ORIGIN: readiness and native visibility are not attachment identity.
+    if view.closing.is_some() || !view.acquired_target {
+        return false;
+    }
+
+    let (Some(composition), Some(host), Some(domain)) = (root.window_compositions.get(&window.0), view.acquired_host, view.acquired_domain) else {
+        return false;
+    };
+
+    composition.domain == domain
+        && domains.domain_for_window(window) == Some(domain)
+        && root.context.window_views.lifecycle.borrow().is_window_alive(window)
+        && tree
+            .node(host)
+            .is_some_and(|node| tree.concrete_mount(node.id).as_ref() == Some(&composition.host))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn refresh_retained_native_metrics(
+    child: &mut RuntimeChildWindow,
+    root: &mut AppRoot,
+    renderer: &mut WgpuRenderer,
+    compositor: &mut crate::compositor::Compositor,
+) -> bool {
+    // INV-411-REDRAW-CURRENT: observe the native target before coalescing its callback.
+    let density = child.window.scale_factor() as f32;
+    let size = child.window.inner_size();
+
+    if density == child.platform_density && size == child.physical_size {
+        return false;
+    }
+
+    apply_retained_native_metrics(child, density, size, root, renderer, compositor);
+
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_retained_native_metrics(
+    child: &mut RuntimeChildWindow,
+    density: f32,
+    size: winit::dpi::PhysicalSize<u32>,
+    root: &mut AppRoot,
+    renderer: &mut WgpuRenderer,
+    compositor: &mut crate::compositor::Compositor,
+) {
+    let view = child.retained.as_mut().expect("retained metrics owner");
+
+    let scale = match crate::utils::coords::effective_scale_factor(density, root.context.ui_scale.admitted().get()) {
+        Ok(scale) => scale,
+        Err(error) => {
+            begin_window_retirement(
+                &mut root.context,
+                child.window_id,
+                view,
+                Some(WindowViewFailure {
+                    kind:    WindowViewFailureKind::RenderTargetCreation,
+                    message: format!("target metrics: {error:?}"),
+                }),
+            );
+
+            return;
+        }
+    };
+    child.platform_density = density;
+    child.scale_factor = scale;
+    child.physical_size = size;
+    view.geometry_pending = true;
+    renderer.set_target_scale_factor(child.surface_id, scale, false);
+
+    if let Err(error) = renderer.resize_render_target(child.surface_id, (size.width, size.height)) {
+        begin_window_retirement(
+            &mut root.context,
+            child.window_id,
+            view,
+            Some(WindowViewFailure {
+                kind:    WindowViewFailureKind::RenderTargetCreation,
+                message: format!("{error:?}"),
+            }),
+        );
+
+        return;
+    }
+
+    let bounds = RectF::new(0.0, 0.0, size.width as f32 / scale, size.height as f32 / scale);
+    compositor.set_surface_bounds(child.surface_id, bounds);
+    root.context.ui_scale.set_target(
+        child.surface_id,
+        density,
+        (size.width, size.height),
+        scale,
+        if size.width == 0 || size.height == 0 {
+            UiScaleTargetOutput::Inactive
+        } else {
+            UiScaleTargetOutput::Pending
+        },
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn receive_retained_window_event(
     child: &mut RuntimeChildWindow,
@@ -2497,56 +2598,20 @@ pub(super) fn receive_retained_window_event(
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => *scale_factor as f32,
             _ => child.platform_density,
         };
-        let scale = match crate::utils::coords::effective_scale_factor(density, root.context.ui_scale.admitted().get()) {
-            Ok(scale) => scale,
-            Err(error) => {
-                begin_window_retirement(
-                    &mut root.context,
-                    child.window_id,
-                    view,
-                    Some(WindowViewFailure {
-                        kind:    WindowViewFailureKind::RenderTargetCreation,
-                        message: format!("target metrics: {error:?}"),
-                    }),
-                );
-                return;
-            }
-        };
         let size = match event {
             WindowEvent::Resized(size) => *size,
             _ => child.window.inner_size(),
         };
-        child.platform_density = density;
-        child.scale_factor = scale;
-        child.physical_size = size;
-        view.geometry_pending = true;
-        renderer.set_target_scale_factor(child.surface_id, scale, false);
-        if let Err(error) = renderer.resize_render_target(child.surface_id, (size.width, size.height)) {
-            begin_window_retirement(
-                &mut root.context,
-                child.window_id,
-                view,
-                Some(WindowViewFailure {
-                    kind:    WindowViewFailureKind::RenderTargetCreation,
-                    message: format!("{error:?}"),
-                }),
-            );
-            return;
-        }
-        let bounds = RectF::new(0.0, 0.0, size.width as f32 / scale, size.height as f32 / scale);
-        compositor.set_surface_bounds(child.surface_id, bounds);
-        root.context.ui_scale.set_target(
-            child.surface_id,
-            density,
-            (size.width, size.height),
-            scale,
-            if size.width == 0 || size.height == 0 {
-                UiScaleTargetOutput::Inactive
-            } else {
-                UiScaleTargetOutput::Pending
-            },
-        );
+
+        apply_retained_native_metrics(child, density, size, root, renderer, compositor);
     }
+
+    let view = child.retained.as_mut().expect("retained event owner");
+
+    if view.closing.is_some() {
+        return;
+    }
+
     if !view.startup_complete
         && !matches!(
             event,

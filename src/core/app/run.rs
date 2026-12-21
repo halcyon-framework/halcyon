@@ -740,6 +740,12 @@ impl App {
         // Single pending-render flag. Input event handlers set this; AboutToWait
         // translates it into at most one window.request_redraw() per vsync cadence.
         let mut pending_render: bool = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut native_redraw_admission = NativeRedrawAdmission::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut primary_redraw_observations = 0_u8;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut retained_redraw_observations = 0_u8;
         let mut suspended_app_compile: Option<SuspendedAppCompile> = None;
         let mut primary_startup_complete = false;
         #[cfg(target_os = "ios")]
@@ -963,6 +969,22 @@ impl App {
             let Some(elwt) = active else {
                 return;
             };
+
+            #[cfg(not(target_arch = "wasm32"))]
+            match &event {
+                WinitEvent::NewEvents(_) => native_redraw_admission.new_events(),
+                WinitEvent::WindowEvent {
+                    window_id,
+                    event: native_event,
+                } if !matches!(native_event, WinitWindowEvent::RedrawRequested)
+                    && (*window_id == window.id() || runtime_child_windows.contains_key(window_id)) =>
+                {
+                    native_redraw_admission.request_work();
+                }
+                WinitEvent::Resumed | WinitEvent::Suspended => native_redraw_admission.request_work(),
+                _ => {}
+            }
+
             #[cfg(target_arch = "wasm32")]
             let projected_touch_time = match &event {
                 WinitEvent::WindowEvent {
@@ -1196,7 +1218,8 @@ impl App {
             };
             let startup_frame =
                 (!primary_startup_complete || primary_inactive) && matches!(&event, WinitEvent::AboutToWait) && (pending_render || pending_resize.is_some());
-            let primary_redraw = primary_startup_complete
+            #[cfg(target_arch = "wasm32")]
+            let redraw_frame = primary_startup_complete
                 && matches!(
                     &event,
                     WinitEvent::WindowEvent {
@@ -1204,6 +1227,61 @@ impl App {
                         event: WinitWindowEvent::RedrawRequested,
                     } if *window_id == window.id()
                 );
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut redraw_origin = None;
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut redraw_metrics_pending = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            let redraw_frame =
+                if let WinitEvent::WindowEvent {
+                    window_id,
+                    event: WinitWindowEvent::RedrawRequested,
+                } = &event
+                {
+                    let shared_source = *window_id == window.id() || runtime_child_windows.get(window_id).is_some_and(|child| child.retained.is_some());
+
+                    if *window_id == window.id() && primary_startup_complete {
+                        let size = window.inner_size();
+                        let density = window.scale_factor() as f32;
+
+                        if size != primary_physical_size || density != platform_density {
+                            pending_resize = Some(size);
+                            pending_platform_density = Some(density);
+                            native_redraw_admission.request_work();
+                            ticker.notify_reason(FrameReason::Forced);
+                        }
+
+                        redraw_origin = Some(WindowId::PRIMARY);
+                        redraw_metrics_pending = pending_resize.is_some() || pending_platform_density.is_some();
+                    } else if let Some(child) = runtime_child_windows.get_mut(window_id)
+                        && child.retained.as_ref().is_some_and(|view| {
+                            super::window_views::retained_redraw_is_live(&app_root, &widget_tree, &interaction_domains, child.window_id, view)
+                        })
+                    {
+                        redraw_metrics_pending = child.retained.as_ref().is_some_and(|view| view.geometry_pending);
+
+                        if super::window_views::refresh_retained_native_metrics(child, &mut app_root, &mut renderer, &mut compositor) {
+                            redraw_metrics_pending = true;
+                            native_redraw_admission.request_work();
+                            ticker.notify_reason(FrameReason::Forced);
+                        }
+
+                        if child.retained.as_ref().is_some_and(|view| {
+                            super::window_views::retained_redraw_is_live(&app_root, &widget_tree, &interaction_domains, child.window_id, view)
+                        }) {
+                            redraw_origin = Some(child.window_id);
+                        }
+                    }
+
+                    // INV-411-REDRAW-COALESCING: consume a peer callback without an echo wake or another common traversal.
+                    if shared_source && !native_redraw_admission.can_enter(redraw_origin.is_some()) {
+                        return;
+                    }
+
+                    redraw_origin.is_some()
+                } else {
+                    false
+                };
             // Winit's Web request_redraw defers to a browser animation frame.
             // A trusted touch release instead enters this same App frame now,
             // so only its admitted editor Tap can open the host keyboard.
@@ -1284,7 +1362,7 @@ impl App {
                     ticker.notify_reason(FrameReason::Forced);
                     tracing::info!(target: "halcyon::core::app", frame_number, "iOS resumed; canonical frame requested");
                 }
-                _ if startup_frame || primary_redraw || browser_touch_frame => {
+                _ if startup_frame || redraw_frame || browser_touch_frame => {
                     #[cfg(target_os = "ios")]
                     if ios_restore_target {
                         let size = window.inner_size();
@@ -1326,6 +1404,9 @@ impl App {
                     // Adaptive pacing: track frame start for duration measurement
                     #[cfg(target_os = "linux")]
                     let frame_start = Instant::now();
+
+                    #[cfg(not(target_arch = "wasm32"))]
+                    native_redraw_admission.consume();
 
                     // Stage 42G: Reset continuous frames flag at start of each frame.
                     // INV-42G-3: Widgets must re-request if still needed.
@@ -1389,6 +1470,8 @@ impl App {
 
                     // SPEC-HAL-041/042: Canonical frame timing
                     let frame_time = ticker.begin_frame();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    tracing::debug!(target: "halcyon::native_redraw", ?redraw_origin, index = frame_time.frame_index, "common App frame admitted");
 
                     // SPEC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
                     // SPEC-HAL-146: Must hold Update authority for visual state mutations.
@@ -2147,6 +2230,8 @@ impl App {
                         ticker.notify_reason(FrameReason::Forced);
                         animation_needed = true;
                         pending_render = true;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        native_redraw_admission.request_work();
                     }
                     if should_throttle_native_frame(&ticker, frame_time.now, &widget_tree, app_root.active_root_node()) {
                         return;
@@ -2265,6 +2350,43 @@ impl App {
                     };
                     required_text_faults.retain_live_surfaces(|surface| compositor.surface_visibility(surface).is_some());
                     let attempt_id = frame_attempts.next();
+                    // Bound primary and retained observations separately; primary resize cannot exhaust the secondary budget.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let observed_redraw_origin = redraw_origin.filter(|origin| {
+                        if !redraw_metrics_pending {
+                            return false;
+                        }
+
+                        let observations = if *origin == WindowId::PRIMARY {
+                            &mut primary_redraw_observations
+                        } else {
+                            &mut retained_redraw_observations
+                        };
+
+                        if *observations >= 128 {
+                            return false;
+                        }
+
+                        *observations += 1;
+
+                        true
+                    });
+
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(origin) = observed_redraw_origin {
+                        use std::io::Write;
+
+                        if let Err(error) = writeln!(
+                            std::io::stderr().lock(),
+                            "HAL411 redraw_attempt origin={} attempt={} index={}",
+                            origin.0,
+                            attempt_id.sequence(),
+                            frame_time.frame_index
+                        ) {
+                            tracing::warn!(?error, "native redraw admission observation unavailable");
+                        }
+                    }
+
                     let mut frame_recorder = app_root
                         .context
                         .frame_realization_observer()
@@ -2379,6 +2501,8 @@ impl App {
                     // Pending resident roles gate only their own output/input.
                     if widget_tree.has_pending_composite_choice_work() {
                         pending_render = true;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        native_redraw_admission.request_work();
                         ticker.notify_reason(FrameReason::Forced);
                         #[cfg(target_arch = "wasm32")]
                         window.request_redraw();
@@ -2391,6 +2515,8 @@ impl App {
                     }
                     if !primary_geometry_ready {
                         pending_render = true;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        native_redraw_admission.request_work();
                         if !primary_startup_complete || primary_inactive {
                             if let Some(wake) = retained_scene_cache.image_wake.as_ref() {
                                 let _ = wake.send_event(());
@@ -2412,6 +2538,8 @@ impl App {
                     }
                     if scene_outcome.material_pending {
                         pending_render = true;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        native_redraw_admission.request_work();
                         window.request_redraw();
                         ticker.notify_reason(FrameReason::Forced);
                         app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Pending);
@@ -2555,6 +2683,8 @@ impl App {
                             // Actual staged registration/retirement work needs
                             // another ordinary frame, not animation or dirty Paint.
                             pending_render = true;
+                            #[cfg(not(target_arch = "wasm32"))]
+                            native_redraw_admission.request_work();
                             window.request_redraw();
                         }
                     }
@@ -2563,6 +2693,8 @@ impl App {
                         if let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) {
                             if view.cache.admit_sdf_materials_after_paint(&mut renderer, &widget_tree) {
                                 pending_render = true;
+                                #[cfg(not(target_arch = "wasm32"))]
+                                native_redraw_admission.request_work();
                                 window.request_redraw();
                             }
                             if view.tooltip.needs_tick()
@@ -2579,6 +2711,8 @@ impl App {
                         .any(|outcome| outcome.material_pending || outcome.needs_next_frame)
                     {
                         pending_render = true;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        native_redraw_admission.request_work();
                         window.request_redraw();
                     }
 
@@ -2802,6 +2936,8 @@ impl App {
                             build_scene_started: build_scene_start,
                             compile_started: compile_start,
                             draw_plan_us,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            native_redraw_origin: observed_redraw_origin,
                         };
                         compile_attempt.check_compile_outcome(&compiled, primary_startup_complete, base_surface_id);
                         match compiled {
@@ -2928,7 +3064,12 @@ impl App {
                             );
                             pending_render = true;
                             ticker.notify_reason(FrameReason::Input);
-                            window.request_redraw();
+                            if child.retained.as_ref().is_some_and(|view| view.closing.is_none()) {
+                                child.window.request_redraw();
+                            } else {
+                                window.request_redraw();
+                            }
+
                             return;
                         }
                         pending_render = true;
@@ -3272,6 +3413,8 @@ impl App {
                         last_cursor_pos = new_pos;
                         ticker.notify_reason(FrameReason::Input);
                         pending_render = true;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        native_redraw_admission.request_work();
 
                         #[cfg(target_os = "linux")]
                         {
@@ -3461,6 +3604,8 @@ impl App {
                     // Standard Quit has already been drained at native ingress.
                     // Wake-only ingress for resource dependency changes.
                     pending_render = true;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    native_redraw_admission.request_work();
                     ticker.notify_reason(FrameReason::Forced);
                     #[cfg(target_os = "ios")]
                     if let Some(reply) = ios_choice.take_reply() {
@@ -3497,8 +3642,11 @@ impl App {
                         }
 
                         // Compute needs_redraw including latched intent
-                        let needs_redraw =
-                            pending_resize.is_some() || linux_continuous_redraw_latch || event_router.continuous_frames_requested() || animation_needed;
+                        let needs_redraw = pending_resize.is_some()
+                            || native_redraw_admission.has_pending_work()
+                            || linux_continuous_redraw_latch
+                            || event_router.continuous_frames_requested()
+                            || animation_needed;
 
                         // During resize burst, pace frames adaptively based on EMA frame cost
                         if in_resize_burst {
@@ -3544,6 +3692,8 @@ impl App {
                         let continuous_input = event_router.continuous_frames_requested();
                         let pacer_due = !continuous_input && continuous_frame_pacer.take_due(Instant::now(), animation_needed);
                         if continuous_input || pacer_due {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            native_redraw_admission.request_work();
                             window.request_redraw();
                             tracing::trace!(target: "halcyon::native_layout_transition_pacer",
                                     event = "request", cause = if continuous_input { "continuous_input" } else { "pacer" },

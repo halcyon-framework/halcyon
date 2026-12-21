@@ -132,6 +132,7 @@ mod native_output {
             build_scene_started: now,
             compile_started: now,
             draw_plan_us: 0,
+            native_redraw_origin: None,
         }
     }
 

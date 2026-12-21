@@ -474,6 +474,18 @@ output and retained OS pixels are not evidence of fresh content or current
 input geometry. The implementation must preserve existing renderer/resource
 owners, not create a renderer or compositor per child.
 
+### 4.5 Native redraw admission — accepted scoped correction (2026-12-21)
+
+**INV-411-REDRAW-ORIGIN:** A native RedrawRequested for the primary or a live retained attachment may enter the same ordinary App frame owner. A retained attachment's callback must not require a future redraw callback from another window before its current allocation can be prepared and presented. The native source identifies an admitted attachment; it does not own another Timeline, Update traversal, G1 cutoff, Layout or renderer.
+
+**INV-411-REDRAW-COALESCING:** Native redraw callbacks do not create independent per-window frame cadence. The App owner coalesces callbacks for work already consumed by the same native event batch and admission cutoff. A peer callback with no intervening admitted work must not advance Timeline, repeat common phases or manufacture Input demand merely because it names another window. Genuine input, lifecycle, geometry or dependency work after that cutoff remains eligible for the next ordinary frame, including work arriving within the same native batch. NewEvents identifies the existing native batch; this adds no timer, polling loop or scheduler.
+
+**INV-411-REDRAW-CURRENT:** Before deciding that a native target's redraw is already satisfied, use the existing attachment identity and current native metrics observation. New resize/scale evidence cannot be dismissed because an earlier frame used an old allocation. Preserve HAL-024/HAL-411 allocation qualification and the existing zero-area, unavailable-target, startup and retirement rules. A hidden retained startup target is not rejected merely because its first qualifying presentation has not occurred.
+
+The existing App-owned input/dependency/continuation demand and display-rate pacer remain authoritative. Consume only demand admitted at the current cutoff; later work is not lost when an earlier callback finishes. Preserve suspended-compile custody and resume its original attempt rather than reentering common phases. Closing or foreign targets cannot supply a fresh live attachment; their retirement/progress uses the existing lawful wake path. A coalesced redraw adds no primary wake and no artificial frame reason.
+
+Qualification exercises a retained target as the native frame origin, redundant primary/peer redraws without new work, genuine new work after the cutoff, current changed metrics, hidden secondary startup and retirement, while retaining one common Timeline/Update/G1/Layout and independent target output. Native resize claims require the ordinary two-window consumer and observed output; structural tests do not establish physical input or scanout.
+
 ## 5. Interaction, projection and navigation boundaries
 
 Each new retained window has its own existing InteractionDomainState, registered

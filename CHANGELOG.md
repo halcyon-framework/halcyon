@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Let live retained secondary windows admit the common App frame directly from their native redraw, coalescing already-consumed peer callbacks while preserving current target metrics, shared phases and later work.
+
 ## [0.287.2-beta] - 2026-12-20
 
 - Simplify Hello World's retained Screen lifecycle and intrinsic layout while preserving every counted callback and projecting the count through checked Label access at post-route settlement. Clarify the live tree available at that boundary.

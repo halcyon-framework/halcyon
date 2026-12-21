@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn native_redraw_coalesces_only_consumed_batch_work_and_preserves_a_later_cutoff() {
+    let mut admission = NativeRedrawAdmission::default();
+    let start = Instant::now();
+    let mut ticker = EngineTicker::new(start);
+
+    admission.new_events();
+    assert!(!admission.can_enter(false), "a foreign/retired origin cannot consume live work");
+    assert!(admission.can_enter(true));
+    assert!(admission.can_enter(true), "observation does not consume admission");
+    admission.consume();
+    let first = ticker.begin_frame_at(start);
+    assert!(!admission.can_enter(true), "primary and peer echoes share the consumed cutoff");
+
+    admission.request_work();
+    assert!(admission.has_pending_work());
+    assert!(!admission.can_enter(false));
+    assert!(admission.can_enter(true), "real work after the cutoff reopens this same batch");
+    admission.consume();
+    let next = ticker.begin_frame_at(start + Duration::from_millis(1));
+    assert!(!admission.has_pending_work());
+    assert_eq!(next.frame_index, first.frame_index + 1);
+    assert!(!admission.can_enter(true));
+
+    admission.request_work();
+    admission.new_events();
+    assert!(admission.can_enter(true), "the next native batch preserves pending continuation");
+    admission.consume();
+    assert!(!admission.can_enter(true));
+    admission.new_events();
+    assert!(admission.can_enter(true), "native redraw is not a permanent per-window latch");
+}
+
+#[test]
 fn theme_menu_system_policy_preserves_unknown_and_explicit_authority() {
     let mut light = Theme::light();
     light.geometry.color_picker.swatch_width = 31.0;
