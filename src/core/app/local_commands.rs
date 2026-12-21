@@ -684,11 +684,48 @@ pub(super) enum InputFence {
     ProjectionRefused,
 }
 
+#[deny(missing_docs, rustdoc::broken_intra_doc_links)]
 impl ScreenFrameContext<'_> {
+    /// Bind an intake to the actual containing Screen mount and return its weak emitter.
+    ///
+    /// The framework must be invoking construction or settlement for this entry
+    /// and tree. During Screen construction the default mount may remain pending
+    /// until the actual root is inserted: the emitter can accept bounded work,
+    /// but execution awaits finalization. A manually assembled context does not
+    /// establish an owner. No native window handle or application identity tracking
+    /// is required. Binding after retirement/replacement creates a fresh scope;
+    /// old emitters remain retired and application subject changes stay explicit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LocalCommandBindError::NoOwner`] without an actual containing
+    /// call, [`LocalCommandBindError::WrongPhase`] during Layout/Paint, or
+    /// [`LocalCommandBindError::MountUnavailable`] without the required concrete
+    /// mount. A live binding to this entry returns
+    /// [`LocalCommandBindError::AlreadyBound`]; a foreign tree or binding returns
+    /// [`LocalCommandBindError::WrongOwner`].
     pub fn bind_local_commands<C: 'static>(&mut self, receiver: &mut LocalCommands<C>) -> Result<LocalCommandEmitter<C>, LocalCommandBindError> {
         self.app.local_commands.bind::<C, crate::widgets::label::Label>(receiver, self.tree, None)
     }
 
+    /// Bind a component intake to its checked concrete anchor within this Screen entry.
+    ///
+    /// Use the component's ordinary mounted handle, not a guessed node/window
+    /// identity. During framework-owned construction the anchor must belong to
+    /// the newly constructed subtree; during settlement it must belong to this
+    /// actual containing root. The containing owner explicitly forwards the
+    /// component's settlement. Anchor removal retires emission immediately.
+    /// A retired/replaced scope can be freshly bound; old emitters never follow it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LocalCommandBindError::Anchor`] with the original checked-handle
+    /// failure, or [`LocalCommandBindError::WrongOwner`] for a foreign tree,
+    /// subtree or live binding. [`LocalCommandBindError::AlreadyBound`] rejects
+    /// rebinding a live receiver to this entry. [`LocalCommandBindError::NoOwner`],
+    /// [`LocalCommandBindError::WrongPhase`] and
+    /// [`LocalCommandBindError::MountUnavailable`] identify absent call evidence,
+    /// Layout/Paint or unavailable concrete mount, respectively.
     pub fn bind_local_commands_to<C: 'static, W: Widget + 'static>(
         &mut self,
         receiver: &mut LocalCommands<C>,
@@ -698,13 +735,50 @@ impl ScreenFrameContext<'_> {
     }
 }
 
+#[deny(missing_docs, rustdoc::broken_intra_doc_links)]
 impl ScreenContext<'_> {
+    /// Bind an intake to this framework call's actual containing Screen mount.
+    ///
+    /// Binding is valid during framework-owned construction or settlement with
+    /// the live tree; it is not restricted to initial construction. Pending
+    /// construction can accept bounded emissions before the root is finalized,
+    /// while settlement requires its actual mount. An unowned context cannot
+    /// establish entry/window authority. A retired or replaced binding receives
+    /// a fresh scope; prior emitters remain retired rather than retargeting.
+    ///
+    /// # Errors
+    ///
+    /// [`LocalCommandBindError::MountUnavailable`] reports an absent live tree or
+    /// required concrete mount. Other failures are
+    /// [`LocalCommandBindError::NoOwner`] for absent containing-call evidence,
+    /// [`LocalCommandBindError::WrongPhase`] for Layout/Paint,
+    /// [`LocalCommandBindError::AlreadyBound`] for a live binding to this entry,
+    /// and [`LocalCommandBindError::WrongOwner`] for a foreign tree or binding.
     pub fn bind_local_commands<C: 'static>(&mut self, receiver: &mut LocalCommands<C>) -> Result<LocalCommandEmitter<C>, LocalCommandBindError> {
         let tree = self.tree.as_deref().ok_or(LocalCommandBindError::MountUnavailable)?;
 
         self.app.local_commands.bind::<C, crate::widgets::label::Label>(receiver, tree, None)
     }
 
+    /// Bind a component intake to a checked retained anchor in the containing entry.
+    ///
+    /// Framework-owned construction or settlement supplies the actual owner and
+    /// live tree. The anchor must be in the new construction subtree or current
+    /// containing root, respectively; its concrete retirement immediately fences
+    /// old emission. Forward the component's settlement once through the same
+    /// owner. Rebinding after explicit retirement or mount replacement creates a
+    /// new original scope, not an alias for old emitters or inferred subject state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LocalCommandBindError::MountUnavailable`] if no live tree or
+    /// required concrete mount is available. [`LocalCommandBindError::Anchor`]
+    /// retains a checked access failure; [`LocalCommandBindError::WrongOwner`]
+    /// rejects a foreign tree, subtree or live binding.
+    /// [`LocalCommandBindError::AlreadyBound`] rejects a live binding to this
+    /// entry. [`LocalCommandBindError::NoOwner`] and
+    /// [`LocalCommandBindError::WrongPhase`] report absent call evidence or
+    /// Layout/Paint, respectively. Do not recover by guessing another root.
     pub fn bind_local_commands_to<C: 'static, W: Widget + 'static>(
         &mut self,
         receiver: &mut LocalCommands<C>,

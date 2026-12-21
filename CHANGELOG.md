@@ -6,6 +6,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [0.289.1-beta] - 2026-12-21
 
+- Document the complete local-command API, including scope ownership and binding, resource charges, settlement/projection boundaries and bounded outcome reports.
+
 - Place tooltip captions from their actual shaped font metrics and the existing theme baseline policy, preserving tooltip bounds and fallback background geometry.
 
 ## [0.289.0-beta] - 2026-12-21
