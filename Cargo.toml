@@ -1,6 +1,6 @@
 [package]
 name = "halcyon-rs"
-version = "0.288.0-beta"
+version = "0.289.0-beta"
 edition = "2024"
 license = "MIT"
 description = "A retained-mode, GPU-accelerated UI framework for building feature-rich applications in Rust."
@@ -50,8 +50,11 @@ thiserror = "2"
 web-time = "=1.1.0"
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))'.dependencies]
 winit = "=0.30.12"
+
+[target.'cfg(any(target_arch = "wasm32", target_os = "macos"))'.dependencies]
+winit-halcyon = { package = "halcyon-winit", version = "=0.30.15", path = "vendor/winit-0.30.12" }
 
 [target.'cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))'.dependencies]
 arboard = "3.4"
@@ -63,7 +66,6 @@ objc2-ui-kit = { version = "0.2.2", features = ["NSAttributedString", "UIBarButt
 
 # WASM-only: cosmic-text for shaping and swash-based rasterization
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-winit-wasm = { package = "halcyon-winit", version = "=0.30.14", path = "vendor/winit-0.30.12" }
 cosmic-text = "=0.19.0"
 wasm-bindgen = "=0.2.127"
 wasm-bindgen-futures = "=0.4.77"

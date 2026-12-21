@@ -1,5 +1,6 @@
 mod forbidden;
 mod guard;
+pub(crate) mod native_geometry;
 
 use crate::{
     core::{
@@ -38,6 +39,8 @@ pub(crate) struct PhysicalGesturePress {
     pub(crate) state:             Cell<PhysicalPressState>,
     pub(crate) eligible:          Cell<bool>,
     pub(crate) protected:         Cell<bool>,
+    pub(crate) native_geometry:   Cell<bool>,
+    pub(crate) native_down:       Option<native_geometry::NativePointerSample>,
     pub(crate) physical_release:  Cell<bool>,
     next_emission:                Cell<u64>,
     delivered:                    Cell<u64>,
@@ -53,6 +56,10 @@ pub struct TouchPressIdentity {
 }
 
 impl PhysicalGesturePress {
+    pub(crate) fn has_protected_lineage(&self) -> bool {
+        self.protected.get() || self.native_geometry.get()
+    }
+
     pub(crate) fn touch_identity(&self) -> TouchPressIdentity {
         debug_assert_eq!(self.pointer_type, PointerType::Touch);
         TouchPressIdentity {
@@ -149,6 +156,7 @@ pub struct SessionQualifiedInput {
     ordinal:                    u64,
     registered_global_shortcut: Option<ShortcutId>,
     touch_motion:               Option<QualifiedTouchMotion>,
+    pub(crate) native_pointer:   Option<native_geometry::NativePointerBatch>,
 }
 
 impl SessionQualifiedInput {
@@ -173,12 +181,21 @@ impl SessionQualifiedInput {
             ordinal,
             registered_global_shortcut: None,
             touch_motion: None,
+            native_pointer: None,
         }
     }
 
     pub(crate) fn emitted_touch(event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>, motion: Option<QualifiedTouchMotion>) -> Self {
         let mut input = Self::emitted(event, press);
         input.touch_motion = motion;
+        input
+    }
+
+    pub(crate) fn emitted_native(
+        event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>, sample: Option<native_geometry::NativePointerBatch>,
+    ) -> Self {
+        let mut input = Self::emitted(event, press);
+        input.native_pointer = sample;
         input
     }
 
@@ -791,6 +808,10 @@ pub enum CursorIcon {
     EwResize,
     /// Vertical resize (north-south)
     NsResize,
+    /// Diagonal resize, northwest–southeast.
+    NwseResize,
+    /// Diagonal resize, northeast–southwest.
+    NeswResize,
     /// Move/drag cursor (four-way arrow)
     Move,
     /// Not allowed / forbidden
@@ -815,6 +836,8 @@ pub fn cursor_to_winit(cursor: CursorIcon) -> winit::window::CursorIcon {
         CursorIcon::RowResize => winit::window::CursorIcon::RowResize,
         CursorIcon::EwResize => winit::window::CursorIcon::EwResize,
         CursorIcon::NsResize => winit::window::CursorIcon::NsResize,
+        CursorIcon::NwseResize => winit::window::CursorIcon::NwseResize,
+        CursorIcon::NeswResize => winit::window::CursorIcon::NeswResize,
         CursorIcon::Move => winit::window::CursorIcon::Move,
         CursorIcon::NotAllowed => winit::window::CursorIcon::NotAllowed,
         CursorIcon::Crosshair => winit::window::CursorIcon::Crosshair,
@@ -2031,6 +2054,20 @@ impl GestureRegistry {
         position: Point,
         cutoff: crate::core::widget_tree::GeometryCausalCutoff,
     ) -> Rc<PhysicalGesturePress> {
+        self.reserve_physical_press_with_native(domain, window, pointer, pointer_type, button, position, cutoff, None)
+    }
+
+    pub(crate) fn reserve_physical_press_with_native(
+        &mut self,
+        domain: InteractionDomainId,
+        window: WindowId,
+        pointer: PointerId,
+        pointer_type: PointerType,
+        button: PointerButton,
+        position: Point,
+        cutoff: crate::core::widget_tree::GeometryCausalCutoff,
+        native_down: Option<native_geometry::NativePointerSample>,
+    ) -> Rc<PhysicalGesturePress> {
         Rc::new(PhysicalGesturePress {
             registry_lifetime: self.lifetime.clone(),
             cutoff,
@@ -2044,6 +2081,8 @@ impl GestureRegistry {
             state: Cell::new(PhysicalPressState::Reserved),
             eligible: Cell::new(true),
             protected: Cell::new(false),
+            native_geometry: Cell::new(false),
+            native_down,
             physical_release: Cell::new(false),
             next_emission: Cell::new(0),
             delivered: Cell::new(0),
@@ -2318,6 +2357,17 @@ impl GestureRegistry {
             .iter()
             .find(|(id, _)| *id == candidate)
             .is_none_or(|(_, mount)| mount.is_live())
+    }
+
+    /// Retire only the invalidated tentative native-region contender.
+    pub(crate) fn retire_native_candidate(&mut self, pointer: PointerId, candidate: GestureCandidateId) {
+        if let Some(session) = self.sessions.get_mut(&pointer) {
+            if session.committed == Some(candidate) {
+                return;
+            }
+            session.candidates.retain(|entry| entry.candidate_id != candidate);
+            session.pending_commits.retain(|id| *id != candidate);
+        }
     }
 
     /// SPEC-HAL-128 Stage 7: Get the pointer type for an active session.
@@ -3308,6 +3358,7 @@ pub struct InteractionDomainState {
     /// SPEC-HAL-128 Stage 2: Gesture candidate registry
     pub gesture_registry:                  GestureRegistry,
     pub(crate) relative_pointer_authority: Option<Box<dyn crate::core::relative_pointer_authority::RelativePointerLeaseControl>>,
+    pub(crate) native_geometry: Option<Box<native_geometry::NativeGeometryOwner>>,
     /// Currently hovered widget in this domain
     pub hovered_widget:                    Option<TreeWidgetId>,
     /// SPEC-HAL-241: Drag and drop state for this domain
@@ -3418,6 +3469,7 @@ impl InteractionDomainState {
             pointer_capture_manager: PointerCaptureManager::new(),
             gesture_registry: GestureRegistry::new(),
             relative_pointer_authority: None,
+            native_geometry: None,
             hovered_widget: None,
             drag_drop: DragDropState::new(),
             scroll_capture_owner: None,

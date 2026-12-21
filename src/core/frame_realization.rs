@@ -144,6 +144,16 @@ impl AppFrameObserver {
 
     pub(crate) fn publish(&self, receipt: AppFrameRealization) {
         assert!(!crate::core::app::in_frame_critical_section(), "SPEC-HAL-361: receipt publication must follow the frame critical section");
+        if tracing::enabled!(target: "halcyon::native_geometry", tracing::Level::DEBUG) {
+            for surface in receipt.surfaces() {
+                tracing::debug!(target: "halcyon::native_geometry",
+                    attempt = receipt.attempt_id().sequence(), surface = surface.surface_id().raw(),
+                    compile = ?receipt.compile_outcome(), output = surface.output_produced(),
+                    submitted = surface.submitted(), present_called = surface.presented_called(),
+                    host_tick = ?crate::platform::window::native_geometry_host_tick(),
+                    "ordinary frame observation after output settlement");
+            }
+        }
         let snapshot = Arc::new(receipt);
         *self.latest.lock().expect("frame observer lock poisoned") = Some(snapshot);
     }

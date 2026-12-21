@@ -17,6 +17,8 @@ pub struct WindowOptions {
     pub(super) title:  String,
     pub(super) width:  u32,
     pub(super) height: u32,
+    pub(super) chrome: WindowChrome,
+    pub(super) geometry: WindowGeometry,
 }
 
 impl WindowOptions {
@@ -27,7 +29,19 @@ impl WindowOptions {
             title: title.into(),
             width,
             height,
+            chrome: WindowChrome::Native,
+            geometry: WindowGeometry::Native,
         }
+    }
+
+    pub fn with_window_chrome(mut self, chrome: WindowChrome) -> Self {
+        self.chrome = chrome;
+        self
+    }
+
+    pub fn with_window_geometry(mut self, geometry: WindowGeometry) -> Self {
+        self.geometry = geometry;
+        self
     }
 }
 
@@ -217,6 +231,112 @@ pub(super) struct WindowViews {
     pub closes:    HashSet<WindowId>,
     pub commands:  VecDeque<WindowLocalCommand>,
     pub revision:  u64,
+    native_metrics: HashMap<WindowId, NativeMetricObservation>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct NativeTargetMetrics {
+    pub size: winit::dpi::PhysicalSize<u32>,
+    pub density: f32,
+}
+
+struct NativeMetricObservation {
+    metrics: NativeTargetMetrics,
+    revision: u64,
+    pending: bool,
+}
+
+/// One immutable actual attachment/extent/scale basis of a Compile attempt.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct NativeFrameBasis {
+    pub window: WindowId,
+    pub surface: crate::compositor::SurfaceId,
+    pub metrics: NativeTargetMetrics,
+    pub scale: f32,
+    revision: u64,
+}
+
+impl NativeTargetMetrics {
+    pub(super) fn observe(window: &winit::window::Window) -> Self {
+        Self { size: window.inner_size(), density: window.scale_factor() as f32 }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn native_renderer_basis_matches(renderer: &WgpuRenderer, surface: crate::compositor::SurfaceId,
+    metrics: NativeTargetMetrics, scale: f32) -> bool {
+    if metrics.size.width == 0 || metrics.size.height == 0 {
+        return !renderer.target_has_active_extent(surface);
+    }
+    let expected = CustomRenderTargetSnapshot::new(surface,
+        crate::renderer::pixel_coverage::PhysicalExtent::new(metrics.size.width, metrics.size.height), scale);
+    match (expected, renderer.custom_render_target_snapshot(surface)) {
+        (Ok(expected), Ok(current)) => expected == current,
+        _ => false,
+    }
+}
+
+/// One actual App target admission cut for native attachments. Surface
+/// configuration and acquisition remain with WgpuRenderer.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn admit_native_target_metrics(
+    app: &mut AppContext, renderer: &mut WgpuRenderer, compositor: &mut crate::compositor::Compositor,
+    surface: crate::compositor::SurfaceId, metrics: NativeTargetMetrics, effective: f32, primary: bool, extent_changed: bool,
+) -> Result<RectF, String> {
+    let size = metrics.size;
+    let bounds = if size.width == 0 || size.height == 0 {
+        RectF::new(0.0, 0.0, 0.0, 0.0)
+    } else {
+        crate::utils::coords::checked_logical_viewport(size.width, size.height, effective).map_err(|error| format!("{error:?}"))?
+    };
+    if renderer.scale_factor(surface) != effective {
+        renderer.set_target_scale_factor(surface, effective, primary);
+    }
+    if extent_changed {
+        renderer.resize_render_target(surface, (size.width, size.height)).map_err(|error| error.to_string())?;
+    }
+    if primary {
+        compositor.set_viewport(bounds);
+    }
+    compositor.set_surface_bounds(surface, bounds);
+    app.ui_scale.set_target(surface, metrics.density, (size.width, size.height), effective,
+        if size.width == 0 || size.height == 0 { UiScaleTargetOutput::Inactive } else { UiScaleTargetOutput::Pending });
+    tracing::debug!(target: "halcyon::native_geometry", surface = surface.raw(), ?metrics, effective, ?bounds,
+        host_tick = ?crate::platform::window::native_geometry_host_tick(), "native target metrics admitted");
+    Ok(bounds)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn admit_retained_native_metrics(
+    root: &mut AppRoot, children: &mut HashMap<winit::window::WindowId, RuntimeChildWindow>, renderer: &mut WgpuRenderer,
+    compositor: &mut crate::compositor::Compositor,
+) {
+    for child in children.values_mut() {
+        let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) else { continue };
+        let Some(metrics) = root.context.window_views.take_native_metrics(child.window_id) else { continue };
+        if metrics.size == child.physical_size && metrics.density == child.platform_density {
+            continue;
+        }
+        let scale = crate::utils::coords::effective_scale_factor(metrics.density, root.context.ui_scale.admitted().get());
+        let admitted = scale.map_err(|error| format!("{error:?}")).and_then(|scale| {
+            admit_native_target_metrics(&mut root.context, renderer, compositor, child.surface_id,
+                metrics, scale, false, metrics.size != child.physical_size).map(|_| scale)
+        });
+        match admitted {
+            Ok(scale) => {
+                child.platform_density = metrics.density;
+                child.scale_factor = scale;
+                child.physical_size = metrics.size;
+                view.geometry_pending = true;
+                if let Some((x, y)) = child.physical_cursor_pos {
+                    child.last_cursor_pos = crate::utils::coords::physical_xy_to_logical_point(x, y, scale.into());
+                }
+            }
+            Err(message) => begin_window_retirement(&mut root.context, child.window_id, view, Some(WindowViewFailure {
+                kind: WindowViewFailureKind::RenderTargetCreation, message,
+            })),
+        }
+    }
 }
 
 impl WindowViews {
@@ -230,6 +350,7 @@ impl WindowViews {
             closes:    HashSet::new(),
             commands:  VecDeque::new(),
             revision:  0,
+            native_metrics: HashMap::new(),
         }
     }
 
@@ -239,6 +360,52 @@ impl WindowViews {
 
     pub(super) fn app_identity(&self) -> &Rc<()> {
         &self.app
+    }
+
+    pub(super) fn observe_native_metrics(&mut self, window: WindowId, size: winit::dpi::PhysicalSize<u32>, density: f32) {
+        if self.native && self.lifecycle.borrow().is_window_alive(window) {
+            let metrics = NativeTargetMetrics { size, density };
+            let observation = self.native_metrics.entry(window).or_insert(NativeMetricObservation { metrics, revision: 1, pending: true });
+            if observation.metrics != metrics {
+                observation.metrics = metrics;
+                observation.revision = observation.revision.checked_add(1).expect("native metrics revision exhausted");
+                observation.pending = true;
+            }
+        }
+    }
+
+    pub(super) fn seed_native_metrics(&mut self, window: WindowId, metrics: NativeTargetMetrics) {
+        assert!(self.native_metrics.insert(window, NativeMetricObservation { metrics, revision: 1, pending: false }).is_none());
+    }
+
+    pub(super) fn take_native_metrics(&mut self, window: WindowId) -> Option<NativeTargetMetrics> {
+        let observation = self.native_metrics.get_mut(&window)?;
+        std::mem::take(&mut observation.pending).then_some(observation.metrics)
+    }
+
+    pub(super) fn has_native_metrics(&self, window: WindowId) -> bool {
+        self.native_metrics.get(&window).is_some_and(|observation| observation.pending)
+    }
+
+    pub(super) fn native_frame_basis(&self, window: WindowId, surface: crate::compositor::SurfaceId, metrics: NativeTargetMetrics, scale: f32) -> Option<NativeFrameBasis> {
+        let observation = self.native_metrics.get(&window)?;
+        (!observation.pending && observation.metrics == metrics && self.lifecycle.borrow().is_window_alive(window)).then_some(
+            NativeFrameBasis { window, surface, metrics, scale, revision: observation.revision },
+        )
+    }
+
+    pub(super) fn native_frame_basis_current(&self, basis: NativeFrameBasis) -> bool {
+        self.native_frame_basis(basis.window, basis.surface, basis.metrics, basis.scale)
+            .is_some_and(|current| current.revision == basis.revision)
+    }
+
+    pub(super) fn has_pending_modal_for(&self, window: WindowId, entry: Option<&crate::runtime::actions::ActionLifetime>, unbound: &[NavCommand]) -> bool {
+        (window == WindowId::PRIMARY && unbound.iter().any(|command| matches!(command, NavCommand::OpenModal(_))))
+            || (self.lifecycle.borrow().is_window_alive(window) && self.commands.iter().any(|command| {
+                matches!(command, WindowLocalCommand::Navigate(binding, NavCommand::OpenModal(_))
+                    if Rc::ptr_eq(&binding.handle.app, &self.app) && binding.handle.id == window
+                        && !binding.modal && entry == Some(&binding.entry))
+            }))
     }
 
     /// Read pending navigation or rebuild that can invalidate admission of this exact
@@ -358,7 +525,7 @@ impl ScreenContext<'_> {
 
     fn validate_window_request(&mut self, options: &WindowOptions) -> Result<WindowId, WindowOpenErrorKind> {
         let views = &self.app.window_views;
-        if !views.native {
+        if !views.native || !super::window_chrome::configuration_supported(&options.chrome, options.geometry) {
             return Err(WindowOpenErrorKind::UnsupportedRuntime);
         }
         let binding = self.window_binding.as_ref().ok_or(WindowOpenErrorKind::UnboundContext)?;
@@ -471,6 +638,7 @@ pub(super) struct WindowComposition {
     menu_installed:  bool,
     actions:         semantic_actions::SemanticActions,
     palette:         Vec<crate::runtime::actions::ActionProjection>,
+    chrome:          Option<super::window_chrome::MountedWindowChrome>,
 }
 
 pub(super) struct RuntimeChildWindow {
@@ -640,6 +808,7 @@ impl WindowComposition {
         swap(&mut self.menu_installed, &mut root.context.menu_model_installed);
         swap(&mut self.actions, &mut root.context.semantic_actions);
         swap(&mut self.palette, &mut root.context.action_palette_projection);
+        swap(&mut self.chrome, &mut root.window_chrome);
     }
 }
 
@@ -744,6 +913,7 @@ impl AppRoot {
                         menu_installed: false,
                         actions: self.context.semantic_actions.new_window_route(),
                         palette: Vec::new(),
+                        chrome: None,
                     }
                 )
                 .is_none(),
@@ -857,6 +1027,7 @@ pub(super) fn admit_retained_windows(
             .with_inner_size(winit::dpi::LogicalSize::new(request.options.width as f64, request.options.height as f64))
             .with_resizable(true)
             .with_visible(false);
+        let attrs = crate::platform::window::chrome_creation_attributes(attrs, &request.options.chrome, request.options.geometry);
         let window = match elwt.create_window(attrs) {
             Ok(window) => Arc::new(window),
             Err(error) => {
@@ -955,20 +1126,32 @@ pub(super) fn admit_retained_windows(
                 assert!(life.activate_window(window_id));
                 assert!(life.activate_domain(domain));
             }
+            root.context.window_views.seed_native_metrics(window_id, NativeTargetMetrics { size, density });
             #[cfg(target_os = "macos")]
             if let Some(domain_state) = domains.state_mut(domain) {
                 let platform = crate::platform::relative_pointer_macos::MacOsRelativePointerPlatform::new(window_id, window.clone());
                 domain_state.relative_pointer_authority =
                     Some(Box::new(crate::core::relative_pointer_authority::RelativePointerLeaseAuthority::new(window_id, domain, platform)));
             }
-            root.with_window_composition(window_id, tree, |root, tree| {
+            let mounted = root.with_window_composition(window_id, tree, |root, tree| {
+                root.mount_window_chrome(tree, &request.options.chrome, request.options.geometry, domain)?;
                 root.attach_ordinary_menu_host(tree);
                 root.push_screen(request.screen);
                 root.rebuild_active_view(tree);
                 root.index_screen_actions();
+                root.attach_geometry_domain(domains.state_mut(domain).expect("mounted domain"));
+                Ok::<(), WindowChromeError>(())
             })
             .expect("admitted attachment composition");
-            root.context.publish_window_status(window_id, WindowViewStatus::Mounted);
+            match mounted {
+                Ok(()) => root.context.publish_window_status(window_id, WindowViewStatus::Mounted),
+                Err(error) => {
+                    begin_window_retirement(&mut root.context, window_id, &mut state, Some(WindowViewFailure {
+                        kind: WindowViewFailureKind::AttachmentAdmission,
+                        message: error.to_string(),
+                    }));
+                }
+            }
         }
         children.insert(
             window.id(),
@@ -1028,6 +1211,7 @@ pub(super) fn settle_retained_window_commands(
             // even when no semantic command was emitted by the field edit.
             root.flush_pending_actions_with_composite_editors(tree, &mut view.router, state, renderer.text_engine_mut());
             root.process_nav_queue_with_actions(tree, &mut view.router, state, renderer.text_engine_mut());
+            root.settle_chrome_commands(tree, &mut view.router, state, active_window, &child.window);
             if root.context.window_views.closes.remove(&window) {
                 // The active base, not an incidental top modal, owns veto.
                 let decision = if let Some(mut entry) = root.screens.pop_entry() {
@@ -1510,6 +1694,7 @@ pub(super) fn begin_window_retirement(app: &mut AppContext, window: WindowId, vi
         stage:   WindowRetirementStage::Projection,
         failure: failure.clone(),
     });
+    app.window_views.native_metrics.remove(&window);
     app.publish_window_status(window, WindowViewStatus::Closing { failure });
 }
 
@@ -1733,7 +1918,9 @@ pub(super) fn build_native_window_scenes(
     for child in &mut secondary {
         let composition = root.window_compositions.get(&child.window_id.0).expect("admitted attachment");
         let view = child.retained.as_mut().unwrap();
-        let target = renderer.target_has_active_extent(child.surface_id).then(|| {
+        let target = (renderer.target_has_active_extent(child.surface_id)
+            && native_renderer_basis_matches(renderer, child.surface_id,
+                NativeTargetMetrics { size: child.physical_size, density: child.platform_density }, child.scale_factor)).then(|| {
             renderer
                 .custom_render_target_snapshot(child.surface_id)
                 .expect("registered retained target")
@@ -2241,7 +2428,7 @@ pub(super) fn drain_native_window_input(
     fused: &mut Vec<SessionQualifiedInput>,
     default_cursor: &mut bool,
     #[cfg(any(target_os = "ios", test))] deferred: &mut VecDeque<DeferredAppInput>,
-    #[cfg(any(target_os = "ios", test))] geometry_pending: bool,
+    geometry_pending: bool,
     #[cfg(target_os = "ios")] ios_choice: &mut crate::platform::native_choice_ios::NativeChoiceHost,
     #[cfg(all(target_os = "macos", debug_assertions))] recorder: Option<&crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
 ) {
@@ -2254,7 +2441,17 @@ pub(super) fn drain_native_window_input(
             while pending.peek().is_some_and(|input| input.event().window_id() == window) {
                 group.push(pending.next().expect("peeked input"));
             }
-            if blocked.contains(&window) {
+            let window_pending = if window == WindowId::PRIMARY {
+                geometry_pending || root.context.window_views.has_native_metrics(window)
+            } else {
+                children.values().find(|child| child.window_id == window).and_then(|child| child.retained.as_ref())
+                    .is_some_and(|view| view.geometry_pending) || root.context.window_views.has_native_metrics(window)
+            };
+            if window_pending || blocked.contains(&window) {
+                let state = domains.domain_for_window(window).and_then(|domain| domains.state(domain));
+                group = take_native_geometry_ready_input(group, fused, state);
+            }
+            if group.is_empty() {
                 fused.append(&mut group);
                 continue;
             }
@@ -2274,7 +2471,7 @@ pub(super) fn drain_native_window_input(
                 transitions,
                 layout_transitions,
                 window,
-                false,
+                window_pending,
                 |delivery, cursor, _| delivery.drain_ready(&mut group, cursor),
                 default_cursor,
                 #[cfg(target_os = "ios")]
@@ -2306,8 +2503,8 @@ pub(super) fn drain_native_window_input(
             if geometry_pending || root.context.ui_scale.pending().is_some() || !fused.is_empty() {
                 break;
             }
-            if matches!(deferred.front(), Some(DeferredAppInput::Raw(_))) {
-                fuse_deferred_raw_prefix(deferred, fused, fusion, tree, domains);
+            if matches!(deferred.front(), Some(DeferredAppInput::Raw(_) | DeferredAppInput::NativeRaw(_))) {
+                fuse_deferred_raw_prefix(deferred, fused, fusion, tree, domains, primary_scale);
                 fusion.flush_with_gesture_sessions(fused);
                 continue;
             }
@@ -2351,6 +2548,22 @@ pub(super) fn drain_native_window_input(
         }
     }
     renderer.text_engine_mut().set_scale(primary_scale);
+}
+
+/// Keep ordinary input in its original deferred order while delivering the
+/// exact active direct owner and forced focus terminal through the same router.
+pub(super) fn take_native_geometry_ready_input(
+    group: Vec<SessionQualifiedInput>, deferred: &mut Vec<SessionQualifiedInput>, state: Option<&crate::core::event::InteractionDomainState>,
+) -> Vec<SessionQualifiedInput> {
+    let mut ready = Vec::new();
+    for input in group {
+        if state.is_some_and(|state| native_input_bypasses_geometry(&input, state)) {
+            ready.push(input);
+        } else {
+            deferred.push(input);
+        }
+    }
+    ready
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2449,91 +2662,27 @@ pub(super) fn retained_redraw_is_live(root: &AppRoot, tree: &WidgetTree, domains
     composition.domain == domain
         && domains.domain_for_window(window) == Some(domain)
         && root.context.window_views.lifecycle.borrow().is_window_alive(window)
-        && tree
-            .node(host)
-            .is_some_and(|node| tree.concrete_mount(node.id).as_ref() == Some(&composition.host))
+        && tree.node(host).is_some_and(|node| tree.concrete_mount(node.id).as_ref() == Some(&composition.host))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn refresh_retained_native_metrics(
     child: &mut RuntimeChildWindow,
     root: &mut AppRoot,
-    renderer: &mut WgpuRenderer,
-    compositor: &mut crate::compositor::Compositor,
+    _renderer: &mut WgpuRenderer,
+    _compositor: &mut crate::compositor::Compositor,
 ) -> bool {
-    // INV-411-REDRAW-CURRENT: observe the native target before coalescing its callback.
-    let density = child.window.scale_factor() as f32;
-    let size = child.window.inner_size();
+    // INV-411-REDRAW-CURRENT: retain the existing deferred native-metrics publication owner.
+    let observed = NativeTargetMetrics::observe(&child.window);
 
-    if density == child.platform_density && size == child.physical_size {
+    if observed.density == child.platform_density && observed.size == child.physical_size {
         return false;
     }
 
-    apply_retained_native_metrics(child, density, size, root, renderer, compositor);
+    root.context.window_views.observe_native_metrics(child.window_id, observed.size, observed.density);
+    child.retained.as_mut().expect("retained metrics owner").geometry_pending = true;
 
     true
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn apply_retained_native_metrics(
-    child: &mut RuntimeChildWindow,
-    density: f32,
-    size: winit::dpi::PhysicalSize<u32>,
-    root: &mut AppRoot,
-    renderer: &mut WgpuRenderer,
-    compositor: &mut crate::compositor::Compositor,
-) {
-    let view = child.retained.as_mut().expect("retained metrics owner");
-
-    let scale = match crate::utils::coords::effective_scale_factor(density, root.context.ui_scale.admitted().get()) {
-        Ok(scale) => scale,
-        Err(error) => {
-            begin_window_retirement(
-                &mut root.context,
-                child.window_id,
-                view,
-                Some(WindowViewFailure {
-                    kind:    WindowViewFailureKind::RenderTargetCreation,
-                    message: format!("target metrics: {error:?}"),
-                }),
-            );
-
-            return;
-        }
-    };
-    child.platform_density = density;
-    child.scale_factor = scale;
-    child.physical_size = size;
-    view.geometry_pending = true;
-    renderer.set_target_scale_factor(child.surface_id, scale, false);
-
-    if let Err(error) = renderer.resize_render_target(child.surface_id, (size.width, size.height)) {
-        begin_window_retirement(
-            &mut root.context,
-            child.window_id,
-            view,
-            Some(WindowViewFailure {
-                kind:    WindowViewFailureKind::RenderTargetCreation,
-                message: format!("{error:?}"),
-            }),
-        );
-
-        return;
-    }
-
-    let bounds = RectF::new(0.0, 0.0, size.width as f32 / scale, size.height as f32 / scale);
-    compositor.set_surface_bounds(child.surface_id, bounds);
-    root.context.ui_scale.set_target(
-        child.surface_id,
-        density,
-        (size.width, size.height),
-        scale,
-        if size.width == 0 || size.height == 0 {
-            UiScaleTargetOutput::Inactive
-        } else {
-            UiScaleTargetOutput::Pending
-        },
-    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2541,12 +2690,13 @@ fn apply_retained_native_metrics(
 pub(super) fn receive_retained_window_event(
     child: &mut RuntimeChildWindow,
     event: &winit::event::WindowEvent,
+    native_source: Option<crate::core::event::native_geometry::NativePointerSample>,
     root: &mut AppRoot,
-    tree: &WidgetTree,
+    tree: &mut WidgetTree,
     domains: &mut InteractionDomains,
     fusion: &mut InputFusion,
-    renderer: &mut WgpuRenderer,
-    compositor: &mut crate::compositor::Compositor,
+    _renderer: &mut WgpuRenderer,
+    _compositor: &mut crate::compositor::Compositor,
     fused: &mut Vec<SessionQualifiedInput>,
 ) {
     use winit::event::WindowEvent;
@@ -2590,28 +2740,21 @@ pub(super) fn receive_retained_window_event(
     if let WindowEvent::Focused(focused) = event {
         view.os_focused = *focused;
     }
+    let previous_physical_cursor = child.physical_cursor_pos;
     if let WindowEvent::CursorMoved { position, .. } = event {
         child.physical_cursor_pos = Some((position.x, position.y));
     }
     if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
-        let density = match event {
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => *scale_factor as f32,
-            _ => child.platform_density,
-        };
-        let size = match event {
-            WindowEvent::Resized(size) => *size,
-            _ => child.window.inner_size(),
-        };
-
-        apply_retained_native_metrics(child, density, size, root, renderer, compositor);
+        let observed = NativeTargetMetrics::observe(&child.window);
+        root.context.window_views.observe_native_metrics(child.window_id, observed.size, observed.density);
+        view.geometry_pending |= observed.size != child.physical_size || observed.density != child.platform_density;
+        tracing::debug!(target: "halcyon::native_geometry", window = child.window_id.0, notification = ?event, ?observed, "native target notification");
     }
-
-    let view = child.retained.as_mut().expect("retained event owner");
-
-    if view.closing.is_some() {
-        return;
+    if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Moved(_)) {
+        if let Some(state) = domains.resolve_window_mut(child.window_id) {
+            view.router.observe_native_geometry_basis(tree, state, &child.window);
+        }
     }
-
     if !view.startup_complete
         && !matches!(
             event,
@@ -2627,7 +2770,7 @@ pub(super) fn receive_retained_window_event(
         return;
     }
     let domain_id = view.acquired_domain.expect("mounted native domain");
-    for event in crate::platform::window::convert_window_event_at(
+    for converted in crate::platform::window::convert_window_event_at(
         event,
         child.window_id,
         child.scale_factor,
@@ -2635,7 +2778,7 @@ pub(super) fn receive_retained_window_event(
         view.modifiers,
         Instant::now(),
     ) {
-        if let crate::platform::window::HalcyonEvent::RawInput(mut raw) = event {
+        if let crate::platform::window::HalcyonEvent::RawInput(mut raw) = converted {
             if let RawInputEvent::Key {
                 key_code,
                 modifiers,
@@ -2651,15 +2794,16 @@ pub(super) fn receive_retained_window_event(
                     *reservation = Some(observed);
                 }
             }
-            if view.geometry_pending
+            if (view.geometry_pending || !view.deferred_input.is_empty())
                 && !matches!(&raw, RawInputEvent::FocusChanged { .. } | RawInputEvent::Resize { .. } | RawInputEvent::ScaleFactorChanged { .. })
+                && !domains.state(domain_id).is_some_and(|state| native_raw_bypasses_geometry(&raw, state))
             {
-                view.deferred_input.push_back(DeferredAppInput::Raw(raw));
+                view.deferred_input.push_back(DeferredAppInput::native(raw, native_source.clone(), event, previous_physical_cursor, view.modifiers));
                 continue;
             }
             if let Some(state) = domains.state_mut(domain_id) {
                 let gate = EventRouter::relative_ingress_gate(state);
-                fusion.process_raw_with_gesture_sessions(raw, domain_id, &mut state.gesture_registry, tree, gate.as_ref(), fused);
+                fusion.process_raw_with_native_geometry(raw, domain_id, &mut state.gesture_registry, tree, gate.as_ref(), native_source.clone(), fused);
             }
         }
     }

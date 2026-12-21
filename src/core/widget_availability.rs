@@ -215,13 +215,13 @@ pub(crate) fn publish(widget: &mut dyn Widget, policy: EffectiveWidgetAvailabili
     // INV-425B-A1: the existing executor has retired router-owned roles before
     // publication. Retire any remaining local activation under the old policy.
     // INV-425C-I2: a restored effective gate never revives a queued delivery.
-    let changed_managed_gate =
-        widget.discrete_activation_state().is_some_and(|state| state.is_managed()) && effective(widget).is_some_and(|old| old.enabled != policy.enabled);
-    if (changed_managed_gate || !policy.enabled)
+    let changed_bound_gate =
+        widget.discrete_activation_state().is_some_and(|state| state.is_bound()) && effective(widget).is_some_and(|old| old.enabled != policy.enabled);
+    if (changed_bound_gate || !policy.enabled)
         && let Some(state) = widget.discrete_activation_state_mut()
     {
-        if changed_managed_gate {
-            state.advance_managed_gate_revision();
+        if changed_bound_gate {
+            state.advance_bound_gate_revision();
         }
         if !policy.enabled {
             let retired = state.retire();
@@ -282,8 +282,15 @@ pub(crate) fn observe_keyboard_boundary(
     };
     // INV-425B-K3: the raw boundary is local bookkeeping for the current
     // focused participant, even when its ordinary key delivery is suppressed.
-    if node.widget.discrete_activation_state_mut().is_some_and(|activation| activation.observe_keyboard_boundary(&key, suppressed)) {
-        node.widget.on_discrete_activation_retired(crate::core::widget::DiscreteActivationRetirement { pointer: false, keyboard: true });
+    if node
+        .widget
+        .discrete_activation_state_mut()
+        .is_some_and(|activation| activation.observe_keyboard_boundary(&key, suppressed))
+    {
+        node.widget.on_discrete_activation_retired(crate::core::widget::DiscreteActivationRetirement {
+            pointer:  false,
+            keyboard: true,
+        });
         tree.mark_paint_dirty(id);
     }
 }

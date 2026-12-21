@@ -135,13 +135,20 @@ fn report_startup_error(error: AppStartupError) {
                 eprintln!("{message}");
             }
         }
+        AppStartupError::WindowChrome(error) => {
+            tracing::error!(target: "halcyon::core::app", %error, "Application chrome admission failed");
+            #[cfg(not(target_arch = "wasm32"))]
+            eprintln!("Halcyon application chrome admission failed: {error}");
+            #[cfg(target_arch = "wasm32")]
+            web_sys::console::error_1(&format!("Halcyon application chrome admission failed: {error}").into());
+        }
     }
 }
 
 fn dispatch_legacy_startup_error(error: AppStartupError, on_gpu_init_error: impl FnOnce(RendererInitError)) {
     match error {
         AppStartupError::GpuInitialization(error) => on_gpu_init_error(error),
-        error @ AppStartupError::FontAdmission(_) => report_startup_error(error),
+        error @ (AppStartupError::FontAdmission(_) | AppStartupError::WindowChrome(_)) => report_startup_error(error),
     }
 }
 
@@ -240,6 +247,10 @@ impl App {
         use crate::platform::window::{Window, create_app_event_loop};
         use std::sync::Arc;
 
+        if !super::window_chrome::configuration_supported(&self.config.window_chrome, self.config.window_geometry) {
+            on_startup_error(AppStartupError::WindowChrome(WindowChromeError::UnsupportedRuntime));
+            return;
+        }
         let event_loop = create_app_event_loop();
         #[cfg(target_os = "macos")]
         {
@@ -261,6 +272,8 @@ impl App {
                             app.config.width as u32,
                             app.config.height as u32,
                             app.config.fullscreen,
+                            &app.config.window_chrome,
+                            app.config.window_geometry,
                         );
                         match pollster::block_on(app.create_event_handler(screen, Arc::new(window.winit_window), event_loop_proxy.clone(), window.scale_factor))
                         {
@@ -292,6 +305,8 @@ impl App {
                 None,
                 self.config.fullscreen,
                 false,
+                &self.config.window_chrome,
+                self.config.window_geometry,
                 #[cfg(target_arch = "wasm32")]
                 choice_overlay.clone(),
                 #[cfg(target_arch = "wasm32")]
@@ -494,6 +509,10 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         app_context.window_views.bind_native_primary();
         #[cfg(not(target_arch = "wasm32"))]
+        app_context.window_views.seed_native_metrics(WindowId::PRIMARY, super::window_views::NativeTargetMetrics {
+            size: primary_physical_size, density: platform_density,
+        });
+        #[cfg(not(target_arch = "wasm32"))]
         let window = super::window_views::NativePrimaryWindow::new(window, &app_context.window_views);
         app_context.ui_scale = UiScaleState::initial(self.config.ui_scale);
         app_context.ui_scale_runtime = true;
@@ -511,6 +530,8 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         super::anchored_popover::register_native_primary(&mut widget_tree, screen_host);
 
+        app_root.mount_window_chrome(&mut widget_tree, &self.config.window_chrome, self.config.window_geometry, InteractionDomainId::PRIMARY)
+            .map_err(AppStartupError::WindowChrome)?;
         app_root.attach_ordinary_menu_host(&mut widget_tree);
 
         let mut initial_screen = Some(screen);
@@ -532,6 +553,7 @@ impl App {
         let engine_conformance = self.config.relative_pointer_engine_conformance.take();
         // SPEC-HAL-151: Interaction domains own per-window interaction state
         let mut interaction_domains = self.config.interaction_domains();
+        app_root.attach_geometry_domain(interaction_domains.primary_state_mut());
         #[cfg(target_os = "macos")]
         {
             let platform = crate::platform::relative_pointer_macos::MacOsRelativePointerPlatform::new(WindowId::PRIMARY, window.clone());
@@ -1039,7 +1061,7 @@ impl App {
                 browser.geometry_pending |= browser.visible_size.take().is_some();
                 browser.restore_canvas_focus = false;
                 browser.pending_paste = None;
-                deferred_scale_input.retain(|input| matches!(input, DeferredAppInput::Raw(_)));
+                deferred_scale_input.retain(|input| matches!(input, DeferredAppInput::Raw(_) | DeferredAppInput::NativeRaw(_)));
             }
             #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
             if matches!(&event, WinitEvent::WindowEvent {
@@ -1128,10 +1150,47 @@ impl App {
                 let completed = matches!(&event, WinitEvent::UserEvent(())) && waiting.identity.take_completion_notice();
                 if completed {
                     let mut waiting = suspended_app_compile.take().unwrap();
-                    if window.inner_size() != primary_physical_size || window.scale_factor() as f32 != platform_density {
+                    #[cfg(target_arch = "wasm32")]
+                    let compatible = window.inner_size() == primary_physical_size && window.scale_factor() as f32 == platform_density;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let compatible = {
+                        let mut compatible = true;
+                        for basis in &waiting.attempt.native_bases {
+                            if !app_root.context.window_views.native_frame_basis_current(*basis)
+                                || !super::window_views::native_renderer_basis_matches(&renderer, basis.surface, basis.metrics, basis.scale)
+                            {
+                                compatible = false;
+                            }
+                            if basis.window == WindowId::PRIMARY {
+                                let observed = super::window_views::NativeTargetMetrics::observe(window.as_ref());
+                                if observed != basis.metrics {
+                                    compatible = false;
+                                    app_root.context.window_views.observe_native_metrics(WindowId::PRIMARY, observed.size, observed.density);
+                                    pending_resize = Some(observed.size);
+                                    pending_platform_density = Some(observed.density);
+                                }
+                            } else if let Some(child) = runtime_child_windows.values_mut().find(|child| child.window_id == basis.window
+                                && child.surface_id == basis.surface && child.retained.as_ref().is_some_and(|view| view.closing.is_none()))
+                            {
+                                let observed = super::window_views::NativeTargetMetrics::observe(&child.window);
+                                if observed != basis.metrics {
+                                    compatible = false;
+                                    child.retained.as_mut().expect("current retained target").geometry_pending = true;
+                                    app_root.context.window_views.observe_native_metrics(child.window_id, observed.size, observed.density);
+                                }
+                            } else {
+                                compatible = false;
+                            }
+                        }
+                        compatible
+                    };
+                    if !compatible {
                         renderer.cancel_pending_preparation(&waiting.identity);
-                        // The queued real resize/scale event owns new target
-                        // geometry; an old completion cannot publish it.
+                        pending_render = true;
+                        ticker.notify_reason(FrameReason::Forced);
+                        window.request_redraw();
+                        // Observations after the suspended attempt's cutoff
+                        // belong to the subsequent ordinary admission.
                         return;
                     }
                     let resumed = renderer.resume_sdf_compile(&waiting.identity);
@@ -1284,6 +1343,7 @@ impl App {
                         if size != primary_physical_size || density != platform_density {
                             pending_resize = Some(size);
                             pending_platform_density = Some(density);
+                            app_root.context.window_views.observe_native_metrics(WindowId::PRIMARY, size, density);
                             native_redraw_admission.request_work();
                             ticker.notify_reason(FrameReason::Forced);
                         }
@@ -1455,6 +1515,7 @@ impl App {
 
                     // Process coalesced resize events (once per frame)
                     // This reduces 100-200+ resize events/second to 1 per frame
+                    #[cfg(target_arch = "wasm32")]
                     if let Some(size) = pending_resize.take() {
                         primary_physical_size = size;
                         let resize_frame_start = Instant::now();
@@ -1496,7 +1557,7 @@ impl App {
                         );
                     }
 
-                    let physical_size = primary_physical_size;
+                    let mut physical_size = primary_physical_size;
                     // INV-SCALE-001: Per-target scale factor from registry.
                     let mut scale = renderer.scale_factor(base_surface_id);
                     #[cfg(target_arch = "wasm32")]
@@ -1566,8 +1627,10 @@ impl App {
                     interaction_domains.primary_state_mut().drag_drop.cleanup_if_faded();
 
                     // Process input fusion
-                    if !scale_geometry_pending {
-                        fuse_deferred_raw_prefix(&mut deferred_scale_input, &mut fused_events, &mut input_fusion, &widget_tree, &mut interaction_domains);
+                    if !scale_geometry_pending && pending_resize.is_none() && pending_platform_density.is_none()
+                        && !app_root.context.window_views.has_native_metrics(WindowId::PRIMARY)
+                    {
+                        fuse_deferred_raw_prefix(&mut deferred_scale_input, &mut fused_events, &mut input_fusion, &widget_tree, &mut interaction_domains, scale_factor);
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     {
@@ -1576,13 +1639,14 @@ impl App {
                         for child in ordered {
                             if let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) {
                                 view.router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
-                                if !view.geometry_pending {
+                                if !view.geometry_pending && !app_root.context.window_views.has_native_metrics(child.window_id) {
                                     fuse_deferred_raw_prefix(
                                         &mut view.deferred_input,
                                         &mut fused_events,
                                         &mut input_fusion,
                                         &widget_tree,
                                         &mut interaction_domains,
+                                        child.scale_factor,
                                     );
                                 }
                             }
@@ -1614,8 +1678,9 @@ impl App {
                     #[cfg(target_arch = "wasm32")]
                     let had_deferred_browser_input = !deferred_scale_input.is_empty() || browser.pending_paste.is_some();
                     let mut default_cursor_event = false;
-                    #[cfg(any(target_os = "ios", test))]
-                    let native_geometry_pending = scale_geometry_pending || pending_platform_density.is_some();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let native_geometry_pending = scale_geometry_pending || pending_resize.is_some() || pending_platform_density.is_some()
+                        || app_root.context.window_views.has_native_metrics(WindowId::PRIMARY);
                     #[cfg(not(target_arch = "wasm32"))]
                     super::window_views::drain_native_window_input(
                         &mut app_root,
@@ -1636,7 +1701,6 @@ impl App {
                         &mut default_cursor_event,
                         #[cfg(any(target_os = "ios", test))]
                         &mut deferred_scale_input,
-                        #[cfg(any(target_os = "ios", test))]
                         native_geometry_pending,
                         #[cfg(target_os = "ios")]
                         &mut ios_choice,
@@ -1730,7 +1794,24 @@ impl App {
                         renderer.text_engine_mut(),
                     );
 
-                    let next_density = if scale_geometry_pending {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let primary_extent_changed = {
+                        if let Some(observed) = app_root.context.window_views.take_native_metrics(WindowId::PRIMARY) {
+                            pending_resize = Some(observed.size);
+                            pending_platform_density = Some(observed.density);
+                        }
+                        let size = pending_resize.take().unwrap_or(primary_physical_size);
+                        let changed = size != primary_physical_size;
+                        if changed {
+                            app_root.context.window_views.observe_native_metrics(WindowId::PRIMARY, size, pending_platform_density.unwrap_or(platform_density));
+                            app_root.context.window_views.take_native_metrics(WindowId::PRIMARY);
+                        }
+                        primary_physical_size = size;
+                        physical_size = size;
+                        super::window_views::admit_retained_native_metrics(&mut app_root, &mut runtime_child_windows, &mut renderer, &mut compositor);
+                        changed
+                    };
+                    let next_density = if cfg!(target_arch = "wasm32") && scale_geometry_pending {
                         platform_density
                     } else {
                         pending_platform_density.take().unwrap_or(platform_density)
@@ -1744,7 +1825,7 @@ impl App {
                         }));
                     }
                     let current_shaping_scale = renderer.text_engine_mut().scale();
-                    let prepared_scale = if scale_geometry_pending {
+                    let prepared_scale = if scale_geometry_pending && next_density == platform_density {
                         Ok(None)
                     } else {
                         settle_ui_scale_for_frame(
@@ -1836,6 +1917,25 @@ impl App {
                             app_root.context.set_gpu_resources(gpu);
                         }
                         ticker.notify_reason(FrameReason::Forced);
+                    }
+
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if primary_extent_changed {
+                        let metrics = super::window_views::NativeTargetMetrics { size: physical_size, density: platform_density };
+                        match super::window_views::admit_native_target_metrics(&mut app_root.context, &mut renderer, &mut compositor,
+                            base_surface_id, metrics, scale_factor, true, true)
+                        {
+                            Ok(bounds) => {
+                                constraints = Constraints::loose(Size::new(bounds.width, bounds.height));
+                                widget_tree.observe_geometry_allocation(screen_host, constraints, scale_factor);
+                            }
+                            Err(error) => {
+                                tracing::error!(target: "halcyon::core::app", %error, "primary target resize failed");
+                                app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::InvalidMetrics));
+                                pending_render = true;
+                            }
+                        }
+                        scale_geometry_pending = true;
                     }
 
                     if physical_size.width == 0 || physical_size.height == 0 {
@@ -2030,6 +2130,8 @@ impl App {
                         interaction_domains.primary_state_mut(),
                         renderer.text_engine_mut(),
                     );
+                    let active = interaction_domains.active_window();
+                    app_root.settle_chrome_commands(&mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(), active, window.as_ref());
 
                     #[cfg(target_arch = "wasm32")]
                     if let Some((navigation, coordinator, participant)) = web_navigation.as_mut() {
@@ -2432,7 +2534,12 @@ impl App {
                     let _frame_critical_section = FrameCriticalSectionGuard::enter();
                     let mut presentation_frame = custom_render_presentation_bindings.begin_frame();
                     let mut tooltip_triggers = Vec::new();
-                    let custom_render_target = if renderer.target_has_active_extent(base_surface_id) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let primary_target_basis_compatible = super::window_views::native_renderer_basis_matches(
+                        &renderer, base_surface_id, super::window_views::NativeTargetMetrics { size: physical_size, density: platform_density }, scale_factor);
+                    #[cfg(target_arch = "wasm32")]
+                    let primary_target_basis_compatible = true;
+                    let custom_render_target = if renderer.target_has_active_extent(base_surface_id) && primary_target_basis_compatible {
                         Some(
                             renderer
                                 .custom_render_target_snapshot(base_surface_id)
@@ -2545,9 +2652,54 @@ impl App {
                         #[cfg(target_arch = "wasm32")]
                         window.request_redraw();
                     }
-                    let primary_geometry_ready = !scene_outcome.needs_next_frame;
+                    let mut primary_geometry_ready = !scene_outcome.needs_next_frame;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let mut primary_target_current = primary_target_basis_compatible;
+                    #[cfg(target_arch = "wasm32")]
+                    let primary_target_current = true;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        if scale_geometry_pending {
+                            let allocation = super::window_views::WindowAllocation {
+                                window: WindowId::PRIMARY,
+                                host: widget_tree.concrete_mount(widget_tree.widget_id_for_node(screen_host).expect("current primary host")).expect("current primary mount"),
+                                root: screen_host, constraints, scale: scale_factor, target: custom_render_target,
+                            };
+                            primary_geometry_ready &= super::window_views::attachment_geometry_ready(&widget_tree, &allocation);
+                        }
+                        // The scene and renderer snapshots above consume one
+                        // immutable admitted extent/scale. An observation after
+                        // that cutoff cannot qualify a fresh output from them.
+                        let observed = super::window_views::NativeTargetMetrics::observe(window.as_ref());
+                        if observed.size != physical_size || observed.density != platform_density {
+                            app_root.context.window_views.observe_native_metrics(WindowId::PRIMARY, observed.size, observed.density);
+                            pending_resize = Some(observed.size);
+                            pending_platform_density = Some(observed.density);
+                            primary_geometry_ready = false;
+                            primary_target_current = false;
+                            scale_geometry_pending = true;
+                        }
+                        for child in runtime_child_windows.values_mut() {
+                            let Some(view) = child.retained.as_mut().filter(|view| view.closing.is_none()) else { continue };
+                            let observed = super::window_views::NativeTargetMetrics::observe(&child.window);
+                            if observed.size != child.physical_size || observed.density != child.platform_density {
+                                app_root.context.window_views.observe_native_metrics(child.window_id, observed.size, observed.density);
+                                view.geometry_pending = true;
+                                retained_window_scenes.remove(&child.surface_id);
+                                app_root.context.ui_scale.set_output(child.surface_id, UiScaleTargetOutput::Pending);
+                                pending_render = true;
+                                ticker.notify_reason(FrameReason::Forced);
+                                window.request_redraw();
+                            } else if !super::window_views::native_renderer_basis_matches(&renderer, child.surface_id,
+                                super::window_views::NativeTargetMetrics { size: child.physical_size, density: child.platform_density }, child.scale_factor)
+                            {
+                                retained_window_scenes.remove(&child.surface_id);
+                                app_root.context.ui_scale.set_output(child.surface_id, UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::InvalidMetrics));
+                            }
+                        }
+                    }
                     let plot_pending = scene_outcome.plot_evidence.iter().any(|plot| plot.pending_surface() == Some(base_surface_id));
-                    let primary_output_ready = primary_geometry_ready && !scene_outcome.material_pending && !plot_pending;
+                    let primary_output_ready = primary_geometry_ready && primary_target_current && !scene_outcome.material_pending && !plot_pending;
                     if plot_pending {
                         app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Pending);
                     }
@@ -2921,6 +3073,20 @@ impl App {
                             .copied()
                             .filter(|surface| *surface != base_surface_id || primary_output_ready)
                             .collect();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let native_bases: Vec<_> = std::iter::once((WindowId::PRIMARY, base_surface_id,
+                                super::window_views::NativeTargetMetrics { size: physical_size, density: platform_density }, scale_factor))
+                            .chain(runtime_child_windows.values().filter(|child| child.retained.is_some()).map(|child| (child.window_id, child.surface_id,
+                                super::window_views::NativeTargetMetrics { size: child.physical_size, density: child.platform_density }, child.scale_factor)))
+                            .filter(|(_, surface, _, _)| admitted_surfaces.contains(surface))
+                            .map(|(window, surface, metrics, scale)| app_root.context.window_views.native_frame_basis(window, surface, metrics, scale)
+                                .expect("INV-424-GEOMETRY-REVISION: admitted native basis"))
+                            .collect();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        for basis in &native_bases {
+                            tracing::debug!(target: "halcyon::native_geometry", attempt = attempt_id.sequence(), ?basis,
+                                host_tick = ?crate::platform::window::native_geometry_host_tick(), "immutable native frame basis");
+                        }
                         let draw_plan_start = Instant::now();
                         let fc = renderer.frame_counter();
                         let mut image_occurrences = presentation_frame.begin_materialization(fc, Some(attempt_id));
@@ -2976,6 +3142,8 @@ impl App {
                             draw_plan_us,
                             #[cfg(not(target_arch = "wasm32"))]
                             native_redraw_origin: observed_redraw_origin,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            native_bases,
                         };
                         compile_attempt.check_compile_outcome(&compiled, primary_startup_complete, base_surface_id);
                         match compiled {
@@ -3089,11 +3257,13 @@ impl App {
                         if runtime_child_windows.get(&window_id).is_some_and(|child| child.retained.is_some()) {
                             cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
                             let child = runtime_child_windows.get_mut(&window_id).expect("owned native window");
+                            let native_source = crate::core::event::native_geometry::native_pointer_sample(elwt, window_id, child.window_id);
                             super::window_views::receive_retained_window_event(
                                 child,
                                 &win_event,
+                                native_source,
                                 &mut app_root,
-                                &widget_tree,
+                                &mut widget_tree,
                                 &mut interaction_domains,
                                 &mut input_fusion,
                                 &mut renderer,
@@ -3368,14 +3538,29 @@ impl App {
                         ..
                     } = &win_event
                     {
-                        pending_platform_density = Some(*new_scale_factor as f32);
-                        pending_resize = Some(window.inner_size());
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let observed = super::window_views::NativeTargetMetrics::observe(window.as_ref());
+                            pending_platform_density = Some(observed.density);
+                            pending_resize = Some(observed.size);
+                            app_root.context.window_views.observe_native_metrics(WindowId::PRIMARY, observed.size, observed.density);
+                            tracing::debug!(target: "halcyon::native_geometry", notified_density = *new_scale_factor, ?observed, "native density notification");
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            pending_platform_density = Some(*new_scale_factor as f32);
+                            pending_resize = Some(window.inner_size());
+                        }
                         #[cfg(target_arch = "wasm32")]
                         {
                             browser.geometry_pending = true;
                         }
                         ticker.notify_reason(FrameReason::Forced);
                         window.request_redraw();
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if matches!(&win_event, WinitWindowEvent::Moved(_) | WinitWindowEvent::Resized(_) | WinitWindowEvent::ScaleFactorChanged { .. }) {
+                        event_router.observe_native_geometry_basis(&mut widget_tree, interaction_domains.primary_state_mut(), window.as_ref());
                     }
 
                     // Track modifier key state from ModifiersChanged events
@@ -3417,6 +3602,8 @@ impl App {
                     }
 
                     // Handle cursor movement
+                    let native_source = crate::core::event::native_geometry::native_pointer_sample(elwt, window_id, WindowId::PRIMARY);
+                    let previous_physical_cursor = last_physical_cursor_pos;
                     if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
                         last_physical_cursor_pos = Some((position.x, position.y));
                         resize_profiler::inc_mouse_move_event();
@@ -3430,20 +3617,24 @@ impl App {
                             projected_touch_time.unwrap_or_else(Instant::now),
                         ) {
                             if let HalcyonEvent::RawInput(raw) = halcyon_event {
-                                if scale_geometry_pending || !deferred_scale_input.is_empty() {
-                                    deferred_scale_input.push_back(DeferredAppInput::Raw(raw));
+                                if (scale_geometry_pending || pending_resize.is_some() || pending_platform_density.is_some()
+                                    || !deferred_scale_input.is_empty())
+                                    && !native_raw_bypasses_geometry(&raw, interaction_domains.primary_state())
+                                {
+                                    deferred_scale_input.push_back(DeferredAppInput::native(raw, native_source.clone(), &win_event, previous_physical_cursor, current_modifiers));
                                     ticker.notify_reason(FrameReason::Input);
                                     pending_render = true;
                                     continue;
                                 }
                                 let gate = EventRouter::relative_ingress_gate(interaction_domains.primary_state());
                                 observe_raw_geometry_allocation(&mut widget_tree, app_root.active_root_node(), &raw, scale_factor);
-                                input_fusion.process_raw_with_gesture_sessions(
+                                input_fusion.process_raw_with_native_geometry(
                                     raw,
                                     crate::core::event::InteractionDomainId::PRIMARY,
                                     &mut interaction_domains.primary_state_mut().gesture_registry,
                                     &widget_tree,
                                     gate.as_ref(),
+                                    native_source.clone(),
                                     &mut fused_events,
                                 );
                             }
@@ -3482,20 +3673,24 @@ impl App {
                                         window.request_redraw();
                                     }
                                 }
-                                if scale_geometry_pending || !deferred_scale_input.is_empty() {
-                                    deferred_scale_input.push_back(DeferredAppInput::Raw(raw));
+                                if (scale_geometry_pending || pending_resize.is_some() || pending_platform_density.is_some()
+                                    || !deferred_scale_input.is_empty())
+                                    && !native_raw_bypasses_geometry(&raw, interaction_domains.primary_state())
+                                {
+                                    deferred_scale_input.push_back(DeferredAppInput::native(raw, native_source.clone(), &win_event, previous_physical_cursor, current_modifiers));
                                     ticker.notify_reason(FrameReason::Input);
                                     pending_render = true;
                                     continue;
                                 }
                                 let gate = EventRouter::relative_ingress_gate(interaction_domains.primary_state());
                                 observe_raw_geometry_allocation(&mut widget_tree, app_root.active_root_node(), &raw, scale_factor);
-                                input_fusion.process_raw_with_gesture_sessions(
+                                input_fusion.process_raw_with_native_geometry(
                                     raw,
                                     crate::core::event::InteractionDomainId::PRIMARY,
                                     &mut interaction_domains.primary_state_mut().gesture_registry,
                                     &widget_tree,
                                     gate.as_ref(),
+                                    native_source.clone(),
                                     &mut fused_events,
                                 );
                                 ticker.notify_reason(FrameReason::Input);
@@ -3538,7 +3733,16 @@ impl App {
                         WinitWindowEvent::Resized(size) => {
                             // Resize event coalescing: store pending size, process once per frame
                             resize_profiler::inc_resize_event();
-                            pending_resize = Some(size);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                let observed = super::window_views::NativeTargetMetrics::observe(window.as_ref());
+                                pending_resize = Some(observed.size);
+                                pending_platform_density = Some(observed.density);
+                                app_root.context.window_views.observe_native_metrics(WindowId::PRIMARY, observed.size, observed.density);
+                                tracing::debug!(target: "halcyon::native_geometry", notified_size = ?size, ?observed, "native resize notification");
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            { pending_resize = Some(size); }
                             #[cfg(target_arch = "wasm32")]
                             {
                                 browser.geometry_pending = true;

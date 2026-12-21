@@ -3,10 +3,10 @@
 #[cfg(test)]
 extern crate self as halcyon;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
 pub extern crate winit;
-#[cfg(target_arch = "wasm32")]
-pub extern crate winit_wasm as winit;
+#[cfg(any(target_arch = "wasm32", target_os = "macos"))]
+pub extern crate winit_halcyon as winit;
 
 pub mod compositor;
 pub mod core;

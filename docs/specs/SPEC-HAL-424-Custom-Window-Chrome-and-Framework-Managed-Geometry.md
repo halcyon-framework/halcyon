@@ -2,11 +2,13 @@
 
 **Author:** JC
 **Date:** 2026-12-17
-**Revision:** 7; independent architectural audit of revision 6 (2026-12-19)
+**Revision:** 8; bounded native capability and implementation investigation (2026-12-19)
 
-**Status:** Draft / Inactive. Proposed native integration and comparative
-investigation. No API, implementation, platform support or production geometry
-profile is adopted here.
+**Status:** Draft / Inactive for production. The bounded investigation of the
+ordinary owner paths and configurations A/B/C is authorized. The scoped
+HAL-128 direct and native-handoff amendments govern the investigation. Neither
+this authority nor a working candidate establishes production adoption,
+platform parity or comparative improvement.
 
 ## 1. Consumer outcome
 
@@ -133,6 +135,45 @@ owner presenting the qualified direction. Extend the existing cursor vocabulary 
 platform conversion for the two diagonal directions where supported; do not introduce
 a separate cursor owner. Chrome and commands remain subject to the actual domain's
 modal shielding and input admission.
+### Investigation API contract (bounded A/B/C candidate)
+
+Select `WindowChrome::Native` (default) or an explicit custom declaration
+through `AppConfig::with_window_chrome` and
+`WindowOptions::with_window_chrome`. A custom declaration provides a
+construction-only factory for the actual host's retained chrome;
+`WindowChrome::custom` takes an owned, cloneable factory with a
+`WindowChromeContext` construction argument. The context mounts ordinary
+composition recipes into explicitly identified Top, Bottom, Left and Right
+chrome slots, retaining their typed build results. Empty slots allocate
+nothing. Top and Bottom occupy measured full-width strips; Left and Right
+occupy measured strips in the remaining height; content occupies the
+remaining rectangle. The existing in-window menu retains its own measured
+strip within this content allocation; anchored overlay placement and actual
+modal shielding use their existing owners. No arbitrary child order determines
+these roles. The factory mounts once for the window lifetime, not per Screen.
+WindowOptions retains its existing Clone/Debug/Eq capabilities; a cloned
+custom factory denotes the same declaration identity, not equality inferred
+from code or closure contents.
+
+Expose explicit retained movement and directional resize declarations through
+ordinary composition, and checked command binding for ordinary mounted
+Buttons. Window commands are typed Close, Minimize, Maximize, Restore and
+SetFullscreen(bool) intents to the actual bound window. A command binding
+does not extend authority to an unrelated or retired mount, another App or
+window, or a shielded domain. Native state is observed rather than inferred
+from the command. Restore exits native minimized/maximized state;
+SetFullscreen controls fullscreen separately. Construction has no native
+operation or navigation authority. The ordinary native host, menu, control
+and Screen APIs remain source-compatible.
+
+Select progression separately through `WindowGeometry::Native` (default)
+or `WindowGeometry::Managed` in the same actual creation configuration
+(`with_window_geometry`). Explicitly qualified retained regions use the
+selected supported path; platform-owned external native edges do not masquerade
+as retained regions. C must not use a native interactive resize as its managed
+witness. A capability unavailable on the target is refused rather than
+silently substituted. These additive candidate shapes do not constitute a
+production-support declaration.
 
 ## 4. Framework-managed movement and resizing
 
@@ -243,17 +284,14 @@ rectangle. Escape does not cancel the committed direct geometry operation;
 ordinary Escape handling remains intact, including termination if it causes
 actual authority loss.
 
-**REQ-424-HAL128-AMENDMENT.** HAL-128 §6 (INV-PC4, INV-PC5), §10 and §14
-(INV-GS7) require Escape cancellation and exact rollback; these conflict with
-INV-424-DIRECT-GEOMETRY-TERMINAL. Before dependent execution (including a
-prototype) or adoption, explicitly amend those clauses to allow that narrowly
-qualified committed direct native Move/Resize profile, and no other exception.
-Preserve ordinary keyboard Escape behavior, tentative gesture cancellation,
-ordinary widget commit/rollback, INV-PC6 terminal delivery and INV-GS8/INV-GS9
-commit/cancel integrity. Qualify platform support before commitment; a refusal
-after commitment is an owner-terminal failure, not deferred widget commitment.
-Any required native delegation handoff amendment is separately identified by
-INV-424-DELEGATION-HANDOFF. This draft changes neither binding contract.
+**REQ-424-HAL128-AMENDMENT.** HAL-128 INV-PC-NATIVE-DIRECT now reconciles
+the scoped direct terminal with INV-PC4, INV-PC5, section 10 and INV-GS7 for
+this bounded investigation; INV-PC-NATIVE-HANDOFF separately reconciles only
+the native transfer under INV-PC3 and INV-PC6. Both are prerequisites to their
+respective execution and do not adopt the production profiles. Preserve
+ordinary widget Escape, terminal, commit and rollback contracts as specified
+there. Qualification of these owner paths and the native operation is still
+required.
 
 **INV-424-GEOMETRY-DEPENDENCY / FORBID-424-006.** Do not enroll managed native
 geometry progression in HAL-128 §14's geometry-dependent Absolute Drag opt-in.
@@ -396,6 +434,26 @@ supports custom chrome but lacks reliable managed positioning can still
 support custom chrome. No platform-specific support follows from this draft.
 **FORBID-424-011.** Keep platform-specific geometry and compositor behavior out of ordinary
 widget, layout and application-content implementations.
+### Initial native investigation disposition (informative, 2026-12-19)
+
+On the actual macOS host, the exact registry winit 0.30.12 borderless,
+resizable probe moved from a delivered native primary Down and resized via
+ordinary OS outer edges. Observed right, bottom, corner, left and top
+operations preserved their sampled opposite anchors. The native custom-region
+drag-resize API remains unsupported. Native outer-edge operations are the
+platform's existing non-content operations, not retained resize-region gesture
+admissions; preserve their ordinary native policy. The probe does not qualify
+retained-region handoff after Halcyon's deferred input and threshold routing.
+The implementation must qualify that original event and actual terminal under
+HAL-128 INV-PC-NATIVE-HANDOFF, not call an unrelated current native event.
+
+The ordinary native comparison prerequisite observed two fixed-reference
+width deviations of two capture pixels in actual display-space resize crops.
+Capture request midpoint spacing was about 35 ms on a reported 144 Hz mode;
+continuous one-pixel and temporal acceptance remain unresolved. These are
+capability and measurement-feasibility results, not B/C results or adoption
+evidence. The private evidence receipt is
+`.codex/evidence/window-geometry-hal424-20261219/result.md`.
 
 ## 7. Comparative investigation
 

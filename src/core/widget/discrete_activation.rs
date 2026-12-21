@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// Result of an already routed pointer event. An activated release authorizes
-/// the widget's local response. Managed releases consume their bound payload
+/// the widget's local response. Bound releases consume their original payload
 /// internally and return `activated: false`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiscretePointerTransition {
@@ -83,6 +83,11 @@ struct ManagedPresentation {
     gate_revision: u64,
 }
 
+enum ActivationBinding {
+    Managed(ManagedPresentation),
+    Owner { activation: ActionActivationToken, gate_revision: u64 },
+}
+
 /// The ordinary discrete press/release state, owned by value by one Widget
 /// mount (HAL-425B/C). It consumes routed facts and requests capture through
 /// the existing EventContext. Hit geometry, enabledness and presentation
@@ -92,7 +97,7 @@ struct ManagedPresentation {
 pub struct DiscreteActivationState {
     pointer:  Option<PointerPress>,
     keyboard: KeyboardLifetime,
-    managed:  Option<Box<ManagedPresentation>>,
+    binding:  Option<Box<ActivationBinding>>,
 }
 
 impl DiscreteActivationState {
@@ -116,41 +121,88 @@ impl DiscreteActivationState {
         matches!(self.keyboard, KeyboardLifetime::Armed(..))
     }
 
+    /// Read the original arm's pairing without consuming its ordinary terminal.
+    pub(crate) fn matches_keyboard_release(&self, key: &KeyEvent) -> bool {
+        !key.is_down && matches!(self.keyboard, KeyboardLifetime::Armed(press, _) if press.pairing(key) == KeyPairing::Matching)
+    }
+
     /// Current owner-published presentation facts for ordinary layout and paint.
     /// The projection is observational. A copied token is not an activation.
     pub fn action_projection(&self) -> Option<&ActionProjection> {
-        self.managed.as_ref()?.projection.as_ref()
+        match self.binding.as_deref()? {
+            ActivationBinding::Managed(managed) => managed.projection.as_ref(),
+            ActivationBinding::Owner { .. } => None,
+        }
     }
 
     pub(crate) fn is_managed(&self) -> bool {
-        self.managed.is_some()
+        matches!(self.binding.as_deref(), Some(ActivationBinding::Managed(_)))
     }
 
     pub(crate) fn managed_gate_revision(&self) -> Option<u64> {
-        self.managed.as_ref().map(|managed| managed.gate_revision)
+        match self.binding.as_deref()? {
+            ActivationBinding::Managed(managed) => Some(managed.gate_revision),
+            ActivationBinding::Owner { .. } => None,
+        }
     }
 
-    pub(crate) fn advance_managed_gate_revision(&mut self) {
-        if let Some(managed) = self.managed.as_mut() {
-            managed.gate_revision = managed.gate_revision.checked_add(1).expect("action gate revision exhausted");
+    pub(crate) fn is_owner_bound(&self) -> bool {
+        matches!(self.binding.as_deref(), Some(ActivationBinding::Owner { .. }))
+    }
+
+    pub(crate) fn is_bound(&self) -> bool {
+        self.binding.is_some()
+    }
+
+    pub(crate) fn owner_gate_revision(&self) -> Option<u64> {
+        match self.binding.as_deref()? {
+            ActivationBinding::Owner { gate_revision, .. } => Some(*gate_revision),
+            ActivationBinding::Managed(_) => None,
         }
+    }
+
+    fn binding_gate_revision(&self) -> Option<u64> {
+        match self.binding.as_deref()? {
+            ActivationBinding::Managed(managed) => Some(managed.gate_revision),
+            ActivationBinding::Owner { gate_revision, .. } => Some(*gate_revision),
+        }
+    }
+
+    pub(crate) fn advance_bound_gate_revision(&mut self) {
+        let revision = match self.binding.as_deref_mut() {
+            Some(ActivationBinding::Managed(managed)) => &mut managed.gate_revision,
+            Some(ActivationBinding::Owner { gate_revision, .. }) => gate_revision,
+            None => return,
+        };
+        *revision = revision.checked_add(1).expect("action gate revision exhausted");
     }
 
     /// INV-425C-I1: enrollment cannot convert a local arm into a managed one.
     pub(crate) fn enroll_managed(&mut self) -> DiscreteActivationRetirement {
-        if self.is_managed() {
-            return DiscreteActivationRetirement::default();
+        self.enroll_binding(ActivationBinding::Managed(ManagedPresentation::default()))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn enroll_owner_activation(&mut self, activation: ActionActivationToken) -> Option<DiscreteActivationRetirement> {
+        self.enroll_binding(ActivationBinding::Owner { activation, gate_revision: 0 })
+    }
+
+    fn enroll_binding(&mut self, binding: ActivationBinding) -> Option<DiscreteActivationRetirement> {
+        if self.is_bound() {
+            return None;
         }
         let pointer = self.pointer_eligible();
         self.disarm_pointer();
         let keyboard = self.retire_keyboard();
-        self.managed = Some(Box::default());
-        DiscreteActivationRetirement { pointer, keyboard }
+        self.binding = Some(Box::new(binding));
+        Some(DiscreteActivationRetirement { pointer, keyboard })
     }
 
     /// Return the previous snapshot only for an actual projection change.
     pub(crate) fn replace_action_projection(&mut self, projection: Option<ActionProjection>) -> Option<Option<ActionProjection>> {
-        let managed = self.managed.as_mut()?;
+        let ActivationBinding::Managed(managed) = self.binding.as_deref_mut()? else {
+            return None;
+        };
         if managed.projection == projection {
             return None;
         }
@@ -167,24 +219,29 @@ impl DiscreteActivationState {
         Some(previous)
     }
 
-    fn enabled_projection_token(&self) -> Option<ActionActivationToken> {
-        self.action_projection()
-            .filter(|projection| projection.facts.availability == ActionAvailability::Enabled)
-            .map(|projection| projection.activation)
+    fn current_activation_token(&self) -> Option<ActionActivationToken> {
+        match self.binding.as_deref()? {
+            ActivationBinding::Managed(managed) => managed
+                .projection
+                .as_ref()
+                .filter(|projection| projection.facts.availability == ActionAvailability::Enabled)
+                .map(|projection| projection.activation),
+            ActivationBinding::Owner { activation, .. } => Some(*activation),
+        }
     }
 
     fn finish_activation(&self, cx: Option<&mut EventContext<'_>>, eligible: bool, token: Option<ActionActivationToken>) -> bool {
-        let Some(managed) = &self.managed else {
+        let Some(revision) = self.binding_gate_revision() else {
             return eligible;
         };
         if eligible
             && let Some(token) = token
-            && self.enabled_projection_token() == Some(token)
+            && self.current_activation_token() == Some(token)
             && let Some(cx) = cx
         {
             // The common state's surviving original arm alone supplies this
             // private emission. AppRoot still qualifies the queued delivery.
-            cx.emit_action_activation(token, managed.gate_revision);
+            cx.emit_action_activation(token, revision);
         }
         false
     }
@@ -213,7 +270,7 @@ impl DiscreteActivationState {
                 self.pointer = Some(PointerPress {
                     pointer:  event.id,
                     eligible: true,
-                    token:    self.enabled_projection_token(),
+                    token:    self.current_activation_token(),
                 });
                 cx.capture_pointer(PointerButton::Primary);
                 Transition::Armed
@@ -270,7 +327,7 @@ impl DiscreteActivationState {
             None if matches!(self.keyboard, KeyboardLifetime::Idle) => KeyboardPress::Legacy,
             None => return false,
         };
-        self.keyboard = KeyboardLifetime::Armed(press, self.enabled_projection_token());
+        self.keyboard = KeyboardLifetime::Armed(press, self.current_activation_token());
         true
     }
 

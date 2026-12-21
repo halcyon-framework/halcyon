@@ -40,7 +40,7 @@ use halcyon::{
     winit,
 };
 use std::{collections::HashMap, sync::Arc};
-use winit::{
+use halcyon::winit::{
     event::{Event as WinitEvent, WindowEvent as WinitWindowEvent},
     event_loop::{ControlFlow, EventLoop},
     window::WindowId as WinitWindowId,

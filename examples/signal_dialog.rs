@@ -69,7 +69,7 @@ use halcyon::{
     winit,
 };
 use std::{collections::HashMap, sync::Arc};
-use winit::{
+use halcyon::winit::{
     event::{ElementState, Event as WinitEvent, WindowEvent as WinitWindowEvent},
     event_loop::{ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},

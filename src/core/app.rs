@@ -2239,6 +2239,7 @@ struct SessionInputDelivery<'a>(&'a crate::core::event::SessionQualifiedInput);
 
 enum DeferredAppInput {
     Raw(RawInputEvent),
+    NativeRaw(DeferredNativePointer),
     #[cfg(any(target_arch = "wasm32", test))]
     Browser {
         source: BrowserTextSource,
@@ -2250,6 +2251,56 @@ enum DeferredAppInput {
     HostChoice(crate::core::event_router::host_choice::ChoiceReply),
 }
 
+/// Preserve physical client facts until the receiving attachment's geometry
+/// is ready. This is the original ordinary event, not another input stream.
+struct DeferredNativePointer {
+    window: WindowId,
+    event: winit::event::WindowEvent,
+    previous_physical_cursor: (f64, f64),
+    modifiers: crate::core::event::Modifiers,
+    time: Instant,
+    source: Option<crate::core::event::native_geometry::NativePointerSample>,
+}
+
+impl DeferredAppInput {
+    fn native(
+        raw: RawInputEvent, source: Option<crate::core::event::native_geometry::NativePointerSample>,
+        event: &winit::event::WindowEvent, previous_physical_cursor: Option<(f64, f64)>, modifiers: crate::core::event::Modifiers,
+    ) -> Self {
+        if !cfg!(target_arch = "wasm32") {
+            let time = match &raw {
+                RawInputEvent::PointerMoved { time, .. } | RawInputEvent::PointerButton { time, .. }
+                | RawInputEvent::PointerWheel { time, .. } | RawInputEvent::Touch { time, .. } => Some(*time),
+                _ => None,
+            };
+            if let Some(time) = time {
+                return Self::NativeRaw(DeferredNativePointer {
+                    window: raw.window_id(), event: event.clone(),
+                    previous_physical_cursor: previous_physical_cursor.unwrap_or((0.0, 0.0)),
+                    modifiers, time, source,
+                });
+            }
+        }
+        Self::Raw(raw)
+    }
+}
+
+/// Geometry deferral must preserve the existing captured owner's final
+/// physical sample and forced loss, without admitting ordinary new hits.
+fn native_raw_bypasses_geometry(raw: &RawInputEvent, state: &crate::core::event::InteractionDomainState) -> bool {
+    matches!(raw, RawInputEvent::FocusChanged { .. })
+        || state.native_geometry.as_ref().is_some_and(|owner| owner.committed(crate::core::event::PointerId::MOUSE)
+            && matches!(raw, RawInputEvent::PointerMoved { .. }
+                | RawInputEvent::PointerButton { button: crate::core::event::PointerButton::Primary, state: crate::core::event::RawButtonState::Released, .. }))
+}
+
+fn native_input_bypasses_geometry(input: &SessionQualifiedInput, state: &crate::core::event::InteractionDomainState) -> bool {
+    matches!(input.event(), FusedInputEvent::FocusChanged { .. })
+        || state.native_geometry.as_ref().is_some_and(|owner| owner.belongs_to_input(input)
+            && matches!(input.event(), FusedInputEvent::PointerMove { .. } | FusedInputEvent::DragUpdate { .. }
+                | FusedInputEvent::DragEnd { .. } | FusedInputEvent::PointerUp { .. }))
+}
+
 /// The raw prefix has already reached App ingress. Stop at a browser report,
 /// which needs to see the results of every preceding qualified event.
 fn fuse_deferred_raw_prefix(
@@ -2258,19 +2309,32 @@ fn fuse_deferred_raw_prefix(
     fusion: &mut InputFusion,
     tree: &WidgetTree,
     domains: &mut InteractionDomains,
+    admitted_scale: f32,
 ) {
-    let state = domains.primary_state_mut();
-    let gate = EventRouter::relative_ingress_gate(state);
-    while matches!(deferred.front(), Some(DeferredAppInput::Raw(_))) {
-        let Some(DeferredAppInput::Raw(raw)) = deferred.pop_front() else {
-            unreachable!("the raw prefix was just checked");
+    while matches!(deferred.front(), Some(DeferredAppInput::Raw(_) | DeferredAppInput::NativeRaw(_))) {
+        let (raw, native) = match deferred.pop_front() {
+            Some(DeferredAppInput::Raw(raw)) => (raw, None),
+            Some(DeferredAppInput::NativeRaw(input)) => {
+                let (x, y) = input.previous_physical_cursor;
+                let previous = crate::utils::coords::physical_xy_to_logical_point(x, y, admitted_scale.into());
+                let Some(raw) = crate::platform::window::convert_window_event_at(&input.event, input.window, admitted_scale,
+                    (previous.x, previous.y), input.modifiers, input.time).into_iter().find_map(|event| {
+                        if let crate::platform::window::HalcyonEvent::RawInput(raw) = event { Some(raw) } else { None }
+                    }) else { continue };
+                (raw, input.source)
+            }
+            _ => unreachable!("the raw prefix was just checked"),
         };
-        fusion.process_raw_with_gesture_sessions(
+        let Some(domain) = domains.domain_for_window(raw.window_id()) else { continue };
+        let Some(state) = domains.state_mut(domain) else { continue };
+        let gate = EventRouter::relative_ingress_gate(state);
+        fusion.process_raw_with_native_geometry(
             raw,
-            crate::core::event::InteractionDomainId::PRIMARY,
+            domain,
             &mut state.gesture_registry,
             tree,
             gate.as_ref(),
+            native,
             fused,
         );
     }
@@ -2440,10 +2504,31 @@ impl AppInputDelivery<'_> {
                     text_engine,
                 );
             }
+            if let Some(window) = *window {
+                let active = interaction_domains.active_window();
+                app_root.settle_chrome_commands(widget_tree, event_router, interaction_domains.state_mut(target_domain).expect("admitted input domain"), active, window);
+            }
+            let active = interaction_domains.active_window();
+            app_root.refresh_geometry_admission(widget_tree, event_router, interaction_domains.state_mut(target_domain).expect("admitted input domain"), active);
             app_root.observe_action_route(widget_tree, interaction_domains.state(target_domain).expect("admitted input domain"));
             app_root.publish_action_exposures(widget_tree);
-            let Some(qualified) = next_qualified_widget_input_in_root(widget_tree, &mut availability_intake, fused_events, Some(app_root.active_root_node()))
-            else {
+            let state = interaction_domains.state(target_domain).expect("admitted input domain");
+            let qualified = if state.native_geometry.as_ref().is_some_and(|owner| owner.committed(crate::core::event::PointerId::MOUSE))
+                && widget_tree.has_pending_widget_availability_in_root(app_root.active_root_node())
+            {
+                let mut ready = None;
+                for input in availability_intake.by_ref() {
+                    if native_input_bypasses_geometry(&input, state) {
+                        ready = Some(input);
+                        break;
+                    }
+                    fused_events.push(input);
+                }
+                ready
+            } else {
+                next_qualified_widget_input_in_root(widget_tree, &mut availability_intake, fused_events, Some(app_root.active_root_node()))
+            };
+            let Some(qualified) = qualified else {
                 break;
             };
 
@@ -2456,6 +2541,13 @@ impl AppInputDelivery<'_> {
                     focused_window_id: interaction_domains.active_window(),
                     client_bounds: *viewport,
                 });
+            let independent_chrome = app_root.local_command_input_fence() != local_commands::InputFence::Ready
+                && app_root.independent_chrome_input(
+                    widget_tree,
+                    interaction_domains.state(target_domain).expect("admitted input domain"),
+                    &qualified,
+                    interaction_domains.active_window(),
+                );
 
             match local_command_admit_input(
                 app_root,
@@ -2467,6 +2559,7 @@ impl AppInputDelivery<'_> {
                 relative_facts,
                 &qualified,
                 fused_events,
+                independent_chrome,
             ) {
                 local_commands::InputFence::Ready => {}
                 local_commands::InputFence::BudgetPending => continue,
@@ -2533,7 +2626,9 @@ impl AppInputDelivery<'_> {
                 }
             }
 
-            if let Some(snapshot) = app_root.capture_blueprint_shortcut(&event, widget_tree, interaction_domains, event_router, text_engine) {
+            if !independent_chrome
+                && let Some(snapshot) = app_root.capture_blueprint_shortcut(&event, widget_tree, interaction_domains, event_router, text_engine)
+            {
                 write_blueprint_shortcut_snapshot(&snapshot);
                 qualified.finish_delivery(true);
                 continue;
@@ -2633,10 +2728,17 @@ impl AppInputDelivery<'_> {
                 continue;
             }
 
+            let unresolved_geometry = domain_state.native_geometry.as_ref().is_some_and(|owner| owner.has_unresolved_effect());
+            let mut native_state_transition = false;
             let mut reserved_action = |reservation| {
                 if reservation == crate::core::event::KeyboardKeyReservation::Fullscreen
                     && let Some(window) = *window
                 {
+                    if unresolved_geometry {
+                        tracing::warn!("HAL424 fullscreen command refused while an issued geometry effect is unresolved");
+                        return;
+                    }
+                    native_state_transition = true;
                     if window.fullscreen().is_some() {
                         window.set_fullscreen(None);
                     } else {
@@ -2645,17 +2747,27 @@ impl AppInputDelivery<'_> {
                     window.request_redraw();
                 }
             };
-            let app_dispatch = dispatch_session_input_to_app_root_with_captured_routing(
-                app_root,
-                widget_tree,
-                event_router,
-                domain_state,
-                &qualified,
-                text_engine,
-                Some(&mut reserved_action),
-                Some(transition_layer.animation_context()),
-                relative_facts,
-            );
+            let app_dispatch = if independent_chrome {
+                false.into()
+            } else {
+                dispatch_session_input_to_app_root_with_captured_routing(
+                    app_root,
+                    widget_tree,
+                    event_router,
+                    domain_state,
+                    &qualified,
+                    text_engine,
+                    Some(&mut reserved_action),
+                    Some(transition_layer.animation_context()),
+                    relative_facts,
+                )
+            };
+
+            if native_state_transition && domain_state.native_geometry.as_ref().is_some_and(|owner| owner.has_interaction_intent()) {
+                if let Some(owner) = domain_state.native_geometry.as_mut() { owner.cancel(None); }
+                event_router.cancel_pointer_session_with_tree(widget_tree, crate::core::event::PointerId::MOUSE,
+                    crate::core::event::CancellationReason::SystemCancel, domain_state);
+            }
             cancel_relative_overlay_takeover(app_root, widget_tree, event_router, domain_state);
             #[cfg(any(target_arch = "wasm32", test))]
             if app_dispatch.blocks_browser_paste(&qualified, domain_state) {
@@ -2765,6 +2877,10 @@ impl AppInputDelivery<'_> {
                 recorder.record_state("route", domain_state);
             }
         }
+        if let Some(window) = *window {
+            let active = interaction_domains.active_window();
+            app_root.settle_managed_geometry(widget_tree, event_router, interaction_domains.state_mut(target_domain).expect("admitted input domain"), active, window);
+        }
         if widget_tree.has_pending_widget_availability_in_root(app_root.active_root_node()) {
             AppInputDrain::AvailabilityPending
         } else if !fused_events.is_empty() {
@@ -2833,8 +2949,9 @@ impl AppInputDelivery<'_> {
                     return AppInputDrain::AvailabilityPending;
                 }
             }
-            if matches!(deferred.front(), Some(DeferredAppInput::Raw(_))) {
-                fuse_deferred_raw_prefix(deferred, fused, self.input_fusion, self.widget_tree, self.interaction_domains);
+            if matches!(deferred.front(), Some(DeferredAppInput::Raw(_) | DeferredAppInput::NativeRaw(_))) {
+                let scale = self.widget_tree.geometry_scale_for(self.app_root.active_root_node()).unwrap_or(1.0);
+                fuse_deferred_raw_prefix(deferred, fused, self.input_fusion, self.widget_tree, self.interaction_domains, scale);
                 continue;
             }
             match deferred.pop_front() {
@@ -2843,7 +2960,7 @@ impl AppInputDelivery<'_> {
                 }
                 Some(DeferredAppInput::ProxyPaste) => self.settle_browser_paste(),
                 Some(DeferredAppInput::HostChoice(reply)) => self.apply_host_choice(reply),
-                Some(DeferredAppInput::Raw(_)) => unreachable!("the raw prefix was just drained"),
+                Some(DeferredAppInput::Raw(_) | DeferredAppInput::NativeRaw(_)) => unreachable!("the raw prefix was just drained"),
                 None => {
                     self.refresh_browser_projection();
                     return if self.browser.geometry_pending { AppInputDrain::GeometryPending } else { AppInputDrain::Drained };
@@ -3072,7 +3189,8 @@ fn cancel_window_touch_input(
         router.cancel_pointer_session_with_tree(tree, pointer, crate::core::event::CancellationReason::SystemCancel, state);
     }
     deferred.retain(|input| {
-        !matches!(
+        !matches!(input, DeferredAppInput::NativeRaw(input) if input.window == window_id && matches!(input.event, winit::event::WindowEvent::Touch(_)))
+        && !matches!(
             input,
             DeferredAppInput::Raw(RawInputEvent::Touch { window_id: window, .. })
                 if *window == window_id
@@ -3091,12 +3209,13 @@ fn local_command_admit_input(
     relative_facts: Option<RelativePointerWindowFacts>,
     input: &SessionQualifiedInput,
     deferred: &mut Vec<SessionQualifiedInput>,
+    independent_chrome: bool,
 ) -> local_commands::InputFence {
     use local_commands::InputFence;
     let fence = root.local_command_input_fence();
     let cancellation = |event: &FusedInputEvent| matches!(event, FusedInputEvent::FocusChanged { .. } | FusedInputEvent::TouchCancel { .. });
 
-    if fence == InputFence::Ready || cancellation(input.event()) {
+    if fence == InputFence::Ready || cancellation(input.event()) || independent_chrome {
         return InputFence::Ready;
     }
 
@@ -3559,6 +3678,7 @@ fn geometry_effect_checkpoint(
     pending_focus: Option<TreeWidgetId>,
 ) {
     router.retire_stale_touch_scroll(tree, state);
+    router.retire_invalid_native_geometry(tree, state);
     let watches = state.gesture_registry.geometry_watches();
     if watches.is_empty() {
         return;
@@ -6349,6 +6469,8 @@ struct CompiledAppAttempt {
     draw_plan_us:         u128,
     #[cfg(not(target_arch = "wasm32"))]
     native_redraw_origin: Option<WindowId>,
+    #[cfg(not(target_arch = "wasm32"))]
+    native_bases: Vec<window_views::NativeFrameBasis>,
 }
 
 impl CompiledAppAttempt {
@@ -9112,10 +9234,13 @@ pub struct AppRoot {
     /// never inferred from the OS-active window.
     composition_window:                    WindowId,
     window_compositions:                   std::collections::BTreeMap<u64, window_views::WindowComposition>,
+    window_chrome:                         Option<window_chrome::MountedWindowChrome>,
 }
 
 mod app_root;
 mod window_views;
+pub(crate) mod window_chrome;
+pub use window_chrome::{WindowChrome, WindowChromeContext, WindowChromeError, WindowChromeSlot, WindowCommand, WindowGeometry, WindowResizeDirection};
 pub use window_views::{
     WindowAccessError, WindowCloseDecision, WindowOpenError, WindowOpenErrorKind, WindowOptions, WindowViewFailure, WindowViewFailureKind, WindowViewHandle,
     WindowViewStatus,
@@ -9179,6 +9304,10 @@ pub struct AppConfig {
     pub height:                          f32,
     /// Request native fullscreen at initial window creation; default is windowed.
     pub fullscreen:                      bool,
+    /// Explicit retained window decoration declaration (HAL-424 investigation).
+    pub window_chrome:                   WindowChrome,
+    /// Select native or framework-managed geometry independently of chrome.
+    pub window_geometry:                 WindowGeometry,
     /// Theme for widget rendering
     pub theme:                           Theme,
     #[cfg(target_os = "ios")]
@@ -9204,6 +9333,8 @@ impl Default for AppConfig {
             width:                                                                                  800.0,
             height:                                                                                 600.0,
             fullscreen:                                                                             false,
+            window_chrome:                                                                          WindowChrome::Native,
+            window_geometry:                                                                        WindowGeometry::Native,
             theme:                                                                                  Theme::default(),
             #[cfg(target_os = "ios")]
             ios_window_binding:                                                                     None,
@@ -9216,6 +9347,16 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn with_window_chrome(mut self, chrome: WindowChrome) -> Self {
+        self.window_chrome = chrome;
+        self
+    }
+
+    pub fn with_window_geometry(mut self, geometry: WindowGeometry) -> Self {
+        self.window_geometry = geometry;
+        self
+    }
+
     /// Bind public paths to the ordinary App's root. Its Screen renders from
     /// the committed projection and submits intents instead of stacking base
     /// screens. Applications without a route declaration retain their screen API.
@@ -9426,6 +9567,8 @@ pub enum AppStartupError {
     GpuInitialization(crate::renderer::wgpu_renderer::RendererInitError),
     /// The existing application-font catalog admission was refused.
     FontAdmission(crate::core::text_engine::TextInputError),
+    /// The explicit retained chrome declaration could not be admitted.
+    WindowChrome(WindowChromeError),
 }
 
 impl std::fmt::Display for AppStartupError {
@@ -9433,6 +9576,7 @@ impl std::fmt::Display for AppStartupError {
         match self {
             Self::GpuInitialization(error) => write!(f, "GPU initialization failed: {error}"),
             Self::FontAdmission(error) => write!(f, "application font admission failed: {error}"),
+            Self::WindowChrome(error) => write!(f, "window chrome admission failed: {error}"),
         }
     }
 }
@@ -9442,6 +9586,7 @@ impl std::error::Error for AppStartupError {
         Some(match self {
             Self::GpuInitialization(error) => error,
             Self::FontAdmission(error) => error,
+            Self::WindowChrome(error) => error,
         })
     }
 }

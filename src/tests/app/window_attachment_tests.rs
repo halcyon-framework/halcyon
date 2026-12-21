@@ -1,4 +1,7 @@
 use super::{window_views::*, *};
+#[cfg(target_os = "macos")]
+#[path = "hal424_window_geometry_tests.rs"]
+mod hal424_window_geometry_tests;
 use crate::{
     core::{
         composition::{flex, widget},
@@ -53,6 +56,8 @@ enum ContextOperation {
     Pop,
     Replace(Box<dyn Screen>),
     ReplaceThenModal(Box<dyn Screen>, Box<dyn Screen>),
+    #[cfg(target_os = "macos")]
+    OpenModal(Box<dyn Screen>),
 }
 
 struct Owner {
@@ -129,6 +134,8 @@ impl Screen for Owner {
                     cx.nav_replace_screen(screen);
                     cx.nav_open_modal(modal);
                 }
+                #[cfg(target_os = "macos")]
+                ContextOperation::OpenModal(modal) => cx.nav_open_modal(modal),
             }
         }
         let answer = self.state.borrow_mut().answer.take();
@@ -340,18 +347,23 @@ impl Owners {
     fn new() -> Self {
         Self::with_context(AppContext::new(Theme::light()))
     }
-    fn with_context(mut context: AppContext) -> Self {
+    fn with_context(context: AppContext) -> Self {
+        Self::with_context_and_chrome(context, WindowChrome::Native, WindowGeometry::Native)
+    }
+    fn with_context_and_chrome(mut context: AppContext, chrome: WindowChrome, geometry: WindowGeometry) -> Self {
         let mut tree = WidgetTree::new();
         let topology = tree.create_root(Box::new(WindowTopologyRoot::new()), None, 0);
         let primary = tree.add_child(topology, Box::new(ScreenHost::new()), None, 0);
         tree.observe_host_allocation(primary, Constraints::tight(Size::new(300.0, 180.0)), 1.0);
         context.window_views.bind_native_primary();
         let mut root = AppRoot::new(context, primary);
+        root.mount_window_chrome(&mut tree, &chrome, geometry, InteractionDomainId::PRIMARY).unwrap();
         let (screen, a) = Owner::new("A");
         root.push_screen(Box::new(screen));
         root.rebuild_active_view(&mut tree);
         root.index_screen_actions();
-        let domains = InteractionDomains::new();
+        let mut domains = InteractionDomains::new();
+        root.attach_geometry_domain(domains.primary_state_mut());
         let overlay = OverlayDomainCoordinator::new().unwrap();
         overlay.register_domain(&domains, InteractionDomainId::PRIMARY).unwrap();
         let coordinator = NavigationApplicationCoordinator::new(overlay.clone());
@@ -407,9 +419,11 @@ impl Owners {
         assert!(life.borrow_mut().activate_domain(domain));
         self.root
             .with_window_composition(window, &mut self.tree, |root, tree| {
+                root.mount_window_chrome(tree, &request.options.chrome, request.options.geometry, domain).unwrap();
                 root.push_screen(request.screen);
                 root.rebuild_active_view(tree);
                 root.index_screen_actions();
+                root.attach_geometry_domain(self.domains.state_mut(domain).unwrap());
             })
             .unwrap();
         let mut view = NativeWindowView::new(&self.root.context.theme);
@@ -1716,7 +1730,7 @@ fn window_attachment_tests_unavailable_output_does_not_release_unsettled_input_g
     assert_eq!(owners.domains.resolve_window_mut(window).unwrap().focus_manager.focused(), Some(field_owner));
     assert_eq!(renderer.text_engine_mut().scale(), 1.0, "focus callback restores Primary shaping basis");
     let mut events = Vec::new();
-    fuse_deferred_raw_prefix(&mut view.deferred_input, &mut events, &mut fusion, &owners.tree, &mut owners.domains);
+    fuse_deferred_raw_prefix(&mut view.deferred_input, &mut events, &mut fusion, &owners.tree, &mut owners.domains, allocation.scale);
     fusion.flush_with_gesture_sessions(&mut events);
     assert!(view.deferred_input.is_empty());
     assert!(events.iter().any(|event| event.event().window_id() == window));

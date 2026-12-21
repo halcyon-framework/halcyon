@@ -1829,7 +1829,11 @@ impl EventRouter {
                 let candidate_id = candidate.candidate_id;
                 domain_state.gesture_registry.push_commit_request(pointer_id, candidate_id);
             } else {
-                tracing::warn!("SPEC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found", widget_id.0);
+                if tree.node(node_id).is_some_and(|node| node.widget.as_any().is::<crate::core::composition::WindowRegion>()) {
+                    tracing::debug!(target: "halcyon::native_geometry", owner = ?widget_id, "retained native region admission unavailable");
+                } else {
+                    tracing::warn!("SPEC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found", widget_id.0);
+                }
             }
         }
 
@@ -1847,6 +1851,14 @@ impl EventRouter {
         // INV-CURSOR-EPHEMERAL: Propagate cursor request to event router.
         // Last widget to request wins.
         if let Some(cursor) = effects.cursor {
+            let region = tree.node(node_id).and_then(|node| node.widget.as_any().downcast_ref::<crate::core::composition::WindowRegion>());
+            let cursor = if let Some(region) = region {
+                if domain_state.native_geometry.as_ref().is_some_and(|owner| owner.cursor_allowed(tree, widget_id, region.operation())) {
+                    cursor
+                } else {
+                    CursorIcon::NotAllowed
+                }
+            } else { cursor };
             self.record_cursor_request(widget_id, cursor, domain_state);
         }
 
@@ -2542,7 +2554,18 @@ impl EventRouter {
         }
 
         // Take all pending commit requests
-        let pending = domain_state.gesture_registry.take_commit_requests(pointer_id);
+        let mut pending = domain_state.gesture_registry.take_commit_requests(pointer_id);
+        if pointer_id == PointerId::MOUSE && let Some(owner) = domain_state.native_geometry.as_mut() {
+            if let Some(id) = owner.tentative_id()
+                && pending.contains(&id) && !owner.ready_for_commit()
+            {
+                pending.retain(|candidate| *candidate != id);
+                owner.retire_tentative(&mut domain_state.gesture_registry);
+                if !domain_state.gesture_registry.has_candidates(pointer_id) && !domain_state.pointer_capture_manager.is_captured(pointer_id) {
+                    domain_state.gesture_registry.clear_candidates(pointer_id);
+                }
+            }
+        }
         if pending.is_empty() {
             return;
         }
@@ -2677,6 +2700,14 @@ impl EventRouter {
                     tracing::debug!("SPEC-HAL-128 Stage 3: Pointer captured for widget {:?} after gesture commit (priority-based)", winner_widget.0);
                 }
 
+                if pointer_id == PointerId::MOUSE
+                    && let Some(owner) = domain_state.native_geometry.as_mut()
+                    && !owner.commit_winner(winner_id, capture_result.is_ok())
+                {
+                    self.cancel_pointer_session_with_tree(tree, pointer_id, CancellationReason::SystemCancel, domain_state);
+                    return;
+                }
+
                 if let PointerMotionPolicy::RelativeLocked { restore } = motion_policy {
                     let admission = (|| {
                         if capture_result.is_err() {
@@ -2809,6 +2840,16 @@ impl EventRouter {
             let Some(node) = Self::available_gesture_owner(tree, widget_id) else {
                 continue;
             };
+            if let Some(region) = node.widget.as_any().downcast_ref::<crate::core::composition::WindowRegion>() {
+                if !geometry_only
+                    && event_path.last() == Some(&widget_id)
+                    && let Some(owner) = domain_state.native_geometry.as_mut()
+                    && let Some(mount) = tree.concrete_mount(widget_id)
+                {
+                    owner.enroll(tree, &mut domain_state.gesture_registry, mount, region.operation(), pointer_id);
+                }
+                continue;
+            }
             if domain_state.gesture_registry.session_pointer_type(pointer_id) == Some(PointerType::Touch) && !node.widget.accepts_touch_pointer_input() {
                 continue;
             }
@@ -2888,6 +2929,9 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         scoped_scroll_retirement: bool,
     ) {
+        if pointer_id == PointerId::MOUSE && let Some(owner) = domain_state.native_geometry.as_mut() {
+            owner.cancel(domain_state.gesture_registry.session_id(pointer_id));
+        }
         if domain_state
             .relative_pointer_authority
             .as_ref()
@@ -3190,6 +3234,9 @@ impl EventRouter {
     /// Use this only when tree is not available (e.g., widget destruction cleanup).
     /// For normal cancellation, prefer `cancel_pointer_session_with_tree`.
     pub fn cancel_pointer_session(&mut self, pointer_id: PointerId, reason: CancellationReason, domain_state: &mut InteractionDomainState) {
+        if pointer_id == PointerId::MOUSE && let Some(owner) = domain_state.native_geometry.as_mut() {
+            owner.cancel(domain_state.gesture_registry.session_id(pointer_id));
+        }
         if domain_state
             .relative_pointer_authority
             .as_ref()
@@ -3227,6 +3274,9 @@ impl EventRouter {
     /// Cancels ALL active pointer sessions and calls on_gesture_cancel for each candidate.
     /// After this call, no gesture or capture state exists for any pointer.
     pub fn cancel_all_pointer_sessions_with_tree(&mut self, tree: &mut WidgetTree, reason: CancellationReason, domain_state: &mut InteractionDomainState) {
+        if let Some(owner) = domain_state.native_geometry.as_mut() {
+            owner.cancel(None);
+        }
         domain_state.interrupt_kinetic_scroll();
         // SPEC-HAL-128 Stage 6: Collect all active pointers from both subsystems
         let mut all_pointers = std::collections::HashSet::new();
@@ -3255,6 +3305,9 @@ impl EventRouter {
     /// Use this only when tree is not available. For normal cancellation with
     /// callbacks, prefer `cancel_all_pointer_sessions_with_tree`.
     pub fn cancel_all_pointer_sessions(&mut self, reason: CancellationReason, domain_state: &mut InteractionDomainState) {
+        if let Some(owner) = domain_state.native_geometry.as_mut() {
+            owner.cancel(None);
+        }
         let mut all_pointers = std::collections::HashSet::new();
         all_pointers.extend(domain_state.gesture_registry.active_pointers());
         all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
@@ -3293,6 +3346,9 @@ impl EventRouter {
     /// This must be called AFTER the widgets are removed from the tree but
     /// while the EventRouter still has their state.
     pub fn on_widgets_destroyed(&mut self, widget_ids: &[TreeWidgetId], domain_state: &mut InteractionDomainState) {
+        if let Some(owner) = domain_state.native_geometry.as_mut() {
+            owner.retire_mounts(widget_ids, &mut domain_state.gesture_registry);
+        }
         if domain_state
             .relative_pointer_authority
             .as_ref()
@@ -4239,6 +4295,25 @@ impl EventRouter {
     ///
     /// Returns true if ESC was handled.
     pub fn handle_escape(&mut self, tree: &mut WidgetTree, domain_state: &mut InteractionDomainState) -> bool {
+        // INV-PC-NATIVE-DIRECT: a committed direct operation is not an
+        // Escape-cancellable widget transaction. Other pointers and ordinary
+        // Escape handling retain their existing authority.
+        if domain_state.native_geometry.as_ref().is_some_and(|owner| owner.committed(PointerId::MOUSE)) {
+            let mut pointers: std::collections::HashSet<_> = domain_state.gesture_registry.active_pointers().into_iter().collect();
+            pointers.extend(domain_state.pointer_capture_manager.active_pointers());
+            pointers.remove(&PointerId::MOUSE);
+            if !pointers.is_empty() {
+                for pointer in pointers {
+                    self.cancel_pointer_session_with_tree(tree, pointer, CancellationReason::Escape, domain_state);
+                }
+                return true;
+            }
+            if domain_state.focus_manager.active_scope().is_some() {
+                self.pop_focus_scope(tree, domain_state);
+                return true;
+            }
+            return false;
+        }
         // SPEC-HAL-128 Stage 6 INV-PC4: First, check if ANY active gesture sessions or captures exist
         // Escape is an intentional global override that cancels ALL pointers.
         let has_any_session = !domain_state.gesture_registry.active_pointers().is_empty();
@@ -5262,7 +5337,9 @@ impl EventRouter {
                 self.build_event_path(tree, hit.widget_id).iter().any(|owner| {
                     tree.find_node_by_widget_id(*owner)
                         .and_then(|id| tree.node(id))
-                        .is_some_and(|node| node.widget.absolute_drag_geometry_dependency().is_some())
+                        .is_some_and(|node| node.widget.absolute_drag_geometry_dependency().is_some()
+                            || (press.native_down.is_some()
+                                && node.widget.as_any().is::<crate::core::composition::WindowRegion>()))
                 })
             });
             // A reservation cannot replace a live captured press. Deliver the
@@ -5282,6 +5359,10 @@ impl EventRouter {
             .into_iter()
             .map(|(_, _, watch)| watch.owner)
             .collect();
+        if domain_state.native_geometry.as_mut().is_some_and(|owner| !owner.observe_input(&event, &mut domain_state.gesture_registry)) {
+            self.cancel_pointer_session_with_tree(tree, PointerId::MOUSE, CancellationReason::SystemCancel, domain_state);
+            return CapturedAppKeyOutcome::NotEligible;
+        }
         let mut outcome = CapturedAppKeyOutcome::NotEligible;
         self.route_input_event_impl(
             tree,
@@ -5308,7 +5389,7 @@ impl EventRouter {
         }
         event.finish_delivery(false);
         if let Some(press) = &event.press {
-            if matches!(event.event(), FusedInputEvent::PointerDown { .. }) && !press.protected.get() {
+            if matches!(event.event(), FusedInputEvent::PointerDown { .. }) && !press.has_protected_lineage() {
                 press.eligible.set(false);
             }
         }
@@ -5352,7 +5433,7 @@ impl EventRouter {
         {
             return false;
         }
-        if press.protected.get() {
+        if press.has_protected_lineage() {
             if press.state.get() == crate::core::event::PhysicalPressState::Completed
                 || domain_state.gesture_registry.session_id(press.pointer) != Some(press.session)
             {
@@ -5387,6 +5468,7 @@ impl EventRouter {
     }
 
     pub(crate) fn retire_invalid_absolute_geometry(&mut self, tree: &mut WidgetTree, domain_state: &mut InteractionDomainState) -> Vec<TreeWidgetId> {
+        self.retire_invalid_native_geometry(tree, domain_state);
         let mut changed = Vec::new();
         for (pointer, press, watch) in domain_state.gesture_registry.geometry_watches() {
             if domain_state.gesture_registry.session_id(pointer) != Some(press.session) || !domain_state.gesture_registry.owns_press(&press) {
@@ -5406,6 +5488,46 @@ impl EventRouter {
         changed.sort_unstable_by_key(|owner| owner.0);
         changed.dedup();
         changed
+    }
+
+    pub(crate) fn retire_invalid_native_geometry(&mut self, tree: &mut WidgetTree, state: &mut InteractionDomainState) {
+        let Some(owner) = state.native_geometry.as_mut() else { return };
+        if owner.live(tree, &state.gesture_registry, &state.pointer_capture_manager) {
+            return;
+        }
+        if owner.committed(PointerId::MOUSE) {
+            self.cancel_pointer_session_with_tree(tree, PointerId::MOUSE, CancellationReason::SystemCancel, state);
+        } else {
+            owner.retire_tentative(&mut state.gesture_registry);
+            if !state.gesture_registry.has_candidates(PointerId::MOUSE) && !state.pointer_capture_manager.is_captured(PointerId::MOUSE) {
+                state.gesture_registry.clear_candidates(PointerId::MOUSE);
+            }
+        }
+    }
+
+    pub(crate) fn observe_native_geometry_basis(&mut self, tree: &mut WidgetTree, state: &mut InteractionDomainState, window: &winit::window::Window) {
+        if !state.native_geometry.as_ref().is_some_and(|owner| owner.has_interaction_intent()) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        let observation = {
+            use winit::platform::macos::WindowExtMacOS;
+            window.native_geometry_observation().map(crate::core::event::native_geometry::NativeGeometryObservation::from_platform)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let observation = { let _ = window; None };
+        if state.native_geometry.as_ref().is_some_and(|owner| !owner.native_basis_current(observation)) {
+            let owner = state.native_geometry.as_mut().expect("native owner");
+            if owner.committed(PointerId::MOUSE) {
+                self.cancel_pointer_session_with_tree(tree, PointerId::MOUSE, CancellationReason::SystemCancel, state);
+            } else {
+                owner.retire_tentative(&mut state.gesture_registry);
+                owner.cancel(None);
+                if !state.gesture_registry.has_candidates(PointerId::MOUSE) && !state.pointer_capture_manager.is_captured(PointerId::MOUSE) {
+                    state.gesture_registry.clear_candidates(PointerId::MOUSE);
+                }
+            }
+        }
     }
 
     pub(crate) fn take_geometry_capture_changes(&mut self, tree: &WidgetTree) -> Vec<TreeWidgetId> {
@@ -5946,7 +6068,7 @@ impl EventRouter {
                     self.retire_invalid_absolute_geometry(tree, domain_state);
                     if qualified_press
                         .as_ref()
-                        .is_some_and(|press| press.protected.get() && press.state.get() == crate::core::event::PhysicalPressState::Completed)
+                        .is_some_and(|press| press.has_protected_lineage() && press.state.get() == crate::core::event::PhysicalPressState::Completed)
                     {
                         self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
                         return;
@@ -6167,6 +6289,9 @@ impl EventRouter {
                 };
 
                 if let Some(captured_id) = captured_id {
+                    if let Some(owner) = domain_state.native_geometry.as_mut() {
+                        owner.qualify_start_hit(Some(captured_id));
+                    }
                     let mut local_event = pointer_event.clone();
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
@@ -6190,8 +6315,21 @@ impl EventRouter {
                     }
                 } else if let Some((hit_result, route_origin)) = tree.hit_test_for_routing_in_root(origin.x, origin.y, root) {
                     let target_id = hit_result.widget_id;
+                    if let Some(owner) = domain_state.native_geometry.as_mut() {
+                        owner.qualify_start_hit(Some(target_id));
+                    }
                     let event_path = self.build_event_path(tree, target_id);
                     self.dispatch_pointer_event(tree, &event_path, pointer_event, route_origin, text_engine_ptr, domain_state, None);
+                } else if let Some(owner) = domain_state.native_geometry.as_mut() {
+                    owner.qualify_start_hit(None);
+                }
+                if let Some(owner) = domain_state.native_geometry.as_mut()
+                    && owner.tentative_id().is_some() && !owner.ready_for_commit()
+                {
+                    owner.retire_tentative(&mut domain_state.gesture_registry);
+                    if !domain_state.gesture_registry.has_candidates(pointer_id) && !domain_state.pointer_capture_manager.is_captured(pointer_id) {
+                        domain_state.gesture_registry.clear_candidates(pointer_id);
+                    }
                 }
 
                 self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);

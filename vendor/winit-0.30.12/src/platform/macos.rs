@@ -90,9 +90,14 @@ use serde::{Deserialize, Serialize};
 use crate::event_loop::{ActiveEventLoop, EventLoopBuilder};
 use crate::monitor::MonitorHandle;
 use crate::window::{Window, WindowAttributes};
+pub use crate::platform_impl::{
+    NativeDesktopBasis, NativeGeometryObservation, NativePointerEvent, NativePointerPhase,
+};
 
 /// Additional methods on [`Window`] that are specific to MacOS.
 pub trait WindowExtMacOS {
+    /// Read the currently observed native outer frame and its coordinate basis.
+    fn native_geometry_observation(&self) -> Option<NativeGeometryObservation>;
     /// Returns whether or not the window is in simple fullscreen mode.
     fn simple_fullscreen(&self) -> bool;
 
@@ -173,6 +178,9 @@ pub trait WindowExtMacOS {
 }
 
 impl WindowExtMacOS for Window {
+    fn native_geometry_observation(&self) -> Option<NativeGeometryObservation> {
+        self.window.maybe_wait_on_main(|w| w.native_geometry_observation())
+    }
     #[inline]
     fn simple_fullscreen(&self) -> bool {
         self.window.maybe_wait_on_main(|w| w.simple_fullscreen())
@@ -478,6 +486,9 @@ impl MonitorHandleExtMacOS for MonitorHandle {
 
 /// Additional methods on [`ActiveEventLoop`] that are specific to macOS.
 pub trait ActiveEventLoopExtMacOS {
+    /// Native source provenance carried by the currently dispatched ordinary
+    /// pointer event for this window. Reading it does not consume any event.
+    fn native_pointer_event(&self, window: crate::window::WindowId) -> Option<NativePointerEvent>;
     /// Hide the entire application. In most applications this is typically triggered with
     /// Command-H.
     fn hide_application(&self);
@@ -493,6 +504,9 @@ pub trait ActiveEventLoopExtMacOS {
 }
 
 impl ActiveEventLoopExtMacOS for ActiveEventLoop {
+    fn native_pointer_event(&self, window: crate::window::WindowId) -> Option<NativePointerEvent> {
+        self.p.native_pointer_event(window)
+    }
     fn hide_application(&self) {
         self.p.hide_application()
     }

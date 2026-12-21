@@ -20,7 +20,7 @@ use halcyon::{
     winit,
 };
 use std::sync::Arc;
-use winit::{
+use halcyon::winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoop},

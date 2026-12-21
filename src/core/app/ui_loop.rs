@@ -310,6 +310,8 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                     focused_window_id: interaction_domains.active_window(),
                     client_bounds: compositor.viewport(),
                 });
+            let independent_chrome = app_root.local_command_input_fence() != local_commands::InputFence::Ready
+                && app_root.independent_chrome_input(&widget_tree, interaction_domains.primary_state(), &qualified, interaction_domains.active_window());
 
             match local_command_admit_input(
                 &app_root,
@@ -321,6 +323,7 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 relative_facts,
                 &qualified,
                 &mut fused_events,
+                independent_chrome,
             ) {
                 local_commands::InputFence::Ready => {}
                 local_commands::InputFence::BudgetPending => continue,
@@ -353,8 +356,8 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 }
             }
 
-            if let Some(snapshot) =
-                app_root.capture_blueprint_shortcut(&event, &mut widget_tree, &mut interaction_domains, &mut event_router, text_engine.as_mut())
+            if !independent_chrome
+                && let Some(snapshot) = app_root.capture_blueprint_shortcut(&event, &mut widget_tree, &mut interaction_domains, &mut event_router, text_engine.as_mut())
             {
                 write_blueprint_shortcut_snapshot(&snapshot);
                 qualified.finish_delivery(true);
@@ -443,17 +446,22 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 continue;
             }
 
-            let app_dispatch = dispatch_session_input_to_app_root_with_captured_routing(
-                &mut app_root,
-                &mut widget_tree,
-                &mut event_router,
-                domain_state,
-                &qualified,
-                text_engine.as_mut(),
-                None,
-                Some(transition_layer.animation_context()),
-                relative_facts,
-            );
+            let app_dispatch = if independent_chrome {
+                false.into()
+            } else {
+                dispatch_session_input_to_app_root_with_captured_routing(
+                    &mut app_root,
+                    &mut widget_tree,
+                    &mut event_router,
+                    domain_state,
+                    &qualified,
+                    text_engine.as_mut(),
+                    None,
+                    Some(transition_layer.animation_context()),
+                    relative_facts,
+                )
+            };
+
             cancel_relative_overlay_takeover(&app_root, &mut widget_tree, &mut event_router, domain_state);
             if app_dispatch.handled {
                 if app_dispatch.captured_key != crate::core::event_router::CapturedAppKeyOutcome::NotEligible {

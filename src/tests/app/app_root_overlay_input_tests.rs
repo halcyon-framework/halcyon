@@ -772,7 +772,7 @@ impl BrowserInputOrderFixture {
 
     fn frame(&mut self) -> AppInputDrain {
         let frame = self.ticker.begin_frame();
-        fuse_deferred_raw_prefix(&mut self.deferred, &mut self.fused, &mut self.fusion, &self.tree, &mut self.domains);
+        fuse_deferred_raw_prefix(&mut self.deferred, &mut self.fused, &mut self.fusion, &self.tree, &mut self.domains, 1.0);
         self.fusion.process_frame_with_gesture_sessions(&frame, &mut self.ticker, &mut self.fused);
         self.delivery(|delivery, fused, deferred| delivery.drain_frame_input(fused, deferred, false, &mut false))
     }
@@ -935,7 +935,7 @@ fn hal400_native_deferred_choice_reply_preserves_prefix_suffix_and_cutoffs() {
     }
 
     fn raw(f: &mut BrowserInputOrderFixture) {
-        fuse_deferred_raw_prefix(&mut f.deferred, &mut f.fused, &mut f.fusion, &f.tree, &mut f.domains);
+        fuse_deferred_raw_prefix(&mut f.deferred, &mut f.fused, &mut f.fusion, &f.tree, &mut f.domains, 1.0);
         f.fusion.flush_with_gesture_sessions(&mut f.fused);
         assert_eq!(f.delivery(|delivery, fused, _| delivery.drain_ready(fused, &mut false)), AppInputDrain::Drained);
     }

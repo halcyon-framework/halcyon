@@ -17,6 +17,80 @@ use winit::{
     window::{Fullscreen, Window as WinitWindow, WindowAttributes},
 };
 
+/// Raw host-clock observation for the explicitly configured investigation.
+/// The clock is also used by ScreenCaptureKit's display-time attachments.
+pub(crate) fn native_geometry_host_tick() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" { fn mach_absolute_time() -> u64; }
+        Some(unsafe { mach_absolute_time() })
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// INV-424-OBSERVED-GEOMETRY: apply a nonanimated native frame request in
+/// the actual main-thread App turn and read the native frame back.
+pub(crate) fn apply_managed_geometry(
+    window: &WinitWindow,
+    request: &crate::core::event::native_geometry::NativeGeometryRequest,
+) -> crate::core::event::native_geometry::NativeGeometrySettlement {
+    use crate::core::event::native_geometry::NativeGeometrySettlement as Settlement;
+    #[cfg(target_os = "macos")]
+    {
+        use crate::core::event::native_geometry::NativeGeometryObservation;
+        use objc2_app_kit::NSView;
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+        use winit::platform::macos::WindowExtMacOS;
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        if !objc2_foundation::is_main_thread() {
+            return Settlement::Refused;
+        }
+        // The shared delegate observation admits native mode once, without
+        // the borderless maximized getter's temporary style-mask mutation.
+        let Some(before) = window.native_geometry_observation().map(NativeGeometryObservation::from_platform) else {
+            return Settlement::Refused;
+        };
+        if !before.ordinary || before.window_number != request.basis.window_number
+            || before.basis != request.basis.basis || before.minimum != request.basis.minimum || before.maximum != request.basis.maximum
+        {
+            return Settlement::Refused;
+        }
+        let [x, y, width, height] = request.desired;
+        if before.outer == request.desired {
+            return Settlement::Observed(before);
+        }
+        let Ok(handle) = window.window_handle() else { return Settlement::Refused };
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return Settlement::Refused };
+        let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
+        let Some(native_window) = view.window() else { return Settlement::Refused };
+        let frame = NSRect::new(NSPoint::new(x, before.basis.main_height - y - height), NSSize::new(width, height));
+        let observing = tracing::enabled!(target: "halcyon::native_geometry", tracing::Level::DEBUG);
+        let host_before = observing.then(native_geometry_host_tick).flatten();
+        // The nonanimated setter runs synchronously on this owner turn. It
+        // schedules no Halcyon-managed asynchronous request. Reading AppKit's
+        // own observed frame is the causal application cut, not scanout.
+        unsafe { native_window.setFrame_display_animate(frame, false, false) };
+        let observed = window.native_geometry_observation().map(NativeGeometryObservation::from_platform);
+        let host_after = observing.then(native_geometry_host_tick).flatten();
+        tracing::debug!(target: "halcyon::native_geometry", window = request.window.0, source_event_number = request.source_event_number,
+            source_time = request.source_time, terminal = request.terminal, desired = ?request.desired, ?before, ?observed,
+            ?host_before, ?host_after, "native frame request/readback");
+        match observed {
+            Some(observed) if observed.outer == request.desired && observed.basis == before.basis => Settlement::Observed(observed),
+            // A mismatch or missing observation cannot prove a refused or
+            // settled effect. Do not issue a competing successor.
+            observed => Settlement::Unresolved(observed),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, request);
+        Settlement::Refused
+    }
+}
+
 /// Private ordinary-App transport; browser Paste retains its trusted source type.
 pub(crate) enum AppLoopEvent {
     Native(winit::event::Event<()>),
@@ -141,6 +215,8 @@ impl Window {
             endpoint,
             false,
             true,
+            &crate::core::app::WindowChrome::Native,
+            crate::core::app::WindowGeometry::Native,
             #[cfg(target_arch = "wasm32")]
             None,
             #[cfg(target_arch = "wasm32")]
@@ -156,10 +232,12 @@ impl Window {
         endpoint: Option<SignalEndpoint>,
         fullscreen: bool,
         visible: bool,
+        chrome: &crate::core::app::WindowChrome,
+        geometry: crate::core::app::WindowGeometry,
         #[cfg(target_arch = "wasm32")] input_overlay: Option<web_sys::HtmlElement>,
         #[cfg(target_arch = "wasm32")] context_menu_enabled: Option<bool>,
     ) -> Self {
-        let window_attributes = Self::creation_attributes(title, width, height, fullscreen, visible);
+        let window_attributes = chrome_creation_attributes(Self::creation_attributes(title, width, height, fullscreen, visible), chrome, geometry);
         #[cfg(target_arch = "wasm32")]
         let window_attributes = {
             use winit::platform::web::WindowAttributesExtWebSys;
@@ -190,8 +268,9 @@ impl Window {
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn create_hidden_on_active_loop(active: &winit::event_loop::ActiveEventLoop, title: &str, width: u32, height: u32, fullscreen: bool) -> Self {
-        let attributes = Self::creation_attributes(title, width, height, fullscreen, false);
+    pub(crate) fn create_hidden_on_active_loop(active: &winit::event_loop::ActiveEventLoop, title: &str, width: u32, height: u32, fullscreen: bool,
+        chrome: &crate::core::app::WindowChrome, geometry: crate::core::app::WindowGeometry) -> Self {
+        let attributes = chrome_creation_attributes(Self::creation_attributes(title, width, height, fullscreen, false), chrome, geometry);
         let winit_window = active.create_window(attributes).unwrap();
         Self::from_winit_window(winit_window, None)
     }
@@ -253,28 +332,59 @@ impl Window {
     /// INV-CURSOR-EPHEMERAL: Called after event dispatch to apply cursor changes.
     /// Widgets request cursors via EventContext::request_cursor().
     pub fn set_cursor(&self, cursor: crate::core::event::CursorIcon) {
-        use winit::window::CursorIcon as WinitCursor;
-        let winit_cursor = match cursor {
-            crate::core::event::CursorIcon::Default => WinitCursor::Default,
-            crate::core::event::CursorIcon::Text => WinitCursor::Text,
-            crate::core::event::CursorIcon::Pointer => WinitCursor::Pointer,
-            crate::core::event::CursorIcon::ColResize => WinitCursor::ColResize,
-            crate::core::event::CursorIcon::RowResize => WinitCursor::RowResize,
-            crate::core::event::CursorIcon::EwResize => WinitCursor::EwResize,
-            crate::core::event::CursorIcon::NsResize => WinitCursor::NsResize,
-            crate::core::event::CursorIcon::Move => WinitCursor::Move,
-            crate::core::event::CursorIcon::NotAllowed => WinitCursor::NotAllowed,
-            crate::core::event::CursorIcon::Crosshair => WinitCursor::Crosshair,
-            crate::core::event::CursorIcon::Wait => WinitCursor::Wait,
-            crate::core::event::CursorIcon::Hidden => WinitCursor::Default, // unreachable in practice
-        };
-        self.winit_window.set_cursor(winit_cursor);
+        self.winit_window.set_cursor(crate::core::event::cursor_to_winit(cursor));
     }
 
     /// SPEC-HAL-268: Show or hide the OS cursor.
     pub fn set_cursor_visible(&self, visible: bool) {
         self.winit_window.set_cursor_visible(visible);
     }
+}
+
+/// INV-424-CHROME-EXPLICIT / GEOMETRY-OWNER. For the explicit managed
+/// borderless investigation the native resizable mask is suppressed at
+/// creation; the App can still request supported native frame operations.
+/// The native-progression borderless comparator retains OS edge resizing.
+pub(crate) fn chrome_creation_attributes(attributes: WindowAttributes, chrome: &crate::core::app::WindowChrome, geometry: crate::core::app::WindowGeometry) -> WindowAttributes {
+    if chrome.is_custom() {
+        attributes.with_decorations(false).with_resizable(geometry == crate::core::app::WindowGeometry::Native)
+    } else {
+        attributes
+    }
+}
+
+/// Transport only: the exact live App attachment has admitted the command.
+/// Readback describes observed state, including asynchronous native changes.
+/// Close is settled by the App's pre-existing primary/secondary close owners.
+pub(crate) fn request_chrome_command(window: &WinitWindow, command: crate::core::app::WindowCommand) {
+    use crate::core::app::WindowCommand;
+
+    match command {
+        WindowCommand::Close => unreachable!("native close belongs to App lifecycle admission"),
+        WindowCommand::Minimize => window.set_minimized(true),
+        WindowCommand::Maximize => window.set_maximized(true),
+        WindowCommand::Restore => {
+            window.set_minimized(false);
+            window.set_maximized(false);
+        }
+        WindowCommand::SetFullscreen(enabled) => window.set_fullscreen(enabled.then_some(Fullscreen::Borderless(None))),
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::WindowExtMacOS;
+
+        // The legacy borderless maximize getter temporarily changes AppKit's
+        // style mask. Diagnostics use the existing read-only geometry owner.
+        tracing::debug!(target: "halcyon::window_chrome", ?command,
+            minimized = ?window.is_minimized(), native_geometry = ?window.native_geometry_observation(),
+            fullscreen = window.fullscreen().is_some(), "native command requested; observed window state");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    tracing::debug!(target: "halcyon::window_chrome", ?command, minimized = ?window.is_minimized(),
+        maximized = window.is_maximized(), fullscreen = window.fullscreen().is_some(),
+        "native command requested; observed window state");
 }
 
 pub(crate) fn prepare_startup_visibility(_window: &WinitWindow) {

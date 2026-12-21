@@ -205,7 +205,7 @@ impl SemanticActions {
         }
     }
 
-    fn activation(&mut self) -> ActionActivationToken {
+    pub(super) fn activation(&mut self) -> ActionActivationToken {
         let next = self.next_activation.get().checked_add(1).expect("action identity exhausted");
         self.next_activation.set(next);
         ActionActivationToken(next)
@@ -1643,6 +1643,13 @@ impl AppRoot {
             let Some(pending) = self.context.semantic_actions.pending.pop_front() else {
                 break;
             };
+            if let PendingAction::Widget(mount, token, None, revision) = &pending
+                && self.queue_chrome_activation(tree, mount, *token, *revision,
+                    resources.as_ref().map(|resources| resources.domain.focus_manager.interaction_domain_id()),
+                    self.context.semantic_actions.active_window)
+            {
+                continue;
+            }
             let find = |live: &LiveProjection, token| {
                 live.presentation
                     .as_ref()

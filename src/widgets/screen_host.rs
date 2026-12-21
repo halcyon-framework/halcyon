@@ -16,10 +16,11 @@
 use crate::{
     compositor::ProjectedSurfaceView,
     core::{
+        app::window_chrome::{ChromeRoots, current_node},
         layout::{Constraints, LayoutResult},
         math::{RectF, Size},
         widget::{LayoutContext, PaintContext, Widget, WidgetDowncast},
-        widget_tree::NodeId,
+        widget_tree::{NodeId, WidgetTree},
     },
     utils::id::WidgetInternalId,
 };
@@ -62,6 +63,9 @@ pub struct ScreenHost {
     /// by App::run at mount. None when the active host is native (INV-G4) —
     /// layout is then identical to the pre-menu behavior.
     menu_bar_child: Option<NodeId>,
+    // INV-424-CHROME-ATTACHMENT: explicitly declared, concrete persistent
+    // Top/Bottom/Left/Right roots. None retains the ordinary native allocation.
+    chrome_slots: Option<ChromeRoots>,
 }
 
 impl ScreenHost {
@@ -70,6 +74,7 @@ impl ScreenHost {
             id:             WidgetInternalId::new(),
             projected_view: None,
             menu_bar_child: None,
+            chrome_slots: None,
         }
     }
 
@@ -95,6 +100,24 @@ impl ScreenHost {
     /// Called by App::run after mounting the in-window bar.
     pub fn set_menu_bar_child(&mut self, node: Option<NodeId>) {
         self.menu_bar_child = node;
+    }
+
+    pub(crate) fn set_chrome_slots(&mut self, slots: ChromeRoots) {
+        assert!(self.chrome_slots.is_none(), "one persistent chrome declaration per host");
+        self.chrome_slots = Some(slots);
+    }
+
+    fn chrome_roots(&self, tree: &WidgetTree, host: NodeId) -> [Option<NodeId>; 4] {
+        std::array::from_fn(|index| self.chrome_slots.as_ref().and_then(|slots| slots[index].as_ref())
+            .and_then(|mount| current_node(tree, mount)).filter(|node| tree.parent(*node) == Some(host)))
+    }
+
+    pub(crate) fn chrome_members(&self, tree: &WidgetTree, host: NodeId) -> impl Iterator<Item = NodeId> {
+        self.chrome_roots(tree, host).into_iter().flatten()
+    }
+
+    pub(crate) fn is_chrome_member(&self, tree: &WidgetTree, host: NodeId, node: NodeId) -> bool {
+        self.chrome_members(tree, host).any(|root| tree.is_descendant_or_same(node, root))
     }
 }
 
@@ -152,15 +175,38 @@ impl Widget for ScreenHost {
         // ScreenHost fills available space
         let size = Size::new(constraints.max_width, constraints.max_height);
 
+        // INV-424-CHROME-LAYOUT: one ordinary allocation traversal. Horizontal
+        // strips measure in full width; vertical strips use the remaining height.
+        let slots = cx.current_node().map(|host| self.chrome_roots(cx.tree, host)).unwrap_or([None; 4]);
+        let mut content = RectF::new(0.0, 0.0, size.width, size.height);
+        for (index, child) in slots.into_iter().enumerate() {
+            let Some(child) = child.filter(|child| children.contains(child)) else { continue };
+            if index < 2 {
+                let measured = cx.layout_child(child, Constraints::new(content.width, content.width, 0.0, content.height));
+                let height = measured.height.min(content.height).max(0.0);
+                let y = if index == 0 { content.y } else { content.bottom() - height };
+                cx.set_child_rect(child, RectF::new(content.x, y, content.width, height));
+                if index == 0 { content.y += height; }
+                content.height -= height;
+            } else {
+                let measured = cx.layout_child(child, Constraints::new(0.0, content.width, content.height, content.height));
+                let width = measured.width.min(content.width).max(0.0);
+                let x = if index == 2 { content.x } else { content.right() - width };
+                cx.set_child_rect(child, RectF::new(x, content.y, width, content.height));
+                if index == 2 { content.x += width; }
+                content.width -= width;
+            }
+        }
+
         // SPEC-HAL-333 INV-G2: the registered menu bar claims the top strip —
         // tight width, loose height (the bar reports its theme-token height).
-        let mut strip_height = 0.0f32;
         if let Some(bar_id) = self.menu_bar_child {
             if children.contains(&bar_id) {
-                let bar_constraints = Constraints::new(size.width, size.width, 0.0, size.height);
+                let bar_constraints = Constraints::new(content.width, content.width, 0.0, content.height);
                 let bar_size = cx.layout_child(bar_id, bar_constraints);
-                cx.set_child_rect(bar_id, RectF::new(0.0, 0.0, size.width, bar_size.height));
-                strip_height = bar_size.height;
+                cx.set_child_rect(bar_id, RectF::new(content.x, content.y, content.width, bar_size.height));
+                content.y += bar_size.height;
+                content.height = (content.height - bar_size.height).max(0.0);
             }
         }
 
@@ -168,12 +214,12 @@ impl Widget for ScreenHost {
         // ScrollArea's is_final_pass check requires min ≈ max to set viewport_extent.
         // Loose constraints (min=0) cause viewport_extent to stay at zero,
         // resulting in a zero-sized clip rect that clips away all content.
-        let content_size = Size::new(size.width, (size.height - strip_height).max(0.0));
+        let content_size = Size::new(content.width, content.height);
         let child_constraints = Constraints::tight(content_size);
 
         // Layout all non-bar children with tight constraints, below the strip.
         for &child_id in children {
-            if Some(child_id) == self.menu_bar_child {
+            if Some(child_id) == self.menu_bar_child || slots.contains(&Some(child_id)) {
                 continue;
             }
             if cx
@@ -184,8 +230,17 @@ impl Widget for ScreenHost {
                 cx.set_child_rect(child_id, RectF::new(0.0, 0.0, measured.width, measured.height));
                 continue;
             }
+            // Modal coverage belongs to the existing modal composition owner.
+            // In a custom host its window overlay also shields the chrome.
+            if self.chrome_slots.is_some() && cx.tree.widget_id_for_node(child_id).is_some_and(|owner| {
+                matches!(cx.tree.modal_root_band(owner), Some(crate::core::paint::ModalPaintBand::Modal(_)))
+            }) {
+                let measured = cx.layout_child(child_id, Constraints::tight(size));
+                cx.set_child_rect(child_id, RectF::new(0.0, 0.0, measured.width, measured.height));
+                continue;
+            }
             let child_size = cx.layout_child(child_id, child_constraints);
-            cx.set_child_rect(child_id, RectF::new(0.0, strip_height, child_size.width, child_size.height));
+            cx.set_child_rect(child_id, RectF::new(content.x, content.y, child_size.width, child_size.height));
         }
 
         // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)

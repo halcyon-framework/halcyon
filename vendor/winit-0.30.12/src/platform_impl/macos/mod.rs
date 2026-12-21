@@ -10,6 +10,7 @@ mod event_loop;
 mod ffi;
 mod menu;
 mod monitor;
+mod native_pointer;
 mod observer;
 mod view;
 mod window;
@@ -23,6 +24,9 @@ pub(crate) use self::event_loop::{
     PlatformSpecificEventLoopAttributes,
 };
 pub(crate) use self::monitor::{MonitorHandle, VideoModeHandle};
+pub use self::native_pointer::{
+    NativeDesktopBasis, NativeGeometryObservation, NativePointerEvent, NativePointerPhase,
+};
 pub(crate) use self::window::WindowId;
 pub(crate) use self::window_delegate::PlatformSpecificWindowAttributes;
 use crate::event::DeviceId as RootDeviceId;

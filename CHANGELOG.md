@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.289.0-beta] - 2026-12-21
+
+- Add explicit retained WindowChrome composition, checked window-command binding and qualified framework-managed native move/resize for the bounded macOS A/B/C investigation. Preserve independent window, input, capture and frame-basis owners. The ordinary geometry example uses scoped local commands and always-on passive observation; comparative production adoption and physical/displayed-performance claims remain HOLD.
+
 ## [0.288.0-beta] - 2026-12-21
 
 - Add ordinary instance-local typed commands with weak emitters, exact Screen/component mount binding, bounded storage and shared window budgets. Settle commands and required checked editor/readout projection before dependent input, with explicit refusal, retirement and paced continuation through the existing App and UI-thread owners. Hello World and the local-commands example use the public path without application-written pending queues.

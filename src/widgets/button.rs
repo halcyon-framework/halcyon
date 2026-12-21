@@ -34,7 +34,7 @@ use crate::{
         image_binding::{ImageBindingFailure, ImageBindingIdentity, ImageBindingSampling},
         sdf_material_status::{CHAMPAGNE_V4_RADIUS, ChampagneV4Basis, SdfMaterialRevision, SdfMaterialSource},
     },
-    runtime::actions::{ActionMark, ActionProjection},
+    runtime::actions::{ActionActivationToken, ActionMark, ActionProjection},
     utils::id::WidgetInternalId,
 };
 
@@ -586,6 +586,25 @@ impl Button {
         self.enabled
     }
 
+    pub(crate) fn action_gate_revision(&self) -> Option<u64> {
+        self.activation.owner_gate_revision()
+    }
+
+    /// HAL-424 binds a concrete ordinary Button to the existing widget-origin
+    /// activation channel, without introducing a second click implementation.
+    pub(crate) fn bind_window_command_activation(&mut self, activation: ActionActivationToken) -> bool {
+        if self.on_click.is_some() || self.binding.is_some() {
+            return false;
+        }
+        let Some(retired) = self.activation.enroll_owner_activation(activation) else {
+            return false;
+        };
+        if retired.changed() {
+            self.on_discrete_activation_retired(retired);
+        }
+        true
+    }
+
     /// Existing isolated appearance fixtures inject presentation only.
     #[cfg(test)]
     pub(crate) fn set_action_projection(&mut self, projection: Option<ActionProjection>) -> bool {
@@ -743,14 +762,25 @@ impl Button {
     }
 
     fn animate_press(&mut self, to: f32, duration: f32, easing: Easing, admitted: bool) {
-        let animation = Animation { from: self.pressed_t.get(), to, duration, easing };
+        let animation = Animation {
+            from: self.pressed_t.get(),
+            to,
+            duration,
+            easing,
+        };
         self.pressed_t.set(to);
         self.pending_pressed_animation = Some((animation, admitted));
     }
 
     fn reconcile_retired_press(&mut self, admitted: bool) {
         let pressed = self.activation.pointer_eligible() || self.activation.keyboard_armed();
-        self.state = if pressed { ButtonState::Pressed } else if self.hovered { ButtonState::Hovered } else { ButtonState::Normal };
+        self.state = if pressed {
+            ButtonState::Pressed
+        } else if self.hovered {
+            ButtonState::Hovered
+        } else {
+            ButtonState::Normal
+        };
         self.animate_press(if pressed { 1.0 } else { 0.0 }, 0.08, Easing::EaseIn, admitted);
     }
 
@@ -1537,7 +1567,7 @@ impl Widget for Button {
     }
 
     fn supports_managed_action_presentation(&self) -> bool {
-        self.on_click.is_none() && self.binding.is_none()
+        self.on_click.is_none() && self.binding.is_none() && !self.activation.is_owner_bound()
     }
 
     fn on_action_projection_changed(&mut self, previous: Option<&ActionProjection>, effects: &mut WidgetInvalidation) {

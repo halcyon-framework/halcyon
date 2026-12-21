@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "halcyon-rs"
-version = "0.288.0-beta"
+version = "0.289.0-beta"
 dependencies = [
  "arboard",
  "bitflags 2.13.2",
@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "halcyon-winit"
-version = "0.30.14"
+version = "0.30.15"
 dependencies = [
  "ahash",
  "android-activity",

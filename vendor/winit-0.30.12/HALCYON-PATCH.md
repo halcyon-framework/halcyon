@@ -1,9 +1,9 @@
-# halcyon-winit 0.30.14
+# halcyon-winit 0.30.15
 
-`halcyon-winit` is a temporary Halcyon-specific Web derivative of upstream
+`halcyon-winit` is a Halcyon-specific derivative of upstream
 [winit](https://github.com/rust-windowing/winit). Its Rust library is named
-`winit`. Halcyon selects this derivative on WebAssembly and uses upstream
-winit 0.30.12 on native targets.
+`winit`. The HAL-424 investigation selects this derivative on WebAssembly and
+macOS. Other native targets retain upstream winit 0.30.12.
 
 The base is the published `winit` 0.30.12 crate at upstream commit
 `f6893a4390dfe6118ce4b33458d458fd3efd3025`, with archive SHA-256
@@ -48,6 +48,14 @@ the existing main-thread window dispatcher is synchronous on that thread and
 changes only context-menu cancellation; other default-event policies are unchanged.
 This local derivative has not been published.
 
+Version 0.30.15 preserves the originating AppKit primary pointer event, its
+Quartz desktop location, native frame observation, time and press identity
+through Winit's existing immediate or queued dispatch. The ordinary event
+variants and ordering are unchanged. The dispatch-scoped read does not
+consume input. No operating-system drag or new event stream is started by
+this transport. This revision is a local HAL-424 investigation and is not published.
+
 Applications using Halcyon's windowing types import them from
-`halcyon::winit`. Upstream winit types have a separate identity on WebAssembly.
+`halcyon::winit`. Upstream winit types have a separate identity on WebAssembly
+and on macOS in this investigation.
 See the [standalone application guide](https://github.com/halcyon-framework/halcyon/blob/master/docs/guide/getting-started.md).

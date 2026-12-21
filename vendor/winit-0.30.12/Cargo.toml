@@ -5,7 +5,7 @@
 edition = "2021"
 rust-version = "1.70.0"
 name = "halcyon-winit"
-version = "0.30.14"
+version = "0.30.15"
 authors = [
     "The winit contributors",
     "Pierre Krieger <pierre.krieger1708@gmail.com>",
@@ -30,8 +30,8 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Temporary Halcyon Web input derivative of winit 0.30.12."
-documentation = "https://docs.rs/halcyon-winit/0.30.14"
+description = "Halcyon Web and bounded macOS input investigation derivative of winit 0.30.12."
+documentation = "https://docs.rs/halcyon-winit/0.30.15"
 readme = "HALCYON-PATCH.md"
 keywords = ["windowing"]
 categories = ["gui"]

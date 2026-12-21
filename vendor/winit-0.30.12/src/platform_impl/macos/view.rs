@@ -22,6 +22,7 @@ use super::event::{
     code_to_key, code_to_location, create_key_event, event_mods, lalt_pressed, ralt_pressed,
     scancode_to_physicalkey, KeyEventExtra,
 };
+use super::native_pointer::{NativePointerEvent, NativePointerSource};
 use super::window::WinitWindow;
 use super::DEVICE_ID;
 use crate::dpi::{LogicalPosition, LogicalSize};
@@ -139,6 +140,7 @@ pub struct ViewState {
 
     /// The state of the `Option` as `Alt`.
     option_as_alt: Cell<OptionAsAlt>,
+    native_pointer: RefCell<NativePointerSource>,
 }
 
 declare_class!(
@@ -165,6 +167,7 @@ declare_class!(
         #[method(viewDidMoveToWindow)]
         fn view_did_move_to_window(&self) {
             trace_scope!("viewDidMoveToWindow");
+            self.retire_native_pointer();
             if let Some(tracking_rect) = self.ivars().tracking_rect.take() {
                 self.removeTrackingRect(tracking_rect);
             }
@@ -575,15 +578,17 @@ declare_class!(
         #[method(mouseDown:)]
         fn mouse_down(&self, event: &NSEvent) {
             trace_scope!("mouseDown:");
-            self.mouse_motion(event);
-            self.mouse_click(event, ElementState::Pressed);
+            let source = self.ivars().native_pointer.borrow_mut().down(&self.window(), event);
+            self.mouse_motion_with_source(event, source.clone());
+            self.mouse_click_with_source(event, ElementState::Pressed, source);
         }
 
         #[method(mouseUp:)]
         fn mouse_up(&self, event: &NSEvent) {
             trace_scope!("mouseUp:");
-            self.mouse_motion(event);
-            self.mouse_click(event, ElementState::Released);
+            let source = self.ivars().native_pointer.borrow_mut().up(&self.window(), event);
+            self.mouse_motion_with_source(event, source.clone());
+            self.mouse_click_with_source(event, ElementState::Released, source);
         }
 
         #[method(rightMouseDown:)]
@@ -623,7 +628,8 @@ declare_class!(
 
         #[method(mouseDragged:)]
         fn mouse_dragged(&self, event: &NSEvent) {
-            self.mouse_motion(event);
+            let source = self.ivars().native_pointer.borrow().drag(&self.window(), event);
+            self.mouse_motion_with_source(event, source);
         }
 
         #[method(rightMouseDragged:)]
@@ -778,6 +784,10 @@ declare_class!(
 );
 
 impl WinitView {
+    pub(super) fn retire_native_pointer(&self) {
+        self.ivars().native_pointer.borrow_mut().retire();
+    }
+
     pub(super) fn new(
         app_delegate: &ApplicationDelegate,
         window: &WinitWindow,
@@ -801,6 +811,7 @@ impl WinitView {
             accepts_first_mouse,
             _ns_window: WeakId::new(&window.retain()),
             option_as_alt: Cell::new(option_as_alt),
+            native_pointer: Default::default(),
         });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), init] };
 
@@ -1041,18 +1052,28 @@ impl WinitView {
     }
 
     fn mouse_click(&self, event: &NSEvent, button_state: ElementState) {
+        self.mouse_click_with_source(event, button_state, None);
+    }
+
+    fn mouse_click_with_source(
+        &self, event: &NSEvent, button_state: ElementState, source: Option<NativePointerEvent>,
+    ) {
         let button = mouse_button(event);
 
         self.update_modifiers(event, false);
 
-        self.queue_event(WindowEvent::MouseInput {
+        self.ivars().app_delegate.maybe_queue_pointer_event(self.window().id(), WindowEvent::MouseInput {
             device_id: DEVICE_ID,
             state: button_state,
             button,
-        });
+        }, source);
     }
 
     fn mouse_motion(&self, event: &NSEvent) {
+        self.mouse_motion_with_source(event, None);
+    }
+
+    fn mouse_motion_with_source(&self, event: &NSEvent, source: Option<NativePointerEvent>) {
         let window_point = unsafe { event.locationInWindow() };
         let view_point = self.convertPoint_fromView(window_point, None);
         let frame = self.frame();
@@ -1073,10 +1094,10 @@ impl WinitView {
 
         self.update_modifiers(event, false);
 
-        self.queue_event(WindowEvent::CursorMoved {
+        self.ivars().app_delegate.maybe_queue_pointer_event(self.window().id(), WindowEvent::CursorMoved {
             device_id: DEVICE_ID,
             position: view_point.to_physical(self.scale_factor()),
-        });
+        }, source);
     }
 }
 

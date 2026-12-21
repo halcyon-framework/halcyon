@@ -10,6 +10,7 @@ use crate::core::{
         PointerDevice, PointerId, PointerType, QualifiedTouchMotion, RawButtonState, RawInputEvent, ScrollSource, SessionQualifiedInput, ShortcutId,
         ShortcutScope, TouchPhase, WheelDelta, WindowId,
     },
+    event::native_geometry::{NativePointerBatch, NativePointerPhase, NativePointerSample},
     math::Point,
     relative_pointer::{RelativeLogicalDelta, RelativePointerIngressGate, RelativePointerLeaseId, RelativePointerNormalizationEpoch},
 };
@@ -73,6 +74,7 @@ const SCROLL_FLUSH_THRESHOLD_MS: u128 = 6;
 #[derive(Debug, Clone)]
 struct PendingPointer {
     press:     Option<Rc<PhysicalGesturePress>>,
+    native:    Option<NativePointerBatch>,
     /// SPEC-HAL-151: Origin window
     window_id: WindowId,
     /// Latest position (replaces old)
@@ -118,6 +120,7 @@ struct PendingScroll {
 #[derive(Debug, Clone)]
 struct PendingDragUpdate {
     press:     Option<Rc<PhysicalGesturePress>>,
+    native:    Option<NativePointerBatch>,
     /// SPEC-HAL-151: Origin window
     window_id: WindowId,
     /// Drag origin (unchanged throughout drag)
@@ -500,6 +503,14 @@ static NEXT_FUSION_ID: AtomicU64 = AtomicU64::new(1);
 trait FusionOutput {
     fn emit(&mut self, event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>);
 
+    fn emit_native(&mut self, event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>, native: Option<NativePointerSample>) {
+        self.emit_native_batch(event, press, native.map(NativePointerBatch::single));
+    }
+
+    fn emit_native_batch(&mut self, event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>, _native: Option<NativePointerBatch>) {
+        self.emit(event, press);
+    }
+
     fn emit_touch(&mut self, event: FusedInputEvent, contact: &TouchContactState, _position: Point) {
         self.emit(event, contact.press.clone());
     }
@@ -519,6 +530,10 @@ impl FusionOutput for Vec<FusedInputEvent> {
 impl FusionOutput for Vec<SessionQualifiedInput> {
     fn emit(&mut self, event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>) {
         self.push(SessionQualifiedInput::emitted(event, press));
+    }
+
+    fn emit_native_batch(&mut self, event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>, native: Option<NativePointerBatch>) {
+        self.push(SessionQualifiedInput::emitted_native(event, press, native));
     }
 
     fn emit_touch(&mut self, event: FusedInputEvent, contact: &TouchContactState, position: Point) {
@@ -571,6 +586,7 @@ struct TouchPressQualification<'a> {
 pub struct InputFusion {
     physical_presses:      [Option<Rc<PhysicalGesturePress>>; 3],
     incoming_press:        Option<Rc<PhysicalGesturePress>>,
+    incoming_native:       Option<NativePointerSample>,
     touch_contacts:        HashMap<(WindowId, u64), TouchContactState>,
     next_touch_pointer_id: u64,
     /// Unique ID for this fusion instance (for persistence debugging)
@@ -608,6 +624,7 @@ impl InputFusion {
         Self {
             physical_presses: Default::default(),
             incoming_press: None,
+            incoming_native: None,
             touch_contacts: HashMap::new(),
             next_touch_pointer_id: 1,
             fusion_id,
@@ -684,6 +701,26 @@ impl InputFusion {
         relative_gate: Option<&RelativePointerIngressGate>,
         out: &mut Vec<SessionQualifiedInput>,
     ) {
+        self.process_raw_with_native_geometry(raw, interaction_domain, registry, tree, relative_gate, None, out);
+    }
+
+    pub(crate) fn process_raw_with_native_geometry(
+        &mut self,
+        raw: RawInputEvent,
+        interaction_domain: InteractionDomainId,
+        registry: &mut GestureRegistry,
+        tree: &crate::core::widget_tree::WidgetTree,
+        relative_gate: Option<&RelativePointerIngressGate>,
+        native: Option<NativePointerSample>,
+        out: &mut Vec<SessionQualifiedInput>,
+    ) {
+        self.incoming_native = native.filter(|sample| sample.window() == raw.window_id() && match &raw {
+            RawInputEvent::PointerMoved { .. } => true,
+            RawInputEvent::PointerButton { button: PointerButton::Primary, state, .. } => {
+                sample.phase == match state { RawButtonState::Pressed => NativePointerPhase::Down, RawButtonState::Released => NativePointerPhase::Up }
+            }
+            _ => false,
+        });
         if let RawInputEvent::PointerButton {
             window_id,
             button,
@@ -692,7 +729,7 @@ impl InputFusion {
             ..
         } = &raw
         {
-            self.incoming_press = Some(registry.reserve_physical_press(
+            self.incoming_press = Some(registry.reserve_physical_press_with_native(
                 interaction_domain,
                 *window_id,
                 PointerId::MOUSE,
@@ -700,6 +737,7 @@ impl InputFusion {
                 *button,
                 *position,
                 tree.geometry_causal_cutoff(),
+                self.incoming_native.clone(),
             ));
         }
         self.process_raw_impl(
@@ -713,6 +751,7 @@ impl InputFusion {
             }),
         );
         assert!(self.incoming_press.is_none(), "INV-ABSOLUTE-PRESS-NORMALIZATION");
+        self.incoming_native = None;
     }
 
     fn current_physical_press(&self) -> Option<Rc<PhysicalGesturePress>> {
@@ -754,7 +793,7 @@ impl InputFusion {
     /// SPEC-HAL-036: Flush only pending pointer move
     fn flush_pending_pointer(&mut self, out: &mut impl FusionOutput) {
         if let Some(pending) = self.pending_pointer.take() {
-            out.emit(
+            out.emit_native_batch(
                 FusedInputEvent::PointerMove {
                     window_id: pending.window_id,
                     time:      pending.time,
@@ -764,6 +803,7 @@ impl InputFusion {
                     buttons:   pending.buttons,
                 },
                 pending.press,
+                pending.native,
             );
         }
     }
@@ -814,7 +854,7 @@ impl InputFusion {
     /// SPEC-HAL-036 Phase 3: Flush only pending drag update
     fn flush_pending_drag_update(&mut self, out: &mut impl FusionOutput) {
         if let Some(pending) = self.pending_drag_update.take() {
-            out.emit(
+            out.emit_native_batch(
                 FusedInputEvent::DragUpdate {
                     window_id: pending.window_id,
                     time:      pending.time,
@@ -824,6 +864,7 @@ impl InputFusion {
                     button:    pending.button,
                 },
                 pending.press,
+                pending.native,
             );
         }
     }
@@ -1275,7 +1316,7 @@ impl InputFusion {
                             _ => PointerButton::Auxiliary,
                         };
 
-                        out.emit(
+                        out.emit_native(
                             FusedInputEvent::DragStart {
                                 window_id: self.current_window_id,
                                 time,
@@ -1283,9 +1324,10 @@ impl InputFusion {
                                 button,
                             },
                             self.physical_presses[idx].clone(),
+                            self.incoming_native.clone(),
                         );
 
-                        out.emit(
+                        out.emit_native(
                             FusedInputEvent::DragUpdate {
                                 window_id: self.current_window_id,
                                 time,
@@ -1295,6 +1337,7 @@ impl InputFusion {
                                 button,
                             },
                             self.physical_presses[idx].clone(),
+                            self.incoming_native.clone(),
                         );
 
                         self.pointer_state.active_drag = Some(ActiveDrag {
@@ -1329,10 +1372,12 @@ impl InputFusion {
             pending.time = time;
             pending.device = device;
             pending.buttons = self.pointer_state.buttons;
+            NativePointerBatch::coalesce(&mut pending.native, self.incoming_native.as_ref());
         } else {
             // Store new pending
             self.pending_pointer = Some(PendingPointer {
                 press: self.current_physical_press(),
+                native: self.incoming_native.clone().map(NativePointerBatch::single),
                 window_id: self.current_window_id,
                 pos: position,
                 delta,
@@ -1351,10 +1396,12 @@ impl InputFusion {
             pending.delta.0 += delta.0;
             pending.delta.1 += delta.1;
             pending.time = time;
+            NativePointerBatch::coalesce(&mut pending.native, self.incoming_native.as_ref());
         } else {
             // Store new pending
             self.pending_drag_update = Some(PendingDragUpdate {
                 press: self.physical_presses[PointerFusionState::button_index(button)].clone(),
+                native: self.incoming_native.clone().map(NativePointerBatch::single),
                 window_id: self.current_window_id,
                 origin,
                 pos,
@@ -1402,7 +1449,7 @@ impl InputFusion {
                 // SPEC-HAL-DoubleClick: Pass device for per-device click tracking
                 let click_count = self.pointer_state.check_click(device, button, position, time);
 
-                out.emit(
+                out.emit_native(
                     FusedInputEvent::PointerDown {
                         window_id: self.current_window_id,
                         time,
@@ -1412,6 +1459,7 @@ impl InputFusion {
                         click_count,
                     },
                     self.physical_presses[idx].clone(),
+                    self.incoming_native.clone(),
                 );
             }
             ButtonState::Released => {
@@ -1423,7 +1471,7 @@ impl InputFusion {
                 // If active drag exists for this button, end it
                 if let Some(ref drag) = self.pointer_state.active_drag {
                     if drag.button == button {
-                        out.emit(
+                        out.emit_native(
                             FusedInputEvent::DragEnd {
                                 window_id: self.current_window_id,
                                 time,
@@ -1433,12 +1481,13 @@ impl InputFusion {
                                 cancelled: false,
                             },
                             self.physical_presses[idx].clone(),
+                            self.incoming_native.clone(),
                         );
                         self.pointer_state.active_drag = None;
                     }
                 }
 
-                out.emit(
+                out.emit_native(
                     FusedInputEvent::PointerUp {
                         window_id: self.current_window_id,
                         time,
@@ -1447,6 +1496,7 @@ impl InputFusion {
                         button,
                     },
                     self.physical_presses[idx].clone(),
+                    self.incoming_native.clone(),
                 );
                 if let Some(press) = self.physical_presses[idx].take() {
                     press.physical_release.set(true);

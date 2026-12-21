@@ -69,6 +69,9 @@ impl AppRoot {
         if let Some(base) = self.base_screen_node {
             members.push((mount(base), None));
         }
+        if let Some(host) = tree.node(self.root_node).and_then(|node| node.widget.as_any().downcast_ref::<crate::widgets::screen_host::ScreenHost>()) {
+            members.extend(host.chrome_members(tree, self.root_node).map(|child| (mount(child), None)));
+        }
         if let Some(menu) = self
             .menu_bar_node
             .filter(|node| tree.node(*node).is_some_and(|n| n.parent == Some(self.root_node)))

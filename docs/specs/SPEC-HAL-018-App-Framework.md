@@ -839,6 +839,40 @@ The existing Winit Web canvas contextmenu listener remains the sole default-acti
 Website selects startup true and an explicit false override for WEB_SHOWCASE. Home keeps the ordinary browser context menu; the actual Showcase canvas permits only Halcyon's normal application context menus (except browser-reserved behavior outside ordinary cancelable events). Direct /showcase, ordinary transitions and browser Back/Forward must use the committed policy on that same canvas. No tab-specific event filter or browser detection is involved. Keep the published halcyon-winit 0.30.13 immutable: the new local derivative is 0.30.14 on the same upstream 0.30.12; reconcile its metadata, patch notice, canonical WASM dependency and lock. Native remains upstream 0.30.12, Halcyon stays on the current local 0.272.0-beta candidate. No publication.
 
 Qualification: preserve both prior static policy cases, prove real ordinary contextmenu event cancellation on the same canvas following successful direct entry, accepted Home/Showcase transitions, trusted history traversal, and refused/pending navigation. Actual application right-click menu selection remains single and functional; primary activation and general default-cancellation behavior remain unchanged. Observe native/browser compilation and actual Website consumer behavior separately. Do not claim physical browser chrome observation from headless DOM cancellation alone.
+### HAL-424 native event provenance — bounded investigation (2026-12-19)
+
+**INV-018-NATIVE-PROVENANCE.** The previous scoped Web derivative decisions
+retain their native upstream selection for production. For the explicitly
+authorized HAL-424 macOS investigation only, extend the existing
+`halcyon-winit` derivative with narrowly scoped macOS source-event transport
+on the same upstream winit 0.30.12 base. Prepare the local derivative patch
+revision 0.30.15 and select it for macOS and WASM in the candidate; preserve
+all existing Web changes, other targets' upstream dependency and ordinary
+public window-event variants and behavior. Synchronize only the derivative
+metadata, affected dependency pins and lock entries; no publication.
+
+The actual AppKit event source in the existing Winit view has the native
+event before its reduction into MouseInput and CursorMoved. Carry opaque,
+window-bound provenance with the exact existing event through its normal
+immediate or queued dispatch, not via a second input event stream, monitor,
+global current-event lookup or correlation by client coordinates/type.
+Source event identity, original native event time and desktop position
+captured at that source belong to the transport. If those facts or their
+coordinate basis cannot be established, the qualified profile is unavailable.
+Reading the dispatch-scoped provenance must not generate, consume or
+reorder ordinary input. The original eligible native Down token may be used
+only by the qualified destination, once, for the explicit native handoff
+after HAL-128 arbitration; neither a retained event nor native call return
+proves an active press, successful progression or terminal. The existing
+App interaction owner retains admission, capture and retirement authority.
+
+All A/B/C comparisons in this investigation use the same local derivative.
+The `halcyon::winit` re-export preserves its source import path; the upstream
+registry crate and the local derivative have distinct Rust type identities.
+This is not a production dependency migration or a compatibility waiver.
+Independent production acceptance must resolve that actual public dependency
+boundary before adoption. Retain prior published derivative revisions and
+do not represent this candidate as an already released package.
 
 # 20. App-local System color scheme following (2026-12-02)
 

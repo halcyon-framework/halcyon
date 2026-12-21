@@ -14,7 +14,7 @@ use objc2_app_kit::{
     NSAppKitVersionNumber, NSAppKitVersionNumber10_12, NSAppearance, NSAppearanceCustomization,
     NSAppearanceNameAqua, NSApplication, NSApplicationPresentationOptions, NSBackingStoreType,
     NSColor, NSDraggingDestination, NSFilenamesPboardType, NSPasteboard,
-    NSRequestUserAttentionType, NSScreen, NSView, NSWindowButton, NSWindowDelegate,
+    NSRequestUserAttentionType, NSScreen, NSView, NSWindow, NSWindowButton, NSWindowDelegate,
     NSWindowFullScreenButton, NSWindowLevel, NSWindowOcclusionState, NSWindowOrderingMode,
     NSWindowSharingType, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
 };
@@ -120,9 +120,154 @@ pub(crate) struct State {
     // We must not toggle fullscreen when this is true.
     in_fullscreen_transition: Cell<bool>,
     standard_frame: Cell<Option<NSRect>>,
+    // Readback evidence for this delegate's ordinary nonresizable borderless
+    // lifetime. It is not a requested maximize state. Creation or the existing
+    // restore owner can confirm it; native mode transitions retire it.
+    restored_geometry_frame: Cell<Option<NSRect>>,
     is_simple_fullscreen: Cell<bool>,
     saved_style: Cell<Option<NSWindowStyleMask>>,
     is_borderless_game: Cell<bool>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GeometryModeFacts {
+    style: NSWindowStyleMask,
+    native_miniaturized: bool,
+    native_live_resize: bool,
+    native_zoomed: Option<bool>,
+    owner_decorations: bool,
+    owner_resizable: bool,
+    owner_maximized: bool,
+    owner_fullscreen: Option<bool>,
+    initial_fullscreen: bool,
+    fullscreen_transition: bool,
+    target_fullscreen_pending: Option<bool>,
+    simple_fullscreen: bool,
+    saved_style_pending: bool,
+    restored_geometry_frame: Option<NSRect>,
+    frame: NSRect,
+    screen_frame: NSRect,
+    visible_frame: NSRect,
+}
+
+impl GeometryModeFacts {
+    fn readback_mode_clear(&self) -> bool {
+        !self.native_miniaturized
+            && !self.native_live_resize
+            && !self.style.contains(NSWindowStyleMask::FullScreen)
+            && self.owner_fullscreen == Some(false)
+            && !self.initial_fullscreen
+            && !self.simple_fullscreen
+            && !self.saved_style_pending
+    }
+
+    fn nonresizable_restored_shape(&self) -> bool {
+        !self.style.intersects(NSWindowStyleMask::Titled | NSWindowStyleMask::Resizable)
+            && !self.owner_decorations
+            && !self.owner_resizable
+            && !self.owner_maximized
+            && [self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height]
+                .into_iter()
+                .all(f64::is_finite)
+            && self.frame.size.width > 0.0
+            && self.frame.size.height > 0.0
+            // These are conservative refusals, not a way to infer zoom or
+            // restored state from a screen-sized rectangle.
+            && self.frame != self.screen_frame
+            && self.frame != self.visible_frame
+    }
+
+    fn restored_readback(&self, expected: NSRect) -> Option<NSRect> {
+        (self.readback_mode_clear() && self.nonresizable_restored_shape() && self.frame == expected)
+            .then_some(self.frame)
+    }
+
+    fn ordinary(&self) -> bool {
+        if !self.readback_mode_clear() || self.fullscreen_transition || self.target_fullscreen_pending != Some(false) {
+            return false;
+        }
+        if self.style.contains(NSWindowStyleMask::Titled) {
+            // Retain the native decorated query. Never admit a temporary
+            // decorated/resizable mask of a different owner configuration.
+            return self.owner_decorations
+                && self.style.contains(NSWindowStyleMask::Resizable) == self.owner_resizable
+                && self.native_zoomed == Some(false);
+        }
+        self.nonresizable_restored_shape() && self.restored_geometry_frame.is_some()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn hal424_native_restored_geometry_mode_readback() {
+    let restored = NSRect::new(NSPoint::new(100.0, 120.0), NSSize::new(656.0, 488.0));
+    let visible = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(3008.0, 1662.0));
+    let screen = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(3008.0, 1692.0));
+    let mut facts = GeometryModeFacts {
+        style: NSWindowStyleMask::Miniaturizable,
+        native_miniaturized: false,
+        native_live_resize: false,
+        native_zoomed: None,
+        owner_decorations: false,
+        owner_resizable: false,
+        owner_maximized: false,
+        owner_fullscreen: Some(false),
+        initial_fullscreen: false,
+        fullscreen_transition: false,
+        target_fullscreen_pending: Some(false),
+        simple_fullscreen: false,
+        saved_style_pending: false,
+        restored_geometry_frame: None,
+        frame: restored,
+        screen_frame: screen,
+        visible_frame: visible,
+    };
+    // Neither the requested mode nor a non-screen-sized frame supplies proof.
+    assert!(!facts.ordinary());
+    assert_eq!(facts.restored_readback(visible), None);
+    facts.restored_geometry_frame = facts.restored_readback(restored);
+    assert_eq!(facts.restored_geometry_frame, Some(restored));
+    assert!(facts.ordinary());
+    facts.frame.origin.x += 8.0;
+    assert!(facts.ordinary(), "ordinary geometry can move after a qualified restore");
+
+    for refused in [
+        GeometryModeFacts { owner_maximized: true, ..facts },
+        GeometryModeFacts { restored_geometry_frame: None, ..facts },
+        GeometryModeFacts { frame: visible, ..facts },
+        GeometryModeFacts { native_miniaturized: true, ..facts },
+        GeometryModeFacts { native_live_resize: true, ..facts },
+        GeometryModeFacts { style: facts.style | NSWindowStyleMask::FullScreen, ..facts },
+        GeometryModeFacts { owner_fullscreen: Some(true), ..facts },
+        GeometryModeFacts { owner_fullscreen: None, ..facts },
+        GeometryModeFacts { initial_fullscreen: true, ..facts },
+        GeometryModeFacts { fullscreen_transition: true, ..facts },
+        GeometryModeFacts { target_fullscreen_pending: Some(true), ..facts },
+        GeometryModeFacts { target_fullscreen_pending: None, ..facts },
+        GeometryModeFacts { simple_fullscreen: true, ..facts },
+        GeometryModeFacts { saved_style_pending: true, ..facts },
+        GeometryModeFacts { style: facts.style | NSWindowStyleMask::Titled | NSWindowStyleMask::Resizable, ..facts },
+    ] {
+        assert!(!refused.ordinary(), "nonordinary or unavailable mode: {refused:?}");
+    }
+    // The existing restore command must observe its exact actual target.
+    facts.restored_geometry_frame = None;
+    assert!(!facts.ordinary());
+    assert_eq!(facts.restored_readback(restored), None);
+    facts.frame = restored;
+    facts.restored_geometry_frame = facts.restored_readback(restored);
+    assert!(facts.ordinary());
+
+    let decorated = GeometryModeFacts {
+        style: NSWindowStyleMask::Titled | NSWindowStyleMask::Resizable,
+        owner_decorations: true,
+        owner_resizable: true,
+        native_zoomed: Some(false),
+        restored_geometry_frame: None,
+        ..facts
+    };
+    assert!(decorated.ordinary());
+    assert!(!GeometryModeFacts { native_zoomed: Some(true), ..decorated }.ordinary());
 }
 
 declare_class!(
@@ -151,6 +296,7 @@ declare_class!(
         #[method(windowWillClose:)]
         fn window_will_close(&self, _: Option<&AnyObject>) {
             trace_scope!("windowWillClose:");
+            self.ivars().restored_geometry_frame.set(None);
             // `setDelegate:` retains the previous value and then autoreleases it
             autoreleasepool(|_| {
                 // Since El Capitan, we need to be careful that delegate methods can't
@@ -170,6 +316,8 @@ declare_class!(
         #[method(windowWillStartLiveResize:)]
         fn window_will_start_live_resize(&self, _: Option<&AnyObject>) {
             trace_scope!("windowWillStartLiveResize:");
+
+            self.ivars().restored_geometry_frame.set(None);
 
             let increments = self.ivars().resize_increments.get();
             self.set_resize_increments_inner(increments);
@@ -223,8 +371,19 @@ declare_class!(
             // easily fall out of synchrony with reality.  This requires us to emit
             // a synthetic ModifiersChanged event when we lose focus.
             self.view().reset_modifiers();
+            self.view().retire_native_pointer();
 
             self.queue_event(WindowEvent::Focused(false));
+        }
+
+        #[method(windowShouldZoom:toFrame:)]
+        fn window_should_zoom(&self, native_window: &NSWindow, _: NSRect) -> bool {
+            let owned: &NSWindow = self.window();
+            if ptr::eq(native_window, owned) {
+                self.ivars().restored_geometry_frame.set(None);
+            }
+            // Preserve AppKit's ordinary admission of the native zoom action.
+            true
         }
 
         /// Invoked when before enter fullscreen
@@ -232,6 +391,7 @@ declare_class!(
         fn window_will_enter_fullscreen(&self, _: Option<&AnyObject>) {
             trace_scope!("windowWillEnterFullScreen:");
 
+            self.ivars().restored_geometry_frame.set(None);
             self.ivars().maximized.set(self.is_zoomed());
             let mut fullscreen = self.ivars().fullscreen.borrow_mut();
             match &*fullscreen {
@@ -258,6 +418,7 @@ declare_class!(
         fn window_will_exit_fullscreen(&self, _: Option<&AnyObject>) {
             trace_scope!("windowWillExitFullScreen:");
 
+            self.ivars().restored_geometry_frame.set(None);
             self.ivars().in_fullscreen_transition.set(true);
         }
 
@@ -726,6 +887,7 @@ impl WindowDelegate {
             target_fullscreen: RefCell::new(None),
             in_fullscreen_transition: Cell::new(false),
             standard_frame: Cell::new(None),
+            restored_geometry_frame: Cell::new(None),
             is_simple_fullscreen: Cell::new(false),
             saved_style: Cell::new(None),
             is_borderless_game: Cell::new(attrs.platform_specific.borderless_game),
@@ -773,6 +935,7 @@ impl WindowDelegate {
         delegate.queue_event(WindowEvent::Focused(false));
 
         // Set fullscreen mode after we setup everything
+        let initially_restored = !attrs.maximized && attrs.fullscreen.is_none();
         delegate.set_fullscreen(attrs.fullscreen.map(Into::into));
 
         // Setting the window as key has to happen *after* we set the fullscreen
@@ -789,6 +952,11 @@ impl WindowDelegate {
 
         if attrs.maximized {
             delegate.set_maximized(attrs.maximized);
+        } else if initially_restored {
+            // This exact newly constructed native window has received no
+            // maximize or fullscreen operation. Qualify its actual frame and
+            // native mode, including the final creation constraints.
+            delegate.confirm_restored_geometry(window.frame());
         }
 
         Ok(delegate)
@@ -803,6 +971,62 @@ impl WindowDelegate {
     #[track_caller]
     pub(super) fn window(&self) -> &WinitWindow {
         &self.ivars().window
+    }
+
+    pub(super) fn current_for_window(window: &WinitWindow) -> Option<Retained<Self>> {
+        let native_delegate = unsafe { window.delegate()? };
+        if !native_delegate.isMemberOfClass(Self::class()) {
+            return None;
+        }
+        // SAFETY: The native delegate is exactly this declared class, and
+        // retention plus the following window identity check bind its lifetime.
+        let delegate: Retained<Self> = unsafe { Retained::cast(native_delegate) };
+        ptr::eq(delegate.window(), window).then_some(delegate)
+    }
+
+    fn geometry_mode_facts(&self, screen: &NSScreen, frame: NSRect) -> GeometryModeFacts {
+        let state = self.ivars();
+        let window = self.window();
+        let style = window.styleMask();
+        GeometryModeFacts {
+            style,
+            native_miniaturized: window.isMiniaturized(),
+            native_live_resize: unsafe { window.inLiveResize() },
+            native_zoomed: (state.decorations.get() && style.contains(NSWindowStyleMask::Titled))
+                .then(|| window.isZoomed()),
+            owner_decorations: state.decorations.get(),
+            owner_resizable: state.resizable.get(),
+            owner_maximized: state.maximized.get(),
+            owner_fullscreen: state.fullscreen.try_borrow().ok().map(|mode| mode.is_some()),
+            initial_fullscreen: state.initial_fullscreen.get(),
+            fullscreen_transition: state.in_fullscreen_transition.get(),
+            target_fullscreen_pending: state.target_fullscreen.try_borrow().ok().map(|mode| mode.is_some()),
+            simple_fullscreen: state.is_simple_fullscreen.get(),
+            saved_style_pending: state.saved_style.get().is_some(),
+            restored_geometry_frame: state.restored_geometry_frame.get(),
+            frame,
+            screen_frame: screen.frame(),
+            visible_frame: screen.visibleFrame(),
+        }
+    }
+
+    fn confirm_restored_geometry(&self, expected: NSRect) {
+        if self.ivars().decorations.get() || self.ivars().resizable.get() {
+            return;
+        }
+        let actual = self.window().frame();
+        let confirmed = self.window().screen().and_then(|screen| {
+            self.geometry_mode_facts(&screen, actual).restored_readback(expected)
+        });
+        self.ivars().restored_geometry_frame.set(confirmed);
+    }
+
+    pub(super) fn ordinary_geometry(&self, screen: &NSScreen, frame: NSRect) -> bool {
+        let facts = self.geometry_mode_facts(screen, frame);
+        let ordinary = facts.ordinary();
+        tracing::debug!(target: "halcyon::native_geometry", window_number = unsafe { self.window().windowNumber() }, ?facts,
+            standard_frame = ?self.ivars().standard_frame.get(), ordinary, "native geometry mode observation");
+        ordinary
     }
 
     #[track_caller]
@@ -1029,6 +1253,9 @@ impl WindowDelegate {
 
     #[inline]
     pub fn set_resizable(&self, resizable: bool) {
+        if self.ivars().resizable.get() != resizable {
+            self.ivars().restored_geometry_frame.set(None);
+        }
         self.ivars().resizable.set(resizable);
         let fullscreen = self.ivars().fullscreen.borrow().is_some();
         if !fullscreen {
@@ -1249,8 +1476,14 @@ impl WindowDelegate {
     #[inline]
     pub fn set_maximized(&self, maximized: bool) {
         let mtm = MainThreadMarker::from(self);
+        self.ivars().restored_geometry_frame.set(None);
         let is_zoomed = self.is_zoomed();
         if is_zoomed == maximized {
+            // Use the native result the existing command has already observed.
+            // No additional style-changing zoom query is needed for evidence.
+            if !maximized {
+                self.confirm_restored_geometry(self.window().frame());
+            }
             return;
         };
 
@@ -1278,6 +1511,9 @@ impl WindowDelegate {
                 self.ivars().standard_frame.get().unwrap_or(DEFAULT_STANDARD_FRAME)
             };
             self.window().setFrame_display(new_rect, false);
+            if !maximized {
+                self.confirm_restored_geometry(new_rect);
+            }
         }
     }
 
@@ -1302,6 +1538,7 @@ impl WindowDelegate {
         if self.ivars().in_fullscreen_transition.get() {
             // We can't set fullscreen here.
             // Set fullscreen after transition.
+            self.ivars().restored_geometry_frame.set(None);
             self.ivars().target_fullscreen.replace(Some(fullscreen));
             return;
         }
@@ -1309,6 +1546,7 @@ impl WindowDelegate {
         if fullscreen == old_fullscreen {
             return;
         }
+        self.ivars().restored_geometry_frame.set(None);
 
         // If the fullscreen is on a different monitor, we must move the window
         // to that monitor before we toggle fullscreen (as `toggleFullScreen`
@@ -1488,6 +1726,7 @@ impl WindowDelegate {
             return;
         }
 
+        self.ivars().restored_geometry_frame.set(None);
         self.ivars().decorations.set(decorations);
 
         let fullscreen = self.ivars().fullscreen.borrow().is_some();
@@ -1719,6 +1958,9 @@ fn restore_and_release_display(monitor: &MonitorHandle) {
 }
 
 impl WindowExtMacOS for WindowDelegate {
+    fn native_geometry_observation(&self) -> Option<super::NativeGeometryObservation> {
+        super::NativeGeometryObservation::observe(self.window(), Some(self))
+    }
     #[inline]
     fn simple_fullscreen(&self) -> bool {
         self.ivars().is_simple_fullscreen.get()
@@ -1739,6 +1981,8 @@ impl WindowExtMacOS for WindowDelegate {
         {
             return false;
         }
+
+        self.ivars().restored_geometry_frame.set(None);
 
         if fullscreen {
             // Remember the original window's settings

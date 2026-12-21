@@ -133,6 +133,8 @@ mod native_output {
             compile_started: now,
             draw_plan_us: 0,
             native_redraw_origin: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            native_bases: Vec::new(),
         }
     }
 

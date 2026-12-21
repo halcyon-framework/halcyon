@@ -82,6 +82,10 @@ impl ActiveEventLoop {
         &self.delegate
     }
 
+    pub(crate) fn native_pointer_event(&self, window: crate::window::WindowId) -> Option<super::NativePointerEvent> {
+        self.delegate.dispatch_pointer(window)
+    }
+
     pub fn create_custom_cursor(&self, source: CustomCursorSource) -> RootCustomCursor {
         RootCustomCursor { inner: CustomCursor::new(source.inner) }
     }

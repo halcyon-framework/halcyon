@@ -19,7 +19,7 @@ use halcyon::{
     winit,
 };
 use std::sync::Arc;
-use winit::{
+use halcyon::winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},

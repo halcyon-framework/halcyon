@@ -54,6 +54,7 @@ impl AppRoot {
             menu_bar_node: None,
             composition_window: WindowId::PRIMARY,
             window_compositions: std::collections::BTreeMap::new(),
+            window_chrome: None,
         }
     }
 

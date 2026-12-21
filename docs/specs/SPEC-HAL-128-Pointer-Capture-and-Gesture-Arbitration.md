@@ -278,6 +278,49 @@ revokes capture and notifies the former live capture owner. The two role
 notifications remain distinct and rollback remains idempotent. A losing
 candidate's dependency watch retires with arbitration and cannot cancel another
 winner. No callback runs in Layout, Transition, Scene or Paint.
+### HAL-424 direct native geometry and delegation (bounded investigation)
+
+**INV-PC-NATIVE-DIRECT.** For the explicitly selected, App-owned Mouse
+Move/Resize profile under SPEC-HAL-424, a committed gesture is a direct native
+operation rather than a transactional widget preview. INV-PC4, INV-PC5,
+section 10 and INV-GS7 retain their ordinary meaning except that Escape does not
+cancel this committed operation and forced termination does not restore already
+applied native geometry. The exact direct terminal, remaining release intent,
+discard of unsent intent and observation contracts are INV-424-DIRECT-GEOMETRY-TERMINAL
+and INV-424-OBSERVED-GEOMETRY. All other precommit, arbitration, capture,
+ordinary release, cancellation-notification and retirement obligations remain:
+INV-PC1 through INV-PC3, INV-PC6, INV-GA1 through INV-GA6 and INV-GS6 through
+INV-GS9. Cancelled or retired sessions cannot emit activation, recapture or
+deliver synthetic input. Ordinary Escape handling and tentative cancellation
+are unchanged. This direct profile is not the geometry-dependent Absolute
+opt-in of section 14; the ordinary watches and their other winners retain
+their existing contracts. A native refusal after commitment terminates the
+operation through the existing owner; it is not widget refusal of commit.
+
+**INV-PC-NATIVE-HANDOFF.** For a separately selected native-delegated region
+under INV-424-DELEGATION-HANDOFF, the existing owner admits the original
+qualified Mouse press, revalidates the same region and commits the one winning
+candidate using INV-GA1 through INV-GA4. This does not admit a Down-only commit.
+The native adapter must possess the actual eligible initiating event and
+qualify the platform operation and terminal mechanism; an unrelated current
+event, cached position or synthetic release cannot provide that authority.
+After the actual native operation takes progression, the existing interaction
+owner retires the framework capture and candidate authority exactly once.
+This is the narrowly authorized additional ending of capture under INV-PC3
+and terminal alternative under INV-PC6, not continuing framework capture,
+ordinary pointer-up, cancellation rollback or activation. The consumed
+physical press remains identified until its actual qualified native terminal;
+a trailing event of that press is bookkeeping only and cannot activate a
+widget, re-enter arbitration or retire a successor. Native refusal without
+transfer uses the ordinary existing cancellation owner. Unresolved transfer
+or terminal facts do not authorize a competing pointer session; retire safely
+on actual authority loss or teardown without blocking unrelated work. Native
+progression and any native Escape behavior belong to the native operation.
+Ordinary widget capture, Up and Escape guarantees are unchanged.
+
+These clauses are authorized only for HAL-424's explicitly selected
+investigation candidate and qualification; they do not activate that draft
+for production or imply native capability on any platform.
 
 ---
 
