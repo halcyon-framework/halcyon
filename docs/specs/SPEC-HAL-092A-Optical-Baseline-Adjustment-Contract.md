@@ -240,3 +240,27 @@ bias, new public API or application-specific workaround is admitted.
 Qualification must use actual mounted browser controls and their icon and
 content bounds, rather than require every caption's visible ink centroid
 to coincide with the control midpoint.
+
+## 13. Bounded tooltip caption placement — 2026-12-21
+
+**Status: Binding scoped placement correction.**
+
+**INV-TYPO-TOOLTIP-PLACEMENT:** The shared TooltipSurface caption uses the
+existing metric-based baseline helper and the theme's signed logical
+baseline_offset within its actual painted surface rectangle. Use the
+ascent and descent of the shaped run that is actually painted. A neutral
+offset centers that metric box; the existing native and wasm32 defaults
+and explicit theme overrides remain unchanged. Do not center an
+individual string's ink or add a tooltip-specific displacement.
+
+Retain the existing line-height-based surface size, anchor, padding
+policy, placement, clipping, lifetime and noninteractive semantics.
+Where the current surface recipe snaps its rectangle, use that actual
+painted rectangle for vertical caption placement. The renderer retains
+the common run-baseline snapping responsibility.
+
+Moving the caption must preserve the absolute geometry of an existing
+text-native background span by compensating its relative offset. Keep
+the current overlay primitive owners and layer order. This correction
+does not make the tooltip a control, adopt the draft tooltip designs,
+alter free-flowing text, or authorize a global font/raster correction.

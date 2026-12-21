@@ -21,6 +21,7 @@ use crate::{
         layout::{Constraints, LayoutResult},
         math::{Point, RectF, Size, snap_to_physical},
         paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan},
+        text_engine::compute_control_text_baseline_y,
         widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
@@ -97,10 +98,16 @@ impl TooltipSurface {
         } else {
             tooltip_rect
         };
+
+        // INV-TYPO-TOOLTIP-PLACEMENT: use the painted run's metrics and actual surface bounds.
+        let text_y = bounds.y + compute_control_text_baseline_y(bounds.height, run.ascent, run.descent, cx.theme.typography.baseline_offset) - run.ascent;
+
         let extent = bounds.width.min(bounds.height);
         let radius = if recipe.is_some() { 4.0_f32.min(extent * 0.5) } else { 0.0 };
+
         cx.scene
             .push_shadow(bounds, radius, ShadowMode::Drop, (0.0, offset_y), 0.0, blur, Color::from_srgb(0.0, 0.0, 0.0, alpha), LAYER_OVERLAY, None);
+
         let (text_layer, backgrounds) = if let Some(recipe) = recipe {
             cx.scene
                 .push_rounded_rect(bounds, recipe.edge, RoundedCorners::uniform(radius), LAYER_OVERLAY + 1, None);
@@ -111,29 +118,25 @@ impl TooltipSurface {
                         .push_gradient_rect(bounds.expand(-inset), (radius - inset).max(0.0), gradient, LAYER_OVERLAY + 2 + index as u32, None);
                 }
             }
+
             (LAYER_OVERLAY + 4, Vec::new())
         } else {
             cx.scene.push_border_rect(tooltip_rect, border_color, TOOLTIP_BORDER_WIDTH, LAYER_OVERLAY, None);
+
             (
                 LAYER_OVERLAY + 1,
                 vec![TextBackgroundSpan {
                     x_offset: -TOOLTIP_PADDING_X,
-                    y_offset: -TOOLTIP_PADDING_Y,
+                    y_offset: tooltip_rect.y - text_y,
                     width:    tooltip_width,
                     height:   tooltip_height,
                     color:    bg_color,
                 }],
             )
         };
-        cx.scene.push_text_with_backgrounds(
-            &run,
-            tooltip_rect.x + TOOLTIP_PADDING_X,
-            tooltip_rect.y + TOOLTIP_PADDING_Y,
-            text_color,
-            backgrounds,
-            text_layer,
-            None,
-        );
+
+        cx.scene
+            .push_text_with_backgrounds(&run, tooltip_rect.x + TOOLTIP_PADDING_X, text_y, text_color, backgrounds, text_layer, None);
     }
 }
 
