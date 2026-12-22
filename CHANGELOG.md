@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.289.2-beta] - 2026-12-22
+
+- Preserve the selected FlowGrid background and spacing across either builder order and repeated replacements, configuring the same owned Flex preset.
+
 ## [0.289.1-beta] - 2026-12-21
 
 - Document the complete local-command API, including scope ownership and binding, resource charges, settlement/projection boundaries and bounded outcome reports.

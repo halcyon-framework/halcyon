@@ -642,3 +642,26 @@ disabled and default-unconfigured Button; no mouse cursor claim from
 touch or keyboard. Verify the existing browser cursor output maps
 Pointer to the hand without altering the Button's selected material.
 Native and WASM share the same Button owner.
+
+## 21. FlowGrid configuration preservation (2026-12-22)
+
+**Status: Adopted / Binding scoped correction.** This clarifies the existing
+section 19 configuration-preset contract; it adds no layout engine or public API.
+
+**INV-FLOWGRID-CONFIGURATION-PRESERVATION:** A FlowGrid builder changes only its
+named configuration. `with_spacing` changes the stored and delegated gap while
+preserving an already selected background. `with_background` replaces the fill
+while preserving the selected gap. Repeated builder calls retain the latest
+value of each property independently; their order must not silently clear the
+other property.
+
+Keep the same owned Flex preset and use its existing property-specific builders.
+Preserve row direction, wrapping, cross-axis Stretch, initial zero spacing, item
+`grow = 1`, `shrink = 1` and `basis = min_item_width` sizing, tree ownership and the existing content-extent path.
+Do not add another configuration authority, cached shadow fields, new validation,
+reactivity, mounted mutation or frame work.
+
+Qualify both builder orders and repeated replacement through the actual public
+FlowGrid layout and ordinary CPU paint output: the selected fill survives and
+current spacing/wrap/child allocation remains the same. This establishes source
+and scene behavior, not native visual or physical-display qualification.

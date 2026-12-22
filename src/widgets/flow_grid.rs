@@ -15,23 +15,29 @@ use crate::{
     widgets::flex::Flex,
 };
 
-/// A responsive grid that wraps items into rows
+/// A responsive row/wrap preset over one owned [`Flex`].
 ///
-/// FlowGrid is a convenience wrapper around Flex that configures it for
-/// flow/grid behavior. Items automatically wrap to new rows and grow to
-/// fill available space while respecting a minimum item width.
+/// Children wrap into rows, use cross-axis [`Alignment::Stretch`], and grow
+/// into available row width. Spacing starts at zero and the background is absent.
+/// During Layout, the tree-owned children receive the parameters returned by
+/// [`Self::item_flex_params`]; the existing Flex owns their allocation.
+///
+/// The preferred item basis is not an unconditional minimum under every parent
+/// constraint. Builders change their named property on the same Flex, preserving
+/// other configuration and widget identity; they do not schedule mounted updates.
 pub struct FlowGrid {
     id:             WidgetInternalId,
     flex:           Flex,
     min_item_width: f32,
-    spacing:        f32,
 }
 
 impl FlowGrid {
-    /// Create a new FlowGrid with the specified minimum item width
+    /// Creates a row/wrap/Stretch preset with a preferred logical item basis.
     ///
-    /// Items will grow to fill available space but won't shrink below
-    /// min_item_width. When items don't fit in a row, they wrap to the next.
+    /// `min_item_width` should be positive. Construction stores it unchanged;
+    /// the existing debug assertion checks it during Layout, not here. Items
+    /// wrap and receive growth/shrink weights of one, with this value as their
+    /// basis. Parent constraints still govern allocation. Initial spacing is zero.
     pub fn new(min_item_width: f32) -> Self {
         let flex = Flex::row().with_wrap().with_align_items(Alignment::Stretch);
 
@@ -39,30 +45,31 @@ impl FlowGrid {
             id: WidgetInternalId::new(),
             flex,
             min_item_width,
-            spacing: 0.0,
         }
     }
 
-    /// Set spacing between items (both horizontal and vertical)
-    pub fn with_spacing(mut self, spacing: f32) -> Self {
-        self.spacing = spacing;
-        self.flex = Flex::row().with_wrap().with_align_items(Alignment::Stretch).with_spacing(spacing);
-        self
-    }
-
-    /// Set background color
-    pub fn with_background(mut self, color: Color) -> Self {
-        self.flex = Flex::row()
-            .with_wrap()
-            .with_align_items(Alignment::Stretch)
-            .with_spacing(self.spacing)
-            .with_background(color);
-        self
-    }
-
-    /// Get the FlexParams for flow grid items
+    /// Replaces the logical gap between items and rows, retaining the selected fill.
     ///
-    /// Call this when adding children to configure them for flow behavior
+    /// This configures the same owned Flex without validation or mounted
+    /// invalidation. It can precede or follow [`Self::with_background`].
+    pub fn with_spacing(mut self, spacing: f32) -> Self {
+        self.flex = self.flex.with_spacing(spacing);
+        self
+    }
+
+    /// Replaces the background fill while retaining spacing and the existing preset.
+    ///
+    /// This configures the same owned Flex. Repeated background/spacing builders
+    /// retain the latest value of each property independently, in either order.
+    pub fn with_background(mut self, color: Color) -> Self {
+        self.flex = self.flex.with_background(color);
+        self
+    }
+
+    /// Returns growth one, shrink one, and the stored logical item basis.
+    ///
+    /// FlowGrid assigns these values to every actual tree child during Layout.
+    /// Reading the parameters itself neither inserts children nor schedules layout.
     pub fn item_flex_params(&self) -> FlexParams {
         FlexParams {
             grow:   1.0,
