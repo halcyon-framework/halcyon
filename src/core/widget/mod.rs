@@ -1769,18 +1769,36 @@ impl<'a> PaintContext<'a> {
         }
     }
 
-    /// SPEC-HAL-226A: Register a tooltip for the given trigger rect.
-    /// The framework manages the lifecycle — the widget does NOT manage
-    /// timers, visibility, or placement.
+    /// Append a plain-data tooltip declaration with Auto placement preference.
+    ///
+    /// Equivalent to [`Self::register_tooltip_at`] with [`TooltipPlacement::Auto`].
+    /// The supplied rectangle is stored without conversion/clamping. Only an
+    /// existing ordinary current node may publish its actual tree-widget identity;
+    /// no current node, a missing/retired node or a passive document-tab node
+    /// contributes a declaration. Repeated calls append in order, without priority.
+    ///
+    /// Registration neither creates/shows a surface nor starts a timer, acquires
+    /// focus or registers an overlay hit. App/window owners manage the lifecycle.
     pub fn register_tooltip(&mut self, trigger_rect: RectF, content: TooltipPayload) {
         self.register_tooltip_at(trigger_rect, content, TooltipPlacement::Auto);
     }
 
+    /// Append a tooltip declaration with the supplied placement preference.
+    ///
+    /// Store the rectangle, owned payload and preference as supplied, attaching the
+    /// existing ordinary current node's actual identity. Missing/retired nodes and
+    /// passive document-tab nodes publish nothing. Multiple calls retain their
+    /// order, including distinct regions from the same widget.
+    ///
+    /// This publishes paint data only: it resolves no anchor, validates no geometry,
+    /// starts no timer and creates no surface, focus/capture or overlay-hit ownership.
     pub fn register_tooltip_at(&mut self, trigger_rect: RectF, content: TooltipPayload, placement: TooltipPlacement) {
+        // Only a live, non-passive current node may publish its own identity.
         if let Some(node_id) = self.current_node {
             if self.tree.document_tab_passive_node(node_id) {
                 return;
             }
+
             if let Some(node) = self.tree.node(node_id) {
                 self.tooltip_triggers.push(TooltipTrigger {
                     widget_id: node.id,

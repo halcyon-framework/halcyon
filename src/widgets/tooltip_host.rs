@@ -1,4 +1,5 @@
-// SPEC-HAL-226A: Consumer-facing tooltip trigger wrapper.
+//! Ordinary tree wrapper that publishes passive plain-text tooltip regions.
+//! SPEC-HAL-226A is Draft design provenance, not a new lifecycle authority.
 
 use crate::{
     core::{
@@ -11,19 +12,27 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
-/// Layout-transparent single-child wrapper that binds tooltip content to its bounds.
+/// Non-hit-testable wrapper that publishes tooltip content for its supplied paint rect.
 ///
-/// The child remains a normal [`crate::core::widget_tree::WidgetTree`] child; this
-/// wrapper does not own another widget directly. Tooltip timing, visibility, and
-/// placement are managed by Halcyon's tooltip manager.
+/// The ordinary [`crate::core::widget_tree::WidgetTree`] owns the child. Layout
+/// forwards the first child's constraints/control parts and result, placing it at
+/// the origin, or returns zero size when absent; it does not validate every raw-tree
+/// arity. Timing, visibility and placement belong to the App/window's manager and
+/// frame owner. The wrapper owns no timer, focus or capture policy.
 pub struct TooltipHost {
-    id:        WidgetInternalId,
-    content:   TooltipPayload,
+    /// Fresh wrapper identity, independent of its ordinary tree child.
+    id: WidgetInternalId,
+
+    /// Owned text published at this wrapper's actual paint bounds.
+    content: TooltipPayload,
+
+    /// Stored preference, initially Auto; registration does not resolve an anchor.
     placement: TooltipPlacement,
 }
 
 impl TooltipHost {
-    /// Creates a tooltip host with plain text and automatic placement.
+    /// Create a fresh wrapper identity with owned plain text and Auto preference.
+    /// The child is supplied through the ordinary tree, not owned by this constructor.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             id:        WidgetInternalId::new(),
@@ -32,13 +41,14 @@ impl TooltipHost {
         }
     }
 
-    /// Sets the preferred tooltip placement.
+    /// Consume and return this wrapper with a new preference, preserving its identity.
+    /// This does not compute placement or start the manager's lifecycle.
     pub fn with_placement(mut self, placement: TooltipPlacement) -> Self {
         self.placement = placement;
         self
     }
 
-    /// Replaces the tooltip text while preserving the wrapper instance.
+    /// Replace owned text while preserving the wrapper identity and placement preference.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.content = TooltipPayload::Text(text.into());
     }
@@ -59,6 +69,7 @@ impl Widget for TooltipHost {
         let Some(&child) = children.first() else {
             return LayoutResult::fit(Size::zero());
         };
+
         let result = cx.forward_control_parts(child, constraints);
         cx.set_child_rect(child, RectF::new(0.0, 0.0, result.size.width, result.size.height));
         LayoutResult::new(result.size, result.content_size)

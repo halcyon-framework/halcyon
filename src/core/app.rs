@@ -1916,28 +1916,16 @@ fn post_layout_reveal_requests(
     }
 }
 
-/// SPEC-HAL-044: Builds a scene graph without rendering.
+/// Cloneable, comparable snapshot of already-resolved tooltip paint input.
 ///
-/// This is a pure CPU operation that:
-/// 1. Performs layout pass (computes widget sizes and positions)
-/// 2. Post-layout input projection population (SPEC-HAL-131C)
-/// 3. Post-layout anchor resolution (SPEC-HAL-131A Stage 14)
-/// 4. Post-layout focus reveal (scrolls focused widget into view)
-/// 5. Performs paint pass (builds scene graph from widget tree)
-///
-/// Returns the completed SceneGraph ready for rendering on another thread.
-///
-/// Note: Input processing must be done BEFORE calling this function.
-///
-/// SPEC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
-/// SPEC-HAL-021: Added timeline for animation value consumption during paint.
-/// SPEC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
-/// SPEC-HAL-145: Pre-computes interpolated rects under TransitionAuthority before paint.
-/// SPEC-HAL-078 FIX: Candidate collection/binding now happens AFTER layout (inside this function).
-/// SPEC-HAL-226A: Tooltip render state passed from the frame loop into paint_tree.
+/// The ordinary frame/window owner supplies this to paint; it carries no manager,
+/// window identity, visibility gate, clock or new placement authority.
 #[derive(Clone, PartialEq)]
 pub struct TooltipRenderState {
-    pub anchor:  crate::core::math::Point,
+    /// Resolved top-left anchor in the coordinate space consumed by tooltip paint.
+    pub anchor: crate::core::math::Point,
+
+    /// Owned informational content to paint at the resolved anchor.
     pub content: crate::model::tooltip::TooltipPayload,
 }
 

@@ -1,16 +1,22 @@
-// SPEC-HAL-226: Tooltip Payload Model
-// SPEC-HAL-226A: Tooltip Framework — Manager, Placement, Trigger Registration
+//! Plain-text tooltip declarations, placement and externally advanced lifecycle.
+//!
+//! Widgets publish regions; the ordinary App/window owner advances its own
+//! manager and supplies resolved paint input. Managers are independent instances,
+//! not a process-wide singleton. SPEC-HAL-226/226A are Draft design provenance;
+//! these APIs describe the installed behavior without adopting those drafts.
 
 use crate::{
     core::math::{Point, RectF, Size},
     utils::id::TreeWidgetId,
 };
 
-/// Tooltip content payload.
-/// Plain data only — no callbacks, no behavior (INV-226-A1).
+/// Owned informational content with no callback, child widget or inferred model.
+///
+/// The current payload is plain text only: it carries no selection, command or
+/// application behavior (the passive role named INV-226-A1).
 #[derive(Debug, Clone, PartialEq)]
 pub enum TooltipPayload {
-    /// Plain text tooltip.
+    /// Owned plain text, shaped by the surface's current text engine and theme.
     Text(String),
 }
 
@@ -18,31 +24,51 @@ pub enum TooltipPayload {
 // SPEC-HAL-226A: Tooltip trigger registration
 // ============================================================================
 
-/// A tooltip trigger region registered by a widget during paint.
+/// Caller-supplied data for one rectangular tooltip region published during paint.
+///
+/// A widget may declare several distinct regions; sharing an owner does not merge
+/// them. These raw fields do not validate geometry, prove visibility or grant
+/// window/lifetime authority. Registration preserves declaration order.
 #[derive(Debug, Clone)]
 pub struct TooltipTrigger {
-    pub widget_id:    TreeWidgetId,
+    /// Actual ordinary-tree identity of the widget publishing this region.
+    pub widget_id: TreeWidgetId,
+
+    /// Region stored in the supplied coordinate space without conversion/clamping.
     pub trigger_rect: RectF,
-    pub content:      TooltipPayload,
-    pub placement:    TooltipPlacement,
+
+    /// Owned content for this region, independent of other regions on the widget.
+    pub content: TooltipPayload,
+
+    /// Preferred side passed to the existing placement calculation.
+    pub placement: TooltipPlacement,
 }
 
 // ============================================================================
 // SPEC-HAL-226A: Tooltip timing configuration
 // ============================================================================
 
-/// Tooltip timing configuration (from theme).
+/// Copied timing inputs in milliseconds for an externally advanced manager.
+///
+/// [`Default`] supplies 500/0/100 ms for show/hide/reshow. Framework construction
+/// instead copies the current theme fields; this value does not subscribe to
+/// subsequent theme changes or create a timer.
 #[derive(Debug, Clone, Copy)]
 pub struct TooltipTiming {
-    /// Delay before showing tooltip (ms). Default: 500.
-    pub show_delay_ms:    u32,
-    /// Delay before hiding after pointer leaves (ms). Default: 0 (instant).
-    pub hide_delay_ms:    u32,
-    /// If a tooltip was dismissed within this window and the pointer enters
-    /// a new trigger, show immediately (no delay). Default: 100ms.
+    /// Show-wait threshold in milliseconds; the default is 500.
+    pub show_delay_ms: u32,
+
+    /// Leave-wait threshold in milliseconds; zero (the default) dismisses directly.
+    /// A nonzero wait is already non-visible under [`TooltipManager::is_visible`].
+    pub hide_delay_ms: u32,
+
+    /// Window compared with the retained dismissal marker for a prefilled show
+    /// wait, in milliseconds; default 100. Immediate dismissal can reset that
+    /// marker to zero, so this does not guarantee quick reshow after every close.
     pub reshow_window_ms: u32,
 }
 
+/// Fixed standalone defaults; ordinary App construction may copy theme timing.
 impl Default for TooltipTiming {
     fn default() -> Self {
         Self {
@@ -57,19 +83,40 @@ impl Default for TooltipTiming {
 // SPEC-HAL-226A: Tooltip placement
 // ============================================================================
 
-/// Preferred tooltip placement relative to trigger rect.
+/// Preferred side of a tooltip relative to its trigger rectangle.
+///
+/// Explicit sides try the opposite side on the same axis before falling back to
+/// the original preference. [`Self::Auto`] considers all four sides. The existing
+/// helper clamps a fallback anchor, not an arbitrarily oversized rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TooltipPlacement {
+    /// Try above, then below, retaining above as the fallback preference.
     Above,
+
+    /// Try below, then above, retaining below as the fallback preference.
     Below,
+
+    /// Try left, then right, retaining left as the fallback preference.
     Left,
+
+    /// Try right, then left, retaining right as the fallback preference.
     Right,
+
+    /// Try below, above, right and left; fall back to below if none wholly fits.
     Auto,
 }
 
-/// Compute tooltip anchor position.
-/// Explicit placements stay on their orientation axis; Auto may use any side.
-/// Clamps to viewport in all cases.
+/// Compute the tooltip's top-left anchor in the supplied common coordinate space.
+///
+/// Candidates use `gap` on the chosen side and center the tooltip on the trigger's
+/// other axis. Below/Above and Right/Left preferences try their preferred side
+/// first, then its opposite; Auto tries below, above, right and left. The first
+/// wholly fitting candidate wins.
+///
+/// If none fits, the original explicit preference (below for Auto) supplies the
+/// anchor to clamp against `viewport`. An oversized tooltip can still extend
+/// beyond the viewport. Inputs are used as supplied, without geometry validation,
+/// finite-value normalization or pixel snapping.
 pub fn compute_tooltip_anchor(trigger_rect: RectF, tooltip_size: Size, viewport: RectF, gap: f32, preferred: TooltipPlacement) -> Point {
     let order: &[TooltipPlacement] = match preferred {
         TooltipPlacement::Below => &[TooltipPlacement::Below, TooltipPlacement::Above],
@@ -97,6 +144,8 @@ pub fn compute_tooltip_anchor(trigger_rect: RectF, tooltip_size: Size, viewport:
         placement => placement,
     };
     let (x, y) = tooltip_anchor_for_placement(fallback, trigger_rect, tooltip_size, gap);
+
+    // Clamp only the fallback anchor; oversized content can still exceed bounds.
     Point::new(
         x.clamp(viewport.x, (viewport.x + viewport.width - tooltip_size.width).max(viewport.x)),
         y.clamp(viewport.y, (viewport.y + viewport.height - tooltip_size.height).max(viewport.y)),
@@ -150,42 +199,70 @@ mod tests {
 // SPEC-HAL-226A: Tooltip lifecycle manager
 // ============================================================================
 
+/// One active widget/region identity, independent of the current paint registry.
 struct TooltipHoverTarget {
-    widget_id:    TreeWidgetId,
+    /// Ordinary tree owner used together with the exact region for identity.
+    widget_id: TreeWidgetId,
+
+    /// Exact region whose equality preserves the current lifecycle.
     trigger_rect: RectF,
-    content:      TooltipPayload,
-    placement:    TooltipPlacement,
+
+    /// Content replaced in place when the same owner/region remains hovered.
+    content: TooltipPayload,
+
+    /// Current preference, also replaceable without restarting the same target.
+    placement: TooltipPlacement,
 }
 
+/// The manager's single lifecycle state; only Visible exposes content for paint.
 enum TooltipState {
     /// No tooltip activity.
     Idle,
+
     /// Pointer entered trigger region, waiting for show delay.
     WaitingToShow { elapsed_ms: f32 },
+
     /// Tooltip is visible.
     Visible,
-    /// Pointer left, waiting for hide delay.
+
+    /// Leave delay is running, but content is no longer considered visible.
     WaitingToHide { elapsed_ms: f32 },
 }
 
-/// Framework-level tooltip lifecycle manager.
-/// Lives in AppRoot, not in individual widgets.
+/// Externally advanced tooltip lifecycle with at most one hover target per instance.
+///
+/// Primary App loops and each retained native window own separate instances. The
+/// manager stores no native handle and creates no timer/task or reactive theme
+/// subscription. The ordinary owner supplies time, published regions, interaction
+/// suppression and the final anchor.
+///
+/// Existing lifecycle limitations are explicit: a nonzero hide wait is not Visible,
+/// and immediate dismissal can reset the retained dismissal marker to zero. Only
+/// delayed expiration records the supplied frame timestamp, so not every dismissal
+/// establishes a quick-reshow interval.
 pub struct TooltipManager {
-    /// Current hover target: widget ID + trigger rect + content.
-    hover_target:    Option<TooltipHoverTarget>,
-    /// Timer state.
-    state:           TooltipState,
-    /// Timing configuration (synced from theme).
-    timing:          TooltipTiming,
-    /// Timestamp of last dismiss (for reshow shortcut).
+    /// Current widget/region and its owned content/preference, even while waiting.
+    hover_target: Option<TooltipHoverTarget>,
+
+    /// Single lifecycle state with a caller-advanced elapsed accumulator.
+    state: TooltipState,
+
+    /// Timing copied at construction; not synchronized with later theme changes.
+    timing: TooltipTiming,
+
+    /// Retained reshow marker: delayed expiry writes time; immediate close may zero it.
     last_dismiss_ms: u64,
-    /// Computed anchor when visible.
-    anchor:          Point,
-    /// Tooltip triggers registered during the current paint frame.
-    triggers:        Vec<TooltipTrigger>,
+
+    /// Last anchor stored by the caller, retained independently of visibility.
+    anchor: Point,
+
+    /// Published paint declarations in their stored order, separate from the target.
+    triggers: Vec<TooltipTrigger>,
 }
 
 impl TooltipManager {
+    /// Create an Idle manager with copied timing, no target and an empty registry.
+    /// The anchor and retained dismissal marker start at zero; no work is scheduled.
     pub fn new(timing: TooltipTiming) -> Self {
         Self {
             hover_target: None,
@@ -197,7 +274,12 @@ impl TooltipManager {
         }
     }
 
-    /// Called when pointer enters a widget that has a registered tooltip.
+    /// Offer a hovered widget/region at the supplied frame timestamp in milliseconds.
+    ///
+    /// Matching both `widget_id` and `trigger_rect` preserves lifecycle while
+    /// replacing content/preference. A changed owner or region replaces the target
+    /// and starts the existing normal or reshow-prefilled show wait. Neither path
+    /// paints or computes/stores an anchor; a new wait becomes Visible through `tick`.
     pub fn hover_enter(&mut self, widget_id: TreeWidgetId, trigger_rect: RectF, content: TooltipPayload, placement: TooltipPlacement, frame_time_ms: u64) {
         // Keep the lifecycle only when the same widget-owned trigger remains
         // active. Composite display widgets may register several item regions.
@@ -216,7 +298,7 @@ impl TooltipManager {
             placement,
         });
 
-        // Reshow shortcut: if dismissed recently, show immediately
+        // The existing marker comparison prefills the wait; tick still makes it Visible.
         if frame_time_ms.saturating_sub(self.last_dismiss_ms) <= self.timing.reshow_window_ms as u64 {
             self.state = TooltipState::WaitingToShow {
                 elapsed_ms: self.timing.show_delay_ms as f32,
@@ -226,7 +308,9 @@ impl TooltipManager {
         }
     }
 
-    /// Called when pointer leaves the current tooltip trigger region.
+    /// Apply the leave transition: zero hide delay dismisses, nonzero delay waits.
+    /// WaitingToHide is already non-visible to `is_visible`/`content`; the interval
+    /// is not a promise to retain the painted tooltip until expiration.
     pub fn hover_leave(&mut self) {
         if self.timing.hide_delay_ms == 0 {
             self.dismiss();
@@ -235,27 +319,37 @@ impl TooltipManager {
         }
     }
 
-    /// Called on any pointer-down event (dismiss active tooltip).
+    /// Immediately retire the target when the framework reports a pointer down.
+    /// This control operation installs no input handler on the informational surface.
     pub fn pointer_down(&mut self) {
         self.dismiss();
     }
 
-    /// Called on Escape key (dismiss active tooltip).
+    /// Immediately retire the target when the framework reports Escape suppression.
+    /// Calling this method does not install a global key policy or surface handler.
     pub fn escape_pressed(&mut self) {
         self.dismiss();
     }
 
-    /// Suppress tooltip display while another interaction owns attention.
+    /// Immediately retire the target while another interaction owns attention.
+    /// The caller retains interaction policy; anchor and published registry remain.
     pub fn suppress_interaction(&mut self) {
         self.dismiss();
     }
 
-    /// Advance timer by dt seconds. Returns true if tooltip visibility changed.
+    /// Advance an existing wait by the supplied `dt` seconds, converted to milliseconds.
+    ///
+    /// Return true on waiting-to-visible or delayed-expiration transitions; false
+    /// otherwise. This does not report changes already made by another method.
+    /// Only delayed expiration stores `frame_time_ms` as the dismissal marker.
+    /// Raw time inputs and comparisons are retained without validation/clamping.
     pub fn tick(&mut self, dt: f32, frame_time_ms: u64) -> bool {
         match &mut self.state {
             TooltipState::Idle => false,
+
             TooltipState::WaitingToShow { elapsed_ms } => {
                 *elapsed_ms += dt * 1000.0;
+
                 if *elapsed_ms >= self.timing.show_delay_ms as f32 {
                     self.state = TooltipState::Visible;
                     true
@@ -263,9 +357,12 @@ impl TooltipManager {
                     false
                 }
             }
+
             TooltipState::Visible => false,
+
             TooltipState::WaitingToHide { elapsed_ms } => {
                 *elapsed_ms += dt * 1000.0;
+
                 if *elapsed_ms >= self.timing.hide_delay_ms as f32 {
                     self.last_dismiss_ms = frame_time_ms;
                     self.hover_target = None;
@@ -278,26 +375,28 @@ impl TooltipManager {
         }
     }
 
-    /// Is the tooltip currently visible?
+    /// Return true only in the exact Visible state, independently of anchor geometry.
     pub fn is_visible(&self) -> bool {
         matches!(self.state, TooltipState::Visible)
     }
 
-    /// Whether the manager needs continuous frames (timer running).
+    /// Whether a waiting state needs advancement by the ordinary caller.
+    /// This predicate requests no frame, polling loop or forced render itself.
     pub fn needs_tick(&self) -> bool {
         matches!(self.state, TooltipState::WaitingToShow { .. } | TooltipState::WaitingToHide { .. })
     }
 
-    /// Get current tooltip content (if visible).
+    /// Borrow the stored target's content only while the state is Visible.
     pub fn content(&self) -> Option<&TooltipPayload> {
         if self.is_visible() { self.hover_target.as_ref().map(|t| &t.content) } else { None }
     }
 
-    /// Get the trigger rect (if hover target exists).
+    /// Copy the stored target rectangle, whether visible, waiting or otherwise hidden.
     pub fn trigger_rect(&self) -> Option<RectF> {
         self.hover_target.as_ref().map(|t| t.trigger_rect)
     }
 
+    /// Clone the stored target for framework matching, without changing its lifecycle.
     pub(crate) fn hover_target_snapshot(&self) -> Option<TooltipTrigger> {
         self.hover_target.as_ref().map(|target| TooltipTrigger {
             widget_id:    target.widget_id,
@@ -307,37 +406,45 @@ impl TooltipManager {
         })
     }
 
+    /// Return the stored target's preference regardless of visibility, or Auto if absent.
     pub fn placement(&self) -> TooltipPlacement {
         self.hover_target.as_ref().map(|t| t.placement).unwrap_or(TooltipPlacement::Auto)
     }
 
-    /// Get computed anchor position (if visible).
+    /// Return the last caller-stored anchor regardless of visibility or target presence.
     pub fn anchor(&self) -> Point {
         self.anchor
     }
 
-    /// Set computed anchor.
+    /// Store the caller's resolved anchor without changing target, lifecycle or scheduling.
     pub fn set_anchor(&mut self, anchor: Point) {
         self.anchor = anchor;
     }
 
-    /// Get mutable access to the trigger collection for paint-frame registration.
+    /// Mutably borrow the stored paint registry, preserving caller-selected order.
+    /// Registry access does not validate lifetime, update hover state or schedule paint.
     pub fn triggers_mut(&mut self) -> &mut Vec<TooltipTrigger> {
         &mut self.triggers
     }
 
-    /// Clear triggers (called at start of each paint frame).
+    /// Clear only the published registry, normally at the start of paint publication.
+    /// This does not by itself clear the current hover target or lifecycle state.
     pub fn clear_triggers(&mut self) {
         self.triggers.clear();
     }
 
-    /// Find a trigger for the given pointer position.
+    /// Borrow the first stored declaration whose rectangle contains the supplied point.
+    /// Stored order decides the match; this is not an independent global hit authority.
     pub fn find_trigger_at(&self, x: f32, y: f32) -> Option<&TooltipTrigger> {
         self.triggers.iter().find(|t| t.trigger_rect.contains_point(x, y))
     }
 
-    /// Update hover state from pointer position against registered triggers.
-    /// Consumes the latest published trigger snapshot at the lifecycle checkpoint.
+    /// Apply existing enter/leave transitions from a point and the published registry.
+    ///
+    /// The first containing declaration is offered to `hover_enter` with
+    /// `frame_time_ms`. If no declaration matches and a target exists, call
+    /// `hover_leave`; without a target, no transition is performed. This does not
+    /// paint, validate node lifetime or replace the framework's ordinary input owners.
     pub fn update_from_pointer(&mut self, pointer_x: f32, pointer_y: f32, frame_time_ms: u64) {
         if let Some(trigger) = self.triggers.iter().find(|t| t.trigger_rect.contains_point(pointer_x, pointer_y)) {
             self.hover_enter(trigger.widget_id, trigger.trigger_rect, trigger.content.clone(), trigger.placement, frame_time_ms);
@@ -347,9 +454,12 @@ impl TooltipManager {
     }
 
     fn dismiss(&mut self) {
+        // Immediate retirement zeros these states' marker; a later tick does not
+        // reconstruct the instantaneous dismissal time. Delayed expiry writes its own.
         if matches!(self.state, TooltipState::Visible | TooltipState::WaitingToShow { .. }) {
-            self.last_dismiss_ms = 0; // Will be set properly with frame_time_ms from tick
+            self.last_dismiss_ms = 0;
         }
+
         self.hover_target = None;
         self.state = TooltipState::Idle;
     }

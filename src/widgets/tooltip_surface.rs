@@ -1,6 +1,9 @@
-// SPEC-HAL-226: TooltipSurface — Overlay-Only, Non-Action Informational Surface
+//! Shared passive tooltip painting with caller-supplied visibility, content and anchor.
+//! Timing/placement remain external; the widget contributes zero layout size.
+
+// SPEC-HAL-226: Draft design provenance for this existing informational surface.
 //
-// Binding invariants (mechanically true):
+// These labels describe passive source responsibilities, not whole-Draft adoption:
 // INV-226-A1: Informational only — no actions, no selection, no commands
 // INV-226-A2: No app state ownership
 // INV-226-A3: Explicit content injection
@@ -13,7 +16,7 @@
 // INV-226-D2: Explicit anchor fidelity
 // INV-226-D3: Self-contained geometry — size = content + theme
 // INV-226-D4: Deterministic — same inputs → same output
-// INV-226-D5: Allocation discipline — no per-frame allocations
+// INV-226-D5 (Draft): no-allocation compliance is not claimed; fallback builds a background Vec.
 
 use crate::{
     core::{
@@ -29,18 +32,36 @@ use crate::{
     utils::id::{TreeWidgetId, WidgetInternalId},
 };
 
+/// Fixed logical horizontal padding used by measurement and text/background placement.
 pub(crate) const TOOLTIP_PADDING_X: f32 = 8.0;
+
+/// Fixed logical vertical padding added to the shaped line height.
 pub(crate) const TOOLTIP_PADDING_Y: f32 = 4.0;
+
+/// Logical fallback border width, independent of the recipe's inset strokes.
 pub(crate) const TOOLTIP_BORDER_WIDTH: f32 = 1.0;
 
+/// Caller-controlled informational surface with no timer, hit region or input action.
+///
+/// Instance overlay paint requires both visibility and content. Layout is zero-size,
+/// primary paint is empty and events remain unhandled. The same paint route is
+/// available through [`Self::paint_standalone`] without an instance or its state.
 pub struct TooltipSurface {
-    id:      WidgetInternalId,
+    /// Fresh widget identity, with no tooltip-manager or native-window ownership.
+    id: WidgetInternalId,
+
+    /// External paint gate; hiding leaves payload and anchor retained.
     visible: bool,
-    anchor:  Point,
+
+    /// Caller-supplied top-left point, retained independently of the paint gate.
+    anchor: Point,
+
+    /// Explicit owned content; no application state or behavior is inferred.
     payload: Option<TooltipPayload>,
 }
 
 impl TooltipSurface {
+    /// Create a fresh invisible surface with a zero anchor and no payload.
     pub fn new() -> Self {
         Self {
             id:      WidgetInternalId::new(),
@@ -50,23 +71,39 @@ impl TooltipSurface {
         }
     }
 
-    /// INV-226-C3: External dismissal — caller controls visibility.
+    /// Replace only the paint gate; hiding does not erase content or anchor.
     pub fn set_visible(&mut self, visible: bool) {
         self.visible = visible;
     }
 
-    /// INV-226-D2: Explicit anchor fidelity.
+    /// Replace only the supplied top-left anchor, without changing content/visibility.
     pub fn set_anchor(&mut self, anchor: Point) {
         self.anchor = anchor;
     }
 
-    /// INV-226-A3: Explicit content injection.
+    /// Replace only the owned payload, without changing anchor or visibility.
     pub fn set_content(&mut self, payload: TooltipPayload) {
         self.payload = Some(payload);
     }
 
-    /// SPEC-HAL-226A: Paint a tooltip overlay without requiring a widget instance.
-    /// Used by the framework tooltip manager to paint directly into the scene.
+    /// Append the supplied tooltip directly to the scene, independently of instance state.
+    ///
+    /// The current text engine shapes plain text using theme typography. Width is
+    /// shaped width plus 8 logical units per side; height is line height plus 4 per
+    /// side. Only a recipe-backed surface snaps its rectangle and uses a radius
+    /// capped at 4 logical units and half the smaller extent.
+    ///
+    /// Caption placement uses that painted rectangle, the actual run's ascent/descent
+    /// and the theme's signed baseline offset through the shared metric helper
+    /// (Binding HAL092A§13). Common renderer baseline snapping remains external;
+    /// no string-ink centering or tooltip-specific displacement is introduced.
+    ///
+    /// Theme surface/border/text colors, recipe and shadow supply the existing
+    /// overlay primitives. The shadow is at LAYER_OVERLAY; recipe edge/gradients
+    /// precede text at +4. The fallback keeps its unsnapped border at the base layer
+    /// and allocates a text-background Vec at +1, compensating its relative offset
+    /// to preserve absolute fill geometry. No per-frame-allocation guarantee is made.
+    /// This method owns no clock, viewport placement, focus, capture or visibility gate.
     pub fn paint_standalone(cx: &mut PaintContext, anchor: Point, content: &TooltipPayload) {
         let text = match content {
             TooltipPayload::Text(s) => s.as_str(),
@@ -111,6 +148,7 @@ impl TooltipSurface {
         let (text_layer, backgrounds) = if let Some(recipe) = recipe {
             cx.scene
                 .push_rounded_rect(bounds, recipe.edge, RoundedCorners::uniform(radius), LAYER_OVERLAY + 1, None);
+
             for (index, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
                 let inset = cx.one_px() * (index as f32 + 1.0);
                 if extent > 2.0 * inset {
@@ -144,6 +182,7 @@ impl WidgetDowncast for TooltipSurface {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
