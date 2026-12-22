@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.289.4-beta] - 2026-12-22
+
+- Clear Checkbox's local focus and active press immediately on disable while preserving its checked value without emitting a toggle; refresh retained enabled/disabled presentation once through ordinary Update, including changes without hover or animation.
+
 ## [0.289.3-beta] - 2026-12-22
 
 - Clear RadioGroup's local focus, active press and hover when disabling while preserving selection; refresh retained enabled/disabled presentation once through ordinary Update, including changes without hover.

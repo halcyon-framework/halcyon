@@ -1,6 +1,8 @@
-// SPEC-HAL-111 Checkbox Widget
-// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
-// Core reducer + widget shell + input mapping + action emission.
+//! Checkbox semantic reduction, ordinary input and owned label presentation.
+//!
+//! SPEC-HAL-111 governs the binary value and local transients; SPEC-HAL-208
+//! keeps the optional label within this control. Framework focus, capture and
+//! qualified activation retain their existing routing owners.
 
 use std::cell::Cell;
 
@@ -22,7 +24,7 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
-/// Paint the ordinary Light indicator at the caller's existing indicator geometry.
+/// Paint the ordinary stock indicator at the caller's existing indicator geometry.
 pub(super) fn paint_binary_indicator(cx: &mut PaintContext, rect: RectF, radius: f32, recipe: &InsetSurfaceRecipe, layer: ZIndex) {
     let scale = cx.scale_factor;
     let left = snap_to_physical(rect.x, scale);
@@ -30,13 +32,16 @@ pub(super) fn paint_binary_indicator(cx: &mut PaintContext, rect: RectF, radius:
     let width = snap_to_physical(rect.right(), scale) - left;
     let height = snap_to_physical(rect.bottom(), scale) - top;
     let extent = width.min(height);
+
     if extent <= 0.0 {
         return;
     }
+
     let radius = radius.min(extent * 0.5);
     let pixel = cx.one_px();
     cx.scene
         .push_rounded_rect(RectF::new(left, top, width, height), recipe.edge, RoundedCorners::uniform(radius), layer, cx.scene_key);
+
     for (index, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
         let inset = pixel * (index as f32 + 1.0);
         if extent > 2.0 * inset {
@@ -55,29 +60,51 @@ pub(super) fn paint_binary_indicator(cx: &mut PaintContext, rect: RectF, radius:
 // Core Reducer (SPEC-HAL-111 Stage 7 + Stage 8)
 // ============================================================================
 
-/// Checkbox state vector (SPEC-HAL-111 Stage 1)
+/// Writable semantic values for one Checkbox under SPEC-HAL-111.
+///
+/// Checked is the persistent value; focus and active press are local transients.
+/// The default is unchecked, enabled, unfocused and inactive. This data does not
+/// own framework domain focus or pointer capture, or validate external assignments.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckboxState {
-    pub checked:  bool,
+    /// Persistent binary value, independent of focus and pressed presentation.
+    pub checked: bool,
+
+    /// Interaction override; the widget setter clears local focus and active state.
     pub disabled: bool,
-    pub focused:  bool,
-    pub active:   bool,
+
+    /// Local focus mirror, not authoritative framework FocusManager state.
+    pub focused: bool,
+
+    /// Transient armed press, independent of the committed checked value.
+    pub active: bool,
 }
 
-/// Semantic events (SPEC-HAL-111 Stage 2) — CLOSED
+/// Closed semantic event set reduced under SPEC-HAL-111.
+///
+/// Disabled state ignores every variant without mutation or emission.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum CheckboxEvent {
+    /// Toggle checked and clear active state, preserving focused state.
     Activate,
+
+    /// Clear active state without changing checked or focused state.
     Cancel,
+
+    /// Set the local focus mirror without changing checked or active state.
     FocusGain,
+
+    /// Clear local focus and active state without changing checked.
     FocusLoss,
 }
 
-/// Pure reducer implementing SPEC-HAL-111 Stage 7 + Stage 8.
+/// Apply one Checkbox semantic event synchronously to the borrowed state.
 ///
-/// Mutates `state` synchronously.
-/// Returns `Some(new_checked)` only when `Activate` toggles `checked`.
-/// Returns `None` otherwise.
+/// Returns `Some(new_checked)` when enabled `Activate` toggles the value. `None`
+/// can still accompany focus or active changes. Disabled state is a strict no-op,
+/// even for externally supplied inconsistent focus/active values; no validation
+/// or normalization occurs. This core performs no raw input mapping, callback,
+/// binding write, painting or scheduling.
 pub fn reduce_checkbox(state: &mut CheckboxState, event: CheckboxEvent) -> Option<bool> {
     // INV-D1: Disabled means inert — all events are no-ops
     if state.disabled {
@@ -126,45 +153,80 @@ impl Default for CheckboxState {
     }
 }
 
-/// Checkbox widget wrapping the pure reducer.
-/// Includes input mapping (pointer/keyboard) and action emission.
+/// Binary control with an optional owned label and retained presentation.
 ///
-/// SPEC-HAL-208: Owns its label directly. The label is not a child widget,
-/// not a sibling, not externally composed. Text is rendered by this control.
+/// Semantic events pass through [`reduce_checkbox`], then synchronously publish
+/// actual toggle deltas through the callback and optional FormBinder binding.
+/// The label is stored and painted by this widget under SPEC-HAL-208, not by a
+/// child or sibling widget. Absent and present-empty labels remain distinct.
+///
+/// The default is an indicator-only, unchecked, enabled control with fresh widget
+/// identity and no local focus or active press. Local state mirrors do not own
+/// framework domain focus/capture. Ordinary [`Widget`] routing supplies qualified
+/// input and animation access; [`Self::handle_event`] is a separate direct adapter.
 pub struct Checkbox {
-    id:                         WidgetInternalId,
-    state:                      CheckboxState,
-    /// SPEC-HAL-208 INV-A1: Owned label text. None = indicator-only (legacy).
-    label:                      Option<String>,
+    /// Fresh per-widget identity, retained independently of the checked value.
+    id: WidgetInternalId,
+
+    /// Persistent checked value and local interaction mirrors.
+    state: CheckboxState,
+
+    /// Owned label under SPEC-HAL-208 INV-A1; `None` is indicator-only.
+    label: Option<String>,
+
     /// Set only by the closed, qualified ListView Bool embedding adapter.
     listview_full_cell_surface: bool,
-    /// Callback invoked when checked state changes.
-    /// Called only when reducer returns Some(new_checked).
-    on_toggle_changed:          Option<Box<dyn FnMut(bool)>>,
-    /// SPEC-HAL-207: Binding key + writer for change store emission.
-    binding:                    Option<(BindingKey, ChangeWriter)>,
+
+    /// Synchronous semantic toggle callback, invoked before optional binding output.
+    on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
+
+    /// Interned binding key and existing writer for checked-value deltas.
+    binding: Option<(BindingKey, ChangeWriter)>,
+
     /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
-    layout_bounds:              Size,
+    layout_bounds: Size,
+
     /// Cached content width (indicator + gap + label).
     /// Used for x hit-testing — clicks beyond this width are ignored.
-    cached_content_width:       f32,
-    hover_t:                    f32,
-    hover_target:               f32,
-    hover_anim:                 Option<TransitionHandle>,
-    hover_retiring:             Option<TransitionHandle>,
-    /// Two-phase press animation [0.0, 1.0]. Visual depress on Down, release on Up.
-    /// Pattern: Button::pressed_t (SPEC-HAL-021-A).
-    press_t:                    Cell<f32>,
-    press_anim:                 Cell<Option<TransitionHandle>>,
-    press_retiring:             Option<TransitionHandle>,
-    /// Checked state animation [0.0, 1.0]. Drives background color lerp + checkmark appearance.
-    /// Pattern: Switch::toggle_t.
-    check_t:                    f32,
-    check_target:               f32,
-    check_anim:                 Option<TransitionHandle>,
-    check_retiring:             Option<TransitionHandle>,
+    cached_content_width: f32,
+
+    /// Enabled-state presentation change awaiting ordinary Update paint invalidation.
+    paint_dirty: bool,
+
+    /// Published hover interpolation consumed by the painter.
+    hover_t: f32,
+
+    /// Requested endpoint of the hover presentation.
+    hover_target: f32,
+
+    /// Current Timeline-owned hover playback.
+    hover_anim: Option<TransitionHandle>,
+
+    /// Displaced hover playback retained until cancellation becomes available.
+    hover_retiring: Option<TransitionHandle>,
+
+    /// Transient press presentation, including the existing release overshoot.
+    press_t: Cell<f32>,
+
+    /// Existing paint-sampled press playback handle.
+    press_anim: Cell<Option<TransitionHandle>>,
+
+    /// Displaced press playback retained until cancellation becomes available.
+    press_retiring: Option<TransitionHandle>,
+
+    /// Published check interpolation driving fill and checkmark appearance.
+    check_t: f32,
+
+    /// Requested check endpoint, preserved during an active pointer press.
+    check_target: f32,
+
+    /// Current Timeline-owned check playback, published through Update.
+    check_anim: Option<TransitionHandle>,
+
+    /// Displaced check playback retained until cancellation becomes available.
+    check_retiring: Option<TransitionHandle>,
 }
 
 impl Checkbox {
@@ -181,7 +243,9 @@ impl Checkbox {
         }
     }
 
-    /// Create a new unchecked, enabled checkbox.
+    /// Create an unchecked, enabled indicator-only control with fresh widget identity.
+    ///
+    /// Uses [`CheckboxState::default`] with no label, callback, binding or playback.
     pub fn new() -> Self {
         Self {
             id:                         WidgetInternalId::new(),
@@ -192,6 +256,7 @@ impl Checkbox {
             binding:                    None,
             layout_bounds:              Size::zero(),
             cached_content_width:       0.0,
+            paint_dirty:                false,
             hover_t:                    0.0,
             hover_target:               0.0,
             hover_anim:                 None,
@@ -206,7 +271,11 @@ impl Checkbox {
         }
     }
 
-    /// Create a checkbox with initial checked state.
+    /// Create an indicator-only control with the supplied initial checked value.
+    ///
+    /// All other semantic values use [`CheckboxState::default`]. Widget identity
+    /// is fresh, and check presentation starts at the matching settled endpoint
+    /// without emitting a callback or binding value.
     pub fn checked(checked: bool) -> Self {
         Self {
             id:                         WidgetInternalId::new(),
@@ -217,6 +286,7 @@ impl Checkbox {
             binding:                    None,
             layout_bounds:              Size::zero(),
             cached_content_width:       0.0,
+            paint_dirty:                false,
             hover_t:                    0.0,
             hover_target:               0.0,
             hover_anim:                 None,
@@ -231,33 +301,35 @@ impl Checkbox {
         }
     }
 
-    /// SPEC-HAL-208: Create a checkbox with an integrated label (builder pattern).
+    /// Store an owned integrated label and return this control for builder chaining.
     ///
-    /// The label is owned by this widget — not a child, not a sibling.
-    /// Clicking anywhere on the label toggles the checkbox.
+    /// Present empty text is distinct from an absent label. The existing managed
+    /// hit region includes the measured indicator, gap and label as one control.
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self
     }
 
-    /// SPEC-HAL-208: Set or replace the label via mutable reference.
+    /// Store or replace the owned label, including a present empty string.
+    ///
+    /// Stores text only; does not itself request layout or schedule a frame.
     pub fn set_label(&mut self, text: impl Into<String>) {
         self.label = Some(text.into());
     }
 
-    /// Set checked state without firing `on_toggle_changed`.
+    /// Synchronize the checked value silently from an external value owner.
     ///
-    /// For external state sync (e.g., parent widget re-reading a data
-    /// source after a revision bump and mirroring the new value into a
-    /// pooled Checkbox). User-initiated toggles still route through
-    /// `on_semantic_event`, which DOES fire the callback. Animation
-    /// Update publishes the new endpoint without replacing an active pointer
-    /// presentation. Displaced playback remains owned until cancellation is available.
+    /// Equal values are a no-op; no callback or binding output is emitted. During
+    /// an active press the existing check target is preserved. Otherwise the new
+    /// target is settled through ordinary Update, retaining displaced playback
+    /// until cancellation is available. User toggles retain [`Self::on_semantic_event`].
     pub fn set_checked(&mut self, checked: bool) {
         if self.state.checked == checked {
             return;
         }
+
         self.state.checked = checked;
+
         if !self.state.active {
             self.check_target = if checked { 1.0 } else { 0.0 };
             if let Some(handle) = self.check_anim.take() {
@@ -266,12 +338,28 @@ impl Checkbox {
         }
     }
 
-    /// Set disabled state.
+    /// Change disabled state without changing checked or emitting a toggle delta.
+    ///
+    /// An actual disable immediately clears only local focused/active state under
+    /// SPEC-HAL-111 INV-F3/F5 and INV-D1–D4. Enabling does not restore it. Every real
+    /// change queues ordinary Update paint invalidation; an equal request is a no-op.
+    /// Framework focus/capture and existing animation custody remain unchanged.
     pub fn set_disabled(&mut self, disabled: bool) {
+        if self.state.disabled == disabled {
+            return;
+        }
+
         self.state.disabled = disabled;
+
+        if disabled {
+            self.state.focused = false;
+            self.state.active = false;
+        }
+
+        self.paint_dirty = true;
     }
 
-    /// Get current checked state.
+    /// Return the current persistent checked value.
     pub fn is_checked(&self) -> bool {
         self.state.checked
     }
@@ -295,17 +383,20 @@ impl Checkbox {
         self.press_t.get()
     }
 
-    /// Get current disabled state.
+    /// Return the current local disabled flag.
     pub fn is_disabled(&self) -> bool {
         self.state.disabled
     }
 
-    /// Get current focused state.
+    /// Return the local focus mirror, not framework FocusManager authority.
     pub fn is_focused(&self) -> bool {
         self.state.focused
     }
 
-    /// Set the toggle changed callback (builder pattern).
+    /// Replace the synchronous toggle callback and return this control.
+    ///
+    /// Enabled semantic activation invokes it with the new checked value before
+    /// optional binding output. Silent setters and focus/cancel events do not.
     pub fn on_toggle_changed<F>(mut self, callback: F) -> Self
     where
         F: FnMut(bool) + 'static,
@@ -314,7 +405,9 @@ impl Checkbox {
         self
     }
 
-    /// Set callback via mutable reference (for testing).
+    /// Replace the callback used for synchronous semantic toggle deltas.
+    ///
+    /// Uses the same timing and value as [`Self::on_toggle_changed`].
     pub fn set_on_toggle_changed<F>(&mut self, callback: F)
     where
         F: FnMut(bool) + 'static,
@@ -322,19 +415,21 @@ impl Checkbox {
         self.on_toggle_changed = Some(Box::new(callback));
     }
 
-    /// SPEC-HAL-207: Configure binding for change store emission.
+    /// Replace the optional checked-value binding using the existing change writer.
     ///
-    /// On state change, emits the new checked value into the change store.
+    /// Interns `key` with `writer`; a semantic toggle writes the new bool after the
+    /// callback. Installing the binding does not emit the currently checked value.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
     }
 
-    /// Process a semantic event through the reducer.
+    /// Reduce one semantic event, then publish an actual checked-value delta.
     ///
-    /// Returns `Some(new_checked)` only when `Activate` toggles `checked`.
-    /// Invokes `on_toggle_changed` callback when checked changes.
-    /// SPEC-HAL-207: Emits into change store when binding is configured.
+    /// Enabled `Activate` returns `Some(new_checked)` and invokes the callback
+    /// synchronously before optional binding output. `None` can still accompany
+    /// transient state changes; disabled events are ignored. This method does
+    /// not itself start an animation or invalidate retained paint.
     pub fn on_semantic_event(&mut self, event: CheckboxEvent) -> Option<bool> {
         let result = reduce_checkbox(&mut self.state, event);
 
@@ -343,6 +438,7 @@ impl Checkbox {
             if let Some(callback) = &mut self.on_toggle_changed {
                 callback(new_checked);
             }
+
             // SPEC-HAL-207: Emit into change store
             if let Some((key, writer)) = &self.binding {
                 writer.set_bool(*key, new_checked);
@@ -352,7 +448,7 @@ impl Checkbox {
         result
     }
 
-    /// Get immutable reference to state (for testing).
+    /// Borrow the current semantic values, including the control's local focus mirror.
     pub fn state(&self) -> &CheckboxState {
         &self.state
     }
@@ -371,6 +467,7 @@ impl Checkbox {
         if !self.state.active {
             return;
         }
+
         self.on_semantic_event(CheckboxEvent::Cancel);
         // Disabled input cannot activate, but cancellation still retires its transient press.
         self.state.active = false;
@@ -382,10 +479,12 @@ impl Checkbox {
 
     fn animate_check_to(&mut self, cx: &mut EventContext, target: f32, duration: f32, easing: Easing) {
         self.check_target = target;
+
         if cx.has_animation() {
             for handle in [self.check_retiring.take(), self.check_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
+
             self.check_anim = cx.start_animation(Animation {
                 from: self.check_t,
                 to: target,
@@ -395,6 +494,7 @@ impl Checkbox {
         } else if let Some(handle) = self.check_anim.take() {
             self.check_retiring = Some(handle);
         }
+
         if self.check_anim.is_none() && self.check_t != target {
             self.check_t = target;
             cx.invalidate_paint();
@@ -403,6 +503,7 @@ impl Checkbox {
 
     fn snap_check_to(&mut self, cx: &mut EventContext, target: f32) {
         self.check_target = target;
+
         if cx.has_animation() {
             for handle in [self.check_retiring.take(), self.check_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
@@ -410,6 +511,7 @@ impl Checkbox {
         } else if let Some(handle) = self.check_anim.take() {
             self.check_retiring = Some(handle);
         }
+
         if self.check_t != target {
             self.check_t = target;
             cx.invalidate_paint();
@@ -418,10 +520,12 @@ impl Checkbox {
 
     fn animate_hover(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
         self.hover_target = target;
+
         if cx.has_animation() {
             for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
+
             self.hover_anim = cx.start_animation(Animation {
                 from: self.hover_t,
                 to: target,
@@ -431,6 +535,7 @@ impl Checkbox {
         } else if let Some(handle) = self.hover_anim.take() {
             self.hover_retiring = Some(handle);
         }
+
         if self.hover_anim.is_none() && self.hover_t != target {
             self.hover_t = target;
             cx.invalidate_paint();
@@ -439,6 +544,7 @@ impl Checkbox {
 
     fn pin_hover_visual(&mut self, cx: &mut EventContext) {
         self.hover_target = 1.0;
+
         if cx.has_animation() {
             for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
@@ -446,6 +552,7 @@ impl Checkbox {
         } else if let Some(handle) = self.hover_anim.take() {
             self.hover_retiring = Some(handle);
         }
+
         if self.hover_t != 1.0 {
             self.hover_t = 1.0;
             cx.invalidate_paint();
@@ -456,9 +563,16 @@ impl Checkbox {
     // Input Mapping
     // ========================================================================
 
-    /// Handle an input event and translate to semantic events.
+    /// Map direct pointer or key input into this control's semantic events.
     ///
-    /// Returns true if the event was handled.
+    /// Mouse/pen primary Down inside `rect` focuses, toggles and arms once; Up
+    /// cancels the active press without another toggle. Key Down Space/Enter
+    /// activates when locally focused, and Escape cancels a local active press.
+    /// Disabled controls return `false`; otherwise the result reports handling.
+    ///
+    /// This inherent adapter has no [`EventContext`]. It supplies no managed
+    /// capture, touch qualification, framework keyboard activation or animation
+    /// access. Those remain with the ordinary [`Widget`] routing implementation.
     pub fn handle_event(&mut self, event: &Event, rect: RectF) -> bool {
         if self.state.disabled {
             return false;
@@ -476,6 +590,7 @@ impl Checkbox {
         if !matches!(event.pointer_type, PointerType::Mouse | PointerType::Pen) || event.button != Some(PointerButton::Primary) {
             return false;
         }
+
         // Hit test: check if pointer is within bounds
         let x = event.local_pos.0;
         let y = event.local_pos.1;
@@ -486,6 +601,7 @@ impl Checkbox {
                 if self.state.active {
                     return true;
                 }
+
                 if in_bounds {
                     self.on_semantic_event(CheckboxEvent::FocusGain);
                     self.on_semantic_event(CheckboxEvent::Activate);
@@ -545,6 +661,7 @@ impl WidgetDowncast for Checkbox {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -563,13 +680,16 @@ impl Widget for Checkbox {
         } else {
             indicator_size
         };
+
         self.cached_content_width = content_width;
         let width = if self.label.is_some() { content_width.min(constraints.max_width) } else { constraints.max_width };
 
         // Height = control_height for consistent alignment with TextField/SpinBox/etc.
         let height = cx.theme.geometry.text_field.height;
         let height = height.clamp(constraints.min_height, constraints.max_height);
+
         self.layout_bounds = Size::new(width, height);
+
         LayoutResult::fit(self.layout_bounds)
     }
 
@@ -592,6 +712,7 @@ impl Widget for Checkbox {
 
         let integrated = self.label.is_none() && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let full_surface = integrated && self.listview_full_cell_surface;
+
         if integrated {
             cx.scene.begin_clip(rect, None);
         }
@@ -618,6 +739,7 @@ impl Widget for Checkbox {
             };
             unchecked_fill.lerp(checked_fill, check_t)
         };
+
         // Visible 1px border so the checkbox box reads against any container
         // surface (page, GroupBox, or elevated Card background). Hover shifts
         // the edge toward the control hover token without using a focus ring.
@@ -655,6 +777,7 @@ impl Widget for Checkbox {
         let mut composed_fill = bg_color;
         let mechanical = !full_surface && theme.ordinary_checkbox();
         let glyph_layer = if mechanical { LAYER_CONTENT + 5 } else { LAYER_CONTENT + 2 };
+
         if mechanical {
             let radius = 2.0_f32.min(bw.min(bh).max(0.0) * 0.5);
             let recipe = theme.checkbox_recipe(check_t, hover_t, press_val, self.state.disabled);
@@ -662,7 +785,9 @@ impl Widget for Checkbox {
                 let (offset, blur, color) = theme.control_contact_shadow();
                 cx.paint_drop_shadow_spread(surface, radius, offset, 0.0, blur, color, LAYER_CONTENT);
             }
+
             paint_binary_indicator(cx, surface, radius, &recipe, LAYER_CONTENT + 1);
+
             if !integrated && !self.state.disabled && cx.has_focus_cue() && !cx.has_capture() && theme.ordinary_control_focus() {
                 let clearance = geom.checkmark_inset - geom.checkmark_thickness * 0.5;
                 cx.paint_control_focus(surface, radius, clearance, false, glyph_layer - 1);
@@ -734,6 +859,7 @@ impl Widget for Checkbox {
                         None,
                     )
                     .is_ok();
+
             if !analytic {
                 cx.scene.push_line(start, knee, thickness, mark_color, glyph_layer, None);
                 cx.scene.push_line(knee, end, thickness, mark_color, glyph_layer, None);
@@ -756,6 +882,7 @@ impl Widget for Checkbox {
             let text_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
             cx.text_engine.draw(&run, label_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
+
         if integrated {
             cx.scene.end_clip();
         }
@@ -785,6 +912,7 @@ impl Widget for Checkbox {
                 if !matches!(pe.pointer_type, PointerType::Mouse | PointerType::Pen) {
                     return false;
                 }
+
                 // SPEC-HAL-208 INV-D1: Hit test uses content width (indicator + gap + label)
                 let (local_x, local_y) = pe.local_pos;
                 let integrated = self.label.is_none() && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
@@ -802,15 +930,18 @@ impl Widget for Checkbox {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         if self.state.active || cx.has_pointer_capture() {
                             return true;
                         }
+
                         if inside {
                             self.on_semantic_event(CheckboxEvent::FocusGain);
                             self.on_semantic_event(CheckboxEvent::Activate);
                             self.state.active = true;
                             cx.capture_pointer(PointerButton::Primary);
                             self.pin_hover_visual(cx);
+
                             // Press animation: depress visual
                             self.retire_press(cx);
                             let anim = Animation {
@@ -825,6 +956,7 @@ impl Widget for Checkbox {
                                 self.press_t.set(1.0);
                                 self.press_anim.set(None);
                             }
+
                             self.snap_check_to(cx, if self.state.checked { 1.0 } else { 0.0 });
                             true
                         } else {
@@ -835,10 +967,12 @@ impl Widget for Checkbox {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         let pressed = self.state.active || cx.has_pointer_capture();
                         if pressed && inside {
                             self.on_semantic_event(CheckboxEvent::Cancel);
                             self.animate_check_to(cx, if self.state.checked { 1.0 } else { 0.0 }, 0.12, Easing::EaseOut);
+
                             // Release press with overshoot (back-easing) for "click landed" flash.
                             self.retire_press(cx);
                             let press_anim = Animation {
@@ -857,6 +991,7 @@ impl Widget for Checkbox {
                         } else if pressed {
                             self.on_semantic_event(CheckboxEvent::Cancel);
                             self.animate_check_to(cx, if self.state.checked { 1.0 } else { 0.0 }, 0.06, Easing::EaseIn);
+
                             // Release press
                             self.retire_press(cx);
                             let press_anim = Animation {
@@ -881,6 +1016,7 @@ impl Widget for Checkbox {
             }
             Event::Key(ke) if !ke.is_down => {
                 use crate::core::event::KeyCode;
+
                 if matches!(ke.key_code, KeyCode::Enter | KeyCode::Space) {
                     if self.press_t.get() > 0.001 {
                         self.retire_press(cx);
@@ -889,6 +1025,7 @@ impl Widget for Checkbox {
                         return true;
                     }
                 }
+
                 false
             }
             _ => false,
@@ -907,9 +1044,11 @@ impl Widget for Checkbox {
     fn on_touch_tap(&mut self, cx: &mut EventContext, _tap: crate::core::event::TouchTap) -> bool {
         let changed = self.on_semantic_event(CheckboxEvent::Activate).is_some();
         self.animate_check_to(cx, if self.state.checked { 1.0 } else { 0.0 }, 0.12, Easing::EaseOut);
+
         if changed {
             cx.invalidate_paint();
         }
+
         true
     }
 
@@ -918,7 +1057,8 @@ impl Widget for Checkbox {
     }
 
     fn needs_update(&self) -> bool {
-        self.hover_anim.is_some()
+        self.paint_dirty
+            || self.hover_anim.is_some()
             || self.hover_retiring.is_some()
             || self.check_anim.is_some()
             || self.check_retiring.is_some()
@@ -927,6 +1067,10 @@ impl Widget for Checkbox {
     }
 
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        if std::mem::take(&mut self.paint_dirty) {
+            cx.invalidate_paint();
+        }
+
         if let Some(handle) = self.press_retiring {
             match cx.sample_animation::<f32>(handle) {
                 Some(AnimationSample::TypeMismatch) => {
@@ -954,6 +1098,7 @@ impl Widget for Checkbox {
         }
 
         let previous = self.hover_t;
+
         if let Some(handle) = self.hover_anim {
             self.hover_t = match cx.sample_animation::<f32>(handle) {
                 Some(AnimationSample::Active(value)) => value,
@@ -979,6 +1124,7 @@ impl Widget for Checkbox {
                 }
             };
         }
+
         if self.hover_t != previous {
             cx.invalidate_paint();
         }
@@ -995,6 +1141,7 @@ impl Widget for Checkbox {
                 None => {}
             }
         }
+
         let endpoint = if self.state.active {
             self.check_target
         } else if self.state.checked {
@@ -1002,7 +1149,9 @@ impl Widget for Checkbox {
         } else {
             0.0
         };
+
         let previous = self.check_t;
+
         if let Some(handle) = self.check_anim {
             self.check_t = match cx.sample_animation::<f32>(handle) {
                 Some(AnimationSample::Active(value)) => value,
@@ -1028,10 +1177,12 @@ impl Widget for Checkbox {
                 }
             };
         }
+
         if self.check_anim.is_none() && !self.state.active {
             self.check_target = endpoint;
             self.check_t = endpoint;
         }
+
         if self.check_t != previous {
             cx.invalidate_paint();
         }
@@ -1058,13 +1209,16 @@ impl Widget for Checkbox {
         // Action system routes ACTIVATE here on KeyDown.
         // Keyboard activation keeps immediate visuals; capability controls cancellation.
         let result = self.on_semantic_event(CheckboxEvent::Activate);
+
         // Snap press visual (KeyUp handler will clear it)
         self.retire_press(cx);
         self.press_t.set(1.0);
         self.press_anim.set(None);
+
         // Snap check visual to match new state
         let target = if self.state.checked { 1.0 } else { 0.0 };
         self.snap_check_to(cx, target);
+
         if result.is_some() {
             cx.invalidate_paint();
         }
@@ -1074,6 +1228,7 @@ impl Widget for Checkbox {
         if self.state.disabled {
             return;
         }
+
         self.animate_hover(cx, 1.0, Easing::EaseOut);
     }
 
@@ -1087,6 +1242,7 @@ impl Widget for Checkbox {
     }
 
     fn on_mount(&mut self) {
+        self.paint_dirty = false;
         self.hover_t = 0.0;
         self.hover_target = 0.0;
         self.hover_anim = None;
@@ -2065,5 +2221,82 @@ mod tests {
         assert_eq!(calls.get(), 0);
         assert_eq!(take_binding(&mut binder), None);
         assert!(!router.continuous_frames_requested());
+
+        // Disable settles local state immediately; Update republishes only retained paint.
+        for (disabled, ink) in [(true, theme.colors.typography.muted), (false, theme.colors.typography.primary)] {
+            let before = harness.local_fragment(owner).unwrap();
+            tree.node_mut(node)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Checkbox>()
+                .unwrap()
+                .set_disabled(disabled);
+
+            let mut expected = semantic.clone();
+            expected.0.disabled = disabled;
+            expected.0.focused = false;
+            expected.0.active = false;
+            assert_eq!(other_state(&tree), expected);
+            assert_eq!(presentation(&tree), (0.0, 0.0, None, None));
+            assert!(checkbox(&tree, node).needs_update());
+            assert!(!checkbox(&tree, node).needs_animation());
+            assert!(!tree.node(node).unwrap().dirty_paint);
+
+            let changed = frame(&mut tree, &mut harness, &mut text, &domains);
+            assert!(changed.scene_built && changed.visual_changed && !changed.needs_next_frame);
+            assert!(!checkbox(&tree, node).needs_update() && !checkbox(&tree, node).needs_animation());
+            let fragment = harness.local_fragment(owner).unwrap();
+            assert!(!Arc::ptr_eq(&before, &fragment));
+            assert_eq!(fragment.len(), final_owner.len());
+            let mut labels = 0;
+
+            for (original, current) in final_owner.iter().zip(fragment.iter()) {
+                match (original, current) {
+                    (SceneNode::Rect(a), SceneNode::Rect(b)) => assert_eq!((a.rect, a.z_index), (b.rect, b.z_index)),
+                    (SceneNode::Line(a), SceneNode::Line(b)) => assert_eq!((a.a, a.b, a.width, a.z_index), (b.a, b.b, b.width, b.z_index)),
+                    (SceneNode::Text(a), SceneNode::Text(b)) => {
+                        assert_eq!((&a.text, a.position, a.font_size, a.z_index), (&b.text, b.position, b.font_size, b.z_index));
+                        assert_eq!(b.color, crate::core::scene::Color::from(ink));
+                        labels += 1;
+                    }
+                    (SceneNode::BorderRect(a), SceneNode::BorderRect(b)) => {
+                        assert_eq!((a.rect, a.border_width, a.radius, a.z_index), (b.rect, b.border_width, b.radius, b.z_index));
+                    }
+                    _ => panic!("enabled-state change replaced Checkbox primitive geometry"),
+                }
+            }
+
+            assert_eq!(labels, 1);
+            assert_eq!(bounds(&tree), original_bounds);
+            let current_hit = tree.hit_test(original_bounds[1].2.x + 1.0, original_bounds[1].2.y + 1.0).unwrap();
+            assert_eq!((current_hit.widget_id, current_hit.local_pos, current_hit.absolute_bounds), (hit.widget_id, hit.local_pos, hit.absolute_bounds));
+            assert_eq!(other_state(&tree), expected);
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+            assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
+            assert!(!tree.node(node).unwrap().dirty_layout);
+            assert_eq!(calls.get(), 0);
+            assert_eq!(take_binding(&mut binder), None);
+            assert!(!router.continuous_frames_requested());
+
+            tree.node_mut(node)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Checkbox>()
+                .unwrap()
+                .set_disabled(disabled);
+
+            assert!(!checkbox(&tree, node).needs_update());
+            assert_eq!(other_state(&tree), expected);
+            let quiet = frame(&mut tree, &mut harness, &mut text, &domains);
+            assert!(!quiet.scene_built && !quiet.visual_changed && !quiet.needs_next_frame);
+            assert!(Arc::ptr_eq(&fragment, &harness.local_fragment(owner).unwrap()));
+            assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+            assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
+            assert_eq!(calls.get(), 0);
+            assert_eq!(take_binding(&mut binder), None);
+        }
     }
 }

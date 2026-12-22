@@ -117,13 +117,30 @@ fn on_semantic_event_activate_toggles_and_emits() {
 
 #[test]
 fn disabled_widget_ignores_all_events() {
+    let capture = EmissionCapture::new();
     let mut checkbox = Checkbox::new();
+    checkbox.set_on_toggle_changed(capture.callback());
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+    assert!(checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect));
+    assert!(checkbox.is_checked() && checkbox.is_focused() && checkbox.state().active);
+    let checked = checkbox.is_checked();
+    let emissions = capture.count();
+    assert_eq!(emissions, 1);
+
     checkbox.set_disabled(true);
+    assert_eq!(checkbox.is_checked(), checked);
+    assert!(!checkbox.is_focused() && !checkbox.state().active);
+    assert_eq!(capture.count(), emissions);
+
+    let disabled = checkbox.state().clone();
+    checkbox.set_disabled(true);
+    assert_eq!(checkbox.state(), &disabled);
+    assert_eq!(capture.count(), emissions);
 
     // Activate should be ignored
     let result = checkbox.on_semantic_event(CheckboxEvent::Activate);
     assert_eq!(result, None, "Disabled: Activate should return None");
-    assert!(!checkbox.is_checked(), "Disabled: checked should not change");
+    assert_eq!(checkbox.is_checked(), checked, "Disabled: checked should not change");
 
     // FocusGain should be ignored
     let result = checkbox.on_semantic_event(CheckboxEvent::FocusGain);
@@ -137,6 +154,25 @@ fn disabled_widget_ignores_all_events() {
     // FocusLoss should be ignored
     let result = checkbox.on_semantic_event(CheckboxEvent::FocusLoss);
     assert_eq!(result, None, "Disabled: FocusLoss should return None");
+    assert_eq!(checkbox.state(), &disabled);
+    assert_eq!(capture.count(), emissions);
+
+    checkbox.set_disabled(false);
+    assert_eq!(checkbox.is_checked(), checked);
+    assert!(!checkbox.is_focused() && !checkbox.state().active);
+    assert_eq!(capture.count(), emissions);
+    let enabled = checkbox.state().clone();
+    checkbox.set_disabled(false);
+    assert_eq!(checkbox.state(), &enabled);
+    assert_eq!(capture.count(), emissions);
+
+    assert_eq!(checkbox.on_semantic_event(CheckboxEvent::FocusGain), None);
+    assert!(checkbox.is_focused());
+    assert_eq!(checkbox.on_semantic_event(CheckboxEvent::Activate), Some(!checked));
+    assert_eq!(checkbox.is_checked(), !checked);
+    assert!(!checkbox.state().active);
+    assert_eq!(capture.count(), emissions + 1);
+    assert_eq!(capture.last(), Some(!checked));
 }
 
 // ============================================================================
