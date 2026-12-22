@@ -1,18 +1,13 @@
-// SPEC-HAL-321: TabSwitcher — content multiplexer for tab layouts.
-//
-// Owns no widgets; instead, takes its children directly from the tree
-// and renders only the one at `active.get()`. Inactive children are
-// still laid out (with tight zero constraints) so the engine's
-// INV-PAINT-REQUIRES-LAYOUT-EPOCH invariant holds and they have a
-// stamped `layout_epoch` for the current frame, but their rect is
-// collapsed to zero so they paint nothing visible.
-//
-// Selection is external: a shared `Rc<Cell<usize>>` is passed in by
-// the assembly that built this switcher, and the matching tab selector
-// (typically a SegmentedControl) writes to it. The selector also has
-// to mark this widget's tree node dirty when it writes — see
-// `SegmentedControl::add_invalidate_target` and the assembly site in
-// `process_create_tab_layout`.
+//! Geometry selection among retained direct children using an externally shared index.
+//!
+//! [`TabSwitcher`] samples an ordinary `Rc<Cell<usize>>` during layout. It clamps
+//! that read to the last existing child without writing the clamped value back.
+//! The selected child receives incoming constraints; every other child still
+//! receives a tight-zero layout pass and a zero rectangle.
+//!
+//! A caller changing the shared index must arrange ordinary owner invalidation
+//! for another layout. The cell is not observed automatically. This helper
+//! selects geometry; it does not remove branches or retire their focus/capture.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -26,12 +21,24 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
+/// Retained content multiplexer with externally owned selection.
+///
+/// An empty child list reports zero size. Otherwise the sampled index selects
+/// one child, clamped to the last position. No tab controls or child widgets are
+/// created here; the owning tree installs children and performs ordinary routing.
 pub struct TabSwitcher {
-    id:     WidgetInternalId,
+    /// Stable identity of this geometry helper.
+    id: WidgetInternalId,
+
+    /// Plain shared selection sampled at each layout, without automatic invalidation.
     active: Rc<Cell<usize>>,
 }
 
 impl TabSwitcher {
+    /// Stores an owned cloneable index handle without reading it or installing children.
+    ///
+    /// The caller controls the cell's value and must arrange ordinary layout
+    /// invalidation after an external selection change.
     pub fn new(active: Rc<Cell<usize>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -41,22 +48,31 @@ impl TabSwitcher {
 }
 
 impl WidgetDowncast for TabSwitcher {
+    /// Provides immutable downcasting to this geometry helper.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Provides mutable downcasting without changing the external selection owner.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for TabSwitcher {
+    /// Lays out the selected child normally and all others with tight-zero constraints.
+    ///
+    /// Samples and clamps selection without writeback. Empty children return zero;
+    /// the chosen child's returned size becomes this helper's fitted size.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         if children.is_empty() {
             return LayoutResult::fit(Size::zero());
         }
+
         let target = self.active.get().min(children.len() - 1);
         let zero_constraints = Constraints::tight(Size::zero());
         let mut active_size = Size::zero();
+
         for (i, &child_id) in children.iter().enumerate() {
             if i == target {
                 let size = cx.layout_child(child_id, constraints);
@@ -67,21 +83,26 @@ impl Widget for TabSwitcher {
                 cx.set_child_rect(child_id, RectF::zero());
             }
         }
+
         LayoutResult::fit(active_size)
     }
 
+    /// Adds no own primitives; ordinary child painting remains framework-owned.
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
         // No own visuals; the framework paints children.
     }
 
+    /// Returns the stable identity of this helper.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Keeps the multiplexer itself out of hit testing.
     fn hit_testable(&self) -> bool {
         false
     }
 
+    /// Identifies this helper in widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "TabSwitcher"
     }

@@ -1,22 +1,18 @@
-// SPEC-HAL-267: SplitPane Container and Resize Invariants
+//! Two-pane allocation, divider interaction and retained auxiliary placement.
+//!
+//! The first installed child remains primary and the second remains auxiliary,
+//! regardless of the auxiliary's physical side. Ratios always measure the first
+//! child's share. Constructors only store child IDs; the caller must install two
+//! distinct direct children through the owning tree or the ordinary split recipe.
+//!
+//! Use the owning tree's
+//! [placement request](crate::core::widget_tree::WidgetTree::request_split_pane_placement)
+//! for a mounted side/collapse change. Submission precedes scoped settlement;
+//! the tree retains mount validation and auxiliary-branch participation.
+//! [`SplitPaneRatios`] carries settled X/Y preferences without widget ownership;
+//! the live callback can instead report a constrained drag preview or cancellation.
 
 use std::cell::Cell;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct DividerPaint {
-    rect:    RectF,
-    color:   crate::core::paint::Color,
-    focus:   f32,
-    visible: bool,
-}
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct SharedDividerPaint {
-    allocation: RectF,
-    scale:      f32,
-    paint:      Option<DividerPaint>,
-    footprint:  Option<RectF>,
-    geometry:   Option<RectF>,
-}
 
 use crate::{
     core::{
@@ -31,6 +27,41 @@ use crate::{
     utils::id::{TreeWidgetId, WidgetInternalId},
 };
 
+/// One sampled divider line and its current interaction presentation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DividerPaint {
+    /// Line geometry in the coordinate space selected by its preparation owner.
+    rect: RectF,
+
+    /// Theme color selected from idle, hover or drag state.
+    color: crate::core::paint::Color,
+
+    /// Sampled focus-decoration amount.
+    focus: f32,
+
+    /// Whether the current visibility policy admits the line.
+    visible: bool,
+}
+
+/// Prepared shared-surface geometry and paint, qualified by allocation and scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SharedDividerPaint {
+    /// Exact allocation used for the later paint-consistency assertion.
+    allocation: RectF,
+
+    /// Physical pixels per logical unit used during preparation.
+    scale: f32,
+
+    /// Sampled paint translated back from viewport to allocation coordinates.
+    paint: Option<DividerPaint>,
+
+    /// Outward-grid-rounded footprint of the visible line after clipping.
+    footprint: Option<RectF>,
+
+    /// Viewport-space line geometry, retained even when the line is hidden.
+    geometry: Option<RectF>,
+}
+
 /// Layout gap between panels.
 const HANDLE_THICKNESS: f32 = 3.0;
 
@@ -44,17 +75,27 @@ const HANDLE_HIT_THICKNESS: f32 = 9.0;
 /// Keyboard step size in logical pixels.
 const KB_STEP: f32 = 8.0;
 
-/// When the SplitPane paints its divider.
+/// Visibility of the existing divider line, independent of layout and hit testing.
+///
+/// The default is [`OnInteraction`](Self::OnInteraction). Both modes retain the
+/// same line geometry, theme state colors and divider input eligibility.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum SplitPaneDividerVisibility {
+    /// Show while dragging, hovered or when sampled focus exceeds 0.001.
     #[default]
     OnInteraction,
+
+    /// Also show the existing divider at rest, without changing its input policy.
     Always,
 }
 
-/// Construction-time presentation policy for one SplitPane.
+/// Construction-time divider presentation for one split, without inherited policy.
+///
+/// The default uses [`SplitPaneDividerVisibility::OnInteraction`]. Selecting
+/// visibility neither creates focus/capture nor changes the gutter or hit band.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SplitPaneInteractionPolicy {
+    /// Conditions under which this split's existing divider line is painted.
     pub divider_visibility: SplitPaneDividerVisibility,
 }
 
@@ -66,8 +107,11 @@ pub struct SplitPaneInteractionPolicy {
 /// [`SplitPane::with_preferred_ratios()`] to seed a new split.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SplitPaneRatios {
+    /// Settled first-child share on X, common to Left and Right.
     horizontal: f32,
-    vertical:   f32,
+
+    /// Settled first-child share on Y, used for Bottom.
+    vertical: f32,
 }
 
 impl SplitPaneRatios {
@@ -91,29 +135,52 @@ impl SplitPaneRatios {
     }
 }
 
-/// Physical side of the second installed pane, relative to the first.
+/// Physical side occupied by the original second, auxiliary child.
+///
+/// The original first child remains primary; changing side does not swap IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitPaneSide {
+    /// Place auxiliary before primary on X, reversing physical divider motion.
     Left,
+
+    /// Place auxiliary after primary on Y.
     Bottom,
+
+    /// Place auxiliary after primary on X.
     Right,
 }
 
-/// Placement of a retained SplitPane's second child.
+/// Side and collapsed state of a retained split's auxiliary child.
+///
+/// Read the committed value with [`SplitPane::placement`]. For a mounted change,
+/// submit this value through the owning tree's checked placement request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SplitPanePlacement {
-    pub side:      SplitPaneSide,
+    /// Physical side of the auxiliary child, retained while it is collapsed.
+    pub side: SplitPaneSide,
+
+    /// Whether auxiliary participation is suspended while it stays mounted.
+    ///
+    /// When committed by the tree, primary receives the allocation and the divider
+    /// is absent. This differs from merely assigning an inactive child a zero rect.
     pub collapsed: bool,
 }
 
-/// A mounted placement request that could not be admitted.
+/// Refusal of the owning tree's checked retained-placement request.
+///
+/// No successful submission is implied by constructing a [`SplitPanePlacement`].
+/// Access failures retain their underlying cause; invalid child roles do not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SplitPanePlacementError {
+    /// The owning tree refused checked access, type, mount or phase admission.
     Access(WidgetAccessError),
+
+    /// The split does not name two distinct installed direct children.
     InvalidChildren,
 }
 
 impl std::fmt::Display for SplitPanePlacementError {
+    /// Formats the checked access refusal or the required direct-child relationship.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Access(error) => error.fmt(f),
@@ -123,6 +190,7 @@ impl std::fmt::Display for SplitPanePlacementError {
 }
 
 impl std::error::Error for SplitPanePlacementError {
+    /// Exposes the underlying access cause; invalid child roles have no nested cause.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Access(error) => Some(error),
@@ -131,68 +199,128 @@ impl std::error::Error for SplitPanePlacementError {
     }
 }
 
-/// A two-panel resizable container with a draggable handle.
+/// Two installed panes separated by an internal draggable divider.
 ///
-/// Horizontal = side-by-side panels, Vertical = stacked panels.
-/// The handle is an internal interactive affordance — not a child widget.
+/// [`horizontal`](Self::horizontal) starts with auxiliary on the right;
+/// [`vertical`](Self::vertical) starts with it below primary. Both start expanded
+/// with 0.5 settled ratios, zero requested minima and a three-logical-unit gutter.
+/// Compact mode reserves no gutter. Nominal line thickness is one logical unit;
+/// the nine-unit hit band is clipped to the split's extent.
+///
+/// Layout resolves the current ratio against normalized child minima without
+/// rewriting saved preferences. If the minima cannot both fit, their shares are
+/// reduced proportionally. Pointer drag previews are provisional until release;
+/// cancellation discards them. Focus is requested explicitly on a divider press:
+/// this container does not opt into ordinary focus traversal.
+///
+/// Child identity and retained placement belong to the owning tree. The divider
+/// is internal paint/input, not a child widget; panel backgrounds remain with
+/// the panels. External preference storage remains application-owned.
 pub struct SplitPane {
-    id:                   WidgetInternalId,
-    /// First installed child, the primary area.
-    pub leading:          NodeId,
-    /// Second installed child, the auxiliary pane.
-    pub trailing:         NodeId,
-    placement:            SplitPanePlacement,
-    interaction_policy:   SplitPaneInteractionPolicy,
-    compact_gutter:       bool,
-    /// Settled expanded preferences on X and Y for the first installed child.
-    horizontal_ratio:     f32,
-    vertical_ratio:       f32,
-    /// Ratio to restore on double-click reset
-    initial_ratio:        f32,
-    /// Min size for leading panel (logical px along split axis)
-    leading_min:          f32,
-    /// Min size for trailing panel (logical px along split axis)
-    trailing_min:         f32,
-    /// Drag state: Some during active drag, None otherwise
-    drag_state:           Option<DragState>,
-    /// Whether the handle currently has keyboard focus
-    focused:              bool,
-    /// Whether the pointer is currently hovering the handle hit zone
-    handle_hovered:       bool,
-    /// Cached layout bounds (set during layout, read during paint/event)
-    layout_bounds:        Size,
+    /// Stable identity of this container, independent of child placement.
+    id: WidgetInternalId,
+
+    /// Original first child and persistent primary area.
+    ///
+    /// The caller must install it as one of two distinct direct children. Assigning
+    /// an ID alone neither installs a subtree nor performs a checked mounted retarget.
+    pub leading: NodeId,
+
+    /// Original second child and persistent auxiliary pane.
+    ///
+    /// Its physical side and participation follow committed placement; the stored ID
+    /// remains the auxiliary identity on Left, Right and Bottom.
+    pub trailing: NodeId,
+
+    /// Committed side/collapse value, published through tree settlement.
+    placement: SplitPanePlacement,
+
+    /// Per-instance construction-time divider visibility.
+    interaction_policy: SplitPaneInteractionPolicy,
+
+    /// Whether allocation reserves zero gutter instead of the default three units.
+    compact_gutter: bool,
+
+    /// Settled expanded first-child preference on X.
+    horizontal_ratio: f32,
+
+    /// Settled expanded first-child preference on Y.
+    vertical_ratio: f32,
+
+    /// Authored reset ratio, independent of a later saved preference seed.
+    initial_ratio: f32,
+
+    /// Raw first-child minimum along the current split axis, in logical units.
+    leading_min: f32,
+
+    /// Raw second-child minimum along the current split axis, in logical units.
+    trailing_min: f32,
+
+    /// Drag-start basis and optional qualified preview; absent outside a resize.
+    drag_state: Option<DragState>,
+
+    /// Local focus fact used by keyboard handling.
+    focused: bool,
+
+    /// Whether the pointer is observed in the divider hit zone.
+    handle_hovered: bool,
+
+    /// Last layout size used by divider geometry, clipping and input.
+    layout_bounds: Size,
+
     /// Advisory live-ratio callback, configured with [`Self::on_ratio_changed()`].
     ///
     /// Values may describe a preview or cancellation of an active resize,
     /// resolved against current minima. This is not a commit notification or
     /// preference cache; observe [`Self::preferred_ratios()`] for settled values.
     pub on_ratio_changed: Option<Box<dyn FnMut(f32)>>,
-    focus_t:              Cell<f32>,
-    focus_anim:           Cell<Option<TransitionHandle>>,
-    shared_divider:       Cell<Option<SharedDividerPaint>>,
-    shared_separators:    Cell<crate::core::widget_tree::shared_surfaces::Rects>,
+
+    /// Last sampled focus presentation, also used when animation admission fails.
+    focus_t: Cell<f32>,
+
+    /// Optional focus transition sampled by the divider paint owner.
+    focus_anim: Cell<Option<TransitionHandle>>,
+
+    /// Prepared divider cache for shared-surface composition.
+    shared_divider: Cell<Option<SharedDividerPaint>>,
+
+    /// Neighbor separator runs supplied by the shared-surface owner.
+    shared_separators: Cell<crate::core::widget_tree::shared_surfaces::Rects>,
 }
 
+/// Pointer-start basis and the latest preview qualified against settled preferences.
 struct DragState {
-    /// Split ratio at drag start, used only for pointer delta conversion.
+    /// Ratio at press time, used for pointer-delta conversion.
     start_ratio: f32,
-    /// Pointer position along split axis at drag start
-    start_pos:   f32,
-    /// Available space at drag start (for delta→ratio conversion)
-    available:   f32,
-    /// The latest qualified adjustment, independent of subsequent layout clamps.
-    proposal:    Option<f32>,
+
+    /// Widget-local pointer coordinate at press time along the current axis.
+    start_pos: f32,
+
+    /// Available pane extent at press time for delta-to-ratio conversion.
+    available: f32,
+
+    /// Latest qualified adjustment, independent of subsequent layout clamps.
+    proposal: Option<f32>,
 }
 
 impl SplitPane {
+    /// Constructs an expanded split with auxiliary to the right of primary.
+    ///
+    /// Only stores the child IDs; it does not install or validate them. The caller
+    /// must supply two distinct installed direct children when mounting.
     pub fn horizontal(leading: NodeId, trailing: NodeId) -> Self {
         Self::new(leading, trailing, SplitPaneSide::Right)
     }
 
+    /// Constructs an expanded split with auxiliary below primary.
+    ///
+    /// Only stores the child IDs; installation and direct-child validation belong
+    /// to the owning tree or ordinary split recipe.
     pub fn vertical(leading: NodeId, trailing: NodeId) -> Self {
         Self::new(leading, trailing, SplitPaneSide::Bottom)
     }
 
+    /// Initializes one uninstalled split without checking child IDs or touching the tree.
     fn new(leading: NodeId, trailing: NodeId, side: SplitPaneSide) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -224,12 +352,18 @@ impl SplitPane {
         self.placement
     }
 
+    /// Cancels any residual resize, clears hover and stores the tree-approved placement.
+    ///
+    /// Mount revalidation, auxiliary participation and invalidation remain tree-owned.
     pub(crate) fn settle_placement(&mut self, placement: SplitPanePlacement) {
         self.cancel_resize();
         self.clear_handle_hover();
         self.placement = placement;
     }
 
+    /// Selects this instance's divider visibility during construction.
+    ///
+    /// Does not alter geometry, hit eligibility, ratios or capture/focus behavior.
     pub fn with_interaction_policy(mut self, policy: SplitPaneInteractionPolicy) -> Self {
         self.interaction_policy = policy;
         self
@@ -244,10 +378,12 @@ impl SplitPane {
         self
     }
 
+    /// Reports the construction-time zero-gutter allocation choice.
     pub(crate) fn uses_compact_gutter(&self) -> bool {
         self.compact_gutter
     }
 
+    /// Clears local divider hover and reports whether it was previously set.
     pub(crate) fn clear_handle_hover(&mut self) -> bool {
         std::mem::take(&mut self.handle_hovered)
     }
@@ -297,11 +433,20 @@ impl SplitPane {
         self.drag_state.is_some()
     }
 
+    /// Stores the raw primary minimum along the current split axis, in logical units.
+    ///
+    /// Calculations treat negative or nonfinite minima as zero. When both minima
+    /// cannot fit, the available extent is divided proportionally rather than
+    /// promising either requested minimum.
     pub fn leading_min(mut self, min: f32) -> Self {
         self.leading_min = min;
         self
     }
 
+    /// Stores the raw auxiliary minimum along the current split axis, in logical units.
+    ///
+    /// Uses the same calculation-time normalization and proportional reduction as
+    /// [`leading_min`](Self::leading_min); no layout or live validation runs here.
     pub fn trailing_min(mut self, min: f32) -> Self {
         self.trailing_min = min;
         self
@@ -318,6 +463,7 @@ impl SplitPane {
         self
     }
 
+    /// Derives the split axis from committed auxiliary placement.
     fn orientation(&self) -> Axis {
         match self.placement.side {
             SplitPaneSide::Left | SplitPaneSide::Right => Axis::Horizontal,
@@ -325,10 +471,12 @@ impl SplitPane {
         }
     }
 
+    /// Whether auxiliary occupies the physical extent before primary.
     fn auxiliary_first(&self) -> bool {
         self.placement.side == SplitPaneSide::Left
     }
 
+    /// Selects the saved first-child preference for the current axis.
     fn settled_ratio(&self) -> f32 {
         match self.orientation() {
             Axis::Horizontal => self.horizontal_ratio,
@@ -336,6 +484,7 @@ impl SplitPane {
         }
     }
 
+    /// Uses a qualified drag preview when present, otherwise the settled preference.
     fn split_ratio(&self) -> f32 {
         self.drag_state.as_ref().and_then(|drag| drag.proposal).unwrap_or_else(|| self.settled_ratio())
     }
@@ -348,6 +497,7 @@ impl SplitPane {
         }
     }
 
+    /// Reserves either the configured zero gutter or the default layout gap.
     fn gutter_thickness(&self) -> f32 {
         if self.compact_gutter { 0.0 } else { HANDLE_THICKNESS }
     }
@@ -357,11 +507,14 @@ impl SplitPane {
         (self.axis_total() - self.gutter_thickness()).max(0.0)
     }
 
+    /// Treats negative/nonfinite minima as zero without changing the stored request.
     fn normalized_min_size(min: f32) -> f32 {
         if min.is_finite() { min.max(0.0) } else { 0.0 }
     }
 
+    /// Resolves the permitted primary extent, including proportional minimum reduction.
     fn leading_size_bounds_for_available(&self, available: f32) -> (f32, f32) {
+        // Resolve only a finite positive pane allocation.
         if !available.is_finite() || available <= 0.0 {
             return (0.0, 0.0);
         }
@@ -370,6 +523,7 @@ impl SplitPane {
         let trailing_min = Self::normalized_min_size(self.trailing_min);
         let combined_min = f64::from(leading_min) + f64::from(trailing_min);
 
+        // Satisfy both normalized minima when possible; otherwise reduce them together.
         if combined_min <= f64::from(available) {
             return (leading_min, available - trailing_min);
         }
@@ -383,6 +537,7 @@ impl SplitPane {
         (0.0, available)
     }
 
+    /// Converts current size bounds to ratios while retaining the existing degenerate fallback.
     fn ratio_bounds_for_available(&self, available: f32) -> (f32, f32) {
         if !available.is_finite() || available <= 0.0 {
             let ratio = self.split_ratio().max(0.0).min(1.0);
@@ -395,6 +550,7 @@ impl SplitPane {
         (min_ratio, max_ratio)
     }
 
+    /// Resolves a ratio into a rounded, minimum-constrained first-child extent.
     fn leading_size_for_available(&self, available: f32, ratio: f32) -> f32 {
         if !available.is_finite() || available <= 0.0 {
             return 0.0;
@@ -429,6 +585,7 @@ impl SplitPane {
         }
     }
 
+    /// Expands the gutter to the hit-band width and clips it to the split axis.
     fn handle_hit_bounds(&self) -> (f32, f32) {
         let leading = self.extent_before_divider();
         let gutter = self.gutter_thickness();
@@ -452,6 +609,7 @@ impl SplitPane {
         ratio.max(min_ratio).min(max_ratio)
     }
 
+    /// Stores a ratio only on the axis selected by committed placement.
     fn settle_ratio(&mut self, ratio: f32) {
         match self.orientation() {
             Axis::Horizontal => self.horizontal_ratio = ratio,
@@ -462,31 +620,42 @@ impl SplitPane {
     /// Resolve a live adjustment and fire the existing advisory callback.
     fn set_ratio(&mut self, ratio: f32) {
         let ratio = self.clamp_ratio(ratio);
+
         if self.drag_state.is_some() {
             let available = self.available();
             let baseline = self.clamp_ratio(self.settled_ratio());
+
+            // Qualify a preview only against the settled ratio at this same allocation.
             if available.is_finite() && available > 0.0 && ratio.is_finite() && baseline.is_finite() {
                 self.drag_state.as_mut().unwrap().proposal = (ratio != baseline).then_some(ratio);
             }
         } else {
             self.settle_ratio(ratio);
         }
+
         if let Some(cb) = &mut self.on_ratio_changed {
             cb(ratio);
         }
     }
 
+    /// Discards an active preview and reports the currently resolved settled ratio.
+    ///
+    /// Returns false without a callback when no resize exists. Allocation clamps
+    /// used for the cancellation notification do not overwrite saved preferences.
     fn cancel_resize(&mut self) -> bool {
         let Some(_) = self.drag_state.take() else {
             return false;
         };
+
         let ratio = self.clamp_ratio(self.settled_ratio());
         if let Some(cb) = &mut self.on_ratio_changed {
             cb(ratio);
         }
+
         true
     }
 
+    /// Routes local divider presses, previews, release/reset and hover through normal capture.
     fn handle_pointer(&mut self, cx: &mut EventContext, pe: &PointerEvent) -> bool {
         let pos = self.axis_pos(pe);
 
@@ -500,11 +669,13 @@ impl SplitPane {
                         available,
                         proposal: None,
                     });
+
                     cx.capture_pointer(PointerButton::Primary);
                     cx.request_cursor(self.resize_cursor());
                     cx.request_focus();
                     return true;
                 }
+
                 false
             }
             PointerEventKind::Move if self.drag_state.is_some() => {
@@ -514,6 +685,7 @@ impl SplitPane {
                     let proposed = drag.start_ratio + delta / drag.available;
                     self.set_ratio(proposed);
                 }
+
                 cx.request_cursor(self.resize_cursor());
                 cx.invalidate_layout();
                 true
@@ -522,6 +694,7 @@ impl SplitPane {
                 if let Some(ratio) = self.drag_state.take().and_then(|drag| drag.proposal) {
                     self.settle_ratio(ratio);
                 }
+
                 cx.invalidate_layout();
                 true
             }
@@ -554,6 +727,9 @@ impl SplitPane {
         }
     }
 
+    /// Applies focused key-down adjustments or cancels an active resize on Escape.
+    ///
+    /// Axis arrows use the existing eight-unit step; Home/End select physical bounds.
     fn handle_key(&mut self, cx: &mut EventContext, ke: &KeyEvent) -> bool {
         if !ke.is_down || !self.focused {
             return false;
@@ -582,15 +758,22 @@ impl SplitPane {
             }
             _ => return false,
         };
+
         self.set_ratio(next);
         cx.invalidate_layout();
+
         true
     }
 
+    /// Exposes the committed axis to shared-surface preparation.
     pub(crate) fn shared_axis(&self) -> Axis {
         self.orientation()
     }
 
+    /// Samples divider state for this allocation/scale and caches local paint plus viewport bounds.
+    ///
+    /// The visible footprint is clipped then rounded outward to the physical grid.
+    /// Returns whether the complete prepared cache changed.
     pub(crate) fn prepare_shared_divider(
         &self,
         allocation: RectF,
@@ -612,10 +795,12 @@ impl SplitPane {
                 let y = (r.y * scale).floor() / scale;
                 RectF::new(x, y, (r.right() * scale).ceil() / scale - x, (r.bottom() * scale).ceil() / scale - y)
             });
+
         let paint = paint.map(|p| DividerPaint {
             rect: p.rect.translate(scroll.0, scroll.1),
             ..p
         });
+
         let next = Some(SharedDividerPaint {
             allocation,
             scale,
@@ -623,6 +808,7 @@ impl SplitPane {
             footprint,
             geometry,
         });
+
         if self.shared_divider.get() == next {
             false
         } else {
@@ -630,12 +816,18 @@ impl SplitPane {
             true
         }
     }
+
+    /// Returns the prepared visible footprint in viewport coordinates.
     pub(crate) fn shared_divider_footprint(&self) -> Option<RectF> {
         self.shared_divider.get().and_then(|p| p.footprint)
     }
+
+    /// Returns prepared viewport line geometry, including a currently hidden line.
     pub(crate) fn shared_divider_geometry(&self) -> Option<RectF> {
         self.shared_divider.get().and_then(|p| p.geometry)
     }
+
+    /// Combines supplied separator runs with the divider's visible prepared footprint.
     pub(crate) fn shared_boundary_runs(&self) -> crate::core::widget_tree::shared_surfaces::Rects {
         let mut runs = self.shared_separators.get();
         if let Some(r) = self.shared_divider_footprint() {
@@ -643,14 +835,19 @@ impl SplitPane {
         }
         runs
     }
+
+    /// Stores neighbor separator runs without changing divider preparation.
     pub(crate) fn set_shared_separator_runs(&self, runs: crate::core::widget_tree::shared_surfaces::Rects) {
         self.shared_separators.set(runs)
     }
+
+    /// Clears supplied runs and divider preparation; reports whether a divider cache existed.
     pub(crate) fn clear_shared_divider(&self) -> bool {
         self.shared_separators.set(Default::default());
         self.shared_divider.take().is_some()
     }
 
+    /// Computes line geometry, samples focus and selects visibility/color without painting.
     fn divider_paint(
         &self,
         rect: RectF,
@@ -662,6 +859,7 @@ impl SplitPane {
         if self.placement.collapsed {
             return None;
         }
+
         let leading = self.extent_before_divider();
 
         let visual_offset = if self.compact_gutter {
@@ -687,6 +885,7 @@ impl SplitPane {
         // Consume focus animation
         {
             let _allow = crate::core::rect_authority::is_paint_phase_active().then(crate::core::rect_authority::AllowPaintMutationGuard::enter);
+
             if let Some(handle) = self.focus_anim.get() {
                 if let Some(value) = sample(handle) {
                     self.focus_t.set(value);
@@ -717,6 +916,7 @@ impl SplitPane {
         })
     }
 
+    /// Paints the prepared or owner-local divider with allocation/scale custody checks.
     fn paint_divider(&self, cx: &mut PaintContext, rect: RectF) {
         let paint = if let Some(prepared) = self.shared_divider.get() {
             assert_eq!(prepared.allocation, rect, "shared divider must use current prepared geometry");
@@ -726,6 +926,8 @@ impl SplitPane {
             // Undeclared instances retain their ordinary owner-local sampling.
             self.divider_paint(rect, cx.scale_factor, |handle| cx.get_animation(handle), cx.theme, false)
         };
+
+        // A missing or hidden sample produces no divider primitives.
         let Some(DividerPaint {
             rect: handle_rect,
             color,
@@ -735,6 +937,7 @@ impl SplitPane {
         else {
             return;
         };
+
         if !visible {
             return;
         }
@@ -752,10 +955,13 @@ impl SplitPane {
             hover_t:    0.0,
             draw_hover: false,
         };
+
         if self.compact_gutter {
             cx.scene.begin_clip(rect, None);
         }
+
         stack.paint(cx.scene, handle_rect, state, 2);
+
         if self.compact_gutter {
             cx.scene.end_clip();
         }
@@ -763,15 +969,24 @@ impl SplitPane {
 }
 
 impl WidgetDowncast for SplitPane {
+    /// Provides immutable downcasting to this concrete split.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Provides mutable downcasting without changing split identity.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for SplitPane {
+    /// Allocates primary/auxiliary from the current placement and ratio basis.
+    ///
+    /// Collapsed layout visits only primary. An unbounded main axis measures both
+    /// children without ratio arithmetic and reports the normalized minima plus
+    /// gutter as its preferred main extent. A finite allocation resolves the two
+    /// pane extents without writing saved preferences.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         if self.placement.collapsed {
             // The primary takes the available allocation. An unbounded axis
@@ -782,28 +997,17 @@ impl Widget for SplitPane {
                 if constraints.max_height.is_finite() { constraints.max_height } else { constraints.min_height },
                 constraints.max_height,
             );
+
             let size = primary.constrain(cx.layout_child(self.leading, primary));
             cx.set_child_rect(self.leading, RectF::new(0.0, 0.0, size.width, size.height));
             self.layout_bounds = size;
+
             return LayoutResult::fit(size);
         }
+
         let orientation = self.orientation();
-        // INV-SPLITPANE-UNBOUNDED-MAIN: SplitPane cannot perform a ratio split
-        // when the main axis is unbounded (inf × ratio has no allocation
-        // semantics). The prior fall-through to `constraints.min_*` produced
-        // total=0, which forced leading_size to clamp to leading_min and
-        // trailing_size to (0 - leading_min) < 0. Those values were then
-        // passed verbatim into cx.layout_child(), silently corrupting
-        // descendant state every measurement pass.
-        //
-        // Correct behavior under unbounded main axis: propagate the unbounded
-        // main-axis constraint to children unchanged (cross axis stays as
-        // received), and report preferred main = leading_min + HANDLE_GUTTER
-        // + trailing_min. The parent will re-layout with bounded constraints
-        // in the next pass and the ratio split runs correctly there.
-        //
-        // Matches Flex's INV-FLEX-MEASURE-UNBOUNDED pattern: children always
-        // receive a real constraint, never arithmetic-derived garbage.
+        // INV-SPLITPANE-UNBOUNDED-MAIN: Measure before a finite ratio allocation.
+        // An infinite main extent is forwarded to children without ratio arithmetic.
         let main_unbounded = match orientation {
             Axis::Horizontal => !constraints.max_width.is_finite(),
             Axis::Vertical => !constraints.max_height.is_finite(),
@@ -819,9 +1023,7 @@ impl Widget for SplitPane {
                 Axis::Vertical => constraints.max_width,
             };
 
-            // Propagate unbounded main axis to both children. Cross stays as
-            // received from the parent. No ratio-derived values touch the
-            // child constraints; pure pass-through.
+            // Preserve incoming cross-axis bounds while measuring each pane's natural main extent.
             let child_c = match orientation {
                 Axis::Horizontal => Constraints::new(0.0, f32::INFINITY, cross_min, cross_max),
                 Axis::Vertical => Constraints::new(cross_min, cross_max, 0.0, f32::INFINITY),
@@ -855,7 +1057,9 @@ impl Widget for SplitPane {
                 Axis::Horizontal => Size::new(preferred_main, cross),
                 Axis::Vertical => Size::new(cross, preferred_main),
             };
+
             self.layout_bounds = size;
+
             return LayoutResult::fit(constraints.constrain(size));
         }
 
@@ -865,6 +1069,7 @@ impl Widget for SplitPane {
             Axis::Horizontal => constraints.max_width,
             Axis::Vertical => constraints.max_height,
         };
+
         debug_assert!(total.is_finite(), "INV-SPLITPANE-UNBOUNDED-MAIN: bounded path entered with non-finite total");
 
         let cross_max = match orientation {
@@ -926,25 +1131,30 @@ impl Widget for SplitPane {
         let final_size = constraints.constrain(final_size);
 
         self.layout_bounds = final_size;
+
         LayoutResult::fit(final_size)
     }
 
+    /// Paints the default-gutter divider; panel visuals remain child-owned.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         if !self.compact_gutter {
             self.paint_divider(cx, rect);
         }
     }
 
+    /// Paints the compact divider after child content, clipped to this allocation.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _widget_id: TreeWidgetId) {
         if self.compact_gutter {
             self.paint_divider(cx, rect);
         }
     }
 
+    /// Routes eligible divider pointer/key phases; collapsed placement handles neither.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if self.placement.collapsed {
             return false;
         }
+
         match event {
             Event::Pointer(pe) if phase == EventPhase::Capture || phase == EventPhase::Target => self.handle_pointer(cx, pe),
             Event::Key(ke) if phase == EventPhase::Target => self.handle_key(cx, ke),
@@ -952,67 +1162,57 @@ impl Widget for SplitPane {
         }
     }
 
+    /// Returns the container's stable identity, independent of the current side.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Allows hits on the expanded container and excludes the collapsed divider owner.
     fn hit_testable(&self) -> bool {
         !self.placement.collapsed
     }
 
+    /// Identifies this container in widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "SplitPane"
     }
 
+    /// Returns the cached local allocation as this container's clip bounds.
     fn clip_bounds(&self) -> Option<RectF> {
         Some(RectF::new(0.0, 0.0, self.layout_bounds.width, self.layout_bounds.height))
     }
 
-    /// SPEC-PM-005 §7 / SPEC-HAL-267: returns `false`.
+    /// Declares no requirement for a bounded viewport during measurement.
     ///
-    /// SplitPane partitions whatever main-axis space its parent supplies
-    /// and has no intrinsic main-axis size. Per SPEC-HAL-267, SplitPane's
-    /// unbounded-main path returns `leading_min + HANDLE_THICKNESS +
-    /// trailing_min` as its preferred main extent — a proper MIN-viable
-    /// measurement.
-    ///
-    /// Returning `true` here would trigger the SPEC-PM-005 §7 exception
-    /// in `Flex::layout_no_wrap` (flex.rs:213-235), which forces a
-    /// bounded pass-1 measurement. SplitPane's bounded path returns
-    /// `Size(total, cross)`, claiming the entire parent allocation as
-    /// its preferred main. When SplitPane is a flex child of a Flex with
-    /// any non-flex siblings, the sum `splitpane_base + non_flex_bases`
-    /// exceeds `main_max_space`, driving Flex into the overflow path
-    /// (flex.rs:307-319) which shrinks every child including SplitPane
-    /// at default `shrink = 1.0`. Pass-2 re-layout then calls
-    /// `SplitPane::layout` a second time with the shrunk tight
-    /// constraint, propagating two different `cross_max` values down
-    /// through any nested layout (e.g. another SplitPane) and producing
-    /// alternating viewport heights at the leaves.
-    ///
-    /// Returning `false` makes Flex measure SplitPane unbounded.
-    /// SplitPane reports MIN-viable. `total_base + non_flex_bases <
-    /// main_max_space`. Flex's grow path allocates the correct leftover.
-    /// Pass-2 re-layout calls SplitPane once with the correct tight
-    /// allocation. Single coherent layout per parent invocation.
+    /// The unbounded path reports the split's minimum viable main extent.
+    /// The parent can then allocate a finite extent for ordinary ratio layout,
+    /// without measuring the split as claiming the entire offered main axis.
     fn needs_viewport_constraint(&self) -> bool {
         false
     }
 
+    /// Excludes the container from ordinary focus traversal.
+    ///
+    /// A primary divider press requests focus explicitly through its event context.
     fn focusable(&self) -> bool {
         // false: prevents ancestor-walk focus when clicking panel content.
         // Focus obtained explicitly via cx.request_focus() on handle click.
         false
     }
 
+    /// Records focus and starts the existing 0.08-second ease-out presentation.
+    ///
+    /// If animation admission fails, stores the focused endpoint directly.
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
+
         let anim = Animation {
             from:     self.focus_t.get(),
             to:       1.0,
             duration: 0.08,
             easing:   Easing::EaseOut,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
         } else {
@@ -1021,14 +1221,19 @@ impl Widget for SplitPane {
         }
     }
 
+    /// Records blur and starts the existing 0.08-second ease-in presentation.
+    ///
+    /// If animation admission fails, stores the unfocused endpoint directly.
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
+
         let anim = Animation {
             from:     self.focus_t.get(),
             to:       0.0,
             duration: 0.08,
             easing:   Easing::EaseIn,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
         } else {
@@ -1037,16 +1242,19 @@ impl Widget for SplitPane {
         }
     }
 
+    /// Retires local divider hover without changing ratio or resize preferences.
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
         self.clear_handle_hover();
     }
 
+    /// Discards an active preview on capture cancellation and requests layout if needed.
     fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, _pointer: PointerId, _reason: CancellationReason) {
         if self.cancel_resize() {
             cx.invalidate_layout();
         }
     }
 
+    /// Resets sampled focus presentation and its transition handle on mounting.
     fn on_mount(&mut self) {
         self.focus_t.set(0.0);
         self.focus_anim.set(None);
