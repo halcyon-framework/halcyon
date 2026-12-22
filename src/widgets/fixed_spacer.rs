@@ -11,10 +11,11 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
-/// Fixed-size spacer widget.
+/// Reserves requested logical dimensions, clamped to incoming layout constraints.
 ///
-/// Use in FlexColumn for vertical spacing, FlexRow for horizontal spacing.
-/// Returns exact dimensions in layout, paints nothing.
+/// Use in a column for vertical spacing or a row for horizontal spacing. Each
+/// requested dimension is clamped independently, so tight parent constraints can
+/// change the result. The spacer paints nothing and does not participate in hit-testing.
 ///
 /// # Examples
 /// ```ignore
@@ -31,7 +32,9 @@ pub struct FixedSpacer {
 }
 
 impl FixedSpacer {
-    /// Create a spacer with explicit width and height.
+    /// Stores the requested logical width and height for constraint-clamped layout.
+    ///
+    /// Construction does not validate or clamp either value.
     pub fn new(width: f32, height: f32) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -40,14 +43,16 @@ impl FixedSpacer {
         }
     }
 
-    /// Create a vertical spacer (for use in FlexColumn).
-    /// Width is 0, height is the specified value.
+    /// Requests zero width and the given logical height, typically in a column.
+    ///
+    /// Both dimensions remain subject to the incoming layout constraints.
     pub fn vertical(height: f32) -> Self {
         Self::new(0.0, height)
     }
 
-    /// Create a horizontal spacer (for use in FlexRow).
-    /// Height is 0, width is the specified value.
+    /// Requests the given logical width and zero height, typically in a row.
+    ///
+    /// Both dimensions remain subject to the incoming layout constraints.
     pub fn horizontal(width: f32) -> Self {
         Self::new(width, 0.0)
     }

@@ -12,21 +12,39 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
-/// Generic wrapper for layout grouping & background
+/// Groups tree-owned children inside padding, with an optional background.
+///
+/// An explicit [`Self::child`] is laid out on its own. Without one, the tree's
+/// children are stacked vertically inside the padded box. Construction stores
+/// configuration and node identifiers; it does not insert or reparent children.
+/// All dimensions are logical units, and the container is not hit-testable.
 pub struct Container {
-    id:               WidgetInternalId,
-    /// Wrapped child node. `None` when constructed standalone via
-    /// `Container::empty` for SPEC-HAL-319 composition; the agent adds
-    /// children later via `WidgetTree::add_child`.
-    pub child:        Option<NodeId>,
-    pub padding:      Padding,
-    pub background:   Option<Color>,
-    pub radius:       CornerRadius,
-    pub fixed_width:  Option<f32>,
+    id: WidgetInternalId,
+
+    /// Explicit child in the owning tree, or `None` to stack the tree's children.
+    pub child: Option<NodeId>,
+
+    /// Logical insets applied to child layout and reported content extent.
+    pub padding: Padding,
+
+    /// Background fill, or `None` to leave the container's surface unpainted.
+    pub background: Option<Color>,
+
+    /// Corner radii for the optional background; these do not inset child layout.
+    pub radius: CornerRadius,
+
+    /// Optional exact outer width used for layout constraints and reported size.
+    pub fixed_width: Option<f32>,
+
+    /// Optional exact outer height used for layout constraints and reported size.
     pub fixed_height: Option<f32>,
 }
 
 impl Container {
+    /// Wraps an existing tree-owned child with equal logical padding on all sides.
+    ///
+    /// The background starts absent, corner radii start at zero, and neither
+    /// outer dimension is fixed. The child is not mounted by this constructor.
     pub fn new(child: NodeId, padding: f32) -> Self {
         Self {
             id:           WidgetInternalId::new(),
@@ -39,8 +57,10 @@ impl Container {
         }
     }
 
-    /// SPEC-HAL-319: Standalone constructor for runtime composition.
-    /// No child — the agent adds children later via the tree.
+    /// Creates a container without an explicit child, padding, or background.
+    ///
+    /// Children subsequently supplied by the owning tree are stacked vertically.
+    /// Corner radii start at zero and neither outer dimension is fixed.
     pub fn empty() -> Self {
         Self {
             id:           WidgetInternalId::new(),
@@ -53,21 +73,30 @@ impl Container {
         }
     }
 
+    /// Sets the background fill without changing child layout.
     pub fn with_background(mut self, color: Color) -> Self {
         self.background = Some(color);
         self
     }
 
+    /// Sets equal logical corner radii for the optional background.
     pub fn with_radius(mut self, radius: f32) -> Self {
         self.radius = CornerRadius::all(radius);
         self
     }
 
+    /// Stores an exact logical outer width, replacing incoming width constraints.
+    ///
+    /// The value is not validated or clamped by this builder.
     pub fn with_width(mut self, width: f32) -> Self {
         self.fixed_width = Some(width);
         self
     }
 
+    /// Stores an exact logical outer height, replacing incoming height constraints.
+    ///
+    /// Without a fixed height, child measurement may grow vertically with content.
+    /// The value is not validated or clamped by this builder.
     pub fn with_height(mut self, height: f32) -> Self {
         self.fixed_height = Some(height);
         self

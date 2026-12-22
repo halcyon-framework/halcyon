@@ -20,26 +20,54 @@ const PANEL_TITLE_TEXT_LAYER: ZIndex = LAYER_CONTENT + 3;
 const PANEL_SHADOW_BLUR: f32 = 10.0;
 const PANEL_SHADOW_Y: f32 = 2.0;
 
-/// Framed container with border and background
+/// Frames one tree-owned child with instance-owned margin, padding, and border insets.
+///
+/// Layout uses the stored insets. Paint separately resolves the face radius and
+/// frame thickness from the theme, and the fill and frame color from the current
+/// panel configuration. A title selects the elevated card path and reserves a
+/// strip above the child. The panel itself is noninteractive.
 pub struct Panel {
-    id:               WidgetInternalId,
-    pub child:        NodeId,
-    pub margin:       Margins,
-    pub padding:      Padding,
-    pub border:       Borders,
-    pub radius:       CornerRadius,
-    /// Background color. None = `surfaces.card` for Card mode (title is
-    /// Some), `surfaces.base0` for full-bleed root Panels, and
-    /// `surfaces.content` for ordinary plain Panels.
-    pub background:   Option<Color>,
+    id: WidgetInternalId,
+
+    /// Existing child in the owning tree; construction does not mount it.
+    pub child: NodeId,
+
+    /// Logical outer insets, also excluded from the painted panel surface.
+    pub margin: Margins,
+
+    /// Instance-owned logical padding between the border and child content.
+    pub padding: Padding,
+
+    /// Instance-owned layout border widths and explicit plain-frame color.
+    ///
+    /// Painted frame thickness comes from the theme, not these layout widths.
+    pub border: Borders,
+
+    /// Stored corner data whose top-left radius is used by the card shadow.
+    ///
+    /// The painted face and frame use the theme's large radius instead.
+    pub radius: CornerRadius,
+
+    /// Explicit fill, or a theme surface when `None`: `surfaces.card` when titled,
+    /// `surfaces.base0` for plain panels with zero padding and layout border widths,
+    /// and `surfaces.content` for other plain panels.
+    pub background: Option<Color>,
+
     /// Optional title rendered as painted chrome at the top of the content
-    /// area, with a 1px separator below. Purely visual — not a child widget.
-    pub title:        Option<String>,
+    /// area, with a 1-logical-unit separator below. Purely visual — not a child widget.
+    /// Presence also selects card fill/shadow treatment and reserves a title strip.
+    pub title: Option<String>,
+
     surface_contacts: RefCell<Option<Box<[Option<PanelContact>; 2]>>>,
     theme_border:     bool,
 }
 
 impl Panel {
+    /// Creates a plain panel around an existing tree-owned child.
+    ///
+    /// Defaults are zero margin, 8 logical units of padding, a 1-unit transparent
+    /// layout border, stored 6-unit corner radii, and no title or explicit fill.
+    /// Painted face radius and frame thickness remain theme-resolved.
     pub fn new(child: NodeId) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -49,7 +77,7 @@ impl Panel {
             padding: Padding::all(8.0),
             // Instance default; read directly in layout() — NOT theme-synced (INV-GEOM-SYNC-PANEL)
             border: Borders::new(1.0, Color::TRANSPARENT),
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
+            // Stored shadow radius; paint resolves the face radius from the theme.
             radius: CornerRadius::all(6.0),
             background: None, // Default: resolved dynamically in paint()
             title: None,
@@ -58,9 +86,11 @@ impl Panel {
         }
     }
 
-    /// Card-style preset: 4px rounded corners, 12px padding, transparent
-    /// border (Card paints a visible theme border in `paint()` because
-    /// `title` is Some), and an elevated background chosen dynamically.
+    /// Creates a titled card with zero margin and 12 logical units of padding.
+    ///
+    /// The layout border is 1 unit and transparent; stored shadow corner radii
+    /// start at 4 units. Card elevation uses a shadow and transparent frame, with
+    /// theme-selected face radius and fill rather than a visible theme border.
     pub fn card(child: NodeId, title: &str) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -76,16 +106,22 @@ impl Panel {
         }
     }
 
+    /// Sets equal logical outer insets for layout and the painted surface.
     pub fn with_margin(mut self, margin: f32) -> Self {
         self.margin = Margins::all(margin);
         self
     }
 
+    /// Sets equal instance-owned logical padding around the child content.
     pub fn with_padding(mut self, padding: f32) -> Self {
         self.padding = Padding::all(padding);
         self
     }
 
+    /// Sets equal layout border widths and the explicit plain-frame color.
+    ///
+    /// This disables theme color selection. Painted frame thickness remains
+    /// theme-owned, and a titled card still paints a transparent frame.
     pub fn with_border(mut self, color: Color, width: f32) -> Self {
         self.border = Borders::new(width, color);
         self.theme_border = false;
@@ -109,16 +145,23 @@ impl Panel {
         }
     }
 
+    /// Sets equal stored corner radii, including the radius used by the card shadow.
+    ///
+    /// The painted face and frame continue to use the theme's large radius.
     pub fn with_radius(mut self, radius: f32) -> Self {
         self.radius = CornerRadius::all(radius);
         self
     }
 
+    /// Overrides the theme-selected surface fill for either plain or card mode.
     pub fn with_background(mut self, color: Color) -> Self {
         self.background = Some(color);
         self
     }
 
+    /// Sets painted title chrome and selects card treatment, reserving its title strip.
+    ///
+    /// The title is not a child control and has no independent input behavior.
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
         self

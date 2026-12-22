@@ -12,10 +12,14 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
-/// Flexible spacer widget.
+/// An unpainted spacer that takes the incoming minimum width and height.
 ///
-/// Returns zero size in layout; relies on FlexParams to receive space from parent.
-/// Use `tree.set_flex(node, FlexParams::flexible(1.0))` after adding to tree.
+/// Its natural size is zero under loose constraints. A flex parent can allocate
+/// space through tight constraints after distributing growth with the child's
+/// flex parameters. Construction does not install a grow factor: use
+/// `tree.set_flex(node, FlexParams::flexible(1.0))` after adding it to the tree.
+/// The spacer paints nothing and is not hit-testable. [`Default`] creates the
+/// same spacer as [`Self::new`].
 ///
 /// # Examples
 /// ```ignore
@@ -28,7 +32,10 @@ pub struct FlexSpacer {
 }
 
 impl FlexSpacer {
-    /// Create a new flexible spacer.
+    /// Creates a spacer whose size follows the incoming minimum constraints.
+    ///
+    /// Configure flex growth separately on the tree; this constructor only
+    /// creates the spacer and its widget identity.
     pub fn new() -> Self {
         Self { id: WidgetInternalId::new() }
     }

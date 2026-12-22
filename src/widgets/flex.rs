@@ -15,25 +15,36 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
-/// Flex layout container
+/// Arranges tree-owned children along a horizontal or vertical main axis.
+///
+/// Use [`Self::row`] or [`Self::column`] to select the axis. Padding and
+/// spacing are logical dimensions; each child's flex parameters control its
+/// share of available space. Alignment positions children on the cross axis, while
+/// justification distributes children along the main axis.
 pub struct Flex {
-    id:               WidgetInternalId,
-    axis:             Axis,
-    padding:          EdgeInsets,
+    id:                  WidgetInternalId,
+    axis:                Axis,
+    padding:             EdgeInsets,
     scrollbar_clearance: bool,
-    spacing:          f32,
-    align_items:      Alignment,
-    justify_content:  Justification,
-    background:       Option<Color>,
-    wrap:             FlexWrap,
-    toolbar:          bool,
-    toolbar_dividers: Vec<RectF>,
+    spacing:             f32,
+    align_items:         Alignment,
+    justify_content:     Justification,
+    background:          Option<Color>,
+    wrap:                FlexWrap,
+    toolbar:             bool,
+    toolbar_dividers:    Vec<RectF>,
 }
 
-/// FlexRow is a horizontal flex container
+/// Convenience alias for [`Flex`], commonly constructed with [`Flex::row`].
+///
+/// This is the same type as `Flex`, not a distinct horizontal container. The
+/// chosen constructor determines the axis, including when called via this alias.
 pub type FlexRow = Flex;
 
-/// FlexColumn is a vertical flex container
+/// Convenience alias for [`Flex`], commonly constructed with [`Flex::column`].
+///
+/// This is the same type as `Flex`, not a distinct vertical container. The
+/// chosen constructor determines the axis, including when called via this alias.
 pub type FlexColumn = Flex;
 
 impl Flex {
@@ -48,40 +59,49 @@ impl Flex {
         flex
     }
 
-    /// Create a horizontal flex container
+    /// Creates a horizontal, single-line container with no background.
+    ///
+    /// Padding and spacing start at zero; alignment and justification both
+    /// start at their leading edge. Configure child growth on the tree's flex
+    /// parameters rather than on this constructor.
     pub fn row() -> Self {
         Self {
-            id:               WidgetInternalId::new(),
-            axis:             Axis::Horizontal,
-            padding:          EdgeInsets::zero(),
+            id:                  WidgetInternalId::new(),
+            axis:                Axis::Horizontal,
+            padding:             EdgeInsets::zero(),
             scrollbar_clearance: false,
-            spacing:          0.0,
-            align_items:      Alignment::Start,
-            justify_content:  Justification::Start,
-            background:       None,
-            wrap:             FlexWrap::NoWrap,
-            toolbar:          false,
-            toolbar_dividers: Vec::new(),
+            spacing:             0.0,
+            align_items:         Alignment::Start,
+            justify_content:     Justification::Start,
+            background:          None,
+            wrap:                FlexWrap::NoWrap,
+            toolbar:             false,
+            toolbar_dividers:    Vec::new(),
         }
     }
 
-    /// Create a vertical flex container
+    /// Creates a vertical, single-line container with no background.
+    ///
+    /// Padding and spacing start at zero; alignment and justification both
+    /// start at their leading edge. Configure child growth on the tree's flex
+    /// parameters rather than on this constructor.
     pub fn column() -> Self {
         Self {
-            id:               WidgetInternalId::new(),
-            axis:             Axis::Vertical,
-            padding:          EdgeInsets::zero(),
+            id:                  WidgetInternalId::new(),
+            axis:                Axis::Vertical,
+            padding:             EdgeInsets::zero(),
             scrollbar_clearance: false,
-            spacing:          0.0,
-            align_items:      Alignment::Start,
-            justify_content:  Justification::Start,
-            background:       None,
-            wrap:             FlexWrap::NoWrap,
-            toolbar:          false,
-            toolbar_dividers: Vec::new(),
+            spacing:             0.0,
+            align_items:         Alignment::Start,
+            justify_content:     Justification::Start,
+            background:          None,
+            wrap:                FlexWrap::NoWrap,
+            toolbar:             false,
+            toolbar_dividers:    Vec::new(),
         }
     }
 
+    /// Sets the logical insets between the container edges and its contents.
     pub fn with_padding(mut self, padding: EdgeInsets) -> Self {
         self.padding = padding;
         self
@@ -105,48 +125,55 @@ impl Flex {
         padding
     }
 
+    /// Sets the logical gap between adjacent children along the main axis.
     pub fn with_spacing(mut self, spacing: f32) -> Self {
         self.spacing = spacing;
         self
     }
 
-    /// SPEC-HAL-319: Mutate spacing in place (used by ConfigureWidget).
+    /// Replaces the stored logical gap between adjacent children.
+    ///
+    /// This assignment neither validates the value nor invalidates a mounted
+    /// tree. The caller must arrange the appropriate layout invalidation.
     pub fn set_spacing(&mut self, spacing: f32) {
         self.spacing = spacing;
     }
 
-    /// SPEC-HAL-319: Read main-axis direction (used by compact tree snapshot).
+    /// Returns the main-axis direction selected at construction.
     pub fn axis(&self) -> Axis {
         self.axis
     }
 
-    /// SPEC-HAL-319: Read main-axis spacing (used by compact tree snapshot).
+    /// Returns the currently stored logical gap between adjacent children.
     pub fn spacing(&self) -> f32 {
         self.spacing
     }
 
+    /// Selects how children align on the cross axis within their line.
     pub fn with_align_items(mut self, align: Alignment) -> Self {
         self.align_items = align;
         self
     }
 
+    /// Selects how remaining main-axis space is distributed within each line.
     pub fn with_justify_content(mut self, justify: Justification) -> Self {
         self.justify_content = justify;
         self
     }
 
+    /// Adds a background fill behind the container's children.
     pub fn with_background(mut self, color: Color) -> Self {
         self.background = Some(color);
         self
     }
 
-    /// Enable wrapping (multi-line flex)
+    /// Enables multiple lines when children exceed the available main-axis space.
     pub fn with_wrap(mut self) -> Self {
         self.wrap = FlexWrap::Wrap;
         self
     }
 
-    /// Explicitly force single-line behavior
+    /// Disables wrapping so children remain on a single line.
     pub fn without_wrap(mut self) -> Self {
         self.wrap = FlexWrap::NoWrap;
         self
@@ -1023,8 +1050,12 @@ impl Flex {
                         let center = main_cursor - it.leading * 0.5 - thickness * 0.5;
                         let inset = cx.theme.spacing.s.min(line_cross * 0.5);
                         self.toolbar_dividers.push(match self.axis {
-                            Axis::Horizontal => RectF::new(content_offset_x + center, content_offset_y + cross_cursor + inset, thickness, (line_cross - 2.0 * inset).max(0.0)),
-                            Axis::Vertical => RectF::new(content_offset_x + cross_cursor + inset, content_offset_y + center, (line_cross - 2.0 * inset).max(0.0), thickness),
+                            Axis::Horizontal => {
+                                RectF::new(content_offset_x + center, content_offset_y + cross_cursor + inset, thickness, (line_cross - 2.0 * inset).max(0.0))
+                            }
+                            Axis::Vertical => {
+                                RectF::new(content_offset_x + cross_cursor + inset, content_offset_y + center, (line_cross - 2.0 * inset).max(0.0), thickness)
+                            }
                         });
                     }
 

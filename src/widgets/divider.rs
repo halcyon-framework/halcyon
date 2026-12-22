@@ -13,21 +13,32 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
+/// Axis along which a [`Divider`] spans the available layout space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Orientation {
+    /// Spans the width, with theme thickness constrained by the available height.
     Horizontal,
+
+    /// Spans the height, with theme thickness constrained by the available width.
     Vertical,
 }
 
-/// Purely visual separator line. Theme-driven geometry, no interaction, no state.
+/// A visual separator with theme-driven thickness and an explicit orientation.
+///
+/// The span uses the finite maximum constraint on its axis, or the minimum when
+/// that maximum is unbounded. Thickness is clamped to the other axis's constraints.
+/// Color defaults to the theme's ordinary border color unless overridden. The line
+/// is input-transparent: it receives no focus and supplies no navigation or commands.
 pub struct Divider {
     id:          WidgetInternalId,
     orientation: Orientation,
-    /// Optional color override. None = theme.colors.borders.default.
-    color:       Option<Color>,
+
+    /// Optional color override. `None` uses `theme.colors.borders.default`.
+    color: Option<Color>,
 }
 
 impl Divider {
+    /// Creates a horizontal line using the current theme's thickness and border color.
     pub fn horizontal() -> Self {
         Self {
             id:          WidgetInternalId::new(),
@@ -36,6 +47,7 @@ impl Divider {
         }
     }
 
+    /// Creates a vertical line using the current theme's thickness and border color.
     pub fn vertical() -> Self {
         Self {
             id:          WidgetInternalId::new(),
@@ -44,6 +56,7 @@ impl Divider {
         }
     }
 
+    /// Overrides the painted line color without changing its layout or input behavior.
     pub fn with_color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
