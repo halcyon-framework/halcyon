@@ -1,9 +1,19 @@
-//! SPEC-HAL-276: TagInput — Tag Selection Widget
-//! SPEC-HAL-276C: Unified Input Model — one inline input, no popup filter field.
+//! Ordered tag selection, optional custom entries and a filterable nonmodal popup.
 //!
-//! Toggle-based selection of multiple items from a filterable popup list.
-//! Closed state displays chips (or count badge / summary). Popup stays open
-//! while toggling items — commit on close (Enter / click-outside / Tab).
+//! SPEC-HAL-276 owns tag policy; HAL-101 owns the real inline text-child contract.
+//!
+//! User toggle/create/remove actions publish selection immediately; closing the
+//! popup preserves that selection and emits no additional change. Programmatic
+//! [selection projection](TagInput::set_selection) instead replaces known item
+//! IDs without a callback. Ordered output and set membership are distinct when
+//! duplicate custom entries are allowed.
+//!
+//! TagInput owns the shell, chips, popup and source-associated ghost suffix.
+//! WidgetTree owns its one real TextField child, document and editing lifecycle;
+//! normal traversal paints that child. Mounted item/policy changes use
+//! [`CompositeEditorOwnerContext`](crate::core::composite_text_edit::CompositeEditorOwnerContext) through
+//! [`ScreenContext::with_composite_editors`](crate::core::app::ScreenContext::with_composite_editors)
+//! at the ordinary post-route flush boundary.
 
 use std::{cell::Cell, collections::HashSet};
 
@@ -30,31 +40,41 @@ use crate::{
     },
 };
 
-// Popup geometry constants.
+/// Logical height shared by popup item and group-header rows.
 const ROW_HEIGHT: f32 = 24.0;
+
+/// Popup text layer above the base overlay surface.
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
+/// Paints the themed vector close affordance when its material/icon/size are usable.
 fn paint_chip_close(cx: &mut PaintContext, close: RectF, hovered: bool, layer: u32) -> bool {
+    // Material, icon and drawable size jointly admit this close affordance.
     let Some((backing, ink)) = cx.theme.tag_chip_close_colors(hovered) else {
         return false;
     };
+
     let Some(icon) = cx.icon_registry.get(IconId::CLOSE) else {
         return false;
     };
+
     let px = cx.one_px();
     let scale = cx.scale_factor;
     let size = ((close.width.min(close.height) - 2.0) * scale).floor() / scale;
     if size <= 2.0 * px {
         return false;
     }
+
     let x = snap_to_physical(close.center().x - size * 0.5, scale);
     let y = snap_to_physical(close.center().y - size * 0.5, scale);
     let radius = size * 0.5;
+
     if let Some(fill) = backing {
         cx.scene
             .push_rounded_rect(RectF::new(x, y, size, size), fill, RoundedCorners::uniform(radius), layer, None);
     }
+
     cx.scene.push_icon(icon, x, y, size, ink, layer + 1);
+
     true
 }
 
@@ -62,61 +82,128 @@ fn paint_chip_close(cx: &mut PaintContext, close: RectF, hovered: bool, layer: u
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// One application-supplied predefined tag candidate.
+///
+/// IDs drive selection and lookup; this data type does not validate uniqueness.
+/// The label supplies display/filter text and the optional group supplies a
+/// noninteractive popup header.
 #[derive(Debug, Clone)]
 pub struct TagItem {
-    pub id:      u64,
-    pub label:   String,
-    pub group:   Option<String>,
+    /// Stable candidate ID referenced by [`TagEntry::Item`].
+    pub id: u64,
+
+    /// Owned display label, also used for matching and ghost completion.
+    pub label: String,
+
+    /// Optional group label used to sort popup items and insert headers.
+    pub group: Option<String>,
+
+    /// Whether ordinary addition/navigation accepts this candidate.
+    ///
+    /// Disabled items remain visible and may be included by programmatic selection.
+    /// This flag is not an immutable-selection lock on every removal path.
     pub enabled: bool,
 }
 
+/// Operation policy consumed alongside the separate enabled flag.
+///
+/// These values do not select a [`TagDisplayMode`]. Focusability, capture
+/// eligibility and individual host paths remain distinct decisions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TagInputPolicy {
+    /// Enables ordinary interactions and bulk icons when their item threshold is met.
     #[default]
     Full,
+
+    /// Shares ordinary interaction admission but withholds bulk icons.
+    ///
+    /// Current inline-filter and chip-close paths are not suppressed by this value.
     ToggleOnly,
+
+    /// Is not capture-eligible, while an enabled control can remain focusable.
+    ///
+    /// Retains the configured display mode.
     Locked,
+
+    /// Is excluded from focus and capture eligibility, retaining the chosen display mode.
     ReadOnly,
 }
 
+/// Presentation of the ordered selection in the control body.
+///
+/// Counts include ordered entries, including repeated custom values when allowed.
+/// The current explicit inline-editor span is prepared only for [`Chips`](Self::Chips).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TagDisplayMode {
+    /// Draws fitting chips, close regions and an overflow badge; the default mode.
     #[default]
     Chips,
+
+    /// Draws the ordered entry count as an `N selected` caption.
     CountBadge,
+
+    /// Draws up to two labels, followed by the remaining entry count when needed.
     Summary,
 }
 
-/// SPEC-HAL-276A §14: Controls whether users can create new tags.
+/// Popup/inline-entry mode and the unmatched-input choice for ordinary tag commands.
+///
+/// Changing this configuration does not erase predefined items or current entries.
+/// It is not a universal validation gate for every custom-creation path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TagCreationMode {
-    /// Selection from predefined items only. Default. Current behavior.
+    /// Uses the selection popup; unmatched Enter/split segments do not add custom tags.
     #[default]
     SelectOnly,
-    /// Free-form text input only. No popup, no predefined list.
+
+    /// Shows inline-entry presentation without popup or affordance icons.
+    ///
+    /// Configured predefined items and existing selection remain stored.
     FreeFormOnly,
-    /// Inline text for custom tag creation + popup for predefined item selection.
+
+    /// Combines the selection popup with unmatched custom-entry creation.
     Hybrid,
 }
 
-/// SPEC-HAL-276A §15: A selected tag — predefined item or user-created.
+/// A predefined selection or an owned custom label.
+///
+/// Equality and hashing distinguish the variants and compare custom strings
+/// case-sensitively. Ordered output can contain repeated custom entries when
+/// enabled, even though membership uses a set.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TagEntry {
-    /// Selected from the predefined item list.
+    /// A selection referencing an application-supplied candidate ID.
     Item(u64),
-    /// User-created free-form tag.
+
+    /// An owned custom value, potentially repeated in ordered output.
     Custom(String),
 }
 
-/// SPEC-HAL-276A §17: Which keys trigger tag creation.
+/// Stored trigger configuration with separate key and text-event behavior.
+///
+/// Defaults are Enter enabled, comma/Tab disabled. Comma and Tab characters can
+/// delimit multi-character text events; current Enter/Tab key dispatch is
+/// independent of the stored switches described by those fields.
 #[derive(Debug, Clone, Copy)]
 pub struct TagTriggerKeys {
+    /// Stored Enter preference, true by default.
+    ///
+    /// The current Enter key handler does not consult this flag.
     pub enter: bool,
+
+    /// Enables direct creation for a single comma text event and comma splitting
+    /// for longer text events. False by default.
     pub comma: bool,
-    pub tab:   bool,
+
+    /// Enables Tab-character splitting inside longer text events; false by default.
+    ///
+    /// The current Tab key handler still closes the popup and retires delegation
+    /// without consulting this flag.
+    pub tab: bool,
 }
 
 impl Default for TagTriggerKeys {
+    /// Selects Enter=true, comma=false and Tab=false without installing an input owner.
     fn default() -> Self {
         Self {
             enter: true,
@@ -129,22 +216,33 @@ impl Default for TagTriggerKeys {
 /// Cached chip rect for hit-testing × buttons.
 #[derive(Debug, Clone)]
 struct ChipRect {
-    entry:      TagEntry,
+    /// Entry whose matching ordered occurrences a close action removes.
+    entry: TagEntry,
+
+    /// Widget-local close region prepared during paint.
     close_rect: RectF,
 }
 
 /// Which affordance icon is being interacted with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AffordanceIcon {
+    /// Select enabled predefined candidates through the existing bulk path.
     SelectAll,
+
+    /// Remove predefined entries while retaining custom values.
     ClearAll,
+
+    /// Toggle the ordinary selection popup.
     Dropdown,
 }
 
 /// A row in the popup display list (item or group header).
 #[derive(Debug, Clone)]
 enum PopupRow {
+    /// Nonselectable label inserted before a named group.
     GroupHeader(String),
+
+    /// Candidate ID mapped back to the filtered-item index for interaction.
     Item(u64),
 }
 
@@ -152,139 +250,274 @@ enum PopupRow {
 // Widget
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Retained multi-value control with immediately committed user actions.
+///
+/// [`new`](Self::new) starts enabled with Full policy, Chips display, SelectOnly
+/// creation, no items/selection/placeholder/limit/validator, and duplicate custom
+/// tags disabled. Enter defaults true; comma and Tab default false. Bulk icons
+/// are considered when more than ten configured items and the current policy
+/// permit them.
+///
+/// Configure owned initial data with builders before installation. The tree
+/// installs the real inline TextField; this host retains only its copied relation
+/// and owned observations. Use [`set_selection`](Self::set_selection) for pure
+/// known-ID projection. Once the inline relation exists, item/policy replacement
+/// requires the scoped composite owner rather than mutable peer-widget access.
+///
+/// Individual toggles/direct custom creation, split input and bulk actions have
+/// separate admission paths. Limits and validators are not a universal filter
+/// over every path. Popup close does not defer, repeat or revert a selection
+/// callback. Field/inline geometry follows ordinary layout and the selected
+/// display mode; no second text editor is painted by the host.
 pub struct TagInput {
-    id:                   WidgetInternalId,
-    items:                Vec<TagItem>,
-    // Committed selection (the "real" value)
-    committed_set:        HashSet<TagEntry>,
-    committed_order:      Vec<TagEntry>,
-    // Working selection (diverges during popup open)
-    working_set:          HashSet<TagEntry>,
-    working_order:        Vec<TagEntry>,
-    // Filtered item IDs (recomputed from inline_input text)
-    filtered_ids:         Vec<u64>,
-    // Popup state
-    popup_open:           bool,
-    highlighted_index:    Option<usize>, // index into filtered_ids
-    popup_scroll_row:     usize,
-    // Config
-    display_mode:         TagDisplayMode,
-    policy:               TagInputPolicy,
-    enabled:              bool,
-    max_selections:       Option<usize>,
-    placeholder:          String,
-    // Widget state
-    focused:              bool,
-    in_capture:           bool,
-    // SPEC-HAL-276A
-    tag_creation_mode:    TagCreationMode,
-    trigger_keys:         TagTriggerKeys,
-    tag_validator:        Option<fn(&str) -> bool>,
+    /// Stable host identity; the real child has its own concrete tree identity.
+    id: WidgetInternalId,
+
+    /// Owned predefined candidates, without uniqueness normalization.
+    items: Vec<TagItem>,
+
+    /// Committed membership, distinct from ordered duplicate occurrences.
+    committed_set: HashSet<TagEntry>,
+
+    /// Committed insertion-order snapshot supplied to readers and callbacks.
+    committed_order: Vec<TagEntry>,
+
+    /// Popup/command membership shadow, synchronized by each selection action.
+    working_set: HashSet<TagEntry>,
+
+    /// Popup/command order shadow used while the popup is open.
+    working_order: Vec<TagEntry>,
+
+    /// Group-sorted filtered candidate IDs, separate from display-header rows.
+    filtered_ids: Vec<u64>,
+
+    /// Whether the host's ordinary selection popup is open.
+    popup_open: bool,
+
+    /// Highlighted candidate index, not a group-aware display-row index.
+    highlighted_index: Option<usize>, // index into filtered_ids
+
+    /// Current popup row offset used by the existing paint/input paths.
+    popup_scroll_row: usize,
+
+    /// Configured chips, count or summary presentation.
+    display_mode: TagDisplayMode,
+
+    /// Operation policy, independent of effective availability.
+    policy: TagInputPolicy,
+
+    /// Host availability value applied through the existing tree policy owner.
+    enabled: bool,
+
+    /// Optional membership-count bound used by individual addition paths.
+    max_selections: Option<usize>,
+
+    /// Owned closed/empty placeholder caption.
+    placeholder: String,
+
+    /// Local focus fact; capture exit remains a separate lifecycle notification.
+    focused: bool,
+
+    /// Local host capture fact used to classify composite tag commands.
+    in_capture: bool,
+
+    /// Stored popup/inline and unmatched-entry mode.
+    tag_creation_mode: TagCreationMode,
+
+    /// Stored key/text delimiter switches with path-specific consumption.
+    trigger_keys: TagTriggerKeys,
+
+    /// Capture-free function pointer used by direct custom-tag validation.
+    tag_validator: Option<fn(&str) -> bool>,
+
+    /// Whether custom creation may append an already-present ordered value.
     allow_duplicate_tags: bool,
-    // Callbacks
-    on_change:            Option<Box<dyn FnMut(&[TagEntry])>>,
-    // Cached layout
-    control_height:       f32,
-    last_layout_width:    f32,
-    affordance_width:     f32,
-    // Scrollbar
-    scrollbar_v:          ScrollbarV,
-    // Chip rects for × hit-testing (rebuilt each paint)
-    chip_rects:           Cell<Vec<ChipRect>>,
-    /// Inline text field — used for all modes when captured.
-    inline_input:         CompositeEditorState,
-    inline_span:          Option<(f32, f32)>,
-    inline_cursor_rect:   Option<RectF>,
-    visible_chip_count:   usize,
-    overflow_badge_span:  Option<(f32, f32)>,
-    inline_layout_dirty:  bool,
-    /// Ghost completion suffix from highlighted item (visual only).
-    ghost_completion:     Option<String>,
-    ghost_source:         Option<(Option<u64>, Option<u64>, String)>,
-    /// Validation error state (border turns red).
-    validation_error:     bool,
-    /// Chip flash animation: (entry, start_ms).
-    chip_flash:           Option<(TagEntry, u64)>,
-    /// Last frame time for chip flash timing.
-    last_frame_ms:        u64,
-    /// Number of items above which Select All / Clear All appear.
+
+    /// Owned callback invoked with the current committed ordered slice.
+    on_change: Option<Box<dyn FnMut(&[TagEntry])>>,
+
+    /// Last control height from ordinary layout, in logical units.
+    control_height: f32,
+
+    /// Last control width used by host and popup hit regions.
+    last_layout_width: f32,
+
+    /// Layout-reserved width for dropdown and optional bulk affordances.
+    affordance_width: f32,
+
+    /// Existing vertical scrollbar drag/hover model for the popup.
+    scrollbar_v: ScrollbarV,
+
+    /// Paint-prepared widget-local close hit regions; no child-widget references.
+    chip_rects: Cell<Vec<ChipRect>>,
+
+    /// Copied composite relation, initial props and owned text observations.
+    inline_input: CompositeEditorState,
+
+    /// Layout-owned inline start/width when that presentation is visible.
+    inline_span: Option<(f32, f32)>,
+
+    /// Layout-owned local text-cursor region, distinct from the host shell.
+    inline_cursor_rect: Option<RectF>,
+
+    /// Number of ordered chips admitted by the last layout.
+    visible_chip_count: usize,
+
+    /// Layout-owned start/width of the overflow-count badge.
+    overflow_badge_span: Option<(f32, f32)>,
+
+    /// Host layout demand; ordinary layout clears it after recomputing spans.
+    inline_layout_dirty: bool,
+
+    /// Visual-only suffix associated with the current highlighted source.
+    ghost_completion: Option<String>,
+
+    /// Observed document revision, candidate ID and label qualifying the ghost source.
+    ghost_source: Option<(Option<u64>, Option<u64>, String)>,
+
+    /// Host validation signal consumed by the ordinary chrome recipe.
+    validation_error: bool,
+
+    /// Duplicate feedback entry and its last-event-based start timestamp.
+    chip_flash: Option<(TagEntry, u64)>,
+
+    /// Latest event-time sample used for flash start/retirement; not an Update clock.
+    last_frame_ms: u64,
+
+    /// Configured item-count threshold for the two Full-policy bulk icons.
     select_all_threshold: usize,
-    /// Cached popup display rows (items + group headers).
-    popup_rows:           Vec<PopupRow>,
-    /// Affordance icon hover state.
-    hovered_icon:         Option<AffordanceIcon>,
-    /// Affordance icon press state.
-    pressed_icon:         Option<AffordanceIcon>,
-    /// Which chip's × close button is hovered (by entry).
-    hovered_close:        Option<TagEntry>,
+
+    /// Group-aware popup display rows, including noninteractive headers.
+    popup_rows: Vec<PopupRow>,
+
+    /// Hovered host affordance.
+    hovered_icon: Option<AffordanceIcon>,
+
+    /// Pressed host affordance, cleared by its normal terminal owners.
+    pressed_icon: Option<AffordanceIcon>,
+
+    /// Entry whose close region is currently hovered.
+    hovered_close: Option<TagEntry>,
 }
 
+/// Closed host continuation within the engine's original composite dispatch.
 pub(crate) enum CompositeTagContinuation {
+    /// Finish entry after the real child has been seeded and observed.
     Entry,
+
+    /// Finish retirement without requiring another live text observation.
     Retire {
+        /// Final handled disposition of the originating lifecycle/key path.
         handled: bool,
     },
+
+    /// Apply a host key command after current observation/activity.
     Key {
+        /// Original key classification, without a second event dispatch.
         code: KeyCode,
     },
+
+    /// Consume an ordinary delegated input reply and its narrow host follow-up.
     Input {
-        refilter:         bool,
+        /// Rebuild popup filtering/ghost from the accepted observation.
+        refilter: bool,
+
+        /// Clear the host validation signal after accepted ordinary input.
         clear_validation: bool,
-        force_handled:    bool,
+
+        /// Preserve a handled host disposition even when the child did no edit.
+        force_handled: bool,
     },
+
+    /// Finish the named post-command child clear without replaying selection.
     Clear {
+        /// Refilter after the accepted clear.
         refilter: bool,
-        emitted:  bool,
+
+        /// Retained earlier-emission flag, not consulted by this continuation.
+        emitted: bool,
     },
+
+    /// Attempt direct custom creation before an optional final clear.
     Create {
+        /// Refilter after the final child clear when requested.
         refilter: bool,
     },
+
+    /// Process one owned multi-character text payload through the bulk path.
     Split {
+        /// Original text used for configured delimiter splitting.
         text: String,
     },
 }
 
 impl TagInput {
-    /// Select shared text-entry presentation before mounting this control.
+    /// Selects the real inline child's shared text presentation before binding.
+    ///
+    /// Changes only owned construction props; it creates no child widget or
+    /// active editing session.
+    ///
+    /// # Panics
+    /// Panics if the inline composite relation has already been registered.
     pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
         self.inline_input
             .set_initial_motion(enabled)
             .expect("composite presentation is a construction property");
         self
     }
+
+    /// Copies construction props and selects the ordinary input-chrome child palette.
     pub(crate) fn composite_seed(&self) -> CompositeEditorSeed {
         let mut seed = self.inline_input.construction_seed();
         seed.palette = crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
         seed
     }
+
+    /// Borrows only the copied opaque relation handle, never child widget state.
     pub(crate) fn composite_id(&self) -> Option<&CompositeEditorId> {
         self.inline_input.id.as_ref()
     }
+
+    /// Registers the one copied host/child relation without replacing an existing binding.
     pub(crate) fn composite_bind(&mut self, id: CompositeEditorId, child: NodeId) -> bool {
         self.inline_input.bind(id, child)
     }
+
+    /// Admits active text delegation only for local capture, interaction policy and a real inline span.
     pub(crate) fn composite_active(&self) -> bool {
         self.in_capture && self.can_interact() && self.inline_span.is_some()
     }
+
+    /// Reports whether enabled layout currently exposes an inline span.
     pub(crate) fn composite_visible(&self) -> bool {
         self.enabled && self.inline_span.is_some()
     }
+
+    /// Supplies the child operation's existing enabled policy; read-only is not synthesized here.
     pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
         crate::core::text_edit_policy::TextEditPolicy {
             enabled:   self.can_interact(),
             read_only: false,
         }
     }
+
+    /// Absorbs an exact owned reply and requalifies an existing ghost source when applied.
     pub(crate) fn composite_observe(&mut self, reply: &CompositeEditReply) -> bool {
         let applied = self.inline_input.absorb(reply);
+
         if applied && self.ghost_completion.is_some() {
             self.set_ghost_completion(self.ghost_completion.clone());
         }
+
         applied
     }
+
+    /// Reads the host's presentation-source revision without changing editor state.
     pub(crate) fn composite_presentation_revision(&self) -> u64 {
         self.inline_input.presentation_revision()
     }
+
+    /// Associates a ghost suffix with the observed document revision and highlighted candidate.
     fn set_ghost_completion(&mut self, ghost: Option<String>) {
         let source = ghost.as_ref().map(|_| {
             let id = self.highlighted_index.and_then(|index| self.filtered_ids.get(index)).copied();
@@ -294,30 +527,41 @@ impl TagInput {
                 .unwrap_or_default();
             (self.inline_input.snapshot.as_ref().map(|snapshot| snapshot.revision), id, label)
         });
+
         if self.ghost_completion != ghost || self.ghost_source != source {
             self.inline_input.change_presentation_source();
             self.ghost_completion = ghost;
             self.ghost_source = source;
         }
     }
+
+    /// Applies an owner-admitted item replacement and refilters the owned observation.
     pub(crate) fn composite_set_items(&mut self, items: Vec<TagItem>) {
         self.items = items;
         self.refilter_from_input();
     }
+
+    /// Applies an owner-admitted policy, closes the popup and refilters without a selection callback.
     pub(crate) fn composite_set_policy(&mut self, policy: TagInputPolicy) {
         self.policy = policy;
         self.popup_open = false;
         self.refilter_from_input();
     }
+
+    /// Stages one closed request for the current composite dispatch and reports admission.
     fn request_inline(&self, cx: &mut EventContext, operation: CompositeEditOperation, continuation: CompositeTagContinuation) -> bool {
         cx.request_composite_edit(operation, CompositeHostContinuation::Tag(continuation)).is_ok()
     }
+
+    /// Names the post-command child clear and its final host continuation.
     fn final_clear(refilter: bool, emitted: bool) -> CompositeHostStep {
         CompositeHostStep::Final {
             operation:    CompositeEditOperation::ClearAfterTagCommand,
             continuation: CompositeHostContinuation::Tag(CompositeTagContinuation::Clear { refilter, emitted }),
         }
     }
+
+    /// Names forwarding of the engine's original current input and its host follow-up.
     fn final_input(refilter: bool, force_handled: bool) -> CompositeHostStep {
         CompositeHostStep::Final {
             operation:    CompositeEditOperation::ForwardCurrentInput,
@@ -328,16 +572,26 @@ impl TagInput {
             }),
         }
     }
+
+    /// Consumes an owned composite reply before the selected host action.
+    ///
+    /// Retirement terminates directly. Other continuations require an enabled host
+    /// and accepted current observation. Split input adds through its existing bulk
+    /// path, publishes once, then requests the named child clear.
     pub(crate) fn resume_composite(&mut self, cx: &mut EventContext, continuation: CompositeTagContinuation, reply: CompositeEditReply) -> CompositeHostStep {
+        // Retirement terminates directly; other stages need an enabled host and current owned reply.
         if let CompositeTagContinuation::Retire { handled } = continuation {
             return CompositeHostStep::Done { handled };
         }
+
         if !self.enabled {
             return CompositeHostStep::Done { handled: false };
         }
+
         if !self.composite_observe(&reply) {
             return CompositeHostStep::Done { handled: reply.handled };
         }
+
         match continuation {
             CompositeTagContinuation::Entry => {
                 if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
@@ -379,11 +633,13 @@ impl TagInput {
                     if self.trigger_keys.comma { ',' } else { '\0' },
                     if self.trigger_keys.tab { '\t' } else { '\0' },
                 ];
+
                 for segment in text.split(|c| delimiters.contains(&c)) {
                     let trimmed = segment.trim();
                     if trimmed.is_empty() {
                         continue;
                     }
+
                     if let Some(item) = self.items.iter().find(|item| item.label.eq_ignore_ascii_case(trimmed) && item.enabled) {
                         let entry = TagEntry::Item(item.id);
                         if !self.working_set.contains(&entry) {
@@ -398,15 +654,18 @@ impl TagInput {
                         }
                     }
                 }
+
                 self.committed_set = self.working_set.clone();
                 self.committed_order = self.working_order.clone();
                 self.fire_on_change();
+
                 Self::final_clear(true, true)
             }
             CompositeTagContinuation::Retire { .. } => unreachable!(),
         }
     }
 
+    /// Classifies host keys after current child observation/activity, without redispatch.
     fn resume_inline_key(&mut self, cx: &mut EventContext, code: KeyCode) -> CompositeHostStep {
         match code {
             KeyCode::Enter => self.handle_enter(cx),
@@ -414,6 +673,7 @@ impl TagInput {
                 if self.popup_open {
                     self.close_popup_commit();
                 }
+
                 CompositeHostStep::Final {
                     operation:    CompositeEditOperation::RetireDelegation,
                     continuation: CompositeHostContinuation::Tag(CompositeTagContinuation::Retire { handled: false }),
@@ -427,6 +687,7 @@ impl TagInput {
                 } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
                     self.open_popup();
                 }
+
                 CompositeHostStep::Done { handled: true }
             }
             KeyCode::Up => {
@@ -445,6 +706,7 @@ impl TagInput {
                         self.ensure_highlight_visible();
                     }
                 }
+
                 CompositeHostStep::Done { handled: true }
             }
             KeyCode::Backspace if self.inline_input.text().is_empty() => CompositeHostStep::Done { handled: true },
@@ -465,6 +727,11 @@ impl TagInput {
             _ => Self::final_input(false, false),
         }
     }
+
+    /// Constructs an empty enabled host with owned initial props and no child widget.
+    ///
+    /// Uses the defaults described on [`TagInput`]. Installation of the real inline
+    /// TextField belongs to the ordinary tree construction owner.
     pub fn new() -> Self {
         Self {
             id:                   WidgetInternalId::new(),
@@ -515,12 +782,21 @@ impl TagInput {
 
     // ── Builders ──
 
+    /// Replaces initial candidates and refilters the host's current owned query.
+    ///
+    /// Call before [`with_selection`](Self::with_selection) so its IDs resolve against
+    /// this list. Existing selection is not pruned or normalized by this builder.
     pub fn with_items(mut self, items: Vec<TagItem>) -> Self {
         self.items = items;
         self.refilter_from_input();
         self
     }
 
+    /// Seeds known predefined IDs in first-occurrence order, without a callback.
+    ///
+    /// Drops unknown/duplicate IDs, permits known disabled items and ignores the
+    /// user-selection maximum. Replaces committed/working membership and order;
+    /// custom entries cannot be supplied through this item-ID API.
     pub fn with_selection(mut self, ids: &[u64]) -> Self {
         (self.committed_set, self.committed_order) = self.normalized_selection(ids);
         self.working_set = self.committed_set.clone();
@@ -528,24 +804,34 @@ impl TagInput {
         self
     }
 
+    /// Builds known-ID membership and first-occurrence order without enabled/max filtering.
     fn normalized_selection(&self, ids: &[u64]) -> (HashSet<TagEntry>, Vec<TagEntry>) {
         let mut selected = HashSet::new();
         let mut order = Vec::new();
+
         for &id in ids {
             let entry = TagEntry::Item(id);
             if self.items.iter().any(|it| it.id == id) && selected.insert(entry.clone()) {
                 order.push(entry);
             }
         }
+
         (selected, order)
     }
 
-    /// Project known item IDs without an edit or callback (HAL-276 §24).
-    /// Uses construction normalization, including disabled IDs and first-occurrence
-    /// order. Equal order has no effects. This pure-host property preserves the
-    /// registered inline editor, query, popup and all interaction authority.
+    /// Replaces selection with known item IDs without an edit or callback.
+    ///
+    /// Keeps first-occurrence order, drops unknown/duplicate IDs, permits disabled
+    /// known items and applies no user-selection maximum. Equal normalized order
+    /// returns false without changing state or invalidation.
+    ///
+    /// A change replaces committed/working membership and order together, marks
+    /// inline layout dirty, reports layout invalidation and returns true. The
+    /// registered child, query, history, popup and interaction state are preserved;
+    /// no refilter or child operation runs.
     pub fn set_selection(&mut self, ids: &[u64], invalidation: &mut WidgetInvalidation) -> bool {
         let (selected, order) = self.normalized_selection(ids);
+
         if order == self.committed_order {
             return false;
         }
@@ -556,37 +842,47 @@ impl TagInput {
         self.working_order = self.committed_order.clone();
         self.inline_layout_dirty = true;
         invalidation.invalidate_layout();
+
         true
     }
 
+    /// Stores the initial operation policy without running a mounted property transaction.
     pub fn with_policy(mut self, policy: TagInputPolicy) -> Self {
         self.policy = policy;
         self
     }
 
-    /// Configure availability before mounting, independently of the operation policy.
-    /// Mounted changes use `WidgetTree::request_widget_enabled`.
+    /// Stores initial availability independently of the operation policy.
+    ///
+    /// Mounted changes use the owning tree's
+    /// [enabled request](crate::core::widget_tree::WidgetTree::request_widget_enabled),
+    /// which retains ordinary interaction/session retirement.
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
+    /// Reads this host's applied availability value, independently of operation policy.
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    /// Applies availability and clears local transients on disable; engine domains remain external.
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
         self.enabled = enabled;
+
         if enabled {
             self.inline_layout_dirty |= self.shows_inline_input();
             return;
         }
+
         self.inline_layout_dirty |= self.inline_span.is_some();
         self.focused = false;
         self.in_capture = false;
         if self.popup_open {
             self.close_popup_commit();
         }
+
         self.scrollbar_v.end_drag();
         self.set_ghost_completion(None);
         self.validation_error = false;
@@ -596,41 +892,69 @@ impl TagInput {
         self.hovered_close = None;
     }
 
+    /// Selects chips, count or summary presentation for ordinary layout/paint.
     pub fn with_display_mode(mut self, mode: TagDisplayMode) -> Self {
         self.display_mode = mode;
         self
     }
 
+    /// Stores a membership-count bound for individual additions.
+    ///
+    /// Individual item toggles and direct custom creation check it; it does not prune
+    /// existing values or constrain ID projection, Select All or split-input paths.
+    /// Repeated ordered custom entries and unique membership are different counts.
     pub fn with_max_selections(mut self, max: usize) -> Self {
         self.max_selections = Some(max);
         self
     }
 
+    /// Copies the caption used when the existing empty/closed placeholder condition holds.
     pub fn with_placeholder(mut self, text: &str) -> Self {
         self.placeholder = text.to_string();
         self
     }
 
+    /// Installs an owned callback receiving the complete committed ordered slice.
+    ///
+    /// User actions publish immediately; Enter/create/split callbacks occur before
+    /// the named child clear and any final refilter. Bulk helpers can notify even if
+    /// membership was already unchanged. Programmatic ID projection and popup close
+    /// do not invoke this callback. Copy entries if they must outlive the borrowed slice.
     pub fn on_change(mut self, cb: impl FnMut(&[TagEntry]) + 'static) -> Self {
         self.on_change = Some(Box::new(cb));
         self
     }
 
+    /// Stores the popup/inline and unmatched-entry mode without clearing items or selection.
     pub fn with_tag_creation(mut self, mode: TagCreationMode) -> Self {
         self.tag_creation_mode = mode;
         self
     }
 
+    /// Stores path-specific trigger preferences without changing current input ownership.
+    ///
+    /// See [`TagTriggerKeys`] for the distinction between text delimiters and the
+    /// current Enter/Tab key handlers.
     pub fn with_trigger_keys(mut self, keys: TagTriggerKeys) -> Self {
         self.trigger_keys = keys;
         self
     }
 
+    /// Installs a capture-free `fn(&str) -> bool` for direct custom-tag creation.
+    ///
+    /// The direct path trims first; false retains the draft and sets the host error
+    /// signal. The split-input path does not call this validator. Capturing closures
+    /// cannot be stored in this function-pointer slot.
     pub fn with_tag_validator(mut self, f: fn(&str) -> bool) -> Self {
         self.tag_validator = Some(f);
         self
     }
 
+    /// Allows repeated equal custom values in ordered creation/split output when true.
+    ///
+    /// Membership remains a set; counts and limits therefore need not match ordered
+    /// length. Closing a matching chip removes all equal ordered occurrences. The
+    /// predefined-item normalization rules are unchanged.
     pub fn with_allow_duplicate_tags(mut self, allow: bool) -> Self {
         self.allow_duplicate_tags = allow;
         self
@@ -638,24 +962,48 @@ impl TagInput {
 
     // ── Setters ──
 
+    /// Replaces candidates before the inline composite relation has been registered.
+    ///
+    /// On success, refilters the owned query without pruning selection or emitting a
+    /// selection callback. Once the relation exists, returns
+    /// [`CompositeEditOutcome::OwnerContextRequired`] before changing state.
+    ///
+    /// Mounted callers use
+    /// [`CompositeEditorOwnerContext::set_tag_items`](crate::core::composite_text_edit::CompositeEditorOwnerContext::set_tag_items)
+    /// inside [`ScreenContext::with_composite_editors`](crate::core::app::ScreenContext::with_composite_editors)
+    /// at its admitted post-route flush boundary, with the exact current relation.
     pub fn set_items(&mut self, items: Vec<TagItem>) -> Result<(), CompositeEditOutcome> {
         if self.inline_input.id.is_some() {
             return Err(CompositeEditOutcome::OwnerContextRequired);
         }
+
         self.composite_set_items(items);
+
         Ok(())
     }
 
+    /// Sets policy, closes the popup and refilters before inline relation registration.
+    ///
+    /// Once the relation exists, returns [`CompositeEditOutcome::OwnerContextRequired`]
+    /// before mutation. Mounted callers use
+    /// [`CompositeEditorOwnerContext::set_tag_policy`](crate::core::composite_text_edit::CompositeEditorOwnerContext::set_tag_policy)
+    /// inside [`ScreenContext::with_composite_editors`](crate::core::app::ScreenContext::with_composite_editors);
+    /// that owner retains current-relation checks and delegation retirement.
     pub fn set_policy(&mut self, policy: TagInputPolicy) -> Result<(), CompositeEditOutcome> {
         if self.inline_input.id.is_some() {
             return Err(CompositeEditOutcome::OwnerContextRequired);
         }
+
         self.composite_set_policy(policy);
+
         Ok(())
     }
 
     // ── Selection API ──
 
+    /// Allocates predefined item IDs from committed order, omitting every custom entry.
+    ///
+    /// Performs no sorting, callback, refilter or text-child operation.
     pub fn committed_ids(&self) -> Vec<u64> {
         self.committed_order
             .iter()
@@ -663,17 +1011,21 @@ impl TagInput {
             .collect()
     }
 
+    /// Borrows the complete committed ordered selection, including custom entries.
+    ///
+    /// Does not allocate or deduplicate repeated ordered custom values.
     pub fn committed_entries(&self) -> &[TagEntry] {
         &self.committed_order
     }
 
     // ── Internal ──
 
+    /// Creates owned left-aligned/unrestricted initial props, not a TextField widget.
     fn make_inline_input() -> CompositeEditorState {
         CompositeEditorState::new(TextAlign::Left, CompositeEditorFilter::Any)
     }
 
-    /// Refilter popup items based on inline input text.
+    /// Rebuilds filter, group rows, highlight and source-associated ghost from owned text.
     fn refilter_from_input(&mut self) {
         self.inline_layout_dirty = true;
         let query = self.inline_input.text().to_lowercase();
@@ -682,6 +1034,7 @@ impl TagInput {
         } else {
             self.items.iter().filter(|i| i.label.to_lowercase().contains(&query)).map(|i| i.id).collect()
         };
+
         // Sort by group
         let items_ref = &self.items;
         self.filtered_ids.sort_by(|a, b| {
@@ -689,8 +1042,10 @@ impl TagInput {
             let gb = items_ref.iter().find(|it| it.id == *b).and_then(|it| it.group.as_deref());
             ga.cmp(&gb)
         });
+
         // Rebuild popup display rows
         self.popup_rows = self.build_popup_rows();
+
         // Reset highlight to first enabled match
         self.highlighted_index = None;
         for (i, &id) in self.filtered_ids.iter().enumerate() {
@@ -701,7 +1056,9 @@ impl TagInput {
                 }
             }
         }
+
         self.recompute_ghost();
+
         // Clamp scroll
         let max = self.max_scroll_row();
         if self.popup_scroll_row > max {
@@ -709,12 +1066,14 @@ impl TagInput {
         }
     }
 
+    /// Projects a case-insensitive prefix suffix from the highlighted source without editing text.
     fn recompute_ghost(&mut self) {
         let query = self.inline_input.text();
         if query.is_empty() {
             self.set_ghost_completion(None);
             return;
         }
+
         if let Some(idx) = self.highlighted_index {
             if idx < self.filtered_ids.len() {
                 let id = self.filtered_ids[idx];
@@ -727,11 +1086,14 @@ impl TagInput {
                 }
             }
         }
+
         self.set_ghost_completion(None);
     }
 
+    /// Toggles one item and publishes immediately; enabled/max checks apply to additions.
     fn toggle_item(&mut self, id: u64) -> bool {
         let entry = TagEntry::Item(id);
+
         if self.working_set.contains(&entry) {
             self.working_set.remove(&entry);
             self.working_order.retain(|x| *x != entry);
@@ -741,6 +1103,7 @@ impl TagInput {
                     return false;
                 }
             }
+
             if let Some(item) = self.items.iter().find(|it| it.id == id) {
                 if !item.enabled {
                     return false;
@@ -749,13 +1112,16 @@ impl TagInput {
             self.working_set.insert(entry.clone());
             self.working_order.push(entry);
         }
+
         // Immediate commit — each toggle is an explicit user action
         self.committed_set = self.working_set.clone();
         self.committed_order = self.working_order.clone();
         self.fire_on_change();
+
         true
     }
 
+    /// Removes all equal ordered occurrences and synchronizes membership before notifying.
     fn remove_chip(&mut self, entry: &TagEntry) {
         self.committed_set.remove(entry);
         self.committed_order.retain(|x| x != entry);
@@ -764,6 +1130,7 @@ impl TagInput {
         self.fire_on_change();
     }
 
+    /// Marks host layout demand and notifies with the current committed ordered slice.
     fn fire_on_change(&mut self) {
         self.inline_layout_dirty = true;
         if let Some(ref mut cb) = self.on_change {
@@ -771,13 +1138,17 @@ impl TagInput {
         }
     }
 
+    /// Opens an enabled permitted list popup, cloning the already committed selection.
     fn open_popup(&mut self) {
+        // An open list needs enabled list-mode and a permitted operation policy.
         if !self.enabled || self.tag_creation_mode == TagCreationMode::FreeFormOnly {
             return;
         }
+
         if matches!(self.policy, TagInputPolicy::Locked | TagInputPolicy::ReadOnly) {
             return;
         }
+
         self.working_set = self.committed_set.clone();
         self.working_order = self.committed_order.clone();
         self.refilter_from_input();
@@ -785,6 +1156,7 @@ impl TagInput {
         self.popup_scroll_row = 0;
     }
 
+    /// Closes popup presentation and ghost only; selections were already committed.
     fn close_popup_commit(&mut self) {
         self.inline_layout_dirty = true;
         // Toggle/create already committed immediately — nothing extra to commit
@@ -792,30 +1164,37 @@ impl TagInput {
         self.set_ghost_completion(None);
     }
 
+    /// Counts group-aware display rows, capped at eight.
     fn visible_rows(&self) -> usize {
         let max_rows = 8;
         self.popup_rows.len().min(max_rows)
     }
 
+    /// Derives an open popup surface when rows or nonempty query require one.
     fn popup_geometry(&self, rect: RectF) -> Option<PopupGeometry> {
         if !self.popup_open {
             return None;
         }
+
         let rows = self.visible_rows();
         if rows == 0 && self.inline_input.text().is_empty() {
             return None;
         }
+
         Some(PopupGeometry::from_rects(rect, RectF::new(rect.x, rect.bottom(), rect.width, rows.max(1) as f32 * ROW_HEIGHT)))
     }
 
+    /// Computes the existing scroll bound from filtered-item count, not header-row count.
     fn max_scroll_row(&self) -> usize {
         self.filtered_ids.len().saturating_sub(self.visible_rows())
     }
 
+    /// Adjusts popup offset around the highlighted filtered-item index.
     fn ensure_highlight_visible(&mut self) {
         let Some(idx) = self.highlighted_index else {
             return;
         };
+
         let visible = self.visible_rows();
         if idx < self.popup_scroll_row {
             self.popup_scroll_row = idx;
@@ -824,10 +1203,12 @@ impl TagInput {
         }
     }
 
+    /// Moves forward to an enabled filtered item, without wrapping at the end.
     fn highlight_next_enabled(&mut self) {
         if self.filtered_ids.is_empty() {
             return;
         }
+
         let start = self.highlighted_index.map(|i| i + 1).unwrap_or(0);
         for i in start..self.filtered_ids.len() {
             let id = self.filtered_ids[i];
@@ -840,6 +1221,7 @@ impl TagInput {
         }
     }
 
+    /// Moves backward to an enabled filtered item, without wrapping at the start.
     fn highlight_prev_enabled(&mut self) {
         if self.filtered_ids.is_empty() {
             return;
@@ -848,6 +1230,7 @@ impl TagInput {
             Some(0) | None => return,
             Some(i) => i - 1,
         };
+
         for i in (0..=start).rev() {
             let id = self.filtered_ids[i];
             if let Some(item) = self.items.iter().find(|it| it.id == id) {
@@ -859,27 +1242,32 @@ impl TagInput {
         }
     }
 
+    /// Maps a local display-row hit back to a filtered-item index; headers return none.
     fn popup_row_hit(&self, local_x: f32, local_y: f32) -> Option<usize> {
         let popup_top = self.control_height;
         let popup_bottom = popup_top + self.visible_rows() as f32 * ROW_HEIGHT;
         if !(local_x >= 0.0 && local_x < self.last_layout_width && local_y >= popup_top && local_y < popup_bottom) {
             return None;
         }
+
         let local_row = ((local_y - popup_top) / ROW_HEIGHT) as usize;
         let display_idx = self.popup_scroll_row + local_row;
         if display_idx >= self.popup_rows.len() {
             return None;
         }
+
         match &self.popup_rows[display_idx] {
             PopupRow::Item(id) => self.filtered_ids.iter().position(|fid| fid == id),
             PopupRow::GroupHeader(_) => None,
         }
     }
 
+    /// Compares filtered-item count with the visible display-row count.
     fn needs_scrollbar(&self) -> bool {
         self.filtered_ids.len() > self.visible_rows()
     }
 
+    /// Allocates an entry label, using `?` when a predefined ID is no longer present.
     fn label_for_entry(&self, entry: &TagEntry) -> String {
         match entry {
             TagEntry::Item(id) => self
@@ -892,19 +1280,27 @@ impl TagInput {
         }
     }
 
-    /// Attempt to create a Custom tag from the inline input text.
+    /// Attempts direct trimmed custom creation with validator, duplicate and membership-limit checks.
+    ///
+    /// Rejection keeps the current draft. Success publishes before the caller's
+    /// named child clear; the bulk split path does not call this helper.
     fn try_create_tag(&mut self) -> bool {
         let text = self.inline_input.text().trim().to_string();
+        // Direct creation first rejects an empty trimmed value.
         if text.is_empty() {
             return false;
         }
+
+        // Only this direct path applies the configured function-pointer validator.
         if let Some(validator) = self.tag_validator {
             if !validator(&text) {
                 self.validation_error = true;
                 return false;
             }
         }
+
         let entry = TagEntry::Custom(text);
+        // Duplicate admission uses membership; ordered output may retain repeated values when allowed.
         if !self.allow_duplicate_tags {
             let set = &self.working_set;
             if set.contains(&entry) {
@@ -912,22 +1308,26 @@ impl TagInput {
                 return false;
             }
         }
+
+        // The individual creation bound counts unique working membership.
         if let Some(max) = self.max_selections {
             if self.working_set.len() >= max {
                 return false;
             }
         }
-        // Add to both sets atomically
+
+        // Publish working and committed selections before notifying.
         self.working_set.insert(entry.clone());
         self.working_order.push(entry);
         self.committed_set = self.working_set.clone();
         self.committed_order = self.working_order.clone();
         self.fire_on_change();
         self.validation_error = false;
+
         true
     }
 
-    /// Handle Enter key — unified for all modes.
+    /// Resolves Enter against the current highlight/query, then names any required child clear.
     fn handle_enter(&mut self, cx: &mut EventContext) -> CompositeHostStep {
         let input_text = self.inline_input.text().trim().to_string();
 
@@ -939,6 +1339,7 @@ impl TagInput {
             } else {
                 false
             };
+
             return Self::final_clear(true, emitted);
         } else if !input_text.is_empty() {
             // No highlight — check case-insensitive exact match against items
@@ -955,21 +1356,25 @@ impl TagInput {
                 if self.try_create_tag() {
                     return Self::final_clear(true, true);
                 }
+
                 self.refilter_from_input();
             }
         } else {
-            // Empty input → close and commit
+            // Empty input closes popup presentation; selection was already committed.
             if self.popup_open {
                 self.close_popup_commit();
             }
             cx.release_keyboard_capture();
         }
+
         CompositeHostStep::Done { handled: true }
     }
 
+    /// Builds ordered popup item/header rows from the group-sorted filtered IDs.
     fn build_popup_rows(&self) -> Vec<PopupRow> {
         let mut rows = Vec::new();
         let mut last_group: Option<&str> = None;
+
         for &id in &self.filtered_ids {
             if let Some(item) = self.items.iter().find(|it| it.id == id) {
                 let current_group = item.group.as_deref();
@@ -980,13 +1385,16 @@ impl TagInput {
                 rows.push(PopupRow::Item(id));
             }
         }
+
         rows
     }
 
+    /// Admits bulk icons only above the item threshold, in Full and non-FreeForm mode.
     fn show_action_icons(&self) -> bool {
         self.items.len() > self.select_all_threshold && matches!(self.policy, TagInputPolicy::Full) && self.tag_creation_mode != TagCreationMode::FreeFormOnly
     }
 
+    /// Adds all enabled predefined items through the bulk path, then notifies once.
     fn select_all_enabled(&mut self) {
         for item in &self.items {
             if item.enabled {
@@ -997,11 +1405,13 @@ impl TagInput {
                 }
             }
         }
+
         self.committed_set = self.working_set.clone();
         self.committed_order = self.working_order.clone();
         self.fire_on_change();
     }
 
+    /// Removes all predefined entries, retaining custom order, then notifies once.
     fn clear_all(&mut self) {
         // Remove only Item entries (preserve Custom tags)
         self.working_order.retain(|e| matches!(e, TagEntry::Custom(_)));
@@ -1011,13 +1421,17 @@ impl TagInput {
         self.fire_on_change();
     }
 
+    /// Tests the cached control-height and right-side affordance regions.
     fn hit_test_affordance(&self, local_x: f32, local_y: f32) -> Option<AffordanceIcon> {
+        // Affordances require the control band and a mode that exposes them.
         if local_y < 0.0 || local_y >= self.control_height {
             return None;
         }
+
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
             return None;
         }
+
         let aff_right = self.last_layout_width;
         let icon_slot = 22.0;
 
@@ -1038,37 +1452,50 @@ impl TagInput {
             if local_x >= clr_start && local_x < clr_start + icon_slot {
                 return Some(AffordanceIcon::ClearAll);
             }
+
             let sel_start = aff_right - combo_aw - icon_slot * 2.0;
             if local_x >= sel_start && local_x < sel_start + icon_slot {
                 return Some(AffordanceIcon::SelectAll);
             }
         }
+
         None
     }
 
+    /// Combines the enabled flag with Full/ToggleOnly interaction admission.
     fn can_interact(&self) -> bool {
         self.enabled && matches!(self.policy, TagInputPolicy::Full | TagInputPolicy::ToggleOnly)
     }
 
+    /// Selects inline presentation from enabled/capture/mode/query facts.
     fn shows_inline_input(&self) -> bool {
         self.enabled && (self.in_capture || self.tag_creation_mode != TagCreationMode::SelectOnly || !self.inline_input.text().is_empty())
     }
 
+    /// Selects placeholder presentation only for an empty selection under its current mode.
     fn shows_placeholder(&self, selection_empty: bool) -> bool {
         selection_empty && (!self.enabled || (!self.in_capture && self.tag_creation_mode == TagCreationMode::SelectOnly))
     }
 }
 
 impl WidgetDowncast for TagInput {
+    /// Provides immutable downcasting to the tag-selection host.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Provides mutable downcasting without borrowing the registered text child.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for TagInput {
+    /// Computes shell/chip/overflow regions and lays out the real inline child by relation.
+    ///
+    /// An explicit inline span is prepared only in Chips under the current placeholder
+    /// and input conditions. Without a span, the existing child layout uses the host
+    /// width. Clears host layout demand and synchronizes scrollbar metrics.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let tf = &cx.theme.geometry.text_field;
         let size = constraints.constrain(Size::new(constraints.max_width, tf.height));
@@ -1087,10 +1514,12 @@ impl Widget for TagInput {
         let selection = if self.popup_open { &self.working_order } else { &self.committed_order };
         let placeholder = self.shows_placeholder(selection.is_empty());
         let show_inline = self.shows_inline_input();
+
         self.inline_span = None;
         self.inline_cursor_rect = None;
         self.visible_chip_count = 0;
         self.overflow_badge_span = None;
+
         if self.display_mode == TagDisplayMode::Chips && !placeholder {
             let ms = &cx.theme.geometry.tag_input;
             let padding = cx.theme.geometry.text_field.padding_x;
@@ -1108,6 +1537,7 @@ impl Widget for TagInput {
             let mut chip_x = padding;
             let mut chip_end = 0.0;
             let mut count = 0;
+
             for entry in selection {
                 let label = self.label_for_entry(entry);
                 let width = cx.text_engine.shape(&label, cx.theme.typography.font_size).width + ms.chip_padding_x * 2.0 + ms.chip_close_size;
@@ -1116,10 +1546,12 @@ impl Widget for TagInput {
                 if chip_x + width + reserve > max_x {
                     break;
                 }
+
                 chip_end = chip_x + width;
                 chip_x = chip_end + ms.chip_gap;
                 count += 1;
             }
+
             self.visible_chip_count = count;
             if count < selection.len() {
                 let width = cx
@@ -1131,15 +1563,17 @@ impl Widget for TagInput {
                 chip_end = chip_x + width;
                 chip_x = chip_end + ms.chip_gap;
             }
+
             if show_inline {
                 let start = if selection.is_empty() { 0.0 } else { (chip_x - padding).max(chip_end).min(right) };
                 self.inline_span = Some((start, (right - start).max(0.0)));
                 self.inline_cursor_rect = Some(RectF::new(start, 0.0, (right - start).max(0.0), self.control_height));
             }
         }
+
         self.inline_layout_dirty = false;
 
-        // Always layout inline_input
+        // Lay out the tree-owned child even when no active inline span exists.
         let (start, width) = self.inline_span.unwrap_or((0.0, size.width));
         self.inline_input
             .layout(cx, Constraints::tight(Size::new(width, self.control_height)), start, 0.0);
@@ -1153,6 +1587,10 @@ impl Widget for TagInput {
         LayoutResult::fit(size)
     }
 
+    /// Paints the host shell, ordered selection, ghost suffix and affordances.
+    ///
+    /// Uses current qualified standalone/cell presentation and layout-prepared regions.
+    /// The real child text/caret is painted by normal traversal, not by this callback.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let t = cx.theme;
         let ms = &t.geometry.tag_input;
@@ -1179,6 +1617,7 @@ impl Widget for TagInput {
         } else {
             style.chrome.fill.unwrap_or(t.colors.surfaces.content)
         };
+
         let body_radius = ms.radius.min(rect.width.max(0.0) * 0.5).min(rect.height.max(0.0) * 0.5);
         let edge = style.chrome.border_width.min(rect.width.max(0.0) * 0.5).min(rect.height.max(0.0) * 0.5);
         let inset = (edge + cx.one_px()).min(rect.width.max(0.0) * 0.5).min(rect.height.max(0.0) * 0.5);
@@ -1187,6 +1626,7 @@ impl Widget for TagInput {
         let recipe = (joined.is_none() && !no_match_creating && standalone)
             .then(|| t.input_surface_recipe(&style))
             .flatten();
+
         // The inline editor paints above the host face, within its own text clip.
         let shell_layer = LAYER_CONTENT;
         let face_layer = shell_layer + 2 + u32::from(recipe.is_some());
@@ -1195,6 +1635,7 @@ impl Widget for TagInput {
         let text_layer = detail_layer + 2;
         let affordance_layer = face_layer + 1;
         let affordance_feedback_layer = affordance_layer + 1;
+
         let (affordance_body, affordance_radius, foreground_cue) = if let Some(geometry) = joined {
             let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
             let edge = if cx.has_capture() || cx.has_focus_cue() {
@@ -1202,6 +1643,7 @@ impl Widget for TagInput {
             } else {
                 cx.one_px()
             };
+
             cx.scene.begin_clip(geometry.control, None);
             cx.scene.push_path(geometry.fill_outline(radius, edge), bg_color, shell_layer, None);
             cx.scene.push_stroked_path(
@@ -1214,6 +1656,7 @@ impl Widget for TagInput {
                 shell_layer + 1,
                 None,
             );
+
             let inner_edge = if self.validation_error { cx.one_px() } else { 0.0 };
             if inner_edge > 0.0 {
                 cx.scene.push_stroked_path(
@@ -1227,6 +1670,7 @@ impl Widget for TagInput {
                     None,
                 );
             }
+
             if let Some(divider) = geometry.input_divider(edge + inner_edge, cx.one_px()) {
                 let mut path = Path::new();
                 path.move_to(divider.x, divider.y);
@@ -1262,13 +1706,16 @@ impl Widget for TagInput {
             let corners = RoundedCorners::uniform(radius);
             let face = inset_rect(inset);
             let face_radius = (radius - inset).max(0.0);
+
             cx.scene.push_rounded_rect(bounds, style.chrome.border_color, corners, shell_layer, None);
             cx.scene
                 .push_rounded_rect(inset_rect(edge), style.inner_edge, RoundedCorners::uniform((radius - edge).max(0.0)), shell_layer + 1, None);
             cx.scene
                 .push_rounded_rect(face, bg_color, RoundedCorners::uniform(face_radius), face_layer, None);
+
             (face, face_radius, emphasized.then_some((bounds, corners, edge)))
         };
+
         if aw > 0.0 {
             let body = affordance_body;
             let left = (rect.right() - aw).max(body.x);
@@ -1326,6 +1773,7 @@ impl Widget for TagInput {
                             .map_or(false, |(fe, start)| *fe == *entry && cx.frame_time_ms() - start < 200);
                         let chip_radius = ms.chip_radius.max(0.0).min(chip_h * 0.5);
                         let raised_chip = chip_recipe.as_ref().filter(|_| !flash_active);
+
                         if let Some(recipe) = raised_chip {
                             let scale = cx.scale_factor;
                             let left = snap_to_physical(chip_rect.x, scale);
@@ -1333,6 +1781,7 @@ impl Widget for TagInput {
                             let width = snap_to_physical(chip_rect.right(), scale) - left;
                             let height = snap_to_physical(chip_rect.bottom(), scale) - top;
                             let radius = chip_radius.min(width.min(height).max(0.0) * 0.5);
+
                             cx.scene
                                 .push_rounded_rect(RectF::new(left, top, width, height), recipe.edge, RoundedCorners::uniform(radius), chip_layer, None);
                             for (i, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
@@ -1379,6 +1828,7 @@ impl Widget for TagInput {
                                 None,
                             );
                         }
+
                         let extra_layer = u32::from(raised_chip.is_some());
 
                         let baseline_y = chip_y
@@ -1389,6 +1839,7 @@ impl Widget for TagInput {
                                 t.typography.baseline_offset,
                             );
                         let label_y = baseline_y - label_run.ascent;
+
                         cx.scene.push_text_with_backgrounds(
                             &label_run,
                             chip_x + ms.chip_padding_x,
@@ -1405,6 +1856,7 @@ impl Widget for TagInput {
 
                         let close_hovered = self.hovered_close.as_ref() == Some(entry);
                         let styled_close = raised_chip.is_some() && self.can_interact() && paint_chip_close(cx, close_rect, close_hovered, detail_layer + 2);
+
                         if !styled_close {
                             if close_hovered {
                                 let bg_size = close_w.min(chip_h) - 2.0;
@@ -1423,6 +1875,7 @@ impl Widget for TagInput {
                             let x_run = cx.text_engine.shape("\u{00D7}", font_size.min(close_w) * 0.8);
                             let baseline_y = chip_y
                                 + crate::core::text_engine::compute_control_text_baseline_y(chip_h, x_run.ascent, x_run.descent, t.typography.baseline_offset);
+
                             cx.scene.push_text_with_backgrounds(
                                 &x_run,
                                 close_x + (close_w - x_run.width) / 2.0,
@@ -1446,6 +1899,7 @@ impl Widget for TagInput {
                     if overflow_count > 0 {
                         let (badge_x, badge_width) = self.overflow_badge_span.expect("overflow badge requires Layout");
                         cx.scene.begin_clip(RectF::new(rect.x + badge_x, body.y, badge_width, body.height), None);
+
                         let badge_text = format!("+{}", overflow_count);
                         let badge_run = cx.text_engine.shape(&badge_text, font_size);
                         let baseline_y = chip_y
@@ -1456,17 +1910,17 @@ impl Widget for TagInput {
                                 t.typography.baseline_offset,
                             );
                         let badge_y = baseline_y - badge_run.ascent;
+
                         cx.scene
                             .push_text_with_backgrounds(&badge_run, rect.x + badge_x, badge_y, t.colors.typography.muted, vec![], text_layer, None);
                         cx.scene.end_clip();
                     }
 
-                    // ── Inline input — delegate to TextField (caret, selection, text) ──
+                    // The host paints only the ghost here; ordinary traversal paints the real child.
                     if self.shows_inline_input() {
                         let input_text = self.inline_input.text();
-                        // TextField adds its own padding_x internally.
-                        // chip_x already includes text_padding, so subtract it
-                        // to avoid double-padding.
+
+                        // Use the Layout-owned span; the real TextField applies its own text padding.
                         let (start, width) = self.inline_span.expect("inline editor geometry requires Layout");
                         let tf_start = rect.x + start;
                         let _ = width; // The ordinary child traversal paints this exact Layout-owned region.
@@ -1488,6 +1942,7 @@ impl Widget for TagInput {
                                     t.typography.baseline_offset,
                                 );
                             let ghost_y = ghost_baseline_y - ghost_run.ascent;
+
                             cx.scene
                                 .push_text_with_backgrounds(&ghost_run, ghost_x, ghost_y, t.colors.typography.muted, vec![], text_layer, None);
                         }
@@ -1515,6 +1970,7 @@ impl Widget for TagInput {
                     let baseline_y =
                         rect.y + crate::core::text_engine::compute_control_text_baseline_y(rect.height, run.ascent, run.descent, t.typography.baseline_offset);
                     let text_y = baseline_y - run.ascent;
+
                     cx.scene
                         .push_text_with_backgrounds(&run, rect.x + text_padding, text_y, style.chrome.content_color, vec![], text_layer, None);
                 }
@@ -1523,6 +1979,7 @@ impl Widget for TagInput {
 
         cx.scene.end_clip();
         self.chip_rects.set(chip_rects_out);
+
         // The joined shell owns its perimeter. Only closed emphasis needs a cue above the content.
         if let Some((bounds, corners, edge)) = foreground_cue
             && edge > 0.0
@@ -1642,13 +2099,20 @@ impl Widget for TagInput {
         }
     }
 
+    /// Paints an enabled open popup and publishes its actual overlay hit region.
+    ///
+    /// Rows include noninteractive group headers; checkbox/label/scrollbar/perimeter
+    /// layers retain the existing order and current standalone/cell presentation.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
+        // Only an enabled host with actual popup geometry publishes an overlay.
         if !self.enabled {
             return;
         }
+
         let Some(hit_geometry) = self.popup_geometry(rect) else {
             return;
         };
+
         let visible_rows = self.visible_rows().max(1);
 
         let t = cx.theme;
@@ -1690,6 +2154,7 @@ impl Widget for TagInput {
         let geometry = hit_geometry.snapped(cx.scale_factor);
         let corners = geometry.corners(geometry.popup, radius, edge);
         let popup_background = t.colors.surfaces.content;
+
         cx.scene.begin_clip(geometry.popup, Some(corners));
         cx.scene.push_path(geometry.fill_outline(radius, edge), popup_background, LAYER_OVERLAY, None);
 
@@ -1717,6 +2182,7 @@ impl Widget for TagInput {
                 if display_idx >= self.popup_rows.len() {
                     break;
                 }
+
                 let row_y = row_base_y + i as f32 * ROW_HEIGHT;
 
                 match &self.popup_rows[display_idx] {
@@ -1811,6 +2277,7 @@ impl Widget for TagInput {
                             );
                             POPUP_TEXT_LAYER + 2
                         };
+
                         if checked {
                             if let Some(icon) = cx.icon_registry.get(IconId::CHECK) {
                                 let mark_color = if checked_fill.is_some() && t.is_dark() {
@@ -1826,7 +2293,7 @@ impl Widget for TagInput {
             }
         }
 
-        // Scrollbar
+        // Paint the scrollbar in group-aware display-row coordinates.
         if self.needs_scrollbar() {
             let content = self.popup_rows.len() as f32 * ROW_HEIGHT;
             let viewport = visible_rows as f32 * ROW_HEIGHT;
@@ -1851,6 +2318,7 @@ impl Widget for TagInput {
                 None,
             );
         }
+
         cx.scene.end_clip();
         cx.scene.begin_clip(geometry.popup, None);
         cx.scene.push_stroked_path(
@@ -1863,6 +2331,7 @@ impl Widget for TagInput {
             popup_chrome_layer + 2,
             None,
         );
+
         if self.validation_error {
             let inner_edge = cx.one_px();
             cx.scene.push_stroked_path(
@@ -1879,18 +2348,30 @@ impl Widget for TagInput {
         cx.scene.end_clip();
     }
 
+    /// Closes an actually open nonmodal popup without another selection callback.
+    ///
+    /// Returns whether it closed. The engine retains once-only routing of the original
+    /// outside press, popup hit retirement and focus/capture ownership.
     fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
         if !self.popup_open {
             return false;
         }
+
         self.close_popup_commit();
         true
     }
 
+    /// Handles current host input and stages qualified real-child operations.
+    ///
+    /// Disabled hosts return false. Active scrollbar continuation precedes flash-time
+    /// sampling; otherwise host key/text work is Target-phase. Captured Enter/create/
+    /// split paths retain callback-before-child-clear ordering, using the original
+    /// engine dispatch rather than a second routed event.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if !self.enabled {
             return false;
         }
+
         // Scrollbar drag continuation
         if self.scrollbar_v.dragging {
             if let Event::Pointer(pe) = event {
@@ -1899,6 +2380,7 @@ impl Widget for TagInput {
                         let (_, global_y) = pe.global_pos;
                         let scroll_px = self.scrollbar_v.update_drag(global_y);
                         let max_scroll_rows = self.filtered_ids.len().saturating_sub(self.visible_rows());
+
                         self.popup_scroll_row = (scroll_px / ROW_HEIGHT).round().max(0.0).min(max_scroll_rows as f32) as usize;
                         return true;
                     }
@@ -1911,7 +2393,7 @@ impl Widget for TagInput {
             }
         }
 
-        // Update frame time for chip flash
+        // Sample event time and retire overdue flash state at this input boundary.
         self.last_frame_ms = cx.frame_time_ms();
         if let Some((_, start_ms)) = &self.chip_flash {
             if self.last_frame_ms - start_ms >= 200 {
@@ -1934,7 +2416,7 @@ impl Widget for TagInput {
             }
         }
 
-        // ── Captured: all keyboard input routed here ──
+        // Captured host key/text work stays within the engine's original composite dispatch.
         if self.in_capture {
             match event {
                 Event::Key(ke) if ke.is_down => {
@@ -1946,9 +2428,11 @@ impl Widget for TagInput {
                     if has_delimiter && te.text.len() > 1 {
                         return self.request_inline(cx, CompositeEditOperation::ObserveAndActivity, CompositeTagContinuation::Split { text: te.text.clone() });
                     }
+
                     if self.trigger_keys.comma && te.text == "," {
                         return self.request_inline(cx, CompositeEditOperation::ObserveAndActivity, CompositeTagContinuation::Create { refilter: false });
                     }
+
                     return self.request_inline(
                         cx,
                         CompositeEditOperation::ForwardCurrentInput,
@@ -1970,6 +2454,7 @@ impl Widget for TagInput {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
+
                     let (local_x, local_y) = pe.local_pos;
 
                     // Dismiss popup on outside click
@@ -2015,15 +2500,18 @@ impl Widget for TagInput {
                                 .find(|cr| cr.close_rect.contains(Point::new(local_x, local_y)))
                                 .map(|cr| cr.entry.clone());
                             self.chip_rects.set(rects);
+
                             if let Some(entry) = hit {
                                 self.remove_chip(&entry);
                                 return true;
                             }
                         }
+
                         // Enter capture
                         if self.can_interact() {
                             cx.request_keyboard_capture();
                         }
+
                         cx.request_focus();
                         return true;
                     } else if self.popup_open {
@@ -2061,6 +2549,7 @@ impl Widget for TagInput {
                                         self.popup_scroll_row = (self.popup_scroll_row + visible).min(max_scroll_rows);
                                     }
                                 }
+
                                 return true;
                             }
                         }
@@ -2072,12 +2561,15 @@ impl Widget for TagInput {
                             self.highlighted_index = Some(item_index);
                             return true;
                         }
+
                         return true;
                     }
+
                     false
                 }
                 PointerEventKind::Move => {
                     let (local_x, local_y) = pe.local_pos;
+
                     // Affordance icon hover tracking
                     if local_y >= 0.0 && local_y < self.control_height {
                         let new_hover = self.hit_test_affordance(local_x, local_y);
@@ -2094,6 +2586,7 @@ impl Widget for TagInput {
                                 .find(|cr| cr.close_rect.contains(Point::new(local_x, local_y)))
                                 .map(|cr| cr.entry.clone());
                             self.chip_rects.set(rects);
+
                             if new_close_hover != self.hovered_close {
                                 self.hovered_close = new_close_hover;
                                 return true;
@@ -2107,6 +2600,7 @@ impl Widget for TagInput {
                             return true;
                         }
                     }
+
                     // Popup item hover
                     if self.popup_open {
                         if let Some(item_index) = self.popup_row_hit(local_x, local_y) {
@@ -2117,6 +2611,7 @@ impl Widget for TagInput {
                             return true;
                         }
                     }
+
                     false
                 }
                 PointerEventKind::Up => {
@@ -2124,6 +2619,7 @@ impl Widget for TagInput {
                         self.pressed_icon = None;
                         return true;
                     }
+
                     false
                 }
                 PointerEventKind::Scroll { delta_y, .. } if self.popup_open => {
@@ -2148,20 +2644,24 @@ impl Widget for TagInput {
         }
     }
 
+    /// Returns this host's stable identity, distinct from its real child.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Records local focus without entering capture or opening the popup.
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
     }
 
+    /// Clears local focus only; real capture exit is handled by its separate notification.
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
         // Do NOT set in_capture = false or close popup here.
         // Framework calls on_capture_leave separately for real capture exit.
     }
 
+    /// Clears local affordance/close hover and pressed-icon feedback.
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
         if self.hovered_icon.is_some() || self.pressed_icon.is_some() || self.hovered_close.is_some() {
             self.hovered_icon = None;
@@ -2170,40 +2670,56 @@ impl Widget for TagInput {
         }
     }
 
+    /// Allows enabled focus except under ReadOnly; Locked is still focusable.
     fn focusable(&self) -> bool {
         self.enabled && !matches!(self.policy, TagInputPolicy::ReadOnly)
     }
 
+    /// Returns true for the host's own hit-test declaration; effective availability remains engine-owned.
     fn hit_testable(&self) -> bool {
         true
     }
 
+    /// Reports presence of the host-owned chip-flash option only.
+    ///
+    /// The option's elapsed retirement currently occurs in event handling. Real-child
+    /// caret/motion demand belongs to the engine's separate traversal.
     fn needs_animation(&self) -> bool {
         self.chip_flash.is_some()
     }
 
+    /// Reports outstanding host inline-layout demand, without sampling child animation.
     fn needs_update(&self) -> bool {
         self.inline_layout_dirty
     }
 
+    /// Requests layout while the host flag is set; layout clears that flag.
+    ///
+    /// Does not advance the real child, retire flash state or perform a text transaction.
     fn update(&mut self, _dt: f32, cx: &mut crate::core::widget::UpdateContext) {
         if self.inline_layout_dirty {
             cx.invalidate_layout();
         }
     }
 
+    /// Requests scroll routing only while this host is enabled and its popup is open.
     fn wants_scroll(&self) -> bool {
         self.enabled && self.popup_open
     }
 
+    /// Uses the current enabled Full/ToggleOnly predicate for keyboard-capture eligibility.
     fn capture_eligible(&self) -> bool {
         self.can_interact()
     }
 
+    /// Records local capture and requests a current-text seed through the composite owner.
+    ///
+    /// The continuation opens an eligible list popup. No child lifecycle is invoked directly.
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         if !self.enabled {
             return;
         }
+
         self.inline_layout_dirty = true;
         self.in_capture = true;
         self.request_inline(
@@ -2216,21 +2732,28 @@ impl Widget for TagInput {
         );
     }
 
+    /// Requests delegation retirement, closes any popup and clears ghost presentation.
+    ///
+    /// Preserves immediately committed selection; no second change callback is emitted.
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.inline_layout_dirty = true;
         self.in_capture = false;
         self.request_inline(_cx, CompositeEditOperation::RetireDelegation, CompositeTagContinuation::Retire { handled: true });
+
         if self.popup_open {
             self.close_popup_commit();
         }
+
         self.set_ghost_completion(None);
     }
 
+    /// Ends local scrollbar drag and pressed-icon feedback without changing selection.
     fn on_pointer_capture_cancel(&mut self, _: &mut EventContext, _: crate::core::event::PointerId, _: crate::core::event::CancellationReason) {
         self.scrollbar_v.end_drag();
         self.pressed_icon = None;
     }
 
+    /// Identifies this host in widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "TagInput"
     }
