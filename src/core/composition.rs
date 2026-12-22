@@ -146,17 +146,17 @@ use std::{borrow::Cow, cell::Cell, fmt, marker::PhantomData, rc::Rc};
 pub use crate::core::app::anchored_popover::{PopoverCloseReason, PopoverHandle, PopoverOpenError, PopoverStatus};
 mod choice_action_popover;
 pub use choice_action_popover::{
-    ChoiceAction, ChoiceActionCandidate, ChoiceActionOccurrence, ChoiceActionPopover, ChoiceActionPopoverError, ChoiceActionPopoverRecipe,
-    ChoiceActionRow, ChoicePopoverRequest, ChoiceSecondaryRequest, ChoiceSelectionRequest, MountedChoiceActionRow, choice_action_popover,
+    ChoiceAction, ChoiceActionCandidate, ChoiceActionOccurrence, ChoiceActionPopover, ChoiceActionPopoverError, ChoiceActionPopoverRecipe, ChoiceActionRow,
+    ChoicePopoverRequest, ChoiceSecondaryRequest, ChoiceSelectionRequest, MountedChoiceActionRow, choice_action_popover,
 };
 mod bar_customization;
 pub use bar_customization::{
-    BarCatalog, BarCatalogEntry, BarCustomization, BarCustomizationError, BarCustomizationIntent, BarCustomizationOccurrence,
-    BarCustomizationRecipe, BarCustomizationRequest, BarItemAdmission, BarItemId, BarItemsRecipe, BarPreferences, MountedBarItems,
-    MountedStatusBar, StatusBar, bar_customization, bar_items, reconcile_bar_items, reconcile_bar_items_with,
+    BarCatalog, BarCatalogEntry, BarCustomization, BarCustomizationError, BarCustomizationIntent, BarCustomizationOccurrence, BarCustomizationRecipe,
+    BarCustomizationRequest, BarItemAdmission, BarItemId, BarItemsRecipe, BarPreferences, MountedBarItems, MountedStatusBar, StatusBar, bar_customization,
+    bar_items, reconcile_bar_items, reconcile_bar_items_with,
 };
 mod window_regions;
-pub use window_regions::{WindowRegion, WindowRegionRecipe, WindowRegionOperation, window_move_region, window_resize_region};
+pub use window_regions::{WindowRegion, WindowRegionOperation, WindowRegionRecipe, window_move_region, window_resize_region};
 
 /// Mount one retained anchored body during the attached native primary base
 /// Screen's `update`. Other windows, modal hosts and arbitrary tree access do
@@ -760,26 +760,67 @@ pub fn flex<C: Children>(layout: Flex, children: C) -> FlexRecipe<C> {
     }
 }
 
-/// The existing Toolbar assembly with ordinary direct strip children.
+/// Consumed Toolbar configuration and actual direct strip children (HAL419 §7).
+///
+/// Mount produces exactly `C::Output`, without an unused root handle or an
+/// inserted convenience Flex. Children retain their ordinary output shapes,
+/// order and borrows. Configuration starts with no explicit root FlexParams
+/// and sibling z-order 0; construction alone installs no tree.
 pub struct ToolbarRecipe<C: Children> {
-    toolbar:  Toolbar,
+    /// Owned band configuration, assembled through Toolbar's existing topology.
+    toolbar: Toolbar,
+
+    /// Consumed children installed directly under the actual strip.
     children: C,
-    params:   Option<FlexParams>,
-    z_order:  i16,
+
+    /// Optional placement of the outer root in its parent, not strip children.
+    params: Option<FlexParams>,
+
+    /// Root sibling order, independent of scene layers.
+    z_order: i16,
 }
+
+/// Toolbar recipe requesting root capture after complete successful assembly.
+///
+/// Mount output is `(WidgetHandle<Toolbar>, C::Output)`. Capture adds no second
+/// tree, UI lifetime owner or public raw strip/scroll/parent capability.
 pub struct CapturedToolbarRecipe<C: Children> {
+    /// Same consumed configuration and children, with opt-in root capture.
     recipe: ToolbarRecipe<C>,
 }
-/// An ordinary group whose children keep their existing output shapes.
+
+/// Consumed ordinary ToolbarGroup configuration and its actual direct children.
+///
+/// Mount produces exactly `C::Output`; no convenience layout or unused root
+/// handle is inserted. Initial root placement is unspecified and z-order is 0.
 pub struct ToolbarGroupRecipe<C: Children> {
-    group:    ToolbarGroup,
+    /// Owned group and its existing ordinary Flex identity.
+    group: ToolbarGroup,
+
+    /// Consumed direct group children with their original output shapes.
     children: C,
-    params:   Option<FlexParams>,
-    z_order:  i16,
+
+    /// Optional placement of the group root in its parent.
+    params: Option<FlexParams>,
+
+    /// Root sibling order, not a scene-layer override.
+    z_order: i16,
 }
+
+/// Group recipe requesting root capture only after complete successful assembly.
+///
+/// Mount output is `(WidgetHandle<ToolbarGroup>, C::Output)`; ordinary controls
+/// retain their own lifetime/input owners and the recipe exposes no raw parent.
 pub struct CapturedToolbarGroupRecipe<C: Children> {
+    /// Same consumed group/children configuration with root capture requested.
     recipe: ToolbarGroupRecipe<C>,
 }
+
+/// Prepare owned Toolbar configuration and consumed direct strip children.
+///
+/// This installs no tree. On Mount, the existing band/scroll/strip assembly is
+/// reused and output remains exactly `C::Output`. Defaults are no explicit root
+/// FlexParams and z-order 0; use `capture` only when a root handle is wanted.
 pub fn toolbar<C: Children>(toolbar: Toolbar, children: C) -> ToolbarRecipe<C> {
     ToolbarRecipe {
         toolbar,
@@ -788,6 +829,12 @@ pub fn toolbar<C: Children>(toolbar: Toolbar, children: C) -> ToolbarRecipe<C> {
         z_order: 0,
     }
 }
+
+/// Prepare owned ToolbarGroup configuration and consumed direct group children.
+///
+/// Construction installs nothing; Mount retains exactly `C::Output`, child order
+/// and normal failure behavior. Defaults are no explicit root FlexParams and
+/// z-order 0, without a convenience Flex or raw parent capability.
 pub fn toolbar_group<C: Children>(group: ToolbarGroup, children: C) -> ToolbarGroupRecipe<C> {
     ToolbarGroupRecipe {
         group,
@@ -796,68 +843,108 @@ pub fn toolbar_group<C: Children>(group: ToolbarGroup, children: C) -> ToolbarGr
         z_order: 0,
     }
 }
+
 impl<C: Children> ToolbarRecipe<C> {
+    /// Replace the outer root's parent-placement parameters only. The last setting
+    /// wins before or after capture; Toolbar configuration and child outputs remain.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
         self
     }
+
+    /// Replace root sibling order with this i16, not a scene layer. Last setting
+    /// wins across capture without changing Toolbar configuration or child output.
     pub fn with_z_order(mut self, z_order: i16) -> Self {
         self.z_order = z_order;
         self
     }
+
+    /// Request a root handle after complete successful assembly and children.
+    /// Mount output becomes `(WidgetHandle<Toolbar>, C::Output)`; this wrapper
+    /// preserves configuration/placement rather than constructing another owner.
     pub fn capture(self) -> CapturedToolbarRecipe<C> {
         CapturedToolbarRecipe { recipe: self }
     }
 }
+
 impl<C: Children> CapturedToolbarRecipe<C> {
+    /// Replace only root parent placement, with the same last-setting behavior
+    /// as before capture. The root handle and exact child output shape remain.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.recipe.params = Some(params);
         self
     }
+
+    /// Replace only the root's i16 sibling order, not a scene layer. Last setting
+    /// wins; captured/child outputs and owned Toolbar configuration remain exact.
     pub fn with_z_order(mut self, z_order: i16) -> Self {
         self.recipe.z_order = z_order;
         self
     }
 }
+
 impl<C: Children> ToolbarGroupRecipe<C> {
+    /// Replace only the group root's placement in its parent. The last setting
+    /// wins before or after capture, retaining group configuration/child output.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
         self
     }
+
+    /// Replace the root's i16 sibling order, not a scene-layer value. Last setting
+    /// wins across capture while group configuration and child outputs remain.
     pub fn with_z_order(mut self, z_order: i16) -> Self {
         self.z_order = z_order;
         self
     }
+
+    /// Request capture after all group children install successfully. Mount output
+    /// becomes `(WidgetHandle<ToolbarGroup>, C::Output)`, retaining configuration.
     pub fn capture(self) -> CapturedToolbarGroupRecipe<C> {
         CapturedToolbarGroupRecipe { recipe: self }
     }
 }
+
 impl<C: Children> CapturedToolbarGroupRecipe<C> {
+    /// Replace root parent placement with the same last-setting behavior as before
+    /// capture. Group configuration and the exact handle/child outputs remain.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.recipe.params = Some(params);
         self
     }
+
+    /// Replace only root sibling order using the existing i16; no scene-layer
+    /// interpretation is added. Last setting wins and child output stays exact.
     pub fn with_z_order(mut self, z_order: i16) -> Self {
         self.recipe.z_order = z_order;
         self
     }
 }
+
 impl<C: Children> Mount for ToolbarRecipe<C> {
     type Output = C::Output;
 }
+
 impl<C: Children> Mount for CapturedToolbarRecipe<C> {
     type Output = (WidgetHandle<Toolbar>, C::Output);
 }
+
 impl<C: Children> Mount for ToolbarGroupRecipe<C> {
     type Output = C::Output;
 }
+
 impl<C: Children> Mount for CapturedToolbarGroupRecipe<C> {
     type Output = (WidgetHandle<ToolbarGroup>, C::Output);
 }
+
 impl<C: Children> private::Sealed for ToolbarRecipe<C> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        // Respect the ordinary/reserved root slot, then establish the real strip owner.
         let node = private::insert(&mut cx, self.toolbar, self.params, self.z_order);
         let assembly = Toolbar::mount_infrastructure(cx.tree, node);
+
+        // A returned child failure retires only this new candidate and descendants;
+        // it preserves existing siblings and the original error, not external effects.
         match self.children.install_children(private::Install::ordinary(cx.tree, assembly.content)) {
             Ok(output) => Ok(private::Installed { node, output }),
             Err(error) => {
@@ -867,9 +954,12 @@ impl<C: Children> private::Sealed for ToolbarRecipe<C> {
         }
     }
 }
+
 impl<C: Children> private::Sealed for ToolbarGroupRecipe<C> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let node = private::insert(&mut cx, self.group, self.params, self.z_order);
+
+        // Keep rollback local to this new candidate; propagate the child's error.
         match self.children.install_children(private::Install::ordinary(cx.tree, node)) {
             Ok(output) => Ok(private::Installed { node, output }),
             Err(error) => {
@@ -879,12 +969,15 @@ impl<C: Children> private::Sealed for ToolbarGroupRecipe<C> {
         }
     }
 }
+
+// Requested root capture follows successful infrastructure/child installation.
 impl<C: Children> private::Sealed for CapturedToolbarRecipe<C> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let installed = self.recipe.install(cx.reborrow())?;
         private::capture::<Toolbar, _>(&mut cx, installed)
     }
 }
+
 impl<C: Children> private::Sealed for CapturedToolbarGroupRecipe<C> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let installed = self.recipe.install(cx.reborrow())?;

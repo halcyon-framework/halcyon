@@ -1,4 +1,10 @@
-//! HAL405 ordinary retained toolbar composition. Controls retain their own owners.
+//! HAL405 retained toolbar infrastructure and ordinary structural groups.
+//!
+//! The band mounts one ScrollArea and private strip; real controls remain
+//! ordinary children with their existing editing, activation and input owners.
+//! Direct mounting and HAL419 checked recipes share the same assembly. These
+//! APIs add no command registry, focus/selection scope or separate widget list.
+
 use super::{flex::Flex, scroll_area::ScrollArea};
 use crate::{
     core::{
@@ -15,56 +21,120 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
+/// Main-axis packing policy using the existing scroll and layout owners.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToolbarOverflow {
+    /// Default ordered single line, with ordinary scrolling for actual overflow.
     #[default]
     Scroll,
+
+    /// Pack complete existing units in order, retaining the same ScrollArea for
+    /// true overflow. This does not turn controls into menu items or hide them.
     Wrap,
 }
 
+/// Boundary edge of the actual toolbar allocation, independent of band fill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolbarEdge {
+    /// Top boundary.
     Top,
+
+    /// Right boundary; the implicit default for a vertical toolbar.
     Right,
+
+    /// Bottom boundary; the implicit default for a horizontal toolbar.
     Bottom,
+
+    /// Left boundary.
     Left,
 }
 
+/// Band-only fill treatment, without restyling the contained controls.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum ToolbarAppearance {
+    /// Resolve the existing theme toolbar-band gradient; the default treatment.
     #[default]
     Default,
+
+    /// Emit no band background. The separately selected boundary edge remains.
     Transparent,
+
+    /// Fill the band with the supplied raw `Color` payload, without validation.
     Solid(Color),
 }
 
+/// Leading boundary request projected by the actual parent strip/Flex.
+///
+/// This is structural layout data, not an active boundary or business scope.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToolbarGroupBoundary {
+    /// Default: no divider; ordinary inter-unit spacing still applies.
     #[default]
     None,
+
+    /// Use the same ordinary inter-unit spacing, without extra divider thickness
+    /// or an additional gap beyond that spacing.
     Gap,
+
+    /// Request a leading divider under the parent's existing line/adjacency
+    /// rules. The group does not paint a second independent leading divider.
     Divider,
 }
 
-/// Concrete ordinary nodes, never borrowed peers or an independently owned widget list.
+/// Copyable receipt of actual structural nodes created by [`Toolbar::mount`].
+///
+/// These raw IDs belong to the owning WidgetTree and its real mount lifetime;
+/// copying this receipt grants neither typed-handle lifetime authority nor an
+/// independently owned widget list. Add ordinary groups/controls under `content`.
 #[derive(Clone, Copy, Debug)]
 pub struct MountedToolbar {
+    /// Outer retained band node.
     pub toolbar: NodeId,
-    pub scroll:  NodeId,
+
+    /// Actual ScrollArea owning the viewport, range and scroll interaction.
+    pub scroll: NodeId,
+
+    /// Actual private strip node, the parent for ordinary groups/direct controls.
     pub content: NodeId,
 }
 
+/// Noninteractive retained band and fixed Toolbar → ScrollArea → strip assembly.
+///
+/// Ordinary direct children or [`ToolbarGroup`] nodes contain the real controls,
+/// which keep their own editing, activation, availability, focus, capture and
+/// overlay behavior. Grouping adds no action system or exclusive selection.
+/// Construction builders configure this owner; they do not independently
+/// schedule layout or frames. `Default` creates the same fresh state as `new`.
 pub struct Toolbar {
-    id:              WidgetInternalId,
-    scroll:          Deferred<NodeId>,
-    sealed:          bool,
-    axis:            Axis,
+    /// Fresh retained identity, preserved by consuming configuration builders.
+    id: WidgetInternalId,
+
+    /// Required actual scroll role, wired once during infrastructure assembly.
+    scroll: Deferred<NodeId>,
+
+    /// Existing engine-owned DeferredWiring seal state.
+    sealed: bool,
+
+    /// Constructor-authored main axis for the strip and scroll fit sizing.
+    axis: Axis,
+
+    /// Constructor-authored cross alignment delegated to the real strip Flex.
     cross_alignment: Alignment,
-    overflow:        ToolbarOverflow,
-    padding:         Option<EdgeInsets>,
-    group_spacing:   Option<f32>,
-    appearance:      ToolbarAppearance,
-    edge:            Option<Option<ToolbarEdge>>,
+
+    /// Packing policy; both cases retain the same actual scroll owner.
+    overflow: ToolbarOverflow,
+
+    /// Raw override; absence resolves the current theme's m/s padding in Layout.
+    padding: Option<EdgeInsets>,
+
+    /// Optional between-unit spacing; absence resolves theme.spacing.m in Layout.
+    group_spacing: Option<f32>,
+
+    /// Band fill only; real controls retain their own materials.
+    appearance: ToolbarAppearance,
+
+    /// Unset chooses the axis default; Some(None) explicitly suppresses the edge.
+    edge: Option<Option<ToolbarEdge>>,
 }
 
 impl Default for Toolbar {
@@ -74,6 +144,9 @@ impl Default for Toolbar {
 }
 
 impl Toolbar {
+    /// Allocate fresh identity and unset/unsealed required scroll wiring, with
+    /// Horizontal axis, Center cross alignment, Scroll packing, theme-derived
+    /// padding/group spacing, default band fill and implicit attached edge.
     pub fn new() -> Self {
         Self {
             id:              WidgetInternalId::new(),
@@ -88,38 +161,67 @@ impl Toolbar {
             edge:            None,
         }
     }
+
+    /// Store the construction axis, preserving identity. The implicit boundary
+    /// is Bottom for Horizontal or Right for Vertical unless explicitly set.
     pub fn with_axis(mut self, axis: Axis) -> Self {
         self.axis = axis;
         self
     }
-    /// Author the ordinary strip's cross alignment at construction time.
+
+    /// Store the ordinary strip's construction-time cross alignment; default is
+    /// Center. Child allocation remains with the existing layout owners.
     pub fn with_cross_alignment(mut self, alignment: Alignment) -> Self {
         self.cross_alignment = alignment;
         self
     }
+
+    /// Store Scroll or Wrap packing for construction, preserving the actual
+    /// control/scroll owners rather than creating another overflow mechanism.
     pub fn with_overflow(mut self, policy: ToolbarOverflow) -> Self {
         self.overflow = policy;
         self
     }
+
+    /// Store raw EdgeInsets without new validation. With no override, Layout
+    /// resolves theme padding.m on the main axis and padding.s on the cross axis.
     pub fn with_padding(mut self, padding: EdgeInsets) -> Self {
         self.padding = Some(padding);
         self
     }
+
+    /// Store between-group/direct-unit spacing. With no override, Layout resolves
+    /// the current theme.spacing.m; this does not schedule an independent frame.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `spacing` is nonfinite or negative.
     pub fn with_group_spacing(mut self, spacing: f32) -> Self {
         assert!(spacing.is_finite() && spacing >= 0.0);
         self.group_spacing = Some(spacing);
         self
     }
+
+    /// Store the band fill treatment without changing child appearance or the
+    /// separately chosen edge. A Solid color is stored without validation.
     pub fn with_appearance(mut self, appearance: ToolbarAppearance) -> Self {
         self.appearance = appearance;
         self
     }
+
+    /// Explicitly select a boundary with `Some(edge)` or suppress it with `None`.
+    /// This differs from an unset builder field, which uses the axis default;
+    /// Transparent band fill does not itself suppress this edge.
     pub fn with_attached_edge(mut self, edge: Option<ToolbarEdge>) -> Self {
         self.edge = Some(edge);
         self
     }
 
-    /// Mount once during ordinary construction. Add controls/groups to `content`.
+    /// Consume the configured Toolbar and mount its real band/scroll/strip
+    /// infrastructure under a valid parent in the owning tree's ordinary
+    /// construction route. Add real groups/controls to the returned `content`.
+    /// Required roles are wired once; the existing engine route seals them before
+    /// first Layout. Callers need no private scroll wiring or manual sealing.
     pub fn mount(self, tree: &mut WidgetTree, parent: NodeId) -> MountedToolbar {
         let toolbar = tree.add_child(parent, Box::new(self), None, 0);
         Self::mount_infrastructure(tree, toolbar)
@@ -132,6 +234,7 @@ impl Toolbar {
         let wrap = host.overflow == ToolbarOverflow::Wrap;
         let spacing = host.group_spacing;
         let cross_alignment = host.cross_alignment;
+
         let scroll = tree.add_child(toolbar, Box::new(ScrollArea::new_unwired().with_toolbar_sizing(axis)), None, 0);
         let content = tree.add_child(
             scroll,
@@ -142,6 +245,8 @@ impl Toolbar {
             None,
             0,
         );
+
+        // Bind actual required roles once; normal sealing remains engine-owned.
         tree.node_mut(scroll)
             .unwrap()
             .widget
@@ -157,6 +262,7 @@ impl Toolbar {
             .unwrap()
             .scroll
             .set(scroll);
+
         MountedToolbar { toolbar, scroll, content }
     }
 }
@@ -165,10 +271,12 @@ impl DeferredWiring for Toolbar {
     fn is_fully_wired(&self) -> bool {
         self.scroll.is_set()
     }
+
     fn seal(&mut self) {
         self.scroll.seal();
         self.sealed = true;
     }
+
     fn is_sealed(&self) -> bool {
         self.sealed
     }
@@ -178,6 +286,7 @@ impl WidgetDowncast for Toolbar {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -187,9 +296,11 @@ impl Widget for Toolbar {
     fn hit_testable(&self) -> bool {
         false
     }
+
     fn id(&self) -> WidgetInternalId {
         self.id
     }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
         let main = cx.theme.padding.m;
         let cross = cx.theme.padding.s;
@@ -210,11 +321,15 @@ impl Widget for Toolbar {
                 }
             }
         });
+
         let offer = shrink_constraints(constraints, Margins::zero(), Borders::none(), padding);
         let result = cx.layout_child_full(self.scroll.get(), offer);
+
         cx.set_child_rect(self.scroll.get(), RectF::new(padding.left, padding.top, result.size.width, result.size.height));
+
         LayoutResult::fit(constraints.constrain(Size::new(result.size.width + padding.left + padding.right, result.size.height + padding.top + padding.bottom)))
     }
+
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
         match self.appearance {
             ToolbarAppearance::Default => cx
@@ -223,74 +338,107 @@ impl Widget for Toolbar {
             ToolbarAppearance::Solid(color) => cx.scene.push_rect(rect, color, 0, cx.scene_key),
             ToolbarAppearance::Transparent => {}
         }
+
+        // Fill and attachment are independent; unset and explicitly absent differ.
         let edge = self
             .edge
             .unwrap_or(Some(if self.axis == Axis::Horizontal { ToolbarEdge::Bottom } else { ToolbarEdge::Right }));
+
         if let Some(edge) = edge {
             let px = cx.one_px();
             let x = snap_to_physical(rect.x, cx.scale_factor);
             let y = snap_to_physical(rect.y, cx.scale_factor);
             let r = snap_to_physical(rect.right(), cx.scale_factor);
             let b = snap_to_physical(rect.bottom(), cx.scale_factor);
+
             let band = match edge {
                 ToolbarEdge::Top => RectF::new(x, y, (r - x).max(0.0), px.min((b - y).max(0.0))),
                 ToolbarEdge::Bottom => RectF::new(x, (b - px).max(y), (r - x).max(0.0), px.min((b - y).max(0.0))),
                 ToolbarEdge::Left => RectF::new(x, y, px.min((r - x).max(0.0)), (b - y).max(0.0)),
                 ToolbarEdge::Right => RectF::new((r - px).max(x), y, px.min((r - x).max(0.0)), (b - y).max(0.0)),
             };
+
             cx.scene.push_rect(band, cx.theme.colors.borders.subtle, 1, None);
         }
     }
+
     fn deferred_wiring(&self) -> Option<&dyn DeferredWiring> {
         Some(self)
     }
+
     fn deferred_wiring_mut(&mut self) -> Option<&mut dyn DeferredWiring> {
         Some(self)
     }
 }
 
+/// Private ordinary layout owner for the toolbar's actual direct children.
 struct ToolbarStrip {
-    flex:    Flex,
+    /// Existing Flex owns ordered units, wrapping and group-boundary projection.
+    flex: Flex,
+
+    /// Optional override, otherwise resolved from current theme.spacing.m.
     spacing: Option<f32>,
 }
+
 impl WidgetDowncast for ToolbarStrip {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
+
 impl Widget for ToolbarStrip {
     fn hit_testable(&self) -> bool {
         false
     }
+
     fn id(&self) -> WidgetInternalId {
         self.flex.id()
     }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         self.flex.set_spacing(self.spacing.unwrap_or(cx.theme.spacing.m));
         self.flex.layout(cx, constraints, children)
     }
+
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
         self.flex.paint(cx, rect, children);
     }
 }
 
+/// Ordinary noninteractive group of real controls under one retained Flex.
+///
+/// Membership introduces no business/keyboard scope or exclusive selection.
+/// `new` and `Default` use Horizontal, no explicit spacing and boundary None;
+/// actual within-group spacing resolves from theme.spacing.s in Layout.
 pub struct ToolbarGroup {
-    flex:     Flex,
-    spacing:  Option<f32>,
+    /// Existing layout owner and actual retained group identity.
+    flex: Flex,
+
+    /// Optional within-group override, resolved against the current theme in Layout.
+    spacing: Option<f32>,
+
+    /// Leading boundary request consumed by the actual parent strip/Flex.
     boundary: ToolbarGroupBoundary,
 }
+
 impl Default for ToolbarGroup {
     fn default() -> Self {
         Self::new()
     }
 }
+
 impl ToolbarGroup {
+    /// Create a fresh Horizontal group with theme-derived spacing and no divider.
     pub fn new() -> Self {
         Self::with_axis(Axis::Horizontal)
     }
+
+    /// Construct a fresh group on `axis`, with no explicit spacing and boundary
+    /// None. This is an associated constructor, not a mutable-axis builder.
     pub fn with_axis(axis: Axis) -> Self {
         Self {
             flex:     Flex::toolbar(axis, false, 0.0),
@@ -298,38 +446,56 @@ impl ToolbarGroup {
             boundary: ToolbarGroupBoundary::None,
         }
     }
+
+    /// Store the within-group spacing override, preserving the group identity.
+    /// Without it, Layout uses current theme.spacing.s.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `spacing` is nonfinite or negative.
     pub fn with_spacing(mut self, spacing: f32) -> Self {
         assert!(spacing.is_finite() && spacing >= 0.0);
         self.spacing = Some(spacing);
         self
     }
+
+    /// Store the leading boundary request for parent layout/paint projection.
+    /// None and Gap retain ordinary inter-unit spacing without extra thickness.
     pub fn with_boundary(mut self, boundary: ToolbarGroupBoundary) -> Self {
         self.boundary = boundary;
         self
     }
+
+    /// Report whether the parent should project this group's leading divider.
     pub(crate) fn has_divider(&self) -> bool {
         self.boundary == ToolbarGroupBoundary::Divider
     }
 }
+
 impl WidgetDowncast for ToolbarGroup {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
+
 impl Widget for ToolbarGroup {
     fn hit_testable(&self) -> bool {
         false
     }
+
     fn id(&self) -> WidgetInternalId {
         self.flex.id()
     }
+
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         self.flex.set_spacing(self.spacing.unwrap_or(cx.theme.spacing.s));
         self.flex.layout(cx, constraints, children)
     }
+
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
         self.flex.paint(cx, rect, children);
     }
