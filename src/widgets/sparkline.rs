@@ -1,10 +1,10 @@
-// SPEC-HAL-308: Sparkline Widget — Miniature Inline Chart
-//
-// Display-only. Renders a filled area or line from consumer data.
-// No GPU pipeline, no offscreen texture — scene graph Path only.
-//
-// INV-308-0: No interaction, no events.
-// INV-308-3: No GPU pipeline overhead.
+//! Miniature display of caller-supplied samples through an ordinary filled Path.
+//!
+//! The path enters the parent's scene; this owner creates no dedicated Sparkline
+//! GPU pipeline or offscreen surface. Normal scene rendering can still allocate,
+//! tessellate and execute on the GPU. SPEC-HAL-308 remains Draft design context:
+//! its line-only, single-sample and centered-constant-data proposals are not
+//! implemented by this source. The widget has no input, focus or event behavior.
 
 use crate::{
     core::{
@@ -18,19 +18,30 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
+/// Raw display inputs owned by a [`Sparkline`], without validation.
+///
+/// Defaults are 60×16 logical units, theme accent color, `fill = true` and
+/// `live = false`. Layout returns the configured dimensions directly rather
+/// than enforcing the parent's constraints.
 pub struct SparklineConfig {
-    /// Widget width in logical pixels. Default: 60.0.
-    pub width:  f32,
-    /// Widget height in logical pixels. Default: 16.0.
+    /// Raw configured width in logical units; defaults to 60.
+    pub width: f32,
+
+    /// Raw configured height in logical units; defaults to 16.
     pub height: f32,
-    /// Fill/line color. None = use theme accent at paint time.
-    pub color:  Option<Color>,
-    /// True = filled area below line. False = line only.
-    /// Phase 1: fill mode only. Line mode in Phase 2.
-    pub fill:   bool,
-    /// If true, widget signals needs_animation() to drive continuous frames.
-    /// Use for live/real-time data displays. Default: false.
-    pub live:   bool,
+
+    /// Filled-path color override. `None`, the default, resolves the theme's
+    /// primary accent at paint time.
+    pub color: Option<Color>,
+
+    /// Stored fill preference, defaulting to true. Paint currently does not read
+    /// this field: either value produces the same filled-area path, not a
+    /// line-only rendering mode.
+    pub fill: bool,
+
+    /// Request ordinary continuous frames through `needs_animation`; defaults
+    /// to false. This does not sample, subscribe to or update application data.
+    pub live: bool,
 }
 
 impl Default for SparklineConfig {
@@ -45,13 +56,26 @@ impl Default for SparklineConfig {
     }
 }
 
+/// Noninteractive miniature chart owning its samples in their supplied order.
+///
+/// Fewer than two samples paint nothing. Ordinary finite data is scaled over its
+/// min/max range; constant finite data maps to the bottom baseline under the
+/// current unit-denominator fallback. Samples are not validated or filtered for
+/// nonfinite values. Paint always submits a filled path, irrespective of
+/// [`SparklineConfig::fill`], and the widget is neither focusable nor hit-testable.
 pub struct Sparkline {
-    id:     WidgetInternalId,
+    /// Stable identity allocated by construction, including `Default`.
+    id: WidgetInternalId,
+
+    /// Owned raw dimensions, color and stored display preferences.
     config: SparklineConfig,
-    data:   Vec<f64>,
+
+    /// Owned samples moved in by the caller, without sorting or resampling.
+    data: Vec<f64>,
 }
 
 impl Sparkline {
+    /// Create a fresh identity, default configuration and an empty sample vector.
     pub fn new() -> Self {
         Self {
             id:     WidgetInternalId::new(),
@@ -60,16 +84,22 @@ impl Sparkline {
         }
     }
 
+    /// Replace the raw configuration while preserving all current samples.
+    /// This does not independently invalidate layout or schedule a frame.
     pub fn with_config(mut self, config: SparklineConfig) -> Self {
         self.config = config;
         self
     }
 
+    /// Replace the owned sample vector as supplied, without sorting, validation,
+    /// sampling or callbacks. This does not independently schedule a frame.
     pub fn with_data(mut self, data: Vec<f64>) -> Self {
         self.data = data;
         self
     }
 
+    /// Replace the owned samples in their supplied order. No validation,
+    /// resampling, callbacks or independent tree/frame scheduling is performed.
     pub fn set_data(&mut self, data: Vec<f64>) {
         self.data = data;
     }
@@ -85,6 +115,7 @@ impl WidgetDowncast for Sparkline {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -97,7 +128,7 @@ impl Widget for Sparkline {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         if self.data.len() < 2 {
-            return; // INV-308-4: empty or single value = nothing
+            return; // The current path requires at least two samples.
         }
 
         let w = rect.width;
@@ -108,21 +139,23 @@ impl Widget for Sparkline {
         let min = self.data.iter().cloned().fold(f64::INFINITY, f64::min);
         let max = self.data.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let range = if (max - min).abs() < f64::EPSILON {
-            1.0 // flat line → center
+            1.0 // Constant finite samples remain at the bottom baseline.
         } else {
             max - min
         };
 
-        // Map value to pixel Y (inverted: higher value = lower Y)
+        // Larger finite values map to smaller Y; X preserves sample order.
         let to_y = |v: f64| -> f32 { rect.y + h - ((v - min) / range) as f32 * h };
         let to_x = |i: usize| -> f32 { rect.x + (i as f32 / (count - 1) as f32) * w };
 
         // Build filled path: bottom-left → data points → bottom-right → close
         let mut path = Path::new();
         path.move_to(rect.x, rect.y + h); // bottom-left
+
         for i in 0..count {
             path.line_to(to_x(i), to_y(self.data[i]));
         }
+
         path.line_to(rect.x + w, rect.y + h); // bottom-right
         path.close();
 

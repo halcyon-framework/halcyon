@@ -1,4 +1,10 @@
-// SPEC-HAL-307: Gauge Widget — Radial Arc Meter
+//! Radial numeric display and the value/configuration types shared with LinearGauge.
+//!
+//! The caller supplies raw configuration and values; paint projects the current
+//! stored display value through the existing radial-gauge scene primitive.
+//! Setters are immediate and do not own tree invalidation or data sampling.
+//! SPEC-HAL-307 is the Draft design context, not a claim that its easing,
+//! validation or interaction proposals are implemented here.
 
 use crate::{
     core::{
@@ -13,50 +19,75 @@ use std::sync::Arc;
 
 const DEFAULT_GAUGE_SIZE: f32 = 160.0;
 
-/// SPEC-HAL-307: Gauge configuration.
+/// Caller-owned inputs for a radial [`Gauge`], with no constructor validation.
+///
+/// Defaults describe a 0–100 meter with origin 0, a 270-degree arc, thickness
+/// 0.15, no zones, fill mode and visible value text. Optional labels, formatters
+/// and color overrides are absent; ticks, pointer and continuous-frame demand
+/// are off. Changing one field does not synchronize or normalize other fields.
 pub struct GaugeConfig {
-    /// Minimum value. Default: 0.0.
-    pub min:                 f64,
-    /// Maximum value. Default: 100.0.
-    pub max:                 f64,
-    /// Fill origin value. Fill arc extends FROM origin
-    /// TOWARD the current value. Default: min.
-    pub origin:              f64,
-    /// Arc sweep in degrees. Range: (0, 360]. Default: 270.
-    pub arc_degrees:         f32,
-    /// Colored zones on the arc track. Maximum 4.
-    pub zones:               Vec<GaugeZone>,
-    /// Display mode. Default: Fill.
-    pub mode:                GaugeMode,
-    /// Show numeric value text. Default: true.
-    pub show_value:          bool,
-    /// Value formatter. Default: "{:.0}".
-    pub formatter:           Option<Arc<dyn Fn(f64) -> String>>,
-    /// Label below the value text. Default: None.
-    pub label:               Option<String>,
-    /// Track thickness as fraction of radius. Default: 0.15.
-    pub thickness:           f32,
-    /// Track background color. None = theme border subtle.
-    pub track_color:         Option<Color>,
-    /// Optional widget background slab. None = inherit parent surface.
-    pub background_color:    Option<Color>,
-    /// Fill arc color. None = theme accent primary.
-    pub fill_color:          Option<Color>,
-    /// Fill color for negative direction (value < origin).
-    /// When None, fill_color is used for both directions.
-    /// When Some, this color is used for values below origin,
-    /// fill_color for values above origin.
+    /// Lower value bound used by setters and paint normalization; defaults to 0.
+    pub min: f64,
+
+    /// Upper value bound used by setters and paint normalization; defaults to 100.
+    pub max: f64,
+
+    /// Value-space start of the fill arc, extending toward the current value.
+    /// Defaults to 0 independently of `min`; paint normalizes it into the range.
+    pub origin: f64,
+
+    /// Raw arc sweep in degrees, defaulting to 270; no range check is performed.
+    pub arc_degrees: f32,
+
+    /// Value-space zones, empty by default. Radial paint forwards only the first
+    /// four in order and normalizes their endpoints, without sorting, validation
+    /// or a requirement that they tile the range. Extra zones remain stored.
+    pub zones: Vec<GaugeZone>,
+
+    /// Radial fill or needle-wedge mode; defaults to [`GaugeMode::Fill`].
+    pub mode: GaugeMode,
+
+    /// Paint the formatted value and, when present, its label; defaults to true.
+    pub show_value: bool,
+
+    /// Optional formatter receiving the stored display value at paint time.
+    /// Defaults to `None`, which formats the value with `"{:.0}"`.
+    pub formatter: Option<Arc<dyn Fn(f64) -> String>>,
+
+    /// Optional owned caption below the value, painted only when `show_value`
+    /// is true. Defaults to `None`.
+    pub label: Option<String>,
+
+    /// Raw track thickness as a fraction of radius; defaults to 0.15.
+    pub thickness: f32,
+
+    /// Track override; `None` resolves the theme's gauge track color at paint.
+    pub track_color: Option<Color>,
+
+    /// Optional slab behind the radial primitive. `None`, the default, emits no
+    /// slab and leaves the parent surface visible.
+    pub background_color: Option<Color>,
+
+    /// Positive-direction fill override; `None` resolves the theme gauge fill.
+    pub fill_color: Option<Color>,
+
+    /// Fill override below the origin for styles that use direction colors.
+    /// Defaults to `None`, falling back to the resolved positive fill color.
     pub fill_color_negative: Option<Color>,
-    /// Fill rendering style. Default: Solid.
-    pub fill_style:          GaugeFillStyle,
-    /// Tick marks on the arc. Default: none.
-    pub tick_marks:          GaugeTickMarks,
-    /// Show a thin pointer line at the current value position.
-    /// Overlaid on top of any fill style. Default: false.
-    pub show_pointer:        bool,
-    /// If true, widget signals needs_animation() to drive continuous frames.
-    /// Use for live/real-time data displays. Default: false.
-    pub live:                bool,
+
+    /// Radial fill recipe; defaults to [`GaugeFillStyle::Solid`].
+    pub fill_style: GaugeFillStyle,
+
+    /// Raw tick configuration; its default has no divisions or labels.
+    pub tick_marks: GaugeTickMarks,
+
+    /// Add the radial pointer at the value position over the selected mode and
+    /// fill style; defaults to false.
+    pub show_pointer: bool,
+
+    /// Request ordinary continuous frames through `needs_animation`.
+    /// Defaults to false; this does not sample data or interpolate values.
+    pub live: bool,
 }
 
 impl Default for GaugeConfig {
@@ -84,18 +115,29 @@ impl Default for GaugeConfig {
     }
 }
 
+/// Raw tick and label inputs shared by radial and linear gauges.
+///
+/// The radial renderer interprets lengths as fractions of radius. The linear
+/// painter scales them by its current bar thickness, with minimum lengths of
+/// 6 logical units for major ticks and 3 for minor ticks. Shared storage does
+/// not imply identical geometry or validation in both painters.
 pub struct GaugeTickMarks {
-    /// Number of intervals. 4 = ticks at 0%, 25%, 50%, 75%, 100% (5 ticks).
-    /// 0 = no tick marks.
+    /// Number of major intervals; defaults to 0, disabling ticks. Four divisions
+    /// describe positions at 0%, 25%, 50%, 75% and 100% before renderer edge rules.
     pub major_divisions: u32,
-    /// Minor ticks between each major. 0 = none.
+
+    /// Number of minor ticks per major interval; defaults to 0.
     pub minor_per_major: u32,
-    /// Show value labels at major tick positions.
-    pub show_labels:     bool,
-    /// Major tick length as fraction of radius. Default: 0.08.
-    pub major_length:    f32,
-    /// Minor tick length as fraction of radius. Default: 0.04.
-    pub minor_length:    f32,
+
+    /// Paint major-position value labels when divisions are nonzero; defaults
+    /// to false. Label placement is specific to the radial or linear painter.
+    pub show_labels: bool,
+
+    /// Major length factor, interpreted by the selected painter; defaults to 0.08.
+    pub major_length: f32,
+
+    /// Minor length factor, interpreted by the selected painter; defaults to 0.04.
+    pub minor_length: f32,
 }
 
 impl Default for GaugeTickMarks {
@@ -110,47 +152,86 @@ impl Default for GaugeTickMarks {
     }
 }
 
+/// Radial fill-color recipes, with [`Self::Solid`] as the default.
+///
+/// These describe the current radial shader in fill mode. LinearGauge retains
+/// the same enum but specializes only `ZoneColored`; its other styles use the
+/// ordinary uniform fill. Needle geometry is selected separately by [`GaugeMode`].
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum GaugeFillStyle {
-    /// Solid fill color overlaid on zones.
+    /// Use the resolved direction color in the filled span and track outside it.
     #[default]
     Solid,
-    /// Filled region shows zones at full brightness,
-    /// unfilled region dimmed to 30%. No fill_color used.
+
+    /// Use the arc-position zone color, or track where no zone matches, within
+    /// the filled span. The unfilled span uses track, without zone dimming.
     ZoneColored,
-    /// Fill interpolates from fill_color toward zone color.
+
+    /// Blend the positive fill toward the current arc-position zone/track color
+    /// using arc position as the blend factor; use track outside the filled span.
     ValueLerp,
-    /// Transparent at origin, full at value.
-    /// "The further you go, the more color you meet."
+
+    /// Blend track toward the direction fill from 0.3 at origin toward 1 at the
+    /// value. This is a color blend, not a transparent endpoint. Normalized fill
+    /// spans at most 0.001 use track instead of calculating the ramp.
     IntensityRamp,
-    /// Full at origin, transparent at value.
-    /// "Color starts at the base and fades outward."
+
+    /// Blend track toward the positive fill from 1 at origin toward 0.3 at the
+    /// value, including below-origin fills. Normalized fill spans at most 0.001
+    /// keep the full fill color; this does not create a transparent endpoint.
     IntensityRampReverse,
 }
 
+/// Caller-supplied value-space endpoints and color for one gauge zone.
+///
+/// Endpoints are not checked, sorted or required to be disjoint or to tile the
+/// range. Radial paint uses the first four zones; linear paint traverses all.
 #[derive(Clone)]
 pub struct GaugeZone {
+    /// Raw value-space start, normalized by the selected painter.
     pub start: f64,
-    pub end:   f64,
+
+    /// Raw value-space end, normalized by the selected painter.
+    pub end: f64,
+
+    /// Zone color passed to the selected painter's zone recipe.
     pub color: Color,
 }
 
+/// Shared mode selection with painter-specific geometry.
 #[derive(Clone, Copy, PartialEq)]
 pub enum GaugeMode {
+    /// Radial origin-to-value filled arc, or the ordinary linear filled bar.
     Fill,
+
+    /// Radial needle wedge over the zone scale. LinearGauge instead adds a thin
+    /// marker while retaining its normal origin-to-value fill.
     Needle,
 }
 
+/// Non-hit-testable radial display of an explicitly supplied numeric value.
+///
+/// Both stored values change immediately through the value setters; Update
+/// neither eases nor samples them. Paint submits the existing radial primitive
+/// and optional text. Layout is square, with a default size of 160 logical units
+/// adjusted by the current constraints. The widget adds no input or value events.
+/// Its `live` configuration requests ordinary animation frames only.
 pub struct Gauge {
-    id:            WidgetInternalId,
-    config:        GaugeConfig,
-    /// Current value (prop, set by consumer).
-    value:         f64,
-    /// Display value (set by with_value, used in paint).
+    /// Stable identity allocated by this widget's constructor.
+    id: WidgetInternalId,
+
+    /// Owned raw configuration, interpreted by layout and paint.
+    config: GaugeConfig,
+
+    /// Consumer value, clamped only when a value setter is called.
+    value: f64,
+
+    /// Immediate paint value written alongside `value` by both value setters.
     display_value: f64,
 }
 
 impl Gauge {
+    /// Create a fresh identity, default configuration and both stored values at 0.
     pub fn new() -> Self {
         Self {
             id:            WidgetInternalId::new(),
@@ -160,13 +241,21 @@ impl Gauge {
         }
     }
 
+    /// Replace the owned raw configuration without changing or reclamping either
+    /// stored value. This does not independently invalidate the tree or schedule
+    /// a frame.
     pub fn with_config(mut self, config: GaugeConfig) -> Self {
         self.config = config;
         self
     }
 
-    /// Set value (builder). Sets both value and display_value
-    /// so the gauge renders at this position immediately.
+    /// Clamp a value to the current bounds and immediately store it for both
+    /// consumer state and paint. No easing, callback or independent tree/frame
+    /// scheduling occurs.
+    ///
+    /// # Panics
+    ///
+    /// Like [`f64::clamp`], panics if `min > max` or either bound is NaN.
     pub fn with_value(mut self, value: f64) -> Self {
         let clamped = value.clamp(self.config.min, self.config.max);
         self.value = clamped;
@@ -174,19 +263,27 @@ impl Gauge {
         self
     }
 
-    /// Update current value. Widget eases toward it.
+    /// Immediately clamp and replace both stored values using the current
+    /// configuration. This does not interpolate, emit an event or independently
+    /// invalidate the tree or schedule a frame.
+    ///
+    /// # Panics
+    ///
+    /// Like [`f64::clamp`], panics if `min > max` or either bound is NaN.
     pub fn set_value(&mut self, value: f64) {
         let clamped = value.clamp(self.config.min, self.config.max);
         self.value = clamped;
         self.display_value = clamped;
     }
 
-    /// Map a value to normalized [0, 1] within the value range.
+    /// Normalize into `[0, 1]`, using the start for a nonpositive numeric range.
     fn normalize(&self, value: f64) -> f32 {
         let range = self.config.max - self.config.min;
+
         if range <= 0.0 {
             return 0.0;
         }
+
         ((value - self.config.min) / range).clamp(0.0, 1.0) as f32
     }
 }
@@ -195,6 +292,7 @@ impl WidgetDowncast for Gauge {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -211,6 +309,7 @@ impl Widget for Gauge {
         };
         let min_size = constraints.min_width.max(constraints.min_height);
         let size = DEFAULT_GAUGE_SIZE.min(max_size).max(min_size.min(max_size));
+
         LayoutResult::fit(Size::new(size, size))
     }
 
@@ -238,6 +337,7 @@ impl Widget for Gauge {
         // Build zone array (max 4)
         let zone_count = cfg.zones.len().min(4) as u32;
         let mut zones = [(0.0f32, 0.0f32, [0.0f32; 4]); 4];
+
         for (i, zone) in cfg.zones.iter().take(4).enumerate() {
             zones[i] = (self.normalize(zone.start), self.normalize(zone.end), [zone.color.r, zone.color.g, zone.color.b, zone.color.a]);
         }
@@ -246,6 +346,7 @@ impl Widget for Gauge {
             GaugeMode::Fill => 0u32,
             GaugeMode::Needle => 1u32,
         };
+
         if cfg.show_pointer {
             mode |= 2;
         }
@@ -311,6 +412,7 @@ impl Widget for Gauge {
 
                 let label_text = if (cfg.max - cfg.min).abs() >= 10.0 { format!("{:.0}", value) } else { format!("{:.1}", value) };
                 let run = cx.text_engine.shape(&label_text, font_size);
+
                 cx.text_engine
                     .draw(&run, lx - run.width * 0.5, ly - run.height * 0.5, cx.theme.colors.typography.secondary, LAYER_CONTENT + 3, cx.scene);
             }
@@ -322,6 +424,7 @@ impl Widget for Gauge {
             let run = cx.text_engine.shape(&text, 18.0);
             let text_x = rect.x + (rect.width - run.width) * 0.5;
             let text_y = rect.y + rect.height * 0.5 - run.height * 0.5;
+
             cx.text_engine
                 .draw(&run, text_x, text_y, cx.theme.colors.typography.primary, LAYER_CONTENT + 3, cx.scene);
 
@@ -330,6 +433,7 @@ impl Widget for Gauge {
                 let label_run = cx.text_engine.shape(label, 12.0);
                 let label_x = rect.x + (rect.width - label_run.width) * 0.5;
                 let label_y = text_y + run.height + 4.0;
+
                 cx.text_engine
                     .draw(&label_run, label_x, label_y, cx.theme.colors.typography.secondary, LAYER_CONTENT + 3, cx.scene);
             }
@@ -337,7 +441,7 @@ impl Widget for Gauge {
     }
 
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
-        // Projection-only: display_value set by with_value()
+        // Both value setters already synchronize display_value; no sampling or easing.
     }
 
     fn needs_animation(&self) -> bool {
