@@ -1,4 +1,5 @@
 //! Ordinary still-image presentation using existing renderer admission (HAL-416).
+
 use crate::{
     core::{
         layout::{Constraints, LayoutResult},
@@ -11,44 +12,83 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
-/// A checked intrinsic size and evidence for one exact renderer registration.
-/// This value owns no pixels or GPU lifetime; revocation remains independent.
+/// A checked intrinsic logical size paired with CPU evidence for one exact renderer registration.
+///
+/// Owns the supplied [`ImageBinding`] value and layout facts, not pixels, a GPU
+/// lease, a decoder, or the registration. Cloning the value does not extend GPU
+/// resource lifetime; the renderer may revoke its binding independently.
+///
+/// Derived equality compares the declared binding identity and size, not current
+/// availability or immutable pixel content.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImageContent {
-    binding:      ImageBinding,
+    /// CPU evidence for the selected registration generation, independently revocable.
+    binding: ImageBinding,
+
+    /// Strictly positive, finite intrinsic logical dimensions supplied by the source owner.
     logical_size: Size,
 }
+
 impl ImageContent {
+    /// Pairs existing binding evidence with checked intrinsic logical dimensions.
+    ///
+    /// Returns [`InvalidImageSize`] unless both dimensions are finite and strictly
+    /// positive. This checks size only: it neither checks binding availability nor
+    /// uploads pixels, registers content, or extends resource lifetime.
     pub fn new(binding: ImageBinding, logical_size: Size) -> Result<Self, InvalidImageSize> {
         if ![logical_size.width, logical_size.height].into_iter().all(|v| v.is_finite() && v > 0.0) {
             return Err(InvalidImageSize);
         }
+
         Ok(Self { binding, logical_size })
     }
 }
 
+/// Intrinsic dimensions rejected by [`ImageContent::new`].
+///
+/// Either width or height was nonfinite, zero, or negative. This size error says
+/// nothing about renderer admission or binding availability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidImageSize;
+
 impl std::fmt::Display for InvalidImageSize {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("image logical dimensions must be positive and finite")
     }
 }
+
 impl std::error::Error for InvalidImageSize {}
 
+/// Aspect-preserving sampled presentation within the parent's allocated rectangle.
+///
+/// Fit does not change that allocation or introduce a new clip mechanism.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ImageFit {
+    /// Fits the whole source inside the allocation using the chosen alignment (default).
     #[default]
     Contain,
+
+    /// Fills the allocation with an aspect-preserving normalized source crop.
     Cover,
 }
+
+/// Placement on one axis: horizontal left/center/right or vertical top/center/bottom.
+///
+/// [`ImageFit::Contain`] aligns free destination space; [`ImageFit::Cover`]
+/// positions the cropped source interval. The two axes are chosen independently.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ImageAlign {
+    /// Uses the near edge: left horizontally or top vertically.
     Start,
+
+    /// Uses the middle of the axis (default).
     #[default]
     Center,
+
+    /// Uses the far edge: right horizontally or bottom vertically.
     End,
 }
+
 impl ImageAlign {
     fn fraction(self) -> f64 {
         match self {
@@ -59,22 +99,55 @@ impl ImageAlign {
     }
 }
 
-/// Noninteractive retained image content. Parent composition owns its allocation
-/// and any meaningful caption or action. Fit/alignment are construction choices;
-/// project content through `WidgetTree::set_image_view_content` after mounting.
+/// A retained, noninteractive still-image display with parent-owned allocation.
+///
+/// Intrinsic logical size supplies a uniform-scale preference under ordinary
+/// parent constraints. The resulting allocation may have another aspect ratio;
+/// sampled content still preserves its aspect through [`ImageFit`]. A thumbnail
+/// is this same view in a smaller ordinary allocation. Parent composition supplies
+/// meaningful text/actions and any reserved pending or failure slot.
+///
+/// [`Self::new`] and [`Default`] are empty, Contain, and centered on both axes.
+/// Fit/alignment builders set construction choices. For mounted content changes,
+/// use [`WidgetTree::set_image_view_content`](crate::core::widget_tree::WidgetTree::set_image_view_content):
+/// its phase, tree, type, lease, concrete lifetime, and role checks apply even to
+/// equal values. Equal declared content is quiet; a different binding of the same
+/// size paints only, while size/presence changes use ordinary local layout effects.
+/// This neither certifies pixel equality nor uploads, requests a frame, runs a
+/// callback, takes focus, or invalidates an unrelated subtree.
+///
+/// Paint omits absent or currently unavailable bindings and unrepresentable
+/// projected geometry. Revocation does not change preferred size or select a
+/// replacement generation. Content remains CPU evidence, with resource lifetime
+/// owned by the renderer; no placeholder, decoder, or animated source is supplied.
 pub struct ImageView {
-    id:         WidgetInternalId,
-    content:    Option<ImageContent>,
-    fit:        ImageFit,
+    /// Retained identity allocated by construction.
+    id: WidgetInternalId,
+
+    /// Selected still-image evidence and intrinsic size, or empty content.
+    content: Option<ImageContent>,
+
+    /// Aspect-preserving presentation within the allocated rectangle.
+    fit: ImageFit,
+
+    /// Alignment of destination free space or source crop on the horizontal axis.
     horizontal: ImageAlign,
-    vertical:   ImageAlign,
+
+    /// Alignment of destination free space or source crop on the vertical axis.
+    vertical: ImageAlign,
 }
+
 impl Default for ImageView {
     fn default() -> Self {
         Self::new()
     }
 }
+
 impl ImageView {
+    /// Creates an empty view with Contain and centered horizontal/vertical alignment.
+    ///
+    /// Empty content has zero preferred size before ordinary parent constraints.
+    /// Construction neither admits resources nor schedules work.
     pub fn new() -> Self {
         Self {
             id:         WidgetInternalId::new(),
@@ -84,39 +157,69 @@ impl ImageView {
             vertical:   ImageAlign::Center,
         }
     }
+
+    /// Stores supplied checked content as initial construction data.
+    ///
+    /// This does not mount, load, check current binding availability, or request
+    /// work. Use the checked mounted projection linked on [`ImageView`] for later
+    /// replacement, preserving its local paint/layout and lifetime checks.
     pub fn with_content(mut self, content: ImageContent) -> Self {
         self.content = Some(content);
         self
     }
+
+    /// Stores the construction-time fit, retaining content and both alignment axes.
+    ///
+    /// No mounting, loading, availability check, or work request occurs here.
     pub fn with_fit(mut self, fit: ImageFit) -> Self {
         self.fit = fit;
         self
     }
+
+    /// Stores horizontal and vertical construction-time alignment, retaining content and fit.
+    ///
+    /// Each axis aligns the destination's free space for Contain or the source
+    /// crop for Cover. No mounting, loading, availability check, or work request occurs.
     pub fn with_alignment(mut self, horizontal: ImageAlign, vertical: ImageAlign) -> Self {
         self.horizontal = horizontal;
         self.vertical = vertical;
         self
     }
 
+    /// Replaces declared content and classifies its ordinary local invalidation.
+    ///
+    /// Equality is quiet; changed binding with the same size needs paint, while
+    /// size/presence changes need layout. The checked tree caller owns admission
+    /// and applies those effects; this method uploads nothing and schedules no work.
     pub(crate) fn project_content(&mut self, content: Option<ImageContent>) -> ContentChange {
         if self.content == content {
             return ContentChange::Unchanged;
         }
+
         let changed_size = self.content.as_ref().map(|c| c.logical_size) != content.as_ref().map(|c| c.logical_size);
         self.content = content;
         if changed_size { ContentChange::Layout } else { ContentChange::Paint }
     }
 }
+
+/// Declared-content change classification, without frame or resource authority.
 pub(crate) enum ContentChange {
+    /// Equal binding identity and size, or two empty values; no local effects.
     Unchanged,
+
+    /// Different binding with unchanged intrinsic size; local paint only.
     Paint,
+
+    /// Changed intrinsic size or empty/nonempty transition; ordinary local layout.
     Layout,
 }
 
+/// Chooses a uniform intrinsic-size preference, then obeys the parent constraints.
 fn preferred_size(intrinsic: Option<Size>, constraints: Constraints) -> Size {
     let Some(size) = intrinsic else {
         return constraints.constrain(Size::zero());
     };
+
     // INV-416-SIZE: f64 ratios cover the entire positive finite f32 domain.
     // Representability bounds are not an extra parent constraint or density.
     let (w, h) = (f64::from(size.width), f64::from(size.height));
@@ -126,9 +229,11 @@ fn preferred_size(intrinsic: Option<Size>, constraints: Constraints) -> Size {
         .min(f64::from(f32::MAX) / w)
         .min(f64::from(f32::MAX) / h);
     let scale = 1.0_f64.max(lower).min(upper);
+
     constraints.constrain(Size::new((w * scale).min(f64::from(f32::MAX)) as f32, (h * scale).min(f64::from(f32::MAX)) as f32))
 }
 
+/// Rounds a contained origin inward without changing the quantized extent.
 fn contain_origin(origin: f32, extent: f32, start: f32, end: f32) -> f32 {
     if origin + extent > end {
         // Preserve the quantized extent. Round its latest fitting origin inward
@@ -142,11 +247,15 @@ fn contain_origin(origin: f32, extent: f32, start: f32, end: f32) -> f32 {
     }
 }
 
+/// Projects the destination and normalized source crop, rejecting unrepresentable geometry.
 fn projection(size: Size, rect: RectF, fit: ImageFit, horizontal: ImageAlign, vertical: ImageAlign) -> Option<(RectF, RectF)> {
+    // Projection requires a finite, positive destination allocation.
     if ![rect.x, rect.y, rect.width, rect.height].into_iter().all(f32::is_finite) || rect.width <= 0.0 || rect.height <= 0.0 {
         return None;
     }
+
     let (w, h, rw, rh) = (f64::from(size.width), f64::from(size.height), f64::from(rect.width), f64::from(rect.height));
+
     let (target, uv) = match fit {
         ImageFit::Contain => {
             let scale = (rw / w).min(rh / h);
@@ -167,6 +276,7 @@ fn projection(size: Size, rect: RectF, fit: ImageFit, horizontal: ImageAlign, ve
             (rect, RectF::new(((1.0 - u) * horizontal.fraction()) as f32, ((1.0 - v) * vertical.fraction()) as f32, u as f32, v as f32))
         }
     };
+
     // INV-416-FIT: normalized UVs and the allocated rectangle are the complete
     // domain. Skip an unrepresentable result; never stretch or invent a pixel.
     if [
@@ -205,32 +315,42 @@ fn projection(size: Size, rect: RectF, fit: ImageFit, horizontal: ImageAlign, ve
         None
     }
 }
+
 impl WidgetDowncast for ImageView {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
+
 impl Widget for ImageView {
     fn id(&self) -> WidgetInternalId {
         self.id
     }
+
     fn debug_type_name(&self) -> &'static str {
         "ImageView"
     }
+
     fn hit_testable(&self) -> bool {
         false
     }
+
     fn layout(&mut self, _: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
         LayoutResult::fit(preferred_size(self.content.as_ref().map(|c| c.logical_size), constraints))
     }
+
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
         let Some(content) = &self.content else { return };
+
+        // Resource revocation is independent of the stored intrinsic-size facts.
         if content.binding.availability().is_err() {
             return;
         }
+
         if let Some((target, uv)) = projection(content.logical_size, rect, self.fit, self.horizontal, self.vertical) {
             cx.scene.push_admitted_image(target, &content.binding, uv, Color::WHITE, LAYER_CONTENT, None);
         }
