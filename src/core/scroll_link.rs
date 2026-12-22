@@ -1,79 +1,93 @@
-// SPEC-HAL-133: Linked and Synchronized Scrolling (Phase 1: Anchor-Based)
-//
-// Engine-level coordinator for propagating scroll anchors between
-// linked ScrollArea instances.
-//
-// Key invariants:
-// - INV-LINK-ORDER-1: Link processing occurs before layout_tree()
-// - INV-LINK-ORDER-2: Link processing is pure scroll-state mutation
-// - INV-LINK-ORDER-3: Link processing must not call anchor resolution
-// - INV-LINK-LOOP-1: No derived intent may cause re-entry in same frame
-// - INV-LINK-LOOP-2: Symmetric linking via token system only
-// - INV-LINK-ANCHOR-1: Anchor sync only; no offset-based fallback
-// - INV-LINK-ANCHOR-2: Missing anchor target = no-op for that target
-//
-// Forbidden patterns:
-// - No layout triggers
-// - No realization triggers
-// - No anchor resolution (that happens after layout)
-// - No widget-to-widget direct calls
-// - No offset-based fallback
-// - No anchor inference
+//! Anchor-linked scroll intents and the engine's pending-intent queue.
+//!
+//! SPEC-HAL-133 places linked processing before layout (INV-LINK-ORDER-1/2) and
+//! leaves resolution with the later anchor owner (INV-LINK-ORDER-3). These values
+//! and queue methods neither enforce a frame phase nor perform layout,
+//! realization, anchor resolution, direct widget calls or frame scheduling.
+//!
+//! Each ScrollArea stores its own group attachment. Engine processing drains the
+//! queue, enumerates mounted surfaces and applies supplied anchors to matching
+//! groups. [`ScrollLinkCoordinator`] holds no membership registry and performs no
+//! fanout or publication. Absent anchors and missing targets remain consumer
+//! concerns; the only declared mode here is [`ScrollSyncMode::AnchorSync`], with
+//! no offset-based fallback.
+//!
+//! Accepted tokens are remembered across all groups in one coordinator until
+//! [`ScrollLinkCoordinator::begin_frame`]. Draining preserves that seen set;
+//! beginning a cycle clears it and discards any undrained payloads. The local
+//! generator wraps, so its values are not lifetime-unique or permanently nonzero.
+//! These descriptions preserve current behavior rather than select a new
+//! exhaustion or token policy.
+//!
+//! [`ScrollIntent`] here is `core::scroll_link::ScrollIntent`, distinct from
+//! `core::event::ScrollIntent`.
 
 use crate::core::scroll_state::{ScrollAnchor, ScrollGroupId};
 
-// ============================================================================
-// Scroll Intent Model
-// ============================================================================
-
-/// Scroll axis for linked scrolling.
+/// Requested axis selection carried by a linked-scroll intent.
 ///
-/// SPEC-HAL-133: Anchors can be axis-specific.
+/// Consumers interpret this metadata; constructing a variant does not route
+/// input, qualify a gesture or mutate a scroll surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollAxis {
+    /// Requests vertical anchor application by the consumer.
     Vertical,
+
+    /// Requests horizontal anchor application by the consumer.
     Horizontal,
+
+    /// Requests anchor application on both axes by the consumer.
     Both,
 }
 
-/// Scroll sync mode.
+/// Declared linked-scroll synchronization mode.
 ///
-/// SPEC-HAL-133 Phase 1: AnchorSync is the ONLY supported mode.
-/// INV-LINK-ANCHOR-1: No offset-based sync, no fallback.
+/// The current public shape has only anchor synchronization. It provides no
+/// offset-based mode or fallback, and the queue does not validate target geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollSyncMode {
-    /// Sync via anchor: propagate anchor to targets, each resolves independently.
-    /// INV-LINK-ANCHOR-2: If target doesn't have anchor, no-op.
+    /// Carries an anchor for consumers to apply and resolve using their own geometry.
+    ///
+    /// INV-LINK-ANCHOR-1/2 leave absent or missing targets with the consumer;
+    /// declaring this mode neither resolves an anchor nor turns absence into an offset.
     AnchorSync,
 }
 
-/// Scroll intent for linked scrolling.
+/// Complete payload queued for anchor-based linked scrolling.
 ///
-/// SPEC-HAL-133: Represents a scroll action to be propagated to linked targets.
+/// The group key is supplied separately to [`ScrollLinkCoordinator::emit_intent`].
+/// Constructors store caller-supplied values without token allocation, anchor
+/// lookup or validation; an absent anchor is a valid payload. Cloning preserves
+/// the token rather than issuing another one.
 ///
-/// - `axis`: Which axis this intent affects
-/// - `mode`: Sync mode (AnchorSync only in Phase 1)
-/// - `anchor`: The scroll anchor to propagate
-/// - `delta`: Scroll delta that triggered this intent (for context)
-/// - `token`: Monotonic token for loop prevention
+/// This is the linked-scroll payload, distinct from `core::event::ScrollIntent`.
+/// Engine consumers retain target selection, local bounds and later resolution.
 #[derive(Debug, Clone)]
 pub struct ScrollIntent {
-    /// Axis this intent affects
-    pub axis:   ScrollAxis,
-    /// Sync mode (AnchorSync only)
-    pub mode:   ScrollSyncMode,
-    /// The anchor to propagate (if any)
+    /// Requested axis selection; the payload itself performs no axis routing.
+    pub axis: ScrollAxis,
+
+    /// Declared synchronization mode, currently only anchor synchronization.
+    pub mode: ScrollSyncMode,
+
+    /// Optional supplied anchor, retained even when absent or not yet resolvable.
     pub anchor: Option<ScrollAnchor>,
-    /// Scroll delta that triggered this intent (informational)
-    pub delta:  (f32, f32),
-    /// Monotonic token for loop prevention
-    pub token:  u64,
+
+    /// Informational triggering delta; the queue does not apply it to geometry.
+    pub delta: (f32, f32),
+
+    /// Caller-supplied deduplication token, with no provenance or uniqueness check.
+    ///
+    /// [`ScrollLinkCoordinator::emit_intent`] compares this value against its
+    /// coordinator-wide seen set. Zero is not rejected.
+    pub token: u64,
 }
 
 impl ScrollIntent {
-    /// Create a new anchor-based scroll intent.
+    /// Creates a Vertical AnchorSync payload while preserving the complete delta pair.
     ///
-    /// SPEC-HAL-133: AnchorSync mode only.
+    /// A nonzero X delta does not select Horizontal or Both. The supplied token
+    /// and optional anchor are stored unchanged, without allocation or validation.
     pub fn anchor_sync(anchor: Option<ScrollAnchor>, delta: (f32, f32), token: u64) -> Self {
         Self {
             axis: ScrollAxis::Vertical,
@@ -84,7 +98,10 @@ impl ScrollIntent {
         }
     }
 
-    /// Create a vertical anchor sync intent.
+    /// Creates a Vertical AnchorSync payload with delta `(0.0, delta_y)`.
+    ///
+    /// The supplied token and optional anchor are stored unchanged. This neither
+    /// allocates a token nor validates or resolves the anchor, including `None`.
     pub fn vertical_anchor_sync(anchor: Option<ScrollAnchor>, delta_y: f32, token: u64) -> Self {
         Self {
             axis: ScrollAxis::Vertical,
@@ -95,7 +112,10 @@ impl ScrollIntent {
         }
     }
 
-    /// Create a horizontal anchor sync intent.
+    /// Creates a Horizontal AnchorSync payload with delta `(delta_x, 0.0)`.
+    ///
+    /// The supplied token and optional anchor are stored unchanged. This neither
+    /// allocates a token nor validates or resolves the anchor, including `None`.
     pub fn horizontal_anchor_sync(anchor: Option<ScrollAnchor>, delta_x: f32, token: u64) -> Self {
         Self {
             axis: ScrollAxis::Horizontal,
@@ -107,120 +127,132 @@ impl ScrollIntent {
     }
 }
 
-// ============================================================================
-// Scroll Link Coordinator
-// ============================================================================
-
-/// Pending intent from a scroll source.
+/// Accepted group/payload pair awaiting a drain or the next cycle's clearing.
 #[derive(Debug, Clone)]
 struct PendingIntent {
-    /// Source group
+    /// Supplied group key; storing it does not register surface membership.
     group_id: ScrollGroupId,
-    /// The scroll intent
-    intent:   ScrollIntent,
+
+    /// Complete accepted payload, including any absent anchor and raw token.
+    intent: ScrollIntent,
 }
 
-/// Scroll link coordinator for synchronized scrolling.
+/// Engine-owned pending queue with coordinator-wide seen-token suppression.
 ///
-/// SPEC-HAL-133: Engine-owned subsystem that propagates scroll anchors
-/// between ScrollArea instances in the same group.
+/// [`new`](Self::new) and `Default` create independent empty state with the next
+/// generated token set to one. The caller owns this instance's lifetime and cycle
+/// boundaries; no globals or automatic frame callbacks connect instances.
 ///
-/// LIFECYCLE: Engine-owned, lives as long as the app.
-/// INVARIANT: Pure coordinator, no geometry ownership.
+/// INV-LINK-LOOP-1/2 are supported locally by rejecting tokens already accepted
+/// since [`begin_frame`](Self::begin_frame), across groups. The generator wraps;
+/// it does not guarantee lifetime uniqueness or reserve zero. Tokens supplied
+/// directly to an intent need not have come from this instance.
 ///
-/// FORBID-LINK-SHARED-STATE: ScrollAreas never share ScrollState.
-/// FORBID-LINK-WIDGET-COORDINATION: Widgets do not coordinate among themselves.
-/// FORBID-LINK-OFFSET-SYNC: No offset-based synchronization (anchor only).
+/// The engine's linked-processing path enumerates surfaces and matches their
+/// group attachments. This queue owns neither that membership nor publication,
+/// target fanout, geometry, resolver execution or phase scheduling. Each surface
+/// retains its own ScrollState under FORBID-LINK-SHARED-STATE; widgets do not
+/// coordinate with one another under FORBID-LINK-WIDGET-COORDINATION.
 pub struct ScrollLinkCoordinator {
-    /// Monotonically increasing token for loop prevention
-    next_token:      u64,
-    /// Pending intents to process this frame
+    /// Value returned by the next generate_token call, advanced with wrapping_add.
+    next_token: u64,
+
+    /// Accepted pairs in insertion order, consumed by drain or discarded by begin_frame.
     pending_intents: Vec<PendingIntent>,
-    /// Tokens already seen this frame (for loop detection)
-    seen_tokens:     Vec<u64>,
+
+    /// Accepted tokens across all groups, retained after draining until begin_frame.
+    seen_tokens: Vec<u64>,
 }
 
 impl Default for ScrollLinkCoordinator {
+    /// Creates independent empty state with next token one, like [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl ScrollLinkCoordinator {
-    /// Create a new coordinator.
+    /// Creates empty pending/seen lists and a per-instance token counter starting at one.
+    ///
+    /// Construction neither issues a token nor registers surfaces or schedules work.
     pub const fn new() -> Self {
         Self {
-            next_token:      1, // Start at 1 so 0 can mean "no token"
+            next_token:      1, // Starts at 1; wrapping generation can return 0.
             pending_intents: Vec::new(),
             seen_tokens:     Vec::new(),
         }
     }
 
-    /// Begin a new frame.
+    /// Clears both seen tokens and pending intents, retaining the next-token counter.
     ///
-    /// SPEC-HAL-133: Clears seen tokens for new cycle.
-    /// INV-LINK-LOOP-1: Each frame starts with fresh loop detection.
+    /// Every undrained payload is discarded. INV-LINK-LOOP-1's new seen cycle is
+    /// caller-established; this method applies no phase guard or automatic frame hook.
     pub fn begin_frame(&mut self) {
         self.seen_tokens.clear();
         self.pending_intents.clear();
     }
 
-    /// Generate a new unique token.
+    /// Returns the current counter and advances it with `wrapping_add(1)`.
     ///
-    /// SPEC-HAL-133: Tokens are monotonically increasing.
-    /// Used for loop prevention.
+    /// The first return is one; overflow wraps through zero. Values are not
+    /// lifetime-unique or strictly increasing across wrap. This neither marks
+    /// the returned token seen nor enqueues an intent.
     pub fn generate_token(&mut self) -> u64 {
         let token = self.next_token;
         self.next_token = self.next_token.wrapping_add(1);
         token
     }
 
-    /// Get current token value (for reading only).
+    /// Peeks the value [`generate_token`](Self::generate_token) would return next.
+    ///
+    /// This does not advance the counter or change pending/seen state, and does
+    /// not report the last issued token.
     pub fn current_token(&self) -> u64 {
         self.next_token
     }
 
-    /// Emit a scroll intent from a source.
+    /// Queues a complete group/payload pair unless its token is already seen.
     ///
-    /// SPEC-HAL-133: Called when a ScrollArea in a group initiates scroll.
+    /// Token membership is coordinator-wide, not keyed by group. A duplicate
+    /// returns before enqueueing; otherwise the token is recorded and the pair
+    /// is appended in insertion order. No anchor, mode, token provenance or target
+    /// is validated, so payloads with `None` anchors can be queued.
     ///
-    /// INV-LINK-LOOP-1: Token is recorded to prevent re-processing.
-    /// INV-LINK-ANCHOR-1: Only anchor-based intents accepted.
+    /// This performs no fanout, publication, resolver call or scheduling and
+    /// returns no admission receipt.
     pub fn emit_intent(&mut self, group_id: ScrollGroupId, intent: ScrollIntent) {
-        // INV-LINK-LOOP-1: Check if already processed this token
+        // INV-LINK-LOOP-1: Suppress this cycle's accepted token across every group.
         if self.seen_tokens.contains(&intent.token) {
             return;
         }
 
-        // Record token as seen
         self.seen_tokens.push(intent.token);
-
-        // Queue intent for processing
         self.pending_intents.push(PendingIntent { group_id, intent });
     }
 
-    /// Check if a token has already been seen this frame.
+    /// Tests whether a token was accepted since the last [`begin_frame`](Self::begin_frame).
     ///
-    /// SPEC-HAL-133: Used for external loop detection.
+    /// Draining does not remove it. Merely generating a token does not mark it seen.
     pub fn has_seen_token(&self, token: u64) -> bool {
         self.seen_tokens.contains(&token)
     }
 
-    /// Process all pending intents, returning targets and their anchors.
+    /// Consumes pending pairs in insertion order, returning every complete intent.
     ///
-    /// SPEC-HAL-133: Called before layout_tree().
+    /// The result is `Vec<(ScrollGroupId, ScrollIntent)>`, not a target or anchor
+    /// list. The pending queue becomes empty; seen tokens and the counter remain.
+    /// No anchors are filtered or resolved, and no widgets are selected or called.
     ///
-    /// Returns: Vec of (group_id, anchor) pairs for ScrollAreas to consume.
-    ///
-    /// INV-LINK-ORDER-1: Occurs before layout.
-    /// INV-LINK-ORDER-2: Pure scroll-state mutation only.
-    /// INV-LINK-ORDER-3: No anchor resolution here.
-    /// INV-LINK-ANCHOR-2: Missing anchor target = no-op (handled by consumer).
+    /// INV-LINK-ORDER-1/2/3 place engine consumption before layout without resolver
+    /// execution here. This method does not itself enforce the phase; absent
+    /// anchors and missing-target handling remain with the engine/consumer owners.
     pub fn drain_intents(&mut self) -> Vec<(ScrollGroupId, ScrollIntent)> {
         self.pending_intents.drain(..).map(|p| (p.group_id, p.intent)).collect()
     }
 
-    /// Get pending intent count (for testing).
+    /// Counts accepted pairs not yet drained or discarded by begin_frame.
+    ///
+    /// This is a queued-intent count, not a recipient, delivery or target count.
     pub fn pending_count(&self) -> usize {
         self.pending_intents.len()
     }
