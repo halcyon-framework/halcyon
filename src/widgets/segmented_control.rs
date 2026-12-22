@@ -1,5 +1,13 @@
-// SPEC-HAL-274: SegmentedControl Widget
-// Horizontal bar of mutually exclusive option segments.
+//! Index-based single selection in a horizontal bar with independent keyboard focus.
+//!
+//! [`Segment`] supplies owned label text and per-entry eligibility. User selection
+//! changes notify [`SegmentedControl::on_change`] before requesting layout on
+//! registered widget identities. Programmatic [`SegmentedControl::set_selected`]
+//! only assigns an in-range index; it emits no callback or invalidation.
+//!
+//! [`SegmentedControl::with_fill_width`] follows the adopted finite fill-width
+//! layout addendum. The rest of SPEC-HAL-274 retains its Draft status; these docs
+//! describe the currently installed index-based API.
 
 use crate::{
     core::{
@@ -18,17 +26,24 @@ use crate::{
     utils::id::{TreeWidgetId, WidgetInternalId},
 };
 
-// ============================================================================
-// Segment Definition
-// ============================================================================
-
+/// Owned label and eligibility flag for one vector entry in [`SegmentedControl`].
+///
+/// Entries are addressed by their zero-based vector indices. These raw public
+/// fields do not validate labels or define a mounted update/notification lane.
 #[derive(Clone)]
 pub struct Segment {
-    pub label:   String,
+    /// Label text, copied verbatim by [`Self::new`]; empty strings are not rejected.
+    pub label: String,
+
+    /// Whether user selection and keyboard navigation may choose this entry.
+    /// Programmatic [`SegmentedControl::set_selected`] does not enforce this flag.
     pub enabled: bool,
 }
 
 impl Segment {
+    /// Copy the label verbatim and create an enabled entry.
+    ///
+    /// No nonempty-label check or text normalization is performed.
     pub fn new(label: &str) -> Self {
         Self {
             label:   label.to_string(),
@@ -36,46 +51,101 @@ impl Segment {
         }
     }
 
+    /// Set this entry's raw eligibility flag before passing it to the control.
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 }
 
-// ============================================================================
-// Widget
-// ============================================================================
-
+/// Connected selector that stores one vector index and a separate keyboard focus index.
+///
+/// A primary pointer selection of an enabled, different entry takes effect
+/// immediately and moves the focus index to that entry. Left/Right move focus
+/// through enabled entries with wrapping; Home/End choose the first/last enabled
+/// entry. Navigation leaves selection unchanged until normal framework keyboard
+/// activation commits an eligible, different focused entry.
+///
+/// Actual user selection changes call the registered callback before requesting
+/// layout on registered identities. [`Self::set_selected`] instead accepts any
+/// in-range index, including a disabled entry, without notifications or focus
+/// synchronization. Selection and labels are not normalized.
+///
+/// Widths are intrinsic by default, optionally equalized or expanded by the
+/// explicit finite fill-width option. Theme geometry/materials and the existing
+/// Timeline own presentation. `Default` creates enabled labels `A`/`B`, selects
+/// index zero, and leaves both width options off.
 pub struct SegmentedControl {
-    id:                 WidgetInternalId,
-    segments:           Vec<Segment>,
-    selected:           usize,
-    focused:            bool,
-    focused_index:      Option<usize>,
-    hovered_index:      Option<usize>,
-    on_change:          Option<Box<dyn FnMut(usize)>>,
-    equal_width:        bool,
-    fill_width:         bool,
-    // Cached layout data
-    segment_widths:     Vec<f32>,
-    segment_x_offsets:  Vec<f32>,
-    total_width:        f32,
-    // Animation
-    hover_t:            f32,
-    hover_target:       f32,
-    hover_anim:         Option<TransitionHandle>,
-    hover_retiring:     Option<TransitionHandle>,
-    /// Sibling widgets to mark layout-dirty when the selection changes.
-    /// Populated by tab-layout assemblies so that switching tabs forces the
-    /// linked TabSwitcher to re-run its layout (otherwise it would be skipped
-    /// as clean and the visible child would not update).
+    /// Stable host identity, independent of entry indices.
+    id: WidgetInternalId,
+
+    /// Owned entry order used by layout, input and painting.
+    segments: Vec<Segment>,
+
+    /// Stored selection; programmatic assignment need not match keyboard focus.
+    selected: usize,
+
+    /// Host focus fact gating its keyboard navigation handler.
+    focused: bool,
+
+    /// Independently navigated keyboard focus index.
+    focused_index: Option<usize>,
+
+    /// Cached pointer-hover index used with the projected hover amount.
+    hovered_index: Option<usize>,
+
+    /// Actual changed-selection callback, invoked before linked layout requests.
+    on_change: Option<Box<dyn FnMut(usize)>>,
+
+    /// Intrinsic equal-width option, independent of finite fill mode.
+    equal_width: bool,
+
+    /// Opt-in finite fill and logical-overflow reporting.
+    fill_width: bool,
+
+    /// Layout-owned widths shared by paint and interval hit testing.
+    segment_widths: Vec<f32>,
+
+    /// Layout-owned segment starts, including separator gaps.
+    segment_x_offsets: Vec<f32>,
+
+    /// Full logical width of the cached bar, before allocation constraints.
+    total_width: f32,
+
+    /// Current Timeline-projected hover amount.
+    hover_t: f32,
+
+    /// Requested hover amount, also used when a transition is unavailable.
+    hover_target: f32,
+
+    /// Current hover transition, sampled only through ordinary Update.
+    hover_anim: Option<TransitionHandle>,
+
+    /// Deferred handle awaiting retirement through the Update Timeline owner.
+    hover_retiring: Option<TransitionHandle>,
+
+    /// Stored identities requested layout-dirty after a user selection change.
+    /// The callback runs first; registration keeps insertion order and duplicates.
     invalidate_targets: Vec<TreeWidgetId>,
 }
 
 impl SegmentedControl {
+    /// Own the supplied entries and initial index, with intrinsic sizing and no callback.
+    ///
+    /// Focus/hover start clear, and both equal-width and fill-width options start
+    /// off. Labels are not validated, and a disabled selected entry is accepted.
+    ///
+    /// # Panics
+    ///
+    /// With debug assertions enabled, panics if fewer than two entries are
+    /// supplied or `selected` is out of range. These are debug checks, not
+    /// release-mode validation.
     pub fn new(segments: Vec<Segment>, selected: usize) -> Self {
+        // Construction shape is debug-checked as one group: at least two
+        // entries, with the selected index inside the supplied vector.
         debug_assert!(segments.len() >= 2, "SegmentedControl requires at least 2 segments");
         debug_assert!(selected < segments.len(), "selected index out of bounds");
+
         Self {
             id: WidgetInternalId::new(),
             segments,
@@ -97,40 +167,63 @@ impl SegmentedControl {
         }
     }
 
+    /// Install the callback for actual user selection changes.
+    ///
+    /// Receives the new vector index before registered layout-dirty requests.
+    /// Keyboard focus navigation, unchanged activations and [`Self::set_selected`]
+    /// do not invoke it.
     pub fn on_change(mut self, f: impl FnMut(usize) + 'static) -> Self {
         self.on_change = Some(Box::new(f));
         self
     }
 
-    /// Register a sibling widget to mark layout-dirty whenever the selection
-    /// changes. Used by `process_create_tab_layout` to wire a TabSwitcher.
+    /// Append a widget identity for layout-dirty requests after user selection changes.
+    ///
+    /// Registration neither checks nor deduplicates identities. Requests follow
+    /// the changed-selection callback in stored order; [`Self::set_selected`]
+    /// does not issue them.
     pub fn add_invalidate_target(&mut self, target: TreeWidgetId) {
         self.invalidate_targets.push(target);
     }
 
+    /// Configure intrinsic widths to use the largest measured segment minimum.
+    ///
+    /// Each minimum includes label measurement, theme padding and the theme
+    /// minimum width. Finite fill mode independently equalizes segments even
+    /// when this option is false; unbounded fill uses this intrinsic option.
     pub fn with_equal_width(mut self, equal: bool) -> Self {
         self.equal_width = equal;
         self
     }
 
-    /// Fill a finite offered width with equal segments (SPEC-HAL-274 layout addendum).
-    /// Measured label minima remain logical overflow if the allocation is too narrow.
-    /// Unbounded offers retain intrinsic sizing and the `with_equal_width` option.
+    /// Configure equal segments to fill a finite offered maximum width.
+    ///
+    /// The adopted SPEC-HAL-274 layout addendum preserves measured segment
+    /// minima. A narrower offer constrains allocation but retains the full
+    /// logical bar in `content_size`; parent clipping/overflow policy still owns
+    /// visibility. Unbounded offers retain intrinsic segment widths, including
+    /// the independent [`Self::with_equal_width`] option.
     pub fn with_fill_width(mut self, fill: bool) -> Self {
         self.fill_width = fill;
         self
     }
 
+    /// Return the stored zero-based selection index, independently of keyboard focus.
     pub fn selected(&self) -> usize {
         self.selected
     }
 
+    /// Assign an in-range index, silently ignoring an out-of-range one.
+    ///
+    /// A disabled entry is accepted. This setter emits no callback, requests
+    /// no layout/paint invalidation and does not synchronize the focus index.
     pub fn set_selected(&mut self, idx: usize) {
         if idx < self.segments.len() {
             self.selected = idx;
         }
     }
 
+    /// Round only the outer ends of an interval in the connected bar.
     fn selected_corners(&self, idx: usize, radius: f32) -> RoundedCorners {
         let is_first = idx == 0;
         let is_last = idx == self.segments.len() - 1;
@@ -142,23 +235,28 @@ impl SegmentedControl {
         }
     }
 
+    /// Find a cached half-open segment interval; gaps between intervals have no index.
     fn index_at_x(&self, local_x: f32) -> Option<usize> {
         for (i, (&offset, &width)) in self.segment_x_offsets.iter().zip(self.segment_widths.iter()).enumerate() {
             if local_x >= offset && local_x < offset + width {
                 return Some(i);
             }
         }
+
         None
     }
 
+    /// Search at most one full cycle for an enabled destination, with wrapping.
     fn next_enabled(&self, from: usize, forward: bool) -> Option<usize> {
         let n = self.segments.len();
+
         for step in 1..=n {
             let idx = if forward { (from + step) % n } else { (from + n - step) % n };
             if self.segments[idx].enabled {
                 return Some(idx);
             }
         }
+
         None
     }
 
@@ -172,10 +270,13 @@ impl SegmentedControl {
 
     fn animate_hover(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
         self.hover_target = target;
+
+        // Event-time Timeline access cancels old handles; otherwise Update retires them.
         if cx.has_animation() {
             for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
+
             self.hover_anim = cx.start_animation(Animation {
                 from: self.hover_t,
                 to: target,
@@ -185,6 +286,8 @@ impl SegmentedControl {
         } else if let Some(handle) = self.hover_anim.take() {
             self.hover_retiring = Some(handle);
         }
+
+        // Without an admitted transition, publish the target amount immediately.
         if self.hover_anim.is_none() && self.hover_t != target {
             self.hover_t = target;
             cx.invalidate_paint();
@@ -202,6 +305,7 @@ impl WidgetDowncast for SegmentedControl {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -218,8 +322,9 @@ impl Widget for SegmentedControl {
         };
         let reserve_medium = !cx.theme.is_dark() && cx.theme.ordinary_segmented_control();
 
-        // Measure each segment
+        // Reserve both normal/Medium widths only for enabled ordinary Light labels.
         let mut widths: Vec<f32> = Vec::with_capacity(self.segments.len());
+
         for seg in &self.segments {
             let run = cx.text_engine.shape(&seg.label, font_size);
             let width = if reserve_medium && seg.enabled {
@@ -229,18 +334,21 @@ impl Widget for SegmentedControl {
             } else {
                 run.width
             };
+
             let w = (width + 2.0 * geom.padding_x).max(geom.min_segment_width);
             widths.push(w);
         }
 
         let sep_total = geom.separator_width * (self.segments.len() as f32 - 1.0);
         let finite_fill = self.fill_width && constraints.max_width.is_finite();
+
         if self.equal_width || finite_fill {
             let mut max_w = widths.iter().copied().fold(0.0_f32, f32::max);
             if finite_fill {
                 let offered = (constraints.max_width - sep_total) / self.segments.len() as f32;
                 max_w = max_w.max(offered);
             }
+
             for w in &mut widths {
                 *w = max_w;
             }
@@ -265,6 +373,8 @@ impl Widget for SegmentedControl {
 
         let w = total.min(constraints.max_width).max(constraints.min_width);
         let size = Size::new(w, geom.height);
+
+        // Fill mode exposes the logical bar separately from its constrained allocation.
         if self.fill_width {
             LayoutResult::new(size, Size::new(total.max(w), geom.height))
         } else {
@@ -306,6 +416,7 @@ impl Widget for SegmentedControl {
             let seg_w = self.segment_widths[self.selected];
             let seg_rect = RectF::new(seg_x, rect.y, seg_w, rect.height);
             let corners = self.selected_corners(self.selected, radius);
+
             if let Some(recipe) = &recipe {
                 cx.scene.begin_clip(seg_rect, Some(corners));
                 cx.scene.push_gradient_rect(seg_rect, 0.0, &recipe.selected, LAYER_CONTENT + 1, None);
@@ -316,8 +427,9 @@ impl Widget for SegmentedControl {
             }
         }
 
-        // Hovered segment fill (non-selected)
+        // Hover needs an unselected cached segment and a visible projected amount.
         let hover_alpha = self.hover_t;
+
         if let Some(hi) = self.hovered_index {
             if hi != self.selected && hi < self.segment_x_offsets.len() && hover_alpha > 0.001 {
                 let seg_x = rect.x + self.segment_x_offsets[hi];
@@ -331,6 +443,7 @@ impl Widget for SegmentedControl {
                 } else {
                     Color::from_srgb(1.0, 1.0, 1.0, alpha)
                 };
+
                 cx.scene.begin_clip(rect, Some(RoundedCorners::uniform(radius)));
                 cx.scene.push_rect(seg_rect, overlay_color, LAYER_CONTENT + 1 + u32::from(mechanical), None);
                 cx.scene.end_clip();
@@ -342,9 +455,11 @@ impl Widget for SegmentedControl {
             if i == self.selected || i + 1 == self.selected {
                 continue;
             }
+
             let sep_x = rect.x + self.segment_x_offsets[i] + self.segment_widths[i];
             let sep_inset = rect.height * 0.2;
             let sep_rect = RectF::new(sep_x, rect.y + sep_inset, geom.separator_width, rect.height - 2.0 * sep_inset);
+
             cx.scene
                 .push_rect(sep_rect, cx.theme.colors.borders.default, LAYER_CONTENT + 1 + 2 * u32::from(mechanical), None);
         }
@@ -358,8 +473,10 @@ impl Widget for SegmentedControl {
             LAYER_CONTENT + 2 + u32::from(mechanical),
             None,
         );
+
         if let Some(recipe) = &recipe {
             let selected_rect = RectF::new(rect.x + self.segment_x_offsets[self.selected], rect.y, self.segment_widths[self.selected], rect.height);
+
             cx.scene.push_border_rounded_rect(
                 selected_rect,
                 recipe.selected_edge,
@@ -383,6 +500,7 @@ impl Widget for SegmentedControl {
                     let seg_w = self.segment_widths[fi];
                     let focus_rect = RectF::new(seg_x, rect.y, seg_w, rect.height);
                     let corners = self.selected_corners(fi, ring_radius);
+
                     cx.scene.push_border_rounded_rect(
                         focus_rect,
                         chrome.focus_color,
@@ -417,6 +535,8 @@ impl Widget for SegmentedControl {
             let seg_x = rect.x + self.segment_x_offsets[i];
             let seg_w = self.segment_widths[i];
             let text_x = seg_x + (seg_w - run.width) * 0.5;
+
+            // Intrinsic clipping omits a label unless its whole run fits the admitted interval.
             if clip_to_allocation {
                 let admitted_right = rect.right().min(seg_x + seg_w);
                 if text_x < rect.x || text_x + run.width > admitted_right {
@@ -427,12 +547,14 @@ impl Widget for SegmentedControl {
             cx.scene
                 .push_text_with_backgrounds(&run, text_x, label_y, text_color, vec![], LAYER_CONTENT + 2 + 4 * u32::from(mechanical), None);
         }
+
         if clip_to_allocation {
             cx.scene.end_clip();
         }
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Only target-phase delivery reaches this selection handler.
         if phase != EventPhase::Target {
             return false;
         }
@@ -446,7 +568,7 @@ impl Widget for SegmentedControl {
                         let prev = self.hovered_index;
                         self.hovered_index = if ly >= 0.0 && ly <= self.total_width.max(1.0) { self.index_at_x(lx) } else { None };
                         if prev != self.hovered_index {
-                            // Hover changed — handled by on_hover_enter/leave at widget level
+                            // Widget-level hover hooks own the animation; this branch adds no effect.
                         }
                         true
                     }
@@ -454,27 +576,31 @@ impl Widget for SegmentedControl {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         if let Some(idx) = self.index_at_x(lx) {
                             if self.segments[idx].enabled && idx != self.selected {
                                 self.selected = idx;
-                                // Keep the focus ring in sync with the active
-                                // segment — otherwise it stays on whatever the
-                                // last keyboard-focused index was.
+                                // A pointer selection also moves the independent focus index.
                                 self.focused_index = Some(idx);
+
+                                // Notify the application before requesting layout on linked identities.
                                 if let Some(ref mut cb) = self.on_change {
                                     cb(idx);
                                 }
+
                                 for &target in &self.invalidate_targets {
                                     cx.invalidate_layout_by_id(target);
                                 }
                                 cx.request_continuous_frames();
                             }
                         }
+
                         true
                     }
                     _ => false,
                 }
             }
+            // Navigation is focus-only; Left/Right need an index and an enabled destination.
             Event::Key(ke) if ke.is_down && self.focused => match ke.key_code {
                 KeyCode::Left => {
                     if let Some(fi) = self.focused_index {
@@ -483,6 +609,7 @@ impl Widget for SegmentedControl {
                             cx.request_continuous_frames();
                         }
                     }
+
                     true
                 }
                 KeyCode::Right => {
@@ -492,6 +619,7 @@ impl Widget for SegmentedControl {
                             cx.request_continuous_frames();
                         }
                     }
+
                     true
                 }
                 KeyCode::Home => {
@@ -520,17 +648,18 @@ impl Widget for SegmentedControl {
 
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         if let Some(fi) = self.focused_index {
-            // Bound first: a stale focused_index would otherwise
-            // panic on `self.segments[fi]` if it ever drifted
-            // past segments.len().
+            // Check bounds before reading eligibility; commit only a changed enabled entry.
             if fi < self.segments.len() && fi != self.selected && self.segments[fi].enabled {
                 self.selected = fi;
+
                 if let Some(ref mut cb) = self.on_change {
                     cb(fi);
                 }
+
                 for &target in &self.invalidate_targets {
                     cx.invalidate_layout_by_id(target);
                 }
+
                 cx.invalidate_paint();
             }
         }
@@ -545,6 +674,7 @@ impl Widget for SegmentedControl {
     }
 
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        // Update settles deferred retirement; an unavailable sample stays pending.
         if let Some(handle) = self.hover_retiring {
             match cx.sample_animation::<f32>(handle) {
                 Some(AnimationSample::TypeMismatch) => {
@@ -557,9 +687,12 @@ impl Widget for SegmentedControl {
                 None => {}
             }
         }
+
+        // Without a current transition handle, there is no new hover amount to sample.
         let Some(handle) = self.hover_anim else {
             return;
         };
+
         let value = match cx.sample_animation::<f32>(handle) {
             Some(AnimationSample::Active(value)) => value,
             Some(AnimationSample::Completed(value)) => {
@@ -583,6 +716,8 @@ impl Widget for SegmentedControl {
                 panic!("SegmentedControl hover handle must contain f32");
             }
         };
+
+        // Repaint only when the projected hover amount actually changes.
         if self.hover_t != value {
             self.hover_t = value;
             cx.invalidate_paint();
