@@ -1,7 +1,14 @@
-// SPEC-HAL-210: Slider Control
-// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
-// Scalar value emitter with continuous drag and keyboard adjustment.
-// Binding choice: f32 via ChangeWriter::set_f32.
+//! Scalar Slider, shared value-domain/reducer data and Track paint helpers.
+//!
+//! Binding HAL210 owns explicit scalar intent and host-painted value exposure;
+//! HAL278 supplies construction-selected styles. Application synchronization stays
+//! outside the control: changed user values call the callback before ChangeWriter,
+//! whose FormBinder observation may coalesce final values independently.
+//!
+//! Numeric entry uses the real tree-owned HAL101 composite child. The host retains
+//! only its qualified relation/observations and numeric commit policy, not another
+//! editor. Pill currently paints as Bar; style setters do not adopt Draft HAL319.
+//! Existing gradient helpers allocate stop Vecs; no allocation-free claim is made.
 
 use std::cell::Cell;
 
@@ -26,10 +33,12 @@ use crate::{
     widgets::composite_edit_host::{CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation, CompositeHostStep},
 };
 
-// Shared paint-only material for the scalar and range controls. All coverage is
-// derived from their existing geometry; these gradients use the normal GPU path.
+/// Paint the shared recessed Track well from the caller's existing geometry/Z.
+/// Gradient stops are ordinary scene data allocated here; this is not a geometry
+/// owner or an allocation-free implementation of HAL210 INV-H2.
 pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, z: ZIndex) {
     let colors = &cx.theme.colors;
+
     cx.scene.push_gradient_rect(
         rect,
         radius,
@@ -51,6 +60,7 @@ pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, 
         z,
         cx.scene_key,
     );
+
     let edge = cx.one_px().min(rect.height * 0.5).min(rect.width * 0.5);
     let inner = RectF::new(rect.x + edge, rect.y + edge, (rect.width - 2.0 * edge).max(0.0), (rect.height - 2.0 * edge).max(0.0));
     if inner.width > 0.0 && inner.height > 0.0 {
@@ -78,11 +88,14 @@ pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, 
     }
 }
 
+/// Paint the supplied fill at its existing Z: flat when disabled, gradient otherwise.
+/// The enabled recipe constructs its existing stop Vec; it changes no value/input.
 pub(crate) fn paint_track_fill(cx: &mut PaintContext, rect: RectF, radius: f32, color: Color, disabled: bool, z: ZIndex) {
     if disabled {
         cx.scene.push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
         return;
     }
+
     // Put the lighting ridge inside the rounded coverage rather than on its
     // anti-aliased edge. Derive every stop from the current color so hover cannot
     // flatten the highlight into the core.
@@ -115,33 +128,42 @@ pub(crate) fn paint_track_fill(cx: &mut PaintContext, rect: RectF, radius: f32, 
     );
 }
 
+/// Paint a round thumb using the fill color for its edge as well.
 pub(crate) fn paint_track_thumb(cx: &mut PaintContext, rect: RectF, color: Color, pressed: bool, disabled: bool, z: ZIndex) {
     paint_track_thumb_with_edge(cx, rect, color, color, pressed, disabled, z);
 }
 
+/// Append the stock contact shadow and thumb material on successive caller-owned Zs.
 pub(super) fn paint_stock_track_thumb(cx: &mut PaintContext, rect: RectF, recipe: crate::core::theme::SliderTrackRecipe, shadow_layer: ZIndex) {
     let (offset, blur, color) = cx.theme.control_contact_shadow();
     cx.paint_drop_shadow_spread(rect, rect.height * 0.5, offset, 0.0, blur, color, shadow_layer);
     paint_track_thumb_with_edge(cx, rect, recipe.thumb, recipe.thumb_edge, false, false, shadow_layer + 1);
 }
 
+/// Paint the existing bounded stock authority mark within the supplied thumb.
 pub(super) fn paint_stock_track_indicator(cx: &mut PaintContext, thumb: RectF, recipe: crate::core::theme::SliderTrackRecipe, z: ZIndex) {
     let diameter = 4.0_f32.min(thumb.width.min(thumb.height) * 0.25);
+
     if diameter <= 0.0 {
         return;
     }
+
     let center = thumb.center();
     let rect = RectF::new(center.x - diameter * 0.5, center.y - diameter * 0.5, diameter, diameter);
     cx.scene
         .push_rounded_rect(rect, recipe.thumb_indicator, RoundedCorners::uniform(diameter * 0.5), z, None);
 }
 
+/// Paint shared round-thumb material with explicit fill/edge colors and state.
+/// Existing gradients allocate stop Vecs; geometry and Z remain caller-owned.
 pub(super) fn paint_track_thumb_with_edge(cx: &mut PaintContext, rect: RectF, color: Color, edge_color: Color, pressed: bool, disabled: bool, z: ZIndex) {
     let radius = rect.height * 0.5;
+
     if disabled {
         cx.scene.push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
         return;
     }
+
     cx.scene.push_gradient_rect(
         rect,
         radius,
@@ -163,6 +185,7 @@ pub(super) fn paint_track_thumb_with_edge(cx: &mut PaintContext, rect: RectF, co
         z,
         None,
     );
+
     let edge = cx.one_px().min(radius);
     let inner = RectF::new(rect.x + edge, rect.y + edge, (rect.width - 2.0 * edge).max(0.0), (rect.height - 2.0 * edge).max(0.0));
     if inner.width > 0.0 && inner.height > 0.0 {
@@ -195,39 +218,62 @@ pub(super) fn paint_track_thumb_with_edge(cx: &mut PaintContext, rect: RectF, co
 // State & Events (SPEC-HAL-210)
 // ============================================================================
 
-/// Slider state vector.
+/// Raw scalar/reducer state, separate from a widget's configured domain.
+/// Public fields are not validated input or proof of actual focus/Capture ownership.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SliderState {
-    pub value:    f32,
+    /// Current scalar; reducer value events constrain it through the supplied domain.
+    pub value: f32,
+
+    /// Reducer gate: when true, every event returns without state changes.
     pub disabled: bool,
-    pub focused:  bool,
-    pub active:   bool,
+
+    /// Local focus bit, changed by focus events rather than value adjustment.
+    pub focused: bool,
+
+    /// Local drag-active bit; FocusLoss clears it but this is not Capture authority.
+    pub active: bool,
 }
 
-/// Semantic events for the slider — closed set.
+/// Closed scalar/focus inputs to the pure [`reduce_slider`] owner.
+/// These carry no widget, model, input provenance or scheduling capability.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum SliderEvent {
-    /// Set value to exact position (from pointer drag or click).
+    /// Propose a scalar to constrain, typically from admitted pointer input.
     SetValue(f32),
-    /// Adjust value by delta (from keyboard).
+
+    /// Add a supplied delta before constraining, typically from keyboard adjustment.
     Adjust(f32),
+
+    /// Set the local focused bit without changing the scalar.
     FocusGain,
+
+    /// Clear local focus and drag-active bits without changing the scalar.
     FocusLoss,
 }
 
-/// Domain specification for the slider.
+/// Raw copied domain configuration shared by scalar and range controls.
+/// Widgets keep their configured copy; public fields do not validate ordering,
+/// finiteness or step values. Existing float/clamp behavior remains authoritative.
 #[derive(Copy, Clone, Debug)]
 pub struct SliderDomain {
-    pub min:  f32,
-    pub max:  f32,
-    /// Optional step. When set, values snap to multiples of step relative to min.
+    /// Lower endpoint used by the initial clamp and min-relative step quantization.
+    pub min: f32,
+
+    /// Upper endpoint used by both clamps and normalized range arithmetic.
+    pub max: f32,
+
+    /// Optional raw step. Constraining quantizes only a strictly positive step;
+    /// keyboard delta helpers still return the stored value without that filter.
     pub step: Option<f32>,
 }
 
 impl SliderDomain {
-    /// Clamp and optionally snap a value to the domain.
+    /// Initially clamp, then round to a min-relative positive step and clamp again.
+    /// Missing/nonpositive steps retain the initial clamp; no new domain validation.
     pub(crate) fn constrain(&self, value: f32) -> f32 {
         let clamped = value.clamp(self.min, self.max);
+
         if let Some(step) = self.step {
             if step > 0.0 {
                 let steps = ((clamped - self.min) / step).round();
@@ -240,34 +286,37 @@ impl SliderDomain {
         }
     }
 
-    /// Default keyboard delta: step if set, otherwise 1% of range.
+    /// Return the stored step as-is, or 1% of the range when absent.
     pub(crate) fn small_delta(&self) -> f32 {
         self.step.unwrap_or((self.max - self.min) * 0.01)
     }
 
-    /// Page delta: 10x small delta, clamped to range.
+    /// Return ten small deltas capped above by the range, without a lower clamp.
     pub(crate) fn large_delta(&self) -> f32 {
         (self.small_delta() * 10.0).min(self.max - self.min)
     }
 
-    /// Normalized position [0, 1] for a given value.
+    /// Normalize and clamp to `[0, 1]`, returning zero for a nonpositive range.
+    /// This does not add a finite-value or malformed-domain policy.
     pub(crate) fn normalize(&self, value: f32) -> f32 {
         let range = self.max - self.min;
         if range <= 0.0 { 0.0 } else { ((value - self.min) / range).clamp(0.0, 1.0) }
     }
 
-    /// Denormalize a [0, 1] position to a domain value.
+    /// Clamp the supplied position to `[0, 1]` and apply existing domain arithmetic.
     pub(crate) fn denormalize(&self, t: f32) -> f32 {
         self.min + t.clamp(0.0, 1.0) * (self.max - self.min)
     }
 }
 
-/// Which side the editable value field appears on.
+/// Side of the optional numeric field, independent of the owned caption.
+/// Active editing uses the tree-owned TextField; idle text is host-painted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ValueFieldSide {
     /// Value field appears to the left of the track.
     Left,
-    /// Value field appears to the right of the track.
+
+    /// Value field appears to the right of the body (the default).
     #[default]
     Right,
 }
@@ -275,15 +324,20 @@ pub enum ValueFieldSide {
 /// Side of a horizontal Slider's owned caption; numeric-field side is independent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SliderLabelSide {
+    /// Leading caption on a horizontal Track/Bar/Pill body.
     Left,
+
+    /// Trailing caption, including the supported labeled Radial configuration.
     #[default]
     Right,
 }
 
-/// Pure reducer for Slider state.
+/// Apply scalar/focus input through the supplied domain without callbacks or UI work.
 ///
-/// Returns `Some(new_value)` when value actually changes.
-/// Returns `None` otherwise.
+/// A disabled raw state ignores every event. SetValue/Adjust return Some only when
+/// the constrained difference exceeds f32::EPSILON; focus events return None.
+/// FocusLoss also clears the local active bit. No model access, binding emission,
+/// invalidation or frame/animation work occurs in this reducer.
 pub fn reduce_slider(state: &mut SliderState, event: SliderEvent, domain: &SliderDomain) -> Option<f32> {
     // SPEC-HAL-210 INV-G1: Disabled is absolute
     if state.disabled {
@@ -293,6 +347,7 @@ pub fn reduce_slider(state: &mut SliderState, event: SliderEvent, domain: &Slide
     match event {
         SliderEvent::SetValue(raw) => {
             let new_value = domain.constrain(raw);
+
             if (new_value - state.value).abs() > f32::EPSILON {
                 state.value = new_value;
                 Some(new_value)
@@ -302,6 +357,7 @@ pub fn reduce_slider(state: &mut SliderState, event: SliderEvent, domain: &Slide
         }
         SliderEvent::Adjust(delta) => {
             let new_value = domain.constrain(state.value + delta);
+
             if (new_value - state.value).abs() > f32::EPSILON {
                 state.value = new_value;
                 Some(new_value)
@@ -325,112 +381,192 @@ pub fn reduce_slider(state: &mut SliderState, event: SliderEvent, domain: &Slide
 // Widget (SPEC-HAL-210 + SPEC-HAL-208)
 // ============================================================================
 
-/// Slider widget.
+/// Retained scalar control with explicit configured bounds/step and immediate intent.
 ///
-/// Scalar value emitter within a fixed domain. Supports continuous pointer
-/// drag and keyboard adjustment. Value label is optional and owned.
+/// Binding HAL210 separates the host's scalar, optional painted caption/value and
+/// real tree-owned HAL101 numeric editor. A changed user value calls the callback
+/// before ChangeWriter::set_f32; final FormBinder observation does not coalesce
+/// independent callback calls. Builders/programmatic set_value do not emit them.
 ///
-/// SPEC-HAL-210 INV-A2: Single scalar value (f32).
-/// SPEC-HAL-210 INV-F1: Emits via ChangeWriter::set_f32.
+/// HAL278 styles are construction-selected: Track, Bar/Pill and Radial use their
+/// current distinct geometry/input paths. Style setters store a value; they do not
+/// qualify mounted runtime reconfiguration under Draft HAL319. Domain and application
+/// synchronization remain explicit, with no reactive model binding.
 pub struct Slider {
-    id:                          WidgetInternalId,
-    state:                       SliderState,
-    domain:                      SliderDomain,
-    /// SPEC-HAL-210 INV-C3: Owned value label. None = no value display.
-    label:                       Option<String>,
-    label_side:                  SliderLabelSide,
-    /// Pre-formatted value text buffer. Updated on value change to avoid per-frame allocation.
-    value_text:                  String,
-    /// Format function for value display. Default: "{value:.1}".
-    value_formatter:             Option<Box<dyn Fn(f32) -> String>>,
-    /// Show value label.
-    show_value:                  bool,
-    /// Callback invoked on value change.
-    on_value_changed:            Option<Box<dyn FnMut(f32)>>,
-    /// SPEC-HAL-207: Binding key + writer for change store emission.
-    binding:                     Option<(BindingKey, ChangeWriter)>,
-    /// Layout-computed bounds for hit-testing.
-    layout_bounds:               Cell<Size>,
-    /// Cached geometry from layout for use in handle_event.
-    cached_track_length:         f32,
-    /// One Layout-owned geometry used by the editor, painter and input gate.
-    layout_parts:                Option<ResolvedControlParts>,
-    aligned_allocation:          bool,
-    cached_thumb_diameter:       f32,
-    /// Layout-measured label rect relative to the track end and control center.
-    cached_label_rect:           Option<RectF>,
-    /// Layout-reserved width for the label, value field, and their gaps.
-    cached_part_width:           f32,
-    /// Actual rendered track width from last paint.
-    cached_paint_width:          Cell<f32>,
-    cached_thumb_snapped:        Cell<f32>,
-    hover_t:                     Cell<f32>,
-    hover_anim:                  Cell<Option<TransitionHandle>>,
-    drag_anim:                   Cell<Option<TransitionHandle>>,
-    thumb_render_t:              Cell<f32>,
-    thumb_anim:                  Cell<Option<TransitionHandle>>,
-    retiring_thumb_animations:   Vec<TransitionHandle>,
-    display_style:               TrackDisplayStyle,
-    /// Tree-owned direct editor relation and source-qualified draft projection.
-    value_field:                 CompositeEditorState,
-    /// Whether value field is in edit mode.
-    value_editing:               bool,
-    value_entry_pending:         bool,
-    /// Value when editing started (for revert on Escape).
-    value_edit_start:            f32,
-    /// Which side the value field appears on (Left or Right).
-    value_field_side:            ValueFieldSide,
-    /// Cached widget-local x where the track starts. Set in paint, read by
-    /// x_to_value/x_to_value_bar so hit-testing matches the side-aware paint.
-    cached_track_offset_x:       Cell<f32>,
-    /// Cached from layout for enter_value_edit (EventContext has no theme).
-    cached_font_size:            f32,
-    /// Cached from layout for enter_value_edit (EventContext has no theme).
+    /// Fresh widget identity; concrete mount and input custody remain tree-owned.
+    id: WidgetInternalId,
+
+    /// Committed scalar and widget-local interaction bits.
+    state: SliderState,
+
+    /// Copied construction-configured bounds and optional raw step.
+    domain: SliderDomain,
+
+    /// Owned caption, distinct from numeric display and the editor child.
+    label: Option<String>,
+
+    /// Horizontal caption side, independent of value_field_side.
+    label_side: SliderLabelSide,
+
+    /// Prepared host-painted display and initial seed, not an editor document.
+    value_text: String,
+
+    /// Optional display formatter; absent means one fractional digit.
+    value_formatter: Option<Box<dyn Fn(f32) -> String>>,
+
+    /// Enables optional numeric display/entry without creating a peer Widget here.
+    show_value: bool,
+
+    /// Changed-user callback invoked before the existing binding write.
+    on_value_changed: Option<Box<dyn FnMut(f32)>>,
+
+    /// Interned output slot and writer; application owns final-value observation.
+    binding: Option<(BindingKey, ChangeWriter)>,
+
+    /// Last Layout-owned outer size used by the ordinary input gate.
+    layout_bounds: Cell<Size>,
+
+    /// Layout body extent, also the Radial body size for angular mapping.
+    cached_track_length: f32,
+
+    /// Resolved body/caption/value allocation shared by input and paint.
+    layout_parts: Option<ResolvedControlParts>,
+
+    /// Whether control-part columns supply final horizontal body mapping.
+    aligned_allocation: bool,
+
+    /// Layout-resolved logical thumb diameter for aligned input mapping.
+    cached_thumb_diameter: f32,
+
+    /// Measured caption geometry, later resolved relative to body/control center.
+    cached_label_rect: Option<RectF>,
+
+    /// Reserved caption/value widths and current theme gaps.
+    cached_part_width: f32,
+
+    /// Actual painted horizontal extent retained for unaligned pointer mapping.
+    cached_paint_width: Cell<f32>,
+
+    /// Painted grid-snapped diameter used by legacy unaligned mapping.
+    cached_thumb_snapped: Cell<f32>,
+
+    /// Current legacy non-Track hover presentation sample.
+    hover_t: Cell<f32>,
+
+    /// Existing Timeline handle sampled by Paint for hover presentation.
+    hover_anim: Cell<Option<TransitionHandle>>,
+
+    /// Existing non-Track drag-demand handle; no new clock is introduced.
+    drag_anim: Cell<Option<TransitionHandle>>,
+
+    /// Nonsemantic normalized thumb projection; committed value stays immediate.
+    thumb_render_t: Cell<f32>,
+
+    /// Keyboard thumb-presentation handle, separate from numeric meaning.
+    thumb_anim: Cell<Option<TransitionHandle>>,
+
+    /// Availability-retired handles awaiting ordinary Update cancellation.
+    retiring_thumb_animations: Vec<TransitionHandle>,
+
+    /// Stored construction-selected appearance; Pill uses the Bar painter.
+    display_style: TrackDisplayStyle,
+
+    /// Sealed tree-child relation and qualified draft observation, never a Widget.
+    value_field: CompositeEditorState,
+
+    /// Host numeric edit mode; engine authority still gates actual child delegation.
+    value_editing: bool,
+
+    /// Seed/reacquisition continuation pending in the existing composite transaction.
+    value_entry_pending: bool,
+
+    /// Committed value retained for the host's cancel/revert policy.
+    value_edit_start: f32,
+
+    /// Numeric field side chosen independently of caption placement.
+    value_field_side: ValueFieldSide,
+
+    /// Painted widget-local body origin used by unaligned pointer conversion.
+    cached_track_offset_x: Cell<f32>,
+
+    /// Layout-copied input typography; constructor value is a pre-Layout fallback.
+    cached_font_size: f32,
+
+    /// Layout-copied input padding retained for numeric entry geometry.
     cached_text_field_padding_x: f32,
 }
 
+/// Closed host continuation points after the engine ends the child borrow.
 pub(crate) enum CompositeSliderContinuation {
+    /// Finish initial seed or authority reacquisition.
     Entry,
+
+    /// Consume the current delegated input's qualified observation.
     Input,
+
+    /// Apply the host's numeric parse/constrain/callback policy.
     Commit,
+
+    /// Finish delegation retirement without replaying input.
     Retire,
 }
 
 impl Slider {
-    /// Select shared text-entry presentation before mounting this control.
+    /// Configure shared numeric-child text presentation before mounting this control.
+    /// Center alignment does not qualify left-aligned P6/P7 content motion.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the composite relation has already left its construction phase.
     pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
         self.value_field
             .set_initial_motion(enabled)
             .expect("composite presentation is a construction property");
         self
     }
+
+    /// Extract owned initial child props for the engine's construction owner.
     pub(crate) fn composite_seed(&self) -> CompositeEditorSeed {
         let mut seed = self.value_field.construction_seed();
         seed.text = self.value_text.clone();
         seed.palette = crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
         seed
     }
+
+    /// Borrow only the opaque registered relation identity, never child state.
     pub(crate) fn composite_id(&self) -> Option<&CompositeEditorId> {
         self.value_field.id.as_ref()
     }
+
+    /// Bind the engine-installed child through the existing sealed relation owner.
     pub(crate) fn composite_bind(&mut self, id: CompositeEditorId, child: NodeId) -> bool {
         self.value_field.bind(id, child)
     }
+
+    /// Report host edit eligibility; actual engine delegation supplies authority.
     pub(crate) fn composite_active(&self) -> bool {
         self.show_value && self.value_editing && !self.state.disabled
     }
+
+    /// Report the host's current child-display role independently of enablement.
     pub(crate) fn composite_visible(&self) -> bool {
         self.show_value && self.value_editing
     }
+
+    /// Supply current host policy without granting child focus or Capture.
     pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
         crate::core::text_edit_policy::TextEditPolicy {
             enabled:   !self.state.disabled,
             read_only: false,
         }
     }
+
+    /// Absorb only the existing qualified child reply into owned observations.
     pub(crate) fn composite_observe(&mut self, reply: &CompositeEditReply) -> bool {
         self.value_field.absorb(reply)
     }
+
+    /// Resume the closed host stage after the engine has ended the child borrow.
     pub(crate) fn resume_composite(
         &mut self,
         cx: &mut EventContext,
@@ -440,32 +576,41 @@ impl Slider {
         if matches!(continuation, CompositeSliderContinuation::Retire) {
             return CompositeHostStep::Done { handled: true };
         }
+
         if !self.value_field.absorb(&reply) {
             if matches!(continuation, CompositeSliderContinuation::Entry) {
                 self.value_editing = false;
                 self.value_entry_pending = false;
             }
+
             return CompositeHostStep::Done { handled: reply.handled };
         }
+
         if matches!(continuation, CompositeSliderContinuation::Commit) {
             let text = self.value_field.text().to_owned();
             self.commit_value_edit_text(&text);
             cx.invalidate_layout();
             return CompositeHostStep::Done { handled: true };
         }
+
         if matches!(continuation, CompositeSliderContinuation::Entry | CompositeSliderContinuation::Input) {
             // A combined entry/current-pointer operation keeps the Input
             // continuation; its applied reply also completes the entry seed.
             self.value_entry_pending = false;
         }
+
         CompositeHostStep::Done {
             handled: matches!(continuation, CompositeSliderContinuation::Entry) || reply.handled,
         }
     }
-    /// Create a new slider with the given domain.
+
+    /// Construct a fresh enabled Track control with supplied bounds and no step.
+    /// Starts at the existing constrained minimum, with no caption/value display,
+    /// callback or binding. Raw bounds retain their existing clamp/float behavior.
     pub fn new(min: f32, max: f32) -> Self {
         let domain = SliderDomain { min, max, step: None };
         let value = domain.constrain(min);
+
         Self {
             id: WidgetInternalId::new(),
             state: SliderState {
@@ -510,7 +655,8 @@ impl Slider {
         }
     }
 
-    /// Place the editable value field on the given side of the track.
+    /// Choose the optional numeric field's construction-time side; default Right.
+    /// This does not move the separate caption or synchronize a mounted editor.
     pub fn with_value_field_side(mut self, side: ValueFieldSide) -> Self {
         self.value_field_side = side;
         self
@@ -524,34 +670,41 @@ impl Slider {
         self
     }
 
-    /// Create a slider with a step value.
+    /// Store a raw construction step, constrain the scalar and refresh enabled display.
+    /// Reuses the existing positive-step rule and optional/custom display formatter;
+    /// emits no user callback/binding and does not synchronize a mounted child.
     pub fn with_step(mut self, step: f32) -> Self {
         self.domain.step = Some(step);
         self.state.value = self.domain.constrain(self.state.value);
+        self.update_value_text();
         self
     }
 
-    /// Set the initial value.
+    /// Constrain an initial scalar and refresh optional host display, without emission.
+    /// This configures owned state, not the live draft of a mounted editor.
     pub fn with_value(mut self, value: f32) -> Self {
         self.state.value = self.domain.constrain(value);
         self.update_value_text();
         self
     }
 
-    /// SPEC-HAL-208: Set label (builder pattern).
+    /// Store an owned caption without constructing a label child or changing value.
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self
     }
 
-    /// Enable value display.
+    /// Enable the optional numeric display and prepare its current formatted text.
+    /// Ordinary tree construction owns the separate active text-entry child.
     pub fn with_value_display(mut self) -> Self {
         self.show_value = true;
         self.update_value_text();
         self
     }
 
-    /// Set a custom value formatter.
+    /// Replace the display formatter and refresh text if display is enabled.
+    /// The formatter receives the current scalar and may run during construction
+    /// and endpoint sizing; it has no numeric commit or editor-ownership authority.
     pub fn with_value_formatter<F>(mut self, f: F) -> Self
     where
         F: Fn(f32) -> String + 'static,
@@ -561,11 +714,14 @@ impl Slider {
         self
     }
 
-    /// Set disabled state.
+    /// Replace the local disabled flag without emitting or changing the scalar.
+    /// Adds no invalidation or general availability/lifetime settlement; the
+    /// existing tree-qualified Track availability route has its own cleanup.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.state.disabled = disabled;
     }
 
+    /// Settle the existing tree-qualified Track availability route, preserving value.
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
         debug_assert_eq!(self.display_style, TrackDisplayStyle::Track);
         self.set_disabled(!enabled);
@@ -573,6 +729,7 @@ impl Slider {
             if self.value_editing {
                 self.cancel_value_edit();
             }
+
             self.state.active = false;
             self.state.focused = false;
             self.value_entry_pending = false;
@@ -585,17 +742,20 @@ impl Slider {
         }
     }
 
-    /// Get current value.
+    /// Return the committed scalar, independently of any active editor draft.
     pub fn value(&self) -> f32 {
         self.state.value
     }
 
-    /// SPEC-HAL-319: Read display style (used by tree snapshot for diff reporting).
+    /// Read the stored style, including for ordinary tree snapshots.
+    /// This does not qualify runtime style transitions under Draft HAL319.
     pub fn display_style(&self) -> TrackDisplayStyle {
         self.display_style
     }
 
-    /// Set the value changed callback (builder pattern).
+    /// Replace the changed-user-value callback; it runs before the binding write.
+    /// Construction and programmatic setters do not invoke it. FormBinder's final
+    /// value coalescing does not coalesce these independent callback invocations.
     pub fn on_value_changed<F>(mut self, callback: F) -> Self
     where
         F: FnMut(f32) + 'static,
@@ -604,29 +764,32 @@ impl Slider {
         self
     }
 
-    /// SPEC-HAL-207 INV-F1: Configure binding for change store emission.
+    /// Intern an output key and replace the writer used after changed-user callbacks.
+    /// Does not read a model, emit the current value or subscribe to later changes.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
     }
 
-    /// Get immutable reference to state.
+    /// Borrow committed scalar/local bits, not the domain or editor document.
     pub fn state(&self) -> &SliderState {
         &self.state
     }
 
-    /// Process a semantic event through the reducer.
+    /// Reduce once, refresh host text, then invoke callback before the binding write.
     fn on_semantic_event(&mut self, event: SliderEvent) -> Option<f32> {
         let result = reduce_slider(&mut self.state, event, &self.domain);
 
         if let Some(new_value) = result {
-            // Update value text (no allocation if show_value is false)
+            // Host display refresh precedes callback/binding; a hidden display does no work.
             if self.show_value {
                 self.update_value_text();
             }
+
             if let Some(callback) = &mut self.on_value_changed {
                 callback(new_value);
             }
+
             // SPEC-HAL-210 INV-F1: Emit via ChangeWriter::set_f32
             if let Some((key, writer)) = &self.binding {
                 writer.set_f32(*key, new_value);
@@ -636,7 +799,7 @@ impl Slider {
         result
     }
 
-    /// Update the cached value text from current state.
+    /// Re-evaluate only enabled host display, using the current scalar/formatter.
     fn update_value_text(&mut self) {
         if self.show_value {
             self.value_text.clear();
@@ -649,17 +812,18 @@ impl Slider {
         }
     }
 
+    /// Use parent-resolved geometry only when this allocation is actually aligned.
     fn aligned_parts(&self) -> Option<ResolvedControlParts> {
         self.layout_parts.filter(|_| self.aligned_allocation)
     }
 
-    /// Convert a local X position to a domain value.
-    /// Convert a local X position to a domain value using cached geometry.
+    /// Convert widget-local X through current body/thumb geometry and the domain.
     fn x_to_value(&self, local_x: f32) -> f32 {
         let track_w = self.aligned_parts().map_or(self.cached_paint_width.get(), |p| p.body.width);
         let thumb_d = if self.aligned_allocation { self.cached_thumb_diameter } else { self.cached_thumb_snapped.get() };
         let thumb_radius = thumb_d * 0.5;
         let usable = track_w - thumb_d;
+
         // Translate widget-local x to track-local x (track may be offset when
         // value field is on the left).
         let track_local_x = local_x - self.aligned_parts().map_or(self.cached_track_offset_x.get(), |p| p.body.x);
@@ -667,18 +831,23 @@ impl Slider {
         self.domain.denormalize(t)
     }
 
-    /// Set the display style (builder pattern).
+    /// Store the construction-selected style; Pill currently follows Bar rendering.
+    /// A labeled Radial control requires the trailing caption side at Layout.
     pub fn with_display_style(mut self, style: TrackDisplayStyle) -> Self {
         self.display_style = style;
         self
     }
 
-    /// SPEC-HAL-319: Mutate display style in place (used by ConfigureWidget).
+    /// Replace only stored style, without invalidation or geometry/session repair.
+    /// Supported selection remains construction-time under HAL278; this existing
+    /// setter is not adoption of Draft HAL319 runtime transitions.
     pub fn set_display_style(&mut self, style: TrackDisplayStyle) {
         self.display_style = style;
     }
 
-    /// SPEC-HAL-319: Mutate value in place (used by ConfigureWidget).
+    /// Constrain a programmatic scalar and refresh optional host-painted value text.
+    /// No user callback/binding, invalidation, active-draft reset or implicit child
+    /// synchronization occurs; child-dependent work retains its engine owner.
     pub fn set_value(&mut self, value: f32) {
         self.state.value = self.domain.constrain(value);
         self.update_value_text();
@@ -692,37 +861,46 @@ impl Slider {
         self.domain.denormalize(t)
     }
 
+    /// Read only the current resolved numeric slot, or zero when absent.
     fn value_field_rect(&self) -> RectF {
         self.layout_parts.and_then(|p| p.value).unwrap_or(RectF::zero())
     }
 
+    /// Map admitted touch geometry through the existing scalar-event owner.
     fn set_touch_track_value(&mut self, cx: &mut EventContext, position: Point) {
         if !self.aligned_body_has_travel() {
             return;
         }
+
         if self.value_editing {
             self.cancel_value_edit();
         }
+
         let value = match self.display_style {
             TrackDisplayStyle::Track => self.x_to_value(position.x),
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.x_to_value_bar(position.x),
             TrackDisplayStyle::Radial => self.angle_to_value(position.x, position.y, self.cached_track_length),
         };
+
         self.on_semantic_event(SliderEvent::SetValue(value));
         cx.invalidate_paint();
     }
 
+    /// Check current aligned body travel without inventing a replacement allocation.
     fn aligned_body_has_travel(&self) -> bool {
         self.aligned_parts()
             .is_none_or(|p| p.body.width > if self.display_style == TrackDisplayStyle::Track { self.cached_thumb_diameter } else { 0.0 })
     }
 
+    /// Read the Layout-owned caption region for ordinary label/input policy.
     fn label_rect(&self) -> Option<RectF> {
         self.layout_parts.and_then(|p| p.label)
     }
 
+    /// Paint owned caption/idle numeric text; active entry belongs to the real child.
     fn paint_label(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
+
         if let (Some(label_text), Some(label_rect)) = (&self.label, self.label_rect()) {
             let run = cx.text_engine.shape(label_text, theme.typography.font_size);
             let text_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
@@ -744,6 +922,7 @@ impl Slider {
             let style = if standalone { theme.ordinary_input_chrome(field_state) } else { theme.input_chrome(field_state) };
             let recipe = standalone.then(|| theme.input_surface_recipe(&style)).flatten();
             let emphasized = field_state == ControlChromeState::Captured;
+
             if recipe.is_some() {
                 crate::widgets::text_field::paint_bounded_input_surface(cx, value_rect, &style, emphasized, recipe.as_ref());
             } else {
@@ -763,6 +942,7 @@ impl Slider {
         }
     }
 
+    /// Resolve the existing theme focus/Capture stroke without new geometry policy.
     fn focus_cue_width(cx: &PaintContext, captured: bool) -> f32 {
         let chrome = cx.theme.control_chrome(
             ControlChromeCategory::TrackRange,
@@ -776,28 +956,34 @@ impl Slider {
         }
     }
 
+    /// Read current local drag/framework Capture facts, excluding numeric editing.
     fn track_is_active(&self, cx: &PaintContext) -> bool {
         !self.state.disabled && !self.value_editing && (self.state.active || cx.has_capture())
     }
 
+    /// Paint the existing bounded authority cue from current qualified appearance.
     fn paint_focus_cue(&self, cx: &mut PaintContext, target: RectF, bounds: RectF) {
         let track = self.display_style == TrackDisplayStyle::Track;
         let captured = track && cx.has_capture();
+
         if self.state.disabled || self.value_editing || (!track && self.track_is_active(cx)) || (!captured && !cx.has_focus_cue()) {
             return;
         }
+
         if track && cx.theme.ordinary_control_focus() {
             if let Some(recipe) = cx.theme.slider_track_recipe() {
                 paint_stock_track_indicator(cx, target, recipe, LAYER_CONTENT + 6);
                 return;
             }
         }
+
         let chrome = cx.theme.control_chrome(
             ControlChromeCategory::TrackRange,
             if captured { ControlChromeState::Captured } else { ControlChromeState::Focused },
             ControlValidationState::Neutral,
         );
         let width = Self::focus_cue_width(cx, captured);
+
         // Keep the Track cue separate from the thumb fill.
         let gap = if track { 2.0 * cx.one_px() } else { 0.0 };
         let outset = width + gap;
@@ -828,11 +1014,13 @@ impl Slider {
         );
     }
 
+    /// Consume resolved geometry and stock material without changing the scalar.
     fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
         if !self.aligned_body_has_travel() {
             self.paint_label(cx, rect);
             return;
         }
+
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
         let recipe = theme.slider_track_recipe();
@@ -898,6 +1086,7 @@ impl Slider {
             let fill_color = if self.state.disabled { theme.colors.borders.default } else { accent };
             paint_track_fill(cx, fill_rect, bh * 0.5, fill_color, self.state.disabled, 4);
         }
+
         let thumb_rect = RectF::new(thumb_x_snapped, thumb_y_snapped, thumb_diameter_snapped, thumb_diameter_snapped);
         let thumb_color = if self.state.disabled { theme.colors.typography.muted } else { accent };
 
@@ -911,11 +1100,13 @@ impl Slider {
         self.paint_label(cx, rect);
     }
 
+    /// Paint the existing Bar/Pill body and tab, retaining their current Z owners.
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
         if !self.aligned_body_has_travel() {
             self.paint_label(cx, rect);
             return;
         }
+
         let theme = cx.theme;
         let geom = &theme.geometry.track_bar;
         let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture() && !self.value_editing);
@@ -942,6 +1133,7 @@ impl Slider {
             self.cached_paint_width.set(bw);
             self.cached_track_offset_x.set(track_x - rect.x);
         }
+
         let snapped_bar = RectF::new(bx, by, bw, bh);
 
         // Background fill
@@ -998,6 +1190,7 @@ impl Slider {
         self.paint_label(cx, rect);
     }
 
+    /// Paint the current angular body; numeric value and editor policy stay host-owned.
     fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture() && !self.value_editing);
@@ -1056,8 +1249,8 @@ impl Slider {
         self.paint_label(cx, rect);
     }
 
-    /// Compute the widest formatted value text in the domain range.
-    /// Used to size the value field so it doesn't resize as the value changes.
+    /// Choose the longer formatted endpoint by byte length, preferring min on a tie.
+    /// Layout measures that one string, not every glyph width/intermediate value.
     fn max_value_text(&self) -> String {
         if let Some(fmt) = &self.value_formatter {
             let a = fmt(self.domain.min);
@@ -1075,6 +1268,7 @@ impl Slider {
         self.value_editing = true;
         self.value_entry_pending = true;
         self.value_edit_start = self.state.value;
+
         // The existing Slider owner requests Capture for the editor's caret and keys.
         cx.request_keyboard_capture();
         if cx
@@ -1090,27 +1284,32 @@ impl Slider {
             self.value_editing = false;
             self.value_entry_pending = false;
         }
+
         // The engine settles the child seed before the ordinary Layout pass.
         cx.invalidate_layout();
     }
 
+    /// Stage the engine's current-input child operation; admission is not a child result.
     fn forward_value_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let _ = (event, phase);
         cx.request_composite_edit(CompositeEditOperation::ForwardCurrentInput, CompositeHostContinuation::Slider(CompositeSliderContinuation::Input))
             .is_ok()
     }
 
-    /// Commit value edit: parse, clamp, update value.
+    /// End host edit mode, parse/constrain the qualified draft and emit only a change.
     fn commit_value_edit_text(&mut self, text: &str) {
         self.value_editing = false;
+
         if let Ok(parsed) = text.trim().parse::<f32>() {
             let clamped = self.domain.constrain(parsed);
+
             if (clamped - self.state.value).abs() > f32::EPSILON {
                 self.state.value = clamped;
                 self.update_value_text();
                 if let Some(cb) = &mut self.on_value_changed {
                     cb(self.state.value);
                 }
+
                 if let Some((key, writer)) = &self.binding {
                     writer.set_f32(*key, self.state.value);
                 }
@@ -1137,6 +1336,7 @@ impl Slider {
     }
 }
 
+/// Construct the ordinary 0..100 Track control at its minimum, with no value display.
 impl Default for Slider {
     fn default() -> Self {
         Self::new(0.0, 100.0)
@@ -1147,6 +1347,7 @@ impl WidgetDowncast for Slider {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -1169,6 +1370,7 @@ impl Widget for Slider {
             )
         });
         self.cached_part_width = self.cached_label_rect.map_or(0.0, |rect| rect.x + rect.width);
+
         if self.display_style == TrackDisplayStyle::Radial {
             assert!(self.label_side == SliderLabelSide::Right || self.label.is_none(), "Slider left captions require a horizontal display style");
             let size = cx.theme.geometry.track_bar.bar_height * 2.0;
@@ -1187,9 +1389,11 @@ impl Widget for Slider {
                 let label_height = metrics.ascent + metrics.descent;
                 height = height.max(label_height);
             }
+
             if let Some(label_rect) = self.cached_label_rect {
                 total_width += label_rect.x + label_rect.width;
             }
+
             if self.show_value {
                 let max_text = self.max_value_text();
                 let font_size = cx.theme.typography.input_font_size;
@@ -1202,9 +1406,11 @@ impl Widget for Slider {
                 self.cached_part_width += geom.label_gap + value_field_width;
                 total_width += geom.label_gap + value_field_width;
             }
+
             let width = total_width.clamp(constraints.min_width, constraints.max_width);
             let height = height.clamp(constraints.min_height, constraints.max_height);
             self.layout_bounds.set(Size::new(width, height));
+
             let body_x = if self.show_value && self.value_field_side == ValueFieldSide::Left {
                 value_width + geom.label_gap
             } else {
@@ -1232,10 +1438,12 @@ impl Widget for Slider {
                 label,
                 value,
             });
+
             if let Some(value) = value {
                 self.value_field
                     .layout(cx, Constraints::tight(Size::new(value.width, value.height)), value.x, value.y);
             }
+
             return LayoutResult::fit(self.layout_bounds.get());
         }
 
@@ -1339,17 +1547,22 @@ impl Widget for Slider {
             ),
         };
         let mut parts = columns.resolve(requirements, size.height);
+
         if let (Some(label), Some(measured)) = (parts.label.as_mut(), self.cached_label_rect) {
             label.y = measured.y + size.height * 0.5;
             label.height = measured.height;
         }
+
         self.cached_track_length = parts.body.width;
+
         if let Some(value) = parts.value {
             self.value_field
                 .layout(cx, Constraints::tight(Size::new(value.width, value.height)), value.x, value.y);
         }
+
         self.layout_parts = Some(parts);
         self.layout_bounds.set(size);
+
         LayoutResult::new(size, Size::new(columns.content_width().max(size.width), height.max(size.height)))
     }
 
@@ -1364,6 +1577,7 @@ impl Widget for Slider {
                     self.hover_anim.set(None);
                 }
             }
+
             if let Some(handle) = self.thumb_anim.get() {
                 if let Some(value) = cx.get_animation::<f32>(handle) {
                     self.thumb_render_t.set(value);
@@ -1410,9 +1624,9 @@ impl Widget for Slider {
             }
         }
 
-        // If editing the value field, intercept Enter/Escape and forward all other
-        // events to the TextField. If TextField handles, return; otherwise fall
-        // through to normal slider handling (e.g. click on track cancels edit).
+        // Enter/Escape retain host policy. Other eligible input stages the existing
+        // engine transaction; its qualified child result returns via resume_composite.
+        // Track input keeps the current cancel/fallthrough policy.
         if self.value_editing {
             if let Event::Key(ke) = event {
                 if ke.is_down {
@@ -1451,6 +1665,7 @@ impl Widget for Slider {
                     {
                         cx.request_keyboard_capture();
                     }
+
                     // Click inside value field → forward to TextField
                     if self.forward_value_event(cx, event, phase) {
                         return true;
@@ -1461,6 +1676,7 @@ impl Widget for Slider {
                     self.cancel_value_edit();
                     // DON'T return — fall through to the match event below
                 }
+
                 // Move/Up outside value field during editing: ignore
                 // (fall through to normal handler)
             } else {
@@ -1484,6 +1700,7 @@ impl Widget for Slider {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         if inside {
                             if self.show_value {
                                 let vr = self.value_field_rect();
@@ -1512,6 +1729,7 @@ impl Widget for Slider {
                             }
                             self.on_semantic_event(SliderEvent::FocusGain);
                             self.state.active = true;
+
                             // SPEC-HAL-210 INV-B1: Set value on click position
                             let raw = match self.display_style {
                                 TrackDisplayStyle::Track => self.x_to_value(local_x),
@@ -1519,11 +1737,13 @@ impl Widget for Slider {
                                 TrackDisplayStyle::Radial => self.angle_to_value(local_x, local_y, self.cached_track_length),
                             };
                             self.on_semantic_event(SliderEvent::SetValue(raw));
+
                             cx.capture_pointer(PointerButton::Primary);
                             if self.display_style == TrackDisplayStyle::Track {
                                 if let Some(handle) = self.thumb_anim.take() {
                                     cx.cancel_animation(handle);
                                 }
+
                                 if pe.pointer_type == crate::core::event::PointerType::Mouse && pe.id == crate::core::event::PointerId::MOUSE {
                                     cx.request_cursor(crate::core::event::CursorIcon::Hidden);
                                 }
@@ -1534,21 +1754,25 @@ impl Widget for Slider {
                                     duration: 3600.0,
                                     easing:   Easing::Linear,
                                 };
+
                                 if let Some(handle) = cx.start_animation(keep_alive) {
                                     self.drag_anim.set(Some(handle));
                                 }
                             }
+
                             true
                         } else {
                             false
                         }
                     }
+
                     // SPEC-HAL-210 INV-B2: Drag is continuous intent
                     PointerEventKind::Move => {
                         if self.state.active {
                             if !self.aligned_body_has_travel() {
                                 return false;
                             }
+
                             self.thumb_anim.set(None);
                             let raw = match self.display_style {
                                 TrackDisplayStyle::Track => self.x_to_value(local_x),
@@ -1572,6 +1796,7 @@ impl Widget for Slider {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         if self.state.active {
                             self.state.active = false;
                             self.drag_anim.set(None);
@@ -1584,6 +1809,7 @@ impl Widget for Slider {
                     _ => false,
                 }
             }
+
             // SPEC-HAL-210 INV-B3: Keyboard parity
             Event::Key(ke) if ke.is_down => {
                 if !self.value_editing {
@@ -1592,6 +1818,7 @@ impl Widget for Slider {
                             if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
                                 return false;
                             }
+
                             if self.state.focused {
                                 let old_t = self.thumb_render_t.get();
                                 self.on_semantic_event(SliderEvent::Adjust(self.domain.small_delta()));
@@ -1603,10 +1830,12 @@ impl Widget for Slider {
                                         duration: 0.08,
                                         easing:   Easing::EaseOut,
                                     };
+
                                     if let Some(handle) = cx.start_animation(anim) {
                                         self.thumb_anim.set(Some(handle));
                                     }
                                 }
+
                                 return true;
                             }
                             return false;
@@ -1615,6 +1844,7 @@ impl Widget for Slider {
                             if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
                                 return false;
                             }
+
                             if self.state.focused {
                                 let old_t = self.thumb_render_t.get();
                                 self.on_semantic_event(SliderEvent::Adjust(-self.domain.small_delta()));
@@ -1626,10 +1856,12 @@ impl Widget for Slider {
                                         duration: 0.08,
                                         easing:   Easing::EaseOut,
                                     };
+
                                     if let Some(handle) = cx.start_animation(anim) {
                                         self.thumb_anim.set(Some(handle));
                                     }
                                 }
+
                                 return true;
                             }
                             return false;
@@ -1646,10 +1878,12 @@ impl Widget for Slider {
                                         duration: 0.08,
                                         easing:   Easing::EaseOut,
                                     };
+
                                     if let Some(handle) = cx.start_animation(anim) {
                                         self.thumb_anim.set(Some(handle));
                                     }
                                 }
+
                                 return true;
                             }
                             return false;
@@ -1666,10 +1900,12 @@ impl Widget for Slider {
                                         duration: 0.08,
                                         easing:   Easing::EaseOut,
                                     };
+
                                     if let Some(handle) = cx.start_animation(anim) {
                                         self.thumb_anim.set(Some(handle));
                                     }
                                 }
+
                                 return true;
                             }
                             return false;
@@ -1691,8 +1927,10 @@ impl Widget for Slider {
                         _ => {}
                     }
                 }
+
                 if self.value_editing { self.forward_value_event(cx, event, phase) } else { false }
             }
+
             // SPEC-HAL-210 INV-B3 + SPEC-HAL-176: Plain unmodified h/l in
             // Capture mode act as small-delta decrement/increment, mirroring
             // the KeyCode::Left/Right Capture-mode behavior. h/l arrive as
@@ -1711,12 +1949,14 @@ impl Widget for Slider {
                             duration: 0.08,
                             easing:   Easing::EaseOut,
                         };
+
                         if let Some(handle) = cx.start_animation(anim) {
                             self.thumb_anim.set(Some(handle));
                         }
                     }
                     return true;
                 }
+
                 if self.value_editing {
                     return self.forward_value_event(cx, event, phase);
                 }
@@ -1761,12 +2001,14 @@ impl Widget for Slider {
         if self.state.disabled || self.display_style == TrackDisplayStyle::Track {
             return;
         }
+
         let anim = Animation {
             from:     self.hover_t.get(),
             to:       1.0,
             duration: 0.08,
             easing:   Easing::EaseOut,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
         } else {
@@ -1779,12 +2021,14 @@ impl Widget for Slider {
         if self.display_style == TrackDisplayStyle::Track {
             return;
         }
+
         let anim = Animation {
             from:     self.hover_t.get(),
             to:       0.0,
             duration: 0.08,
             easing:   Easing::EaseIn,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
         } else {
@@ -1820,6 +2064,7 @@ impl Widget for Slider {
         if self.state.disabled {
             return None;
         }
+
         let position = hit.local_position;
         if self.show_value && self.value_field_rect().contains(position) {
             Some(TouchTarget::Editor)

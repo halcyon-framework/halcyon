@@ -1,9 +1,12 @@
-// SPEC-HAL-275: RangeSlider Widget
-// Dual-handle slider for selecting a value range [low, high] within a bounded domain.
-// Extends Slider architecture with second handle and range-fill semantics.
-// Reuses SliderDomain and SliderGeometry — no new theme geometry.
-//
-// SPEC-HAL-278: Bar display style — filled rectangle with edge handles and center-drag.
+//! Retained two-endpoint control sharing SliderDomain, theme geometry and paint helpers.
+//!
+//! HAL278 owns construction-selected styles and HAL359 strict cross-pipeline Z.
+//! HAL275 remains Draft except its explicitly adopted stock Light/Dark round-thumb
+//! material, endpoint-identity and round-mouse cursor amendments. These docs describe
+//! the installed paths without adopting the remaining Draft interaction proposals.
+//!
+//! Endpoints keep their identities and application-owned callback meaning. Pill
+//! follows Bar, Radial follows Track, and center sliding does not anchor-snap.
 
 use std::cell::Cell;
 
@@ -29,9 +32,13 @@ use crate::{
 // Handle Identity
 // ============================================================================
 
+/// Stable endpoint identity used by drag, keyboard and authority-cue state.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RangeHandle {
+    /// Lower endpoint; wins the existing equal-distance nearest-handle comparison.
     Low,
+
+    /// Upper endpoint, retained as its own identity without swapping with Low.
     High,
 }
 
@@ -39,12 +46,15 @@ pub enum RangeHandle {
 // Drag Mode (SPEC-HAL-278)
 // ============================================================================
 
+/// Existing endpoint or center-drag state, separate from framework Capture ownership.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum DragMode {
     /// Dragging a single handle (edge resize).
     Handle(RangeHandle),
+
     /// Dragging a round endpoint with the primary mouse button.
     RoundMouseHandle(RangeHandle),
+
     /// Dragging the entire range (center-drag). Stores the grab offset in domain units
     /// (distance from the pointer's domain value to `value.low` at grab time).
     CenterSlide { grab_offset: f32 },
@@ -57,12 +67,16 @@ enum DragMode {
 /// Which zone of the bar the cursor is currently in.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 enum BarHoverZone {
+    /// Pointer is outside the current eligible handle/center zones.
     #[default]
     None,
+
     /// Cursor is over the low (left) edge handle zone.
     LowEdge,
+
     /// Cursor is over the high (right) edge handle zone.
     HighEdge,
+
     /// Cursor is between the handles (center-drag zone).
     Center,
 }
@@ -71,13 +85,25 @@ enum BarHoverZone {
 // Value Type
 // ============================================================================
 
+/// Raw copied endpoints, with no automatic domain or runtime ordering validation.
+/// RangeSlider's configured paths apply their existing clamp/order rules; direct
+/// public field construction does not grant those guarantees.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct RangeValue {
-    pub low:  f32,
+    /// Supplied lower endpoint, independently writable as raw public data.
+    pub low: f32,
+
+    /// Supplied upper endpoint, independently writable as raw public data.
     pub high: f32,
 }
 
 impl RangeValue {
+    /// Store both values unchanged, with only a debug assertion of low <= high.
+    ///
+    /// # Panics
+    ///
+    /// When debug assertions are enabled, panics if the ordering predicate is false.
+    /// With them disabled, this constructor supplies no runtime validation.
     pub fn new(low: f32, high: f32) -> Self {
         debug_assert!(low <= high, "RangeValue: low ({}) must be <= high ({})", low, high);
         Self { low, high }
@@ -88,58 +114,114 @@ impl RangeValue {
 // Widget
 // ============================================================================
 
+/// Retained range control with configured domain, stable endpoints and explicit output.
+///
+/// Construction and set_value use the current clamp/order policy. Changed user
+/// endpoint/center movement calls the supplied callback; builders and setters do
+/// not. The widget reads no application model and owns no separate text editor.
+///
+/// Track and its Radial fallback use round endpoint mapping. Bar/Pill also support
+/// center sliding with the original grab offset; anchor matching is endpoint-only,
+/// in stored declaration order. Style selection is construction-time under HAL278,
+/// with the scoped adopted HAL275 amendments preserved and the rest still Draft.
 pub struct RangeSlider {
-    id:                   WidgetInternalId,
-    domain:               SliderDomain,
-    value:                RangeValue,
-    disabled:             bool,
-    focused:              bool,
-    /// Which handle has keyboard focus (when widget is focused).
-    focused_handle:       RangeHandle,
-    /// Current drag state (None = no drag).
-    drag_mode:            Option<DragMode>,
-    /// Callback fired continuously during drag.
-    on_change:            Option<Box<dyn FnMut(RangeValue)>>,
-    /// Optional label text.
-    label:                Option<String>,
-    /// Anchor snap points (domain values). Handles stick when dragged within threshold.
-    anchors:              Vec<f32>,
-    /// Snap threshold in logical pixels (default: 6.0).
-    snap_threshold:       f32,
-    /// Display style (Track = classic thin, Bar = filled rectangle).
-    display_style:        TrackDisplayStyle,
-    /// Current bar hover zone (only used when display_style == Bar).
-    bar_hover_zone:       BarHoverZone,
-    /// Animation [0.0, 1.0] for low edge handle hover.
-    low_edge_hover_t:     Cell<f32>,
-    low_edge_hover_anim:  Cell<Option<TransitionHandle>>,
-    /// Animation [0.0, 1.0] for high edge handle hover.
-    high_edge_hover_t:    Cell<f32>,
-    high_edge_hover_anim: Cell<Option<TransitionHandle>>,
-    /// Animation [0.0, 1.0] for center zone hover.
-    center_hover_t:       Cell<f32>,
-    center_hover_anim:    Cell<Option<TransitionHandle>>,
+    /// Fresh widget identity; actual focus/Capture belong to the framework.
+    id: WidgetInternalId,
 
-    // Cached layout geometry
-    layout_bounds:           Size,
-    cached_track_length:     f32,
-    aligned_parts:           Option<ResolvedControlParts>,
-    cached_thumb_diameter:   f32,
+    /// Copied configured domain shared by endpoint and center-drag arithmetic.
+    domain: SliderDomain,
+
+    /// Host-owned committed endpoints; no application model is read.
+    value: RangeValue,
+
+    /// Local input gate; the admitted round-mouse terminal retains its cleanup path.
+    disabled: bool,
+
+    /// Local focus bit, not independent Capture authority.
+    focused: bool,
+
+    /// Remembered endpoint used by existing keyboard and authority-cue policy.
+    focused_handle: RangeHandle,
+
+    /// Current endpoint/center intent and any original center grab offset.
+    drag_mode: Option<DragMode>,
+
+    /// Changed-value callback; builders/programmatic setters do not invoke it.
+    on_change: Option<Box<dyn FnMut(RangeValue)>>,
+
+    /// Owned trailing caption, not an editor or child widget.
+    label: Option<String>,
+
+    /// Raw unsorted anchor declarations; first eligible match wins.
+    anchors: Vec<f32>,
+
+    /// Raw logical-pixel snap distance, initially 6.0; no validation is added.
+    snap_threshold: f32,
+
+    /// Construction-selected style: Pill uses Bar and Radial uses Track.
+    display_style: TrackDisplayStyle,
+
+    /// Current Bar/Pill edge or center hover zone.
+    bar_hover_zone: BarHoverZone,
+
+    /// Current low-edge hover presentation sample.
+    low_edge_hover_t: Cell<f32>,
+
+    /// Existing Timeline handle for low-edge hover.
+    low_edge_hover_anim: Cell<Option<TransitionHandle>>,
+
+    /// Current high-edge hover presentation sample.
+    high_edge_hover_t: Cell<f32>,
+
+    /// Existing Timeline handle for high-edge hover.
+    high_edge_hover_anim: Cell<Option<TransitionHandle>>,
+
+    /// Current center-zone hover presentation sample.
+    center_hover_t: Cell<f32>,
+
+    /// Existing Timeline handle for center-zone hover.
+    center_hover_anim: Cell<Option<TransitionHandle>>,
+
+    /// Last Layout-owned outer allocation for the input gate.
+    layout_bounds: Size,
+
+    /// Resolved horizontal body length shared by mapping and paint.
+    cached_track_length: f32,
+
+    /// Parent-resolved body/caption columns when supplied by ordinary Layout.
+    aligned_parts: Option<ResolvedControlParts>,
+
+    /// Logical thumb diameter copied from current layout theme metrics.
+    cached_thumb_diameter: f32,
+
+    /// Bar/Pill endpoint hit width copied from current layout theme metrics.
     cached_handle_hit_width: f32,
 
-    // Animation state
-    hover_t:       Cell<f32>,
-    hover_anim:    Cell<Option<TransitionHandle>>,
-    drag_anim:     Cell<Option<TransitionHandle>>,
-    low_render_t:  Cell<f32>,
+    /// Current whole-control hover presentation sample.
+    hover_t: Cell<f32>,
+
+    /// Existing whole-control hover Timeline handle.
+    hover_anim: Cell<Option<TransitionHandle>>,
+
+    /// Existing non-round-mouse drag-demand handle, independent of semantic values.
+    drag_anim: Cell<Option<TransitionHandle>>,
+
+    /// Paint projection of the current normalized low endpoint.
+    low_render_t: Cell<f32>,
+
+    /// Paint projection of the current normalized high endpoint.
     high_render_t: Cell<f32>,
 }
 
 impl RangeSlider {
+    /// Construct an enabled Track control, constraining low then high >= low.
+    /// Initially has no step, caption, anchors or callback, uses a 6-logical-pixel
+    /// snap threshold and remembers Low. Raw bounds retain existing float behavior.
     pub fn new(min: f32, max: f32, low: f32, high: f32) -> Self {
         let domain = SliderDomain { min, max, step: None };
         let clamped_low = domain.constrain(low);
         let clamped_high = domain.constrain(high).max(clamped_low);
+
         Self {
             id: WidgetInternalId::new(),
             domain,
@@ -173,6 +255,8 @@ impl RangeSlider {
         }
     }
 
+    /// Store a raw construction step and independently constrain both endpoints.
+    /// Reuses the shared positive-step rule without callback or new validation.
     pub fn with_step(mut self, step: f32) -> Self {
         self.domain.step = Some(step);
         self.value.low = self.domain.constrain(self.value.low);
@@ -180,51 +264,69 @@ impl RangeSlider {
         self
     }
 
+    /// Copy an owned trailing caption without constructing a label child.
     pub fn with_label(mut self, label: &str) -> Self {
         self.label = Some(label.to_string());
         self
     }
 
+    /// Replace raw anchor declarations, preserving supplied order without sorting.
+    /// Endpoint pointer matching takes the first eligible anchor within threshold;
+    /// keyboard steps and center sliding do not use anchor matching.
     pub fn with_anchors(mut self, anchors: Vec<f32>) -> Self {
         self.anchors = anchors;
         self
     }
 
+    /// Store the raw logical-pixel endpoint snap threshold; default 6.0.
+    /// No validation or normalization is performed.
     pub fn with_snap_threshold(mut self, px: f32) -> Self {
         self.snap_threshold = px;
         self
     }
 
+    /// Store construction-selected appearance: Pill uses Bar, Radial uses Track.
+    /// This does not authorize runtime style transitions or new geometry behavior.
     pub fn with_display_style(mut self, style: TrackDisplayStyle) -> Self {
         self.display_style = style;
         self
     }
 
+    /// Replace the callback for actual changed user values, including drag/keyboard.
+    /// Builders and programmatic setters do not invoke it; application owns syncing.
     pub fn on_change(mut self, f: impl FnMut(RangeValue) + 'static) -> Self {
         self.on_change = Some(Box::new(f));
         self
     }
 
+    /// Replace only the local disabled flag, without changing values or emitting.
+    /// Does not itself retire a drag or invalidate paint. Existing admitted
+    /// round-mouse terminal cleanup remains available through its input owner.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;
     }
 
+    /// Copy the current committed endpoints, preserving Low/High identities.
     pub fn value(&self) -> RangeValue {
         self.value
     }
 
+    /// Programmatically constrain low, then constrain high and raise it to low.
+    /// Replaces the pair without callback, invalidation or a new domain policy.
     pub fn set_value(&mut self, low: f32, high: f32) {
         let l = self.domain.constrain(low);
         let h = self.domain.constrain(high).max(l);
         self.value = RangeValue::new(l, h);
     }
 
+    /// Publish the current committed pair through the existing optional callback.
     fn emit_change(&mut self) {
         if let Some(ref mut cb) = self.on_change {
             cb(self.value);
         }
     }
 
+    /// Map body-local X through current round-thumb travel and shared domain arithmetic.
     fn x_to_value(&self, local_x: f32) -> f32 {
         let thumb_radius = self.cached_thumb_diameter * 0.5;
         let usable = self.cached_track_length - self.cached_thumb_diameter;
@@ -232,6 +334,7 @@ impl RangeSlider {
         self.domain.denormalize(t)
     }
 
+    /// Map body-local X across the Bar/Pill body with its existing zero-length fallback.
     fn x_to_value_bar(&self, local_x: f32) -> f32 {
         let t = if self.cached_track_length > 0.0 {
             (local_x / self.cached_track_length).clamp(0.0, 1.0)
@@ -241,6 +344,7 @@ impl RangeSlider {
         self.domain.denormalize(t)
     }
 
+    /// Select nearest current round endpoint, preferring Low on equal distance.
     fn nearest_handle(&self, local_x: f32) -> RangeHandle {
         let thumb_r = self.cached_thumb_diameter * 0.5;
         let usable = (self.cached_track_length - self.cached_thumb_diameter).max(0.0);
@@ -253,11 +357,14 @@ impl RangeSlider {
         if dist_low <= dist_high { RangeHandle::Low } else { RangeHandle::High }
     }
 
+    /// Constrain one endpoint against both domain and its peer; emit only above EPSILON.
     fn set_handle_value(&mut self, handle: RangeHandle, raw: f32) {
         let constrained = self.domain.constrain(raw);
+
         match handle {
             RangeHandle::Low => {
                 let new_low = constrained.min(self.value.high);
+
                 if (new_low - self.value.low).abs() > f32::EPSILON {
                     self.value.low = new_low;
                     self.emit_change();
@@ -265,6 +372,7 @@ impl RangeSlider {
             }
             RangeHandle::High => {
                 let new_high = constrained.max(self.value.low);
+
                 if (new_high - self.value.high).abs() > f32::EPSILON {
                     self.value.high = new_high;
                     self.emit_change();
@@ -273,6 +381,7 @@ impl RangeSlider {
         }
     }
 
+    /// Route an endpoint-relative delta through the same constrain/emission owner.
     fn adjust_handle(&mut self, handle: RangeHandle, delta: f32) {
         match handle {
             RangeHandle::Low => {
@@ -286,17 +395,20 @@ impl RangeSlider {
         }
     }
 
-    /// If the cursor is within snap_threshold pixels of an anchor's track position,
-    /// return the anchor value. Otherwise return the raw value unchanged.
+    /// Return the first stored in-domain anchor within the logical-pixel threshold.
+    /// Uses round-thumb travel; absent/unusable/no-match paths retain the raw value.
     fn snap_to_anchor(&self, raw_value: f32, local_x: f32) -> f32 {
         if self.anchors.is_empty() {
             return raw_value;
         }
+
         let thumb_r = self.cached_thumb_diameter * 0.5;
         let usable = self.cached_track_length - self.cached_thumb_diameter;
+
         if usable <= 0.0 {
             return raw_value;
         }
+
         for &anchor in &self.anchors {
             if anchor < self.domain.min || anchor > self.domain.max {
                 continue;
@@ -307,18 +419,22 @@ impl RangeSlider {
                 return anchor;
             }
         }
+
         raw_value
     }
 
-    /// Bar-style snap: no thumb offset in pixel mapping.
+    /// Apply the same first-eligible anchor rule to full-width Bar/Pill mapping.
     fn snap_to_anchor_bar(&self, raw_value: f32, local_x: f32) -> f32 {
         if self.anchors.is_empty() {
             return raw_value;
         }
+
         let track_length = self.cached_track_length;
+
         if track_length <= 0.0 {
             return raw_value;
         }
+
         for &anchor in &self.anchors {
             if anchor < self.domain.min || anchor > self.domain.max {
                 continue;
@@ -329,9 +445,11 @@ impl RangeSlider {
                 return anchor;
             }
         }
+
         raw_value
     }
 
+    /// Prioritize Low edge, High edge, interior center, then nearest outside endpoint.
     fn hit_test_bar(&self, local_x: f32) -> Option<DragMode> {
         let track_length = self.cached_track_length;
         let handle_hit_w = self.cached_handle_hit_width;
@@ -344,6 +462,7 @@ impl RangeSlider {
         if (local_x - low_px).abs() <= handle_hit_w * 0.5 {
             return Some(DragMode::Handle(RangeHandle::Low));
         }
+
         if (local_x - high_px).abs() <= handle_hit_w * 0.5 {
             return Some(DragMode::Handle(RangeHandle::High));
         }
@@ -359,6 +478,7 @@ impl RangeSlider {
         if local_x <= low_px {
             return Some(DragMode::Handle(RangeHandle::Low));
         }
+
         if local_x >= high_px {
             return Some(DragMode::Handle(RangeHandle::High));
         }
@@ -379,16 +499,20 @@ impl RangeSlider {
         if (local_x - low_px).abs() <= half_hit {
             return BarHoverZone::LowEdge;
         }
+
         if (local_x - high_px).abs() <= half_hit {
             return BarHoverZone::HighEdge;
         }
+
         // Center zone
         if local_x > low_px && local_x < high_px {
             return BarHoverZone::Center;
         }
+
         BarHoverZone::None
     }
 
+    /// Request existing independent hover legs only for zones whose membership changed.
     fn animate_zone_transition(&self, cx: &mut EventContext, old: BarHoverZone, new: BarHoverZone) {
         let duration = 0.07;
         let easing = Easing::EaseOut;
@@ -402,10 +526,12 @@ impl RangeSlider {
                 duration,
                 easing,
             };
+
             if let Some(h) = cx.start_animation(anim) {
                 self.low_edge_hover_anim.set(Some(h));
             }
         }
+
         // High edge
         if (old == BarHoverZone::HighEdge) != (new == BarHoverZone::HighEdge) {
             let target = if new == BarHoverZone::HighEdge { 1.0 } else { 0.0 };
@@ -415,10 +541,12 @@ impl RangeSlider {
                 duration,
                 easing,
             };
+
             if let Some(h) = cx.start_animation(anim) {
                 self.high_edge_hover_anim.set(Some(h));
             }
         }
+
         // Center
         if (old == BarHoverZone::Center) != (new == BarHoverZone::Center) {
             let target = if new == BarHoverZone::Center { 1.0 } else { 0.0 };
@@ -428,12 +556,14 @@ impl RangeSlider {
                 duration,
                 easing,
             };
+
             if let Some(h) = cx.start_animation(anim) {
                 self.center_hover_anim.set(Some(h));
             }
         }
     }
 
+    /// Consume current drag/Capture facts without turning a local identity into authority.
     fn handle_is_active(&self, cx: &PaintContext, handle: RangeHandle) -> bool {
         !self.disabled
             && match self.drag_mode {
@@ -443,22 +573,27 @@ impl RangeSlider {
             }
     }
 
+    /// Paint the existing clipped Navigation cue; active Capture/drag owns other cues.
     fn paint_focus_cue(&self, cx: &mut PaintContext, target: RectF, bounds: RectF, radius: f32) {
         if cx.has_capture() || self.drag_mode.is_some() {
             return;
         }
+
         let chrome = cx
             .theme
             .control_chrome(ControlChromeCategory::TrackRange, ControlChromeState::Focused, ControlValidationState::Neutral);
         let width = chrome.focus_width;
+
         let Some(cue_rect) = target.expand(width).intersection(&bounds) else {
             return;
         };
+
         let cue_radius = (radius + width).min(cue_rect.width.min(cue_rect.height) * 0.5);
         cx.scene
             .push_border_rounded_rect(cue_rect, chrome.focus_color, width, RoundedCorners::uniform(cue_radius), crate::core::paint::LAYER_FOCUS, None);
     }
 
+    /// Paint current Track/Radial-fallback geometry and adopted stock endpoint material.
     fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
@@ -474,12 +609,15 @@ impl RangeSlider {
         } else {
             self.cached_track_length
         };
+
         if track_length <= 0.0 || (self.aligned_parts.is_some() && self.cached_track_length <= self.cached_thumb_diameter) {
             self.paint_label(cx, rect, 0.0);
             return;
         }
+
         let track_thickness = geom.track_thickness;
         let thumb_diameter = geom.thumb_diameter;
+
         // Track centered vertically
         let track_y = rect.y + (rect.height - track_thickness) * 0.5;
         let track_rect = if recipe.is_some() {
@@ -579,6 +717,7 @@ impl RangeSlider {
                 self.paint_focus_cue(cx, thumb_rect, rect, ring_radius);
             }
         }
+
         if let Some(recipe) = recipe.filter(|_| cx.has_capture() || cx.has_focus_cue()) {
             let thumb = if active_or_focused == RangeHandle::Low { low_thumb } else { high_thumb };
             paint_stock_track_indicator(cx, thumb, recipe, 11);
@@ -588,6 +727,7 @@ impl RangeSlider {
         self.paint_label(cx, rect, track_length);
     }
 
+    /// Paint current Bar/Pill fill, anchor ticks and independently emphasized edge tabs.
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.track_bar;
@@ -602,10 +742,12 @@ impl RangeSlider {
         } else {
             self.cached_track_length
         };
+
         if track_length <= 0.0 || (self.aligned_parts.is_some() && self.cached_track_length <= 0.0) {
             self.paint_label(cx, rect, 0.0);
             return;
         }
+
         let bar_height = geom.bar_height;
         // Bar background (full width, centered vertically)
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
@@ -694,6 +836,7 @@ impl RangeSlider {
         self.paint_label(cx, rect, track_length);
     }
 
+    /// Paint the owned caption from ordinary resolved parts/current font metrics.
     fn paint_label(&self, cx: &mut PaintContext, rect: RectF, track_length: f32) {
         if let Some(label_text) = &self.label {
             let theme = cx.theme;
@@ -712,6 +855,7 @@ impl RangeSlider {
     }
 }
 
+/// Construct the ordinary 0..100 Track range with endpoints 25 and 75.
 impl Default for RangeSlider {
     fn default() -> Self {
         Self::new(0.0, 100.0, 25.0, 75.0)
@@ -722,6 +866,7 @@ impl WidgetDowncast for RangeSlider {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -730,6 +875,7 @@ impl WidgetDowncast for RangeSlider {
 impl Widget for RangeSlider {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         self.aligned_parts = None;
+
         let geom_slider = &cx.theme.geometry.slider;
         let height = match self.display_style {
             TrackDisplayStyle::Track | TrackDisplayStyle::Radial => geom_slider.thumb_diameter.max(geom_slider.track_thickness),
@@ -769,21 +915,25 @@ impl Widget for RangeSlider {
             body_width: track_width,
             height,
         };
+
         match cx.control_parts_request() {
             Some(ControlPartsRequest::Measure) => cx.report_control_parts(requirements),
             Some(ControlPartsRequest::Arrange(columns)) => {
                 assert_ne!(self.display_style, TrackDisplayStyle::Radial, "radial alignment is not supported");
                 let size = constraints.constrain(Size::new(total_width, height));
                 let mut parts = columns.resolve(requirements, size.height);
+
                 if let Some(label) = parts.label.as_mut() {
                     let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
                     label.y =
                         compute_control_text_baseline_y(size.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset) - metrics.ascent;
                     label.height = metrics.ascent + metrics.descent;
                 }
+
                 self.cached_track_length = parts.body.width;
                 self.aligned_parts = Some(parts);
                 self.layout_bounds = size;
+
                 return LayoutResult::new(size, Size::new(columns.content_width().max(size.width), height.max(size.height)));
             }
             None => {}
@@ -793,6 +943,7 @@ impl Widget for RangeSlider {
         self.cached_track_length = (width - (total_width - track_width)).max(0.0);
         let height = height.clamp(constraints.min_height, constraints.max_height);
         self.layout_bounds = Size::new(width, height);
+
         LayoutResult::fit(self.layout_bounds)
     }
 
@@ -807,6 +958,7 @@ impl Widget for RangeSlider {
                     self.hover_anim.set(None);
                 }
             }
+
             // Consume bar hover zone animations
             if let Some(h) = self.low_edge_hover_anim.get() {
                 if let Some(v) = cx.get_animation::<f32>(h) {
@@ -815,6 +967,7 @@ impl Widget for RangeSlider {
                     self.low_edge_hover_anim.set(None);
                 }
             }
+
             if let Some(h) = self.high_edge_hover_anim.get() {
                 if let Some(v) = cx.get_animation::<f32>(h) {
                     self.high_edge_hover_t.set(v);
@@ -822,6 +975,7 @@ impl Widget for RangeSlider {
                     self.high_edge_hover_anim.set(None);
                 }
             }
+
             if let Some(h) = self.center_hover_anim.get() {
                 if let Some(v) = cx.get_animation::<f32>(h) {
                     self.center_hover_t.set(v);
@@ -829,6 +983,7 @@ impl Widget for RangeSlider {
                     self.center_hover_anim.set(None);
                 }
             }
+
             // Update render positions from current values
             self.low_render_t.set(self.domain.normalize(self.value.low));
             self.high_render_t.set(self.domain.normalize(self.value.high));
@@ -837,6 +992,7 @@ impl Widget for RangeSlider {
         let rect = self
             .aligned_parts
             .map_or(rect, |p| RectF::new(rect.x + p.body.x, rect.y, p.body.width, rect.height));
+
         match self.display_style {
             TrackDisplayStyle::Track | TrackDisplayStyle::Radial => self.paint_track_style(cx, rect),
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.paint_bar_style(cx, rect),
@@ -871,9 +1027,11 @@ impl Widget for RangeSlider {
                     TrackDisplayStyle::Track | TrackDisplayStyle::Radial => self.cached_track_length - self.cached_thumb_diameter,
                     TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.cached_track_length,
                 };
+
                 if pointer_travel <= 0.0 && pe.kind != PointerEventKind::Up {
                     return false;
                 }
+
                 let (mut local_x, local_y) = pe.local_pos;
                 local_x -= self.aligned_parts.map_or(0.0, |p| p.body.x);
                 let inside = local_x >= 0.0
@@ -886,6 +1044,7 @@ impl Widget for RangeSlider {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         if inside && local_x <= self.cached_track_length {
                             let mode = match self.display_style {
                                 TrackDisplayStyle::Track | TrackDisplayStyle::Radial => {
@@ -903,6 +1062,7 @@ impl Widget for RangeSlider {
                                         let snapped = self.snap_to_anchor_bar(raw, local_x);
                                         self.set_handle_value(handle, snapped);
                                     }
+
                                     // CenterSlide: don't move anything on down, just record offset
                                     mode
                                 }
@@ -911,6 +1071,7 @@ impl Widget for RangeSlider {
                                 self.focused_handle = handle;
                             }
                             self.drag_mode = Some(mode);
+
                             cx.capture_pointer(PointerButton::Primary);
                             if round_mouse {
                                 cx.request_cursor(CursorIcon::Hidden);
@@ -922,10 +1083,12 @@ impl Widget for RangeSlider {
                                     duration: 3600.0,
                                     easing:   Easing::Linear,
                                 };
+
                                 if let Some(handle) = cx.start_animation(keep_alive) {
                                     self.drag_anim.set(Some(handle));
                                 }
                             }
+
                             true
                         } else {
                             false
@@ -950,6 +1113,7 @@ impl Widget for RangeSlider {
                                             self.set_handle_value(handle, snapped);
                                         }
                                     }
+
                                     if round_mouse {
                                         cx.request_cursor(CursorIcon::Hidden);
                                     }
@@ -961,6 +1125,7 @@ impl Widget for RangeSlider {
                                     let gap = self.value.high - self.value.low;
                                     let clamped_low = new_low.clamp(self.domain.min, self.domain.max - gap);
                                     let clamped_high = clamped_low + gap;
+
                                     if (clamped_low - self.value.low).abs() > f32::EPSILON {
                                         self.value.low = self.domain.constrain(clamped_low);
                                         self.value.high = self.domain.constrain(clamped_high);
@@ -973,6 +1138,7 @@ impl Widget for RangeSlider {
                             // Update hover zone for visual feedback
                             let old_zone = self.bar_hover_zone;
                             let new_zone = self.compute_bar_zone(local_x);
+
                             if new_zone != old_zone {
                                 self.animate_zone_transition(cx, old_zone, new_zone);
                                 self.bar_hover_zone = new_zone;
@@ -995,6 +1161,7 @@ impl Widget for RangeSlider {
                         if pe.button != Some(PointerButton::Primary) || (round_mouse_drag && !round_mouse) {
                             return false;
                         }
+
                         if self.drag_mode.is_some() {
                             self.drag_mode = None;
                             self.drag_anim.set(None);
@@ -1051,6 +1218,7 @@ impl Widget for RangeSlider {
                     _ => false,
                 }
             }
+
             // SPEC-HAL-210 INV-B3 + SPEC-HAL-176: Plain h/l in Capture mode
             // adjusts the Low handle by small_delta; Shift+h / Shift+l
             // adjusts the High handle. Mirrors the arrow keys' shift-modifier
@@ -1096,12 +1264,14 @@ impl Widget for RangeSlider {
         if self.disabled {
             return;
         }
+
         let anim = Animation {
             from:     self.hover_t.get(),
             to:       1.0,
             duration: 0.08,
             easing:   Easing::EaseOut,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
         } else {
@@ -1122,6 +1292,7 @@ impl Widget for RangeSlider {
             duration: 0.08,
             easing:   Easing::EaseIn,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
         } else {

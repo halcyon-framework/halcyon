@@ -35,6 +35,7 @@ struct Geometry {
     label:   Option<RectF>,
     thumb:   Option<RectF>,
     handles: Vec<RectF>,
+    texts:   Vec<String>,
 }
 
 fn collect_geometry(
@@ -46,6 +47,10 @@ fn collect_geometry(
     text_engine: &mut FontManagerTextEngine,
 ) {
     for node in nodes {
+        if let SceneNode::Text(text) = node {
+            geometry.texts.push(text.text.clone());
+        }
+
         match node {
             SceneNode::RetainedFragment(fragment) => collect_geometry(&fragment.children, geometry, style, bounds, field_color, text_engine),
             SceneNode::Clip(clip) => collect_geometry(&clip.children, geometry, style, bounds, field_color, text_engine),
@@ -305,6 +310,45 @@ fn assert_placement(geometry: &Geometry, bounds: RectF, side: ValueFieldSide, ga
 }
 
 #[test]
+fn slider_step_builder_projects_constrained_value_without_user_change() {
+    let theme = Theme::light();
+
+    for custom_formatter in [false, true] {
+        for step_before_display in [true, false] {
+            let changes = Rc::new(Cell::new(0u32));
+            let observed = changes.clone();
+            let slider = Slider::new(0.0, 10.0)
+                .with_value(0.6)
+                .on_value_changed(move |_| observed.set(observed.get() + 1));
+            let slider = if custom_formatter { slider.with_value_formatter(|value| format!("v={value:.2}")) } else { slider };
+            let slider = if step_before_display {
+                slider.with_step(1.0).with_value_display()
+            } else {
+                slider.with_value_display().with_step(1.0)
+            };
+
+            assert_eq!(slider.value(), 1.0);
+            assert_eq!(changes.get(), 0);
+
+            let mut fixture = Fixture::from_widget(Box::new(slider), None);
+            let (geometry, _) = fixture.scene(&theme, TrackDisplayStyle::Track);
+            let expected = if custom_formatter { "v=1.00" } else { "1.0" };
+            let stale = if custom_formatter { "v=0.60" } else { "0.6" };
+
+            assert_eq!(fixture.value(), 1.0);
+            assert_eq!(changes.get(), 0);
+            assert!(geometry.field.is_some(), "the ordinary mounted value field must exist");
+            assert!(
+                geometry.texts.iter().any(|text| text == expected),
+                "custom={custom_formatter}, step_before_display={step_before_display}: expected {expected:?}, actual {:?}",
+                geometry.texts
+            );
+            assert!(geometry.texts.iter().all(|text| text != stale), "stale value text {stale:?} survived in {:?}", geometry.texts);
+        }
+    }
+}
+
+#[test]
 fn slider_label_pointer_click_does_not_change_value_or_start_drag() {
     let theme = Theme::light();
     for (style, side) in [
@@ -388,7 +432,8 @@ fn radial_value_field_side_geometry_uses_reserved_width() {
             let mut widths = Vec::new();
             for side in [ValueFieldSide::Left, ValueFieldSide::Right] {
                 let mut fixture = Fixture::new(TrackDisplayStyle::Radial, side, label, true);
-                let (geometry, bounds) = fixture.scene(&theme, TrackDisplayStyle::Radial);
+                // Let Layout allocate the real dial's natural height within the fixed width.
+                let (geometry, bounds) = fixture.scene_with_constraints(&theme, TrackDisplayStyle::Radial, Constraints::new(320.0, 320.0, 0.0, f32::INFINITY));
                 assert_placement(&geometry, bounds, side, theme.geometry.slider.label_gap);
                 assert_eq!(geometry.label.is_some(), label);
                 widths.push(bounds.width);
@@ -425,6 +470,15 @@ fn radial_pointer_mapping_uses_the_painted_dial_origin() {
 
 #[test]
 fn radial_value_field_hit_region_enters_the_existing_editor() {
+    use crate::{
+        core::{
+            event::{FusedInputEvent, InteractionDomainState, PhysicalKeyCode, PointerDevice},
+            event_router::EventRouter,
+        },
+        runtime::binding_registry::BindingRegistry,
+    };
+    use std::time::Instant;
+
     for theme in [Theme::light(), Theme::dark()] {
         for side in [ValueFieldSide::Left, ValueFieldSide::Right] {
             let mut fixture = Fixture::new(TrackDisplayStyle::Radial, side, true, true);
@@ -432,36 +486,85 @@ fn radial_value_field_hit_region_enters_the_existing_editor() {
             let field = geometry.field.unwrap();
             let x = field.x + field.width - 1.0;
             let y = field.y + field.height * 0.5;
-            let single = fixture.pointer(PointerEventKind::Down, x, y, false);
-            assert!(single.handled);
-            assert_eq!(single.pointer, None);
-            assert!(single.keyboard);
+            let point = Point::new(x, y);
+            let owner = fixture.tree.widget_id_for_node(fixture.control).unwrap();
+            let root = fixture.root;
+
+            // The router owns focus/Capture and the tree-owned composite editor transaction.
+            let mut router = EventRouter::new();
+            let mut domain = InteractionDomainState::new();
+            let mut bindings = BindingRegistry::new();
+            let mut route = |fixture: &mut Fixture, domain: &mut InteractionDomainState, event| {
+                router.route_input_event(&mut fixture.tree, event, Some(root), &mut fixture.text_engine, None, domain, &mut bindings);
+            };
+            route(
+                &mut fixture,
+                &mut domain,
+                FusedInputEvent::PointerDown {
+                    window_id:   WindowId::PRIMARY,
+                    time:        Instant::now(),
+                    pos:         point,
+                    device:      PointerDevice::Mouse,
+                    button:      PointerButton::Primary,
+                    click_count: 1,
+                },
+            );
+            assert_eq!(domain.focus_manager.focused(), Some(owner));
+            assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+            assert_eq!(domain.pointer_capture.captured_widget, None);
+            assert!(!domain.pointer_capture_manager.is_any_captured());
+            assert!(
+                !fixture
+                    .tree
+                    .node(fixture.control)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<Slider>()
+                    .unwrap()
+                    .state()
+                    .active,
+                "numeric entry must not start a radial drag"
+            );
             assert_eq!(fixture.value(), 42.0);
-            assert!(fixture.pointer(PointerEventKind::Up, x, y, false).handled);
-            let text = fixture.event(
-                Event::Text(TextInputEvent {
+
+            route(
+                &mut fixture,
+                &mut domain,
+                FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
+                    pos:       point,
+                    device:    PointerDevice::Mouse,
+                    button:    PointerButton::Primary,
+                },
+            );
+            assert_eq!(fixture.value(), 42.0);
+            route(
+                &mut fixture,
+                &mut domain,
+                FusedInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time:      Instant::now(),
                     text:      "73".into(),
                     modifiers: modifiers(),
-                }),
-                false,
-                KeyboardAuthorityMode::Capture,
+                },
             );
-            assert!(text.handled);
             assert_eq!(fixture.value(), 42.0);
-            let commit = fixture.event(
-                Event::Key(KeyEvent {
-                    key_code: KeyCode::Enter,
 
-                    physical_key: crate::core::event::PhysicalKeyCode::Unknown,
-                    is_down:      true,
-                    is_repeat:    false,
+            route(
+                &mut fixture,
+                &mut domain,
+                FusedInputEvent::KeyDown {
+                    window_id:    WindowId::PRIMARY,
+                    time:         Instant::now(),
+                    key_code:     KeyCode::Enter,
+                    physical_key: PhysicalKeyCode::Unknown,
                     modifiers:    modifiers(),
-                    text:         None,
-                }),
-                false,
-                KeyboardAuthorityMode::Capture,
+                    repeat:       false,
+                    reservation:  None,
+                },
             );
-            assert!(commit.handled);
             assert_eq!(fixture.value(), 73.0);
         }
     }
@@ -794,12 +897,12 @@ fn slider_alignment_owned_parts_are_current_before_paint() {
         let mut geometry = Geometry::default();
         collect_geometry(&fragment, &mut geometry, TrackDisplayStyle::Track, bounds, theme.colors.surfaces.content.into(), &mut fixture.text_engine);
         if control == range {
-            // BorderStyle emits the outer border and its inset fill; compare the
-            // visible envelope, not the last (inner) fill observed by the legacy helper.
+            // Track paints its outer well as a GradientRect; compare that current
+            // visible envelope instead of the legacy RoundedRect observer.
             geometry.body = fragment
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::RoundedRect(r) if r.z_index == 2 => Some(r.rect),
+                    SceneNode::GradientRect(r) if r.z_index == 1 => Some(r.rect),
                     _ => None,
                 })
                 .reduce(|a, b| RectF::new(a.x.min(b.x), a.y.min(b.y), a.right().max(b.right()) - a.x.min(b.x), a.bottom().max(b.bottom()) - a.y.min(b.y)));
@@ -1157,8 +1260,20 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
     assert_eq!(tree.node(combo).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap().input_text(), "F");
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     assert_eq!(tree.get_absolute_paint_rect(combo).unwrap(), combo_rect);
+
+    // The existing Update consumes Timeline progress before Paint publishes popup hit geometry.
+    harness.advance_transition_time(0.050);
+    harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     let popup = ComboBox::test_popup_local_rect(&tree, combo);
-    let popup_point = Point::new(combo_rect.x + popup.x + popup.width * 0.5, combo_rect.y + popup.y + popup.height * 0.25);
+    assert!(popup.width > 0.0 && popup.height > 0.0);
+    // The current window may clip an above-opening popup.
+    let root_rect = tree.get_rect(root).unwrap();
+    let viewport = RectF::new(0.0, 0.0, root_rect.width, root_rect.height);
+    let popup_point = popup
+        .translate(combo_rect.x, combo_rect.y)
+        .intersection(&viewport)
+        .expect("current popup must intersect the window viewport")
+        .center();
     assert_eq!(tree.hit_test(popup_point.x, popup_point.y).unwrap().widget_id, combo_owner);
     send(&mut tree, &mut text, &mut domains, move_to(popup_point));
     let before_scroll = tree

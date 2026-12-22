@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.289.6-beta] - 2026-12-22
+
+- Refresh Slider's optional value text when a construction step constrains its scalar: a displayed 0.6 stepped to 1.0 now paints 1.0 in either builder order, including custom formatters, without emitting a user change.
+- Document Slider/RangeSlider public values, domains, reducer, builders and output/editor boundaries, with consistent source presentation across both controls and their shared paint helpers.
+
 ## [0.289.5-beta] - 2026-12-22
 
 - Clear Switch's local focus and active press immediately on disable while preserving its ON/OFF value without emitting a toggle; refresh settled enabled/disabled presentation once through ordinary retained Update and keep equal requests quiescent.
