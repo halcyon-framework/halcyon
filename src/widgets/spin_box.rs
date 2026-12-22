@@ -1,29 +1,19 @@
-// SPEC-HAL-212: SpinBox Control
-// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
-// Discrete numeric editor with explicit increment/decrement affordances.
-// Binding choice: i64 value, emitted via ChangeWriter::set_f32.
-//
-// INV-A1: Value is external. Widget emits change intents only.
-// INV-A2: No hidden state (no cached deltas, no accumulation).
-// INV-A3: No async ownership (no debounce, no delay, no animation).
-// INV-B1: Explicit numeric domain (i64, optional min/max, explicit step).
-// INV-B2: Step is declarative (no acceleration, no variable step, no modifier-key magic).
-// INV-B3: Bounds policy is CLAMP — documented here and in constrain().
-// INV-C1: Explicit change emission (only on increment/decrement activation).
-// INV-C2: Exactly-once per action.
-// INV-C3: No auto-commit guessing.
-// INV-D1: Three logical regions (decrement, value display, increment).
-// INV-D2: Label is owned, non-interactive, clicking label does NOT change value.
-// INV-D3: Hit regions are exact. No full-row activation.
-// INV-E1: Arrow keys explicit (Up = increment, Down = decrement, no acceleration).
-// INV-E2: Modifier keys inert.
-// INV-F1: Disabled is absolute (no emission, no value change, visual only).
-// INV-F2: Focus does not change value.
-// INV-G1: Application-layer binding via ChangeWriter::set_f32.
-// INV-G2: No self-synchronization.
-// INV-H1: Deterministic behavior.
-// INV-H2: No per-frame allocation.
-// INV-H3: Invariant supremacy.
+//! Discrete `i64` editing through step controls and a stable tree-owned text editor.
+//!
+//! [`SpinBox`] keeps a local value projection; the application remains the numeric
+//! authority. Programmatic builders and [`SpinBox::set_value`] refresh that
+//! projection without emitting user changes. Actual user value changes reach
+//! the callback and optional [`ChangeWriter`] binding, whose `f32` channel may
+//! lose integer precision.
+//!
+//! [`SpinBoxDomain`] stores optional bounds and a verbatim step. The reducer
+//! uses saturating arithmetic, then applies the lower bound before the upper
+//! bound. Direct editing delegates text state to the framework's existing
+//! TextField; successful parsing, explicit commit and cancellation stay with
+//! the SpinBox host. Numeric values are never animated or debounced here.
+//!
+//! SPEC-HAL-212 governs the control. SPEC-HAL-101 owns the shared text editor,
+//! and SPEC-HAL-208 owns its optional noninteractive label.
 
 use std::cell::Cell;
 
@@ -48,61 +38,92 @@ use crate::{
 
 const SPIN_BOX_TEXT_LAYER: ZIndex = LAYER_CONTENT + 5;
 
-// ============================================================================
-// State & Events (SPEC-HAL-212)
-// ============================================================================
+// Local state and semantic events share the explicitly supplied integer domain.
 
-/// SpinBox state vector.
+/// Local numeric projection and interaction flags consumed by [`reduce_spin_box`].
+///
+/// The application retains value authority. Reading [`SpinBox::state`] does not
+/// commit a text draft or synchronize an application model.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpinBoxState {
-    pub value:    i64,
+    /// Current host scalar, distinct from an uncommitted text-editor draft.
+    pub value: i64,
+
+    /// Whether semantic events are rejected, including focus changes.
     pub disabled: bool,
-    pub focused:  bool,
+
+    /// Host focus flag; changing focus alone emits no numeric value.
+    pub focused: bool,
 }
 
-/// Semantic events for the SpinBox — closed set.
+/// Numeric-step and focus operations accepted by [`reduce_spin_box`].
+///
+/// Direct text editing and its commit/cancel callbacks use the widget's
+/// qualified editor path rather than adding events to this set.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SpinBoxEvent {
-    /// Increment value by step.
+    /// Saturating-add the declared step, then apply the domain bounds.
     Increment,
-    /// Decrement value by step.
+
+    /// Saturating-subtract the declared step, then apply the domain bounds.
     Decrement,
+
+    /// Set the host focus flag without changing its scalar.
     FocusGain,
+
+    /// Clear the host focus flag without changing its scalar.
     FocusLoss,
 }
 
-/// Domain specification for the SpinBox.
+/// Raw integer bounds and step used by [`reduce_spin_box`].
+///
+/// Bounds and step are not validated. Constraining applies `min` first and
+/// `max` second, including when those bounds are reversed. Zero or negative
+/// steps are stored and used verbatim; they are not normalized.
 #[derive(Copy, Clone, Debug)]
 pub struct SpinBoxDomain {
-    pub min:  Option<i64>,
-    pub max:  Option<i64>,
+    /// Optional inclusive lower bound, applied before [`Self::max`].
+    pub min: Option<i64>,
+
+    /// Optional inclusive upper bound, applied after [`Self::min`].
+    pub max: Option<i64>,
+
+    /// Operand for saturating addition or subtraction, without a positivity check.
     pub step: i64,
 }
 
 impl SpinBoxDomain {
-    /// INV-B3: Bounds policy is CLAMP — explicit, documented.
-    /// If min/max are defined, the value is clamped to [min, max].
-    /// If neither is defined, the value passes through unconstrained.
+    /// Apply the lower bound, then the upper bound, without validating their order.
     fn constrain(&self, value: i64) -> i64 {
         let mut v = value;
+
+        // INV-B3: Apply the configured lower bound first.
         if let Some(min) = self.min {
             if v < min {
                 v = min;
             }
         }
+
+        // INV-B3: Apply the configured upper bound after the lower clamp.
         if let Some(max) = self.max {
             if v > max {
                 v = max;
             }
         }
+
         v
     }
 }
 
-/// Pure reducer for SpinBox state.
+/// Apply one semantic event to caller-supplied state and domain.
 ///
-/// Returns `Some(new_value)` when value actually changes.
-/// Returns `None` otherwise.
+/// Step events use saturating integer arithmetic followed by the domain's
+/// min-then-max clamp. Returns the new scalar only when it differs from the old
+/// one. Focus events update the focus flag and return `None`; disabled state
+/// rejects every event without mutation.
+///
+/// This function invokes no callbacks, writes no binding and schedules no UI
+/// work. The widget handles changed-value callbacks and binding emission separately.
 pub fn reduce_spin_box(state: &mut SpinBoxState, event: SpinBoxEvent, domain: &SpinBoxDomain) -> Option<i64> {
     // INV-F1: Disabled is absolute — no emission, no value change.
     if state.disabled {
@@ -113,6 +134,7 @@ pub fn reduce_spin_box(state: &mut SpinBoxState, event: SpinBoxEvent, domain: &S
         // INV-C2: Exactly-once per action.
         SpinBoxEvent::Increment => {
             let new_value = domain.constrain(state.value.saturating_add(domain.step));
+
             if new_value != state.value {
                 state.value = new_value;
                 Some(new_value)
@@ -122,6 +144,7 @@ pub fn reduce_spin_box(state: &mut SpinBoxState, event: SpinBoxEvent, domain: &S
         }
         SpinBoxEvent::Decrement => {
             let new_value = domain.constrain(state.value.saturating_sub(domain.step));
+
             if new_value != state.value {
                 state.value = new_value;
                 Some(new_value)
@@ -141,9 +164,7 @@ pub fn reduce_spin_box(state: &mut SpinBoxState, event: SpinBoxEvent, domain: &S
     }
 }
 
-// ============================================================================
-// Hit region (INV-D1: Three logical regions)
-// ============================================================================
+// INV-D1: Hit testing distinguishes the two step buttons from the numeric region.
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum HitRegion {
@@ -152,67 +173,102 @@ enum HitRegion {
     Increment,
 }
 
-// ============================================================================
-// Widget (SPEC-HAL-212 + SPEC-HAL-208)
-// ============================================================================
-
-/// SpinBox widget — discrete numeric editor.
+/// Integer editor with decrement, numeric-value and increment regions.
 ///
-/// Provides explicit increment/decrement affordances with a declared step.
-/// Value is i64. Optional min/max bounds with CLAMP policy (INV-B3).
+/// [`Self::new`] and `Default` start at zero with step one, no bounds, no label
+/// and no binding or callbacks. Value/domain builders and [`Self::set_value`]
+/// update the local scalar and display cache without emitting a user change.
+/// The application remains authoritative and explicitly supplies later values.
 ///
-/// SPEC-HAL-212 INV-A1: Value is external (application-owned).
-/// SPEC-HAL-212 INV-G1: Emits via ChangeWriter::set_f32.
+/// An accepted step press applies one step. Focused Up/Down input steps only
+/// in Capture while the host is not directly editing; modifiers do not alter
+/// the step, and the widget adds no timed repeat or acceleration. A value-region
+/// double-click or ordinary Capture entry activates its stable tree-owned
+/// integer TextField. Enter commits successfully parsed text; Escape restores
+/// the edit-start value and invokes the explicit cancel callback.
+///
+/// Actual scalar changes invoke [`Self::on_value_changed`] before the optional
+/// binding write. That write casts the `i64` to `f32` and may lose precision.
+/// A successful text commit also invokes [`Self::set_on_commit`], even when
+/// the scalar is unchanged. The optional owned label is noninteractive.
 pub struct SpinBox {
-    id:                          WidgetInternalId,
-    state:                       SpinBoxState,
-    domain:                      SpinBoxDomain,
-    /// SPEC-HAL-208: Owned label text. Visual only (INV-D2).
-    label:                       Option<String>,
-    /// Pre-formatted value text. Updated on value change (INV-H2: no per-frame allocation).
-    value_text:                  String,
-    /// Callback invoked on value change.
-    on_value_changed:            Option<Box<dyn FnMut(i64)>>,
-    /// SPEC-HAL-207: Binding key + writer for change store emission.
-    binding:                     Option<(BindingKey, ChangeWriter)>,
-    /// Layout-computed bounds for hit-testing.
-    layout_bounds:               Size,
-    /// Cached button width from layout (no theme access in EventContext).
-    cached_button_width:         f32,
-    /// Cached total control width (buttons + value, excluding label).
-    cached_control_width:        f32,
-    /// Cached value region width from layout (content-aware).
-    /// Paint MUST use this, not geom.value_width — SPEC-PM-009.
-    cached_value_width:          f32,
-    /// Cached font size from layout (EventContext has no theme).
-    cached_font_size:            f32,
-    /// Cached TextField padding_x from layout (EventContext has no theme).
+    /// Stable host identity, independent of the tree-owned editor identity.
+    id: WidgetInternalId,
+
+    /// Local numeric projection and host interaction flags.
+    state: SpinBoxState,
+
+    /// Explicit unvalidated bounds and step for host numeric operations.
+    domain: SpinBoxDomain,
+
+    /// SPEC-HAL-208: owned, noninteractive caption outside the numeric control.
+    label: Option<String>,
+
+    /// Decimal host display cache, rewritten on host value projection changes.
+    value_text: String,
+
+    /// Actual changed-value notification, preceding the optional binding write.
+    on_value_changed: Option<Box<dyn FnMut(i64)>>,
+
+    /// Interned application key and writer; emission uses the existing f32 channel.
+    binding: Option<(BindingKey, ChangeWriter)>,
+
+    /// Layout-computed bounds used by local hit testing.
+    layout_bounds: Size,
+
+    /// Layout-owned button width, available without theme access during input.
+    cached_button_width: f32,
+
+    /// Total numeric control width, excluding the label.
+    cached_control_width: f32,
+
+    /// Final value-region width used by paint, rather than the theme width hint.
+    /// SPEC-PM-009 keeps layout as the geometry owner.
+    cached_value_width: f32,
+
+    /// Layout-observed input font size for event-time operations.
+    cached_font_size: f32,
+
+    /// Layout-observed TextField horizontal padding.
     cached_text_field_padding_x: f32,
-    /// Currently pressed region (for press/release semantics). INV-D3.
-    pressed_region:              Option<HitRegion>,
-    hover_t:                     Cell<f32>,
-    cell_hovered:                bool,
-    hover_anim:                  Cell<Option<TransitionHandle>>,
-    focus_t:                     Cell<f32>,
-    focus_anim:                  Cell<Option<TransitionHandle>>,
-    /// Tree-owned direct editor relation and source-qualified draft projection.
-    editing_field:               CompositeEditorState,
-    /// Whether we're in direct-edit mode.
-    editing:                     bool,
-    /// Value when editing started (for revert on Escape).
-    edit_start_value:            i64,
-    /// SPEC-HAL-260A §6.3: fired when an edit cycle ends with a successful
-    /// commit (direct-edit Enter, or `force_commit` while in editing mode).
-    /// Per-step Increment/Decrement do NOT fire this — they use the
-    /// existing `on_value_changed` callback (INV-C1).
-    on_commit:                   Option<Box<dyn Fn(i64)>>,
-    /// SPEC-HAL-260A §6.3: fired when the user cancels the direct-edit
-    /// cycle via Escape. Not fired from internal `cancel_edit` invocations
-    /// triggered by blur, capture-leave, or +/- button presses during
-    /// editing — those are state cleanup, not user-explicit cancel intent.
-    on_cancel:                   Option<Box<dyn Fn()>>,
+
+    /// Enrolled button press, retained until release or owner cancellation.
+    pressed_region: Option<HitRegion>,
+
+    /// Current engine-projected hover amount; never a numeric value transition.
+    hover_t: Cell<f32>,
+
+    /// Host hover fact used by the integrated appearance.
+    cell_hovered: bool,
+
+    /// Existing engine-owned hover transition, when one was admitted.
+    hover_anim: Cell<Option<TransitionHandle>>,
+
+    /// Current engine-projected focus amount.
+    focus_t: Cell<f32>,
+
+    /// Existing engine-owned focus transition, when one was admitted.
+    focus_anim: Cell<Option<TransitionHandle>>,
+
+    /// Tree-owned editor relation and source-qualified draft observation.
+    editing_field: CompositeEditorState,
+
+    /// Whether the host delegates direct text editing to that editor.
+    editing: bool,
+
+    /// Numeric value restored by internal edit cancellation.
+    edit_start_value: i64,
+
+    /// Successful parsed-edit notification, including unchanged-value commits.
+    /// Step operations do not invoke this callback.
+    on_commit: Option<Box<dyn Fn(i64)>>,
+
+    /// Explicit Escape cancellation only; blur, Capture exit and step cleanup
+    /// restore/retire editing without reporting that user cancel intent.
+    on_cancel: Option<Box<dyn Fn()>>,
 }
 
+/// Closed host resumptions after the engine resolves a qualified editor operation.
 pub(crate) enum CompositeSpinContinuation {
     Entry,
     Input,
@@ -228,19 +284,28 @@ impl SpinBox {
         }
     }
 
-    /// Select shared text-entry presentation before mounting this control.
+    /// Select the shared finite text/caret presentation before mounting.
+    ///
+    /// The real integer editor remains centered. This construction choice does
+    /// not animate numeric values or grant left-aligned text-motion behavior.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the tree-owned editor relation has already been bound.
     pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
         self.editing_field
             .set_initial_motion(enabled)
             .expect("composite presentation is a construction property");
         self
     }
+
     pub(crate) fn composite_seed(&self) -> CompositeEditorSeed {
         let mut seed = self.editing_field.construction_seed();
         seed.text = self.value_text.clone();
         seed.palette = crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
         seed
     }
+
     pub(crate) fn composite_id(&self) -> Option<&CompositeEditorId> {
         self.editing_field.id.as_ref()
     }
@@ -252,15 +317,18 @@ impl SpinBox {
     pub(crate) fn composite_active(&self) -> bool {
         self.editing && !self.state.disabled
     }
+
     pub(crate) fn composite_visible(&self) -> bool {
         self.composite_active()
     }
+
     pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
         crate::core::text_edit_policy::TextEditPolicy {
             enabled:   !self.state.disabled,
             read_only: false,
         }
     }
+
     pub(crate) fn composite_observe(&mut self, reply: &CompositeEditReply) -> bool {
         self.editing_field.absorb(reply)
     }
@@ -271,26 +339,35 @@ impl SpinBox {
     }
 
     pub(crate) fn resume_composite(&mut self, cx: &mut EventContext, continuation: CompositeSpinContinuation, reply: CompositeEditReply) -> CompositeHostStep {
+        // Retirement completes without reopening input on the host.
         if matches!(continuation, CompositeSpinContinuation::Retire) {
             return CompositeHostStep::Done { handled: true };
         }
+
+        // Disabled hosts cannot resume an input operation.
         if self.state.disabled {
             return CompositeHostStep::Done { handled: false };
         }
+
+        // Continue only from an applied observation of this concrete editor.
         if !self.editing_field.absorb(&reply) {
             if matches!(continuation, CompositeSpinContinuation::Entry) {
                 self.editing = false;
             }
+
             return CompositeHostStep::Done { handled: reply.handled };
         }
+
         match continuation {
             CompositeSpinContinuation::Commit { release } => {
                 let text = self.editing_field.text().to_owned();
+
                 self.commit_edit_text(&text);
                 if release {
                     cx.release_keyboard_capture();
                 }
                 cx.invalidate_layout();
+
                 CompositeHostStep::Done { handled: true }
             }
             CompositeSpinContinuation::Entry => CompositeHostStep::Done { handled: true },
@@ -299,7 +376,10 @@ impl SpinBox {
         }
     }
 
-    /// Create a new SpinBox with step=1, no bounds.
+    /// Create an enabled, unfocused editor at zero with step one and no bounds.
+    ///
+    /// No label, binding or callbacks are installed. The stable tree-owned
+    /// integer editor is configured for centered text. `Default` uses this path.
     pub fn new() -> Self {
         let mut s = Self {
             id:                          WidgetInternalId::new(),
@@ -336,24 +416,34 @@ impl SpinBox {
             on_commit:                   None,
             on_cancel:                   None,
         };
+
         s.update_value_text();
+
         s
     }
 
-    /// Set initial value (builder pattern).
+    /// Set the construction value through the current min-then-max clamp.
+    ///
+    /// Refreshes the host display cache without invoking callbacks or a binding.
     pub fn with_value(mut self, value: i64) -> Self {
         self.state.value = self.domain.constrain(value);
         self.update_value_text();
         self
     }
 
-    /// Set step value (builder pattern). INV-B2: Step is declarative.
+    /// Store the declared step verbatim, without snapping the current value.
+    ///
+    /// Zero and negative steps are accepted. Later step actions use saturating
+    /// addition/subtraction; this builder emits no change.
     pub fn with_step(mut self, step: i64) -> Self {
         self.domain.step = step;
         self
     }
 
-    /// Set minimum bound (builder pattern).
+    /// Store the lower bound, then constrain the current value and refresh its text.
+    ///
+    /// The upper bound is applied afterward when present. Bounds are not
+    /// validated for order, and this builder invokes no callbacks or binding.
     pub fn with_min(mut self, min: i64) -> Self {
         self.domain.min = Some(min);
         self.state.value = self.domain.constrain(self.state.value);
@@ -361,7 +451,10 @@ impl SpinBox {
         self
     }
 
-    /// Set maximum bound (builder pattern).
+    /// Store the upper bound, then constrain the current value and refresh its text.
+    ///
+    /// The lower bound is applied first when present. Bounds are not validated
+    /// for order, and this builder invokes no callbacks or binding.
     pub fn with_max(mut self, max: i64) -> Self {
         self.domain.max = Some(max);
         self.state.value = self.domain.constrain(self.state.value);
@@ -369,34 +462,48 @@ impl SpinBox {
         self
     }
 
-    /// SPEC-HAL-208: Set label (builder pattern). Visual only (INV-D2).
+    /// Set the owned noninteractive caption after the numeric control.
+    ///
+    /// Its label area is excluded from step/value hit regions (INV-D2).
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self
     }
 
-    /// Set the value externally. Clamped to domain bounds (INV-B3).
+    /// Replace the host scalar through the current min-then-max clamp.
+    ///
+    /// Refreshes the host display cache without callbacks or a binding write.
+    /// This context-free setter neither invalidates layout/paint nor promises
+    /// to replace an active tree-owned editor's provisional text.
     pub fn set_value(&mut self, value: i64) {
         self.state.value = self.domain.constrain(value);
         self.update_value_text();
     }
 
-    /// Set the initial disabled state. Use `WidgetTree::request_widget_enabled`
-    /// for mounted changes that must retire interaction.
+    /// Set the local disabled flag, normally during construction.
+    ///
+    /// This only assigns the flag. Mounted changes that must retire interaction
+    /// use [`WidgetTree::request_widget_enabled`](crate::core::widget_tree::WidgetTree::request_widget_enabled),
+    /// whose framework-owned cutoff performs qualified teardown.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.state.disabled = disabled;
     }
 
+    /// Return whether the local disabled flag is clear.
+    ///
+    /// This does not independently qualify a mounted input/session owner.
     pub fn is_enabled(&self) -> bool {
         !self.state.disabled
     }
 
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
         self.set_disabled(!enabled);
+
         if !enabled {
             self.pressed_region = None;
             self.editing = false;
             self.state.focused = false;
+
             self.cell_hovered = false;
             self.hover_t.set(0.0);
             self.hover_anim.set(None);
@@ -405,12 +512,15 @@ impl SpinBox {
         }
     }
 
-    /// Get current value.
+    /// Return the current host scalar, excluding uncommitted text-editor input.
     pub fn value(&self) -> i64 {
         self.state.value
     }
 
-    /// Set the value changed callback (builder pattern).
+    /// Install the callback for actual scalar changes caused by a user step or parsed edit.
+    ///
+    /// Receives the exact `i64` before the optional binding write. Saturated or
+    /// clamped no-op steps, focus changes and programmatic setters do not call it.
     pub fn on_value_changed<F>(mut self, callback: F) -> Self
     where
         F: FnMut(i64) + 'static,
@@ -419,34 +529,38 @@ impl SpinBox {
         self
     }
 
-    /// SPEC-HAL-207 INV-G1: Configure binding for change store emission.
+    /// Intern an application key and retain its writer for changed-value emission.
+    ///
+    /// Actual user scalar changes are cast to `f32` and sent through
+    /// [`ChangeWriter::set_f32`] after the changed-value callback. Large `i64`
+    /// values may lose precision. This is output only: the widget never reads
+    /// an application model or sends programmatic setter changes through it.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
     }
 
-    /// SPEC-HAL-260A §6.3: set the callback fired on successful commit of
-    /// an edit cycle (direct-edit Enter, or `force_commit` while in
-    /// editing mode). Argument: the final clamped value.
+    /// Install the callback for a successfully parsed direct-edit commit.
+    ///
+    /// Receives the final constrained `i64`, including when it equals the old
+    /// scalar. On a changed value, the changed-value callback and binding write
+    /// run first. Invalid text and step actions do not invoke this callback.
     pub fn set_on_commit<F: Fn(i64) + 'static>(&mut self, f: F) {
         self.on_commit = Some(Box::new(f));
     }
 
-    /// SPEC-HAL-260A §6.3: set the callback fired when the user cancels
-    /// direct-edit via Escape.
+    /// Install the callback for explicit Escape cancellation during direct editing.
+    ///
+    /// The edit-start scalar is restored first. Internal cleanup from blur,
+    /// Capture exit or a step action does not invoke this callback.
     pub fn set_on_cancel<F: Fn() + 'static>(&mut self, f: F) {
         self.on_cancel = Some(Box::new(f));
     }
 
-    /// SPEC-HAL-260A §6.3 (blur_disposition = Commit): force a commit of
-    /// the current state regardless of editing mode. If currently in
-    /// direct-edit mode, runs the same logic as Enter (parse the field
-    /// text, clamp, update state, fire `on_value_changed` and `on_commit`).
-    /// Returns the final value. Consumed by PropertyEditor during cell
-    /// teardown so PE blur / cell-to-cell move commits typed-but-not-Enter
-    /// values per policy.
-
-    /// Get immutable reference to state.
+    /// Borrow the immutable host scalar and interaction flags.
+    ///
+    /// This observes local state only; it neither commits an active text draft
+    /// nor reads an application model.
     pub fn state(&self) -> &SpinBoxState {
         &self.state
     }
@@ -457,10 +571,12 @@ impl SpinBox {
 
         if let Some(new_value) = result {
             self.update_value_text();
+
             if let Some(callback) = &mut self.on_value_changed {
                 callback(new_value);
             }
-            // INV-G1: Emit via ChangeWriter::set_f32 (only available typed channel for numeric).
+
+            // INV-G1: The existing binding channel carries a possibly lossy f32 projection.
             if let Some((key, writer)) = &self.binding {
                 writer.set_f32(*key, new_value as f32);
             }
@@ -469,7 +585,7 @@ impl SpinBox {
         result
     }
 
-    /// Update the cached value text from current state. INV-H2: reuses buffer.
+    /// Rewrite the decimal host display cache; its String capacity may grow.
     fn update_value_text(&mut self) {
         self.value_text.clear();
         use std::fmt::Write;
@@ -483,6 +599,7 @@ impl SpinBox {
         if self.state.disabled || self.editing {
             return;
         }
+
         self.editing = true;
         self.edit_start_value = self.state.value;
         cx.request_keyboard_capture();
@@ -498,6 +615,7 @@ impl SpinBox {
         {
             self.editing = false;
         }
+
         cx.invalidate_layout();
     }
 
@@ -507,20 +625,22 @@ impl SpinBox {
 
         if let Ok(parsed) = text.trim().parse::<i64>() {
             let clamped = self.domain.constrain(parsed);
+
             if clamped != self.state.value {
                 self.state.value = clamped;
                 self.update_value_text();
+
                 if let Some(cb) = &mut self.on_value_changed {
                     cb(self.state.value);
                 }
+
                 if let Some((key, writer)) = &self.binding {
                     writer.set_f32(*key, self.state.value as f32);
                 }
             }
-            // SPEC-HAL-260A §6.3: fire on_commit on parse success regardless
-            // of whether the value changed. User's Enter is explicit commit
-            // intent; PropertyEditor wants the signal even for no-op commits
-            // (typed-the-same-value-and-pressed-Enter).
+
+            // SPEC-HAL-260A §6.3: successful parsing reports explicit commit
+            // even when the constrained scalar did not change.
             if let Some(cb) = self.on_commit.as_ref() {
                 cb(self.state.value);
             }
@@ -534,12 +654,12 @@ impl SpinBox {
         self.update_value_text();
     }
 
-    /// Determine which hit region a local X coordinate falls in.
-    /// Returns None for label area (INV-D2: label is non-interactive).
+    /// Classify local X within the cached numeric control, excluding the label (INV-D2).
     fn hit_region(&self, local_x: f32) -> Option<HitRegion> {
         if local_x < 0.0 {
             return None;
         }
+
         if local_x < self.cached_button_width {
             Some(HitRegion::Decrement)
         } else if local_x >= self.cached_control_width - self.cached_button_width && local_x < self.cached_control_width {
@@ -562,6 +682,7 @@ impl WidgetDowncast for SpinBox {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -580,6 +701,7 @@ impl Widget for SpinBox {
         } else {
             None
         };
+
         let button_width = control_budget.map_or(geom.button_width, |width| geom.button_width.min(width * 0.5));
         let height_font_size = if self.label.is_some() {
             cx.theme.typography.input_font_size.max(cx.theme.typography.font_size)
@@ -590,10 +712,10 @@ impl Widget for SpinBox {
         let line_height = crate::core::text_engine::compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
         let height = geom.height.max(line_height + 2.0 * cx.theme.geometry.text_field.padding_y);
 
-        // Content-aware value area: fits the widest formatted value in the
-        // [min..max] range so a SpinBox in a tight Flex row (grow=0) doesn't
-        // clip its own digits. Falls back to the theme value_width and a
-        // "999" floor so an unbounded SpinBox stays usable.
+        // Choose a formatted endpoint by byte length (upper wins ties), or
+        // the cached value when unbounded. Measure only that choice, then apply
+        // the measured "999" floor and theme width; this is not a widest-glyph
+        // or every-intermediate-value guarantee.
         let font_size = cx.theme.typography.input_font_size;
         let padding_x = cx.theme.geometry.text_field.padding_x;
         let widest_value_text = match (self.domain.min, self.domain.max) {
@@ -605,6 +727,7 @@ impl Widget for SpinBox {
             (Some(v), None) | (None, Some(v)) => format!("{}", v),
             (None, None) => self.value_text.clone(),
         };
+
         let widest_text_w = if widest_value_text.is_empty() {
             0.0
         } else {
@@ -625,7 +748,7 @@ impl Widget for SpinBox {
 
         let mut total_width = control_width;
 
-        // Account for label
+        // Add the owned caption after the numeric control.
         if let Some(label_text) = &self.label {
             let font_size = cx.theme.typography.font_size;
             let (text_width, _) = cx.text_engine.measure(label_text, font_size);
@@ -671,8 +794,7 @@ impl Widget for SpinBox {
         let value_width = self.cached_value_width;
         let control_width = self.cached_control_width;
 
-        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
-        // 1-physical-pixel zone borders.
+        // Snap the cached control edges to the physical grid for painting.
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
         let bx = snap_to_physical(rect.x, scale);
@@ -706,7 +828,7 @@ impl Widget for SpinBox {
         });
         let field_radius = theme.chrome_radius(ControlChromeCategory::RecessedEditable, theme.geometry.text_field.radius, false);
 
-        // Zone geometry (already have button_width, value_width from geom)
+        // The layout cache supplies the three zone widths.
         let dec_x = bx;
         let val_x = snap_to_physical(rect.x + button_width, scale);
         let inc_x = snap_to_physical(rect.x + button_width + value_width, scale);
@@ -721,9 +843,11 @@ impl Widget for SpinBox {
             && theme.colors.surfaces.content == defaults.surfaces.content)
             .then(|| theme.input_surface_recipe(&shell_style))
             .flatten();
+
         if cell_integrated {
             cx.scene.begin_clip(rect, None);
             cx.scene.push_rect(rect, field_chrome.fill.unwrap_or(theme.colors.surfaces.content), 2, None);
+
             let affordance = (field_state == ControlChromeState::Idle
                 && !cx.is_focused()
                 && cx.appearance_facts().is_none_or(|facts| !facts.pointer_captured())
@@ -732,6 +856,7 @@ impl Widget for SpinBox {
                 && self.pressed_region.is_none())
             .then(|| theme.integrated_input_affordance(&field_style))
             .flatten();
+
             for compartment in [
                 RectF::new(bx + one_px, by + one_px, dec_w - one_px, bh - 2.0 * one_px),
                 RectF::new(inc_x, by + one_px, inc_w - one_px, bh - 2.0 * one_px),
@@ -753,6 +878,7 @@ impl Widget for SpinBox {
                 false,
                 Some(recipe),
             );
+
             if face.width > 0.0 && face.height > 0.0 {
                 cx.scene.begin_clip(face, Some(RoundedCorners::uniform(radius)));
                 for (left, right, seam, region) in [
@@ -760,6 +886,7 @@ impl Widget for SpinBox {
                     (inc_x, face.right(), inc_x, HitRegion::Increment),
                 ] {
                     let compartment = RectF::new(left, face.y, (right - left).max(0.0), face.height);
+
                     if let Some(compartment) = compartment.intersection(&face) {
                         if self.pressed_region == Some(region)
                             && let Some(color) = pressed_bg
@@ -768,20 +895,24 @@ impl Widget for SpinBox {
                         } else {
                             cx.scene.push_gradient_rect(compartment, 0.0, &recipe.affordance, LAYER_CONTENT + 4, None);
                         }
+
                         let divider = RectF::new(seam, face.y, one_px, face.height);
                         if let Some(divider) = divider.intersection(&compartment) {
                             cx.scene.push_rect(divider, shell_style.inner_edge, LAYER_CONTENT + 5, None);
                         }
                     }
                 }
+
                 cx.scene.end_clip();
             }
+
             if matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured) {
                 let cue = theme.ordinary_input_chrome(field_state).chrome;
                 let padding = theme.geometry.text_field.padding_x;
                 let left = snap_to_physical(val_x + padding, scale).max(face.x);
                 let right = snap_to_physical(inc_x - padding, scale).min(face.right());
                 let height = snap_to_physical(cue.focus_width, scale).max(one_px).min(face.height);
+
                 if right > left && height > 0.0 {
                     cx.scene.push_rect(
                         RectF::new(left, face.bottom() - height, right - left, height),
@@ -800,15 +931,19 @@ impl Widget for SpinBox {
                 if width <= 0.0 || bh <= 0.0 {
                     continue;
                 }
+
                 let radius = field_radius.clamp(0.0, width.min(bh) * 0.5);
                 let corners = |r| {
                     if leading { RoundedCorners::new(r, 0.0, r, 0.0) } else { RoundedCorners::new(0.0, r, 0.0, r) }
                 };
+
                 cx.scene
                     .push_rounded_rect(RectF::new(x, by, width, bh), border, corners(radius), LAYER_CONTENT, None);
+
                 // The fill reaches the numeric field edge, which owns the internal seam.
                 let face = RectF::new(if leading { x + one_px } else { x }, by + one_px, (width - one_px).max(0.0), (bh - 2.0 * one_px).max(0.0));
                 let fill = if pressed { pressed_bg.unwrap_or(button_bg) } else { button_bg };
+
                 cx.scene
                     .push_rounded_rect(face, fill, corners((radius - one_px).max(0.0)), LAYER_CONTENT + 1, None);
             }
@@ -857,6 +992,7 @@ impl Widget for SpinBox {
         // Plus symbol in increment button (centered)
         let inc_center_x = rect.x + button_width + value_width + button_width * 0.5;
         let inc_center_y = rect.y + rect.height * 0.5;
+
         // Horizontal bar
         cx.scene.push_rect(
             RectF::new(inc_center_x - sym_width * 0.5, inc_center_y - sym_thickness * 0.5, sym_width, sym_thickness),
@@ -864,6 +1000,7 @@ impl Widget for SpinBox {
             symbol_layer,
             None,
         );
+
         // Vertical bar
         cx.scene.push_rect(
             RectF::new(inc_center_x - sym_thickness * 0.5, inc_center_y - sym_width * 0.5, sym_thickness, sym_width),
@@ -872,12 +1009,12 @@ impl Widget for SpinBox {
             None,
         );
 
-        // Value text (centered in value region) — or embedded TextField when editing.
+        // The host paints centered cached text only while its tree-owned editor is inactive.
         let font_size = theme.typography.input_font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
         let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
         let value_region_x = rect.x + button_width;
-        // Focus ring on the value field area only, not full widget
+        // The fallback focus cue shares these value-region bounds.
         let field_rect = RectF::new(value_region_x, rect.y, value_width, rect.height);
 
         if !self.editing {
@@ -886,6 +1023,7 @@ impl Widget for SpinBox {
             let text_y = baseline_y - metrics.ascent;
             let text_x = value_region_x + (value_width - text_w) * 0.5;
             let value_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+
             cx.text_engine.draw(&run, text_x, text_y, value_color, SPIN_BOX_TEXT_LAYER, cx.scene);
         }
 
@@ -899,6 +1037,7 @@ impl Widget for SpinBox {
                 // remaining allocated width belongs to the standalone caption.
                 RectF::new(label_x, rect.y, (rect.right() - label_x).max(0.0), rect.height).intersection(&cx.authoritative_rect_for_paint().unwrap_or(rect))
             };
+
             if cell_integrated || label_clip.is_some() {
                 let font_size = theme.typography.font_size;
                 let metrics = cx.text_engine.font_metrics(font_size);
@@ -906,6 +1045,7 @@ impl Widget for SpinBox {
                 let run = cx.text_engine.shape(label_text, font_size);
                 let label_y = baseline_y - metrics.ascent;
                 let label_color = if self.state.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+
                 if let Some(clip) = label_clip {
                     cx.scene.begin_clip(clip, None);
                 }
@@ -930,6 +1070,7 @@ impl Widget for SpinBox {
                 );
             }
         }
+
         if cell_integrated {
             cx.scene.end_clip();
         }
@@ -944,6 +1085,7 @@ impl Widget for SpinBox {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Only target-phase delivery reaches the host's input policy.
         if phase != EventPhase::Target {
             return false;
         }
@@ -974,10 +1116,12 @@ impl Widget for SpinBox {
                                 CompositeEditOperation::ObserveAndActivity,
                                 CompositeHostContinuation::Spin(CompositeSpinContinuation::Commit { release: true }),
                             );
+
                             return true;
                         }
                         KeyCode::Escape => {
                             self.cancel_edit();
+
                             // SPEC-HAL-260A §6.3: Escape during direct-edit
                             // is explicit user cancel intent. Other
                             // cancel_edit invocations (blur, capture-leave,
@@ -986,6 +1130,7 @@ impl Widget for SpinBox {
                             if let Some(cb) = self.on_cancel.as_ref() {
                                 cb();
                             }
+
                             return true;
                         }
                         _ => {}
@@ -1011,6 +1156,7 @@ impl Widget for SpinBox {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         // INV-D3: Only button regions start press.
                         // INV-D2: Label clicks do not change value.
                         match region {
@@ -1019,10 +1165,12 @@ impl Widget for SpinBox {
                                 if self.editing {
                                     self.cancel_edit();
                                 }
+
                                 self.on_semantic_event(SpinBoxEvent::FocusGain);
                                 self.pressed_region = region;
                                 cx.capture_pointer(PointerButton::Primary);
-                                // Activate immediately on press (value is trivially reversible)
+
+                                // Apply one declared step on press; release only clears the press.
                                 match region.unwrap() {
                                     HitRegion::Decrement => {
                                         self.on_semantic_event(SpinBoxEvent::Decrement);
@@ -1032,6 +1180,7 @@ impl Widget for SpinBox {
                                     }
                                     HitRegion::Value => {}
                                 }
+
                                 true
                             }
                             Some(HitRegion::Value) => {
@@ -1040,6 +1189,7 @@ impl Widget for SpinBox {
                                 if self.editing {
                                     let _ = self.forward_edit(cx);
                                 }
+
                                 true
                             }
                             None => false,
@@ -1049,6 +1199,7 @@ impl Widget for SpinBox {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         if self.pressed_region.take().is_some() {
                             true
                         } else if self.editing {
@@ -1058,8 +1209,7 @@ impl Widget for SpinBox {
                         }
                     }
                     PointerEventKind::Move => {
-                        // During capture, track whether pointer is still in pressed region
-                        // for visual feedback only. No value change on move.
+                        // An enrolled button press consumes movement without another step.
                         if self.pressed_region.is_some() {
                             true
                         } else if self.editing {
@@ -1085,12 +1235,14 @@ impl Widget for SpinBox {
                     self.enter_edit_mode(cx);
                     return true;
                 }
+
                 match ke.key_code {
                     KeyCode::Up | KeyCode::Down => {
                         if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
                             return false; // Let framework handle navigation
                         }
-                        // ... existing value change logic ...
+
+                        // Only a focused, non-editing host steps in Capture.
                         match ke.key_code {
                             KeyCode::Up => {
                                 if self.state.focused && !self.editing {
@@ -1109,6 +1261,7 @@ impl Widget for SpinBox {
                     }
                     _ => {}
                 }
+
                 if self.editing { self.forward_edit(cx) } else { false }
             }
             _ => {
@@ -1131,12 +1284,14 @@ impl Widget for SpinBox {
 
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.on_semantic_event(SpinBoxEvent::FocusGain);
+
         let anim = Animation {
             from:     self.focus_t.get(),
             to:       1.0,
             duration: 0.08,
             easing:   Easing::EaseOut,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
         } else {
@@ -1147,21 +1302,26 @@ impl Widget for SpinBox {
 
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.pressed_region = None;
+
         // Tab away during editing → value reverts (no implicit commit).
         if self.editing {
             self.cancel_edit();
         }
         let _ = cx.request_composite_edit(CompositeEditOperation::RetireDelegation, CompositeHostContinuation::Spin(CompositeSpinContinuation::Retire));
+
         if self.state.disabled {
             return;
         }
+
         self.on_semantic_event(SpinBoxEvent::FocusLoss);
+
         let anim = Animation {
             from:     self.focus_t.get(),
             to:       0.0,
             duration: 0.08,
             easing:   Easing::EaseIn,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
         } else {
@@ -1182,13 +1342,16 @@ impl Widget for SpinBox {
         if self.state.disabled {
             return;
         }
+
         self.cell_hovered = true;
+
         let anim = Animation {
             from:     self.hover_t.get(),
             to:       1.0,
             duration: 0.08,
             easing:   Easing::EaseOut,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
         } else {
@@ -1199,12 +1362,14 @@ impl Widget for SpinBox {
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         self.cell_hovered = false;
+
         let anim = Animation {
             from:     self.hover_t.get(),
             to:       0.0,
             duration: 0.08,
             easing:   Easing::EaseIn,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
         } else {
@@ -1222,9 +1387,11 @@ impl Widget for SpinBox {
 
     fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
         use crate::core::event::TouchTarget;
+
         if self.state.disabled || !(0.0..=self.layout_bounds.height).contains(&hit.local_position.y) {
             return None;
         }
+
         self.hit_region(hit.local_position.x).map(|region| match region {
             HitRegion::Increment => TouchTarget::Increment,
             HitRegion::Decrement => TouchTarget::Decrement,
@@ -1234,9 +1401,11 @@ impl Widget for SpinBox {
 
     fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
         use crate::core::event::TouchTarget;
+
         if self.state.disabled {
             return false;
         }
+
         match tap.target {
             TouchTarget::Editor => cx
                 .request_composite_edit(
@@ -1248,6 +1417,7 @@ impl Widget for SpinBox {
                 if self.editing {
                     self.cancel_edit();
                 }
+
                 self.on_semantic_event(if tap.target == TouchTarget::Increment { SpinBoxEvent::Increment } else { SpinBoxEvent::Decrement });
                 cx.invalidate_paint();
                 true
@@ -1275,6 +1445,7 @@ impl Widget for SpinBox {
             }
             cx.invalidate_layout();
         }
+
         let _ = cx.request_composite_edit(CompositeEditOperation::RetireDelegation, CompositeHostContinuation::Spin(CompositeSpinContinuation::Retire));
     }
 
