@@ -4,6 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.289.7-beta] - 2026-12-22
+
+- Show enabled DateTimePicker's actual working selection with a compact `*` unsaved marker instead of repeating the committed date or prepared application caption; preserve settled and disabled captions and explicit Apply/Cancel semantics.
+
 ## [0.289.6-beta] - 2026-12-22
 
 - Refresh Slider's optional value text when a construction step constrains its scalar: a displayed 0.6 stepped to 1.0 now paints 1.0 in either builder order, including custom formatters, without emitting a user change.

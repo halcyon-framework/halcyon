@@ -516,17 +516,28 @@ impl DateTimePicker {
         }
     }
 
+    /// Enabled drafts use canonical working text plus `*` to mark unsaved changes.
+    /// Disabled and settled captions retain their committed presentation.
     fn trigger_label(&self, unavailable: bool) -> String {
-        let mut label = self
-            .cell_presentation
-            .as_ref()
-            .map_or_else(|| self.format_selection(self.value()), |presentation| presentation.caption.clone());
+        let draft = self.working() != self.value();
+        let mut label = if self.enabled && draft {
+            let mut label = self.format_selection(self.working());
+            label.push('*');
+            label
+        } else {
+            self.cell_presentation
+                .as_ref()
+                .map_or_else(|| self.format_selection(self.value()), |presentation| presentation.caption.clone())
+        };
+
         if unavailable {
             label.push_str(" · unavailable");
         }
-        if self.working() != self.value() {
+
+        if draft && !self.enabled {
             label.push_str(" · draft");
         }
+
         label
     }
 
@@ -2014,6 +2025,256 @@ mod tests {
 
     fn date(day: u8) -> DateValue {
         DateValue::new(2026, 11, day).unwrap()
+    }
+
+    #[test]
+    fn date_time_picker_draft_trigger_paints_working_selection_without_commit() {
+        use crate::{
+            core::{
+                app::RetainedSceneTestHarness,
+                event::{FusedInputEvent, InteractionDomains, PointerDevice, WindowId},
+                event_router::EventRouter,
+                icons::builtin_registry,
+                layout::Alignment,
+                math::Point,
+                scene::SceneNode,
+                text_engine::TextEngine,
+                theme::Theme,
+                widget_tree::WidgetTree,
+            },
+            engines::cell_source::{DateTimeCellPresentation, Severity},
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            runtime::binding_registry::BindingRegistry,
+            widgets::flex::Flex,
+        };
+        use std::time::Instant;
+
+        fn control(tree: &WidgetTree, node: NodeId) -> &DateTimePicker {
+            tree.node(node).unwrap().widget().as_any().downcast_ref().unwrap()
+        }
+
+        fn popup_point(picker: &DateTimePicker, target: Target) -> Point {
+            let rect = match target {
+                Target::Day(wanted) => picker.geometry.cells.iter().find(|(date, _)| *date == wanted).unwrap().1,
+                Target::Apply => picker.geometry.apply,
+                Target::Cancel => picker.geometry.cancel,
+                _ => panic!("calendar or footer target required"),
+            };
+
+            let popup = picker.popup_projection.get().window;
+            Point::new(popup.x + rect.x + rect.width * 0.5, popup.y + rect.y + rect.height * 0.5)
+        }
+
+        fn trigger_text(nodes: &[SceneNode], clip: Option<RectF>) -> Option<(String, Point, f32, RectF)> {
+            for node in nodes {
+                let found = match node {
+                    SceneNode::Text(text) => Some((text.text.clone(), text.position, text.font_size, clip.expect("actual trigger text clip"))),
+                    SceneNode::Clip(node) => {
+                        let current = clip.map_or(node.rect, |parent| parent.intersection(&node.rect).expect("intersecting text clip"));
+                        trigger_text(&node.children, Some(current))
+                    }
+                    SceneNode::RetainedFragment(node) => trigger_text(&node.children, clip),
+                    SceneNode::Layer(node) => trigger_text(&node.children, clip),
+                    _ => None,
+                };
+
+                if found.is_some() {
+                    return found;
+                }
+            }
+
+            None
+        }
+
+        fn observe(
+            tree: &WidgetTree,
+            node: NodeId,
+            harness: &RetainedSceneTestHarness,
+            text: &mut FontManagerTextEngine,
+            prepared: bool,
+            stage: &str,
+            observations: &mut String,
+        ) -> String {
+            let fragment = harness.local_fragment(tree.node(node).unwrap().id).unwrap();
+            let (caption, position, font_size, clip) = trigger_text(&fragment, None).expect("actual local trigger text");
+            let allocation = tree.get_absolute_paint_rect(node).unwrap();
+            let working_date_width = text.measure("2026-12-15", font_size).0;
+            let caption_width = text.measure(&caption, font_size).0;
+            let line = format!(
+                "prepared={prepared} stage={stage} allocation={allocation:?} caption={caption:?} position={position:?} font_size={font_size} clip={clip:?} working_date_width={working_date_width} caption_width={caption_width}\n"
+            );
+
+            observations.push_str(&line);
+            eprint!("{line}");
+            assert!(working_date_width.is_finite() && working_date_width > 0.0);
+            assert!(clip.width > 0.0 && clip.height > 0.0);
+
+            caption
+        }
+
+        let initial_date = DateValue::new(2026, 12, 26).unwrap();
+        let working_date = DateValue::new(2026, 12, 15).unwrap();
+        let initial = DateTimeSelection::Date(initial_date);
+        let pending = DateTimeSelection::Date(working_date);
+        let (theme, icons) = (Theme::default(), builtin_registry());
+        let mut observations = String::new();
+
+        for prepared in [false, true] {
+            let commits = Rc::new(RefCell::new(Vec::new()));
+            let received = Rc::clone(&commits);
+            let mut disabled = DateTimePicker::new(initial).unwrap().on_commit(move |value| received.borrow_mut().push(value));
+            if prepared {
+                disabled.set_cell_presentation(Some(DateTimeCellPresentation {
+                    caption:  "Application caption".into(),
+                    severity: Severity::Warning,
+                    subdued:  false,
+                }));
+            }
+            let mut cx = context();
+            disabled.on_capture_enter(&mut cx);
+            disabled.choose(Target::Day(working_date), &mut cx);
+            let disabled = disabled.with_enabled(false);
+
+            assert!(!disabled.is_enabled());
+            assert_eq!(disabled.value(), initial);
+            assert_eq!(disabled.working(), pending);
+            assert_eq!(disabled.trigger_label(false), if prepared { "Application caption · draft" } else { "2026-12-26 · draft" });
+            assert!(commits.borrow().is_empty());
+        }
+
+        for prepared in [false, true] {
+            let commits = Rc::new(RefCell::new(Vec::new()));
+            let received = Rc::clone(&commits);
+            let mut picker = DateTimePicker::new(initial)
+                .unwrap()
+                .with_width(120.0)
+                .on_commit(move |value| received.borrow_mut().push(value));
+            if prepared {
+                picker.set_cell_presentation(Some(DateTimeCellPresentation {
+                    caption:  "Application caption".into(),
+                    severity: Severity::Warning,
+                    subdued:  false,
+                }));
+            }
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column().with_align_items(Alignment::Start)), None, 0);
+            let node = tree.add_child(root, Box::new(picker), None, 0);
+            let owner = tree.node(node).unwrap().id;
+            let (mut text, mut harness) = (FontManagerTextEngine::new(), RetainedSceneTestHarness::new());
+            let (mut router, mut domains, mut bindings) = (EventRouter::new(), InteractionDomains::new(), BindingRegistry::new());
+            let frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness, domains: &InteractionDomains, text: &mut FontManagerTextEngine| {
+                harness.frame_with_appearance(tree, root, Constraints::tight(Size::new(900.0, 600.0)), &theme, text, &icons, domains, WindowId::PRIMARY);
+            };
+            let mut click = |tree: &mut WidgetTree, domains: &mut InteractionDomains, text: &mut FontManagerTextEngine, pos: Point| {
+                for event in [
+                    FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: 1,
+                    },
+                    FusedInputEvent::PointerUp {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                    },
+                ] {
+                    router.route_input_event(tree, event, Some(root), text, None, domains.primary_state_mut(), &mut bindings);
+                }
+            };
+            frame(&mut tree, &mut harness, &domains, &mut text);
+            assert_eq!(tree.get_absolute_paint_rect(node).unwrap().width, 120.0);
+            let trigger = tree.get_absolute_paint_rect(node).unwrap().center();
+            let settled = if prepared { "Application caption" } else { "2026-12-26" };
+            assert_eq!(observe(&tree, node, &harness, &mut text, prepared, "initial", &mut observations), settled);
+
+            click(&mut tree, &mut domains, &mut text, trigger);
+            frame(&mut tree, &mut harness, &domains, &mut text);
+            assert!(control(&tree, node).popup_open);
+            let day = popup_point(control(&tree, node), Target::Day(working_date));
+            click(&mut tree, &mut domains, &mut text, day);
+            frame(&mut tree, &mut harness, &domains, &mut text);
+            assert_eq!(control(&tree, node).value(), initial);
+            assert_eq!(control(&tree, node).working(), pending);
+            assert!(commits.borrow().is_empty());
+            assert_eq!(
+                observe(&tree, node, &harness, &mut text, prepared, "pending", &mut observations),
+                "2026-12-15*",
+                "actual trigger must describe the working date without committing it"
+            );
+
+            let viewport = tree.get_rect(root).unwrap();
+            click(&mut tree, &mut domains, &mut text, Point::new(viewport.right() - 1.0, viewport.bottom() - 1.0));
+            frame(&mut tree, &mut harness, &domains, &mut text);
+            assert!(!control(&tree, node).popup_open);
+            assert_eq!(control(&tree, node).value(), initial);
+            assert_eq!(control(&tree, node).working(), pending);
+            assert!(commits.borrow().is_empty());
+            assert_eq!(observe(&tree, node, &harness, &mut text, prepared, "dismissed", &mut observations), "2026-12-15*");
+
+            // Explicitly qualify the narrow parent allocation; the preceding route stays unforced.
+            tree.mark_layout_dirty(root);
+            frame(&mut tree, &mut harness, &domains, &mut text);
+            assert!(!control(&tree, node).popup_open);
+            assert_eq!(control(&tree, node).value(), initial);
+            assert_eq!(control(&tree, node).working(), pending);
+            assert!(commits.borrow().is_empty());
+            assert_eq!(tree.get_absolute_paint_rect(node).unwrap().width, 120.0);
+            let caption = observe(&tree, node, &harness, &mut text, prepared, "narrow_pending", &mut observations);
+            assert_eq!(caption, "2026-12-15*");
+            let fragment = harness.local_fragment(tree.node(node).unwrap().id).unwrap();
+            let (_, position, font_size, clip) = trigger_text(&fragment, None).unwrap();
+            let caption_width = text.measure(&caption, font_size).0;
+            assert!(position.x >= clip.x && position.x + caption_width <= clip.right(), "full pending caption must fit its actual text clip");
+
+            click(&mut tree, &mut domains, &mut text, trigger);
+            frame(&mut tree, &mut harness, &domains, &mut text);
+            assert!(control(&tree, node).popup_open);
+            assert_eq!(control(&tree, node).value(), initial);
+            assert_eq!(control(&tree, node).working(), pending);
+            assert!(commits.borrow().is_empty());
+            assert_eq!(observe(&tree, node, &harness, &mut text, prepared, "reopened", &mut observations), "2026-12-15*");
+
+            let cancel = popup_point(control(&tree, node), Target::Cancel);
+            click(&mut tree, &mut domains, &mut text, cancel);
+            frame(&mut tree, &mut harness, &domains, &mut text);
+            assert_eq!(control(&tree, node).value(), initial);
+            assert_eq!(control(&tree, node).working(), initial);
+            assert!(commits.borrow().is_empty());
+            assert_eq!(observe(&tree, node, &harness, &mut text, prepared, "cancelled", &mut observations), settled);
+
+            click(&mut tree, &mut domains, &mut text, trigger);
+            frame(&mut tree, &mut harness, &domains, &mut text);
+            let day = popup_point(control(&tree, node), Target::Day(working_date));
+            click(&mut tree, &mut domains, &mut text, day);
+            frame(&mut tree, &mut harness, &domains, &mut text);
+            assert_eq!(control(&tree, node).value(), initial);
+            assert_eq!(control(&tree, node).working(), pending);
+            assert!(commits.borrow().is_empty());
+            assert_eq!(observe(&tree, node, &harness, &mut text, prepared, "pending_again", &mut observations), "2026-12-15*");
+
+            let apply = popup_point(control(&tree, node), Target::Apply);
+            click(&mut tree, &mut domains, &mut text, apply);
+            frame(&mut tree, &mut harness, &domains, &mut text);
+            assert_eq!(control(&tree, node).value(), pending);
+            assert_eq!(control(&tree, node).working(), pending);
+            assert_eq!(*commits.borrow(), vec![pending]);
+            assert_eq!(tree.get_absolute_paint_rect(node).unwrap().width, 120.0);
+            let caption = observe(&tree, node, &harness, &mut text, prepared, "applied", &mut observations);
+            assert_eq!(caption, if prepared { "Application caption" } else { "2026-12-15" });
+            assert!(!caption.contains("draft"));
+            assert!(!caption.ends_with('*'));
+            assert_eq!(tree.node(node).unwrap().id, owner);
+        }
+
+        // Retain bounded scene measurements from the successful ordinary owner run.
+        let artifacts = std::path::Path::new("target/test-artifacts");
+        std::fs::create_dir_all(artifacts).unwrap();
+        std::fs::write(artifacts.join("date-time-picker-draft-caption.txt"), observations).unwrap();
     }
 
     #[test]
