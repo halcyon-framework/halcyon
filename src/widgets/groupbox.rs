@@ -1,4 +1,4 @@
-// GroupBox Widget - Fieldset-style group box with inline caption
+// GroupBox - Framed tree-owned content with a painted inline caption
 
 use crate::{
     core::{
@@ -102,58 +102,111 @@ fn paint_recessed_frame(cx: &mut PaintContext, frame: RectF, gap_start: f32, gap
     }
 }
 
-/// GroupBox widget - fieldset-style container with inline caption
+/// Frames tree-owned content with a painted caption inline with the top border.
 ///
-/// GroupBox wraps a single content child and displays a caption text
-/// inline with the top border (like HTML fieldset/groupbox).
+/// An explicit [`Self::content`] selects one existing child; without it, actual
+/// tree children stack vertically with theme spacing. Layout fills the incoming
+/// maximum width and derives height/content extent from the content; it does
+/// not guarantee finite geometry under unbounded constraints or clamp that height.
+/// The group is not hit-testable, and its children retain their input ownership.
+///
+/// Layout prepares legend metrics from the configured font size and resolves
+/// effective padding, caption inset, and gap. Paint consumes that geometry;
+/// its themed/recessed recipe and explicit color overrides remain distinct.
+/// Constructors/builders store configuration without mounting children,
+/// validation, or automatic mounted invalidation. Public field assignment also
+/// requires the existing owner's appropriate invalidation before updated layout.
 pub struct GroupBox {
-    id:                    WidgetInternalId,
-    /// Wrapped content node. `None` when constructed standalone via
-    /// `GroupBox::empty` for SPEC-HAL-319 composition; the agent adds
-    /// children later via `WidgetTree::add_child`.
-    pub content:           Option<NodeId>,
-    pub label:             String,
-    pub padding:           Padding,
-    pub border_thickness:  f32,
-    /// Border color. None = use theme.colors.borders.default (default).
-    pub border_color:      Option<Color>,
-    pub background:        Option<Color>,
+    id: WidgetInternalId,
+
+    /// Existing explicit child, or `None` to stack the owning tree's actual children.
+    ///
+    /// Storing an ID does not mount, validate, or reparent the child.
+    pub content: Option<NodeId>,
+
+    /// Owned caption measured in Layout and painted as legend chrome, not a child control.
+    pub label: String,
+
+    /// Retained public padding data; direct assignment alone does not set effective padding.
+    ///
+    /// Layout uses the override installed by [`Self::with_padding`] or
+    /// [`Self::with_edge_padding`], otherwise the theme's medium padding.
+    pub padding: Padding,
+
+    /// Explicit paint-stroke multiplier, used only when [`Self::border_color`] is `Some`.
+    ///
+    /// Paint multiplies this by `PaintContext::one_px` and floors the result at
+    /// one such pixel. Layout independently reserves the theme's `borders.b1`.
+    pub border_thickness: f32,
+
+    /// Explicit frame color; `None` uses the ordinary theme border or recessed recipe.
+    ///
+    /// `Some` prevents recessed selection and enables the explicit stroke multiplier.
+    pub border_color: Option<Color>,
+
+    /// Explicit fill, which prevents the themed recessed recipe when present.
+    ///
+    /// With `None`, the theme may select recessed paint. On the ordinary path,
+    /// light mode uses `surfaces.level1` and dark mode leaves the fill absent.
+    pub background: Option<Color>,
+
+    /// Retained public data currently not consulted by Layout or Paint.
+    ///
+    /// The actual legend inset is prepared from the resolved padding's left side.
     pub label_margin_left: f32,
-    pub label_gap:         f32,
+
+    /// Retained public data currently not consulted by Layout or Paint.
+    ///
+    /// The actual legend gap is prepared from the theme's `spacing.s`.
+    pub label_gap: f32,
+
     /// Legend font size in logical units, used directly for measurement and shaping.
-    pub label_size:        f32,
-    /// Label text color. None = use theme.colors.typography.primary (default).
-    pub label_color:       Option<Color>,
-    padding_override:      Option<Padding>,
-    legend:                LegendLayout,
+    ///
+    /// Defaults to 14; this live value is not synchronized from the theme.
+    pub label_size: f32,
+
+    /// Explicit legend text color, or the theme's `typography.primary` when `None`.
+    ///
+    /// `Some` also prevents selection of the recessed GroupBox recipe.
+    pub label_color: Option<Color>,
+
+    padding_override: Option<Padding>,
+    legend:           LegendLayout,
 }
 
 impl GroupBox {
+    /// Creates a captioned group referring to one existing tree-owned content child.
+    ///
+    /// Uses [`Self::empty`]'s configuration, then stores `content`; it does not
+    /// mount, validate, or reparent the node.
     pub fn new(content: NodeId, label: impl Into<String>) -> Self {
         let mut group = Self::empty(label);
         group.content = Some(content);
         group
     }
 
-    /// SPEC-HAL-319: Standalone constructor for runtime composition.
-    /// No content child — the agent adds children later via the tree.
+    /// Creates a group with an owned caption and no explicit content child.
+    ///
+    /// Actual tree children, when supplied, stack vertically with theme spacing.
+    /// No paint color or padding override is installed, so those effective
+    /// choices remain theme-resolved. The legend uses the stored 14-unit font size.
     pub fn empty(label: impl Into<String>) -> Self {
         Self {
             id:                WidgetInternalId::new(),
             content:           None,
             label:             label.into(),
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
+            // Stored public value; effective Layout padding uses the override or theme.
             padding:           Padding::all(8.0),
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
+            // Explicit paint multiplier; Layout separately reserves the theme border width.
             border_thickness:  1.0,
             border_color:      None, // Default: use theme.colors.borders.default
             background:        None,
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
+            // Retained public data; the prepared legend uses resolved padding.left.
             label_margin_left: 8.0,
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
+            // Retained public data; the prepared legend uses theme.spacing.s.
             label_gap:         6.0,
             // INV-TYPOGRAPHY-LITERAL: Font size is typography, not geometry
-            // SPEC-HAL-096B Section 5.1 forbids typography substitution
+            // See draft SPEC-HAL-096B Section 5.1; the configured size is used directly here.
             label_size:        14.0,
             label_color:       None, // Default: use theme.colors.typography.primary
             padding_override:  None,
@@ -161,6 +214,10 @@ impl GroupBox {
         }
     }
 
+    /// Sets equal logical content padding on all sides and installs the effective override.
+    ///
+    /// Updates both the retained public value and its override, without validation
+    /// or automatic mounted invalidation.
     pub fn with_padding(mut self, padding: f32) -> Self {
         let padding = Padding::all(padding);
         self.padding = padding;
@@ -168,29 +225,46 @@ impl GroupBox {
         self
     }
 
+    /// Stores per-side logical padding in both the public value and effective override.
+    ///
+    /// No validation or automatic mounted invalidation is performed.
     pub fn with_edge_padding(mut self, padding: Padding) -> Self {
         self.padding = padding;
         self.padding_override = Some(padding);
         self
     }
 
+    /// Stores an explicit frame color and paint-stroke multiplier, preventing recessed paint.
+    ///
+    /// The multiplier is applied to `PaintContext::one_px` with a one-pixel floor;
+    /// it does not replace the theme border width reserved by Layout. Values are
+    /// stored without validation or automatic mounted invalidation.
     pub fn with_border(mut self, thickness: f32, color: Color) -> Self {
         self.border_thickness = thickness;
         self.border_color = Some(color);
         self
     }
 
+    /// Sets an explicit fill and prevents the themed recessed recipe.
+    ///
+    /// This stores the override without automatically invalidating a mounted group.
     pub fn with_background(mut self, color: Color) -> Self {
         self.background = Some(color);
         self
     }
 
+    /// Sets the legend text color and prevents the themed recessed recipe.
+    ///
+    /// This stores the override without automatically invalidating a mounted group.
     pub fn with_label_color(mut self, color: Color) -> Self {
         self.label_color = Some(color);
         self
     }
 
     /// Sets the effective legend font size without applying an internal scale factor.
+    ///
+    /// Layout measures and Paint shapes with this logical size. It is not replaced
+    /// by theme typography; no validation or automatic mounted invalidation is added.
     pub fn with_label_size(mut self, size: f32) -> Self {
         self.label_size = size;
         self
@@ -256,10 +330,9 @@ impl WidgetDowncast for GroupBox {
 
 impl Widget for GroupBox {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
-        // INV-GEOM-SYNC-LEGEND: Theme geometry sync (CANONICAL LOCATION)
-        // Theme → local sync MUST happen here in layout(), before paint/event.
-        // Paint/event code MUST NOT read theme directly for geometry.
-        // Constructor defaults are inert fallbacks only.
+        // INV-GEOM-SYNC-LEGEND: Prepare effective content insets and legend geometry in Layout.
+        // Padding uses the explicit override or theme; border reservation remains theme-owned.
+        // The configured font size stays live, and Paint consumes the prepared legend geometry.
         let padding = self.resolved_padding(cx.theme.padding.m);
         let border_thickness = cx.theme.borders.b1;
 
