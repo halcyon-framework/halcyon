@@ -1,13 +1,18 @@
-//! Compact readout widgets for dense, low-interaction data surfaces.
+//! Retained dense readouts and the configurable compact readout controls.
+//!
+//! Dense widgets own supplied text and optionally participate in read-only
+//! selection through the existing focus, pointer and clipboard owners. Their
+//! shared typography/selection geometry follows HAL350. StatusBadge and
+//! LabelValueReadout use that SPEC's separately adopted compact scopes; their
+//! configurable metrics do not replace the older dense recipes.
 
 mod compact;
+/// Single-surface compact controls with optional ordinary discrete activation.
 pub use compact::{LabelValueReadout, StatusBadge};
 
-// INV-READOUT-GEOM-1: Readout widgets preserve a compact, table-like geometry
-// profile for professional dashboards: 22px data rows, 24px headers/strips,
-// 34px status cells, and 1px structural hairlines. These are display-surface
-// metrics, not interactive-control metrics; when readout geometry tokens exist,
-// these constants should migrate to theme geometry.
+// INV-READOUT-GEOM-1: These dense painters retain their existing table-like
+// geometry: 22px data rows, 24px headers/strips, 34px status cells and structural
+// hairlines. This local recipe does not define the configurable compact controls.
 
 use crate::{
     core::{
@@ -24,12 +29,18 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
-/// Overflow behavior for compact readout text.
+/// Text overflow policy for the dense readout families.
+///
+/// The default is [`Self::Ellipsis`]. Fitting uses existing shaping and UTF-8
+/// character boundaries, not word-, grapheme- or locale-aware truncation; paint
+/// clips the resulting run to its text region in either mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadoutTextOverflow {
-    /// Clip text to the cell rect without adding a marker.
+    /// Keep the full run and clip it to the text region without a suffix.
     Clip,
-    /// Fit visible text and append `...` when the full text does not fit.
+
+    /// Fit a source prefix and append the three-dot suffix `...` when needed.
+    /// If even the suffix does not fit, the fitted display is empty.
     Ellipsis,
 }
 
@@ -41,8 +52,13 @@ impl Default for ReadoutTextOverflow {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ReadoutTypography {
-    label_size:        f32,
-    value_size:        f32,
+    /// HAL350 label size derived from the current theme's base size.
+    label_size: f32,
+
+    /// Corresponding value size, shared by dense paint and selection geometry.
+    value_size: f32,
+
+    /// Label clip height covering both the fallback and observed line metrics.
     label_line_height: f32,
 }
 
@@ -50,6 +66,7 @@ impl ReadoutTypography {
     fn from_base_font_size(base_font_size: f32) -> Self {
         let label_size = (base_font_size - 2.0).max(10.0).round();
         let value_size = (base_font_size - 1.0).max(11.0).round();
+
         Self {
             label_size,
             value_size,
@@ -75,13 +92,26 @@ impl Default for ReadoutTypography {
     }
 }
 
+/// Opaque description of one dense readout text/selection region.
+///
+/// Construction and fields belong to the readout implementation. This public
+/// type is not an API for creating another widget, hit owner or text editor.
 #[derive(Debug, Clone)]
 pub struct ReadoutTextRegion {
-    key:       u64,
-    rect:      RectF,
-    text:      String,
+    /// Positional key in the owning readout's current data/layout.
+    key: u64,
+
+    /// Widget-local text rectangle used by the retained selection owner.
+    rect: RectF,
+
+    /// Full owned source text, including bytes hidden by fitting or clipping.
+    text: String,
+
+    /// Font size matching this region's paint projection.
     font_size: f32,
-    overflow:  ReadoutTextOverflow,
+
+    /// Fitting policy used for both paint and text-position hit testing.
+    overflow: ReadoutTextOverflow,
 }
 
 impl ReadoutTextRegion {
@@ -97,7 +127,10 @@ impl ReadoutTextRegion {
 }
 
 struct FittedText {
-    display:    String,
+    /// Shaped display string, possibly containing the synthetic three-dot suffix.
+    display: String,
+
+    /// Visible source-prefix length in bytes, excluding the synthetic suffix.
     source_len: usize,
 }
 
@@ -140,6 +173,7 @@ fn readout_horizontal_rule(cx: &mut PaintContext, x: f32, y: f32, width: f32, co
     let x0 = snap_to_physical(x, scale);
     let x1 = snap_to_physical(x + width, scale);
     let y0 = snap_to_physical(y, scale);
+
     cx.scene
         .push_rect(RectF::new(x0, y0, (x1 - x0).max(0.0), one_physical_px(scale)), color, z, None);
 }
@@ -155,38 +189,50 @@ fn readout_text_region(
 ) {
     let fitted = fit_readout_text(cx.text_engine, text, size, rect.width, overflow);
     let run = cx.text_engine.shape(&fitted.display, size);
+
     let highlight_spans = selection
         .and_then(|sel| {
+            // Highlight only source bytes in the visible prefix, never the synthetic suffix.
             if !sel.has_selection() {
                 return None;
             }
+
             let (start, end) = sel.range();
             let visible_start = start.min(fitted.source_len);
             let visible_end = end.min(fitted.source_len);
+
             if visible_start >= visible_end {
                 return None;
             }
+
             Some(selection_spans(&run, visible_start, visible_end, run.height, 0.0, cx.theme.text_selection_color()))
         })
         .unwrap_or_default();
+
     cx.scene.begin_clip(rect, None);
     let y = rect.y + ((rect.height - run.height) * 0.5).max(0.0);
+
     if highlight_spans.is_empty() {
         cx.text_engine.draw(&run, rect.x, y, color, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
     } else {
         cx.text_engine
             .draw_with_backgrounds(&run, rect.x, y, color, highlight_spans, crate::core::paint::LAYER_CONTENT + 1, cx.scene);
     }
+
     cx.scene.end_clip();
 }
 
+// Keep visible source-byte coverage separate from the synthetic suffix.
 fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, size: f32, width: f32, overflow: ReadoutTextOverflow) -> FittedText {
+    // No source text is visible without positive width and nonempty content.
     if width <= 0.0 || text.is_empty() {
         return FittedText {
             display:    String::new(),
             source_len: 0,
         };
     }
+
+    // Clip preserves the full source; the paint region supplies the clipping boundary.
     if overflow == ReadoutTextOverflow::Clip {
         return FittedText {
             display:    text.to_string(),
@@ -195,6 +241,8 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, size: f32, wid
     }
 
     let full = text_engine.shape(text, size);
+
+    // A fitting full run needs no synthetic suffix.
     if full.width <= width {
         return FittedText {
             display:    text.to_string(),
@@ -203,6 +251,8 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, size: f32, wid
     }
 
     let suffix = "...";
+
+    // Do not emit a suffix that already exceeds the available region.
     if text_engine.shape(suffix, size).width > width {
         return FittedText {
             display:    String::new(),
@@ -210,21 +260,26 @@ fn fit_readout_text(text_engine: &mut dyn TextEngine, text: &str, size: f32, wid
         };
     }
 
+    // Prefix search cuts only at UTF-8 character boundaries.
     let mut boundaries: Vec<usize> = text.char_indices().map(|(idx, _)| idx).collect();
     boundaries.push(text.len());
     let mut lo = 0usize;
     let mut hi = boundaries.len() - 1;
+
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
         let source_len = boundaries[mid];
         let candidate = format!("{}{}", &text[..source_len], suffix);
+
         if text_engine.shape(&candidate, size).width <= width {
             lo = mid;
         } else {
             hi = mid - 1;
         }
     }
+
     let source_len = boundaries[lo];
+
     FittedText {
         display: format!("{}{}", &text[..source_len], suffix),
         source_len,
@@ -236,6 +291,7 @@ fn text_offset_for_region(cx: &mut EventContext<'_>, region: &ReadoutTextRegion,
     let fitted = fit_readout_text(cx.text_engine(), &region.text, region.font_size, region.rect.width, region.overflow);
     let run = cx.text_engine().shape(&fitted.display, region.font_size);
     let offset = hit_test_run(&run, local_x);
+
     if offset >= fitted.source_len { region.text.len() } else { offset }
 }
 
@@ -262,8 +318,10 @@ fn handle_readout_selection(
             let Some(region) = hit_region else {
                 return false;
             };
+
             selection.set_text(region.text.clone());
             *active_key = Some(region.key);
+
             let offset = text_offset_for_region(cx, &region, pe.local_pos.0);
             let shift = pe.modifiers.shift;
             let click_count = match pe.kind {
@@ -271,22 +329,27 @@ fn handle_readout_selection(
                 PointerEventKind::TripleClick => 3,
                 _ => cx.click_count(),
             };
+
             if selection.pointer_down(offset, click_count, shift, cx.has_pointer_capture(), shift) {
                 cx.request_focus();
                 cx.capture_pointer(PointerButton::Primary);
                 return true;
             }
+
             false
         }
         Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == PointerEventKind::Move => {
             if !selection.is_dragging() {
                 return false;
             }
+
             let Some(region) = active_region else {
                 return false;
             };
+
             let offset = text_offset_for_region(cx, &region, pe.local_pos.0);
             selection.pointer_move(offset);
+
             true
         }
         Event::Pointer(pe)
@@ -297,6 +360,7 @@ fn handle_readout_selection(
                 cx.release_pointer();
                 return true;
             }
+
             false
         }
         Event::Key(ke) if phase == EventPhase::Target && ke.is_down && ke.key_code == KeyCode::Escape => {
@@ -305,6 +369,7 @@ fn handle_readout_selection(
                 *active_key = None;
                 return true;
             }
+
             false
         }
         Event::Text(te) if phase == EventPhase::Target => {
@@ -316,12 +381,14 @@ fn handle_readout_selection(
             if !shortcut_mod {
                 return false;
             }
+
             match te.text.as_str() {
                 "c" | "C" => {
                     if let Some(text) = selection.copy_to_clipboard() {
                         cx.clipboard_set_text(&text);
                         return true;
                     }
+
                     false
                 }
                 "a" | "A" => {
@@ -329,6 +396,7 @@ fn handle_readout_selection(
                         selection.select_all();
                         return true;
                     }
+
                     false
                 }
                 _ => false,
@@ -338,58 +406,92 @@ fn handle_readout_selection(
     }
 }
 
-/// A proportional column definition for [`ReadoutTable`].
+/// An owned column title and raw proportional base width for [`ReadoutTable`].
+///
+/// The current painter scales these bases together; this is not a validated
+/// fixed-width allocation or an independent child widget.
 #[derive(Clone, Debug)]
 pub struct ReadoutColumn {
+    /// Owned header text.
     title: String,
+
+    /// Unvalidated base used by the table's existing width projection.
     width: f32,
 }
 
 impl ReadoutColumn {
-    /// Creates a column with a proportional base width.
+    /// Own the title and store the proportional base width without validation.
     pub fn new(title: impl Into<String>, width: f32) -> Self {
         Self { title: title.into(), width }
     }
 }
 
-/// A compact text cell for [`ReadoutTable`].
+/// Owned table text with a primary-versus-secondary ink choice.
+///
+/// The strong/plain distinction does not select a different font weight.
 #[derive(Clone, Debug)]
 pub struct ReadoutCell {
-    text:   String,
+    /// Owned source text for fitting, paint and optional read-only selection.
+    text: String,
+
+    /// Select primary ink when true, secondary ink otherwise.
     strong: bool,
 }
 
 impl ReadoutCell {
-    /// Creates a table cell. Strong cells use primary text color.
+    /// Own the text and select primary ink for `strong`, secondary ink otherwise.
+    /// This flag does not change font weight.
     pub fn new(text: impl Into<String>, strong: bool) -> Self {
         Self { text: text.into(), strong }
     }
 
-    /// Creates a secondary-weight cell.
+    /// Own the text as a secondary-ink cell, without a font-weight change.
     pub fn plain(text: impl Into<String>) -> Self {
         Self::new(text, false)
     }
 
-    /// Creates a primary-weight cell.
+    /// Own the text as a primary-ink cell, without a font-weight change.
     pub fn strong(text: impl Into<String>) -> Self {
         Self::new(text, true)
     }
 }
 
-/// Paint-only compact table for small readouts, ledgers, and state matrices.
+/// Retained compact table with owned columns/rows and optional read-only selection.
+///
+/// The default is clipped/ellipsized text with selection disabled. Enabling
+/// selection uses the existing real focus/capture/clipboard path; it does not
+/// turn cells into editors or child widgets. Paint zips each row with columns,
+/// so unequal row lengths retain that existing interpretation. Data setters do
+/// not independently schedule layout or frames.
 pub struct ReadoutTable {
-    id:                   WidgetInternalId,
-    columns:              Vec<ReadoutColumn>,
-    rows:                 Vec<Vec<ReadoutCell>>,
-    overflow:             ReadoutTextOverflow,
-    selection_policy:     TextSelectionPolicy,
+    /// Retained identity preserved by configuration and data replacement.
+    id: WidgetInternalId,
+
+    /// Owned column titles and proportional width bases.
+    columns: Vec<ReadoutColumn>,
+
+    /// Owned rows, interpreted positionally against the configured columns.
+    rows: Vec<Vec<ReadoutCell>>,
+
+    /// Shared fitting policy for paint and selection hits.
+    overflow: ReadoutTextOverflow,
+
+    /// Opt-in read-only selection policy; disabled by default.
+    selection_policy: TextSelectionPolicy,
+
+    /// Current positional text-region key, not an application record identity.
     active_selection_key: Option<u64>,
-    text_selection:       ReadOnlyTextSelection,
-    layout_size:          Size,
+
+    /// Selection state owned by this one retained widget.
+    text_selection: ReadOnlyTextSelection,
+
+    /// Last Layout allocation used to reconstruct local selection regions.
+    layout_size: Size,
 }
 
 impl ReadoutTable {
-    /// Creates a compact table with a header band and zebra rows.
+    /// Allocate a fresh identity and own the columns/rows, with a header band,
+    /// zebra rows, default Ellipsis overflow and disabled selection.
     pub fn new(columns: Vec<ReadoutColumn>, rows: Vec<Vec<ReadoutCell>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -403,20 +505,24 @@ impl ReadoutTable {
         }
     }
 
-    /// Sets how text that exceeds its cell should be displayed.
+    /// Store the overflow policy while retaining this widget's identity and data.
     pub fn with_overflow(mut self, overflow: ReadoutTextOverflow) -> Self {
         self.overflow = overflow;
         self
     }
 
-    /// Enables or disables read-only text selection.
+    /// Set the existing read-only selection policy without replacing the widget.
+    /// Enabled selection participates in ordinary focus, capture and clipboard
+    /// handling; this is not an editing API.
     pub fn with_selection_policy(mut self, policy: TextSelectionPolicy) -> Self {
         self.selection_policy = policy;
         self.text_selection.set_policy(policy);
         self
     }
 
-    /// Replaces the table rows while preserving the widget instance.
+    /// Replace owned rows and refresh the current positional selection's source
+    /// text, or clear it if the region disappears. Identity and columns remain;
+    /// the setter does not independently invalidate layout or schedule a frame.
     pub fn set_rows(&mut self, rows: Vec<Vec<ReadoutCell>>) {
         self.rows = rows;
         self.refresh_active_selection_text();
@@ -427,7 +533,11 @@ impl ReadoutTable {
         column_width + 16.0
     }
 
-    /// Paints a compact table into an existing readout surface.
+    /// Paint the current data, header/zebra recipe, clipping and optional
+    /// selection through the supplied context at `rect`.
+    ///
+    /// This creates no additional widget, layout or input owner. Painting at a
+    /// different rectangle does not retarget the stored Layout-based hit regions.
     pub fn paint_table(&self, cx: &mut PaintContext, rect: RectF) {
         let colors = &cx.theme.colors;
         let header_h = 24.0;
@@ -443,8 +553,10 @@ impl ReadoutTable {
         readout_horizontal_rule(cx, rect.x + 1.0, rect.y + header_h, rect.width - 2.0, colors.borders.default, 4);
 
         let mut x = rect.x + pad_x;
+
         for (column_index, column) in self.columns.iter().enumerate() {
             let width = column.width * scale;
+
             readout_text_region(
                 cx,
                 RectF::new(x, rect.y + 3.0, width - 4.0, header_h - 6.0),
@@ -454,19 +566,23 @@ impl ReadoutTable {
                 self.overflow,
                 self.selection_for_key(readout_table_key(0, 0, column_index)),
             );
+
             x += width;
         }
 
         for (row_index, row) in self.rows.iter().enumerate() {
             let y = rect.y + header_h + row_index as f32 * row_h + 1.0;
             let fill = if row_index % 2 == 0 { colors.surfaces.level1 } else { colors.surfaces.base0 };
+
             cx.scene.push_rect(RectF::new(rect.x + 1.0, y, rect.width - 2.0, row_h), fill, 1, None);
             readout_horizontal_rule(cx, rect.x + 1.0, y + row_h - 1.0, rect.width - 2.0, colors.borders.subtle, 3);
 
             let mut x = rect.x + pad_x;
+
             for (column_index, (cell, column)) in row.iter().zip(self.columns.iter()).enumerate() {
                 let width = column.width * scale;
                 let color = if cell.strong { colors.typography.primary } else { colors.typography.secondary };
+
                 readout_text_region(
                     cx,
                     RectF::new(x, y + 2.0, width - 4.0, row_h - 4.0),
@@ -476,6 +592,7 @@ impl ReadoutTable {
                     self.overflow,
                     self.selection_for_key(readout_table_key(1, row_index, column_index)),
                 );
+
                 x += width;
             }
         }
@@ -497,6 +614,8 @@ impl ReadoutTable {
         let Some(key) = self.active_selection_key else {
             return;
         };
+
+        // Resolve the retained positional key against the current collection.
         if let Some(region) = self.text_region_by_key(key) {
             self.text_selection.set_text(region.text);
         } else {
@@ -514,29 +633,36 @@ impl ReadoutTable {
         let scale = if total_width > 0.0 { ((rect.width - pad_x * 2.0) / total_width).max(0.35) } else { 1.0 };
 
         let mut x = rect.x + pad_x;
+
         for (column_index, column) in self.columns.iter().enumerate() {
             let width = column.width * scale;
             let text_rect = RectF::new(x, rect.y + 3.0, width - 4.0, header_h - 6.0);
             let key = readout_table_key(0, 0, column_index);
+
             if matches(key, text_rect) {
                 return Some(ReadoutTextRegion::new(key, text_rect, column.title.clone(), 10.5, self.overflow));
             }
+
             x += width;
         }
 
         for (row_index, row) in self.rows.iter().enumerate() {
             let y = rect.y + header_h + row_index as f32 * row_h + 1.0;
             let mut x = rect.x + pad_x;
+
             for (column_index, (cell, column)) in row.iter().zip(self.columns.iter()).enumerate() {
                 let width = column.width * scale;
                 let text_rect = RectF::new(x, y + 2.0, width - 4.0, row_h - 4.0);
                 let key = readout_table_key(1, row_index, column_index);
+
                 if matches(key, text_rect) {
                     return Some(ReadoutTextRegion::new(key, text_rect, cell.text.clone(), 12.0, self.overflow));
                 }
+
                 x += width;
             }
         }
+
         None
     }
 
@@ -544,8 +670,10 @@ impl ReadoutTable {
         if self.active_selection_key.is_none() && !self.text_selection.has_selection() && !self.text_selection.is_dragging() {
             return false;
         }
+
         self.active_selection_key = None;
         self.text_selection.clear();
+
         true
     }
 }
@@ -564,6 +692,7 @@ impl Widget for ReadoutTable {
     fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let height = 24.0 + self.rows.len() as f32 * 22.0 + 2.0;
         self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), height);
+
         LayoutResult::fit(self.layout_size)
     }
 
@@ -576,6 +705,7 @@ impl Widget for ReadoutTable {
             Event::Pointer(pe) => (self.text_region_at(pe.local_pos.0, pe.local_pos.1), self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
             _ => (None, self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
         };
+
         handle_readout_selection(self.selection_policy, &mut self.active_selection_key, &mut self.text_selection, hit_region, active_region, cx, event, phase)
     }
 
@@ -604,17 +734,24 @@ impl Widget for ReadoutTable {
     }
 }
 
-/// A label/value field inside [`StatusGrid`].
+/// Owned label/value data and optional informational decoration for [`StatusGrid`].
 #[derive(Clone, Debug)]
 pub struct StatusGridCell {
-    label:   String,
-    value:   String,
+    /// Owned field caption.
+    label: String,
+
+    /// Owned displayed value, independent of tone.
+    value: String,
+
+    /// Optional text payload registered with the caller's tooltip context.
     tooltip: Option<TooltipPayload>,
-    tone:    Option<StatusGridTone>,
+
+    /// Explicit auxiliary meaning supplied by the caller, never inferred.
+    tone: Option<StatusGridTone>,
 }
 
 impl StatusGridCell {
-    /// Creates a status cell.
+    /// Own the label/value strings with no tooltip or tone.
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
             label:   label.into(),
@@ -624,30 +761,37 @@ impl StatusGridCell {
         }
     }
 
-    /// Adds informational hover text for this cell.
+    /// Replace this cell's optional tooltip with the supplied owned text.
     pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
         self.tooltip = Some(TooltipPayload::Text(tooltip.into()));
         self
     }
 
-    /// Adds an auxiliary semantic tone while retaining the textual value.
+    /// Replace the optional auxiliary tone without interpreting or changing text.
     pub fn with_tone(mut self, tone: StatusGridTone) -> Self {
         self.tone = Some(tone);
         self
     }
 }
 
-/// A full-width label/value row inside [`StatusGrid`].
+/// Owned label/value data for a full-width [`StatusGrid`] row.
 #[derive(Clone, Debug)]
 pub struct StatusGridWideRow {
-    label:   String,
-    value:   String,
+    /// Owned row caption.
+    label: String,
+
+    /// Owned row value.
+    value: String,
+
+    /// Optional informational text payload for the caller's tooltip context.
     tooltip: Option<TooltipPayload>,
-    tone:    Option<StatusGridTone>,
+
+    /// Optional caller-supplied meaning, independent of the value's contents.
+    tone: Option<StatusGridTone>,
 }
 
 impl StatusGridWideRow {
-    /// Creates a full-width status row.
+    /// Own the row's label/value with no tooltip or tone.
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
             label:   label.into(),
@@ -657,30 +801,37 @@ impl StatusGridWideRow {
         }
     }
 
-    /// Adds informational hover text for this row.
+    /// Replace this row's optional tooltip with the supplied owned text.
     pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
         self.tooltip = Some(TooltipPayload::Text(tooltip.into()));
         self
     }
 
-    /// Adds an auxiliary semantic tone while retaining the textual value.
+    /// Replace the optional auxiliary tone without interpreting or changing text.
     pub fn with_tone(mut self, tone: StatusGridTone) -> Self {
         self.tone = Some(tone);
         self
     }
 }
 
-/// A compact repeated label/value metric inside [`StatusGrid`].
+/// Owned label/value data for the repeated metric band of [`StatusGrid`].
 #[derive(Clone, Debug)]
 pub struct StatusGridMetric {
-    label:   String,
-    value:   String,
+    /// Owned metric caption.
+    label: String,
+
+    /// Owned displayed value, without numeric parsing or status inference.
+    value: String,
+
+    /// Optional informational text registered with the caller's tooltip context.
     tooltip: Option<TooltipPayload>,
-    tone:    Option<StatusGridTone>,
+
+    /// Explicit auxiliary tone, independent of the strings.
+    tone: Option<StatusGridTone>,
 }
 
 impl StatusGridMetric {
-    /// Creates a compact metric pair.
+    /// Own the metric's label/value with no tooltip or tone.
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
             label:   label.into(),
@@ -690,34 +841,45 @@ impl StatusGridMetric {
         }
     }
 
-    /// Adds informational hover text for this metric.
+    /// Replace this metric's optional tooltip with the supplied owned text.
     pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
         self.tooltip = Some(TooltipPayload::Text(tooltip.into()));
         self
     }
 
-    /// Adds an auxiliary semantic tone while retaining the textual value.
+    /// Replace the optional auxiliary tone without interpreting or changing text.
     pub fn with_tone(mut self, tone: StatusGridTone) -> Self {
         self.tone = Some(tone);
         self
     }
 }
 
-/// Theme-backed semantic tone for a [`StatusGrid`] item.
+/// Caller-selected auxiliary decoration resolved through theme semantic roles.
+///
+/// Tone does not parse the value, infer application state or replace its text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatusGridTone {
+    /// Use the theme's informational semantic color.
     Info,
+
+    /// Use the theme's success semantic color.
     Success,
+
+    /// Use the theme's warning semantic color.
     Warning,
+
+    /// Use the theme's error semantic color.
     Error,
 }
 
-/// Visual treatment used to present a [`StatusGridTone`].
+/// Geometry used to present an explicit [`StatusGridTone`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StatusGridTonePresentation {
-    /// A compact square immediately before the value text.
+    /// Default value-leading square, reserving the existing marker/gap space
+    /// from that value's text rectangle.
     #[default]
     InlineMarker,
+
     /// A narrow semantic rail along the owning item's left edge.
     EdgeRail,
 }
@@ -730,6 +892,7 @@ fn status_grid_value_text_rect(rect: RectF, tone: Option<StatusGridTone>, presen
     if tone.is_none() || presentation == StatusGridTonePresentation::EdgeRail {
         return rect;
     }
+
     let reserve = STATUS_GRID_MARKER_SIZE + STATUS_GRID_MARKER_GAP;
     RectF::new(rect.x + reserve, rect.y, (rect.width - reserve).max(0.0), rect.height)
 }
@@ -769,6 +932,7 @@ fn paint_status_grid_value(
         cx.scene
             .push_rect(status_grid_tone_rect(item_rect, rect, presentation), status_grid_tone_color(cx, tone), 5, None);
     }
+
     readout_text_region(cx, status_grid_value_text_rect(rect, tone, presentation), value, size, cx.theme.colors.typography.primary, overflow, selection);
 }
 
@@ -788,24 +952,54 @@ fn register_status_grid_tooltip(cx: &mut PaintContext, rect: RectF, tooltip: Opt
     }
 }
 
-/// Paint-only status dashboard for small state readouts.
+/// Retained status dashboard with owned data and optional read-only text selection.
+///
+/// Defaults to three columns, InlineMarker tones and Ellipsis, with no wide rows
+/// or metric band and selection disabled. HAL350's dense typography/selection
+/// rule remains separate from the configurable compact controls. Enabled
+/// selection uses the ordinary focus/capture/clipboard owner; no field editing,
+/// domain-state inference or independent frame scheduling is added.
 pub struct StatusGrid {
-    id:                   WidgetInternalId,
-    columns:              usize,
-    cells:                Vec<StatusGridCell>,
-    wide_rows:            Vec<StatusGridWideRow>,
-    metrics:              Vec<StatusGridMetric>,
-    tone_presentation:    StatusGridTonePresentation,
-    overflow:             ReadoutTextOverflow,
-    selection_policy:     TextSelectionPolicy,
+    /// Retained identity, independent of collection replacement.
+    id: WidgetInternalId,
+
+    /// Stored cell-column count, clamped to at least one by configuration.
+    columns: usize,
+
+    /// Owned regular cells in display order.
+    cells: Vec<StatusGridCell>,
+
+    /// Owned full-width rows after the cells.
+    wide_rows: Vec<StatusGridWideRow>,
+
+    /// Owned repeated metric band after the wide rows.
+    metrics: Vec<StatusGridMetric>,
+
+    /// Marker-versus-edge geometry for explicit tones.
+    tone_presentation: StatusGridTonePresentation,
+
+    /// Fitting policy shared by paint and selection hit regions.
+    overflow: ReadoutTextOverflow,
+
+    /// Existing opt-in read-only selection policy.
+    selection_policy: TextSelectionPolicy,
+
+    /// Positional key into the current collections, not a model identity.
     active_selection_key: Option<u64>,
-    text_selection:       ReadOnlyTextSelection,
-    layout_size:          Size,
-    typography:           ReadoutTypography,
+
+    /// One selection owned by this retained grid.
+    text_selection: ReadOnlyTextSelection,
+
+    /// Last Layout allocation used by local selection geometry.
+    layout_size: Size,
+
+    /// Last Layout-resolved font/line metrics for matching selection regions.
+    typography: ReadoutTypography,
 }
 
 impl StatusGrid {
-    /// Creates a status grid with three columns.
+    /// Allocate a fresh identity and own the supplied cells with three columns,
+    /// empty wide rows/metrics, InlineMarker/Ellipsis and disabled selection.
     pub fn new(cells: Vec<StatusGridCell>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -823,62 +1017,69 @@ impl StatusGrid {
         }
     }
 
-    /// Sets the number of status-cell columns.
+    /// Store at least one status-cell column, preserving identity and data.
     pub fn with_columns(mut self, columns: usize) -> Self {
         self.columns = columns.max(1);
         self
     }
 
-    /// Sets full-width rows.
+    /// Replace the owned full-width rows in this builder, preserving identity.
     pub fn with_wide_rows(mut self, rows: Vec<StatusGridWideRow>) -> Self {
         self.wide_rows = rows;
         self
     }
 
-    /// Sets compact metrics.
+    /// Replace the owned metric band in this builder, preserving identity.
     pub fn with_metrics(mut self, metrics: Vec<StatusGridMetric>) -> Self {
         self.metrics = metrics;
         self
     }
 
-    /// Sets how semantic tones are presented across this grid.
+    /// Store the explicit tone presentation without inferring any item tone.
     pub fn with_tone_presentation(mut self, presentation: StatusGridTonePresentation) -> Self {
         self.tone_presentation = presentation;
         self
     }
 
-    /// Sets how text that exceeds its readout rect should be displayed.
+    /// Store the dense text fitting/clipping policy, preserving identity and data.
     pub fn with_overflow(mut self, overflow: ReadoutTextOverflow) -> Self {
         self.overflow = overflow;
         self
     }
 
-    /// Enables or disables read-only text selection.
+    /// Set the existing read-only selection policy on the same retained widget.
+    /// Enabled selection uses ordinary focus, capture and clipboard handling.
     pub fn with_selection_policy(mut self, policy: TextSelectionPolicy) -> Self {
         self.selection_policy = policy;
         self.text_selection.set_policy(policy);
         self
     }
 
-    /// Replaces the status cells while preserving the readout widget instance.
+    /// Replace owned cells and refresh the current positional selection's text,
+    /// or clear it if absent. Identity remains; no independent layout/frame
+    /// scheduling is performed.
     pub fn set_cells(&mut self, cells: Vec<StatusGridCell>) {
         self.cells = cells;
         self.refresh_active_selection_text();
     }
 
-    /// Replaces the full-width status rows while preserving the widget instance.
+    /// Replace owned wide rows and refresh positional selection text, clearing
+    /// it if absent. This preserves identity without independent frame admission.
     pub fn set_wide_rows(&mut self, rows: Vec<StatusGridWideRow>) {
         self.wide_rows = rows;
         self.refresh_active_selection_text();
     }
 
-    /// Replaces the compact metric row while preserving the widget instance.
+    /// Replace owned metrics and refresh positional selection text, clearing it
+    /// if absent. This does not independently schedule layout or a frame.
     pub fn set_metrics(&mut self, metrics: Vec<StatusGridMetric>) {
         self.metrics = metrics;
         self.refresh_active_selection_text();
     }
 
-    /// Replaces all projected readout data in one pass.
+    /// Replace all three owned collections before one positional-selection
+    /// refresh. This is a local setter, not an external publication transaction
+    /// or independent layout/frame scheduler; the retained identity is unchanged.
     pub fn set_readout(&mut self, cells: Vec<StatusGridCell>, wide_rows: Vec<StatusGridWideRow>, metrics: Vec<StatusGridMetric>) {
         self.cells = cells;
         self.wide_rows = wide_rows;
@@ -886,7 +1087,8 @@ impl StatusGrid {
         self.refresh_active_selection_text();
     }
 
-    /// Computes the natural height for the configured readout.
+    /// Compute the existing content/configuration height from columns and item
+    /// counts. This measurement is independent of parent layout constraints.
     pub fn natural_height(&self) -> f32 {
         status_grid_height(self.columns, self.cells.len(), self.wide_rows.len(), !self.metrics.is_empty())
     }
@@ -898,7 +1100,11 @@ impl StatusGrid {
         pad * 2.0 + columns as f32 * 80.0 + gap * columns.saturating_sub(1) as f32
     }
 
-    /// Paints a status grid into an existing readout surface.
+    /// Paint this widget's current configuration, data and selection into `rect`
+    /// through the caller's scene, text and tooltip context.
+    ///
+    /// No new node/input/layout owner is created. An arbitrary paint rectangle
+    /// does not retarget the widget's stored Layout-based selection hit regions.
     pub fn paint_readout(&self, cx: &mut PaintContext, rect: RectF) {
         Self::paint_snapshot_with_selection(
             cx,
@@ -914,7 +1120,11 @@ impl StatusGrid {
         );
     }
 
-    /// Paints status-grid data without requiring ownership by a widget node.
+    /// Paint borrowed data without constructing a retained widget or selection.
+    ///
+    /// Uses InlineMarker tones and Ellipsis with the existing minimum-one column
+    /// rule. Scene/text projection and any item tooltip registration still use
+    /// the caller's context; this establishes no new layout or input owner.
     pub fn paint_snapshot(
         cx: &mut PaintContext,
         rect: RectF,
@@ -952,6 +1162,7 @@ impl StatusGrid {
         let columns = columns.max(1);
         let typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
         let colors = &cx.theme.colors;
+
         cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
         readout_border(cx, rect, colors.borders.subtle, 3);
 
@@ -966,11 +1177,14 @@ impl StatusGrid {
             let x = rect.x + pad + col as f32 * (cell_w + gap);
             let y = rect.y + pad + row as f32 * (cell_h + gap);
             let cell = RectF::new(x, y, cell_w, cell_h);
+
             cx.scene.push_rect(cell, colors.surfaces.level1, 2, None);
             readout_border(cx, cell, colors.borders.default, 4);
             register_status_grid_tooltip(cx, cell, cell_data.tooltip.as_ref());
+
             let label_key = status_grid_key(0, index);
             let label_selection = if active_key == Some(label_key) { selection } else { None };
+
             readout_text_region(
                 cx,
                 status_grid_cell_label_rect(cell, typography),
@@ -980,8 +1194,10 @@ impl StatusGrid {
                 overflow,
                 label_selection,
             );
+
             let value_key = status_grid_key(1, index);
             let value_selection = if active_key == Some(value_key) { selection } else { None };
+
             paint_status_grid_value(
                 cx,
                 cell,
@@ -997,14 +1213,18 @@ impl StatusGrid {
 
         let cell_rows = cells.len().div_ceil(columns);
         let mut y = rect.y + pad + cell_rows as f32 * cell_h + cell_rows.saturating_sub(1) as f32 * gap;
+
         for (row_index, row) in wide_rows.iter().enumerate() {
             y += gap;
             let row_rect = RectF::new(rect.x + pad, y, rect.width - pad * 2.0, 26.0);
+
             cx.scene.push_rect(row_rect, colors.surfaces.level1, 2, None);
             readout_border(cx, row_rect, colors.borders.default, 4);
             register_status_grid_tooltip(cx, row_rect, row.tooltip.as_ref());
+
             let label_key = status_grid_key(2, row_index);
             let label_selection = if active_key == Some(label_key) { selection } else { None };
+
             readout_text_region(
                 cx,
                 status_grid_wide_label_rect(row_rect, typography),
@@ -1014,8 +1234,10 @@ impl StatusGrid {
                 overflow,
                 label_selection,
             );
+
             let value_key = status_grid_key(3, row_index);
             let value_selection = if active_key == Some(value_key) { selection } else { None };
+
             paint_status_grid_value(
                 cx,
                 row_rect,
@@ -1027,6 +1249,7 @@ impl StatusGrid {
                 tone_presentation,
                 value_selection,
             );
+
             y = row_rect.bottom();
         }
 
@@ -1035,13 +1258,17 @@ impl StatusGrid {
             let metric_rect = RectF::new(rect.x + pad, y, rect.width - pad * 2.0, 24.0);
             cx.scene.push_rect(metric_rect, colors.surfaces.level1, 2, None);
             readout_border(cx, metric_rect, colors.borders.default, 4);
+
             let metric_w = (metric_rect.width - 12.0) / metrics.len() as f32;
+
             for (index, metric) in metrics.iter().enumerate() {
                 let x = metric_rect.x + 6.0 + index as f32 * metric_w;
                 let item_rect = RectF::new(x, metric_rect.y, metric_w, metric_rect.height);
                 register_status_grid_tooltip(cx, item_rect, metric.tooltip.as_ref());
+
                 let label_key = status_grid_key(4, index);
                 let label_selection = if active_key == Some(label_key) { selection } else { None };
+
                 readout_text_region(
                     cx,
                     RectF::new(x, metric_rect.y + 3.0, metric_w * 0.58, 18.0),
@@ -1051,8 +1278,10 @@ impl StatusGrid {
                     overflow,
                     label_selection,
                 );
+
                 let value_key = status_grid_key(5, index);
                 let value_selection = if active_key == Some(value_key) { selection } else { None };
+
                 paint_status_grid_value(
                     cx,
                     item_rect,
@@ -1080,6 +1309,8 @@ impl StatusGrid {
         let Some(key) = self.active_selection_key else {
             return;
         };
+
+        // Resolve the retained positional key against the current collection.
         if let Some(region) = self.text_region_by_key(key) {
             self.text_selection.set_text(region.text);
         } else {
@@ -1092,8 +1323,10 @@ impl StatusGrid {
         if self.active_selection_key.is_none() && !self.text_selection.has_selection() && !self.text_selection.is_dragging() {
             return false;
         }
+
         self.active_selection_key = None;
         self.text_selection.clear();
+
         true
     }
 
@@ -1126,6 +1359,7 @@ impl Widget for StatusGrid {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         self.typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
         self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), self.natural_height());
+
         LayoutResult::fit(self.layout_size)
     }
 
@@ -1138,6 +1372,7 @@ impl Widget for StatusGrid {
             Event::Pointer(pe) => (self.text_region_at(pe.local_pos.0, pe.local_pos.1), self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
             _ => (None, self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
         };
+
         handle_readout_selection(self.selection_policy, &mut self.active_selection_key, &mut self.text_selection, hit_region, active_region, cx, event, phase)
     }
 
@@ -1193,12 +1428,14 @@ fn status_grid_region_matching(
 
         let label_rect = status_grid_cell_label_rect(cell, typography);
         let label_key = status_grid_key(0, index);
+
         if matches(label_key, label_rect) {
             return Some(ReadoutTextRegion::new(label_key, label_rect, cell_data.label.clone(), typography.label_size, overflow));
         }
 
         let value_rect = status_grid_value_text_rect(RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0), cell_data.tone, tone_presentation);
         let value_key = status_grid_key(1, index);
+
         if matches(value_key, value_rect) {
             return Some(ReadoutTextRegion::new(value_key, value_rect, cell_data.value.clone(), typography.value_size, overflow));
         }
@@ -1212,6 +1449,7 @@ fn status_grid_region_matching(
 
         let label_rect = status_grid_wide_label_rect(row_rect, typography);
         let label_key = status_grid_key(2, row_index);
+
         if matches(label_key, label_rect) {
             return Some(ReadoutTextRegion::new(label_key, label_rect, row.label.clone(), typography.label_size, overflow));
         }
@@ -1219,6 +1457,7 @@ fn status_grid_region_matching(
         let value_rect =
             status_grid_value_text_rect(RectF::new(row_rect.x + 94.0, row_rect.y + 2.0, row_rect.width - 101.0, 22.0), row.tone, tone_presentation);
         let value_key = status_grid_key(3, row_index);
+
         if matches(value_key, value_rect) {
             return Some(ReadoutTextRegion::new(value_key, value_rect, row.value.clone(), typography.value_size, overflow));
         }
@@ -1230,11 +1469,13 @@ fn status_grid_region_matching(
         y += gap;
         let metric_rect = RectF::new(rect.x + pad, y, rect.width - pad * 2.0, 24.0);
         let metric_w = (metric_rect.width - 12.0) / metrics.len() as f32;
+
         for (index, metric) in metrics.iter().enumerate() {
             let x = metric_rect.x + 6.0 + index as f32 * metric_w;
 
             let label_rect = RectF::new(x, metric_rect.y + 3.0, metric_w * 0.58, 18.0);
             let label_key = status_grid_key(4, index);
+
             if matches(label_key, label_rect) {
                 return Some(ReadoutTextRegion::new(label_key, label_rect, metric.label.clone(), typography.label_size, overflow));
             }
@@ -1242,6 +1483,7 @@ fn status_grid_region_matching(
             let value_rect =
                 status_grid_value_text_rect(RectF::new(x + metric_w * 0.58, metric_rect.y + 3.0, metric_w * 0.38, 18.0), metric.tone, tone_presentation);
             let value_key = status_grid_key(5, index);
+
             if matches(value_key, value_rect) {
                 return Some(ReadoutTextRegion::new(value_key, value_rect, metric.value.clone(), typography.value_size, overflow));
             }
@@ -1259,25 +1501,32 @@ fn status_grid_height(columns: usize, cell_count: usize, wide_row_count: usize, 
     let gap = 6.0;
     let cell_h = 34.0;
     let mut height = pad_top + cell_rows as f32 * cell_h;
+
     if cell_rows > 1 {
         height += (cell_rows - 1) as f32 * gap;
     }
+
     height += wide_row_count as f32 * (gap + 26.0);
+
     if has_metrics {
         height += gap + 24.0;
     }
+
     height + pad_bottom
 }
 
-/// A compact label/value pair for [`KeyValueStrip`].
+/// Owned label/value strings for one [`KeyValueStrip`] position.
 #[derive(Clone, Debug)]
 pub struct KeyValueItem {
+    /// Owned descriptive caption.
     label: String,
+
+    /// Owned displayed value, without parsing or binding.
     value: String,
 }
 
 impl KeyValueItem {
-    /// Creates a label/value item.
+    /// Own both supplied strings without inferring state from their contents.
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
             label: label.into(),
@@ -1286,21 +1535,44 @@ impl KeyValueItem {
     }
 }
 
-/// Paint-only label/value strip for footer policy and compact readouts.
+/// Retained dense label/value strip with optional read-only text selection.
+///
+/// Defaults to two columns, Ellipsis and disabled selection. Data and identity
+/// remain widget-owned; enabled selection uses existing focus/capture/clipboard
+/// handling. HAL350's dense typography/selection geometry is not replaced by
+/// the separately configurable compact appearance values.
 pub struct KeyValueStrip {
-    id:                   WidgetInternalId,
-    columns:              usize,
-    items:                Vec<KeyValueItem>,
-    overflow:             ReadoutTextOverflow,
-    selection_policy:     TextSelectionPolicy,
+    /// Retained identity allocated at construction.
+    id: WidgetInternalId,
+
+    /// Stored item-column count, clamped to at least one by configuration.
+    columns: usize,
+
+    /// Owned label/value items in display order.
+    items: Vec<KeyValueItem>,
+
+    /// Shared paint and selection text-fitting policy.
+    overflow: ReadoutTextOverflow,
+
+    /// Opt-in read-only selection policy.
+    selection_policy: TextSelectionPolicy,
+
+    /// Current positional region key within the owned items.
     active_selection_key: Option<u64>,
-    text_selection:       ReadOnlyTextSelection,
-    layout_size:          Size,
-    typography:           ReadoutTypography,
+
+    /// Selection state belonging to this one retained strip.
+    text_selection: ReadOnlyTextSelection,
+
+    /// Last Layout allocation used for local selection hits.
+    layout_size: Size,
+
+    /// Layout-resolved dense typography matching the selection projection.
+    typography: ReadoutTypography,
 }
 
 impl KeyValueStrip {
-    /// Creates a two-column key/value strip.
+    /// Allocate a fresh identity and own the items with two columns, Ellipsis
+    /// overflow and disabled read-only selection.
     pub fn new(items: Vec<KeyValueItem>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -1315,26 +1587,28 @@ impl KeyValueStrip {
         }
     }
 
-    /// Sets the number of columns.
+    /// Store at least one column without changing this widget's identity/items.
     pub fn with_columns(mut self, columns: usize) -> Self {
         self.columns = columns.max(1);
         self
     }
 
-    /// Sets how text that exceeds its readout rect should be displayed.
+    /// Store the fitting/clipping policy while preserving identity and data.
     pub fn with_overflow(mut self, overflow: ReadoutTextOverflow) -> Self {
         self.overflow = overflow;
         self
     }
 
-    /// Enables or disables read-only text selection.
+    /// Set the existing read-only selection policy on this retained strip.
+    /// Enabled selection uses ordinary focus, capture and clipboard handling.
     pub fn with_selection_policy(mut self, policy: TextSelectionPolicy) -> Self {
         self.selection_policy = policy;
         self.text_selection.set_policy(policy);
         self
     }
 
-    /// Computes the natural height for the configured strip.
+    /// Measure height from the current items, columns and fixed dense row recipe,
+    /// independently of parent layout constraints.
     pub fn natural_height(&self) -> f32 {
         let rows = self.items.len().div_ceil(self.columns.max(1));
         10.0 + rows as f32 * 24.0
@@ -1345,15 +1619,20 @@ impl KeyValueStrip {
         16.0 + columns as f32 * 160.0 + 6.0 * columns.saturating_sub(1) as f32
     }
 
-    /// Paints the strip into an existing readout surface.
+    /// Project owned data and current selection at `rect` through the caller's
+    /// scene/text context, without creating another widget, layout or input owner.
+    /// This does not retarget the stored Layout-based selection hit geometry.
     pub fn paint_strip(&self, cx: &mut PaintContext, rect: RectF) {
         let colors = &cx.theme.colors;
         let typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
+
         cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
         readout_border(cx, rect, colors.borders.subtle, 3);
+
         let columns = self.columns.max(1);
         let item_w = (rect.width - 16.0 - 6.0 * columns.saturating_sub(1) as f32) / columns as f32;
         let item_h = 24.0;
+
         for (index, item) in self.items.iter().enumerate() {
             let col = index % columns;
             let row = index / columns;
@@ -1361,6 +1640,7 @@ impl KeyValueStrip {
             let y = rect.y + 6.0 + row as f32 * item_h;
             let label_key = key_value_strip_key(0, index);
             let label_selection = if self.active_selection_key == Some(label_key) { Some(&self.text_selection) } else { None };
+
             readout_text_region(
                 cx,
                 RectF::new(x, y, item_w * 0.34, 18.0),
@@ -1370,8 +1650,10 @@ impl KeyValueStrip {
                 self.overflow,
                 label_selection,
             );
+
             let value_key = key_value_strip_key(1, index);
             let value_selection = if self.active_selection_key == Some(value_key) { Some(&self.text_selection) } else { None };
+
             readout_text_region(
                 cx,
                 RectF::new(x + item_w * 0.34, y, item_w * 0.62, 18.0),
@@ -1400,8 +1682,10 @@ impl KeyValueStrip {
         if self.active_selection_key.is_none() && !self.text_selection.has_selection() && !self.text_selection.is_dragging() {
             return false;
         }
+
         self.active_selection_key = None;
         self.text_selection.clear();
+
         true
     }
 }
@@ -1427,12 +1711,14 @@ fn key_value_strip_region_matching(
 
         let label_rect = RectF::new(x, y, item_w * 0.34, 18.0);
         let label_key = key_value_strip_key(0, index);
+
         if matches(label_key, label_rect) {
             return Some(ReadoutTextRegion::new(label_key, label_rect, item.label.clone(), typography.label_size, overflow));
         }
 
         let value_rect = RectF::new(x + item_w * 0.34, y, item_w * 0.62, 18.0);
         let value_key = key_value_strip_key(1, index);
+
         if matches(value_key, value_rect) {
             return Some(ReadoutTextRegion::new(value_key, value_rect, item.value.clone(), typography.value_size, overflow));
         }
@@ -1455,6 +1741,7 @@ impl Widget for KeyValueStrip {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         self.typography = ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
         self.layout_size = Size::new(finite_readout_width(constraints, self.natural_width()), self.natural_height());
+
         LayoutResult::fit(self.layout_size)
     }
 
@@ -1467,6 +1754,7 @@ impl Widget for KeyValueStrip {
             Event::Pointer(pe) => (self.text_region_at(pe.local_pos.0, pe.local_pos.1), self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
             _ => (None, self.active_selection_key.and_then(|key| self.text_region_by_key(key))),
         };
+
         handle_readout_selection(self.selection_policy, &mut self.active_selection_key, &mut self.text_selection, hit_region, active_region, cx, event, phase)
     }
 
