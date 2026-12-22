@@ -38,25 +38,42 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
+/// Legacy visual interaction state of a [`Button`].
+///
+/// Activation eligibility belongs to the shared activation lifetime, not this value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonState {
+    /// Resting feedback without hover or press emphasis.
     Normal,
+
+    /// Hover feedback while no eligible press takes precedence.
     Hovered,
+
+    /// Press feedback; this value alone does not authorize an activation.
     Pressed,
 }
 
 /// Visible standalone content; the ordinary action and descriptive name stay unchanged.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ButtonPresentation {
+    /// Show standalone text without the action's icon.
     Text,
+
+    /// Show the available icon while retaining a nonblank authored name.
     Icon,
+
+    /// Allow both text and icon content; the default presentation.
     #[default]
     TextAndIcon,
 }
 
+/// Rejection of a standalone content choice in [`Button::try_with_presentation`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonPresentationError {
+    /// A nondefault presentation was requested for an explicit child-backed button.
     ChildBacked,
+
+    /// Icon-only presentation was requested without a nonblank authored text name.
     MissingName,
 }
 
@@ -76,18 +93,34 @@ impl std::fmt::Display for ButtonPresentationError {
 }
 impl std::error::Error for ButtonPresentationError {}
 
+/// Failure to admit or resolve a Button appearance at its existing owner.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ButtonAppearanceError {
+    /// The appearance configuration could not prepare the requested style.
     UnresolvedStyle(UnresolvedButtonStyle),
+
+    /// The prepared style could not resolve the supplied appearance facts.
     UnresolvedRequest(UnresolvedAppearance),
+
+    /// The instance or selection input violates the appearance contract.
     InvalidInput(AppearanceProblem),
+
+    /// A surface requires a capability not admitted by this Button paint path.
     PendingCapabilityAdmission {
+        /// The surface whose requested lowering is unavailable.
         surface: AppearanceSurface,
     },
+
+    /// An admitted image generation is no longer available for the request.
     ImageResourceUnavailable {
+        /// The exact image generation that failed the resource check.
         identity: crate::renderer::image_binding::ImageBindingIdentity,
-        failure:  crate::renderer::image_binding::ImageBindingFailure,
+
+        /// The typed resource-availability failure for that generation.
+        failure: crate::renderer::image_binding::ImageBindingFailure,
     },
+
+    /// Required framework appearance facts have not been published for resolution.
     MissingFrameworkPublication,
 }
 
@@ -95,34 +128,58 @@ pub enum ButtonAppearanceError {
 /// main/overlay scope; appearance cannot select or escape them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonAppearanceScope {
+    /// Use the widget's existing paint owner, surface, clips and main/overlay scope.
     InheritedWidget,
 }
 
 /// Supported Button lowering, not evidence of Compile, submission or presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonAppearancePrimitiveProfile {
+    /// A solid surface handled by the rounded-rectangle paint path.
     SolidRoundedRect,
+
+    /// A gradient surface handled by the rounded-rectangle paint path.
     GradientRoundedRect,
+
+    /// A stroke handled by the rounded-rectangle border path.
     BorderRoundedRect,
+
+    /// An admitted image surface handled by the ordinary Image rectangle path.
     ImageRect {
-        identity:     ImageBindingIdentity,
-        sampling:     ImageBindingSampling,
+        /// The published image generation used by this layer.
+        identity: ImageBindingIdentity,
+
+        /// The sampling policy retained by that image binding.
+        sampling: ImageBindingSampling,
+
         /// CPU resource observation taken when inspection is requested. Failure
         /// does not change the published values or select a fallback.
         availability: Result<(), ImageBindingFailure>,
     },
+
     /// SPEC-R-019 material lowered to ordinary Image cells, without cell identity.
     NinePatchImageCells {
-        identity:     ImageBindingIdentity,
-        sampling:     ImageBindingSampling,
+        /// The underlying published image generation shared by the cells.
+        identity: ImageBindingIdentity,
+
+        /// The sampling policy retained by that image binding.
+        sampling: ImageBindingSampling,
+
+        /// Current CPU availability observation, not a resource lease or output receipt.
         availability: Result<(), ImageBindingFailure>,
     },
 }
 
+/// One published appearance layer and the Button paint path that consumes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ButtonAppearanceLayerInspection {
-    pub role:    AppearanceRole,
+    /// The layer's semantic composition role.
+    pub role: AppearanceRole,
+
+    /// The Z index used by the Button within its inherited paint scope.
     pub z_index: ZIndex,
+
+    /// The primitive path and, for images, the current availability observation.
     pub profile: ButtonAppearancePrimitiveProfile,
 }
 
@@ -131,10 +188,17 @@ pub struct ButtonAppearanceLayerInspection {
 /// Image availability is a separate observation, not execution evidence or a lease.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonAppearanceInspection {
-    pub resolution:      Result<ResolvedButtonAppearance, ButtonAppearanceError>,
-    pub scope:           ButtonAppearanceScope,
+    /// The last Update's resolved appearance or its typed resolution failure.
+    pub resolution: Result<ResolvedButtonAppearance, ButtonAppearanceError>,
+
+    /// The existing paint scope inherited by this Button.
+    pub scope: ButtonAppearanceScope,
+
+    /// The Button content's Z index within that scope.
     pub content_z_index: ZIndex,
-    pub layers:          Vec<ButtonAppearanceLayerInspection>,
+
+    /// Published composition layers in order; empty when resolution failed.
+    pub layers: Vec<ButtonAppearanceLayerInspection>,
 }
 
 const BUTTON_CONTENT_Z_INDEX: ZIndex = LAYER_CONTENT + 2;
@@ -152,12 +216,24 @@ fn appearance_layer_z_index(role: AppearanceRole) -> ZIndex {
 /// Explicit SDF appearance selected through [`Button::request_sdf_material`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonSdfRestingProfile {
+    /// Light palette of the original SDF material profile.
     Light,
+
+    /// Dark palette of the original SDF material profile.
     Dark,
+
+    /// Light palette of the second SDF material profile, with press input.
     LightV2,
+
+    /// Dark palette of the second SDF material profile, with press input.
     DarkV2,
+
+    /// Light palette of the third SDF material profile, using a stable basis revision.
     LightV3,
+
+    /// Dark palette of the third SDF material profile, using a stable basis revision.
     DarkV3,
+
     /// Rounded gold face with four enabled interaction cells and a static disabled face.
     /// Supports scales from 0.5× through 4× for faces at least 16 logical units on each axis.
     ChampagneV4,
@@ -177,8 +253,10 @@ impl ButtonSdfRestingProfile {
     }
 }
 
+/// Failure to replace an explicit SDF material request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonSdfRequestError {
+    /// A required checked material or basis revision cannot advance further.
     RevisionOverflow,
 }
 
@@ -333,107 +411,154 @@ enum ButtonMaterialSelection {
     Explicit,
 }
 
-/// Interactive button widget with state machine
+/// A retained control with ordinary pointer and keyboard activation.
+///
+/// Use [`Self::new`] for an existing content node or [`Self::with_text`] for
+/// standalone text. Constructors use enabled policy, theme padding, centered
+/// captions and no local callback or binding. Managed action enrollment uses
+/// the same activation owner and requires authored local effects to be absent.
 pub struct Button {
-    id:                          WidgetInternalId,
-    enabled:                     bool,
-    pointer_cursor:              bool,
-    dialog_neighbors:            Option<[WidgetHandle<Button>; 2]>,
-    /// Child Label node (canonical pattern). `None` when constructed
-    /// standalone via `Button::with_text` for SPEC-HAL-319 composition.
-    pub child:                   Option<NodeId>,
-    /// SPEC-HAL-319: Direct label text for standalone construction
-    /// (no child node). Used by the agent widget factory which has no
-    /// access to a tree to mount a Label child.
-    pub text:                    Option<String>,
-    presentation:                ButtonPresentation,
-    typography:                  Option<crate::core::paragraph::TextStyle>,
-    text_offset_y:               f32,
-    caption_alignment:           TextAlign,
-    /// Explicit padding override. None = use theme geometry tokens.
-    /// Set via `.with_padding()` for per-instance customization.
-    pub padding:                 Option<Padding>,
+    id:               WidgetInternalId,
+    enabled:          bool,
+    pointer_cursor:   bool,
+    dialog_neighbors: Option<[WidgetHandle<Button>; 2]>,
+
+    /// Explicit content node owned by the widget tree.
+    /// `None` for standalone construction with [`Self::with_text`].
+    pub child: Option<NodeId>,
+
+    /// Standalone caption and authored name, stored without a child node.
+    /// Used by [`Self::with_text`]; an action projection may supply visible content.
+    pub text: Option<String>,
+
+    presentation:      ButtonPresentation,
+    typography:        Option<crate::core::paragraph::TextStyle>,
+    text_offset_y:     f32,
+    caption_alignment: TextAlign,
+
+    /// Per-instance logical padding; `None` uses the theme geometry tokens.
+    /// [`Self::with_padding`] sets the same amount on all four sides.
+    pub padding: Option<Padding>,
+
     /// Legacy visual projection; activation eligibility is stored separately.
-    pub state:                   ButtonState,
-    activation:                  DiscreteActivationState,
-    pub on_click:                Option<Box<dyn FnMut()>>,
+    pub state: ButtonState,
+
+    activation: DiscreteActivationState,
+
+    /// Context-free local activation callback, absent by default.
+    /// It runs before a configured boolean binding emission. Managed action
+    /// enrollment requires this callback and the local binding to be absent.
+    pub on_click: Option<Box<dyn FnMut()>>,
+
     /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
-    pub layout_bounds:           Size,
+    pub layout_bounds: Size,
+
     /// Button-owned hover lifecycle fact; pressing does not erase hover.
-    hovered:                     bool,
-    /// SPEC-HAL-021: Cached hover animation value [0.0, 1.0]
+    hovered: bool,
+
+    /// SPEC-HAL-021: Cached hover animation value in `[0.0, 1.0]`.
     /// Sampled during update; never semantic truth for appearance resolution.
     /// Exposed for testing.
-    pub hover_t:                 Cell<f32>,
+    pub hover_t: Cell<f32>,
+
     /// SPEC-HAL-021: Handle to active hover animation (if any)
     /// Completed handles are cleared during update.
     /// Exposed for testing.
-    pub hover_anim:              Cell<Option<TransitionHandle>>,
-    /// SPEC-HAL-021-A: Cached pressed animation value [0.0, 1.0]
+    pub hover_anim: Cell<Option<TransitionHandle>>,
+
+    /// SPEC-HAL-021-A: Cached pressed animation value in `[0.0, 1.0]`.
     /// Visual-only, no semantic coupling. Exposed for testing.
-    pub pressed_t:               Cell<f32>,
+    pub pressed_t: Cell<f32>,
+
     /// SPEC-HAL-021-A: Handle to active pressed animation (if any)
     /// Exposed for testing.
-    pub pressed_anim:            Cell<Option<TransitionHandle>>,
+    pub pressed_anim: Cell<Option<TransitionHandle>>,
+
     // Preserve the event's existing animation admission; Timeline writes occur
     // only in update. A false admission publishes the instant terminal value.
-    pending_hover_animation:     Option<(Animation<f32>, bool)>,
-    pending_pressed_animation:   Option<(Animation<f32>, bool)>,
-    requested_appearance:        Option<RequestedButtonAppearance>,
-    focus_cue_modality:          FocusCueModality,
-    material_selection:          ButtonMaterialSelection,
-    sdf_request:                 ButtonSdfRequestState,
-    appearance_pending:          bool,
+    pending_hover_animation:   Option<(Animation<f32>, bool)>,
+    pending_pressed_animation: Option<(Animation<f32>, bool)>,
+    requested_appearance:      Option<RequestedButtonAppearance>,
+    focus_cue_modality:        FocusCueModality,
+    material_selection:        ButtonMaterialSelection,
+    sdf_request:               ButtonSdfRequestState,
+    appearance_pending:        bool,
+
     /// Padding published before layout, with no interaction facts.
-    appearance_metrics:          Option<ButtonAppearanceMetrics>,
+    appearance_metrics: Option<ButtonAppearanceMetrics>,
+
     /// Immutable last update result; paint cannot publish or mutate it.
-    resolved_appearance:         Result<ResolvedButtonAppearance, ButtonAppearanceError>,
+    resolved_appearance: Result<ResolvedButtonAppearance, ButtonAppearanceError>,
+
     /// Ordinary chrome retained while a prospective material has no commitment.
     pending_ordinary_appearance: Option<Box<Result<ResolvedButtonAppearance, ButtonAppearanceError>>>,
+
     /// Geometry qualification published with the resolved values.
-    default_relief_published:    bool,
+    default_relief_published: bool,
+
     /// SPEC-HAL-207: Binding for click emission via ChangeWriter.
-    binding:                     Option<(BindingKey, ChangeWriter)>,
+    binding: Option<(BindingKey, ChangeWriter)>,
 }
 
 impl Button {
     /// Select visible standalone content at construction, retaining the resolved action name.
+    ///
+    /// Returns [`ButtonPresentationError::ChildBacked`] for a nondefault choice
+    /// with an explicit child, or [`ButtonPresentationError::MissingName`] for
+    /// icon-only content without a nonblank authored text name.
     pub fn try_with_presentation(mut self, presentation: ButtonPresentation) -> Result<Self, ButtonPresentationError> {
         if presentation != ButtonPresentation::TextAndIcon && self.child.is_some() {
             return Err(ButtonPresentationError::ChildBacked);
         }
+
         if presentation == ButtonPresentation::Icon && self.text.as_ref().is_none_or(|name| name.trim().is_empty()) {
             return Err(ButtonPresentationError::MissingName);
         }
+
         self.presentation = presentation;
+
         Ok(self)
     }
 
     /// Adds an explicit caption placement offset in logical pixels.
     /// Negative moves text up; zero preserves the theme baseline. Layout and hit bounds are unchanged.
+    ///
+    /// Rejects a nonfinite offset with [`crate::core::text_engine::TextInputError::PositionOverflow`].
     pub fn with_text_offset_y(mut self, offset: f32) -> Result<Self, crate::core::text_engine::TextInputError> {
         if !offset.is_finite() {
             return Err(crate::core::text_engine::TextInputError::PositionOverflow);
         }
+
         self.text_offset_y = offset;
+
         Ok(self)
     }
 
-    /// Replaces caption placement during update without invalidating layout.
+    /// Replace the caption's vertical offset during an update, invalidating paint only.
+    ///
+    /// Returns `Ok(false)` when equal and `Ok(true)` when changed. A nonfinite
+    /// offset returns [`crate::core::text_engine::TextInputError::PositionOverflow`]
+    /// without changing the prior offset. Units and direction match [`Self::with_text_offset_y`].
     pub fn set_text_offset_y(&mut self, offset: f32, cx: &mut UpdateContext) -> Result<bool, crate::core::text_engine::TextInputError> {
         if !offset.is_finite() {
             return Err(crate::core::text_engine::TextInputError::PositionOverflow);
         }
+
         if self.text_offset_y == offset {
             return Ok(false);
         }
+
         self.text_offset_y = offset;
         cx.invalidate_paint();
+
         Ok(true)
     }
 
+    /// Select standalone caption alignment during construction; the default is center.
+    ///
+    /// This changes paint placement within the content allocation, not layout or hit bounds.
     pub fn with_caption_alignment(mut self, alignment: TextAlign) -> Self {
         self.caption_alignment = alignment;
         self
@@ -441,30 +566,48 @@ impl Button {
 
     /// Select how this Button shows its navigation focus cue.
     /// Pointer and keyboard activation still use the normal focus lifecycle.
+    /// This construction-time choice defaults to [`FocusCueModality::Default`].
     pub fn with_focus_cue_modality(mut self, modality: FocusCueModality) -> Self {
         self.focus_cue_modality = modality;
         self
     }
 
-    /// Replaces caption placement during update without changing layout or input geometry.
+    /// Replace caption alignment during an update, invalidating paint only when changed.
+    ///
+    /// Returns `false` for equal alignment and `true` after a change. Layout and
+    /// input geometry are unchanged, as with [`Self::with_caption_alignment`].
     pub fn set_caption_alignment(&mut self, alignment: TextAlign, cx: &mut UpdateContext) -> bool {
         if self.caption_alignment == alignment {
             return false;
         }
+
         self.caption_alignment = alignment;
         cx.invalidate_paint();
+
         true
     }
 
+    /// Install a validated explicit style for standalone text during construction.
+    ///
+    /// Child-backed buttons return [`crate::core::text_engine::TextInputError::UnsupportedTypography`];
+    /// configure their content widget instead. Invalid styles return their validation error.
     pub fn with_typography(mut self, style: crate::core::paragraph::TextStyle) -> Result<Self, crate::core::text_engine::TextInputError> {
         if self.child.is_some() {
             return Err(crate::core::text_engine::TextInputError::UnsupportedTypography);
         }
+
         style.validate()?;
+
         self.typography = Some(style);
+
         Ok(self)
     }
 
+    /// Replace standalone typography during a checked update; `None` restores theme typography.
+    ///
+    /// Returns `Ok(false)` for an equal style, or `Ok(true)` after changing it
+    /// and invalidating layout. `Some` is unsupported for child-backed buttons.
+    /// Unsupported or invalid input leaves the existing style unchanged.
     pub fn set_typography(
         &mut self,
         style: Option<crate::core::paragraph::TextStyle>,
@@ -473,17 +616,26 @@ impl Button {
         if self.child.is_some() && style.is_some() {
             return Err(crate::core::text_engine::TextInputError::UnsupportedTypography);
         }
+
         if let Some(style) = &style {
             style.validate()?;
         }
+
         if self.typography == style {
             return Ok(false);
         }
+
         self.typography = style;
         cx.invalidate_layout();
+
         Ok(true)
     }
 
+    /// Create an enabled button around an existing content node.
+    ///
+    /// This stores the ID without mounting or validating the child. The widget
+    /// tree owns its lifetime and layout. Padding and material follow the theme;
+    /// no local callback or binding is installed.
     pub fn new(child: NodeId) -> Self {
         Self::new_explicit_child(Some(child))
     }
@@ -528,6 +680,9 @@ impl Button {
 
     /// SPEC-HAL-319: Standalone constructor for runtime composition.
     /// No child node — text is rendered directly from the stored String.
+    ///
+    /// Creates an enabled button with theme padding/material, centered caption,
+    /// zero text offset and no explicit typography, callback or binding.
     pub fn with_text(text: impl Into<String>) -> Self {
         Self {
             id:                          WidgetInternalId::new(),
@@ -570,18 +725,21 @@ impl Button {
         self.dialog_neighbors = Some([previous, next]);
     }
 
-    /// Select initial policy. Mounted changes use WidgetTree's deferred requests.
+    /// Select the initial enabled policy; the constructor default is `true`.
+    /// Mounted changes use the widget tree's deferred availability requests.
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
     /// Request a hand cursor for in-bounds mouse input. Disabled by default.
+    /// Only qualifying enabled, routed mouse input can request this visual affordance.
     pub fn with_pointer_cursor(mut self, enabled: bool) -> Self {
         self.pointer_cursor = enabled;
         self
     }
 
+    /// Return this Button's current enabled policy flag.
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
@@ -756,7 +914,8 @@ impl Button {
         x >= 0.0 && x <= self.layout_bounds.width && y >= 0.0 && y <= self.layout_bounds.height
     }
 
-    /// The common keyboard lifetime's paint-consumed held fact.
+    /// Return the common keyboard lifetime's held fact used for press feedback.
+    /// This is not a receipt for a completed semantic activation.
     pub fn keyboard_pulse_active(&self) -> bool {
         self.activation.keyboard_armed()
     }
@@ -803,11 +962,19 @@ impl Button {
         }
     }
 
+    /// Set construction-time padding on all four sides in logical units.
+    ///
+    /// The value is stored without validation here. Without an override, the
+    /// Button uses the theme's horizontal and vertical padding tokens.
     pub fn with_padding(mut self, padding: f32) -> Self {
         self.padding = Some(Padding::all(padding));
         self
     }
 
+    /// Install a context-free callback for ordinary local activation.
+    ///
+    /// If a boolean binding is also configured, the callback runs before its
+    /// emission. Managed action enrollment requires both local effects to be absent.
     pub fn on_click<F>(mut self, callback: F) -> Self
     where
         F: FnMut() + 'static,
@@ -817,13 +984,17 @@ impl Button {
     }
 
     /// SPEC-HAL-207: Configure binding for click emission.
-    /// On each click, emits `true` via ChangeWriter::set_bool.
+    /// On each local activation, writes `true` through [`ChangeWriter::set_bool`].
+    ///
+    /// The key is interned by the writer; an existing callback is retained and
+    /// runs first. This latest-value binding is distinct from managed action enrollment.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) -> &mut Self {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
         self
     }
 
+    /// Configure the same local boolean binding as [`Self::set_binding`] during construction.
     pub fn with_binding(mut self, key: &str, writer: ChangeWriter) -> Self {
         self.set_binding(key, writer);
         self
@@ -832,8 +1003,14 @@ impl Button {
     /// Select a complete programmatic style through the existing widget update
     /// path. Rejection leaves the previous selection and publication intact.
     /// Admits rounded Solid/Gradient paths and square Image surfaces with renderer evidence.
+    ///
+    /// Selection validation, unavailable image resources or an unsupported
+    /// surface return a typed error before replacing the request. Even equal
+    /// requests recheck required image resources. Success records prospective
+    /// input for Update; it is not resolution, submission or presentation success.
     pub fn set_appearance(&mut self, style: PreparedButtonStyle, selection: Option<ProductSelectionFact>) -> Result<(), ButtonAppearanceError> {
         style.validate_selection(selection).map_err(ButtonAppearanceError::InvalidInput)?;
+
         for paint in style.paint_values() {
             for surface in [Some(&paint.surface), paint.underlay.as_ref()].into_iter().flatten() {
                 let source = match surface {
@@ -846,13 +1023,16 @@ impl Button {
                         identity: binding.identity(),
                         failure,
                     })?;
+
                     if paint.radius == 0.0 {
                         continue;
                     }
                 }
+
                 return Err(ButtonAppearanceError::PendingCapabilityAdmission { surface: surface.clone() });
             }
         }
+
         // Equivalent input still requires the resource admission checked above.
         if self
             .requested_appearance
@@ -862,23 +1042,33 @@ impl Button {
         {
             return Ok(());
         }
+
         self.requested_appearance = Some(RequestedButtonAppearance::Prepared(style, selection));
         self.appearance_pending = true;
+
         Ok(())
     }
 
     /// Explicit quiet, theme-resolved ordinary chrome (HAL-420 §6).
     /// Existing prepared appearance replacement and default restoration still apply.
+    /// This records the inline choice for ordinary Update and takes priority over
+    /// SDF material publication while installed.
     pub fn with_inline_chrome(mut self) -> Self {
         self.requested_appearance = Some(RequestedButtonAppearance::InlineChrome);
         self.appearance_pending = true;
         self
     }
 
+    /// Remove the prepared or inline override for the next ordinary Update.
+    ///
+    /// Material selection is unchanged; use [`Self::use_theme_material`] to
+    /// restore the theme's material policy as well. The last published result
+    /// remains observable until Update replaces it.
     pub fn use_default_appearance(&mut self) {
         if self.requested_appearance.is_none() && (self.appearance_pending || self.appearance_instance_is_published()) {
             return;
         }
+
         self.requested_appearance = None;
         self.appearance_pending = true;
     }
@@ -886,16 +1076,23 @@ impl Button {
     /// Select an explicit SDF profile for the next Update. Pass `None` to
     /// withdraw the request and opt out of Theme material. Prepared styles
     /// retain priority.
+    ///
+    /// Revision exhaustion returns [`ButtonSdfRequestError::RevisionOverflow`]
+    /// without replacing the existing request or material selection. Acceptance
+    /// is prospective input, not a renderer or native presentation receipt.
     pub fn request_sdf_material(&mut self, profile: Option<ButtonSdfRestingProfile>) -> Result<(), ButtonSdfRequestError> {
         self.sdf_request.request(profile)?;
+
         if self.material_selection != ButtonMaterialSelection::Explicit {
             self.material_selection = ButtonMaterialSelection::Explicit;
             self.appearance_pending = true;
         }
+
         Ok(())
     }
 
     /// Restore selection from the Theme on the next ordinary Update.
+    /// This changes material preference, not an installed prepared or inline override.
     pub fn use_theme_material(&mut self) {
         if self.material_selection != ButtonMaterialSelection::Theme {
             self.material_selection = ButtonMaterialSelection::Theme;
@@ -918,6 +1115,10 @@ impl Button {
 
     /// Last immutable semantic result. Its generic admission status remains
     /// pipeline-neutral; this Button admits its Solid/Gradient/border paint paths.
+    ///
+    /// Returns [`ButtonAppearanceError::MissingFrameworkPublication`] before the
+    /// first required publication. It does not resolve a pending replacement or
+    /// establish that any output was compiled, submitted or presented.
     pub fn resolved_appearance(&self) -> Result<&ResolvedButtonAppearance, &ButtonAppearanceError> {
         self.resolved_appearance.as_ref()
     }
@@ -926,9 +1127,13 @@ impl Button {
     /// paint profile without changing input, layout, retained validity or Timeline.
     /// Each Image generation is observed once per description. Storage is
     /// allocated only by this call, never by ordinary frame processing.
+    ///
+    /// A failed resolution produces no layer descriptions. Image availability
+    /// belongs to this inspection call and grants no resource lease or output guarantee.
     pub fn inspect_appearance(&self) -> ButtonAppearanceInspection {
         let resolution = self.resolved_appearance.clone();
         let mut layers = Vec::new();
+
         if let Ok(appearance) = &resolution {
             layers.reserve(appearance.composition().len());
             for layer in appearance.composition() {
@@ -942,9 +1147,11 @@ impl Button {
                             AppearanceSurface::NinePatch(material) => material.source(),
                             _ => unreachable!(),
                         };
+
                         let crate::core::appearance::AppearanceImageSource::Admitted(binding) = source else {
                             unreachable!("Button rejects unadmitted Image before publication");
                         };
+
                         let identity = binding.identity();
                         let (sampling, availability) = layers
                             .iter()
@@ -962,6 +1169,7 @@ impl Button {
                                 _ => None,
                             })
                             .unwrap_or_else(|| (binding.sampling(), binding.availability()));
+
                         if matches!(surface, AppearanceSurface::NinePatch(_)) {
                             ButtonAppearancePrimitiveProfile::NinePatchImageCells {
                                 identity,
@@ -977,6 +1185,7 @@ impl Button {
                         }
                     }
                 };
+
                 layers.push(ButtonAppearanceLayerInspection {
                     role: layer.role,
                     z_index: appearance_layer_z_index(layer.role),
@@ -984,6 +1193,7 @@ impl Button {
                 });
             }
         }
+
         ButtonAppearanceInspection {
             resolution,
             scope: ButtonAppearanceScope::InheritedWidget,

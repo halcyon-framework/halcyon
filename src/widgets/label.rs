@@ -13,34 +13,56 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
-/// Text label widget
+/// Read-only text measured and painted through the shared text engine.
+///
+/// Font size and color follow the theme unless overridden. Text selection is
+/// absent by default and can be installed with [`Self::with_selection_policy`].
 pub struct Label {
-    id:                 WidgetInternalId,
-    pub text:           String,
-    /// Font size override. None = use theme.typography.font_size (default).
-    pub size:           Option<f32>,
-    /// Text color. None = use theme.colors.typography.primary (default).
-    pub color:          Option<Color>,
-    typography:         Option<crate::core::paragraph::TextStyle>,
-    paint_disabled:     bool,
+    id: WidgetInternalId,
+
+    /// Displayed text. Use [`Self::set_text`] to keep an installed selection in sync.
+    pub text: String,
+
+    /// Font-size override in logical units; `None` uses `theme.typography.font_size`.
+    /// An explicit style installed with [`Self::with_typography`] takes precedence.
+    pub size: Option<f32>,
+
+    /// Text-color override; `None` uses `theme.colors.typography.primary`.
+    pub color: Option<Color>,
+
+    typography:     Option<crate::core::paragraph::TextStyle>,
+    paint_disabled: bool,
+
     /// Resolved font size from last layout (for text_info() which lacks theme access)
     resolved_font_size: f32,
+
     /// SPEC-HAL-315: Optional read-only text selection.
     /// None = no selection (default, zero overhead). Some = opt-in selectable.
-    text_selection:     Option<ReadOnlyTextSelection>,
+    text_selection: Option<ReadOnlyTextSelection>,
+
     /// Optional ref/for target: when set, clicking the label dispatches a
     /// synthetic primary-button press to the target widget so a Label can
     /// activate a sibling Switch/Checkbox/Button.
-    for_widget_id:      Option<u64>,
+    for_widget_id: Option<u64>,
 }
 
 impl Label {
+    /// Install a validated explicit style during construction.
+    ///
+    /// Its font size takes precedence over [`Self::size`] and the theme default.
+    /// Returns a [`crate::core::text_engine::TextInputError`] if validation fails.
     pub fn with_typography(mut self, style: crate::core::paragraph::TextStyle) -> Result<Self, crate::core::text_engine::TextInputError> {
         style.validate()?;
+
         self.typography = Some(style);
         Ok(self)
     }
 
+    /// Replace the explicit style during a checked mounted update.
+    ///
+    /// `None` restores size/theme-based typography. Returns `Ok(false)` for an
+    /// equal style, or `Ok(true)` after changing it and invalidating layout.
+    /// Invalid input returns an error without changing the existing style.
     pub fn set_typography(
         &mut self,
         style: Option<crate::core::paragraph::TextStyle>,
@@ -49,18 +71,25 @@ impl Label {
         if let Some(style) = &style {
             style.validate()?;
         }
+
         if self.typography == style {
             return Ok(false);
         }
+
         self.typography = style;
         cx.invalidate_layout();
+
         Ok(true)
     }
 
+    /// Return the explicit style, or `None` when size/theme defaults are used.
     pub fn typography(&self) -> Option<&crate::core::paragraph::TextStyle> {
         self.typography.as_ref()
     }
 
+    /// Create a label with the supplied text and theme-driven size and color.
+    ///
+    /// No explicit typography, text selection or forwarded activation target is installed.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             id:                 WidgetInternalId::new(),
@@ -75,39 +104,61 @@ impl Label {
         }
     }
 
-    /// Set the target widget that clicks on this label should activate.
+    /// Set the target ID for primary-press forwarding when no selection is installed.
+    ///
+    /// The ID is stored without a target lookup or validation at configuration time.
     pub fn set_for_widget(&mut self, widget_id: u64) {
         self.for_widget_id = Some(widget_id);
     }
 
+    /// Store a construction-time font-size override in logical units.
+    ///
+    /// This builder does not validate the value or request mounted invalidation.
+    /// Explicit typography still takes precedence over this size.
     pub fn with_size(mut self, size: f32) -> Self {
         self.size = Some(size);
         self
     }
 
+    /// Store a construction-time text-color override without requesting mounted invalidation.
     pub fn with_color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
 
+    /// Replace the text and synchronize an installed read-only selection.
+    ///
+    /// Different text bytes clear the existing selection; identical text preserves it.
+    ///
+    /// This method does not request layout or paint invalidation itself. Use the
+    /// tree's checked update owner when changing a mounted label.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
-        // INV-315-1: Sync selection text, clamp offsets.
+
+        // INV-315-1: Synchronize selection text; changed bytes clear selection, identical text preserves it.
         if let Some(ref mut sel) = self.text_selection {
             sel.set_text(self.text.clone());
         }
     }
 
-    /// SPEC-HAL-315: Enable text selection with the given policy.
-    /// Default is Disabled (no selection, no overhead).
+    /// Install fresh read-only selection storage for a non-disabled policy.
+    ///
+    /// Selection defaults to absent. Passing [`TextSelectionPolicy::Disabled`]
+    /// to this consuming builder leaves any existing selection unchanged; use
+    /// [`Self::set_selection_policy`] to remove it. See SPEC-HAL-315's selection model.
     pub fn with_selection_policy(mut self, policy: TextSelectionPolicy) -> Self {
         if policy != TextSelectionPolicy::Disabled {
             self.text_selection = Some(ReadOnlyTextSelection::new(policy, self.text.clone()));
         }
+
         self
     }
 
-    /// SPEC-HAL-315: Set selection policy at runtime.
+    /// Change the installed read-only selection policy without editing the text.
+    ///
+    /// [`TextSelectionPolicy::Disabled`] removes the existing selection. Other
+    /// policies update it or create storage for the current text if absent.
+    /// This setter does not request mounted layout or paint invalidation itself.
     pub fn set_selection_policy(&mut self, policy: TextSelectionPolicy) {
         if policy == TextSelectionPolicy::Disabled {
             self.text_selection = None;
