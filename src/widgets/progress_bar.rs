@@ -35,25 +35,38 @@ use crate::{
 // Widget (SPEC-HAL-211)
 // ============================================================================
 
-/// ProgressBar widget — determinate progress visualization.
+/// Display-only visualization of an explicitly application-provided progress value.
 ///
-/// Display-only. Renders a horizontal track with fill proportional to `value`.
-/// Value domain is `0.0..=1.0`. Values outside this range are clamped (INV-B2).
+/// [`TrackDisplayStyle`] selects horizontal Track, Bar, or Pill presentation,
+/// or the existing Radial gauge. Geometry comes from the current style/theme;
+/// painting does not promise to stretch across every available parent width.
+/// The optional right-side label is text owned and painted by this widget.
 ///
-/// This widget never accepts input, never emits events, never owns timing.
+/// Values use the existing `f32::clamp(0.0, 1.0)` operation (INV-B2), not a
+/// finiteness validator or progress estimator. The application owns task and
+/// completion meaning. This observer accepts no input/focus, emits no changes,
+/// and owns no timing, smoothing, task, or polling. Setters alone do not
+/// invalidate a mounted tree or request frames (SPEC-HAL-211).
+/// [`Default`] uses [`Self::new`].
 pub struct ProgressBar {
-    id:            WidgetInternalId,
-    /// Progress value in 0.0..=1.0. Clamped on set (INV-B2: explicit, documented).
-    value:         f32,
-    /// SPEC-HAL-208: Owned label text. Visual only (INV-D3).
-    label:         Option<String>,
+    /// Widget identity allocated by construction.
+    id: WidgetInternalId,
+
+    /// Application-provided value after the existing 0..=1 clamp (INV-B2).
+    value: f32,
+
+    /// Owned visual label, not a child/control or inferred status (INV-D3).
+    label: Option<String>,
+
     /// Visual-only disabled state (INV-G1).
-    disabled:      bool,
+    disabled: bool,
+
+    /// Construction-time presentation, independent of stored value/label/disabled state.
     display_style: TrackDisplayStyle,
 }
 
 impl ProgressBar {
-    /// Create a new ProgressBar with value 0.0.
+    /// Creates value zero, no label, enabled appearance, and the Track style.
     pub fn new() -> Self {
         Self {
             id:            WidgetInternalId::new(),
@@ -64,35 +77,51 @@ impl ProgressBar {
         }
     }
 
-    /// Set initial value (builder pattern). Clamped to 0.0..=1.0 (INV-B2).
+    /// Stores the initial value using [`f32::clamp`] with bounds zero and one (INV-B2).
+    ///
+    /// No finiteness validation, smoothing, or task/completion inference is performed.
     pub fn with_value(mut self, value: f32) -> Self {
         self.value = value.clamp(0.0, 1.0);
         self
     }
 
-    /// Set progress value. Clamped to 0.0..=1.0 (INV-B2: explicit, documented).
+    /// Replaces the stored value with `value.clamp(0.0, 1.0)` (INV-B2).
+    ///
+    /// This does not validate finiteness, emit a change, invalidate mounted
+    /// geometry/paint, or request a new frame.
     pub fn set_value(&mut self, value: f32) {
         self.value = value.clamp(0.0, 1.0);
     }
 
-    /// SPEC-HAL-208: Set label (builder pattern). Visual only (INV-D3).
+    /// Takes ownership of visual text placed to the right of the style's visual region.
+    ///
+    /// Layout includes the current theme gap and label metrics. Even an empty
+    /// string is stored as a present label and participates in layout; this is
+    /// not a clearing operation. The text is not a child, action, editor, or
+    /// generated progress percentage/status (SPEC-HAL-211 INV-D3).
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self
     }
 
-    /// Set disabled state. Visual only — affects colors, not logic (INV-G1).
+    /// Stores the local visual-disabled flag for current fill/text colors (INV-G1).
+    ///
+    /// The value is retained. No task/input state, mounted invalidation, or
+    /// frame scheduling is changed by this assignment.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;
     }
 
-    /// Set the display style (builder pattern).
+    /// Stores a construction-time [`TrackDisplayStyle`], retaining all other fields.
+    ///
+    /// Track, Bar, and Pill are horizontal; Radial uses the existing gauge.
+    /// This selects presentation without changing the stored value's meaning.
     pub fn with_display_style(mut self, style: TrackDisplayStyle) -> Self {
         self.display_style = style;
         self
     }
 
-    /// Get current value.
+    /// Returns the stored result of the most recent value assignment, or initial zero.
     pub fn value(&self) -> f32 {
         self.value
     }
@@ -100,6 +129,7 @@ impl ProgressBar {
     fn paint_label(&self, cx: &mut PaintContext, rect: RectF, track_length: f32) {
         let theme = cx.theme;
         let geom = &theme.geometry.progress_bar;
+
         if let Some(label_text) = &self.label {
             let text_x = rect.x + track_length + geom.label_gap;
             let font_size = theme.typography.font_size;
@@ -108,6 +138,7 @@ impl ProgressBar {
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = baseline_y - metrics.ascent;
             let text_color = if self.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+
             cx.text_engine.draw(&run, text_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
     }
@@ -179,7 +210,7 @@ impl ProgressBar {
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
-        // Background (rect pipeline only!)
+        // Rectangular bar background and border.
         cx.scene.push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
         cx.scene.push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
 
@@ -205,7 +236,7 @@ impl ProgressBar {
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
-        // Background (path pipeline only!)
+        // Rounded capsule background and border.
         cx.scene.push_rounded_rect(bar_rect, theme.colors.surfaces.content, corners, 1, None);
         cx.scene.push_border_rounded_rect(bar_rect, theme.colors.borders.default, 1.0, corners, 2, None);
 
@@ -266,6 +297,7 @@ impl WidgetDowncast for ProgressBar {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -274,23 +306,30 @@ impl WidgetDowncast for ProgressBar {
 impl Widget for ProgressBar {
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let geom = &cx.theme.geometry.progress_bar;
+
         if self.display_style == TrackDisplayStyle::Radial {
             let size = cx.theme.geometry.track_bar.bar_height * 2.0;
             let mut total_width = size;
             let mut height = size;
+
+            // Account for label height.
             if self.label.is_some() {
                 let font_size = cx.theme.typography.font_size;
                 let metrics = cx.text_engine.font_metrics(font_size);
                 let label_height = metrics.ascent + metrics.descent;
                 height = height.max(label_height);
             }
+
+            // Reserve the right-side label gap and measured width.
             if let Some(label_text) = &self.label {
                 let font_size = cx.theme.typography.font_size;
                 let (text_width, _) = cx.text_engine.measure(label_text, font_size);
                 total_width += geom.label_gap + text_width;
             }
+
             let width = total_width.min(constraints.max_width);
             let height = height.clamp(constraints.min_height, constraints.max_height);
+
             return LayoutResult::fit(Size::new(width, height));
         }
 
@@ -321,6 +360,7 @@ impl Widget for ProgressBar {
 
         let width = total_width.min(constraints.max_width);
         let height = height.clamp(constraints.min_height, constraints.max_height);
+
         LayoutResult::fit(Size::new(width, height))
     }
 

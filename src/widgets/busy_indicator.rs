@@ -40,25 +40,40 @@ const CYCLE_MS: u64 = 1500;
 // Widget (SPEC-HAL-211)
 // ============================================================================
 
-/// BusyIndicator widget — indeterminate progress visualization.
+/// Display-only indeterminate activity visualization, explicit by construction.
 ///
-/// Display-only. Renders a horizontal track with a sliding indicator bar
-/// that cycles continuously. Animation is driven entirely by `frame_time_ms`
-/// from the global frame loop (INV-E2).
+/// [`TrackDisplayStyle`] selects horizontal Track, Bar, or Pill with a sliding
+/// segment, or the existing frame-driven Radial presentation. The optional
+/// right-side label is owned visual text. Current theme/style geometry is used;
+/// no full-parent-width stretching or additional clipping is promised.
 ///
-/// This widget never accepts input, never emits events, never owns timing.
-/// The indicator is always indeterminate by construction (INV-C1).
+/// Visual phase comes solely from [`PaintContext::frame_time_ms`], using the
+/// existing 1500 ms modular phase and ping-pong easing. There is no private
+/// clock, task, polling, inferred progress/duration/completion, or automatic
+/// determinate transition (SPEC-HAL-211 INV-C1/C2/E2). Framework owners schedule
+/// frames; this widget promises no cadence. Its existing animation eligibility
+/// stays true even when visually disabled.
+///
+/// This observer accepts no input/focus and emits no changes. Setters alone do
+/// not invalidate a mounted tree or create frames. [`Default`] uses [`Self::new`].
 pub struct BusyIndicator {
-    id:            WidgetInternalId,
-    /// SPEC-HAL-208: Owned label text. Visual only (INV-D3).
-    label:         Option<String>,
+    /// Widget identity allocated by construction.
+    id: WidgetInternalId,
+
+    /// Owned visual label, not a child/control or inferred status (INV-D3).
+    label: Option<String>,
+
     /// Visual-only disabled state (INV-G1).
-    disabled:      bool,
+    disabled: bool,
+
+    /// Construction-time presentation, independent of the stored label/disabled state.
     display_style: TrackDisplayStyle,
 }
 
 impl BusyIndicator {
-    /// Create a new BusyIndicator.
+    /// Creates indeterminate Track presentation with no label and enabled appearance.
+    ///
+    /// No private clock or task is started; visual phase comes from framework frame time.
     pub fn new() -> Self {
         Self {
             id:            WidgetInternalId::new(),
@@ -68,18 +83,29 @@ impl BusyIndicator {
         }
     }
 
-    /// SPEC-HAL-208: Set label (builder pattern). Visual only (INV-D3).
+    /// Takes ownership of visual text placed to the right of the style's visual region.
+    ///
+    /// Layout includes current theme gap/text metrics. Empty text is still a
+    /// present label and participates in layout, not a clearing operation. The
+    /// text is not a child, action, editor, or generated status (SPEC-HAL-211 INV-D3).
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self
     }
 
-    /// Set disabled state. Visual only — affects colors, not logic (INV-G1).
+    /// Stores the local visual-disabled flag for current fill/text colors (INV-G1).
+    ///
+    /// This does not stop/reset the visual phase or change existing animation
+    /// eligibility. It does not update task/input state, invalidate mounted
+    /// output, or request frames; scheduling remains framework-owned.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;
     }
 
-    /// Set the display style (builder pattern).
+    /// Stores a construction-time [`TrackDisplayStyle`], retaining label and disabled state.
+    ///
+    /// Track, Bar, and Pill are horizontal; Radial uses the existing frame-derived
+    /// presentation without changing indeterminate meaning or frame-time ownership.
     pub fn with_display_style(mut self, style: TrackDisplayStyle) -> Self {
         self.display_style = style;
         self
@@ -88,6 +114,7 @@ impl BusyIndicator {
     fn paint_label(&self, cx: &mut PaintContext, rect: RectF, track_length: f32) {
         let theme = cx.theme;
         let geom = &theme.geometry.busy_indicator;
+
         if let Some(label_text) = &self.label {
             let text_x = rect.x + track_length + geom.label_gap;
             let font_size = theme.typography.font_size;
@@ -96,6 +123,7 @@ impl BusyIndicator {
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, theme.typography.baseline_offset);
             let label_y = baseline_y - metrics.ascent;
             let text_color = if self.disabled { theme.colors.typography.muted } else { theme.colors.typography.primary };
+
             cx.text_engine.draw(&run, text_x, label_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
     }
@@ -155,7 +183,7 @@ impl BusyIndicator {
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
-        // Background (rect pipeline only!)
+        // Rectangular bar background and border.
         cx.scene.push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
         cx.scene.push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
 
@@ -184,7 +212,7 @@ impl BusyIndicator {
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
-        // Background (path pipeline only!)
+        // Rounded capsule background and border.
         cx.scene.push_rounded_rect(bar_rect, theme.colors.surfaces.content, corners, 1, None);
         cx.scene.push_border_rounded_rect(bar_rect, theme.colors.borders.default, 1.0, corners, 2, None);
 
@@ -248,6 +276,7 @@ impl WidgetDowncast for BusyIndicator {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -261,19 +290,25 @@ impl Widget for BusyIndicator {
             let size = cx.theme.geometry.track_bar.bar_height * 2.0;
             let mut total_width = size;
             let mut height = size;
+
+            // Account for label height.
             if self.label.is_some() {
                 let font_size = cx.theme.typography.font_size;
                 let metrics = cx.text_engine.font_metrics(font_size);
                 let label_height = metrics.ascent + metrics.descent;
                 height = height.max(label_height);
             }
+
+            // Reserve the right-side label gap and measured width.
             if let Some(label_text) = &self.label {
                 let font_size = cx.theme.typography.font_size;
                 let (text_width, _) = cx.text_engine.measure(label_text, font_size);
                 total_width += geom.label_gap + text_width;
             }
+
             let width = total_width.min(constraints.max_width);
             let height = height.clamp(constraints.min_height, constraints.max_height);
+
             return LayoutResult::fit(Size::new(width, height));
         }
 
@@ -304,6 +339,7 @@ impl Widget for BusyIndicator {
 
         let width = total_width.min(constraints.max_width);
         let height = height.clamp(constraints.min_height, constraints.max_height);
+
         LayoutResult::fit(Size::new(width, height))
     }
 
