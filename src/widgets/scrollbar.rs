@@ -1,73 +1,44 @@
-// SPEC-HAL-086 Stage 8: Scrollbar widgets
-// SPEC-HAL-086 Stage 5: Fix drag jitter (captured geometry at drag start, unclamped output)
-// SPEC-HAL-086 Stage 10: Correct thumb→scroll mapping (no teleporting)
-// SPEC-HAL-110: Unified scrollbar layout and invariants
-//
-// ScrollbarV and ScrollbarH are scrollbar state containers that:
-// - Track visual state (Normal/Hovered/Pressed)
-// - Track drag state (dragging, drag_start values)
-// - Capture full track geometry at drag start for correct mapping
-// - Provide color selection based on state
-//
-// Geometry is computed on-demand via layout() - the single source of truth.
-// These are not standalone Widget implementations - they are owned by ScrollArea/TextArea.
-//
-// =============================================================================
-// SPEC-HAL-110 INVARIANTS
-// =============================================================================
-//
-// INV-L1: Local-Space Coordinates
-//   - layout() receives local-space widget_rect (origin = 0,0)
-//   - Caller is responsible for global translation after layout
-//   - Enforced via debug_assert in layout()
-//
-// INV-C1: Corner Exclusion
-//   If both scrollbars are visible, no hit-test or paint may occur inside
-//   the bottom-right intersection rectangle. Widgets enforce this by:
-//   - V scrollbar: track_limit = height - h_scrollbar_thickness
-//   - H scrollbar: track_limit = width - v_scrollbar_thickness
-//   Both ScrollArea and TextArea MUST implement this identically.
-//
-// INV-G2: Geometry Determinism
-//   layout() produces identical geometry for paint, hit-test, and hover.
-//   Same inputs always yield same ScrollbarLayout.
-//
-// INV-H1: Hit Expansion Direction
-//   - V scrollbar: hit_rect expands LEFT only (orthogonal to scroll)
-//   - H scrollbar: hit_rect expands UPWARD only (orthogonal to scroll)
-//
-// INV-H2: Hit Expansion Bounds
-//   Hit expansion never exceeds track_limit.
-//
-// INV-H3: Hit Expansion Corner Avoidance
-//   Hit expansion never overlaps corner-excluded area.
-//
-// =============================================================================
+//! Host-owned scrollbar geometry, visual flags and captured drag snapshots.
+//!
+//! [`ScrollbarV`] and [`ScrollbarH`] compute a shared [`ScrollbarLayout`] for
+//! painting, hover, hit testing and drag initiation. They are not standalone
+//! widgets or event routers. Hosts own actual pointer capture, axis exclusivity,
+//! visibility/reveal policy, coordinate conversion and accepted scroll mutation.
+//! Consumers include ScrollArea and TextArea as well as other embedded controls.
+//!
+//! Implemented SPEC-HAL-110 owns geometry parity (INV-G2), corner exclusion
+//! (INV-C1) and the binding container/viewport distinction in section 18. Supply a
+//! local-origin container rectangle and an already corner-excluded track limit;
+//! viewport extent is used only for the maximum scroll calculation.
+//!
+//! SPEC-HAL-086 retains its explicit partial-implementation limits; these models
+//! do not establish its planned physics or other host behavior. SPEC-HAL-096D is
+//! Draft, not adopted authority. Cached configuration and hit expansion below
+//! describe the installed implementation; theme synchronization belongs to hosts.
 
 use crate::core::{math::RectF, paint::Color, theme::ColorSpec};
 
-// =============================================================================
-// SPEC-HAL-086 Stage 10: Correct thumb→scroll mapping helpers
-// =============================================================================
-
-/// Map a vertical scrollbar drag to content scroll offset.
+/// Maps a vertical pointer displacement to a candidate content scroll offset.
 ///
-/// SPEC-HAL-086 Stage 10: This formula ensures:
-/// - Thumb movement is strictly proportional to pointer delta
-/// - No jump when first clicking the thumb
-/// - Proper clamping via travel and max_scroll
+/// Uses the captured starting scroll fraction to locate the starting thumb,
+/// adds the pointer delta, clamps that thumb position to its travel, then maps
+/// the fraction back to scroll. This reads values only; the host admits and
+/// applies the resulting offset.
 ///
 /// # Arguments
-/// - `pointer_y`: Current global pointer Y
-/// - `drag_start_pointer`: Global Y at begin_drag()
-/// - `drag_start_scroll`: Scroll offset at begin_drag()
-/// - `track_top`: Top of the gutter (global coords)
-/// - `track_bottom`: Bottom of the gutter (global coords)
-/// - `thumb_len`: Height of the thumb in pixels
-/// - `max_scroll`: Maximum scroll offset (content_height - viewport_height)
+///
+/// - `pointer_y`: current global logical Y coordinate.
+/// - `drag_start_pointer`: global logical Y captured at drag start.
+/// - `drag_start_scroll`: content offset captured at drag start.
+/// - `track_top`, `track_bottom`: captured global logical track endpoints.
+/// - `thumb_len`: captured logical thumb height in that coordinate basis.
+/// - `max_scroll`: captured maximum content offset.
 ///
 /// # Returns
-/// Content scroll offset in [0, max_scroll]
+///
+/// Zero if available thumb travel or `max_scroll` is nonpositive. For ordinary
+/// finite valid inputs, returns the clamped mapping in `[0, max_scroll]`.
+/// There is no general validation or recovery contract for invalid/NaN geometry.
 pub fn thumb_drag_to_scroll_y(
     pointer_y: f32,
     drag_start_pointer: f32,
@@ -80,31 +51,38 @@ pub fn thumb_drag_to_scroll_y(
     let track_len = (track_bottom - track_top).max(0.0);
     let travel = (track_len - thumb_len).max(0.0);
 
-    // Nothing to scroll or thumb can't move → pinned at 0
+    // Nonpositive travel or scroll range uses the existing zero-result path.
     if travel <= 0.0 || max_scroll <= 0.0 {
         return 0.0;
     }
 
-    // Where was the thumb at drag start?
+    // Recover the thumb position from the captured starting scroll fraction.
     let start_thumb_top = track_top + (drag_start_scroll / max_scroll) * travel;
 
-    // Move thumb by the same delta as the pointer
+    // Apply pointer displacement in the same captured coordinate basis.
     let delta_pixels = pointer_y - drag_start_pointer;
     let new_thumb_top_unclamped = start_thumb_top + delta_pixels;
 
-    // Clamp thumb to valid range
+    // Bound the thumb before converting its travel fraction back to scroll.
     let min_thumb_top = track_top;
     let max_thumb_top = track_top + travel;
     let new_thumb_top = new_thumb_top_unclamped.clamp(min_thumb_top, max_thumb_top);
 
-    // Convert back to scroll offset
+    // The host, not this calculation, applies the candidate content offset.
     let thumb_frac = (new_thumb_top - track_top) / travel;
     thumb_frac * max_scroll
 }
 
-/// Map a horizontal scrollbar drag to content scroll offset.
+/// Maps a horizontal pointer displacement to a candidate content scroll offset.
 ///
-/// SPEC-HAL-086 Stage 10: See `thumb_drag_to_scroll_y()` for details.
+/// The X-axis counterpart of [`thumb_drag_to_scroll_y`]. `pointer_x`,
+/// `drag_start_pointer`, `track_left` and `track_right` share global logical X
+/// coordinates; `thumb_len` is the captured logical width. Starting scroll and
+/// `max_scroll` are captured content offsets, not current host mutations.
+///
+/// Nonpositive thumb travel or `max_scroll` returns zero. Ordinary finite valid
+/// geometry uses the same clamped thumb-fraction mapping; invalid/NaN geometry is
+/// not validated here. The function neither captures input nor applies scrolling.
 pub fn thumb_drag_to_scroll_x(
     pointer_x: f32,
     drag_start_pointer: f32,
@@ -117,6 +95,7 @@ pub fn thumb_drag_to_scroll_x(
     let track_len = (track_right - track_left).max(0.0);
     let travel = (track_len - thumb_len).max(0.0);
 
+    // Preserve the same nonpositive-travel/range result as the vertical helper.
     if travel <= 0.0 || max_scroll <= 0.0 {
         return 0.0;
     }
@@ -133,87 +112,86 @@ pub fn thumb_drag_to_scroll_x(
     thumb_frac * max_scroll
 }
 
-/// Scrollbar visual state machine
+/// Host-selected thumb color state, not an automatic interaction state machine.
+///
+/// Public model fields can be assigned independently. Routing, hover eligibility
+/// and actual capture remain with the host. The default is [`Self::Normal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScrollbarState {
+    /// Default resting state, selecting the normal thumb color.
     #[default]
     Normal,
+
+    /// Host-projected hover state, selecting the hover thumb color.
     Hovered,
+
+    /// Drag/press visual state, currently selecting the same color as Hovered.
     Pressed,
 }
 
-/// Shared scrollbar configuration
+/// Cached geometry and thumb-paint parameters supplied to scrollbar models.
+///
+/// Defaults are observable values: thickness 10, minimum thumb preference 22,
+/// corner radius 5 and hit expansion 6, all in logical units. They are not inert
+/// placeholders. Hosts may synchronize theme values; neither this value nor an
+/// axis model performs that synchronization or validates public field writes.
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarConfig {
-    /// Width of the scrollbar track (vertical) or height (horizontal)
-    pub thickness:      f32,
-    /// Minimum thumb size (never smaller than this)
+    /// Logical track width for vertical layout or height for horizontal layout.
+    /// Defaults to 10.
+    pub thickness: f32,
+
+    /// Logical lower thumb-size preference, subsequently capped by track length.
+    /// Defaults to 22; a shorter track can produce a smaller thumb.
     pub min_thumb_size: f32,
-    /// Corner radius for rounded thumb
-    pub corner_radius:  f32,
-    /// Extra hit area expansion (makes scrollbar easier to click)
-    /// The hit area extends this many pixels beyond the visual track
-    pub hit_expansion:  f32,
+
+    /// Logical thumb corner radius for host painting, defaulting to 5.
+    /// Axis layout calculations do not apply this paint parameter.
+    pub corner_radius: f32,
+
+    /// Logical hit-only expansion to the left for V or upward for H, defaulting to 6.
+    /// It does not extend the track length or enter thumb/scroll calculations.
+    pub hit_expansion: f32,
 }
 
-// =============================================================================
-// SPEC-HAL-096D: Scrollbar Hit Expansion Invariants
-// =============================================================================
-//
-// INV-SCROLLBAR-HIT-1: Hit expansion authority
-//   Scrollbar hit expansion is read ONLY from `ScrollbarConfig.hit_expansion`.
-//   No hardcoded literals allowed at consumption sites.
-//
-// INV-SCROLLBAR-HIT-2: Hit expansion scope
-//   Hit expansion affects ONLY hit-testing (pointer targeting).
-//   Must NEVER affect:
-//     - layout constraints or sizing
-//     - paint geometry (visual bounds)
-//     - scroll offsets or math
-//     - visibility logic
-//
-// INV-SCROLLBAR-HIT-3: Theme sync location
-//   Theme values must be synced ONLY in layout() (canonical sync point).
-//   Event handlers and paint code must NEVER read theme directly.
-//   They consume only from cached config values.
-//
-// =============================================================================
-
 impl Default for ScrollbarConfig {
+    /// Returns thickness 10, minimum thumb preference 22, radius 5 and hit expansion 6.
+    ///
+    /// These values are immediately available to callers; no theme sync is implied.
     fn default() -> Self {
         Self {
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme.scrollbar_geom in layout()
             thickness:      10.0,
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme.scrollbar_geom in layout()
             min_thumb_size: 22.0,
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme.scrollbar_geom in layout()
             corner_radius:  5.0,
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme.scrollbar_geom in layout()
             hit_expansion:  6.0,
         }
     }
 }
 
-// =============================================================================
-// SPEC-HAL-110: Unified Scrollbar Layout (single source of truth)
-// =============================================================================
-
-/// Unified scrollbar layout - single source of truth for paint, hit-test, hover, drag.
+/// Shared track, thumb and hit geometry returned by the axis layout calculations.
 ///
-/// SPEC-HAL-110 INV-G2: Paint = Hit-Test Geometry.
-/// This struct is computed once and used for ALL scrollbar operations.
-/// No independent geometry calculations allowed anywhere else.
+/// Hosts use this bundle consistently for paint, hover, hit testing and drag
+/// initiation under SPEC-HAL-110 INV-G2. The hit rectangle can be wider/taller
+/// orthogonally than the visual track. Corner exclusion comes from the caller's
+/// `track_limit`; it is not inferred from other scrollbar state.
+///
+/// Rectangles start in container-local coordinates. Public field mutation is not
+/// validated or propagated to a tree, and this value does not cache or recompute
+/// itself when host geometry changes.
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarLayout {
-    /// Track rectangle (full scrollbar area, already accounts for corner exclusion)
-    pub track:    RectF,
-    /// Thumb rectangle (draggable portion)
-    pub thumb:    RectF,
-    /// Hit rect for pointer detection (may be expanded for easier clicking)
+    /// Visual track rectangle using the caller's already corner-excluded length.
+    pub track: RectF,
+
+    /// Visual thumb rectangle in the same coordinate basis as the track.
+    pub thumb: RectF,
+
+    /// Track-length pointer region with the configured orthogonal hit expansion.
     pub hit_rect: RectF,
 }
 
 impl ScrollbarLayout {
+    /// Translates all three rectangles together without changing their extents.
     pub(super) fn translated(self, x: f32, y: f32) -> Self {
         Self {
             track:    self.track.translate(x, y),
@@ -223,38 +201,56 @@ impl ScrollbarLayout {
     }
 }
 
+/// Shared host-policy hold interval in seconds; axis models schedule no timer.
 pub(super) const OVERLAY_SCROLLBAR_HIDE_DELAY_SECS: f32 = 1.5;
 
-/// Vertical scrollbar state
+/// Host-owned vertical scrollbar geometry and drag snapshot.
+///
+/// This is not a Widget or input/capture owner. Public flags and snapshot fields
+/// are independent raw state; hosts enforce routing, axis exclusivity, visibility
+/// and accepted scroll mutation. [`Self::layout`] reads cached configuration, and
+/// [`Self::update_drag`] uses the stored snapshot rather than recomputing layout.
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarV {
-    /// Current visual state
-    pub state:             ScrollbarState,
-    /// Whether thumb is being dragged
-    pub dragging:          bool,
-    /// Drag start position (Y coordinate, global)
-    pub drag_start_y:      f32,
-    /// Scroll offset at drag start
+    /// Host-selected visual color state; independent public writes are permitted.
+    pub state: ScrollbarState,
+
+    /// Model drag flag, not proof of actual pointer capture or axis exclusivity.
+    pub dragging: bool,
+
+    /// Global logical pointer Y stored by begin_drag, initially zero.
+    pub drag_start_y: f32,
+
+    /// Stored starting content offset, initially zero; returned unchanged if inactive.
     pub drag_start_scroll: f32,
-    /// SPEC-HAL-086 Stage 10: Track top (global coords) at drag start
-    pub drag_track_top:    f32,
-    /// SPEC-HAL-086 Stage 10: Track bottom (global coords) at drag start
+
+    /// Captured global logical track top, initially zero.
+    pub drag_track_top: f32,
+
+    /// Captured global logical track bottom, initially zero.
     pub drag_track_bottom: f32,
-    /// SPEC-HAL-086 Stage 10: Thumb height at drag start
-    pub drag_thumb_len:    f32,
-    /// SPEC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
-    pub drag_max_scroll:   f32,
-    /// Configuration
-    pub config:            ScrollbarConfig,
+
+    /// Captured logical thumb height, initially zero.
+    pub drag_thumb_len: f32,
+
+    /// Captured maximum content scroll, initially zero; not refreshed during update_drag.
+    pub drag_max_scroll: f32,
+
+    /// Cached geometry/paint parameters, initially ScrollbarConfig::default().
+    pub config: ScrollbarConfig,
 }
 
 impl Default for ScrollbarV {
+    /// Delegates to [`Self::new`]: Normal, not dragging, zero snapshot and default config.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl ScrollbarV {
+    /// Creates Normal visual state, an inactive zeroed drag snapshot and default config.
+    ///
+    /// This performs no theme synchronization, visibility decision or input capture.
     pub fn new() -> Self {
         Self {
             state:             ScrollbarState::Normal,
@@ -269,26 +265,25 @@ impl ScrollbarV {
         }
     }
 
-    /// SPEC-HAL-110: Unified layout computation.
+    /// Computes vertical track, thumb and expanded hit geometry from the container.
     ///
-    /// Single source of truth for paint, hit-test, hover, and drag initiation.
-    /// `track_limit` already accounts for gutter reservation and corner exclusion.
+    /// `widget_rect` is the full container in local coordinates with origin `(0, 0)`,
+    /// debug-asserted here. The host supplies `track_limit` after opposite-gutter
+    /// corner exclusion and performs any global translation afterward. `viewport`
+    /// is used only for `(content - viewport).max(0.0)`, never track positioning.
+    /// `content` is full content height, `viewport` the visible content height and
+    /// `scroll` the current vertical content offset, all in logical units.
     ///
-    /// # Coordinate Invariant (INV-L1)
+    /// Thumb length uses `track_limit / content` when content is positive, then the
+    /// configured minimum preference capped by track length. Scroll placement uses
+    /// the current clamped scroll fraction for ordinary finite valid inputs. The
+    /// hit rectangle expands left only, retaining the supplied track height.
     ///
-    /// - `widget_rect` is always local-space (origin = 0,0)
-    /// - `layout()` never receives global coordinates
-    /// - Caller is responsible for global translation after layout
-    ///
-    /// # Arguments
-    /// - `widget_rect`: Full widget rectangle (local-space, origin at 0,0)
-    /// - `track_limit`: Track height limit (widget_rect.height minus h_scrollbar if both visible)
-    /// - `content`: Total content height
-    /// - `viewport`: Visible viewport height (used for max_scroll calculation)
-    /// - `scroll`: Current scroll offset
+    /// This reads cached config and returns values only; it performs no theme sync,
+    /// visibility/capture admission or general invalid-geometry validation.
     #[must_use = "ScrollbarLayout must be used for render and hit-testing"]
     pub fn layout(&self, widget_rect: RectF, track_limit: f32, content: f32, viewport: f32, scroll: f32) -> ScrollbarLayout {
-        // INV-L1: widget_rect must be local-space (origin at 0,0)
+        // Check the existing container-local origin requirement in debug builds.
         debug_assert!(
             widget_rect.x == 0.0 && widget_rect.y == 0.0,
             "ScrollbarV::layout() requires local-space widget_rect (origin 0,0), got ({}, {})",
@@ -299,41 +294,35 @@ impl ScrollbarV {
         let thickness = self.config.thickness;
         let max_scroll = (content - viewport).max(0.0);
 
-        // Track positioned at right edge of widget, height limited by track_limit
+        // The container's right edge anchors the already corner-excluded track.
         let track = RectF::new(widget_rect.x + widget_rect.width - thickness, widget_rect.y, thickness, track_limit);
 
-        // Thumb height proportional to track/content ratio (like the old geometry() method)
+        // Natural thumb length uses track/content, then the minimum preference and cap.
         let ratio = if content > 0.0 { (track_limit / content).min(1.0) } else { 1.0 };
         let thumb_height = (track_limit * ratio).max(self.config.min_thumb_size).min(track_limit);
 
-        // Thumb Y position based on scroll position
-        // FIX C2: Clamp scroll_ratio to [0, 1] to prevent thumb overdraw.
-        // Without clamping, transient scroll > max_scroll causes thumb to escape track.
+        // Map the current clamped scroll fraction onto available thumb travel.
         let available_track = track_limit - thumb_height;
         let scroll_ratio = if max_scroll > 0.0 { (scroll / max_scroll).clamp(0.0, 1.0) } else { 0.0 };
         let thumb_y = widget_rect.y + available_track * scroll_ratio;
 
         let thumb = RectF::new(track.x, thumb_y, thickness, thumb_height);
 
-        // Hit rect extends to the left for easier clicking
+        // Expand left orthogonally; retain track_limit along the scroll axis.
         let expansion = self.config.hit_expansion;
         let hit_rect = RectF::new(widget_rect.x + widget_rect.width - thickness - expansion, widget_rect.y, thickness + expansion, track_limit);
 
         ScrollbarLayout { track, thumb, hit_rect }
     }
 
-    /// Begin drag operation
+    /// Stores the complete supplied start snapshot and sets dragging/Pressed.
     ///
-    /// SPEC-HAL-086 Stage 10: Captures full track geometry at drag start
-    /// for correct thumb→scroll mapping throughout the drag session.
+    /// `y`, `track_top` and `track_bottom` use global logical Y coordinates;
+    /// `thumb_len` is the logical height. Starting content offset and maximum
+    /// scroll are copied verbatim along with those coordinates.
     ///
-    /// # Arguments
-    /// - `y`: Global pointer Y at mouse down
-    /// - `current_scroll`: Scroll offset at mouse down
-    /// - `track_top`: Top of track in global coords
-    /// - `track_bottom`: Bottom of track in global coords
-    /// - `thumb_len`: Thumb height in pixels
-    /// - `max_scroll`: Maximum scroll offset
+    /// There is no hit/availability/exclusivity guard or clamping. This neither
+    /// captures the real pointer nor applies scroll; the host owns those effects.
     pub fn begin_drag(&mut self, y: f32, current_scroll: f32, track_top: f32, track_bottom: f32, thumb_len: f32, max_scroll: f32) {
         self.dragging = true;
         self.drag_start_y = y;
@@ -345,17 +334,11 @@ impl ScrollbarV {
         self.state = ScrollbarState::Pressed;
     }
 
-    /// Update drag and return new scroll offset
+    /// Returns a candidate offset from the stored snapshot and current global Y.
     ///
-    /// SPEC-HAL-086 Stage 10: Uses correct thumb→scroll mapping formula.
-    /// Thumb movement is strictly proportional to pointer delta.
-    /// Returns clamped value in [0, max_scroll].
-    ///
-    /// # Arguments
-    /// - `current_y`: Current pointer Y position (global coordinates)
-    ///
-    /// # Returns
-    /// New scroll offset based on drag delta, clamped to [0, max_scroll]
+    /// While dragging, delegates to [`thumb_drag_to_scroll_y`]. Otherwise returns
+    /// `drag_start_scroll` unchanged, without clamping. No fields, host scroll
+    /// state or current layout are updated by this calculation.
     pub fn update_drag(&self, current_y: f32) -> f32 {
         if !self.dragging {
             return self.drag_start_scroll;
@@ -372,14 +355,17 @@ impl ScrollbarV {
         )
     }
 
-    /// End drag operation
+    /// Clears dragging and selects Normal, retaining every captured drag value.
+    ///
+    /// This does not release actual pointer capture, change scroll or request a frame.
     pub fn end_drag(&mut self) {
         self.dragging = false;
         self.state = ScrollbarState::Normal;
     }
 
-    /// Get thumb color based on current state.
-    /// Colors are read from theme's ColorSpec (single source of truth).
+    /// Selects from the caller's palette without changing state or cached config.
+    ///
+    /// Normal uses the normal thumb color; both Hovered and Pressed use hover color.
     pub fn thumb_color(&self, colors: &ColorSpec) -> Color {
         match self.state {
             ScrollbarState::Normal => colors.scrollbars.thumb,
@@ -388,42 +374,60 @@ impl ScrollbarV {
         }
     }
 
-    /// Check if scrollbar should be visible (content overflows viewport)
+    /// Tests only `content_height > viewport_height`.
+    ///
+    /// This is not the host's complete enable/reveal/opacity or input-availability policy.
     pub fn is_visible(&self, content_height: f32, viewport_height: f32) -> bool {
         content_height > viewport_height
     }
 }
 
-/// Horizontal scrollbar state
+/// Host-owned horizontal scrollbar geometry and drag snapshot.
+///
+/// The X-axis counterpart of [`ScrollbarV`], with the same independent public
+/// fields and host-owned routing/capture/visibility/scroll boundaries. It does
+/// not coordinate exclusivity with another axis or synchronize theme values.
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarH {
-    /// Current visual state
-    pub state:             ScrollbarState,
-    /// Whether thumb is being dragged
-    pub dragging:          bool,
-    /// Drag start position (X coordinate, global)
-    pub drag_start_x:      f32,
-    /// Scroll offset at drag start
+    /// Host-selected visual color state, independent of other public flags.
+    pub state: ScrollbarState,
+
+    /// Model drag flag, not proof of actual pointer capture or axis exclusivity.
+    pub dragging: bool,
+
+    /// Global logical pointer X stored by begin_drag, initially zero.
+    pub drag_start_x: f32,
+
+    /// Stored starting content offset, initially zero; returned unchanged if inactive.
     pub drag_start_scroll: f32,
-    /// SPEC-HAL-086 Stage 10: Track left (global coords) at drag start
-    pub drag_track_left:   f32,
-    /// SPEC-HAL-086 Stage 10: Track right (global coords) at drag start
-    pub drag_track_right:  f32,
-    /// SPEC-HAL-086 Stage 10: Thumb width at drag start
-    pub drag_thumb_len:    f32,
-    /// SPEC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
-    pub drag_max_scroll:   f32,
-    /// Configuration
-    pub config:            ScrollbarConfig,
+
+    /// Captured global logical track left, initially zero.
+    pub drag_track_left: f32,
+
+    /// Captured global logical track right, initially zero.
+    pub drag_track_right: f32,
+
+    /// Captured logical thumb width, initially zero.
+    pub drag_thumb_len: f32,
+
+    /// Captured maximum content scroll, initially zero; not refreshed during update_drag.
+    pub drag_max_scroll: f32,
+
+    /// Cached geometry/paint parameters, initially ScrollbarConfig::default().
+    pub config: ScrollbarConfig,
 }
 
 impl Default for ScrollbarH {
+    /// Delegates to [`Self::new`]: Normal, not dragging, zero snapshot and default config.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl ScrollbarH {
+    /// Creates Normal visual state, an inactive zeroed drag snapshot and default config.
+    ///
+    /// This performs no theme synchronization, visibility decision or input capture.
     pub fn new() -> Self {
         Self {
             state:             ScrollbarState::Normal,
@@ -438,26 +442,24 @@ impl ScrollbarH {
         }
     }
 
-    /// SPEC-HAL-110: Unified layout computation.
+    /// Computes horizontal track, thumb and expanded hit geometry from the container.
     ///
-    /// Single source of truth for paint, hit-test, hover, and drag initiation.
-    /// `track_limit` already accounts for gutter reservation and corner exclusion.
+    /// `widget_rect` is the full local-origin container, debug-asserted here.
+    /// The host supplies `track_limit` after opposite-gutter corner exclusion and
+    /// converts coordinates when needed. `viewport` affects only maximum scroll.
+    /// `content` and `viewport` are full and visible content widths; `scroll` is
+    /// the current horizontal content offset, all in logical units.
     ///
-    /// # Coordinate Invariant (INV-L1)
+    /// Thumb width uses `track_limit / content` for positive content, followed by
+    /// the configured minimum preference capped by track length. Ordinary finite
+    /// valid inputs use the current clamped scroll fraction. Hit expansion is
+    /// upward only; the hit rectangle retains the supplied track width.
     ///
-    /// - `widget_rect` is always local-space (origin = 0,0)
-    /// - `layout()` never receives global coordinates
-    /// - Caller is responsible for global translation after layout
-    ///
-    /// # Arguments
-    /// - `widget_rect`: Full widget rectangle (local-space, origin at 0,0)
-    /// - `track_limit`: Track width limit (widget_rect.width minus v_scrollbar if both visible)
-    /// - `content`: Total content width
-    /// - `viewport`: Visible viewport width (used for max_scroll calculation)
-    /// - `scroll`: Current scroll offset
+    /// This reads cached config without theme synchronization, host admission or
+    /// general invalid-geometry validation and performs no scroll mutation.
     #[must_use = "ScrollbarLayout must be used for render and hit-testing"]
     pub fn layout(&self, widget_rect: RectF, track_limit: f32, content: f32, viewport: f32, scroll: f32) -> ScrollbarLayout {
-        // INV-L1: widget_rect must be local-space (origin at 0,0)
+        // Check the existing container-local origin requirement in debug builds.
         debug_assert!(
             widget_rect.x == 0.0 && widget_rect.y == 0.0,
             "ScrollbarH::layout() requires local-space widget_rect (origin 0,0), got ({}, {})",
@@ -468,33 +470,33 @@ impl ScrollbarH {
         let thickness = self.config.thickness;
         let max_scroll = (content - viewport).max(0.0);
 
-        // Track positioned at bottom edge of widget, width limited by track_limit
+        // The container's bottom edge anchors the already corner-excluded track.
         let track = RectF::new(widget_rect.x, widget_rect.y + widget_rect.height - thickness, track_limit, thickness);
 
-        // Thumb width proportional to track/content ratio (like the old geometry() method)
+        // Natural thumb length uses track/content, then the minimum preference and cap.
         let ratio = if content > 0.0 { (track_limit / content).min(1.0) } else { 1.0 };
         let thumb_width = (track_limit * ratio).max(self.config.min_thumb_size).min(track_limit);
 
-        // Thumb X position based on scroll position
-        // FIX C2: Clamp scroll_ratio to [0, 1] to prevent thumb overdraw.
-        // Without clamping, transient scroll > max_scroll causes thumb to escape track.
+        // Map the current clamped scroll fraction onto available thumb travel.
         let available_track = track_limit - thumb_width;
         let scroll_ratio = if max_scroll > 0.0 { (scroll / max_scroll).clamp(0.0, 1.0) } else { 0.0 };
         let thumb_x = widget_rect.x + available_track * scroll_ratio;
 
         let thumb = RectF::new(thumb_x, track.y, thumb_width, thickness);
 
-        // Hit rect extends upward for easier clicking
+        // Expand upward orthogonally; retain track_limit along the scroll axis.
         let expansion = self.config.hit_expansion;
         let hit_rect = RectF::new(widget_rect.x, widget_rect.y + widget_rect.height - thickness - expansion, track_limit, thickness + expansion);
 
         ScrollbarLayout { track, thumb, hit_rect }
     }
 
-    /// Begin drag operation
+    /// Stores the complete supplied start snapshot and sets dragging/Pressed.
     ///
-    /// SPEC-HAL-086 Stage 10: Captures full track geometry at drag start
-    /// for correct thumb→scroll mapping throughout the drag session.
+    /// `x`, `track_left` and `track_right` are global logical X coordinates and
+    /// `thumb_len` is the logical width. Every argument is copied verbatim, with
+    /// no hit/availability/exclusivity guard, validation or clamp. Real capture
+    /// and accepted scroll mutation remain host-owned.
     pub fn begin_drag(&mut self, x: f32, current_scroll: f32, track_left: f32, track_right: f32, thumb_len: f32, max_scroll: f32) {
         self.dragging = true;
         self.drag_start_x = x;
@@ -506,11 +508,11 @@ impl ScrollbarH {
         self.state = ScrollbarState::Pressed;
     }
 
-    /// Update drag and return new scroll offset
+    /// Returns a candidate offset from the stored snapshot and current global X.
     ///
-    /// SPEC-HAL-086 Stage 10: Uses correct thumb→scroll mapping formula.
-    /// Thumb movement is strictly proportional to pointer delta.
-    /// Returns clamped value in [0, max_scroll].
+    /// While dragging, delegates to [`thumb_drag_to_scroll_x`]. Otherwise returns
+    /// `drag_start_scroll` unchanged, without clamping. It mutates neither fields
+    /// nor host scroll state and does not recompute the current layout.
     pub fn update_drag(&self, current_x: f32) -> f32 {
         if !self.dragging {
             return self.drag_start_scroll;
@@ -527,14 +529,17 @@ impl ScrollbarH {
         )
     }
 
-    /// End drag operation
+    /// Clears dragging and selects Normal, retaining every captured drag value.
+    ///
+    /// This does not release actual pointer capture, change scroll or request a frame.
     pub fn end_drag(&mut self) {
         self.dragging = false;
         self.state = ScrollbarState::Normal;
     }
 
-    /// Get thumb color based on current state.
-    /// Colors are read from theme's ColorSpec (single source of truth).
+    /// Selects normal color for Normal and hover color for both Hovered and Pressed.
+    ///
+    /// Reads the supplied palette only; it changes no state or cached configuration.
     pub fn thumb_color(&self, colors: &ColorSpec) -> Color {
         match self.state {
             ScrollbarState::Normal => colors.scrollbars.thumb,
@@ -543,12 +548,13 @@ impl ScrollbarH {
         }
     }
 
-    /// Check if scrollbar should be visible (content overflows viewport)
+    /// Tests only `content_width > viewport_width`.
+    ///
+    /// This does not implement host enablement, reveal/opacity or input availability.
     pub fn is_visible(&self, content_width: f32, viewport_width: f32) -> bool {
         content_width > viewport_width
     }
 }
 
-// =============================================================================
-// SPEC-HAL-110 Tests: Unified Scrollbar Layout
-// Tests moved to tests/SPEC/SPEC_hal_110_scrollbar_layout.rs (normative SPEC tests)
+// Geometry regression coverage is in tests/rfc_hal_110_scrollbar_layout.rs.
+// Test shorthand does not introduce or rename the governing SPEC's invariants.
