@@ -1,7 +1,9 @@
 //! SPEC-HAL-081B: Render Target Types for Multi-Surface Rendering
 //!
-//! This module provides the types needed to support rendering to multiple
-//! compositor surfaces. Each surface gets its own WGPU surface and configuration.
+//! Maps compositor identities to surface-backed targets or headless compile
+//! metadata. The registry stores supplied execution facts and bookkeeping
+//! reservations; configuration policy, native texture acquisition, and
+//! presentation retain their existing renderer/App owners.
 //!
 //! # Invariants (Hardened)
 //!
@@ -20,20 +22,37 @@ use crate::compositor::SurfaceId;
 use std::{cell::Cell, collections::HashMap};
 
 /// Acquisition and target failures reported by the renderer.
+///
+/// [`SurfaceBundle::get_current_texture`] maps the native Timeout, Occluded,
+/// Outdated, Lost, and Validation outcomes. The exported OutOfMemory and Other
+/// categories remain available but are not produced by that adapter.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RendererSurfaceError {
+    /// Native acquisition did not obtain the next frame before its timeout.
     #[error("A timeout was encountered while trying to acquire the next frame")]
     Timeout,
+
+    /// The native surface changed and its swapchain configuration needs updating.
     #[error("The underlying surface has changed, and therefore the swap chain must be updated")]
     Outdated,
+
+    /// The native swapchain was lost; recovery remains with the surface owner.
     #[error("The swap chain has been lost and needs to be recreated")]
     Lost,
+
+    /// Insufficient memory for frame allocation; not emitted by the current bundle adapter.
     #[error("There is no more memory left to allocate a new frame")]
     OutOfMemory,
+
+    /// Generic acquisition failure; not emitted by the current bundle adapter.
     #[error("Acquiring a texture failed with a generic error. Check error callbacks for more information")]
     Other,
+
+    /// The native surface is occluded and no texture was returned.
     #[error("The surface is occluded")]
     Occluded,
+
+    /// Native texture acquisition failed validation.
     #[error("Surface texture acquisition failed validation")]
     Validation,
 }
@@ -43,20 +62,29 @@ pub enum RendererSurfaceError {
 // ============================================================================
 
 /// Typed errors for RenderTargetRegistry operations.
+///
+/// Each `surface_id` payload is the requested compositor/registry identity,
+/// whether registered or missing, not a texture, window handle, or newly assigned ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenderTargetError {
     /// INV-RT-002: Attempted to register a SurfaceId that already exists.
     DuplicateRegistration { surface_id: SurfaceId },
+
     /// Target not found in registry.
     NotRegistered { surface_id: SurfaceId },
+
     /// INV-RT-006: Target is already acquired (double-acquire).
     AlreadyAcquired { surface_id: SurfaceId },
+
     /// INV-RT-009: Cannot unregister while target is acquired.
     UnregisterWhileAcquired { surface_id: SurfaceId },
+
     /// INV-RT-004: Cannot resize while target is acquired.
     ResizeWhileAcquired { surface_id: SurfaceId },
-    /// SPEC-HAL-024 E.5: the observed target extent has no configured output.
+
+    /// SPEC-HAL-024 E.5: observed extent is zero or differs from configured dimensions.
     InactiveTarget { surface_id: SurfaceId },
+
     /// Headless targets have no surface and cannot be acquired for presentation.
     HeadlessCannotAcquire { surface_id: SurfaceId },
 }
@@ -93,20 +121,20 @@ impl std::error::Error for RenderTargetError {}
 
 /// SPEC-HAL-081B: Render target keyed by compositor surface identity.
 ///
-/// This is the primary handle for identifying which surface to render to.
-/// It wraps the compositor's SurfaceId to establish the connection between
-/// compositor surfaces and renderer targets.
+/// The public tuple field is the compositor's [`SurfaceId`]. Copying or
+/// constructing this wrapper does not register or reserve a target, acquire a
+/// texture, or transfer GPU resource ownership.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RenderTarget(pub SurfaceId);
 
 impl RenderTarget {
-    /// Create a render target from a compositor SurfaceId.
+    /// Wraps an existing compositor identity without registering or acquiring it.
     #[inline]
     pub fn from_surface(id: SurfaceId) -> Self {
         Self(id)
     }
 
-    /// Get the underlying SurfaceId.
+    /// Returns the wrapped compositor identity.
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
         self.0
@@ -115,27 +143,27 @@ impl RenderTarget {
 
 /// SPEC-HAL-081B: Per-surface GPU state bundle.
 ///
-/// Contains the WGPU surface needed to render to a single target.
+/// Owns the supplied WGPU surface for a single target.
 /// Multiple SurfaceBundles can coexist, sharing the same Device and Queue.
 ///
 /// # Configuration Authority
 ///
-/// SurfaceBundle does NOT store SurfaceConfiguration. The renderer is the
-/// single authority for swapchain configuration. The registry applies
-/// configurations verbatim when instructed.
+/// The bundle stores no SurfaceConfiguration or configuration policy. The
+/// renderer supplies that policy; [`Self::configure`] passes its input verbatim.
 ///
 /// # Size Authority
 ///
-/// SurfaceBundle does NOT store logical/physical size or scale factor.
-/// Size data is compositor + renderer concern, not registry concern.
-/// The registry only stores what's needed for execution-time acquisition.
+/// The bundle stores no size or scale factor. The registry separately retains
+/// provided configured/observed physical extents and per-target ratio facts for
+/// execution. App/renderer owners supply those facts; storing them does not
+/// discover native metrics or select size/scale policy.
 pub struct SurfaceBundle {
-    /// The WGPU surface for this target.
+    /// Owned WGPU surface; access remains subject to the existing acquisition owner.
     pub surface: wgpu::Surface<'static>,
 }
 
 impl SurfaceBundle {
-    /// Create a new surface bundle.
+    /// Stores the supplied surface without configuring it or acquiring a texture.
     ///
     /// # Arguments
     ///
@@ -157,9 +185,12 @@ impl SurfaceBundle {
         self.surface.configure(device, config);
     }
 
-    /// Get the current texture for this frame.
+    /// Delegates native texture acquisition to the supplied WGPU surface.
     ///
-    /// Returns the acquired surface texture or a surface error.
+    /// Both Success and Suboptimal return their texture. Timeout, Occluded,
+    /// Outdated, Lost, and Validation map to [`RendererSurfaceError`]; this
+    /// adapter does not produce its OutOfMemory or Other variants. No registry
+    /// reservation, configure, retry, or presentation occurs in this method.
     pub fn get_current_texture(&self) -> Result<wgpu::SurfaceTexture, RendererSurfaceError> {
         use wgpu::CurrentSurfaceTexture;
         match self.surface.get_current_texture() {
@@ -179,25 +210,29 @@ impl SurfaceBundle {
 
 /// Per-target entry in the registry.
 ///
-/// Contains the GPU surface bundle, acquisition state, and configured size.
-/// Acquisition state is per-entry, not global.
+/// Stores surface/headless backing, a per-entry reservation, supplied size
+/// facts, and a per-target ratio. These facts do not establish native visibility,
+/// texture readiness, or configuration policy.
 pub(crate) struct RenderTargetEntry {
     /// Surface or headless backing.
-    kind:                          RenderTargetKind,
-    /// Whether this target is currently acquired.
-    /// Uses Cell for interior mutability (guard drops can release).
-    acquired:                      Cell<bool>,
-    /// INV-SCISSOR-001: Authoritative configured size in physical pixels.
-    /// This is the exact (width, height) last passed to Surface::configure().
-    /// Updated ONLY in configure(). Uses Cell for interior mutability.
+    kind: RenderTargetKind,
+
+    /// Registry reservation flag, not proof of an outstanding native texture.
+    /// Cell permits normal guard Drop to release this bookkeeping reservation.
+    acquired: Cell<bool>,
+
+    /// INV-SCISSOR-001: Supplied initial configuration extent or last configure dimensions.
+    /// Stored as physical `(width, height)` pixels for either backing, including
+    /// headless metadata. After registration, configure is its only writer.
     pub(crate) configured_size_px: Cell<(u32, u32)>,
+
     /// Current App-observed extent, including zero-area inactivity. This does not
-    /// overwrite the last nonzero GPU configuration or change compositor visibility.
-    observed_size_px:              Cell<(u32, u32)>,
-    /// INV-SCALE-001: Per-target scale factor (DPI scaling).
-    /// Each target can have a different scale factor (multi-DPI monitors).
-    /// Uses Cell for interior mutability.
-    scale_factor:                  Cell<f32>,
+    /// overwrite the stored configuration or change compositor visibility.
+    observed_size_px: Cell<(u32, u32)>,
+
+    /// INV-SCALE-001: Provided per-target scale ratio, stored without a native query.
+    /// Cell permits the existing checked metadata update; targets may differ.
+    scale_factor: Cell<f32>,
 }
 
 impl RenderTargetEntry {
@@ -226,14 +261,15 @@ impl RenderTargetEntry {
 pub(crate) enum RenderTargetKind {
     /// Surface-backed target for windowed rendering.
     Surface(SurfaceBundle),
+
     /// Headless target (compile-phase queries only, no surface for presentation).
     Headless,
 }
 
 /// SPEC-HAL-081B: Registry of render targets (hardened).
 ///
-/// Maps compositor SurfaceIds to their corresponding GPU surface bundles.
-/// This is the central registry for all active render targets.
+/// Maps compositor SurfaceIds to surface-backed entries or headless metadata.
+/// Registration and bookkeeping acquisition do not acquire a native texture.
 ///
 /// # Invariants (Hardened)
 ///
@@ -244,15 +280,19 @@ pub(crate) enum RenderTargetKind {
 ///
 /// # State Model
 ///
-/// Acquisition state is per-target (stored in RenderTargetEntry), not global.
-/// No allocations occur during acquire/release/iteration.
+/// Reservation state is per-target, not global. Configured/observed extents and
+/// scale ratios are supplied execution facts, not native discovery or policy.
+/// [`Self::iter`] and [`Self::iter_mut`] expose unreserved surface-backed entries;
+/// [`Self::iter_all`] is a distinct read-only inventory including reservations.
+/// None of these views grants permission to bypass the existing acquisition path.
+/// [`Default`] creates the same empty registry as [`Self::new`].
 pub struct RenderTargetRegistry {
     /// Map from SurfaceId to RenderTargetEntry (unified: surface-backed or headless).
     targets: HashMap<SurfaceId, RenderTargetEntry>,
 }
 
 impl RenderTargetRegistry {
-    /// Create a new empty registry.
+    /// Creates an empty registry without surfaces or target reservations.
     pub fn new() -> Self {
         Self { targets: HashMap::new() }
     }
@@ -263,8 +303,11 @@ impl RenderTargetRegistry {
     ///
     /// * `id` - The compositor SurfaceId for this target
     /// * `bundle` - The GPU surface bundle
-    /// * `configured_size` - Initial physical size (width, height) from Surface::configure()
-    /// * `scale_factor` - INV-SCALE-001: Per-target scale factor (DPI scaling)
+    /// * `configured_size` - Provided initial physical `(width, height)` configuration extent
+    /// * `scale_factor` - INV-SCALE-001: Provided per-target scale ratio
+    ///
+    /// Both size facts start at `configured_size`. This stores the bundle and
+    /// supplied metadata without configuring its surface or acquiring a texture.
     ///
     /// # Returns
     ///
@@ -274,20 +317,26 @@ impl RenderTargetRegistry {
         if self.targets.contains_key(&id) {
             return Err(RenderTargetError::DuplicateRegistration { surface_id: id });
         }
+
         self.targets.insert(id, RenderTargetEntry::new(bundle, configured_size, scale_factor));
+
         Ok(())
     }
 
-    /// Register a headless render target (no wgpu::Surface).
+    /// Registers metadata-only backing for compile-phase queries, without a native surface.
     ///
-    /// Provides `configured_size_px` and `scale_factor` for compile-phase queries
-    /// without requiring a real window or surface. Used for headless/test scenarios
-    /// where compile_multi must run but render_multi is never called.
+    /// Both configured/observed size facts start at the supplied physical extent;
+    /// the provided scale ratio is stored unchanged. Registration acquires no
+    /// texture. Headless targets cannot be acquired for presentation.
+    ///
+    /// Returns [`RenderTargetError::DuplicateRegistration`] if `id` is registered.
     pub fn register_headless(&mut self, id: SurfaceId, configured_size: (u32, u32), scale_factor: f32) -> Result<(), RenderTargetError> {
         if self.targets.contains_key(&id) {
             return Err(RenderTargetError::DuplicateRegistration { surface_id: id });
         }
+
         self.targets.insert(id, RenderTargetEntry::new_headless(configured_size, scale_factor));
+
         Ok(())
     }
 
@@ -313,6 +362,7 @@ impl RenderTargetRegistry {
 
         // Remove atomically (INV-RT-003) - entry exists, not acquired
         let entry = self.targets.remove(&id).expect("entry exists");
+
         match entry.kind {
             RenderTargetKind::Surface(bundle) => Ok(Some(bundle)),
             RenderTargetKind::Headless => Ok(None),
@@ -324,13 +374,17 @@ impl RenderTargetRegistry {
     /// The registry applies configurations verbatim. The renderer is the
     /// single authority for swapchain policy.
     ///
-    /// INV-SCISSOR-001: Updates the stored configured_size_px to match the
-    /// config dimensions. This is the ONLY place where configured_size_px
-    /// is updated after registration.
+    /// INV-SCISSOR-001: Stores config dimensions in both configured and observed
+    /// size cells before the optional native call. This is the only configured-size
+    /// writer after registration. Surface-backed entries then receive the supplied
+    /// config verbatim; headless entries update metadata only.
+    ///
+    /// Metadata is not rolled back if native configuration fails. No scale update,
+    /// extra validation, application wake, or atomic native-success guarantee is added.
     ///
     /// # Returns
     ///
-    /// * `Ok(())` - Target configured successfully
+    /// * `Ok(())` - Metadata updated and any surface configure call returned
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(ResizeWhileAcquired)` - Target is currently acquired
     pub fn configure(&self, id: SurfaceId, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Result<(), RenderTargetError> {
@@ -341,26 +395,39 @@ impl RenderTargetRegistry {
             return Err(RenderTargetError::ResizeWhileAcquired { surface_id: id });
         }
 
-        // INV-SCISSOR-001: Update authoritative configured size BEFORE calling configure.
-        // This ensures the stored size always matches what Surface::configure() receives.
+        // INV-SCISSOR-001: Store execution extents before the optional native apply.
+        // Headless entries receive the same metadata update without a surface call.
         entry.configured_size_px.set((config.width, config.height));
         entry.observed_size_px.set((config.width, config.height));
 
         if let RenderTargetKind::Surface(bundle) = &entry.kind {
             bundle.configure(device, config);
         }
+
         Ok(())
     }
 
+    /// Stores the supplied current observed physical extent, including zero.
+    ///
+    /// Does not configure a surface, overwrite configured dimensions, change
+    /// compositor visibility, or schedule work. Returns NotRegistered when
+    /// missing, then ResizeWhileAcquired if the entry is reserved.
     pub(crate) fn observe_size_px(&self, id: SurfaceId, size: (u32, u32)) -> Result<(), RenderTargetError> {
         let entry = self.targets.get(&id).ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+
         if entry.acquired.get() {
             return Err(RenderTargetError::ResizeWhileAcquired { surface_id: id });
         }
+
         entry.observed_size_px.set(size);
+
         Ok(())
     }
 
+    /// Tests registration and a nonzero observed extent equal to configured dimensions.
+    ///
+    /// Returns false when missing or mismatched/zero. This does not inspect
+    /// native visibility, backing kind, reservation state, or queue readiness.
     pub(crate) fn has_active_extent(&self, id: SurfaceId) -> bool {
         self.targets.get(&id).is_some_and(|entry| {
             let size = entry.observed_size_px.get();
@@ -368,15 +435,22 @@ impl RenderTargetRegistry {
         })
     }
 
-    /// INV-RT-005/006: Acquire a target for rendering.
+    /// INV-RT-005/006: Reserves a surface-backed entry for the existing render path.
     ///
-    /// Returns an RAII guard that releases the target when dropped.
+    /// Returns a guard whose normal Drop releases the registry reservation.
+    /// This does not acquire a native texture, configure/resize the surface, or
+    /// present output; native acquisition is a later guard method. The observed
+    /// extent must be nonzero and exactly equal the stored configured extent.
     ///
     /// # Returns
     ///
-    /// * `Ok(guard)` - Target acquired, guard provides access
+    /// * `Ok(guard)` - Entry reserved, guard provides access
+    ///
+    /// Failures are checked in this order:
     /// * `Err(NotRegistered)` - SurfaceId not found
-    /// * `Err(AlreadyAcquired)` - Target is already acquired (double-acquire)
+    /// * `Err(HeadlessCannotAcquire)` - Entry has no presentation surface
+    /// * `Err(AlreadyAcquired)` - Entry is already reserved (double-acquire)
+    /// * `Err(InactiveTarget)` - Observed extent is zero or differs from configuration
     pub fn acquire(&self, id: SurfaceId) -> Result<AcquiredTargetGuard<'_>, RenderTargetError> {
         let entry = self.targets.get(&id).ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
 
@@ -389,6 +463,8 @@ impl RenderTargetRegistry {
         if entry.acquired.get() {
             return Err(RenderTargetError::AlreadyAcquired { surface_id: id });
         }
+
+        // SPEC-HAL-024 E.5: Require a nonzero current extent matching configuration.
         if !self.has_active_extent(id) {
             return Err(RenderTargetError::InactiveTarget { surface_id: id });
         }
@@ -408,11 +484,11 @@ impl RenderTargetRegistry {
         entry.acquired.set(false);
     }
 
-    /// INV-SCISSOR-001: Get the authoritative configured size for a surface.
+    /// INV-SCISSOR-001: Reads stored physical configuration dimensions for either backing.
     ///
-    /// Returns the exact (width, height) in physical pixels that was last
-    /// passed to `wgpu::Surface::configure()` for this target. This is the
-    /// ONLY source of truth for scissor clamp bounds.
+    /// Returns the provided initial extent or last configure dimensions as an
+    /// execution/scissor fact. Headless entries retain metadata without a native
+    /// Surface::configure call. This does not query the current observed extent.
     ///
     /// # Returns
     ///
@@ -422,7 +498,9 @@ impl RenderTargetRegistry {
         self.targets.get(&id).map(|e| e.configured_size_px.get())
     }
 
-    /// INV-SCALE-001: Get the per-target scale factor for a surface.
+    /// INV-SCALE-001: Reads the stored per-target scale ratio for either backing.
+    ///
+    /// This is provided data, not a native DPI query or a validation result.
     ///
     /// # Returns
     ///
@@ -433,6 +511,9 @@ impl RenderTargetRegistry {
     }
 
     /// INV-SCALE-001: Set the per-target scale factor for a surface.
+    ///
+    /// Stores the supplied ratio for either backing without validation, native
+    /// DPI lookup, surface configuration, or scheduling.
     ///
     /// # Returns
     ///
@@ -448,6 +529,7 @@ impl RenderTargetRegistry {
         }
 
         entry.scale_factor.set(scale);
+
         Ok(())
     }
 
@@ -456,6 +538,7 @@ impl RenderTargetRegistry {
     /// This is a diagnostic helper for debug assertions only.
     /// Production code should not query acquisition state; the ownership
     /// model enforces correctness via RAII guards.
+    /// Missing entries return false; headless registrations remain unacquired.
     #[cfg(debug_assertions)]
     pub fn is_acquired(&self, id: SurfaceId) -> bool {
         self.targets.get(&id).map(|e| e.acquired.get()).unwrap_or(false)
@@ -466,6 +549,7 @@ impl RenderTargetRegistry {
     /// This is a diagnostic helper for debug assertions only.
     /// Production code should use `acquire()` which returns an RAII guard
     /// and properly enforces the ownership model.
+    /// Returns None for missing or headless entries. This lookup reserves nothing.
     #[cfg(debug_assertions)]
     pub fn get(&self, id: SurfaceId) -> Option<&SurfaceBundle> {
         self.targets.get(&id).and_then(|e| match &e.kind {
@@ -479,6 +563,7 @@ impl RenderTargetRegistry {
     /// This is a diagnostic helper for debug assertions only.
     /// Production code should use `acquire()` which returns an RAII guard
     /// and properly enforces the ownership model.
+    /// Returns None for missing or headless entries; it does not reserve a target.
     #[cfg(debug_assertions)]
     pub fn get_mut(&mut self, id: SurfaceId) -> Option<&mut SurfaceBundle> {
         self.targets.get_mut(&id).and_then(|e| match &mut e.kind {
@@ -492,6 +577,7 @@ impl RenderTargetRegistry {
     /// This is a diagnostic helper for debug assertions only.
     /// Production code should not query registration state; use `acquire()`
     /// which returns an error if the target is not registered.
+    /// Includes headless registrations and returns false for a missing ID.
     #[cfg(debug_assertions)]
     pub fn contains(&self, id: SurfaceId) -> bool {
         self.targets.contains_key(&id)
@@ -501,6 +587,7 @@ impl RenderTargetRegistry {
     ///
     /// This is a diagnostic helper for debug assertions only.
     /// Production code should not reason about registry cardinality.
+    /// Counts both backings, including any reserved surface-backed entries.
     #[cfg(debug_assertions)]
     pub fn len(&self) -> usize {
         self.targets.len()
@@ -510,14 +597,16 @@ impl RenderTargetRegistry {
     ///
     /// This is a diagnostic helper for debug assertions only.
     /// Production code should not reason about registry cardinality.
+    /// True means neither surface-backed nor headless entries are registered.
     #[cfg(debug_assertions)]
     pub fn is_empty(&self) -> bool {
         self.targets.is_empty()
     }
 
-    /// INV-RT-010: Iterate over all registered targets (excludes acquired).
+    /// INV-RT-010: Iterates over unreserved surface-backed targets.
     ///
-    /// No allocation during iteration.
+    /// Acquired and headless entries are skipped. HashMap iteration order is
+    /// unspecified; this view does not acquire targets or authorize rendering.
     pub fn iter(&self) -> impl Iterator<Item = (&SurfaceId, &SurfaceBundle)> {
         self.targets.iter().filter(|(_, e)| !e.acquired.get()).filter_map(|(id, e)| match &e.kind {
             RenderTargetKind::Surface(bundle) => Some((id, bundle)),
@@ -525,9 +614,11 @@ impl RenderTargetRegistry {
         })
     }
 
-    /// Iterate over ALL registered targets (includes acquired).
+    /// Read-only inventory of surface-backed targets, including acquired entries.
     ///
-    /// Use this when you need to see all targets regardless of acquisition state.
+    /// Headless entries are still skipped, and HashMap order is unspecified.
+    /// This inventory neither reserves entries nor grants rendering/acquisition
+    /// authority outside the existing guard path.
     pub fn iter_all(&self) -> impl Iterator<Item = (&SurfaceId, &SurfaceBundle)> {
         self.targets.iter().filter_map(|(id, e)| match &e.kind {
             RenderTargetKind::Surface(bundle) => Some((id, bundle)),
@@ -535,9 +626,10 @@ impl RenderTargetRegistry {
         })
     }
 
-    /// Iterate mutably over all registered targets (excludes acquired).
+    /// Iterates mutably over unreserved surface-backed bundles.
     ///
-    /// No allocation during iteration.
+    /// Acquired and headless entries are skipped. HashMap order is unspecified;
+    /// the view does not replace the existing render acquisition owner.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&SurfaceId, &mut SurfaceBundle)> {
         self.targets
             .iter_mut()
@@ -555,39 +647,42 @@ impl RenderTargetRegistry {
 
 /// INV-RT-005/007: RAII guard for an acquired render target.
 ///
-/// The guard provides access to the acquired target and automatically
-/// releases it when dropped. This ensures targets cannot be leaked
-/// in an acquired state.
+/// Provides access to the reserved surface-backed entry. Normal Drop releases
+/// only the registry reservation; it does not present output or own/drop a
+/// native texture returned by [`Self::get_current_texture`].
 ///
 /// # Invariants
 ///
 /// - INV-RT-007: Release happens ONLY via Drop (no manual release API)
-/// - The guard holds a reference to the registry, preventing concurrent modification
+/// - Its registry borrow prevents structural removal, not all interior metadata mutation
 pub struct AcquiredTargetGuard<'a> {
     registry:   &'a RenderTargetRegistry,
     surface_id: SurfaceId,
 }
 
 impl<'a> AcquiredTargetGuard<'a> {
-    /// Get the SurfaceId of the acquired target.
+    /// Returns the compositor identity of the reserved target.
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
-    /// Get a reference to the acquired target's bundle.
+    /// Returns the registry-owned surface-backed bundle for this reservation.
     pub fn bundle(&self) -> &SurfaceBundle {
         // SAFETY: We verified the target exists in acquire(), and we hold a reference
         // to the registry preventing removal.
         let entry = self.registry.targets.get(&self.surface_id).expect("INV-RT-005: acquired target must exist");
+
         match &entry.kind {
             RenderTargetKind::Surface(bundle) => bundle,
             RenderTargetKind::Headless => unreachable!("headless targets cannot be acquired"),
         }
     }
 
-    /// Get the current texture for rendering.
+    /// Delegates native texture acquisition to the reserved bundle's adapter.
     ///
-    /// INV-RT-008: This is the ONLY way to get a texture for rendering.
+    /// INV-RT-008: Native rendering retains the existing acquired-target path.
+    /// Returns its texture/error without configuring or presenting the surface.
+    /// The caller owns the returned texture independently of this guard's Drop.
     pub fn get_current_texture(&self) -> Result<wgpu::SurfaceTexture, RendererSurfaceError> {
         self.bundle().get_current_texture()
     }
@@ -608,26 +703,30 @@ impl Default for RenderTargetRegistry {
 
 /// SPEC-HAL-081B: Neutral target descriptor for compiled plans.
 ///
-/// Contains only render-relevant metadata for a target. No acquisition state,
-/// no ownership, no GPU resources. Texture acquisition happens exclusively
-/// in `render_multi()` via `RenderTargetRegistry::acquire()`.
+/// Contains provided execution metadata, not a texture, acquisition state, GPU
+/// resources, or ownership/scheduling policy. Registry reservation and native
+/// texture acquisition remain separate execution operations.
 ///
-/// This is a purely declarative description of what to render, not how or when.
+/// Dimensions, ratio, and byte offsets are stored as supplied; this record
+/// neither validates them nor selects native DPI or buffer-alignment policy.
 #[derive(Debug, Clone)]
 pub struct TargetDescriptor {
-    /// The SurfaceId identifying this target.
-    pub surface_id:        SurfaceId,
-    /// Physical size (width, height) in physical pixels.
-    pub physical_size:     (u32, u32),
-    /// Logical size (width, height) in logical pixels.
-    pub logical_size:      (f32, f32),
-    /// Scale factor for this target.
-    pub scale_factor:      f32,
-    /// Offset into globals buffer for this target (bytes).
-    /// Used for dynamic uniform binding during render.
-    pub globals_offset:    u32,
-    /// Offset into path clips buffer for this target (bytes).
-    /// SPEC-HAL-081B: Per-target path clips for multi-surface rendering.
+    /// Compositor identity referenced by this target's compiled metadata.
+    pub surface_id: SurfaceId,
+
+    /// Provided physical `(width, height)` in pixels.
+    pub physical_size: (u32, u32),
+
+    /// Provided logical `(width, height)`; no conversion is performed by this record.
+    pub logical_size: (f32, f32),
+
+    /// Provided per-target scale ratio, not a native query or validation result.
+    pub scale_factor: f32,
+
+    /// Byte offset of this target's globals for dynamic uniform binding during render.
+    pub globals_offset: u32,
+
+    /// SPEC-HAL-081B: Byte offset of this target's data in the path-clips buffer.
     pub path_clips_offset: u32,
 }
 
