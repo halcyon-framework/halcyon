@@ -1,15 +1,21 @@
-//! SPEC-HAL-201: ComboBox Widget (Resolver-Driven, Zero Semantics)
+//! Resolver-driven selection shell with editable or display-only presentation.
 //!
-//! A resolver-driven selection control that uses `paint_overlay` + `OverlayHitRegion`
-//! for its popup. All matching, filtering, ranking, and commit policy logic lives
-//! in the `SelectionResolver` (via `ResolverHandle`), never in this widget.
+//! SPEC-HAL-201 governs this selection shell and its resolver boundary;
+//! SPEC-HAL-101 governs the registered real-child editor relation and transactions.
 //!
-//! Text editing is delegated to the registered WidgetTree-owned TextField child.
-//! ComboBox owns focus, intercepts popup keys, and forwards all text-editing events
-//! to the TextField. TextField handles caret, selection, clipboard, undo, IME.
+//! [`ComboBox`] owns its popup, highlight and copied option presentation; its
+//! [`ResolverHandle`] decides explicit commits. Search is supplied by the model
+//! preview, a [`SearchProjectionHarness`], or an adapter's type-to-select callback.
+//! None of those presentation paths changes the resolver's authority.
 //!
-//! Presentation snapshot (SPEC-HAL-188A): owned, inert, replace-only, authority-free
-//! option data. The widget stores an internal OptionSnapshot and never interprets labels.
+//! Text editing belongs to the registered WidgetTree-owned TextField child,
+//! including its document, history, selection and IME. This shell retains only
+//! construction properties and applied owned observations, delegating child operations through the
+//! composite-editor owner. Projection setters copy caller-prepared labels and
+//! marks; mounted callers must report ordinary Layout invalidation after replacement.
+
+use std::{cell::Cell, sync::Arc};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::core::{
     animation::{Animation, AnimationSample, Easing, TransitionHandle},
@@ -22,8 +28,6 @@ use crate::core::{
     layout::{Constraints, LayoutResult},
 };
 
-// Existing empty-input minimum; alignment measurement is independent of the query.
-const MIN_TEXT_AREA: f32 = 60.0;
 use crate::{
     core::{
         composite_text_edit::{CompositeEditOperation, CompositeEditOutcome, CompositeEditReply, CompositeEditorId},
@@ -47,15 +51,16 @@ use crate::{
         scrollbar::{OVERLAY_SCROLLBAR_HIDE_DELAY_SECS, ScrollbarLayout, ScrollbarState, ScrollbarV},
     },
 };
-use std::{cell::Cell, sync::Arc};
-use unicode_segmentation::UnicodeSegmentation;
 
-mod option_groups;
 mod choice_presentation;
-use choice_presentation::{ChoiceMarkSlots, ChoicePresentations, MeasuredChoiceItem};
+mod option_groups;
 pub use choice_presentation::{ChoiceItemPresentation, ChoiceMark, ChoiceMarkPayload, ChoiceMarkPlacement, ChoicePresentationError};
+use choice_presentation::{ChoiceMarkSlots, ChoicePresentations, MeasuredChoiceItem};
 pub(crate) use option_groups::{ChoiceDisplayRow, ChoiceGroups};
 pub use option_groups::{GroupedProjectionError, OptionGroupBoundary};
+
+// Existing empty-input minimum; alignment measurement is independent of the query.
+const MIN_TEXT_AREA: f32 = 60.0;
 
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
@@ -82,6 +87,7 @@ struct GroupedPopupColors {
 }
 
 impl GroupedPopupColors {
+    /// Resolve the current grouped bands from existing theme list colors.
     fn from_theme(theme: &Theme) -> Self {
         let colors = &theme.colors;
         let rule = colors.borders.strong.with_alpha(1.0);
@@ -99,15 +105,20 @@ impl GroupedPopupColors {
     }
 }
 
+/// Fit an authored heading by grapheme prefix and ellipsis within its viewport.
 fn shape_group_heading(engine: &mut dyn TextEngine, title: &str, size: f32, available: f32) -> Option<GlyphRun> {
     let full = engine.shape(title, size);
+    // Keep an already fitting title intact before considering an ellipsis.
     if full.width <= available {
         return Some(full);
     }
+
     let mut fitted = engine.shape("…", size);
+    // Even the ellipsis must fit before any grapheme-prefix search.
     if fitted.width > available {
         return None;
     }
+
     let ends: Vec<_> = title.grapheme_indices(true).map(|(index, _)| index).collect();
     let (mut start, mut end) = (0, ends.len());
     while start < end {
@@ -120,9 +131,11 @@ fn shape_group_heading(engine: &mut dyn TextEngine, title: &str, size: f32, avai
             end = mid;
         }
     }
+
     Some(fitted)
 }
 
+/// Resolve the selected surface's border using the existing focus/capture fallback.
 fn selected_border(appearance: &InputSurfaceAppearance, state: ControlChromeState, fallback: crate::core::paint::Color) -> crate::core::paint::Color {
     match (state, appearance.focus_colors()) {
         (ControlChromeState::Focused, Some((focused, _))) => focused,
@@ -132,46 +145,78 @@ fn selected_border(appearance: &InputSurfaceAppearance, state: ControlChromeStat
     }
 }
 
-/// Admission for the first ordinary, standalone frosted ComboBox profile.
+/// Refusal to attach frosted glass to this ComboBox's current configuration.
+///
+/// Attachment checks nonediting display, `MatchTrigger` width, then an explicitly
+/// selected input surface. Passing these checks does not certify renderer source,
+/// clip, ordering or geometry admission at paint time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComboBoxGlassError {
+    /// Text input is still enabled; configure a display-only control first.
     RequiresDisplayMode,
+
+    /// The popup width policy is not `MatchTrigger`.
     RequiresMatchTrigger,
+
+    /// No explicit checked input-surface appearance has been selected.
     RequiresInputSurfaceAppearance,
 }
 
 impl std::fmt::Display for ComboBoxGlassError {
+    /// Format the attachment refusal without substituting a fallback appearance.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "frosted ComboBox appearance refused: {self:?}")
     }
 }
+
 impl std::error::Error for ComboBoxGlassError {}
 
 /// Per-instance display policy for an overflowing ComboBox popup.
+///
+/// This selects visibility of the existing scrollbar, not its geometry or the
+/// option order. The default is [`Self::WhenOverflowing`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PopupScrollbarPolicy {
-    /// Keep the existing scrollbar visible whenever the popup overflows.
+    /// Show the ordinary scrollbar whenever the popup overflows.
     #[default]
     WhenOverflowing,
-    /// Reveal on opening with overflow, gutter hover, scrolling, or thumb drag.
+
+    /// Reveal on opening with overflow, gutter hover, scrolling or thumb drag,
+    /// then hold and fade according to [`PopupScrollbarInteractionPolicy`].
     AutoHide,
 }
 
-/// Display mode and inactivity timing for one ComboBox popup scrollbar.
+/// Checked display mode and inactivity timing for one popup scrollbar.
+///
+/// Default timing is a 1.5-second hold followed by a 0.3-second fade, with
+/// [`PopupScrollbarPolicy::WhenOverflowing`]. Auto-hide timing does not change
+/// popup allocation, row height, scrollbar geometry or resolver semantics.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PopupScrollbarInteractionPolicy {
+    /// Display mode selected by the latest applicable builder.
     display_mode: PopupScrollbarPolicy,
+
+    /// Inactivity hold in seconds, finite and within 0..=60.
     hold_seconds: f32,
+
+    /// Fade duration in seconds, finite and within 0..=10.
     fade_seconds: f32,
 }
 
+/// Invalid inactivity timing supplied to [`PopupScrollbarInteractionPolicy::try_new`].
+///
+/// The hold is checked before the fade; neither value is clamped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupScrollbarInteractionPolicyError {
+    /// Hold is nonfinite or outside the inclusive 0–60 second range.
     InvalidHoldSeconds,
+
+    /// Fade is nonfinite or outside the inclusive 0–10 second range.
     InvalidFadeSeconds,
 }
 
 impl std::fmt::Display for PopupScrollbarInteractionPolicyError {
+    /// Describe the refused timing value and its admitted range.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::InvalidHoldSeconds => "scrollbar hold must be finite and in 0..=60 seconds",
@@ -183,6 +228,7 @@ impl std::fmt::Display for PopupScrollbarInteractionPolicyError {
 impl std::error::Error for PopupScrollbarInteractionPolicyError {}
 
 impl Default for PopupScrollbarInteractionPolicy {
+    /// Use overflow visibility with a 1.5-second hold and a 0.3-second fade.
     fn default() -> Self {
         Self {
             display_mode: PopupScrollbarPolicy::WhenOverflowing,
@@ -193,14 +239,26 @@ impl Default for PopupScrollbarInteractionPolicy {
 }
 
 impl PopupScrollbarInteractionPolicy {
-    /// Check inactivity timing. A zero fade hides the bar as soon as the hold ends.
+    /// Check and retain the mode and inactivity durations, in seconds.
+    ///
+    /// A zero fade hides the bar when the hold ends. Hover and dragging keep the
+    /// bar visible; this policy does not create an independent timer service.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PopupScrollbarInteractionPolicyError::InvalidHoldSeconds`] for a
+    /// nonfinite hold or one outside `0..=60`, then checks fade against `0..=10`
+    /// and returns [`PopupScrollbarInteractionPolicyError::InvalidFadeSeconds`].
     pub fn try_new(display_mode: PopupScrollbarPolicy, hold_seconds: f32, fade_seconds: f32) -> Result<Self, PopupScrollbarInteractionPolicyError> {
+        // Timing admission keeps both durations finite and within their independent bounds.
         if !(0.0..=60.0).contains(&hold_seconds) {
             return Err(PopupScrollbarInteractionPolicyError::InvalidHoldSeconds);
         }
+
         if !(0.0..=10.0).contains(&fade_seconds) {
             return Err(PopupScrollbarInteractionPolicyError::InvalidFadeSeconds);
         }
+
         Ok(Self {
             display_mode,
             hold_seconds,
@@ -208,35 +266,57 @@ impl PopupScrollbarInteractionPolicy {
         })
     }
 
+    /// Return the selected overflow visibility mode.
     pub fn display_mode(&self) -> PopupScrollbarPolicy {
         self.display_mode
     }
 
+    /// Return the inactivity hold duration in seconds.
     pub fn hold_seconds(&self) -> f32 {
         self.hold_seconds
     }
 
+    /// Return the fade duration in seconds; zero means immediate hiding after hold.
     pub fn fade_seconds(&self) -> f32 {
         self.fade_seconds
     }
 }
 
-/// Theme-relative opacity factors for one ComboBox popup scrollbar.
+/// Checked theme-relative opacity factors for this popup's existing scrollbar.
+///
+/// Each factor is finite in `0..=1` and defaults to one. Factors multiply theme
+/// alpha and transient fade while preserving theme RGB and scrollbar geometry.
+/// Zero opacity removes that part's visible paint; a new rail press requires a
+/// currently drawn track or thumb in the published popup geometry.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PopupScrollbarAppearance {
-    track_opacity:       f32,
-    thumb_opacity:       f32,
+    /// Multiplier for the theme track alpha.
+    track_opacity: f32,
+
+    /// Multiplier for the normal theme thumb alpha.
+    thumb_opacity: f32,
+
+    /// Multiplier for the theme thumb alpha during Hover or Pressed.
     thumb_hover_opacity: f32,
 }
 
+/// Invalid opacity factor supplied to [`PopupScrollbarAppearance::try_new`].
+///
+/// Factors are checked in track, normal-thumb, then hovered/pressed-thumb order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupScrollbarAppearanceError {
+    /// Track factor is nonfinite or outside `0..=1`.
     InvalidTrackOpacity,
+
+    /// Normal-thumb factor is nonfinite or outside `0..=1`.
     InvalidThumbOpacity,
+
+    /// Hovered/pressed-thumb factor is nonfinite or outside `0..=1`.
     InvalidThumbHoverOpacity,
 }
 
 impl std::fmt::Display for PopupScrollbarAppearanceError {
+    /// Describe the refused opacity factor and its admitted range.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::InvalidTrackOpacity => "scrollbar track opacity must be finite and in 0..=1",
@@ -249,6 +329,7 @@ impl std::fmt::Display for PopupScrollbarAppearanceError {
 impl std::error::Error for PopupScrollbarAppearanceError {}
 
 impl Default for PopupScrollbarAppearance {
+    /// Preserve theme alpha for track, normal thumb and hovered/pressed thumb.
     fn default() -> Self {
         Self {
             track_opacity:       1.0,
@@ -259,18 +340,29 @@ impl Default for PopupScrollbarAppearance {
 }
 
 impl PopupScrollbarAppearance {
-    /// Each factor multiplies the corresponding theme alpha. Pressed uses the
-    /// same thumb factor as Hovered.
+    /// Check and retain three theme-alpha factors in the inclusive range `0..=1`.
+    ///
+    /// Hovered and pressed thumbs share the third factor. No value is clamped, and
+    /// this appearance does not alter the scrollbar's dimensions or input geometry.
+    ///
+    /// # Errors
+    ///
+    /// Returns the corresponding [`PopupScrollbarAppearanceError`] for the first
+    /// nonfinite or out-of-range factor, in track, thumb, hovered-thumb order.
     pub fn try_new(track_opacity: f32, thumb_opacity: f32, thumb_hover_opacity: f32) -> Result<Self, PopupScrollbarAppearanceError> {
+        // Opacity admission checks track, normal thumb, then Hover/Pressed thumb.
         if !(0.0..=1.0).contains(&track_opacity) {
             return Err(PopupScrollbarAppearanceError::InvalidTrackOpacity);
         }
+
         if !(0.0..=1.0).contains(&thumb_opacity) {
             return Err(PopupScrollbarAppearanceError::InvalidThumbOpacity);
         }
+
         if !(0.0..=1.0).contains(&thumb_hover_opacity) {
             return Err(PopupScrollbarAppearanceError::InvalidThumbHoverOpacity);
         }
+
         Ok(Self {
             track_opacity,
             thumb_opacity,
@@ -278,30 +370,45 @@ impl PopupScrollbarAppearance {
         })
     }
 
+    /// Return the theme track-alpha multiplier.
     pub fn track_opacity(&self) -> f32 {
         self.track_opacity
     }
 
+    /// Return the normal theme thumb-alpha multiplier.
     pub fn thumb_opacity(&self) -> f32 {
         self.thumb_opacity
     }
 
+    /// Return the Hover and Pressed theme thumb-alpha multiplier.
     pub fn thumb_hover_opacity(&self) -> f32 {
         self.thumb_hover_opacity
     }
 }
 
+/// Reveal state sampled by ordinary Update; Paint reads only the resulting fraction.
 #[derive(Default)]
 struct PopupPresentation {
-    reveal:         f32,
-    target_open:    bool,
+    /// Current reveal fraction used by popup paint and retained geometry.
+    reveal: f32,
+
+    /// Logical endpoint of the currently tracked transition.
+    target_open: bool,
+
+    /// Request to snap the next initial sample instead of beginning a reveal.
     snap_requested: bool,
-    animation:      Option<TransitionHandle>,
-    retiring:       Option<TransitionHandle>,
+
+    /// Current ordinary animation handle, if the owner admitted one.
+    animation: Option<TransitionHandle>,
+
+    /// Old handle awaiting cancellation at the next lawful Update.
+    retiring: Option<TransitionHandle>,
 }
 
 impl PopupPresentation {
+    /// Advance reveal through the ordinary animation owner and retire old handles there.
     fn update(&mut self, open: bool, cx: &mut UpdateContext) {
+        // Retire the previous handle before sampling or starting the current transition.
         if let Some(handle) = self.retiring {
             match cx.sample_animation::<f32>(handle) {
                 Some(AnimationSample::TypeMismatch) => {
@@ -314,8 +421,11 @@ impl PopupPresentation {
                 None => {}
             }
         }
+
         let previous = (self.reveal, self.target_open);
         let endpoint = if open { 1.0 } else { 0.0 };
+
+        // Observe the existing animation without creating work from Paint.
         if let Some(handle) = self.animation {
             self.reveal = match cx.sample_animation::<f32>(handle) {
                 Some(AnimationSample::Active(value)) => value,
@@ -337,21 +447,26 @@ impl PopupPresentation {
                 }
             };
         }
+
+        // Retarget only when logical state or the initial-snap request changes.
         if self.target_open != open || self.snap_requested {
             if let Some(handle) = self.animation.take() {
                 cx.cancel_animation(handle);
             }
+
             self.target_open = open;
             let snap = self.snap_requested && self.reveal == 0.0;
             if !snap && self.reveal != endpoint {
                 self.animation =
                     cx.start_animation(Animation::new(self.reveal, endpoint, POPUP_REVEAL_SECS, if open { Easing::EaseOut } else { Easing::EaseIn }));
             }
+
             if self.animation.is_none() {
                 self.reveal = endpoint;
             }
             self.snap_requested = false;
         }
+
         // HAL-354 / PM-018: the exact terminal sample still needs local repaint.
         if previous != (self.reveal, self.target_open) {
             cx.invalidate_paint();
@@ -359,27 +474,39 @@ impl PopupPresentation {
     }
 }
 
+/// Control/popup rectangles in one scene basis, with the original full body height.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PopupGeometry {
+    /// Trigger allocation in the selected coordinate basis.
     pub(super) control: RectF,
-    pub(super) popup:   RectF,
-    full_height:        f32,
+
+    /// Current revealed popup allocation in that same basis.
+    pub(super) popup: RectF,
+
+    /// Unrevealed height retained for ordinary popup hit publication.
+    full_height: f32,
 }
 
 impl PopupGeometry {
+    /// Admit whole grouped body rows only after reserving the fixed footer.
     fn grouped_row_capacity(trigger: RectF, viewport_height: f32) -> usize {
+        // A wholly offscreen trigger cannot admit grouped body rows.
         if trigger.bottom() <= 0.0 || trigger.y >= viewport_height {
             return 0;
         }
+
         let above = trigger.y.max(0.0);
         let below = (viewport_height - trigger.bottom()).max(0.0);
         ((above.max(below) - GROUP_FOOTER_HEIGHT).max(0.0) / ROW_HEIGHT).floor() as usize
     }
 
+    /// Split the painted popup into its body and optional inert group footer.
     fn body_and_footer(self, grouped: bool) -> (RectF, Option<RectF>) {
+        // Only a visible grouped popup reserves footer geometry.
         if !grouped || self.popup.height <= 0.0 {
             return (self.popup, None);
         }
+
         let footer_height = self.popup.height.min(GROUP_FOOTER_HEIGHT);
         let body = RectF {
             height: self.popup.height - footer_height,
@@ -390,9 +517,11 @@ impl PopupGeometry {
             height: footer_height,
             ..self.popup
         };
+
         (body, Some(footer))
     }
 
+    /// Keep the supplied control/popup geometry and full popup height.
     pub(super) fn from_rects(control: RectF, popup: RectF) -> Self {
         Self {
             control,
@@ -401,23 +530,27 @@ impl PopupGeometry {
         }
     }
 
+    /// Normalize one edge direction, keeping a zero-length edge neutral.
     fn direction(from: Point, to: Point) -> Point {
         let axis = |delta: f32| if delta == 0.0 { 0.0 } else { delta.signum() };
         Point::new(axis(to.x - from.x), axis(to.y - from.y))
     }
 
+    /// Place the popup in the current viewport, then apply its reveal fraction.
     fn new(control: RectF, scroll: (f32, f32), viewport: (f32, f32), width: f32, full_height: f32, progress: f32) -> Self {
         let screen_x = control.x - scroll.0;
         let screen_y = control.y - scroll.1;
         let below = viewport.1 - (screen_y + control.height);
         let above = screen_y;
         let height = full_height * progress;
+
         let y = if below >= full_height || (above < full_height && below >= above) {
             control.y + control.height
         } else {
             control.y - height
         };
         let x = if screen_x + width > viewport.0 { (viewport.0 - width).max(0.0) + scroll.0 } else { control.x };
+
         Self {
             control,
             popup: RectF::new(x, y, width, height),
@@ -425,12 +558,14 @@ impl PopupGeometry {
         }
     }
 
+    /// Snap the painted rectangles while preserving the original full-height basis.
     pub(super) fn snapped(self, scale: f32) -> Self {
         fn snap(rect: RectF, scale: f32) -> RectF {
             let x = snap_to_physical(rect.x, scale);
             let y = snap_to_physical(rect.y, scale);
             RectF::new(x, y, snap_to_physical(rect.x + rect.width, scale) - x, snap_to_physical(rect.y + rect.height, scale) - y)
         }
+
         Self {
             control: snap(self.control, scale),
             popup: snap(self.popup, scale),
@@ -438,17 +573,22 @@ impl PopupGeometry {
         }
     }
 
+    /// Find the existing trigger/popup join for its separately painted divider.
     pub(super) fn input_divider(self, edge: f32, thickness: f32) -> Option<RectF> {
         let thickness = thickness.min(self.control.height).min(self.popup.height);
         let left = self.control.x.max(self.popup.x) + edge;
         let right = self.control.right().min(self.popup.right()) - edge;
+
+        // The join must retain positive thickness and horizontal overlap.
         if thickness <= 0.0 || right <= left {
             return None;
         }
+
         let y = if self.popup.y < self.control.y { self.control.y } else { self.control.bottom() - thickness };
         Some(RectF::new(left, y, right - left, thickness))
     }
 
+    /// Derive the joined contour, then inset and round its actual exterior corners.
     fn outline_corners(self, radius: f32, width: f32) -> Vec<(Point, Point, f32)> {
         let width = width.min(self.control.height).min(self.popup.height);
         let (top, bottom) = if self.control.y < self.popup.y { (self.control, self.popup) } else { (self.popup, self.control) };
@@ -463,6 +603,7 @@ impl PopupGeometry {
             Point::new(bottom.x, join),
             Point::new(top.x, join),
         ];
+
         // Equal edges have no corner at the attachment.
         loop {
             let redundant = (0..vertices.len()).find(|&i| {
@@ -474,6 +615,7 @@ impl PopupGeometry {
             let Some(i) = redundant else { break };
             vertices.remove(i);
         }
+
         let normals: Vec<_> = (0..vertices.len())
             .map(|i| {
                 let a = vertices[i];
@@ -489,6 +631,7 @@ impl PopupGeometry {
                 Point::new(vertices[i].x + (prev.x + next.x) * width * 0.5, vertices[i].y + (prev.y + next.y) * width * 0.5)
             })
             .collect();
+
         (0..inset.len())
             .map(|i| {
                 let a = inset[(i + inset.len() - 1) % inset.len()];
@@ -515,6 +658,7 @@ impl PopupGeometry {
             .collect()
     }
 
+    /// Select exterior corner radii for the current attachment silhouette.
     pub(super) fn corners(self, rect: RectF, radius: f32, width: f32) -> RoundedCorners {
         let corners = self.outline_corners(radius, width);
         let half_width = width.min(self.control.height).min(self.popup.height) * 0.5;
@@ -524,6 +668,7 @@ impl PopupGeometry {
                 .find(|(outer, _, _)| outer.x == x && outer.y == y)
                 .map_or(0.0, |(_, _, r)| if *r > 0.0 { r + half_width } else { 0.0 })
         };
+
         RoundedCorners::new(
             at(rect.x, rect.y),
             at(rect.x + rect.width, rect.y),
@@ -532,19 +677,23 @@ impl PopupGeometry {
         )
     }
 
+    /// Admit a single joined fill clip only for a contiguous full-width attachment.
     fn joined_surface_clip(self, radius: f32, width: f32) -> Option<(RectF, RoundedCorners)> {
         if self.control.x == self.popup.x && self.control.width == self.popup.width {
             let control = self.corners(self.control, radius, width);
             let popup = self.corners(self.popup, radius, width);
+
             // A full-width attachment has one rounded outer silhouette. Clipping
             // a bounded surface primitive at its own rounded rect would apply
             // inward AA to the internal join and reveal the underlying page.
+            // Qualify either exact contiguous attachment before joining the fill.
             if self.popup.y == self.control.bottom() {
                 return Some((
                     RectF::new(self.control.x, self.control.y, self.control.width, self.popup.bottom() - self.control.y),
                     RoundedCorners::new(control.tl, control.tr, popup.bl, popup.br),
                 ));
             }
+
             if self.popup.bottom() == self.control.y {
                 return Some((
                     RectF::new(self.control.x, self.popup.y, self.control.width, self.control.bottom() - self.popup.y),
@@ -552,19 +701,22 @@ impl PopupGeometry {
                 ));
             }
         }
+
         None
     }
 
-    /// One union boundary, partitioned only by the existing main/overlay clips.
+    /// Build the existing inset stroke contour from joined corner geometry.
     pub(super) fn outline(self, radius: f32, width: f32) -> Path {
         let corners: Vec<_> = self
             .outline_corners(radius, width)
             .into_iter()
             .map(|(_, point, radius)| (point, radius))
             .collect();
+
         Self::rounded_path(&corners)
     }
 
+    /// Build the exterior fill contour without changing input geometry.
     pub(super) fn fill_outline(self, radius: f32, width: f32) -> Path {
         let half_width = width.min(self.control.height).min(self.popup.height) * 0.5;
         let corners: Vec<_> = self
@@ -572,9 +724,11 @@ impl PopupGeometry {
             .into_iter()
             .map(|(point, _, radius)| (point, if radius > 0.0 { radius + half_width } else { 0.0 }))
             .collect();
+
         Self::rounded_path(&corners)
     }
 
+    /// Connect the supplied rounded corners using the existing quadratic path recipe.
     fn rounded_path(corners: &[(Point, f32)]) -> Path {
         let mut path = Path::new();
         for i in 0..corners.len() {
@@ -585,11 +739,13 @@ impl PopupGeometry {
             let outgoing = Self::direction(b, c);
             let start = Point::new(b.x - incoming.x * r, b.y - incoming.y * r);
             let end = Point::new(b.x + outgoing.x * r, b.y + outgoing.y * r);
+
             if i == 0 {
                 path.move_to(start.x, start.y);
             } else {
                 path.line_to(start.x, start.y);
             }
+
             if r > 0.0 {
                 let k = 0.552_284_8 * r;
                 path.cubic_to(start.x + incoming.x * k, start.y + incoming.y * k, end.x - outgoing.x * k, end.y - outgoing.y * k, end.x, end.y);
@@ -597,6 +753,7 @@ impl PopupGeometry {
                 path.line_to(end.x, end.y);
             }
         }
+
         path.close();
         path
     }
@@ -635,23 +792,30 @@ struct SearchIntent {
 ///
 /// This is an internal representation, not a public API.
 struct OptionSnapshot {
-    /// Ordered visible options (id + display label).
-    items:            Vec<(OptionId, String)>,
-    /// Optional immutable presentation indexed within these same options.
-    groups:           Option<Arc<ChoiceGroups>>,
-    presentations:    Option<ChoicePresentations>,
-    /// Per-item match range: (byte_offset, byte_len) parallel to items.
-    /// Empty when no filtering active (no highlighting needed).
-    match_ranges:     Vec<(usize, usize)>,
-    /// Data-layer highlight suggestion applied on replacement.
-    highlight_hint:   Option<OptionId>,
-    /// Minimum rows the popup should display (SPEC-203 §3.1).
+    /// Copied real options in caller-supplied order; IDs remain resolver identities.
+    items: Vec<(OptionId, String)>,
+
+    /// Optional owned headings and display-row mappings, separate from real options.
+    groups: Option<Arc<ChoiceGroups>>,
+
+    /// Optional passive marks indexed within this same accepted projection.
+    presentations: Option<ChoicePresentations>,
+
+    /// Match byte ranges indexed by real-item position; empty means no match fills.
+    match_ranges: Vec<(usize, usize)>,
+
+    /// Raw provider highlight hint installed after transient reset.
+    highlight_hint: Option<OptionId>,
+
+    /// Supplied lower display-row bound; stored without normalization.
     min_visible_rows: usize,
-    /// Maximum rows the popup should display (SPEC-203 §3.1).
+
+    /// Supplied upper display-row bound; stored without normalization.
     max_visible_rows: usize,
 }
 
 impl OptionSnapshot {
+    /// Construct an empty copied offer with raw row bounds zero and eight.
     fn empty() -> Self {
         Self {
             items:            Vec::new(),
@@ -664,11 +828,19 @@ impl OptionSnapshot {
         }
     }
 
+    /// Borrow the original real labels for one resolver or adapter call.
     fn entries(&self) -> Vec<OptionEntry<'_>> {
         self.items.iter().map(|(id, label)| OptionEntry { id: *id, label }).collect()
     }
 
-    fn projection(items: &[(OptionId, &str)], groups: Option<Arc<ChoiceGroups>>, highlight_hint: Option<OptionId>, min_visible_rows: usize, max_visible_rows: usize) -> Self {
+    /// Copy the full flat offer and optional validated grouping without semantic changes.
+    fn projection(
+        items: &[(OptionId, &str)],
+        groups: Option<Arc<ChoiceGroups>>,
+        highlight_hint: Option<OptionId>,
+        min_visible_rows: usize,
+        max_visible_rows: usize,
+    ) -> Self {
         Self {
             items: items.iter().map(|(id, label)| (*id, (*label).to_owned())).collect(),
             groups,
@@ -680,15 +852,18 @@ impl OptionSnapshot {
         }
     }
 
+    /// Validate rich associations before attaching them to this copied offer.
     fn with_presentations(mut self, associations: &[(OptionId, ChoiceItemPresentation)]) -> Result<Self, ChoicePresentationError> {
         self.presentations = ChoicePresentations::new(&self.items, associations)?;
         Ok(self)
     }
 
+    /// Count presentation rows while retaining real-item identity separately.
     fn display_len(&self) -> usize {
         self.groups.as_ref().map_or(self.items.len(), |groups| groups.row_count())
     }
 
+    /// Resolve one display row without giving headers a choice identity.
     fn display_row(&self, row: usize) -> Option<ChoiceDisplayRow> {
         if let Some(groups) = &self.groups {
             groups.row(row)
@@ -697,6 +872,7 @@ impl OptionSnapshot {
         }
     }
 
+    /// Translate a real-item index into the current display-row window.
     fn display_row_for_item(&self, item: usize) -> usize {
         self.groups.as_ref().map_or(item, |groups| groups.item_row(item))
     }
@@ -704,136 +880,221 @@ impl OptionSnapshot {
 
 type TypeToSelectMatcher = dyn Fn(&str, &[OptionEntry<'_>]) -> Option<OptionId>;
 
-/// Refusal to apply a model-owned selection to a display-only ComboBox.
+/// Refusal to seed a noneditable ComboBox's selected identity and caption.
+///
+/// Mode and identity checks precede the child construction-text operation. A
+/// refusal preserves the previous selected observation and initial caption.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum DisplaySelectionError {
+    /// Text input is enabled; display-selection seeding requires nonediting mode.
     #[error("display selection requires a noneditable ComboBox")]
     Editable,
+
+    /// The supplied option ID is absent from the current real-option projection.
     #[error("option ID {0:?} is absent from the current projection")]
     UnknownOption(OptionId),
+
+    /// The child construction-text operation refused with the stored typed outcome.
+    /// Mounted child synchronization requires the composite-editor owner context.
     #[error("could not set the initial ComboBox caption: {0:?}")]
     Editor(CompositeEditOutcome),
 }
 
+/// Initial display selection becomes revision-qualified only after child observation.
 #[derive(Clone, Copy)]
 enum HostSelectedOption {
     Seed(OptionId),
     Observed(OptionId, u64),
 }
 
-/// SPEC-HAL-201: ComboBox widget.
+/// A resolver-driven selection control with a real tree-owned text editor.
 ///
-/// Resolver-driven, zero-semantics interaction shell. The widget handles
-/// input routing, popup display, and overlay hit regions. All commit
-/// decisions are delegated to the `ResolverHandle`.
+/// The shell manages popup presentation, highlight and explicit commit sources.
+/// The [`ResolverHandle`] decides whether an attempt becomes a [`CommittedValue`];
+/// search or highlighting alone never commits. The WidgetTree owns the registered
+/// TextField child, its document, history, selection and IME, while this shell
+/// retains applied text observations and its own popup state.
+/// Empty input is forwarded to the resolver as `None`; nonempty text is verbatim.
 ///
-/// Text editing is handled by an internal `TextField` (not in the widget tree).
-/// ComboBox owns focus and forwards text events to the TextField.
+/// Construct with [`Self::new`] and an explicit resolver, or use [`Self::simple`]
+/// for the existing highlighted-ID resolver. Option projections copy prepared
+/// labels and marks. After changing a mounted projection, report ordinary Layout
+/// invalidation through the checked widget update. Use
+/// [`CompositeEditorOwnerContext::sync_combo_box_handle`](crate::core::composite_text_edit::CompositeEditorOwnerContext::sync_combo_box_handle)
+/// for mounted child-dependent property synchronization, within the containing
+/// [`ScreenContext::with_composite_editors`](crate::core::app::ScreenContext::with_composite_editors)
+/// transaction; construction text setters refuse once the relation is bound.
 pub struct ComboBox {
-    id:                            WidgetInternalId,
-    // Projection snapshot: internal source-of-truth for popup contents.
-    snapshot:                      OptionSnapshot,
-    // Resolver (opaque, widget calls resolve() only)
-    resolver:                      ResolverHandle,
-    // Sealed real-child relation and owned canonical draft observation.
-    text_field:                    CompositeEditorState,
-    // Popup-transient state
-    highlighted_id:                Option<OptionId>,
-    popup_open:                    Cell<bool>,
-    popup_touch_pan:               Option<(TouchPressIdentity, f32)>,
-    // Focus zone: drives CommitSource from event path, NOT from state inspection
-    focus_zone:                    PopupFocusZone,
-    // Widget state
-    enabled:                       bool,
-    focused:                       bool,
-    cell_hovered:                  bool,
-    in_capture:                    bool,
-    // Latched commit output (one-shot retrieval by parent)
-    committed_latch:               Option<CommittedValue>,
-    // The existing host-selected observation also qualifies ordinary marks.
-    host_selected_option:          Option<HostSelectedOption>,
-    // Whether the current highlight was set by hover (vs keyboard)
-    highlight_from_hover:          bool,
-    // Type-to-search: prefix-match bias (does not filter options)
-    type_to_search:                bool,
-    // Model-owned presentation preview for the current option snapshot.
-    prefix_preview:                LegacyPrefixPreview,
-    // Cached from theme for affordance painting and hit-testing
-    affordance_width:              f32,
-    // Cached input metric for event-time rebuilds (EventContext has no theme).
-    input_font_size:               f32,
-    // When true, clicking the text area while popup is open closes the popup
-    close_on_text_click:           bool,
-    // Optional filtering provider in place of the unfiltered model preview.
-    search_harness:                Option<SearchProjectionHarness>,
-    // Matching mode: Prefix (default) or Substring
-    match_mode:                    MatchMode,
-    // Whether custom (non-matching) values are valid. Default: false (list-only).
-    allow_custom_value:            bool,
-    // When false, the input surface displays the current value without caret,
-    // selection, or text editing. Popup selection remains active.
-    text_input_enabled:            bool,
-    type_to_select_matcher:        Option<Box<TypeToSelectMatcher>>,
-    input_surface_appearance:      Option<InputSurfaceAppearance>,
+    /// Identity of this shell; the real editor child has its own registered identity.
+    id: WidgetInternalId,
+
+    /// Replace-only option presentation, not an authoritative application catalog.
+    snapshot: OptionSnapshot,
+
+    /// Opaque owner of explicit commit decisions.
+    resolver: ResolverHandle,
+
+    /// Sealed child relation and owned observation of applied editor state.
+    text_field: CompositeEditorState,
+
+    /// Popup navigation candidate; never a committed selection by itself.
+    highlighted_id: Option<OptionId>,
+
+    /// Logical popup state, separate from the closing visual sample.
+    popup_open: Cell<bool>,
+
+    /// Exact touch press and accumulated row-scroll offset.
+    popup_touch_pan: Option<(TouchPressIdentity, f32)>,
+
+    /// Routed popup/input zone used to select the explicit CommitSource.
+    focus_zone: PopupFocusZone,
+
+    /// Current local availability used by ordinary input admission.
+    enabled: bool,
+
+    /// Local focus observation; it does not grant framework focus.
+    focused: bool,
+
+    /// Hover fact used by qualified cell and standalone face painting.
+    cell_hovered: bool,
+
+    /// Local capture-entry state; framework ownership remains external.
+    in_capture: bool,
+
+    /// Latest committed output, consumed once through take_committed.
+    committed_latch: Option<CommittedValue>,
+
+    /// Seed or accepted editor-revision observation of an existing option.
+    host_selected_option: Option<HostSelectedOption>,
+
+    /// Whether pointer hover supplied the current transient highlight.
+    highlight_from_hover: bool,
+
+    /// Opt-in use of the model-owned prefix preview without filtering.
+    type_to_search: bool,
+
+    /// Model preview rebuilt from the current ordered real options.
+    prefix_preview: LegacyPrefixPreview,
+
+    /// Layout-cached trailing allocation for paint and input.
+    affordance_width: f32,
+
+    /// Layout-cached input metric for event-time preview rebuilding.
+    input_font_size: f32,
+
+    /// Whether a text-area press closes an already open popup.
+    close_on_text_click: bool,
+
+    /// Optional provider replacing the unfiltered prefix-preview path.
+    search_harness: Option<SearchProjectionHarness>,
+
+    /// Mode passed unchanged to the installed search harness.
+    match_mode: MatchMode,
+
+    /// Local custom-value presentation/loading-Enter policy; resolver still decides.
+    allow_custom_value: bool,
+
+    /// Whether ordinary text editing is exposed rather than display-only text.
+    text_input_enabled: bool,
+
+    /// Adapter matching only for nonediting open-popup text input.
+    type_to_select_matcher: Option<Box<TypeToSelectMatcher>>,
+
+    /// Optional checked per-instance surface and state tints.
+    input_surface_appearance: Option<InputSurfaceAppearance>,
+
+    /// Opt-in face preference; qualified Focus/Capture cues stay independent.
     hover_surface_on_closed_focus: bool,
-    frosted_glass:                 Option<FrostedGlassAppearance>,
-    leading_icon:                  Option<IconId>,
-    leading_icon_size:             Option<f32>,
-    leading_icon_y_offset:         f32,
-    /// Layout-owned leading offset, including the gap between icon and text.
-    leading_width:                 f32,
-    chevron_half_extents:          Option<Size>,
-    interaction_policy:            PopupInteractionPolicy,
-    // Index of the first visible display row in the popup.
-    popup_scroll_row:              usize,
-    // Effective capacity from the latest grouped overlay publication.
-    grouped_popup_rows:            Cell<Option<usize>>,
-    // Scrollbar state (SPEC-HAL-086/110: existing ScrollbarV infrastructure)
-    scrollbar_v:                   ScrollbarV,
-    scrollbar_interaction:         PopupScrollbarInteractionPolicy,
-    scrollbar_appearance:          PopupScrollbarAppearance,
-    scrollbar_hold_remaining:      f32,
-    scrollbar_fade_alpha:          f32,
-    scrollbar_activity:            bool,
-    // Distinguish a newly opened popup or replacement option projection from
-    // the previous scene's still-retained overlay.
-    popup_input_revision:          u64,
-    // Option row press active — commit deferred to PointerUp (Button press/release semantics)
-    option_press_active:           bool,
-    // Ghost completion suffix (visual only, not part of actual text).
-    // Computed from best candidate after search intent. Rendered in muted color
-    // after the typed text. Disappears when no candidate, popup closes, or conflicting input.
-    ghost_completion:              Option<String>,
-    // Exact current auxiliary-source qualifier, never a text editing model.
-    ghost_source:                  Option<(Option<u64>, Option<u64>, String)>,
-    // Async search loading state. When true: popup closed, input bg = loading,
-    // nav keys no-op, Enter commits only if allow_custom_value.
-    // Set externally via set_loading(). Cleared when results arrive.
-    loading:                       bool,
-    popup_presentation:            PopupPresentation,
-    /// Widest measured option label (logical px). Computed in layout, read in
-    /// paint_overlay to size the popup so the longest option fits without truncation.
-    widest_option_px:              Cell<f32>,
-    measured_presentations:        Option<Vec<Option<MeasuredChoiceItem>>>,
-    selected_mark_layout:          Option<(usize, ChoiceMarkSlots)>,
-    /// Programmatic values for each option (parallel by OptionId to snapshot.items).
-    /// Empty vec or empty string means label IS the value (simple mode).
-    option_values:                 Vec<(OptionId, String)>,
-    /// Fired in `attempt_commit` when a value commits via the resolver.
-    /// Argument: the committed value (`ExistingOption` or `CustomValue`).
-    on_committed:                  Option<CommitCallback>,
-    /// Fired in `close_without_commit` when the popup closes without a
-    /// commit (Escape, blur, focus-loss). Suppressed when a commit is
-    /// already pending in `committed_latch` to avoid double-fire during
-    /// post-commit tear-down.
-    on_cancelled:                  Option<Box<dyn Fn()>>,
+
+    /// Checked attachment for the admitted nonediting MatchTrigger profile.
+    frosted_glass: Option<FrostedGlassAppearance>,
+
+    /// Optional passive icon inside the existing input shell.
+    leading_icon: Option<IconId>,
+
+    /// Optional logical size request fitted within the current shell.
+    leading_icon_size: Option<f32>,
+
+    /// Logical vertical paint offset, fitted within icon clearance.
+    leading_icon_y_offset: f32,
+
+    /// Layout-owned leading reservation, including the icon-to-text gap.
+    leading_width: f32,
+
+    /// Optional logical path half-extents; no change to the affordance hit area.
+    chevron_half_extents: Option<Size>,
+
+    /// Per-instance popup geometry and interaction values.
+    interaction_policy: PopupInteractionPolicy,
+
+    /// First visible display-row index, including headings when grouped.
+    popup_scroll_row: usize,
+
+    /// Effective body capacity from the latest grouped overlay publication.
+    grouped_popup_rows: Cell<Option<usize>>,
+
+    /// Existing vertical scrollbar geometry and drag owner.
+    scrollbar_v: ScrollbarV,
+
+    /// Visibility mode and bounded hold/fade timing.
+    scrollbar_interaction: PopupScrollbarInteractionPolicy,
+
+    /// Theme-alpha multipliers, separate from scrollbar geometry.
+    scrollbar_appearance: PopupScrollbarAppearance,
+
+    /// Remaining inactivity hold in seconds.
+    scrollbar_hold_remaining: f32,
+
+    /// Current auto-hide multiplier applied to configured theme alpha.
+    scrollbar_fade_alpha: f32,
+
+    /// Skips pre-reveal elapsed time on the first ordinary Update after activity.
+    scrollbar_activity: bool,
+
+    /// Wrapping revision distinguishing current offers/openings from retained hit data.
+    popup_input_revision: u64,
+
+    /// An actual option press awaiting its ordinary release path.
+    option_press_active: bool,
+
+    /// Visual-only suffix from the model preview; never part of editor text.
+    ghost_completion: Option<String>,
+
+    /// Current editor revision, highlighted ID and label qualifying the suffix.
+    ghost_source: Option<(Option<u64>, Option<u64>, String)>,
+
+    /// Externally set loading indication; result replacement does not clear it.
+    loading: bool,
+
+    /// Ordinary Update-owned reveal animation and retirement state.
+    popup_presentation: PopupPresentation,
+
+    /// Layout-measured preferred option/heading width in logical pixels.
+    widest_option_px: Cell<f32>,
+
+    /// Current layout measurements for passive option marks.
+    measured_presentations: Option<Vec<Option<MeasuredChoiceItem>>>,
+
+    /// Layout slots for marks of the revision-qualified selected option.
+    selected_mark_layout: Option<(usize, ChoiceMarkSlots)>,
+
+    /// Separately installed ID-to-value mapping; ordinary projections leave it intact.
+    option_values: Vec<(OptionId, String)>,
+
+    /// One callback slot, invoked after the explicit commit transaction settles.
+    on_committed: Option<CommitCallback>,
+
+    /// Close-without-commit callback, suppressed while a committed latch is pending.
+    on_cancelled: Option<Box<dyn Fn()>>,
 }
 
+/// Public commits and the cell factory's current-value callback share one slot.
 enum CommitCallback {
     Public(Box<dyn Fn(&CommittedValue)>),
     FactoryCurrent(Box<dyn Fn(String)>),
 }
 
+/// Closed continuation resumed only after the actual child operation returns.
 pub(crate) enum CompositeComboContinuation {
     Input { search: bool },
     Resolve { source: CommitSource },
@@ -843,48 +1104,59 @@ pub(crate) enum CompositeComboContinuation {
 }
 
 impl ComboBox {
-    /// Install the adapter's prefix matcher for this non-editing popup.
+    /// Install the adapter's prefix matcher for a nonediting open popup.
     ///
-    /// With text input disabled and the popup open in keyboard Capture, the
-    /// adapter receives plain and Shift-modified text verbatim and borrows the
-    /// current option IDs and display labels in popup order. A current ID moves the
-    /// highlight into view. Enter or a row click still delegates commit to the
-    /// selection resolver.
+    /// In keyboard Capture, plain and Shift-modified text is passed verbatim with the
+    /// current ordered real IDs and labels. Only a returned current ID moves the
+    /// highlight into view; a missing or unknown match leaves it unchanged. Printable
+    /// `j`, `k` and `i` also use this matcher while active. Enter or a row click still
+    /// commits exclusively through the resolver. Editing mode ignores this callback.
     pub fn with_type_to_select(mut self, match_prefix: impl Fn(&str, &[OptionEntry<'_>]) -> Option<OptionId> + 'static) -> Self {
         self.type_to_select_matcher = Some(Box::new(match_prefix));
         self
     }
 
+    /// Expose the adapter matcher only while the nonediting popup is logically open.
     fn active_type_to_select(&self) -> Option<&TypeToSelectMatcher> {
         if self.text_input_enabled || !self.popup_open.get() {
             return None;
         }
+
         self.type_to_select_matcher.as_deref()
     }
 
-    /// Select this ComboBox's overflow scrollbar mode and keep its timing.
+    /// Select this popup's overflow scrollbar visibility mode, retaining its timing.
     ///
-    /// AutoHide keeps hidden gutter space available to the options. Scrolling
-    /// and scrollbar hover reveal the same native track and thumb.
+    /// Auto-hide leaves hidden gutter space available to rows. The last visibility
+    /// builder wins; this changes neither scrollbar geometry nor option ordering.
     pub fn with_popup_scrollbar_policy(mut self, policy: PopupScrollbarPolicy) -> Self {
         self.scrollbar_interaction.display_mode = policy;
         self
     }
 
-    /// Select the display mode, inactivity hold and fade for this popup.
+    /// Replace this popup's checked display mode, inactivity hold and fade timing.
+    ///
+    /// A later [`Self::with_popup_scrollbar_policy`] changes only the mode.
     pub fn with_popup_scrollbar_interaction_policy(mut self, policy: PopupScrollbarInteractionPolicy) -> Self {
         self.scrollbar_interaction = policy;
         self
     }
 
-    /// Select this popup's track, normal thumb, and hovered/pressed thumb opacity.
+    /// Replace track, normal-thumb and Hover/Pressed theme-alpha multipliers.
+    ///
+    /// The checked appearance preserves theme RGB and the existing scrollbar geometry.
     pub fn with_popup_scrollbar_appearance(mut self, appearance: PopupScrollbarAppearance) -> Self {
         self.scrollbar_appearance = appearance;
         self
     }
 
-    /// Select per-instance popup behavior/geometry without changing application
-    /// UiInteractionPolicy, keyboard authority or resolver semantics.
+    /// Select per-instance popup behavior and geometry without changing resolver
+    /// semantics, application interaction policy or framework keyboard authority.
+    ///
+    /// # Panics
+    ///
+    /// Panics if glass is already attached and the new width is not `MatchTrigger`.
+    /// Configure the admitted width before [`Self::try_with_frosted_glass`].
     pub fn with_interaction_policy(mut self, policy: PopupInteractionPolicy) -> Self {
         assert!(self.frosted_glass.is_none() || matches!(policy.width, PopupWidthPolicy::MatchTrigger), "a frosted ComboBox requires MatchTrigger");
         self.interaction_policy = policy;
@@ -912,24 +1184,36 @@ impl ComboBox {
         self
     }
 
-    /// Attach the existing same-surface backdrop material to this real control.
-    /// Configure a standalone, nonediting display and MatchTrigger first. Its
-    /// parent-owned label/icon/caret can then follow one joined glass marker in
-    /// the existing popup scope; no tree-owned editor paint is transferred.
-    /// Existing input surfaces remain state tints and chrome over the glass.
-    /// The existing HAL385 geometry, clip, source and exclusive-order admission
-    /// still applies; use normal control-subtree ordering when required.
+    /// Attach same-surface backdrop glass to the ordinary standalone display profile.
+    ///
+    /// First disable text input, select `MatchTrigger` width and install an
+    /// [`InputSurfaceAppearance`]. One joined glass marker then precedes the shell's
+    /// label/icon/caret and popup foreground; the tree-owned editor paint is not
+    /// transferred. Existing surfaces supply state tints and chrome over the glass.
+    /// Renderer source, clip, ordering, geometry and sink admission remain checked
+    /// when the request is painted; successful attachment does not certify pixels.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ComboBoxGlassError::RequiresDisplayMode`],
+    /// [`ComboBoxGlassError::RequiresMatchTrigger`] or
+    /// [`ComboBoxGlassError::RequiresInputSurfaceAppearance`], in that order.
     pub fn try_with_frosted_glass(mut self, appearance: FrostedGlassAppearance) -> Result<Self, ComboBoxGlassError> {
+        // Attachment admission is limited to this nonediting, aligned, selected-surface profile.
         if self.text_input_enabled {
             return Err(ComboBoxGlassError::RequiresDisplayMode);
         }
+
         if !matches!(self.interaction_policy.width, PopupWidthPolicy::MatchTrigger) {
             return Err(ComboBoxGlassError::RequiresMatchTrigger);
         }
+
         if self.input_surface_appearance.is_none() {
             return Err(ComboBoxGlassError::RequiresInputSurfaceAppearance);
         }
+
         self.frosted_glass = Some(appearance);
+
         Ok(self)
     }
 
@@ -977,14 +1261,17 @@ impl ComboBox {
         self
     }
 
+    /// Fit the passive leading icon while retaining text and disclosure space.
     fn leading_width_for(&self, available: Size, theme: &Theme) -> f32 {
         if self.leading_icon.is_none() {
             return 0.0;
         }
         let geom = theme.geometry.text_field;
+
         let Some(size) = self.leading_icon_size else {
             return theme.typography.input_font_size + geom.padding_x;
         };
+
         // The slot includes one gap. Keep both text insets and one caret's
         // width available after the slot and the arrow compartment.
         let icon_width = available.width - theme.geometry.combo_box.affordance_width - geom.padding_x * 3.0 - theme.typography.caret_thickness;
@@ -992,6 +1279,7 @@ impl ComboBox {
         if size > 0.0 { size + geom.padding_x } else { 0.0 }
     }
 
+    /// Publish current local facts for the existing cell-editor presentation owner.
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
             disabled: !self.enabled,
@@ -999,77 +1287,110 @@ impl ComboBox {
         }
     }
 
+    /// Read availability without transferring input authority.
     pub(crate) fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    /// Apply local disable cleanup while keeping editor/domain mutation elsewhere.
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
+        // Disable retires local popup/focus facts; the normal owners settle global input.
         if !enabled {
             self.close_without_commit();
             self.focused = false;
             self.in_capture = false;
             self.cell_hovered = false;
             self.focus_zone = PopupFocusZone::TextInput;
+
             // Remove the popup immediately and retire its handle in the next Update.
             self.popup_presentation = PopupPresentation {
                 retiring: self.popup_presentation.animation.or(self.popup_presentation.retiring),
                 ..PopupPresentation::default()
             };
         }
+
         self.enabled = enabled;
     }
 
-    /// Select shared text-entry presentation before mounting this control.
+    /// Configure the child seed's optional smooth-caret prototype before binding.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the real editor relation is already bound. A mounted child's
+    /// properties must be handled through its existing composite-editor owner.
     pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
         self.text_field
             .set_initial_motion(enabled)
             .expect("composite presentation is a construction property");
         self
     }
+
+    /// Supply the existing real-child seed; the tree owns registration and lifetime.
     pub(crate) fn composite_seed(&self) -> CompositeEditorSeed {
         let mut seed = self.text_field.construction_seed();
         seed.palette = crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
         seed
     }
+
+    /// Borrow the currently bound sealed child relation, if any.
     pub(crate) fn composite_id(&self) -> Option<&CompositeEditorId> {
         self.text_field.id.as_ref()
     }
+
+    /// Bind the real child only through its existing composite state.
     pub(crate) fn composite_bind(&mut self, id: CompositeEditorId, child: NodeId) -> bool {
         self.text_field.bind(id, child)
     }
+
+    /// Report whether this shell currently delegates ordinary editable input.
     pub(crate) fn composite_active(&self) -> bool {
         self.enabled && self.in_capture && self.text_input_enabled && matches!(self.focus_zone, PopupFocusZone::TextInput)
     }
+
+    /// Report whether the registered child has an editable visual role.
     pub(crate) fn composite_visible(&self) -> bool {
         self.text_input_enabled
     }
+
+    /// Return the child's existing edit policy without inventing a host policy.
     pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
         crate::core::text_edit_policy::TextEditPolicy {
             enabled:   self.enabled && self.text_input_enabled,
             read_only: false,
         }
     }
+
+    /// Recognize a construction seed awaiting a qualified child observation.
     pub(crate) fn has_seeded_display_selection(&self) -> bool {
         matches!(self.host_selected_option, Some(HostSelectedOption::Seed(_)))
     }
 
+    /// Absorb only an applied child reply and qualify selected/ghost observations.
     pub(crate) fn composite_observe(&mut self, reply: &CompositeEditReply) -> bool {
         let applied = self.text_field.absorb(reply);
+
+        // A construction seed gains revision custody only after an applied child reply.
         if applied
             && let Some(HostSelectedOption::Seed(id)) = self.host_selected_option
             && let Some(snapshot) = self.text_field.snapshot.as_ref()
         {
             self.host_selected_option = Some(HostSelectedOption::Observed(id, snapshot.revision));
         }
+
+        // Requalify auxiliary presentation after the actual editor observation changes.
         if applied && self.ghost_completion.is_some() {
             self.set_ghost_completion(self.ghost_completion.clone());
         }
+
         applied
     }
+
+    /// Read the current child-observation revision for existing presentation custody.
     pub(crate) fn composite_presentation_revision(&self) -> u64 {
         self.text_field.presentation_revision()
     }
 
+    /// Qualify the auxiliary suffix against the current editor and highlighted option.
     fn set_ghost_completion(&mut self, ghost: Option<String>) {
         let source = ghost.as_ref().map(|_| {
             let label = self
@@ -1079,12 +1400,15 @@ impl ComboBox {
                 .unwrap_or_default();
             (self.text_field.snapshot.as_ref().map(|snapshot| snapshot.revision), self.highlighted_id.map(|id| id.raw()), label)
         });
+
         if self.ghost_completion != ghost || self.ghost_source != source {
             self.text_field.change_presentation_source();
             self.ghost_completion = ghost;
             self.ghost_source = source;
         }
     }
+
+    /// Synchronize typed cell options, preserving the existing ordinal-ID/value rules.
     pub(crate) fn composite_sync_options(&mut self, spec: &crate::engines::cell_source::ComboBoxCellEditorSpec) -> bool {
         let equal = self.snapshot.items.len() == spec.options.len()
             && (self.option_values.is_empty() || self.option_values.len() == self.snapshot.items.len())
@@ -1106,28 +1430,37 @@ impl ComboBox {
                         && label == next_label
                         && value == if next_value.is_empty() { next_label.as_str() } else { next_value.as_str() }
                 });
+
         if equal {
             return false;
         }
+
         let options: Vec<_> = spec
             .options
             .iter()
             .enumerate()
             .map(|(index, (label, value))| (OptionId::from_raw(index as u64), label.as_str(), value.as_str()))
             .collect();
+
         self.set_options_with_values(&options);
+
         true
     }
+
+    /// Disable the editable role without replacing the real child.
     pub(crate) fn composite_disable_input(&mut self) -> bool {
         let changed = self.text_input_enabled;
         self.text_input_enabled = false;
         changed
     }
+
+    /// Request engine-owned input delegation; no direct child event call occurs.
     fn forward_text(&self, cx: &mut EventContext, search: bool) -> bool {
         cx.request_composite_edit(CompositeEditOperation::ForwardCurrentInput, CompositeHostContinuation::Combo(CompositeComboContinuation::Input { search }))
             .is_ok()
     }
 
+    /// Request the browser's existing typed child action with its host continuation.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn handle_browser_text(&self, cx: &mut EventContext, action: crate::core::event_router::browser_text::BrowserTextAction) -> bool {
         use crate::core::event_router::browser_text::BrowserTextAction;
@@ -1141,17 +1474,23 @@ impl ComboBox {
                 )
                 .is_ok()
     }
+    /// Resume host policy only after the actual child reply has been qualified.
     pub(crate) fn resume_composite(&mut self, cx: &mut EventContext, continuation: CompositeComboContinuation, reply: CompositeEditReply) -> CompositeHostStep {
         if matches!(continuation, CompositeComboContinuation::Retire) {
             return CompositeHostStep::Done { handled: true };
         }
-        let rich = self.snapshot.presentations.is_some() && self.frosted_glass.is_none()
+
+        let rich = self.snapshot.presentations.is_some()
+            && self.frosted_glass.is_none()
             && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone;
         let previous_mark = if rich { self.selected_mark_index() } else { None };
         let previous_revision = self.text_field.snapshot.as_ref().map(|snapshot| snapshot.revision);
+
+        // A refused or stale child reply cannot resume host policy.
         if !self.composite_observe(&reply) {
             return CompositeHostStep::Done { handled: reply.handled };
         }
+
         let step = match continuation {
             CompositeComboContinuation::Input { search } => {
                 if reply.handled && search {
@@ -1160,6 +1499,7 @@ impl ComboBox {
                     });
                     self.ensure_highlight_visible(cx);
                 }
+
                 CompositeHostStep::Done { handled: reply.handled }
             }
             CompositeComboContinuation::Resolve { source } => self.resolve_commit(source, cx),
@@ -1170,16 +1510,22 @@ impl ComboBox {
             CompositeComboContinuation::Entry => CompositeHostStep::Done { handled: true },
             CompositeComboContinuation::Retire => unreachable!(),
         };
+
+        // Mark layout depends on the same accepted selected observation.
         if rich {
             let current_mark = self.selected_mark_index();
-            if self.snapshot.presentations.is_none() || previous_mark != current_mark
+            if self.snapshot.presentations.is_none()
+                || previous_mark != current_mark
                 || (current_mark.is_some() && previous_revision != self.text_field.snapshot.as_ref().map(|snapshot| snapshot.revision))
             {
                 cx.invalidate_layout();
             }
         }
+
         step
     }
+
+    /// Change logical popup state and retire its previous input/reveal transients.
     fn set_popup_open(&mut self, open: bool, animated: bool) {
         let open = open && self.enabled;
         if self.popup_open.replace(open) != open {
@@ -1187,8 +1533,10 @@ impl ComboBox {
             if !open {
                 self.popup_touch_pan = None;
             }
+
             self.popup_input_revision = self.popup_input_revision.wrapping_add(1);
             self.popup_presentation.snap_requested = !animated;
+
             if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide {
                 self.reset_popup_scrollbar();
                 self.refresh_popup_scrollbar();
@@ -1196,26 +1544,33 @@ impl ComboBox {
         }
     }
 
+    /// Publish input revision only for a logically open popup with real body rows.
     pub(crate) fn popup_input_revision(&self) -> Option<u64> {
         (self.enabled && self.popup_open.get() && self.visible_rows() > 0).then_some(self.popup_input_revision)
     }
 
+    /// Keep closing non-frosted visual samples in their existing window contribution.
     pub(crate) fn window_popup_visible(&self) -> bool {
         self.frosted_glass.is_none() && self.visible_rows() > 0 && (self.popup_open.get() || self.popup_presentation.reveal > 0.0)
     }
 
+    /// Retire the cell popup's press/drag and advance its qualified input revision.
     pub(crate) fn retire_cell_choice_popup_input(&mut self) {
         // This readiness interval can no longer complete a held option press
         // or drag, even if the same popup is published again after a sync.
         self.option_press_active = false;
+
         if self.scrollbar_v.dragging {
             self.scrollbar_v.end_drag();
         }
+
         self.popup_input_revision = self.popup_input_revision.wrapping_add(1);
     }
 
+    /// Bound grouped painted body capacity by the current visible viewport.
     fn paint_visible_rows(&self, cx: &PaintContext, visual_rect: RectF) -> usize {
         let mut rows = self.visible_rows();
+
         if self.snapshot.groups.is_some() {
             let (x, y) = cx.cumulative_scroll_offset_for_paint();
             let height = cx.viewport_size().1;
@@ -1225,9 +1580,11 @@ impl ComboBox {
                 rows = rows.min(PopupGeometry::grouped_row_capacity(anchor.translate(-x, -y), height));
             }
         }
+
         rows
     }
 
+    /// Resolve popup placement in the existing scroll and root-viewport basis.
     fn popup_geometry(&self, cx: &PaintContext, rect: RectF, rows: usize) -> PopupGeometry {
         let progress = self.popup_presentation.reveal;
         let preferred_width = (cx.theme.geometry.text_field.padding_x * 2.0 + self.widest_option_px.get()).max(150.0);
@@ -1235,6 +1592,7 @@ impl ComboBox {
         let scroll = cx.cumulative_scroll_offset_for_paint();
         let viewport = cx.viewport_size();
         let height = rows as f32 * ROW_HEIGHT;
+
         if self.snapshot.groups.is_none() {
             return PopupGeometry::new(rect, scroll, viewport, width, height, progress);
         }
@@ -1246,6 +1604,7 @@ impl ComboBox {
         let mut geometry = PopupGeometry::new(trigger, (0.0, 0.0), viewport, width, height, progress);
         geometry.popup.x = geometry.popup.x.max(0.0);
         let geometry = geometry.snapped(cx.scale_factor);
+
         PopupGeometry {
             control: geometry.control.translate(scroll.0, scroll.1),
             popup: geometry.popup.translate(scroll.0, scroll.1),
@@ -1253,8 +1612,16 @@ impl ComboBox {
         }
     }
 
+    /// Construct an enabled, editable shell with an explicit commit resolver.
+    ///
+    /// Starts with empty options/text, a closed popup, no highlight or selection,
+    /// row bounds `0`/`8`, ordinary theme surfaces and `WhenOverflowing` scrollbar policy.
+    /// Search, custom-value presentation and text-click closing are initially off.
+    /// The real TextField is registered by the tree on mounting; construction alone
+    /// grants no focus, capture or child-operation authority.
     pub fn new(resolver: ResolverHandle) -> Self {
         let text_field = CompositeEditorState::new(TextAlign::Left, CompositeEditorFilter::Any);
+
         Self {
             id: WidgetInternalId::new(),
             snapshot: OptionSnapshot::empty(),
@@ -1314,10 +1681,12 @@ impl ComboBox {
         }
     }
 
-    /// SPEC-HAL-319: Standalone constructor for runtime composition.
-    /// Builds a `ComboBox` from a plain `Vec<String>` of option labels,
-    /// using a built-in pick-by-highlight resolver. Suitable for
-    /// wireframing — production code should pass a real `ResolverHandle`.
+    /// Construct from display labels using the existing highlighted-ID resolver.
+    ///
+    /// IDs are zero-based ordinal positions in the supplied vector. This resolver
+    /// commits any supplied highlighted ID and rejects an attempt without one; it
+    /// does not interpret typed text. Text-area clicks close an already open popup.
+    /// Use [`Self::new`] when the application needs a different explicit commit policy.
     pub fn simple(options: Vec<String>) -> Self {
         use crate::model::selection_resolver::{CommittedValue, RejectionReason, ResolverDecision, ResolverHandle, ResolverInput, SelectionResolver};
 
@@ -1339,14 +1708,19 @@ impl ComboBox {
             .map(|(i, label)| (crate::model::selection_resolver::OptionId::from_raw(i as u64), label))
             .collect();
         let borrowed: Vec<(crate::model::selection_resolver::OptionId, &str)> = owned.iter().map(|(id, s)| (*id, s.as_str())).collect();
+
         cb.set_options(&borrowed);
         cb.set_close_on_text_click(true);
+
         cb
     }
 
-    /// Standalone constructor for runtime composition with separate display
-    /// labels and programmatic values. Display shows the label; the value is
-    /// retrieved via `committed_value_string()`.
+    /// Construct from `(label, value)` pairs using the highlighted-ID resolver.
+    ///
+    /// Assigns zero-based ordinal IDs, copies the value mapping and enables text-click
+    /// closing as in [`Self::simple`]. [`Self::committed_value_string`] reads the
+    /// mapping for a pending existing-option commit; an empty mapped value falls
+    /// back to its current label.
     pub fn simple_with_values(options: Vec<(String, String)>) -> Self {
         use crate::model::selection_resolver::{CommittedValue, RejectionReason, ResolverDecision, ResolverHandle, ResolverInput, SelectionResolver};
 
@@ -1375,10 +1749,16 @@ impl ComboBox {
         cb.option_values = entries.iter().map(|(id, _, value)| (*id, value.clone())).collect();
 
         cb.set_close_on_text_click(true);
+
         cb
     }
 
-    /// Set options with separate display labels and programmatic values.
+    /// Replace flat options and their separate `(ID, label, value)` mapping.
+    ///
+    /// Copies labels through [`Self::set_options`], then replaces the value mapping.
+    /// IDs retain the permissive flat-projection behavior. This does not select or
+    /// commit an option. For a mounted control, report ordinary Layout invalidation
+    /// through the checked widget update after replacement.
     pub fn set_options_with_values(&mut self, options: &[(OptionId, &str, &str)]) {
         let label_only: Vec<(OptionId, &str)> = options.iter().map(|(id, label, _)| (*id, *label)).collect();
         self.set_options(&label_only);
@@ -1386,11 +1766,15 @@ impl ComboBox {
         self.option_values = options.iter().map(|(id, _, value)| (*id, value.to_string())).collect();
     }
 
-    /// Programmatic value for the currently latched commit, or None if no
-    /// commit is pending. Returns the rich-mode value string when set, else
-    /// falls back to the display label (simple mode).
+    /// Copy the string for the currently latched existing-option commit.
+    ///
+    /// Uses the current nonempty value mapping, otherwise the current option label.
+    /// Returns `None` for no latch, for a custom-value commit, or when neither a
+    /// nonempty mapping nor a current label exists. Reading does not consume the
+    /// latch; [`Self::take_committed`] does.
     pub fn committed_value_string(&self) -> Option<String> {
         let committed = self.committed_latch.as_ref()?;
+
         match committed {
             CommittedValue::ExistingOption(id) => {
                 if let Some((_, value)) = self.option_values.iter().find(|(opt_id, _)| *opt_id == *id) {
@@ -1398,48 +1782,74 @@ impl ComboBox {
                         return Some(value.clone());
                     }
                 }
+
                 self.snapshot.items.iter().find(|(opt_id, _)| *opt_id == *id).map(|(_, label)| label.clone())
             }
             _ => None,
         }
     }
 
-    /// Replace-only snapshot update (SPEC-HAL-188A §4.2).
-    /// Builds internal snapshot from borrowed input. Legacy ingress path.
+    /// Copy a flat option list with no highlight hint and row bounds `0`/`8`.
+    ///
+    /// Retains order and the legacy permissive ID behavior. Replaces groups and marks
+    /// without selecting, committing or emitting search. Existing value mappings are
+    /// left intact. A mounted caller must report ordinary Layout invalidation through
+    /// the checked widget update.
     pub fn set_options(&mut self, options: &[(OptionId, &str)]) {
         self.set_projection(options, None, 0, 8);
     }
 
-    /// Projection-consumer entry point.
-    /// Accepts a fully-formed projection snapshot from an external source.
-    /// Search-driven replacement will call this.
+    /// Copy a complete flat projection and its raw highlight hint and row bounds.
     ///
-    /// This is the non-legacy ingress path. Does not emit search intents —
-    /// passive ingress only. Both this and set_options() converge through
-    /// replace_snapshot().
+    /// The lower/upper row counts are stored without validation; duplicate IDs and
+    /// unknown hints retain the existing flat behavior. Replacement resets popup
+    /// transients, groups and marks without changing editor text or committing.
+    /// It neither emits search nor clears the separate value mapping. A mounted
+    /// caller must report ordinary Layout invalidation through the checked update.
     pub fn set_projection(&mut self, items: &[(OptionId, &str)], highlight_hint: Option<OptionId>, min_visible_rows: usize, max_visible_rows: usize) {
         self.replace_snapshot(OptionSnapshot::projection(items, None, highlight_hint, min_visible_rows, max_visible_rows));
     }
 
-    /// Atomically replace an ordinary flat projection and its passive marks.
-    /// For a mounted control, report Layout invalidation through the existing
-    /// checked widget update after successful replacement (also for mark-only changes).
+    /// Validate and copy one flat projection together with passive mark associations.
+    ///
+    /// Real IDs must be unique. Associations must name current offered IDs; identical
+    /// repeats coalesce, while conflicting repeats refuse. All validation precedes
+    /// replacement, preserving the previous projection and revision on error.
+    /// Absent marks retain text-only presentation. Highlight and row bounds keep
+    /// [`Self::set_projection`]'s raw behavior. No selection, commit or search occurs.
+    /// A mounted caller must report Layout invalidation, including mark-only changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChoicePresentationError`] for duplicate real IDs, missing associated
+    /// IDs or conflicting associations. The current projection remains installed.
     pub fn set_projection_with_presentations(
-        &mut self, items: &[(OptionId, &str)], presentations: &[(OptionId, ChoiceItemPresentation)],
-        highlight_hint: Option<OptionId>, min_visible_rows: usize, max_visible_rows: usize,
+        &mut self,
+        items: &[(OptionId, &str)],
+        presentations: &[(OptionId, ChoiceItemPresentation)],
+        highlight_hint: Option<OptionId>,
+        min_visible_rows: usize,
+        max_visible_rows: usize,
     ) -> Result<(), ChoicePresentationError> {
         let snapshot = OptionSnapshot::projection(items, None, highlight_hint, min_visible_rows, max_visible_rows).with_presentations(presentations)?;
+
         self.replace_snapshot(snapshot);
+
         Ok(())
     }
 
-    /// Replace the option projection with ordered, nonselectable headings.
+    /// Validate and copy real options with nonselectable group headings.
     ///
-    /// Each boundary starts a nonempty group at an index in `items`. Boundaries
-    /// must start at zero and increase strictly. Titles must be nonempty and
-    /// option IDs must be unique. Validation failure preserves the current
-    /// projection, including its revision. The Resolver receives only `items`,
-    /// in their original order. Use [Self::set_projection] for a flat list.
+    /// Requires nonempty items/boundaries, a first boundary at zero, increasing
+    /// in-range starts, nonempty titles and unique real IDs. Validation precedes
+    /// replacement and preserves the previous projection/revision on refusal. Titles
+    /// are copied verbatim; whitespace-only titles are not trimmed. Headers affect
+    /// display rows, never resolver options. Highlight and row bounds are stored as
+    /// supplied. A mounted caller must report ordinary Layout invalidation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first [`GroupedProjectionError`] without replacing the current offer.
     pub fn set_grouped_projection(
         &mut self,
         items: &[(OptionId, &str)],
@@ -1449,43 +1859,72 @@ impl ComboBox {
         max_visible_rows: usize,
     ) -> Result<(), GroupedProjectionError> {
         let groups = Arc::new(ChoiceGroups::new(items, group_boundaries)?);
+
         self.replace_snapshot(OptionSnapshot::projection(items, Some(groups), highlight_hint, min_visible_rows, max_visible_rows));
+
         Ok(())
     }
 
-    /// Grouped counterpart to [`Self::set_projection_with_presentations`].
-    /// Headings remain non-options; all marks are qualified against the real item IDs.
+    /// Validate and copy a grouped projection with passive marks in one replacement.
+    ///
+    /// Runs grouped validation before rich-association validation. Headers remain
+    /// non-options, and marks add no input targets. Either refusal preserves the old
+    /// projection and revision; success does not select, commit or emit search.
+    /// A mounted caller must report ordinary Layout invalidation after success,
+    /// including a change that only replaces marks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChoicePresentationError::Grouped`] for invalid grouping, or the
+    /// corresponding rich-projection error for ambiguous or missing associations.
     pub fn set_grouped_projection_with_presentations(
-        &mut self, items: &[(OptionId, &str)], group_boundaries: &[OptionGroupBoundary<'_>], presentations: &[(OptionId, ChoiceItemPresentation)],
-        highlight_hint: Option<OptionId>, min_visible_rows: usize, max_visible_rows: usize,
+        &mut self,
+        items: &[(OptionId, &str)],
+        group_boundaries: &[OptionGroupBoundary<'_>],
+        presentations: &[(OptionId, ChoiceItemPresentation)],
+        highlight_hint: Option<OptionId>,
+        min_visible_rows: usize,
+        max_visible_rows: usize,
     ) -> Result<(), ChoicePresentationError> {
         let groups = Arc::new(ChoiceGroups::new(items, group_boundaries)?);
         let snapshot = OptionSnapshot::projection(items, Some(groups), highlight_hint, min_visible_rows, max_visible_rows).with_presentations(presentations)?;
+
         self.replace_snapshot(snapshot);
+
         Ok(())
     }
 
-    /// Read the immutable marks in the current option projection, including their names.
+    /// Borrow nonempty passive marks for an ID in the current accepted projection.
+    ///
+    /// Returns `None` for absent IDs, text-only entries or no rich presentation;
+    /// this lookup does not establish that the option is selected.
     pub fn choice_presentation(&self, id: OptionId) -> Option<&ChoiceItemPresentation> {
         let presentations = self.snapshot.presentations.as_ref()?;
         presentations.get(presentations.item_index(id)?)
     }
 
+    /// Accept selected identity only at the exact current editor-observation revision.
     fn observed_selected_option(&self) -> Option<OptionId> {
         match self.host_selected_option {
-            Some(HostSelectedOption::Observed(id, revision))
-                if self.text_field.snapshot.as_ref().is_some_and(|snapshot| snapshot.revision == revision) => Some(id),
+            Some(HostSelectedOption::Observed(id, revision)) if self.text_field.snapshot.as_ref().is_some_and(|snapshot| snapshot.revision == revision) => {
+                Some(id)
+            }
             _ => None,
         }
     }
 
-    /// Current accepted observed identity. A caption or a pending highlight
-    /// alone does not establish a selection.
+    /// Return a current existing-option identity qualified by its editor observation.
+    ///
+    /// Requires the accepted selected observation's editor revision to match the
+    /// current child observation and the ID to remain offered. A caption, highlight,
+    /// index or custom value cannot establish selection. Construction seeds qualify
+    /// when the real child is observed; this getter neither commits nor searches.
     pub fn selected_option(&self) -> Option<OptionId> {
         let id = self.observed_selected_option()?;
         self.snapshot.items.iter().any(|(item, _)| *item == id).then_some(id)
     }
 
+    /// Locate selected marks only for the current nonediting selected observation.
     fn selected_mark_index(&self) -> Option<usize> {
         let presentations = self.snapshot.presentations.as_ref()?;
         let index = presentations.item_index(self.observed_selected_option()?)?;
@@ -1493,25 +1932,30 @@ impl ComboBox {
         Some(index)
     }
 
+    /// Pair current associations with their existing layout measurements.
     fn measured_marks(&self, index: usize) -> Option<(&ChoiceItemPresentation, &MeasuredChoiceItem)> {
         let presentation = self.snapshot.presentations.as_ref()?.get(index)?;
         let measured = self.measured_presentations.as_ref()?.get(index)?.as_ref()?;
         Some((presentation, measured))
     }
 
+    /// Use only the slots measured for this same selected real-item index.
     fn closed_marks(&self) -> Option<(&ChoiceItemPresentation, &MeasuredChoiceItem, ChoiceMarkSlots)> {
         let (index, slots) = self.selected_mark_layout?;
         if self.selected_mark_index()? != index {
             return None;
         }
+
         let (presentation, measured) = self.measured_marks(index)?;
         Some((presentation, measured, slots))
     }
 
-    /// Apply a ProjectionOutput directly (preserves match_ranges for highlighting).
+    /// Consume a provider's owned projection, preserving per-item match byte ranges.
     ///
-    /// Used by external debounced/async search providers that produce
-    /// ProjectionOutput with match data. Converges through replace_snapshot().
+    /// Installs its items, raw hint and row bounds while dropping grouping and marks.
+    /// This passive replacement does not run search, change editor text, select or
+    /// commit, and leaves value mappings intact. The provider owns any async/debounce
+    /// policy and loading transitions. Report ordinary Layout invalidation when mounted.
     pub fn apply_projection_output(&mut self, output: ProjectionOutput) {
         let snapshot = OptionSnapshot {
             items:            output.items,
@@ -1525,122 +1969,179 @@ impl ComboBox {
         self.replace_snapshot(snapshot);
     }
 
-    /// SOLE LEGAL PROJECTION INGRESS — no other code may write self.snapshot.
+    /// Replace the owned option snapshot and reset its derived display state.
     ///
-    /// Atomic replacement with SPEC-205 invalidation semantics:
-    /// - Old snapshot is dropped entirely (no diff, no merge, no reuse)
-    /// - highlighted_id cleared (popup-transient, tied to old projection)
-    /// - highlight_from_hover cleared (tied to old projection geometry)
-    /// - the model preview is rebuilt for the incoming ordered options
-    /// - ghost_completion cleared (tied to old projection)
-    ///
-    /// Preserved across replacement (not projection-scoped):
-    /// - popup_open (interaction state)
-    /// - focus_zone (interaction state)
-    /// - committed_latch (pending retrieval by parent)
-    /// - TextField text (control-surface state)
-    ///
-    /// If snapshot.highlight_hint is present, it is applied after reset.
-    /// Future provider code calls this method exclusively.
+    /// Rebuilds the model preview, clears highlight/hover, scrolling, marks and ghost
+    /// state, and advances the popup input revision. Grouped/rich replacement also
+    /// retires the held option press. Then installs the raw supplied highlight hint.
+    /// Editor text, selected observation, value mapping, popup/focus state and pending
+    /// commit latch remain under their existing owners.
     fn replace_snapshot(&mut self, snapshot: OptionSnapshot) {
         let hint = snapshot.highlight_hint;
+
+        // A grouped/rich offer replacement retires its previous held option press.
         if self.snapshot.groups.is_some() || snapshot.groups.is_some() || self.snapshot.presentations.is_some() || snapshot.presentations.is_some() {
             self.option_press_active = false;
         }
+
         self.prefix_preview.replace_options(&snapshot.items);
         self.snapshot = snapshot;
         self.measured_presentations = None;
         self.selected_mark_layout = None;
         self.popup_input_revision = self.popup_input_revision.wrapping_add(1);
-        // SPEC-205: drop references to old projection state
+
+        // Retire derived display state from the previous projection.
         self.highlighted_id = None;
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
         self.grouped_popup_rows.set(None);
         self.reset_popup_scrollbar();
         self.set_ghost_completion(None);
+
         // Apply data-layer highlight hint if present
         if let Some(id) = hint {
             self.highlighted_id = Some(id);
         }
     }
 
+    /// Borrow the shell's construction text or latest applied editor observation.
+    ///
+    /// The actual document/history/IME live in the registered TextField child. This
+    /// reads the seed until a child snapshot has been applied; it neither obtains a
+    /// mutable child nor observes an unapplied operation.
     pub fn input_text(&self) -> &str {
         self.text_field.text()
     }
 
-    /// Set the display text shown in the ComboBox input area.
-    /// Used by consumers (e.g. PropertyEditor) to project an initial
-    /// selection's label so the closed control shows the current value.
+    /// Seed the input caption before the real editor relation is bound.
+    ///
+    /// On success clears the selected-option observation; it does not commit or call
+    /// the commit callback. Child refusal occurs before that clearing. For mounted
+    /// properties, use
+    /// [`CompositeEditorOwnerContext::sync_combo_box_handle`](crate::core::composite_text_edit::CompositeEditorOwnerContext::sync_combo_box_handle)
+    /// in the containing scoped owner transaction instead of mutating the child.
+    ///
+    /// # Errors
+    ///
+    /// Returns the child's [`CompositeEditOutcome::OwnerContextRequired`] once bound,
+    /// preserving text and selected observation on refusal.
     pub fn set_input_text(&mut self, text: String) -> Result<(), CompositeEditOutcome> {
         self.text_field.set_initial_text(text)?;
+
         self.host_selected_option = None;
+
         Ok(())
     }
 
-    /// Project the model's current selection and caption before mounting.
+    /// Seed a model-owned selected identity and caption for a noneditable control.
     ///
-    /// Disable text input and install the flat or grouped options first.
-    /// `selected` must identify a real current option. Use `None` for an
-    /// unselected display. Mounting qualifies the selection against the child
-    /// editor's initial text revision for native pickers and ordinary choice marks. This operation
-    /// leaves popup highlighting and explicit Resolver commits to input.
+    /// Disable text input and install the options first. `Some(id)` must be a current
+    /// real option; `None` seeds an unselected caption. The caption need not match a
+    /// label and is not interpreted. After the construction-text operation succeeds,
+    /// the selected seed becomes revision-qualified when the real child is observed.
+    /// This does not highlight, commit or notify. Mounted child synchronization uses
+    /// the existing composite-editor owner context.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DisplaySelectionError::Editable`], then checks the supplied ID for
+    /// [`DisplaySelectionError::UnknownOption`]. A refused child text operation is
+    /// returned as [`DisplaySelectionError::Editor`] before changing the old seed.
     pub fn set_display_selection(&mut self, selected: Option<OptionId>, caption: String) -> Result<(), DisplaySelectionError> {
+        // Seed admission checks mode and current identity before touching child state.
         if self.text_input_enabled {
             return Err(DisplaySelectionError::Editable);
         }
+
         if let Some(id) = selected
             && !self.snapshot.items.iter().any(|(item, _)| *item == id)
         {
             return Err(DisplaySelectionError::UnknownOption(id));
         }
+
         self.text_field.set_initial_text(caption).map_err(DisplaySelectionError::Editor)?;
         self.host_selected_option = selected.map(HostSelectedOption::Seed);
+
         Ok(())
     }
 
-    /// One-shot retrieval: returns and clears latch.
+    /// Take and clear the latest committed-value latch without notifying callbacks.
+    ///
+    /// Returns `None` if no commit is pending. The latch stores only the latest value;
+    /// it is not a history of domain acknowledgments.
     pub fn take_committed(&mut self) -> Option<CommittedValue> {
         self.committed_latch.take()
     }
 
+    /// Set whether a text-area press closes an already open popup.
+    ///
+    /// Defaults to false for [`Self::new`] and true for the simple constructors.
+    /// This policy does not itself commit or change the editor text.
     pub fn set_close_on_text_click(&mut self, enabled: bool) {
         self.close_on_text_click = enabled;
     }
 
+    /// Enable the model preview's unfiltered prefix-highlight path on edited text.
+    ///
+    /// Defaults to false. An installed search harness takes precedence; this setter
+    /// does not immediately search, filter the projection or change the resolver.
     pub fn set_type_to_search(&mut self, enabled: bool) {
         self.type_to_search = enabled;
     }
 
-    /// Use a search projection harness in place of the unfiltered model preview.
+    /// Install the model-owned search provider in place of the unfiltered preview.
+    ///
+    /// Subsequent search intents pass the current text and match mode to this harness;
+    /// the returned projection is applied by the shell. Installation alone does not
+    /// search or schedule work, and commit decisions still belong to the resolver.
     pub fn set_search_harness(&mut self, harness: SearchProjectionHarness) {
         self.search_harness = Some(harness);
     }
 
+    /// Store the mode passed to the installed search harness on later search intents.
+    ///
+    /// This does not immediately search or alter the current projection.
     pub fn set_match_mode(&mut self, mode: MatchMode) {
         self.match_mode = mode;
     }
 
+    /// Store the local custom-value presentation/loading-Enter preference.
+    ///
+    /// When enabled, loading-state Enter may attempt an input-confirm commit. This
+    /// flag does not install a resolver policy or authorize custom values; the
+    /// resolver retains the decision.
     pub fn set_allow_custom_value(&mut self, allow: bool) {
         self.allow_custom_value = allow;
     }
 
+    /// Select editable text entry or a nonediting display surface.
+    ///
+    /// Defaults to editable. This stores the host policy; it does not grant focus or
+    /// capture and does not replace the real editor child.
+    ///
+    /// # Panics
+    ///
+    /// Panics when enabling text input after frosted glass has been attached.
     pub fn set_text_input_enabled(&mut self, enabled: bool) {
         assert!(!enabled || self.frosted_glass.is_none(), "a frosted ComboBox keeps its admitted nonediting display mode");
         self.text_input_enabled = enabled;
     }
 
-    /// Open the popup dropdown programmatically.
+    /// Prepare local focused/capture-entry facts and open an eligible popup immediately.
     ///
-    /// Sets focused, in_capture, and popup_open — same state as
-    /// on_capture_enter. Used by PropertyEditor to auto-open
-    /// the dropdown on activation without framework focus.
+    /// Does nothing when disabled. If nonloading real options are currently closed,
+    /// opens without reveal animation at the first display row in the option-list zone. Local
+    /// flags alone grant no framework Focus or Capture. The existing
+    /// `cell_editor_factory::make_combo_box` uses this construction-time preparation;
+    /// normal routing still owns keyboard admission.
     pub fn open_popup(&mut self) {
         if !self.enabled {
             return;
         }
+
         self.focused = true;
         self.in_capture = true;
+
         if !self.popup_open.get() && self.has_popup_content() {
             self.set_popup_open(true, false);
             self.popup_scroll_row = 0;
@@ -1648,19 +2149,16 @@ impl ComboBox {
         }
     }
 
-    /// Set async search loading state.
+    /// Set the application's loading indication without fetching or completing work.
     ///
-    /// When `loading` is true:
-    /// - Popup closes (remains closed until loading clears)
-    /// - Input background shows loading color
-    /// - Navigation keys are no-op
-    /// - Enter commits only if allow_custom_value is true
-    ///
-    /// When `loading` transitions to false:
-    /// - If snapshot has items and text is non-empty, popup opens
-    /// - Ghost completion recomputed from current state
+    /// While true, closes the popup, clears highlight/ghost state, shows loading
+    /// feedback and makes navigation inert. Enter attempts input confirmation only
+    /// when the local custom-value preference allows it; the resolver still decides.
+    /// Setting false may open supplied items when input text is nonempty and refreshes
+    /// the ghost suffix. Installing new results alone does not clear loading.
     pub fn set_loading(&mut self, loading: bool) {
         self.loading = loading;
+
         if loading {
             if self.popup_open.get() {
                 self.set_popup_open(false, true);
@@ -1678,11 +2176,12 @@ impl ComboBox {
         }
     }
 
+    /// Return the externally supplied loading indication without observing a provider.
     pub fn is_loading(&self) -> bool {
         self.loading
     }
 
-    /// Consume a provider projection or a model preview of the current options.
+    /// Pass an edited query to the provider or model preview, then update presentation.
     fn handle_search_intent(&mut self, intent: SearchIntent) {
         // During loading: external provider is handling search. No local processing.
         if self.loading {
@@ -1713,17 +2212,19 @@ impl ComboBox {
         self.refresh_ghost_completion(&intent.query);
     }
 
-    /// Single auditable commit function. Called only on explicit user action.
+    /// Stage observation before explicit resolver policy; success here is request admission.
     fn attempt_commit(&mut self, source: CommitSource, cx: &mut EventContext) -> bool {
         cx.request_composite_edit(CompositeEditOperation::ObserveAndActivity, CompositeHostContinuation::Combo(CompositeComboContinuation::Resolve { source }))
             .is_ok()
     }
 
+    /// Project current enabled choices and popup-state facts to host-native transport.
     #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     pub(crate) fn host_choice_options(&self) -> Option<crate::core::event_router::host_choice::ChoiceOptions<'_>> {
         if !self.enabled || !self.has_popup_content() {
             return None;
         }
+
         let selected = self.selected_option();
         Some(crate::core::event_router::host_choice::ChoiceOptions {
             revision: self.popup_input_revision,
@@ -1736,6 +2237,7 @@ impl ComboBox {
         })
     }
 
+    /// Revalidate the host's actual option ID before the existing Selection transaction.
     #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     pub(crate) fn select_host_option(&mut self, cx: &mut EventContext, id: OptionId) -> bool {
         if !self
@@ -1744,17 +2246,21 @@ impl ComboBox {
         {
             return false;
         }
+
         let previous = self.highlighted_id.replace(id);
         let previous_hover = self.highlight_from_hover;
         self.highlight_from_hover = false;
         let admitted = self.attempt_commit(CommitSource::Selection, cx);
+
         if !admitted {
             self.highlighted_id = previous;
             self.highlight_from_hover = previous_hover;
         }
+
         admitted
     }
 
+    /// Call the resolver with explicit source and current observations, then stage any reset.
     fn resolve_commit(&mut self, source: CommitSource, cx: &mut EventContext) -> CompositeHostStep {
         let decision = {
             let entries = self.snapshot.entries();
@@ -1777,19 +2283,23 @@ impl ComboBox {
                     CommittedValue::ExistingOption(id) => self.snapshot.items.iter().find(|(opt_id, _)| *opt_id == *id).map(|(_, label)| label.clone()),
                     CommittedValue::CustomValue(text) => Some(text.clone()),
                 };
+
                 if let Some(text) = display_text {
                     return CompositeHostStep::Final {
                         operation:    CompositeEditOperation::ResetAfterResolverCommit { text, select_all: false },
                         continuation: CompositeHostContinuation::Combo(CompositeComboContinuation::Commit { value }),
                     };
                 }
+
                 self.finish_commit(value, cx);
             }
             ResolverDecision::Reject(_) => {}
         }
+
         CompositeHostStep::Done { handled: true }
     }
 
+    /// Publish the accepted value only after its required child reset has completed.
     fn finish_commit(&mut self, value: CommittedValue, cx: &mut EventContext) {
         self.host_selected_option = match &value {
             CommittedValue::ExistingOption(id) => self
@@ -1799,6 +2309,7 @@ impl ComboBox {
                 .map(|snapshot| HostSelectedOption::Observed(*id, snapshot.revision)),
             CommittedValue::CustomValue(_) => None,
         };
+
         self.committed_latch = Some(value);
         self.set_popup_open(false, true);
         self.highlighted_id = None;
@@ -1807,8 +2318,10 @@ impl ComboBox {
         self.reset_popup_scrollbar();
         self.option_press_active = false;
         self.set_ghost_completion(None);
+
         // SPEC-HAL-328 §3.8: widget-initiated capture release on commit.
         cx.release_keyboard_capture();
+
         if let Some(cb) = self.on_committed.as_ref() {
             // The one callback slot fires at the original commit point. Factory
             // values come from the current mapping, never construction captures.
@@ -1828,10 +2341,10 @@ impl ComboBox {
         }
     }
 
-    /// SPEC-HAL-201 §6.2: Close without commit.
-    /// Triggered by: Escape (when open), blur/focus-loss.
+    /// Close actual popup state without clearing editor text or synthesizing a commit.
     fn close_without_commit(&mut self) {
         let was_open = self.popup_open.get();
+
         if was_open {
             self.set_popup_open(false, true);
         }
@@ -1841,6 +2354,7 @@ impl ComboBox {
         self.reset_popup_scrollbar();
         self.option_press_active = false;
         self.set_ghost_completion(None);
+
         // TextField text PRESERVED (control-surface state, not popup-transient)
         // Fire on_cancelled only when the popup was actually open AND no
         // commit is pending — avoids double-fire during post-commit tear-down.
@@ -1851,11 +2365,12 @@ impl ComboBox {
         }
     }
 
-    /// Move highlight to next option in list.
+    /// Advance the real-option highlight toward the last item without wrapping.
     fn highlight_next(&mut self) {
         if self.snapshot.items.is_empty() {
             return;
         }
+
         self.highlight_from_hover = false;
         match self.highlighted_id {
             None => {
@@ -1872,11 +2387,12 @@ impl ComboBox {
         }
     }
 
-    /// Move highlight to previous option in list.
+    /// Move the real-option highlight toward the first item without wrapping.
     fn highlight_prev(&mut self) {
         if self.snapshot.items.is_empty() {
             return;
         }
+
         self.highlight_from_hover = false;
         match self.highlighted_id {
             None => {
@@ -1893,21 +2409,24 @@ impl ComboBox {
         }
     }
 
-    /// Derive ambient input background state from current widget state.
+    /// Derive local loading/browsing/custom feedback without deciding commit policy.
     fn input_background_state(&self) -> InputBgState {
         if self.loading {
             return InputBgState::Loading;
         }
+
         // Browsing/Custom/NoMatch are interactive feedback shown DURING
         // popup browsing. Once the popup is closed (committed state), the
         // value area should look identical to a TextField — Default.
         if !self.popup_open.get() {
             return InputBgState::Default;
         }
+
         let text = self.text_field.text();
         if text.is_empty() {
             return InputBgState::Default;
         }
+
         if !self.snapshot.items.is_empty() {
             InputBgState::Browsing
         } else if self.allow_custom_value {
@@ -1917,31 +2436,34 @@ impl ComboBox {
         }
     }
 
-    /// Whether popup has content to display.
-    /// False when no matching items exist or when async search is loading.
+    /// Require supplied real items and no externally declared loading state.
     fn has_popup_content(&self) -> bool {
         !self.loading && !self.snapshot.items.is_empty()
     }
 
-    /// Requested row count before the grouped popup fits the viewport.
+    /// Apply the supplied raw row bounds to display rows, leaving empty offers closed.
     fn visible_rows(&self) -> usize {
         if self.snapshot.items.is_empty() {
             return 0;
         }
+
         self.snapshot
             .display_len()
             .max(self.snapshot.min_visible_rows)
             .min(self.snapshot.max_visible_rows)
     }
 
+    /// Use the latest grouped publication capacity when it is available.
     fn effective_visible_rows(&self) -> usize {
         self.grouped_popup_rows.get().unwrap_or_else(|| self.visible_rows())
     }
 
+    /// Use published input capacity or the current qualified viewport fallback.
     fn input_visible_rows(&self, cx: &EventContext) -> usize {
         if self.snapshot.groups.is_none() {
             return self.visible_rows();
         }
+
         cx.combo_popup_hit().map_or_else(
             || {
                 // Keyboard input can open and navigate before the first overlay.
@@ -1954,6 +2476,7 @@ impl ComboBox {
         )
     }
 
+    /// Clamp the first grouped display row to the admitted body window.
     fn first_popup_row(&self, visible_rows: usize) -> usize {
         if self.snapshot.groups.is_some() {
             self.popup_scroll_row.min(self.snapshot.display_len().saturating_sub(visible_rows))
@@ -1962,23 +2485,29 @@ impl ComboBox {
         }
     }
 
-    /// Ensure the highlighted item is within the visible scroll window.
+    /// Resolve the highlighted real ID before revealing its current item row.
     fn ensure_highlight_visible(&mut self, cx: &mut EventContext) {
+        // Reveal requires both a highlighted ID and its current real-item position.
         let Some(id) = self.highlighted_id else {
             return;
         };
+
         let Some(idx) = self.snapshot.items.iter().position(|(item_id, _)| *item_id == id) else {
             return;
         };
+
         self.ensure_popup_item_visible(idx, cx);
     }
 
+    /// Move only enough display rows to bring a real item into the body window.
     fn ensure_popup_item_visible(&mut self, item_index: usize, cx: &mut EventContext) {
         let idx = self.snapshot.display_row_for_item(item_index);
         let visible_rows = self.input_visible_rows(cx);
+
         if visible_rows == 0 && self.snapshot.groups.is_some() {
             return;
         }
+
         let first = self.first_popup_row(visible_rows);
         if idx < first {
             self.scroll_popup_to(idx, cx);
@@ -1987,12 +2516,13 @@ impl ComboBox {
         }
     }
 
-    /// Scroll eligibility is determined by overflow.
+    /// Detect overflow in the currently admitted display-row capacity.
     fn needs_scrollbar(&self) -> bool {
         let visible = self.effective_visible_rows();
         (self.snapshot.groups.is_none() || visible > 0) && self.snapshot.display_len() > visible
     }
 
+    /// Reset auto-hide transients or restore the existing ordinary scrollbar model.
     fn reset_popup_scrollbar(&mut self) {
         if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide {
             self.scrollbar_v.end_drag();
@@ -2005,19 +2535,25 @@ impl ComboBox {
         }
     }
 
-    /// Keep the existing popup border inset and ScrollbarV's geometry authority.
+    /// Lay out the existing scrollbar in the popup body with its published gutter rules.
     fn popup_scrollbar_layout(&self, popup: RectF) -> Option<ScrollbarLayout> {
         const BORDER: f32 = 1.0;
+
         let width = popup.width - BORDER;
         let height = popup.height - BORDER * 2.0;
+
+        // Existing overflow and positive body geometry are required for a rail.
         if !self.needs_scrollbar() || width <= 0.0 || height <= 0.0 {
             return None;
         }
+
+        // Auto-hide and grouped gutters must fit the actual scrollbar thickness.
         if (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide || self.snapshot.groups.is_some())
             && width < self.scrollbar_v.config.thickness
         {
             return None;
         }
+
         Some(
             self.scrollbar_v
                 .layout(
@@ -2031,17 +2567,21 @@ impl ComboBox {
         )
     }
 
+    /// Multiply current theme alphas by appearance and transient fade factors.
     fn popup_scrollbar_colors(&self, theme: &Theme, fade_alpha: f32) -> (Color, Color) {
         let track = theme.colors.scrollbars.track;
         let thumb = self.scrollbar_v.thumb_color(&theme.colors);
         let appearance = self.scrollbar_appearance;
+
         let thumb_opacity = match self.scrollbar_v.state {
             ScrollbarState::Normal => appearance.thumb_opacity,
             ScrollbarState::Hovered | ScrollbarState::Pressed => appearance.thumb_hover_opacity,
         };
+
         (track.with_alpha(track.a * appearance.track_opacity * fade_alpha), thumb.with_alpha(thumb.a * thumb_opacity * fade_alpha))
     }
 
+    /// Restore auto-hide presentation only for an eligible open overflowing popup.
     fn refresh_popup_scrollbar(&mut self) -> bool {
         if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
             && self.popup_open.get()
@@ -2057,18 +2597,21 @@ impl ComboBox {
         }
     }
 
+    /// Restore visibility and invalidate only changed scrollbar presentation.
     fn hold_popup_scrollbar(&mut self, cx: &mut EventContext) {
         if self.refresh_popup_scrollbar() {
             cx.invalidate_paint();
         }
     }
 
+    /// Clamp the requested display row and refresh only actual scroll changes.
     fn scroll_popup_to(&mut self, row: usize, cx: &mut EventContext) {
         let row = if self.snapshot.groups.is_some() {
             row.min(self.snapshot.display_len().saturating_sub(self.input_visible_rows(cx)))
         } else {
             row
         };
+
         if self.popup_scroll_row != row {
             self.popup_scroll_row = row;
             self.hold_popup_scrollbar(cx);
@@ -2078,10 +2621,12 @@ impl ComboBox {
         }
     }
 
+    /// Update auto-hide hover without overriding an active scrollbar drag.
     fn set_popup_scrollbar_hovered(&mut self, hovered: bool, cx: &mut EventContext) {
         if self.scrollbar_interaction.display_mode != PopupScrollbarPolicy::AutoHide || self.scrollbar_v.dragging {
             return;
         }
+
         let state = if hovered { ScrollbarState::Hovered } else { ScrollbarState::Normal };
         if self.scrollbar_v.state != state {
             self.scrollbar_v.state = state;
@@ -2089,10 +2634,12 @@ impl ComboBox {
         }
     }
 
+    /// Hit the current drawn gutter unless Touch or an option press owns the route.
     fn update_popup_scrollbar_hover(&mut self, pe: &PointerEvent, cx: &mut EventContext) {
         if self.scrollbar_interaction.display_mode != PopupScrollbarPolicy::AutoHide || pe.pointer_type == PointerType::Touch || self.option_press_active {
             return;
         }
+
         let hovered = cx.combo_popup_hit().is_some_and(|popup| {
             popup
                 .scrollbar
@@ -2101,17 +2648,23 @@ impl ComboBox {
         self.set_popup_scrollbar_hovered(hovered, cx);
     }
 
+    /// Use the published scrollbar geometry to enroll its ordinary drag/page effect.
     fn press_popup_scrollbar(&mut self, popup: ComboPopupInputGeometry, pe: &PointerEvent, cx: &mut EventContext) -> bool {
+        // Only the currently published drawn rail may own a new scrollbar press.
         let Some(layout) = popup.drawn_scrollbar() else {
             return false;
         };
+
         let point = popup.scrollbar_point(pe.global_pos);
+        // The physical sample must still hit that exact published rail.
         if !layout.hit_rect.contains(point) {
             return false;
         }
+
         let visible = popup.visible_rows;
         let first = if self.snapshot.groups.is_some() { popup.first_row } else { self.popup_scroll_row };
         let max_scroll_rows = self.snapshot.display_len().saturating_sub(visible);
+
         if layout.thumb.contains(point) {
             let scroll_y = popup.scroll_offset.1;
             self.scrollbar_v.begin_drag(
@@ -2132,31 +2685,42 @@ impl ComboBox {
             };
             self.scroll_popup_to(row, cx);
         }
+
         true
     }
 
+    /// Map a pointer sample to the current qualified display row.
     fn popup_row_hit(&self, popup: Option<ComboPopupInputGeometry>, pe: &PointerEvent) -> Option<ChoiceDisplayRow> {
         self.popup_row_at(popup, pe.local_pos, pe.global_pos)
     }
 
+    /// Shield the inert footer and headings without arming a selectable item.
     pub(crate) fn popup_inert_press_at(&self, popup: Option<ComboPopupInputGeometry>, local: (f32, f32), global: (f32, f32)) -> bool {
         popup.is_some_and(|popup| popup.footer.is_some_and(|footer| footer.contains_point(local.0, local.1)))
             || (self.snapshot.groups.is_some() && matches!(self.popup_row_at(popup, local, global), Some(ChoiceDisplayRow::Header(_))))
     }
 
+    /// Resolve only within current published row bounds and the visible window.
     fn popup_row_at(&self, popup: Option<ComboPopupInputGeometry>, local: (f32, f32), global: (f32, f32)) -> Option<ChoiceDisplayRow> {
         let popup = popup?;
         let popup_rect = popup.rows;
         let (local_x, local_y) = local;
+
+        // Qualify the point against the published body before mapping a display row.
         if !(local_x >= popup_rect.x && local_x < popup_rect.right() && local_y >= popup_rect.y && local_y < popup_rect.bottom()) {
             return None;
         }
+
         let local_row = ((local_y - popup_rect.y) / ROW_HEIGHT) as usize;
+        // Partial or out-of-window rows cannot become selectable options.
         if local_row >= popup.visible_rows {
             return None;
         }
+
         let first = if self.snapshot.groups.is_some() { popup.first_row } else { self.popup_scroll_row };
         let row = self.snapshot.display_row(first + local_row)?;
+
+        // Drawn rail ownership takes precedence where this row overlaps its gutter.
         if (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide || matches!(row, ChoiceDisplayRow::Header(_)))
             && popup
                 .drawn_scrollbar()
@@ -2164,28 +2728,36 @@ impl ComboBox {
         {
             return None;
         }
+
         Some(row)
     }
 
+    /// Derive the visual suffix from the model preview and current observation.
     fn refresh_ghost_completion(&mut self, query: &str) {
         let suffix = self.prefix_preview.ghost_suffix(&self.snapshot.items, query, self.highlighted_id);
         self.set_ghost_completion(suffix);
     }
 
-    /// Set the callback fired when a value commits successfully via the
-    /// internal resolver. The argument is the committed value
-    /// (`ExistingOption` or `CustomValue`).
+    /// Replace the callback invoked after a resolver commit transaction finishes.
+    ///
+    /// Receives the exact [`CommittedValue`] after any applicable child-caption reset,
+    /// latch publication and logical popup closure, and after requesting keyboard-capture
+    /// release. Resolver rejection does not invoke it. Installing the callback does
+    /// not drain an existing latch; [`Self::take_committed`] remains an independent read.
     pub fn set_on_committed<F: Fn(&CommittedValue) + 'static>(&mut self, f: F) {
         self.on_committed = Some(CommitCallback::Public(Box::new(f)));
     }
 
+    /// Replace the same callback slot with the cell factory's current-value adapter.
     pub(crate) fn set_factory_value_callback<F: Fn(String) + 'static>(&mut self, f: F) {
         self.on_committed = Some(CommitCallback::FactoryCurrent(Box::new(f)));
     }
 
-    /// Set the callback fired when the popup closes without a commit
-    /// (Escape, blur, or focus-loss). Not fired if a commit is already
-    /// pending in `committed_latch`.
+    /// Replace the callback for an actual open-popup close without a pending commit.
+    ///
+    /// Escape, outside dismissal, blur or local retirement can reach that close path.
+    /// A closed popup or a populated commit latch suppresses notification. Closing
+    /// preserves editor text and never synthesizes a resolver commit.
     pub fn set_on_cancelled<F: Fn() + 'static>(&mut self, f: F) {
         self.on_cancelled = Some(Box::new(f));
     }
@@ -2213,19 +2785,24 @@ impl ComboBox {
 }
 
 impl WidgetDowncast for ComboBox {
+    /// Expose this concrete shell for the existing immutable widget downcast.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Expose this concrete shell for the existing checked mutable widget downcast.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl ComboBox {
+    /// Paint the inert footer from the group at the current leading display row.
     fn paint_group_footer(&self, cx: &mut PaintContext, footer: RectF, first_row: usize, colors: &GroupedPopupColors, edge: f32) {
         let Some((label, count)) = self.snapshot.groups.as_ref().and_then(|groups| groups.context_at(first_row)) else {
             return;
         };
+
         cx.scene.begin_clip(footer, None);
         cx.scene.push_rect(footer, colors.footer, POPUP_ROW_LAYER, None);
         let width = (footer.width - 2.0 * edge).max(0.0);
@@ -2249,10 +2826,12 @@ impl ComboBox {
         cx.scene.end_clip();
     }
 
+    /// Keep one joined glass body while the popup is open or visually closing.
     fn frosted_popup_visible(&self) -> bool {
         self.frosted_glass.is_some() && (self.popup_open.get() || self.popup_presentation.reveal > 0.0) && self.visible_rows() > 0
     }
 
+    /// Request admitted same-surface glass before this shell's display foreground.
     fn paint_frosted_control(&self, cx: &mut PaintContext, rect: RectF, layer: ZIndex) {
         let glass = self.frosted_glass.as_ref().expect("admitted glass value");
         let scale = cx.scale_factor;
@@ -2271,6 +2850,7 @@ impl ComboBox {
             .expect("admitted frosted ComboBox geometry/sink");
     }
 
+    /// Paint the current shell using actual layout, editor observations and owner facts.
     fn paint_control(&self, cx: &mut PaintContext, rect: RectF, layer_offset: ZIndex) {
         let t = cx.theme;
         let aw = self.affordance_width;
@@ -2285,6 +2865,7 @@ impl ComboBox {
         } else {
             ControlChromeState::Idle
         };
+
         let style = if !cell_integrated && selected.is_none() && self.frosted_glass.is_none() {
             t.ordinary_input_chrome(chrome_state)
         } else {
@@ -2314,6 +2895,7 @@ impl ComboBox {
 
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
+
         let bx = snap_to_physical(rect.x, scale);
         let by = snap_to_physical(rect.y, scale);
         let br = snap_to_physical(rect.x + rect.width, scale);
@@ -2400,6 +2982,7 @@ impl ComboBox {
                         (layer_offset + LAYER_CONTENT) + 1,
                         None,
                     );
+
                     if let Some(divider) = geometry.input_divider(edge_thick, one_px) {
                         cx.scene.push_rect(divider, value.inner_edge(), (layer_offset + LAYER_CONTENT) + 1, None);
                     }
@@ -2581,7 +3164,10 @@ impl ComboBox {
                 let ghost_x = text_rect.x + text_padding + input_run.width;
                 let ghost_y = rect.y + (rect.height - ghost_run.height) / 2.0;
                 if marks.is_some() {
-                    cx.scene.begin_clip(RectF::new(text_rect.x + text_padding, text_rect.y, (text_rect.width - text_padding * 2.0).max(0.0), text_rect.height), None);
+                    cx.scene.begin_clip(
+                        RectF::new(text_rect.x + text_padding, text_rect.y, (text_rect.width - text_padding * 2.0).max(0.0), text_rect.height),
+                        None,
+                    );
                 }
                 cx.scene
                     .push_text_with_backgrounds(&ghost_run, ghost_x, ghost_y, t.colors.typography.muted, vec![], content_layer, None);
@@ -2597,6 +3183,7 @@ impl ComboBox {
         // Details remain above the face and its compartment across pipelines.
         let affordance_layer = (layer_offset + LAYER_CONTENT) + 4 + 2 * u32::from(surface_recipe.is_some());
         let sep_x = snap_to_physical(rect.x + rect.width - aw, scale);
+
         // Keep the divider inside the editable body. When focused/captured,
         // the outer shell thickens; a full-height separator would cut through
         // that focus edge and make the control look unfinished.
@@ -2624,6 +3211,7 @@ impl ComboBox {
         let center_x = aff_rect.x + aff_rect.width * 0.5;
         let center_y = aff_rect.y + aff_rect.height * 0.5;
         let direction = if self.popup_open.get() { -1.0 } else { 1.0 };
+
         // An explicitly absent perimeter uses the existing caret as the one
         // current-owner cue. It never clears or mirrors framework authority.
         let borderless_cue = !cell_integrated
@@ -2665,6 +3253,11 @@ impl ComboBox {
 }
 
 impl Widget for ComboBox {
+    /// Measure the shell, real child and passive marks under current parent constraints.
+    ///
+    /// Uses actual typography, leading/disclosure reservations and grouped heading
+    /// widths. Caches child allocation and existing scrollbar geometry during Layout;
+    /// painting does not replace those measurements.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
         if cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
@@ -2683,6 +3276,7 @@ impl Widget for ComboBox {
             cx.report_control_parts(req);
             return LayoutResult::fit(Size::new(req.body_width, req.height));
         }
+
         self.affordance_width = affordance_width;
         self.input_font_size = cx.theme.typography.input_font_size;
         let measured_leading_width = self.leading_width_for(Size::new(constraints.max_width, constraints.max_height), cx.theme);
@@ -2698,15 +3292,19 @@ impl Widget for ComboBox {
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let font_size = cx.theme.typography.font_size;
 
-        let rich = self.snapshot.presentations.as_ref().filter(|_| {
-            self.frosted_glass.is_none() && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone
-        });
+        let rich = self
+            .snapshot
+            .presentations
+            .as_ref()
+            .filter(|_| self.frosted_glass.is_none() && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone);
         let widest_item = if let Some(presentations) = rich {
             let mut widest = 0.0_f32;
             let mut measurements = Vec::with_capacity(self.snapshot.items.len());
             for (index, (_, label)) in self.snapshot.items.iter().enumerate() {
                 let label_width = cx.text_engine.measure(label, font_size).0;
-                let measurement = presentations.get(index).map(|presentation| MeasuredChoiceItem::measure(presentation, label_width, cx.text_engine, cx.theme));
+                let measurement = presentations
+                    .get(index)
+                    .map(|presentation| MeasuredChoiceItem::measure(presentation, label_width, cx.text_engine, cx.theme));
                 widest = widest.max(measurement.as_ref().map_or(label_width, MeasuredChoiceItem::preferred_width));
                 measurements.push(measurement);
             }
@@ -2714,7 +3312,11 @@ impl Widget for ComboBox {
             widest
         } else {
             self.measured_presentations = None;
-            self.snapshot.items.iter().map(|(_, label)| cx.text_engine.measure(label, font_size).0).fold(0.0_f32, f32::max)
+            self.snapshot
+                .items
+                .iter()
+                .map(|(_, label)| cx.text_engine.measure(label, font_size).0)
+                .fold(0.0_f32, f32::max)
         };
         let widest_option_width = self.snapshot.groups.as_ref().map_or(widest_item, |groups| {
             groups
@@ -2752,6 +3354,7 @@ impl Widget for ComboBox {
         } else {
             intrinsic_width.max(constraints.min_width)
         };
+
         let leading_width = self.leading_width_for(Size::new(natural_width, result.size.height), cx.theme);
         self.leading_width = leading_width;
         let field_width = (natural_width - affordance_width - leading_width).max(0.0);
@@ -2775,9 +3378,13 @@ impl Widget for ComboBox {
         self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
         self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_v.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
+
         LayoutResult::fit(Size::new(natural_width, result.size.height))
     }
 
+    /// Paint the shell in its ordinary fragment, or defer a joined glass body to overlay.
+    ///
+    /// The registered editable TextField remains painted by normal tree traversal.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         if self.frosted_glass.is_some() {
             assert_eq!(
@@ -2785,20 +3392,30 @@ impl Widget for ComboBox {
                 crate::core::appearance::CellEditorPresentation::Standalone,
                 "frosted ComboBox requires its standalone display profile"
             );
+
             if self.frosted_popup_visible() {
                 // One overlay marker owns the joined material; all of this
                 // control's display foreground follows it in that same scope.
                 return;
             }
+
             self.paint_frosted_control(cx, rect, LAYER_CONTENT - 1);
         }
+
         self.paint_control(cx, rect, 0);
     }
 
+    /// Paint the current popup/reveal sample and publish its qualified input geometry.
+    ///
+    /// Grouped body rows, inert footer, marks and the drawn scrollbar share the
+    /// current placement and clipping basis. A closing visual sample does not renew
+    /// popup input authority.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
+        // Logical opening and a closing reveal may paint, but an empty body may not.
         if !self.popup_open.get() && self.popup_presentation.reveal == 0.0 {
             return;
         }
+
         if self.visible_rows() == 0 {
             return;
         }
@@ -2809,9 +3426,11 @@ impl Widget for ComboBox {
         // is shared with the main fragment only for the painted perimeter.
         let visual_rect = cx.visual_rect_for_paint(tree_widget_id, rect);
         let visible_rows = self.paint_visible_rows(cx, visual_rect);
+
         if grouped {
             self.grouped_popup_rows.set(Some(visible_rows));
         }
+
         let first_row = self.first_popup_row(visible_rows);
         let hit_geometry = self.popup_geometry(cx, rect, visible_rows);
         let geometry = if visual_rect == rect { hit_geometry } else { self.popup_geometry(cx, visual_rect, visible_rows) };
@@ -2820,6 +3439,7 @@ impl Widget for ComboBox {
         let (body, footer) = geometry.body_and_footer(grouped);
         let (hit_body, hit_footer) = hit_geometry.body_and_footer(grouped);
         let full_popup_height = hit_geometry.full_height;
+
         let screen_rect = RectF::new(rect.x - scroll_x, rect.y - scroll_y, rect.width, rect.height);
         let popup_screen_rect =
             RectF::new(hit_geometry.popup.x - scroll_x, hit_geometry.popup.y - scroll_y, hit_geometry.popup.width, hit_geometry.popup.height);
@@ -2827,11 +3447,13 @@ impl Widget for ComboBox {
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let list_colors = &cx.theme.colors.list;
         let group_colors = grouped.then(|| GroupedPopupColors::from_theme(cx.theme));
+
         let auto_hide = self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide;
         let scrollbar_layout = self.popup_scrollbar_layout(body);
         let fade_alpha = if auto_hide { self.scrollbar_fade_alpha } else { 1.0 };
         let (track, thumb) = self.popup_scrollbar_colors(cx.theme, fade_alpha);
         let draw_scrollbar = track.a > 0.0 || thumb.a > 0.0;
+
         if let Some(revision) = self.popup_input_revision() {
             // Retain the same row window and scrollbar layout used by Paint.
             cx.register_combo_popup_hit(
@@ -2865,6 +3487,7 @@ impl Widget for ComboBox {
             }
             return;
         }
+
         let selected = self.input_surface_appearance.as_ref();
         let radius = selected.map_or_else(
             || {
@@ -2878,6 +3501,7 @@ impl Widget for ComboBox {
                     .min(geometry.control.height.max(0.0) * 0.5)
             },
         );
+
         let chrome_state = if cx.has_capture() {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
@@ -2885,6 +3509,7 @@ impl Widget for ComboBox {
         } else {
             ControlChromeState::Idle
         };
+
         let style = if selected.is_none()
             && self.frosted_glass.is_none()
             && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone
@@ -2893,6 +3518,7 @@ impl Widget for ComboBox {
         } else {
             cx.theme.input_chrome(chrome_state)
         };
+
         let chrome = style.chrome;
         let popup_surface = selected.map_or(cx.theme.colors.surfaces.content, InputSurfaceAppearance::popup_surface);
         let popup_highlight = selected.map_or(style.affordance, InputSurfaceAppearance::popup_highlight);
@@ -2902,6 +3528,7 @@ impl Widget for ComboBox {
         } else {
             cx.one_px()
         };
+
         let text_viewport = if grouped {
             let left = popup_rect.x + text_padding.max(edge);
             let right = scrollbar_layout.map_or(popup_rect.right() - edge, |layout| layout.track.x.min(layout.hit_rect.x)) - text_padding;
@@ -2915,6 +3542,7 @@ impl Widget for ComboBox {
         let corners = geometry.corners(popup_rect, radius, edge);
         let joined_fill_clip = selected.and_then(|_| geometry.joined_surface_clip(radius, edge));
         let (fill_rect, fill_corners) = joined_fill_clip.unwrap_or((popup_rect, corners));
+
         if let Some(glass) = &self.frosted_glass {
             let (glass_rect, glass_corners) = joined_fill_clip.expect("frosted ComboBox requires an aligned MatchTrigger attachment");
             cx.scene
@@ -2922,6 +3550,7 @@ impl Widget for ComboBox {
                 .expect("admitted frosted ComboBox geometry/sink");
             self.paint_control(cx, visual_rect, LAYER_OVERLAY);
         }
+
         // Aligned selected rows share the trigger's exterior coverage. Glyphs
         // and scrollbar chrome retain the popup's exact content/reveal clip.
         cx.scene.begin_clip(fill_rect, Some(fill_corners));
@@ -2932,10 +3561,12 @@ impl Widget for ComboBox {
             cx.scene
                 .push_path(geometry.fill_outline(radius, edge), popup_surface, POPUP_SURFACE_LAYER, None);
         }
+
         for i in 0..visible_rows {
             let Some(row) = self.snapshot.display_row(first_row + i) else {
                 break;
             };
+
             let row_y = body.y + i as f32 * ROW_HEIGHT;
 
             // Skip rows below animated popup height
@@ -2952,6 +3583,7 @@ impl Widget for ComboBox {
                 ChoiceDisplayRow::Header(heading) => Some(heading),
                 ChoiceDisplayRow::Item(_) => None,
             };
+
             let inset = if heading.is_some() {
                 GROUP_HEADER_INSET
             } else if grouped {
@@ -2962,6 +3594,7 @@ impl Widget for ComboBox {
             let mut text_x = popup_rect.x + text_padding + inset;
             let mut row_text_viewport = text_viewport;
             let row_bg_height = ROW_HEIGHT.min(body.bottom() - row_y);
+
             let marks = item_index.and_then(|item| self.measured_marks(item)).map(|(presentation, measured)| {
                 let right = text_viewport.map_or(popup_rect.right() - text_padding, |viewport| viewport.right());
                 let right = scrollbar.map_or(right, |layout| right.min(layout.track.x - text_padding));
@@ -2972,6 +3605,7 @@ impl Widget for ComboBox {
                 row_text_viewport = Some(RectF::new(label_rect.x, label_rect.y, label_rect.width, row_bg_height));
                 (presentation, measured, content, slots)
             });
+
             let run = if heading.is_some() {
                 let available = text_viewport.map_or(0.0, |viewport| viewport.right() - text_x);
                 shape_group_heading(cx.text_engine, label, font_size * GROUP_HEADER_FONT_SCALE, available)
@@ -3000,14 +3634,17 @@ impl Widget for ComboBox {
             } else {
                 popup_surface
             };
+
             cx.scene
                 .push_rect(RectF::new(popup_rect.x, row_y, popup_rect.width, row_bg_height), bg_color, POPUP_ROW_LAYER, None);
+
             if let (Some(heading), Some(colors)) = (heading, &group_colors) {
                 let top = row_y.max(popup_rect.y + edge);
                 let top = snap_to_physical(top - scroll_y, cx.scale_factor) + scroll_y;
                 let bottom = row_y + row_bg_height;
                 let x = popup_rect.x + edge;
                 let width = popup_rect.width - 2.0 * edge;
+
                 if width > 0.0 && top < bottom {
                     cx.scene.begin_clip(popup_rect, Some(corners));
                     let mut marker_top = top;
@@ -3016,6 +3653,7 @@ impl Widget for ComboBox {
                         cx.scene.push_rect(RectF::new(x, top, width, height), colors.rule, POPUP_MATCH_LAYER, None);
                         marker_top += height;
                     }
+
                     if marker_top < bottom {
                         cx.scene.push_rect(
                             RectF::new(x, marker_top, GROUP_HEADER_MARKER_WIDTH.min(width), bottom - marker_top),
@@ -3046,6 +3684,7 @@ impl Widget for ComboBox {
                 cx.scene.end_clip();
                 cx.scene.begin_clip(popup_rect, Some(corners));
             }
+
             if let Some(viewport) = row_text_viewport {
                 cx.scene.begin_clip(viewport, None);
             }
@@ -3057,6 +3696,7 @@ impl Widget for ComboBox {
             if row_text_viewport.is_some() {
                 cx.scene.end_clip();
             }
+
             if let Some((presentation, measured, content, slots)) = marks {
                 measured.paint(cx, presentation, content, slots, text_color, POPUP_TEXT_LAYER);
             }
@@ -3074,10 +3714,12 @@ impl Widget for ComboBox {
             cx.scene.push_rect(layout.track, track, POPUP_CHROME_LAYER, None);
             cx.scene.push_rect(layout.thumb, thumb, POPUP_CHROME_LAYER, None);
         }
+
         if let (Some(footer), Some(colors)) = (footer, &group_colors) {
             self.paint_group_footer(cx, footer, first_row, colors, edge);
         }
         cx.scene.end_clip();
+
         if border.a > 0.0 {
             cx.scene.begin_clip(popup_rect, None);
             cx.scene.push_stroked_path(
@@ -3094,7 +3736,13 @@ impl Widget for ComboBox {
         }
     }
 
+    /// Route eligible popup navigation, pointer input and delegated editor operations.
+    ///
+    /// Rejects disabled input. Scrollbar capture continuation precedes ordinary target
+    /// routing; explicit commits retain their routed source and resolver transaction.
+    /// The real child performs text editing through the composite owner.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Availability applies before captured continuation or ordinary target routing.
         if !self.enabled {
             return false;
         }
@@ -3122,6 +3770,7 @@ impl Widget for ComboBox {
             }
         }
 
+        // Noncaptured ordinary input belongs only to the actual Target phase.
         if phase != EventPhase::Target {
             return false;
         }
@@ -3133,6 +3782,7 @@ impl Widget for ComboBox {
         };
         let text_right = control.width - self.affordance_width;
         let popup_hit = cx.combo_popup_hit();
+
         if let Event::Pointer(pe) = event
             && matches!(pe.kind, PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick)
             && self.popup_inert_press_at(popup_hit, pe.local_pos, pe.global_pos)
@@ -3140,6 +3790,7 @@ impl Widget for ComboBox {
             // The popup owns this press without arming a choice.
             return true;
         }
+
         if self.text_input_enabled {
             if let Event::Pointer(pe) = event {
                 if pe.local_pos.0 >= 0.0 && pe.local_pos.0 < text_right && pe.local_pos.1 >= 0.0 && pe.local_pos.1 < control.height {
@@ -3215,6 +3866,7 @@ impl Widget for ComboBox {
                         if self.snapshot.items.is_empty() {
                             return true;
                         }
+
                         self.highlight_from_hover = false;
                         let visible = self.input_visible_rows(cx);
                         let last = self.snapshot.items.len() - 1;
@@ -3232,6 +3884,7 @@ impl Widget for ComboBox {
                         if self.snapshot.items.is_empty() {
                             return true;
                         }
+
                         self.highlight_from_hover = false;
                         let visible = self.input_visible_rows(cx);
                         let idx = self
@@ -3242,6 +3895,7 @@ impl Widget for ComboBox {
                         self.highlighted_id = Some(self.snapshot.items[target].0);
                         self.focus_zone = PopupFocusZone::OptionList;
                         self.ensure_highlight_visible(cx);
+
                         true
                     }
                     KeyCode::Home if self.popup_open.get() => {
@@ -3258,6 +3912,7 @@ impl Widget for ComboBox {
                         if self.snapshot.items.is_empty() {
                             return true;
                         }
+
                         self.highlight_from_hover = false;
                         let last = self.snapshot.items.len() - 1;
                         self.highlighted_id = Some(self.snapshot.items[last].0);
@@ -3290,17 +3945,22 @@ impl Widget for ComboBox {
                     if te.text.is_empty() || te.modifiers.ctrl || te.modifiers.alt || te.modifiers.meta {
                         return false;
                     }
+
                     let Some(id) = match_prefix(&te.text, &self.snapshot.entries()) else {
                         return false;
                     };
+
+                    // A returned identity must still name a real option in this projection.
                     let Some(idx) = self.snapshot.items.iter().position(|(option, _)| *option == id) else {
                         return false;
                     };
+
                     let previous = (self.highlighted_id, self.popup_scroll_row);
                     self.highlighted_id = Some(id);
                     self.highlight_from_hover = false;
                     self.focus_zone = PopupFocusZone::OptionList;
                     self.ensure_popup_item_visible(idx, cx);
+
                     return previous != (self.highlighted_id, self.popup_scroll_row);
                 }
 
@@ -3336,6 +3996,7 @@ impl Widget for ComboBox {
                     // Restore editing eligibility before the engine delegates this input.
                     self.focus_zone = PopupFocusZone::TextInput;
                 }
+
                 self.forward_text(cx, typing && (self.type_to_search || self.search_harness.is_some()))
             }
             Event::Pointer(pe) => match pe.kind {
@@ -3343,11 +4004,13 @@ impl Widget for ComboBox {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
+
                     let (local_x, local_y) = pe.local_pos;
                     let over_control = local_x >= 0.0 && local_x < control.width && local_y >= 0.0 && local_y < control.height;
                     let over_popup = popup_hit.is_some_and(|popup| {
                         local_x >= popup.rows.x && local_x < popup.rows.right() && local_y >= popup.rows.y && local_y < popup.rows.bottom()
                     });
+
                     if let Some(popup) = popup_hit
                         && (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide || (over_popup && !over_control))
                         && self.press_popup_scrollbar(popup, pe, cx)
@@ -3368,6 +4031,7 @@ impl Widget for ComboBox {
                                 self.set_popup_open(true, true);
                                 self.popup_scroll_row = 0;
                             }
+
                             if self.text_input_enabled {
                                 cx.request_focus();
                             } else {
@@ -3379,6 +4043,7 @@ impl Widget for ComboBox {
                             if self.text_input_enabled {
                                 self.forward_text(cx, false);
                             }
+
                             if self.text_input_enabled {
                                 cx.request_focus();
                             } else {
@@ -3389,16 +4054,19 @@ impl Widget for ComboBox {
                                 // Click on text area — forward to TextField for cursor positioning
                                 self.forward_text(cx, false);
                             }
+
                             if !self.popup_open.get() && self.has_popup_content() {
                                 self.set_popup_open(true, true);
                                 self.popup_scroll_row = 0;
                             }
+
                             if self.text_input_enabled {
                                 cx.request_focus();
                             } else {
                                 cx.request_keyboard_capture();
                             }
                         }
+
                         true
                     } else if over_popup {
                         if let Some(ChoiceDisplayRow::Item(item_index)) = self.popup_row_hit(popup_hit, pe) {
@@ -3422,8 +4090,10 @@ impl Widget for ComboBox {
                     if !self.popup_open.get() {
                         return false;
                     }
+
                     self.update_popup_scrollbar_hover(pe, cx);
                     let row = self.popup_row_hit(popup_hit, pe);
+
                     if let Some(ChoiceDisplayRow::Item(item_index)) = row {
                         let new_id = self.snapshot.items[item_index].0;
                         if self.highlighted_id != Some(new_id) {
@@ -3448,34 +4118,40 @@ impl Widget for ComboBox {
                     if visible_rows == 0 && self.snapshot.groups.is_some() {
                         return false;
                     }
+
                     let max_scroll = self.snapshot.display_len().saturating_sub(visible_rows);
                     let rows = (-delta_y / ROW_HEIGHT).round() as isize;
                     let rows = if rows == 0 && delta_y != 0.0 { if delta_y > 0.0 { -1 } else { 1 } } else { rows };
                     let previous = self.first_popup_row(visible_rows);
                     let row = (previous as isize + rows).max(0).min(max_scroll as isize) as usize;
                     self.scroll_popup_to(row, cx);
+
                     if row != previous {
                         // A wheel event can be the first pointer sample since
                         // opening the popup with the keyboard.
                         self.update_popup_scrollbar_hover(pe, cx);
                     }
+
                     self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::WhenOverflowing || row != previous
                 }
                 PointerEventKind::Up => {
                     if !self.option_press_active {
                         return self.popup_inert_press_at(popup_hit, pe.local_pos, pe.global_pos);
                     }
+
                     self.option_press_active = false;
                     // Button semantics: activate only if released inside a valid row
                     if pe.button != Some(PointerButton::Primary) {
                         return true;
                     }
+
                     if self.popup_open.get() {
                         if let Some(ChoiceDisplayRow::Item(item_index)) = self.popup_row_hit(popup_hit, pe) {
                             self.highlighted_id = Some(self.snapshot.items[item_index].0);
                             self.attempt_commit(CommitSource::Selection, cx);
                         }
                     }
+
                     true
                 }
                 PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
@@ -3496,6 +4172,7 @@ impl Widget for ComboBox {
                     if !self.text_input_enabled {
                         return true;
                     }
+
                     self.forward_text(cx, false)
                 } else {
                     false
@@ -3512,19 +4189,27 @@ impl Widget for ComboBox {
         }
     }
 
+    /// Return the stable identity of this shell.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Admit ordinary focus participation only while locally enabled.
     fn focusable(&self) -> bool {
         self.enabled
     }
 
+    /// Classify an enabled touch hit as a real item, editor or selection surface.
+    ///
+    /// Published scrollbar/header/footer hits do not become choice items.
     fn touch_target(&self, hit: TouchHit) -> Option<TouchTarget> {
+        // Disabled sources cannot supply a touch target.
         if !self.enabled {
             return None;
         }
+
         if hit.origin == PointerRouteOrigin::Overlay {
+            // Popup touch targets must come from the current real row, outside the drawn rail.
             let popup = hit.popup?;
             let global = (hit.position.x, hit.position.y);
             if popup
@@ -3533,11 +4218,13 @@ impl Widget for ComboBox {
             {
                 return None;
             }
+
             let ChoiceDisplayRow::Item(item_index) = self.popup_row_at(Some(popup), (hit.local_position.x, hit.local_position.y), global)? else {
                 return None;
             };
             return Some(TouchTarget::Item(self.snapshot.items[item_index].0.raw()));
         }
+
         if self.text_input_enabled && hit.local_position.x < hit.size.width - self.affordance_width {
             Some(TouchTarget::Editor)
         } else {
@@ -3545,10 +4232,14 @@ impl Widget for ComboBox {
         }
     }
 
+    /// Return the wrapping popup-input revision used to qualify touch ownership.
     fn touch_target_revision(&self) -> Option<u64> {
         Some(self.popup_input_revision)
     }
 
+    /// Apply a qualified item tap, delegated caret placement or popup-control tap.
+    ///
+    /// Item taps use resolver Selection; editor taps request the real child operation.
     fn on_touch_tap(&mut self, cx: &mut EventContext, tap: TouchTap) -> bool {
         match tap.target {
             TouchTarget::Item(raw) => {
@@ -3578,23 +4269,29 @@ impl Widget for ComboBox {
         }
     }
 
+    /// Offer only the existing Scroll gesture candidate for the popup.
     fn gesture_surface(&self) -> &'static [GestureKind] {
         &[GestureKind::Scroll]
     }
 
+    /// Allow the existing touch-scroll enrollment to consider this popup.
     fn accepts_touch_scroll_gesture(&self) -> bool {
         true
     }
 
+    /// Require popup-overlay provenance for a touch-scroll candidate.
     fn touch_scroll_requires_overlay(&self) -> bool {
         true
     }
 
+    /// Admit vertical touch scrolling only for an enabled, open, overflowing popup.
     fn touch_scroll_intent(&self, _motion: QualifiedTouchMotion, axis: GestureAxis) -> bool {
         self.enabled && self.popup_open.get() && self.needs_scrollbar() && axis == GestureAxis::Vertical
     }
 
+    /// Capture the qualified touch press and initial row offset for popup scrolling.
     fn on_gesture_commit(&mut self, cx: &mut EventContext, kind: GestureKind) {
+        // Enrollment requires the existing Scroll kind and qualified motion.
         if kind == GestureKind::Scroll
             && let Some(motion) = cx.touch_scroll_motion()
         {
@@ -3604,62 +4301,83 @@ impl Widget for ComboBox {
         }
     }
 
+    /// Apply finite motion for the exact retained touch press within current row bounds.
+    ///
+    /// Release retires that pan; unavailable grouped capacity does not invent rows.
     fn on_touch_scroll_motion(&mut self, cx: &mut EventContext) {
         let Some(motion) = cx.touch_scroll_motion() else {
             return;
         };
+
+        // The retained pan must belong to this current qualified touch press.
         let Some((press, offset)) = self.popup_touch_pan else {
             return;
         };
+
+        // Reject stale press identity and nonfinite motion before applying scroll.
         if motion.press != press || !motion.delta.y.is_finite() {
             return;
         }
+
         let rows = self.input_visible_rows(cx);
+
+        // Unpublished grouped capacity cannot invent a scrollable body.
         if rows == 0 && self.snapshot.groups.is_some() {
             if motion.is_release {
                 self.popup_touch_pan = None;
             }
             return;
         }
+
         let max = self.snapshot.display_len().saturating_sub(rows);
         let offset = (offset - motion.delta.y).clamp(0.0, max as f32 * ROW_HEIGHT);
         self.scroll_popup_to((offset / ROW_HEIGHT).round() as usize, cx);
         self.popup_touch_pan = (!motion.is_release).then_some((press, offset));
     }
 
+    /// Report whether the exact touch press still owns this enabled open-popup pan.
     fn touch_scroll_is_live(&self, press: TouchPressIdentity) -> bool {
         self.enabled && self.popup_open.get() && self.popup_touch_pan.is_some_and(|(owner, _)| owner == press)
     }
 
+    /// Clear the popup pan only for cancellation of its original Scroll press.
     fn on_gesture_cancel(&mut self, cx: &mut EventContext, kind: GestureKind) {
         if kind == GestureKind::Scroll && self.popup_touch_pan.is_some_and(|(press, _)| cx.touch_gesture_press() == Some(press)) {
             self.popup_touch_pan = None;
         }
     }
 
+    /// Decline Button-style keyboard activation; this control uses Capture entry.
     fn accepts_keyboard_activation(&self) -> bool {
         // SPEC-HAL-328 Category E: popup widgets use capture entry, not keyboard activation.
         false
     }
 
+    /// Report the existing popup wheel-consumption policy and current overflow.
     fn wants_scroll(&self) -> bool {
         self.popup_open.get() && (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::WhenOverflowing || self.needs_scrollbar())
     }
 
+    /// Close an open nonmodal popup without commit before ordinary outside delivery.
+    ///
+    /// Returns false for an already closed popup and preserves editor text.
     fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
         if !self.popup_open.get() {
             return false;
         }
+
         self.close_without_commit();
         true
     }
 
+    /// Record local focus without entering text editing from Navigation mode.
     fn on_focus(&mut self, _cx: &mut EventContext) {
         // SPEC-HAL-328 Category E: do NOT activate the embedded TextField
         // in Navigation mode. TextField is activated only on Capture entry.
         self.focused = true;
     }
 
+    /// Record hover and repaint only when the selected surface has state faces.
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
         self.cell_hovered = true;
         if self.input_surface_appearance.as_ref().is_some_and(InputSurfaceAppearance::has_state_surfaces) {
@@ -3667,28 +4385,35 @@ impl Widget for ComboBox {
         }
     }
 
+    /// Retire hover-originated highlight and scrollbar hover, invalidating affected paint.
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         self.cell_hovered = false;
         self.set_popup_scrollbar_hovered(false, cx);
+
         let highlight_cleared = self.highlight_from_hover && self.highlighted_id.take().is_some();
         self.highlight_from_hover = false;
+
         if highlight_cleared || self.input_surface_appearance.as_ref().is_some_and(InputSurfaceAppearance::has_state_surfaces) {
             cx.invalidate_paint();
         }
     }
 
+    /// Clear local focus, close without commit and request child delegation retirement.
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
         if self.popup_open.get() {
             self.close_without_commit();
         }
+
         let _ = cx.request_composite_edit(CompositeEditOperation::RetireDelegation, CompositeHostContinuation::Combo(CompositeComboContinuation::Retire));
     }
 
+    /// Request animation work for enabled loading feedback or pending popup reveal.
     fn needs_animation(&self) -> bool {
         (self.enabled && self.loading) || self.popup_presentation.animation.is_some() || self.popup_presentation.target_open != self.popup_open.get()
     }
 
+    /// Request ordinary Update while an idle auto-hide scrollbar still needs fading.
     fn needs_update(&self) -> bool {
         self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
             && self.popup_open.get()
@@ -3697,17 +4422,28 @@ impl Widget for ComboBox {
             && (self.scrollbar_appearance.track_opacity > 0.0 || self.scrollbar_appearance.thumb_opacity > 0.0)
     }
 
+    /// Advance popup reveal and the existing scrollbar hold/fade during ordinary Update.
+    ///
+    /// Fresh activity does not spend pre-reveal elapsed time. Scrollbar fade
+    /// invalidates paint only when its effective colors change; popup reveal
+    /// retains its own existing invalidation.
     fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
         self.popup_presentation.update(self.popup_open.get(), cx);
+
         // The first Update after activity includes time from before the reveal.
+        // Fresh activity and quiescent fades require no elapsed-time application.
         if std::mem::take(&mut self.scrollbar_activity) || !self.needs_update() {
             return;
         }
+
         let hold = self.scrollbar_hold_remaining;
         self.scrollbar_hold_remaining = (hold - dt).max(0.0);
+
+        // Finish the inactivity hold before spending any remainder on fade.
         if self.scrollbar_hold_remaining > 0.0 {
             return;
         }
+
         let fade = self.scrollbar_interaction.fade_seconds;
         let previous = self.scrollbar_fade_alpha;
         let alpha = if fade == 0.0 {
@@ -3716,6 +4452,7 @@ impl Widget for ComboBox {
             let fade_dt = (dt - hold).max(0.0);
             (previous - fade_dt / fade).max(0.0)
         };
+
         if alpha != previous {
             self.scrollbar_fade_alpha = alpha;
             if cx
@@ -3727,21 +4464,28 @@ impl Widget for ComboBox {
         }
     }
 
+    /// Name the concrete shell in existing widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "ComboBox"
     }
 
+    /// Admit ordinary keyboard capture only while locally enabled.
     fn capture_eligible(&self) -> bool {
         self.enabled
     }
 
+    /// Keep the focus cue on the shell/popup's existing qualified chrome contour.
     fn paints_own_focus_indicator(&self) -> bool {
         // The input and popup share one chrome contour using framework facts.
         true
     }
 
+    /// Record Capture entry and seed the real child through its qualified operation.
+    ///
+    /// Nonediting mode enters the option-list zone; eligible content opens normally.
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
         self.in_capture = true;
+
         // SPEC-HAL-328 Category E: activate the embedded TextField now.
         if self.text_input_enabled {
             let _ = cx.request_composite_edit(
@@ -3754,6 +4498,7 @@ impl Widget for ComboBox {
         } else {
             self.focus_zone = PopupFocusZone::OptionList;
         }
+
         // SPEC-HAL-328 Category E: I/Enter (via enter_widget action) opens popup.
         if !self.popup_open.get() && self.has_popup_content() {
             self.set_popup_open(true, true);
@@ -3761,15 +4506,21 @@ impl Widget for ComboBox {
         }
     }
 
+    /// Clear Capture-entry state, retire child delegation and close without commit.
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.in_capture = false;
+
         // SPEC-HAL-328 Category E: deactivate the embedded TextField.
         let _ = cx.request_composite_edit(CompositeEditOperation::RetireDelegation, CompositeHostContinuation::Combo(CompositeComboContinuation::Retire));
+
         if self.popup_open.get() {
             self.close_without_commit();
         }
     }
 
+    /// Retire the auto-hide option press and scrollbar drag on pointer-capture cancellation.
+    ///
+    /// The existing non-auto-hide profile is unchanged by this callback.
     fn on_pointer_capture_cancel(
         &mut self,
         cx: &mut EventContext,
@@ -5959,17 +6710,28 @@ mod text_z_order_tests {
         let items = [(a, "Same"), (b, "Same")];
         let first = hal421_marks("North", Color::from_hex(0x4377db));
         let second = hal421_marks("South", Color::from_hex(0xd67a44));
-        assert_eq!(ChoiceMark::meaningful(ChoiceMarkPlacement::Leading, ChoiceMarkPayload::Icon(IconId::CHECK), " ").unwrap_err(), ChoicePresentationError::EmptyMarkName);
+        assert_eq!(
+            ChoiceMark::meaningful(ChoiceMarkPlacement::Leading, ChoiceMarkPayload::Icon(IconId::CHECK), " ").unwrap_err(),
+            ChoicePresentationError::EmptyMarkName
+        );
         let mut combo = ComboBox::simple(vec![]);
-        combo.set_projection_with_presentations(&items, &[(a, first.clone()), (b, second.clone()), (a, first.clone())], Some(b), 1, 3).unwrap();
+        combo
+            .set_projection_with_presentations(&items, &[(a, first.clone()), (b, second.clone()), (a, first.clone())], Some(b), 1, 3)
+            .unwrap();
         assert_eq!(combo.choice_presentation(a), Some(&first));
         assert_eq!(combo.choice_presentation(b), Some(&second));
         assert_eq!(first.marks().iter().map(ChoiceMark::name).collect::<Vec<_>>(), [Some("Color"), None, Some("North"), None]);
         assert_eq!(combo.snapshot.entries().iter().map(|entry| (entry.id, entry.label)).collect::<Vec<_>>(), items);
         let revision = combo.popup_input_revision;
         let missing = OptionId::from_raw(99);
-        assert_eq!(combo.set_projection_with_presentations(&items, &[(missing, first.clone())], None, 0, 8), Err(ChoicePresentationError::MissingOption(missing)));
-        assert_eq!(combo.set_projection_with_presentations(&items, &[(a, first.clone()), (a, second.clone())], None, 0, 8), Err(ChoicePresentationError::ConflictingPresentation(a)));
+        assert_eq!(
+            combo.set_projection_with_presentations(&items, &[(missing, first.clone())], None, 0, 8),
+            Err(ChoicePresentationError::MissingOption(missing))
+        );
+        assert_eq!(
+            combo.set_projection_with_presentations(&items, &[(a, first.clone()), (a, second.clone())], None, 0, 8),
+            Err(ChoicePresentationError::ConflictingPresentation(a))
+        );
         assert_eq!(combo.set_projection_with_presentations(&[(a, "A"), (a, "B")], &[], None, 0, 8), Err(ChoicePresentationError::DuplicateOption(a)));
         assert_eq!(combo.popup_input_revision, revision);
         assert_eq!(combo.highlighted_id, Some(b));
@@ -5977,46 +6739,83 @@ mod text_z_order_tests {
         assert_eq!(combo.choice_presentation(b), Some(&second));
         combo.set_projection(&items, None, 0, 8);
         assert!(combo.snapshot.presentations.is_none());
-        combo.set_grouped_projection(&items, &[OptionGroupBoundary { start_index: 0, title: "Group" }], None, 0, 8).unwrap();
+        combo
+            .set_grouped_projection(
+                &items,
+                &[OptionGroupBoundary {
+                    start_index: 0,
+                    title:       "Group",
+                }],
+                None,
+                0,
+                8,
+            )
+            .unwrap();
         assert!(combo.snapshot.presentations.is_none());
     }
 
     fn hal421_frame(f: &mut MountedHostChoice, size: Size) -> crate::core::app::RetainedSceneTestFrame {
-        f.frame.frame_with_appearance(&mut f.tree, f.root, Constraints::tight(size), &Theme::dark(), &mut f.text, &crate::core::icons::builtin_registry(), &f.domains, crate::core::event::WindowId::PRIMARY)
+        f.frame.frame_with_appearance(
+            &mut f.tree,
+            f.root,
+            Constraints::tight(size),
+            &Theme::dark(),
+            &mut f.text,
+            &crate::core::icons::builtin_registry(),
+            &f.domains,
+            crate::core::event::WindowId::PRIMARY,
+        )
     }
 
     fn hal421_key(f: &mut MountedHostChoice, key_code: KeyCode, modifiers: crate::core::event::Modifiers) {
         use crate::core::event::{KeyState, PhysicalKeyCode, RawInputEvent, WindowId};
         for state in [KeyState::Down, KeyState::Up] {
-            f.route_raw(RawInputEvent::Key { window_id: WindowId::PRIMARY, time: web_time::Instant::now(), key_code, physical_key: PhysicalKeyCode::Unknown,
-                reservation: None, state, repeat: false, modifiers });
+            f.route_raw(RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                key_code,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                state,
+                repeat: false,
+                modifiers,
+            });
         }
     }
 
     #[test]
     fn hal421_mounted_rich_marks_duplicate_identity_reorder_and_actual_fresh_paint() {
-        use crate::core::event::{Modifiers, WindowId};
-        use crate::model::selection_resolver::{RejectionReason, SelectionResolver};
+        use crate::{
+            core::event::{Modifiers, WindowId},
+            model::selection_resolver::{RejectionReason, SelectionResolver},
+        };
         use std::{cell::RefCell, rc::Rc};
         struct Resolver(Rc<RefCell<Vec<(CommitSource, Option<OptionId>)>>>);
         impl SelectionResolver for Resolver {
             fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
                 assert!(input.options.iter().all(|entry| entry.label == "Same"));
                 self.0.borrow_mut().push((input.commit_source, input.highlighted_id));
-                input.highlighted_id.map_or(ResolverDecision::Reject(RejectionReason::NoMatch), |id| ResolverDecision::Commit(CommittedValue::ExistingOption(id)))
+                input
+                    .highlighted_id
+                    .map_or(ResolverDecision::Reject(RejectionReason::NoMatch), |id| ResolverDecision::Commit(CommittedValue::ExistingOption(id)))
             }
         }
         let a = OptionId::from_raw(912);
         let b = OptionId::from_raw(0);
         let options = [(a, "Same"), (b, "Same")];
-        let group = [OptionGroupBoundary { start_index: 0, title: "Marked options" }];
+        let group = [OptionGroupBoundary {
+            start_index: 0,
+            title:       "Marked options",
+        }];
         let north = hal421_marks("North", Color::from_hex(0x4377db));
         let south = hal421_marks("South", Color::from_hex(0xd67a44));
         let mut f = MountedHostChoice::new(false);
         f.router.set_host_choice_offer(None);
         let mut combo = ComboBox::new(ResolverHandle::new(Resolver(f.calls.clone())));
         combo.set_text_input_enabled(false);
-        combo.set_grouped_projection_with_presentations(&options, &group, &[(a, north.clone()), (b, south.clone())], None, 0, 5).unwrap();
+        combo
+            .set_grouped_projection_with_presentations(&options, &group, &[(a, north.clone()), (b, south.clone())], None, 0, 5)
+            .unwrap();
         combo.set_display_selection(Some(b), "Same".into()).unwrap();
         let callbacks = Rc::new(Cell::new(0));
         let count = callbacks.clone();
@@ -6035,7 +6834,11 @@ mod text_z_order_tests {
         assert_eq!(child.x, f.combo().leading_width + closed.leading);
         assert!((child.width + closed.trailing + child.x + f.combo().affordance_width - trigger.width).abs() < 0.01);
         assert_eq!(f.tree.children(f.combo).len(), 1, "marks add no widget or focus stop");
-        assert!(surface_nodes(&first.scene_root).iter().any(|node| matches!(node, SceneNode::Text(text) if text.text == "South")));
+        assert!(
+            surface_nodes(&first.scene_root)
+                .iter()
+                .any(|node| matches!(node, SceneNode::Text(text) if text.text == "South"))
+        );
         let point = f.center();
         click_grouped_popup(&mut f, point);
         hal421_frame(&mut f, size);
@@ -6051,7 +6854,10 @@ mod text_z_order_tests {
         let revision = f.combo().popup_input_revision;
         let old_latch = f.combo().committed_latch.clone();
         let missing = OptionId::from_raw(42);
-        let refused = f.tree.update_widget(&handle, |combo, _| combo.set_projection_with_presentations(&options, &[(missing, north.clone())], None, 0, 8)).unwrap();
+        let refused = f
+            .tree
+            .update_widget(&handle, |combo, _| combo.set_projection_with_presentations(&options, &[(missing, north.clone())], None, 0, 8))
+            .unwrap();
         assert_eq!(refused, Err(ChoicePresentationError::MissingOption(missing)));
         assert_eq!(f.combo().popup_input_revision, revision);
         assert_eq!(f.combo().committed_latch, old_latch);
@@ -6063,10 +6869,14 @@ mod text_z_order_tests {
         let updated = hal421_marks("North updated", Color::from_hex(0x62a55d));
         let held = grouped_popup_row(&f, 1);
         grouped_pointer(&mut f, held, crate::core::event::RawButtonState::Pressed);
-        f.tree.update_widget(&handle, |combo, effects| {
-            combo.set_grouped_projection_with_presentations(&[(b, "Same"), (a, "Same")], &group, &[(a, updated.clone()), (b, south.clone())], None, 0, 5).unwrap();
-            effects.invalidate_layout();
-        }).unwrap();
+        f.tree
+            .update_widget(&handle, |combo, effects| {
+                combo
+                    .set_grouped_projection_with_presentations(&[(b, "Same"), (a, "Same")], &group, &[(a, updated.clone()), (b, south.clone())], None, 0, 5)
+                    .unwrap();
+                effects.invalidate_layout();
+            })
+            .unwrap();
         let frame = hal421_frame(&mut f, size);
         assert!(frame.scene_built);
         grouped_pointer(&mut f, held, crate::core::event::RawButtonState::Released);
@@ -6076,8 +6886,20 @@ mod text_z_order_tests {
         assert!(f.combo().popup_open.get());
         let overlay = f.frame.overlay_fragment(owner).unwrap();
         let labels = surface_nodes(&overlay);
-        let north_y = labels.iter().find_map(|node| match node { SceneNode::Text(text) if text.text == "North updated" => Some(text.position.y), _ => None }).unwrap();
-        let south_y = labels.iter().find_map(|node| match node { SceneNode::Text(text) if text.text == "South" => Some(text.position.y), _ => None }).unwrap();
+        let north_y = labels
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Text(text) if text.text == "North updated" => Some(text.position.y),
+                _ => None,
+            })
+            .unwrap();
+        let south_y = labels
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Text(text) if text.text == "South" => Some(text.position.y),
+                _ => None,
+            })
+            .unwrap();
         assert!(south_y < north_y, "the real popup rows follow the reordered option IDs");
         hal421_key(&mut f, KeyCode::Home, Modifiers::default());
         hal421_key(&mut f, KeyCode::Enter, Modifiers::default());
@@ -6089,22 +6911,53 @@ mod text_z_order_tests {
         f.frame.advance_transition_time(2.0);
         hal421_frame(&mut f, size);
         let updated_south = hal421_marks("South updated", Color::from_hex(0x9445aa));
-        f.tree.update_widget(&handle, |combo, effects| {
-            combo.set_grouped_projection_with_presentations(&[(b, "Same"), (a, "Same")], &group, &[(a, updated.clone()), (b, updated_south.clone())], None, 0, 5).unwrap();
-            effects.invalidate_layout();
-        }).unwrap();
+        f.tree
+            .update_widget(&handle, |combo, effects| {
+                combo
+                    .set_grouped_projection_with_presentations(
+                        &[(b, "Same"), (a, "Same")],
+                        &group,
+                        &[(a, updated.clone()), (b, updated_south.clone())],
+                        None,
+                        0,
+                        5,
+                    )
+                    .unwrap();
+                effects.invalidate_layout();
+            })
+            .unwrap();
         let frame = hal421_frame(&mut f, size);
         assert!(frame.scene_built);
         let retained = frame.scene_root;
         f.tree.mark_subtree_paint_dirty(f.root);
         let _paint = crate::core::rect_authority::PaintAuthorityGuard::enter();
-        let (fresh, _) = crate::core::app::paint_tree_with_appearance(&f.tree, f.root, &Theme::dark(), &mut f.text, &crate::core::icons::builtin_registry(), 0,
-            &crate::core::animation::Timeline::default(), &Default::default(), 1.0, None, &mut Vec::new(), None, &f.domains, WindowId::PRIMARY).unwrap();
+        let (fresh, _) = crate::core::app::paint_tree_with_appearance(
+            &f.tree,
+            f.root,
+            &Theme::dark(),
+            &mut f.text,
+            &crate::core::icons::builtin_registry(),
+            0,
+            &crate::core::animation::Timeline::default(),
+            &Default::default(),
+            1.0,
+            None,
+            &mut Vec::new(),
+            None,
+            &f.domains,
+            WindowId::PRIMARY,
+        )
+        .unwrap();
         drop(_paint);
-        let observations = |nodes: &[SceneNode]| surface_nodes(nodes).iter().filter_map(|node| match node {
-            SceneNode::Text(text) if text.text == "Same" || text.text == "South updated" => Some((text.text.clone(), text.position, text.color)),
-            _ => None,
-        }).collect::<Vec<_>>();
+        let observations = |nodes: &[SceneNode]| {
+            surface_nodes(nodes)
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Text(text) if text.text == "Same" || text.text == "South updated" => Some((text.text.clone(), text.position, text.color)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
         let observed = observations(&retained);
         assert_eq!(observed.len(), 2);
         assert_eq!(observed, observations(&fresh.root));
@@ -6119,10 +6972,12 @@ mod text_z_order_tests {
         let rect = f.tree.get_rect(f.combo).unwrap();
         let child = f.tree.get_rect(f.combo().text_field.child.unwrap()).unwrap();
         assert!(child.width > 0.0 && child.right() <= rect.width - f.combo().affordance_width + 0.01);
-        f.tree.update_widget(&handle, |combo, effects| {
-            combo.set_projection_with_presentations(&[(a, "Same")], &[(a, updated)], None, 0, 5).unwrap();
-            effects.invalidate_layout();
-        }).unwrap();
+        f.tree
+            .update_widget(&handle, |combo, effects| {
+                combo.set_projection_with_presentations(&[(a, "Same")], &[(a, updated)], None, 0, 5).unwrap();
+                effects.invalidate_layout();
+            })
+            .unwrap();
         hal421_frame(&mut f, size);
         assert_eq!(f.combo().selected_option(), None);
         assert!(f.combo().closed_marks().is_none());
@@ -6131,7 +6986,10 @@ mod text_z_order_tests {
 
     #[test]
     fn hal421_edited_and_custom_observations_do_not_recover_marks_from_caption() {
-        use crate::{core::event::{Modifiers, RawInputEvent, WindowId}, model::selection_resolver::SelectionResolver};
+        use crate::{
+            core::event::{Modifiers, RawInputEvent, WindowId},
+            model::selection_resolver::SelectionResolver,
+        };
         struct Resolver;
         impl SelectionResolver for Resolver {
             fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
@@ -6147,7 +7005,9 @@ mod text_z_order_tests {
         let make = || {
             let mut combo = ComboBox::new(ResolverHandle::new(Resolver));
             combo.set_text_input_enabled(false);
-            combo.set_projection_with_presentations(&[(a, "Same")], &[(a, hal421_marks("Named", Color::from_hex(0x4377db)))], None, 0, 5).unwrap();
+            combo
+                .set_projection_with_presentations(&[(a, "Same")], &[(a, hal421_marks("Named", Color::from_hex(0x4377db)))], None, 0, 5)
+                .unwrap();
             combo
         };
         let mut naked = make();
@@ -6165,8 +7025,20 @@ mod text_z_order_tests {
         let owner = f.tree.node(f.combo).unwrap().id;
         assert!(f.combo().closed_marks().is_some());
         f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
-        assert!(f.router.handle_engine_action(&mut f.tree, crate::runtime::actions::ActionId::ENTER_WIDGET, Some(f.root), f.domains.primary_state_mut(), &mut f.text, Some(f.frame.animation_context())));
-        f.route_raw(RawInputEvent::TextInput { window_id: WindowId::PRIMARY, time: web_time::Instant::now(), text: "λ".into(), modifiers: Modifiers::default() });
+        assert!(f.router.handle_engine_action(
+            &mut f.tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(f.root),
+            f.domains.primary_state_mut(),
+            &mut f.text,
+            Some(f.frame.animation_context())
+        ));
+        f.route_raw(RawInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time:      web_time::Instant::now(),
+            text:      "λ".into(),
+            modifiers: Modifiers::default(),
+        });
         assert_ne!(f.combo().input_text(), "Same");
         assert_eq!(f.combo().selected_option(), None);
         let draft = f.combo().input_text().to_owned();
