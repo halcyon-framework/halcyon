@@ -1,5 +1,12 @@
-// SPEC-HAL-048: Multi-line Text Layout - TextBlock Widget
-// Migrated from legacy LineBreaker to ParagraphLayoutEngine
+//! Wrapped and aligned read-only text with optional source-based selection.
+//!
+//! [`TextBlock`] retains the supplied source and caches logical paragraph lines
+//! through the existing paragraph owner. Paint reshapes those face runs through
+//! `TextEngine` and keeps their canonical line baselines. Selection delegates to
+//! [`ReadOnlyTextSelection`]; soft wrapping adds no characters to copied source.
+//!
+//! Local cache changes and tree invalidation are distinct: builders do not
+//! notify a tree, while [`TextBlock::set_text`] marks the caller-supplied node.
 
 use crate::{
     core::{
@@ -19,39 +26,87 @@ use crate::{
 };
 use std::borrow::Cow;
 
+/// Framework-owned semantic color role for supporting form messages.
 #[derive(Clone, Copy)]
 pub(crate) enum FormFieldMessageRole {
+    /// Resolve the message color from the theme's muted typography.
     Help,
+
+    /// Resolve the message color from the theme's semantic error color.
     Error,
 }
 
-/// Multi-line text widget with wrapping and alignment.
+/// Uniform read-only text laid out as logical paragraph lines.
 ///
-/// Uses SPEC-048 ParagraphLayoutEngine for line breaking and layout,
-/// while rendering through TextEngine for renderer compatibility.
+/// [`Self::new`] stores the source with size `18.0`, left alignment, wrapping,
+/// theme-primary color and no selection. Size/color/alignment/wrap builders
+/// store the supplied values without validation or tree notification; their
+/// local cache effects are described on each method.
+///
+/// Paragraph layout retains original source positions and face runs. Paint
+/// uses the existing text engine and line baselines; optional selection maps
+/// those logical positions back to source bytes. Text replacement clears
+/// selection/drag only when the bytes change.
+///
+/// [`Self::with_selection_policy`] and [`Self::set_selection_policy`] differ
+/// for `Disabled`: the builder leaves an existing state alone, while the
+/// setter removes it. Selection is read-only and uses the existing policy,
+/// gesture and clipboard owners, not an editing engine.
 pub struct TextBlock {
-    id:                  WidgetInternalId,
-    text:                String,
-    font_size:           f32,
-    /// Text color. None = use theme.colors.typography.primary (default).
-    color:               Option<Color>,
-    form_message_role:   Option<FormFieldMessageRole>,
-    align:               TextAlign,
-    wrap:                bool,
-    lines:               Vec<LineWithSource>,
-    cached_width:        f32,
-    cached_size:         Size,
-    cached_catalog:      Option<FontFaceCatalog>,
-    cached_primary:      Option<TextBinding>,
-    cached_metrics:      [u32; 4],
+    /// Identity assigned when this TextBlock is constructed.
+    id: WidgetInternalId,
+
+    /// Original UTF-8 source used by paragraph ranges and selection.
+    text: String,
+
+    /// Raw logical font size supplied to the paragraph/text owners.
+    font_size: f32,
+
+    /// Ordinary explicit color; absence uses the theme's primary typography.
+    color: Option<Color>,
+
+    /// Framework message role, whose semantic color takes precedence.
+    form_message_role: Option<FormFieldMessageRole>,
+
+    /// Horizontal line placement used by paint and selection hit testing.
+    align: TextAlign,
+
+    /// Whether a finite offered width is used for line breaking.
+    wrap: bool,
+
+    /// Cached paragraph lines and their original source insertion positions.
+    lines: Vec<LineWithSource>,
+
+    /// Maximum-width offer used for the last local paragraph layout.
+    cached_width: f32,
+
+    /// Resolved logical paragraph extent before the separate constrained observation.
+    cached_size: Size,
+
+    /// Font catalog snapshot used by the cached paragraph runs.
+    cached_catalog: Option<FontFaceCatalog>,
+
+    /// Resolved primary text binding included in layout-cache eligibility.
+    cached_primary: Option<TextBinding>,
+
+    /// Canonical ascent/descent/gap/line-height bit patterns for that cache.
+    cached_metrics: [u32; 4],
+
+    /// Scale input last supplied to paragraph layout.
     cached_layout_scale: f32,
-    /// SPEC-HAL-315: Optional read-only text selection.
-    text_selection:      Option<ReadOnlyTextSelection>,
-    /// Cached layout size for clip_bounds. Set during layout.
-    layout_size:         Option<Size>,
+
+    /// Delegated source-based selection state, absent until explicitly configured.
+    text_selection: Option<ReadOnlyTextSelection>,
+
+    /// Last constrained size; hit testing uses its width for line alignment.
+    layout_size: Option<Size>,
 }
 
 impl TextBlock {
+    /// Store the source with size `18.0`, left alignment, wrapping and no selection.
+    ///
+    /// Ordinary color is resolved from the theme's primary typography. No
+    /// source normalization, text layout or tree notification occurs here.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             id:                  WidgetInternalId::new(),
@@ -73,28 +128,45 @@ impl TextBlock {
         }
     }
 
+    /// Store a raw logical font size and clear the local paragraph cache.
+    ///
+    /// The value is not validated. No tree invalidation is requested.
     pub fn with_size(mut self, size: f32) -> Self {
         self.font_size = size;
         self.invalidate_cache();
         self
     }
 
+    /// Store an ordinary text color without clearing the cache or notifying a tree.
+    ///
+    /// A framework form-message role, when configured, resolves its semantic
+    /// theme color ahead of this ordinary override.
     pub fn with_color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
 
+    /// Store horizontal line alignment without clearing the cache or notifying a tree.
+    ///
+    /// Paint and selection hit testing read this placement choice.
     pub fn with_align(mut self, align: TextAlign) -> Self {
         self.align = align;
         self
     }
 
+    /// Store whether line breaking uses a finite offered width, clearing the local cache.
+    ///
+    /// Unbounded offers use the existing unbounded line-breaking width in
+    /// either mode. This builder requests no tree invalidation.
     pub fn with_wrap(mut self, wrap: bool) -> Self {
         self.wrap = wrap;
         self.invalidate_cache();
         self
     }
 
+    /// Select semantic message color, remove selection and store wrapping as enabled.
+    ///
+    /// This construction path does not clear the local paragraph cache.
     pub(crate) fn with_form_message_role(mut self, role: FormFieldMessageRole) -> Self {
         self.form_message_role = Some(role);
         self.text_selection = None;
@@ -102,6 +174,7 @@ impl TextBlock {
         self
     }
 
+    /// Resolve framework message roles before ordinary explicit/themed color.
     fn text_color(&self, theme: &Theme) -> Color {
         match self.form_message_role {
             Some(FormFieldMessageRole::Help) => theme.colors.typography.muted,
@@ -110,6 +183,7 @@ impl TextBlock {
         }
     }
 
+    /// Replace the raw size and clear the cache only when its difference exceeds epsilon.
     pub(crate) fn set_font_size(&mut self, size: f32) {
         if (self.font_size - size).abs() > f32::EPSILON {
             self.font_size = size;
@@ -117,49 +191,60 @@ impl TextBlock {
         }
     }
 
+    /// Store the ordinary paint color without a tree notification.
     pub(crate) fn set_color(&mut self, color: Option<Color>) {
         self.color = color;
     }
 
-    /// Set the text content (runtime mutation)
+    /// Replace the stored source, clear its local cache and mark the supplied node layout-dirty.
     ///
-    /// SPEC-HAL-158 INV-DIRTY-1: Automatic invalidation on state mutation.
-    /// Caller must provide the NodeId so tree invalidation is enforced atomically.
-    /// This makes it impossible to mutate layout-affecting state without propagation.
+    /// This always replaces the String and clears paragraph layout, even for
+    /// identical bytes. Changed bytes clear selection and end its drag;
+    /// identical bytes preserve both.
+    ///
+    /// The caller must supply the correct node for this widget. This method
+    /// does not validate that ownership relation or make replacement and tree
+    /// invalidation an atomic owner transaction.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut LayoutContext, node_id: crate::core::widget_tree::NodeId) {
         self.replace_text(text.into());
-        // SPEC-HAL-158 INV-DIRTY-1: Automatic tree invalidation (enforced, not caller-responsible)
+
+        // The caller supplies the target node; this method does not validate its ownership.
         cx.tree.mark_layout_dirty(node_id);
     }
 
+    /// Project changed source bytes for an owner that handles its own invalidation.
+    ///
+    /// Equal bytes leave cache and selection untouched. Returns whether the
+    /// source changed; this helper does not notify the tree.
     pub(crate) fn project_text<'a>(&mut self, text: impl Into<Cow<'a, str>>) -> bool {
         let text = text.into();
+
         if self.text == text.as_ref() {
             return false;
         }
+
         self.replace_text(text.into_owned());
+
         true
     }
 
+    /// Replace source/cache, then synchronize the delegated selection's byte basis.
     fn replace_text(&mut self, text: String) {
         self.text = text;
         self.invalidate_cache();
-        // INV-315-4: A replacement retires the old source selection.
+
+        // INV-315-4: Changed bytes retire selection/drag; identical source preserves them.
         if let Some(ref mut sel) = self.text_selection {
             sel.set_text(self.text.clone());
         }
     }
 
-    /// Get the text content
+    /// Borrow the exact stored source, without soft-wrap characters or display reconstruction.
     pub fn text(&self) -> &str {
         &self.text
     }
 
-    /// Internal cache invalidation (private)
-    ///
-    /// SPEC-HAL-158 INV-DIRTY-1: This is internal-only. Public mutation paths
-    /// (set_text) handle tree invalidation atomically. Builder-time methods
-    /// (with_size, with_wrap, etc.) call this directly since widget is not yet in tree.
+    /// Clear local paragraph/layout observations without notifying a tree or clearing selection.
     fn invalidate_cache(&mut self) {
         self.cached_width = -1.0;
         self.lines.clear();
@@ -169,7 +254,12 @@ impl TextBlock {
         self.cached_primary = None;
     }
 
-    /// SPEC-HAL-315: Enable text selection with the given policy.
+    /// Configure a fresh selection state for a non-Disabled policy.
+    ///
+    /// A non-Disabled policy replaces any existing selection/drag state using
+    /// the current source. `Disabled` is a no-op on an already configured
+    /// instance; use [`Self::set_selection_policy`] to remove that state.
+    /// No tree invalidation is requested.
     pub fn with_selection_policy(mut self, policy: TextSelectionPolicy) -> Self {
         if policy != TextSelectionPolicy::Disabled {
             self.text_selection = Some(ReadOnlyTextSelection::new(policy, self.text.clone()));
@@ -177,6 +267,12 @@ impl TextBlock {
         self
     }
 
+    /// Remove selection state for `Disabled`, or update/create it for another policy.
+    ///
+    /// Updating an existing non-Disabled state preserves its selection/drag;
+    /// creating one starts from the current source. This setter requests no
+    /// tree invalidation. It differs from [`Self::with_selection_policy`], whose
+    /// `Disabled` case leaves existing state untouched.
     pub fn set_selection_policy(&mut self, policy: TextSelectionPolicy) {
         if policy == TextSelectionPolicy::Disabled {
             self.text_selection = None;
@@ -200,14 +296,14 @@ impl TextBlock {
         Some((selection.anchor, selection.head))
     }
 
+    /// Reshape one cached run through the paragraph owner with its original source/catalog.
     fn shape_laid_out_run(&self, run: &Run, engine: &mut dyn TextEngine) -> Result<GlyphRun, TextInputError> {
         ParagraphLayoutEngine::shape_uniform_run(&self.text, run, self.cached_catalog.as_ref(), engine)
     }
 
-    /// Hit-test: map (local_x, local_y) to a byte offset in self.text.
+    /// Map local coordinates into source bytes using cached line heights and face-run hits.
     ///
-    /// Walks the same cached logical line heights as layout and paint
-    /// to ensure hit positions match rendered positions.
+    /// Empty visual lines retain the paragraph-provided source insertion position.
     fn hit_test_position(&self, local_x: f32, local_y: f32, text_engine: &mut dyn crate::core::text_engine::TextEngine) -> usize {
         let mut cumulative_y = 0.0_f32;
 
@@ -218,6 +314,7 @@ impl TextBlock {
             if local_y < cumulative_y || index + 1 == self.lines.len() {
                 // This is the target line (or last line if Y is past all lines).
                 let mut x = self.align.offset(line.width, self.layout_size.map_or(self.cached_size.width, |s| s.width));
+
                 for (i, face_run) in line.runs.iter().enumerate() {
                     if local_x < x + face_run.width || i + 1 == line.runs.len() {
                         let run = self
@@ -227,9 +324,12 @@ impl TextBlock {
                     }
                     x += face_run.width;
                 }
+
+                // An empty visual line keeps its paragraph-provided source insertion position.
                 return layout.source_start;
             }
         }
+
         self.text.len()
     }
 }
@@ -238,6 +338,7 @@ impl WidgetDowncast for TextBlock {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -258,6 +359,7 @@ impl Widget for TextBlock {
         } else {
             None
         };
+
         let canonical_metrics = cx.text_engine.metrics("", self.font_size);
         let metrics_key = [
             canonical_metrics.ascent.to_bits(),
@@ -270,12 +372,11 @@ impl Widget for TextBlock {
             (None, None) => true,
             _ => false,
         };
-        // Paragraph coordinates stay logical (scale 1), as before. Current
-        // native-scale metrics and the actual catalog/default binding also
-        // participate in eligibility; Paint/Compile own physical resampling.
+        // This implementation supplies logical scale 1.0 and includes it in the cache key.
+        // Catalog, binding and metric observations also participate in local eligibility.
         let layout_scale = 1.0;
 
-        // Detect cache invalidation: width changed OR cache empty
+        // Rebuild for a changed width/catalog/binding/metric/scale input or absent lines.
         if self.cached_width != max_width
             || self.lines.is_empty()
             || !same_catalog
@@ -283,30 +384,29 @@ impl Widget for TextBlock {
             || self.cached_metrics != metrics_key
             || self.cached_layout_scale != layout_scale
         {
-            // Guard: zero or negative width produces degenerate layout.
-            // Non-visible widgets may receive max_width=0.0 from parent.
+            // A nonpositive offered width publishes the existing empty layout result.
             if max_width <= 0.0 {
                 self.lines.clear();
                 self.cached_width = max_width;
                 self.cached_size = Size::zero();
                 self.layout_size = Some(Size::zero());
+
                 return LayoutResult::new(Size::zero(), Size::zero());
             }
-            // Determine effective width for line breaking
+
+            // Determine effective width for line breaking.
             let effective_width = if self.wrap {
                 if max_width.is_finite() {
                     max_width
                 } else {
-                    // "wrap with infinite max" is nonsense: treat as no-wrap
+                    // An unbounded wrap request uses the no-wrap width sentinel.
                     f32::INFINITY
                 }
             } else {
                 f32::INFINITY
             };
 
-            // L2.INV1: Get canonical metrics from text engine for ALL lines
-
-            // Build layout parameters
+            // L2.INV1: Supply canonical metrics with the existing width and logical scale.
             let params = LayoutParams {
                 max_width: effective_width,
                 scale: layout_scale,
@@ -317,15 +417,14 @@ impl Widget for TextBlock {
             let color = self.text_color(cx.theme);
             let paragraph = Paragraph::from_plain_text(self.text.clone(), self.font_size, color);
 
-            // Use ParagraphLayoutEngine with the TextEngine's shaper
+            // Prefer catalog layout, then the engine's shaper, retaining the existing fallback.
             self.lines = if let Some(catalog) = &catalog {
                 ParagraphLayoutEngine::try_layout_catalog(&paragraph, catalog, Some(primary.as_ref().unwrap().face().font_id()), &params)
                     .expect("UI-TYPOGRAPHY-INPUT: TextBlock registered layout failed")
             } else if let Some(shaper) = cx.text_engine.shaper() {
                 ParagraphLayoutEngine::try_layout_with_line_sources(&paragraph, shaper, &params).expect("UI-TYPOGRAPHY-INPUT: paragraph layout failed")
             } else {
-                // TODO: TextEngine without shaper - fallback to empty line
-                // This should not happen with FontManagerTextEngine
+                // An engine without a catalog or shaper retains the existing empty-line fallback.
                 vec![LineWithSource::empty(canonical_metrics, 0)]
             };
 
@@ -344,11 +443,11 @@ impl Widget for TextBlock {
             self.cached_layout_scale = layout_scale;
         }
 
-        // Cache constrained size for clip_bounds.
+        // Cache constrained size; hit testing uses its width for horizontal line alignment.
         let constrained_h = self.cached_size.height.min(constraints.max_height);
         self.layout_size = Some(Size::new(self.cached_size.width.min(constraints.max_width), constrained_h));
 
-        // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        // Return the cached extent; the constrained size remains a separate observation.
         LayoutResult::fit(self.cached_size)
     }
 
@@ -368,7 +467,8 @@ impl Widget for TextBlock {
 
         for entry in &self.lines {
             let line = &entry.line;
-            // Truncate: if this line's bottom exceeds available height, stop.
+
+            // Stop at the existing available-height cutoff; source bytes stay intact.
             if cumulative_y + line.height > available_h + 0.5 {
                 break;
             }
@@ -378,10 +478,12 @@ impl Widget for TextBlock {
             let line_y = rect.y + cumulative_y;
 
             let mut run_x = line_x;
+
             for face_run in &line.runs {
                 let run = self
                     .shape_laid_out_run(face_run, cx.text_engine)
                     .expect("UI-TYPOGRAPHY-INPUT: TextBlock paint binding failed");
+
                 // Line boxes stay canonical; actual face ascent aligns to their baseline.
                 let run_y = line_y + line.baseline - run.ascent;
                 let backgrounds = sel_range
@@ -397,12 +499,14 @@ impl Widget for TextBlock {
                         )
                     })
                     .unwrap_or_default();
+
                 if backgrounds.is_empty() {
                     cx.text_engine.draw(&run, run_x, run_y, color, crate::core::paint::LAYER_CONTENT, cx.scene);
                 } else {
                     cx.text_engine
                         .draw_with_backgrounds(&run, run_x, run_y, color, backgrounds, crate::core::paint::LAYER_CONTENT, cx.scene);
                 }
+
                 run_x += face_run.width;
             }
 
@@ -412,12 +516,13 @@ impl Widget for TextBlock {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Input requires an installed delegated selection owner.
         if self.text_selection.is_none() {
             return false;
         }
 
         match event {
-            // ── PointerDown: start selection ──
+            // PointerDown delegates policy and click-count meaning to the selection owner.
             Event::Pointer(pe)
                 if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                     && pe.kind == PointerEventKind::Down
@@ -427,15 +532,17 @@ impl Widget for TextBlock {
                 let in_capture = cx.has_pointer_capture();
                 let shift = pe.modifiers.shift;
                 let offset = self.hit_test_position(pe.local_pos.0, pe.local_pos.1, cx.text_engine());
+
                 let sel = self.text_selection.as_mut().unwrap();
                 if sel.pointer_down(offset, click_count, shift, in_capture, shift) {
                     cx.capture_pointer(PointerButton::Primary);
                     return true;
                 }
+
                 false
             }
 
-            // ── DoubleClick: word selection ──
+            // DoubleClick retains the selection owner's existing gesture semantics.
             Event::Pointer(pe)
                 if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                     && pe.kind == PointerEventKind::DoubleClick
@@ -443,14 +550,16 @@ impl Widget for TextBlock {
             {
                 let in_capture = cx.has_pointer_capture();
                 let offset = self.hit_test_position(pe.local_pos.0, pe.local_pos.1, cx.text_engine());
+
                 let sel = self.text_selection.as_mut().unwrap();
                 if sel.pointer_down(offset, 2, false, in_capture, false) {
                     return true;
                 }
+
                 false
             }
 
-            // ── TripleClick: select all ──
+            // TripleClick retains the selection owner's existing click-count semantics.
             Event::Pointer(pe)
                 if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                     && pe.kind == PointerEventKind::TripleClick
@@ -458,52 +567,60 @@ impl Widget for TextBlock {
             {
                 let in_capture = cx.has_pointer_capture();
                 let offset = self.hit_test_position(pe.local_pos.0, pe.local_pos.1, cx.text_engine());
+
                 let sel = self.text_selection.as_mut().unwrap();
                 if sel.pointer_down(offset, 3, false, in_capture, false) {
                     return true;
                 }
+
                 false
             }
 
-            // ── PointerMove: extend drag selection ──
+            // PointerMove continues only an existing delegated drag.
             Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == PointerEventKind::Move => {
                 let is_dragging = self.text_selection.as_ref().map_or(false, |s| s.is_dragging());
+
                 if !is_dragging {
                     return false;
                 }
+
                 let offset = self.hit_test_position(pe.local_pos.0, pe.local_pos.1, cx.text_engine());
+
                 let sel = self.text_selection.as_mut().unwrap();
                 sel.pointer_move(offset);
                 true
             }
 
-            // ── PointerUp: end drag ──
+            // PointerUp completes an existing drag before releasing pointer ownership.
             Event::Pointer(pe)
                 if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                     && pe.kind == PointerEventKind::Up
                     && pe.button == Some(PointerButton::Primary) =>
             {
                 let is_dragging = self.text_selection.as_ref().map_or(false, |s| s.is_dragging());
+
                 if is_dragging {
                     let sel = self.text_selection.as_mut().unwrap();
                     sel.pointer_up();
                     cx.release_pointer();
                     return true;
                 }
+
                 false
             }
 
-            // ── Escape: clear selection ──
+            // Target-phase Escape clears a nonempty delegated selection.
             Event::Key(ke) if phase == EventPhase::Target && ke.is_down && ke.key_code == KeyCode::Escape => {
                 let sel = self.text_selection.as_mut().unwrap();
                 if sel.has_selection() {
                     sel.clear();
                     return true;
                 }
+
                 false
             }
 
-            // ── Text: Ctrl/Cmd+C copy, Ctrl/Cmd+A select all ──
+            // Platform copy/select-all chords retain the existing target-phase text route.
             Event::Text(te) if phase == EventPhase::Target => {
                 #[cfg(target_os = "macos")]
                 let shortcut_mod = te.modifiers.meta;
@@ -564,13 +681,18 @@ impl Widget for TextBlock {
     }
 
     fn clear_read_only_text_selection(&mut self) -> bool {
+        // No installed selection state gives this lifecycle hook nothing to retire.
         let Some(sel) = self.text_selection.as_mut() else {
             return false;
         };
+
+        // Empty, inactive selection state is already clear.
         if !sel.has_selection() && !sel.is_dragging() {
             return false;
         }
+
         sel.clear();
+
         true
     }
 
