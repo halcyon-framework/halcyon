@@ -1,3 +1,9 @@
+//! Ordinary registration evidence and deferred image-admission receipts.
+//!
+//! [`ImageBinding`] provides CPU identity/availability observations, not GPU
+//! ownership, a resource lease, immutable-pixel proof, or completion/presentation.
+//! Registration, revocation, and request servicing remain renderer-owned.
+
 use std::{
     num::NonZeroU64,
     sync::{
@@ -9,17 +15,26 @@ use std::{
 
 use super::wgpu_renderer::DeviceLifetimeObservation;
 
+/// A registration number paired with its nonzero, nonreused generation.
+///
+/// The number alone cannot identify a replacement generation. This identity
+/// contains no GPU handle, renderer owner, or resource-lifetime lease.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ImageBindingIdentity {
+    /// Registration number, which may be reused by a different generation.
     texture_id: u64,
+
+    /// Exact nonzero generation issued for this registration.
     generation: NonZeroU64,
 }
 
 impl ImageBindingIdentity {
+    /// Returns the stored registration number without querying or retaining GPU resources.
     pub const fn texture_id(self) -> u64 {
         self.texture_id
     }
 
+    /// Returns the stored generation without querying or retaining GPU resources.
     pub const fn generation(self) -> NonZeroU64 {
         self.generation
     }
@@ -37,25 +52,48 @@ pub(crate) fn next_image_generation() -> NonZeroU64 {
     NonZeroU64::new(generation).expect("Image generation is nonzero")
 }
 
+/// Sampling interpretation retained by the existing registration.
+///
+/// This selects filtering, not color/alpha association, upload, or resource lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageBindingSampling {
+    /// Linear texture filtering.
     Linear,
+
+    /// Nearest-neighbor texture filtering.
     Nearest,
 }
 
+/// Recorded revocation or CPU-observed device failure for an exact binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ImageBindingFailure {
+    /// The exact registration was explicitly unregistered.
     Unregistered = 1,
+
+    /// Another generation replaced the registration with the same number.
     Replaced = 2,
+
+    /// The registration was revoked when its renderer was destroyed.
     RendererDestroyed = 3,
+
+    /// Recorded or observed device-lifetime failure made the evidence unavailable.
     DeviceLost = 4,
 }
 
+/// Failure to obtain CPU evidence for the requested image registration.
+///
+/// Payloads identify the requested number or typed unavailability; this error
+/// does not establish GPU completion or presentation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageAdmissionError {
+    /// The requested registration number carried here was absent at admission.
     MissingRegistration(u64),
+
+    /// The requested evidence was unavailable for the contained reason.
     Unavailable(ImageBindingFailure),
+
+    /// The response channel disconnected before a terminal result was received.
     RequestCancelled,
 }
 
@@ -67,22 +105,35 @@ impl std::fmt::Display for ImageAdmissionError {
 
 impl std::error::Error for ImageAdmissionError {}
 
-/// CPU evidence for one actual renderer registration. This owns no GPU handle
-/// and neither extends resource lifetime nor authorizes a replacement generation.
+/// Cloneable CPU evidence for one exact renderer registration.
+///
+/// Cloning and identity equality neither extend GPU lifetime nor authorize a
+/// replacement generation. They prove neither immutable pixels nor completed
+/// rendering/presentation. Equality compares only the stored registration identity;
+/// Debug exposes stored identity and sampling without querying availability.
 #[derive(Clone)]
 pub struct ImageBinding {
+    /// Shared CPU identity/availability state, not a GPU resource lease.
     pub(crate) state: Arc<ImageBindingState>,
 }
 
 impl ImageBinding {
+    /// Returns the stored exact registration identity without querying GPU state.
     pub fn identity(&self) -> ImageBindingIdentity {
         self.state.identity
     }
 
+    /// Returns the registration's stored sampling interpretation.
     pub fn sampling(&self) -> ImageBindingSampling {
         self.state.sampling
     }
 
+    /// Observes recorded revocation and device failure on the CPU.
+    ///
+    /// Recorded revocation takes precedence over the device-failure fallback,
+    /// which reports [`ImageBindingFailure::DeviceLost`]. Success is a current
+    /// observation: it does not pin the resource, guarantee future availability,
+    /// or establish GPU completion or presentation.
     pub fn availability(&self) -> Result<(), ImageBindingFailure> {
         self.state.availability()
     }
@@ -203,9 +254,19 @@ impl ImageBindingInvalidations {
     }
 }
 
+/// A CPU receipt for deferred image-binding admission.
+///
+/// A delivered terminal response is cached once received. A cached successful
+/// binding can later become unavailable independently; the receipt is not live
+/// resource readiness or GPU completion. It is not a cancellation handle:
+/// dropping it does not cancel queued work or release custody held by an
+/// internal pending request. Those resources follow their existing owners.
 pub struct ImageBindingRequest {
+    /// CPU response channel for this request, separate from queued-work ownership.
     receiver: mpsc::Receiver<Result<ImageBinding, ImageAdmissionError>>,
-    result:   OnceLock<Result<ImageBinding, ImageAdmissionError>>,
+
+    /// Delivered terminal response cached after receipt, without availability revalidation.
+    result: OnceLock<Result<ImageBinding, ImageAdmissionError>>,
 }
 
 impl ImageBindingRequest {
@@ -226,10 +287,20 @@ impl ImageBindingRequest {
         )
     }
 
+    /// Reads the CPU admission response without waiting for the renderer.
+    ///
+    /// `Ok(None)` means pending; a delivered terminal result is cached and cloned
+    /// on later calls. Sender disconnection reports [`ImageAdmissionError::RequestCancelled`].
+    /// A returned binding still has independent current availability; the cached
+    /// response does not revalidate it or guarantee future readiness.
+    ///
+    /// This does not register/upload/drain GPU work, wait for GPU completion,
+    /// schedule work, mutate widgets, or call application callbacks.
     pub fn try_resolve(&self) -> Result<Option<ImageBinding>, ImageAdmissionError> {
         if let Some(result) = self.result.get() {
             return result.clone().map(Some);
         }
+
         match self.receiver.try_recv() {
             Ok(result) => {
                 let _ = self.result.set(result);
@@ -241,8 +312,14 @@ impl ImageBindingRequest {
     }
 }
 
+/// Shared request state used by the renderer's existing admission paths.
+///
+/// [`Default`] starts empty; [`Clone`] shares the state. Pending request storage
+/// may retain resources under its internal owning profiles. This public facade
+/// supplies no enqueue/close operation or authority over that resource custody.
 #[derive(Clone, Default)]
 pub struct ImageAdmissionMailbox {
+    /// Shared renderer-owned state, including storage retained by pending requests.
     state: Arc<ImageAdmissionMailboxState>,
 }
 
