@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [0.289.2-beta] - 2026-12-22
 
+- Restore the current-source composition example's exact local Halcyon dependency pins and lock entry to 0.289.2-beta.
 - Preserve the selected FlowGrid background and spacing across either builder order and repeated replacements, configuring the same owned Flex preset.
 
 ## [0.289.1-beta] - 2026-12-21

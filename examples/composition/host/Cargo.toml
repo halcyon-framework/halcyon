@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-halcyon = { package = "halcyon-rs", path = "../../..", version = "=0.289.1-beta" }
+halcyon = { package = "halcyon-rs", path = "../../..", version = "=0.289.2-beta" }
 halcyon-composition-components = { path = "../components" }
