@@ -1,6 +1,7 @@
-// SPEC-HAL-131 Stage 1: RadioButton Projection Widget
-// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
-// Pure stateless view over RadioGroupState. No behavior, no input, no reducer logic.
+//! Radio member presentation from SPEC-HAL-130 group state.
+//!
+//! SPEC-HAL-208 label ownership stays within this widget. Semantic snapshots are
+//! supplied by the group; this widget retains its own label and hover animation.
 
 use crate::{
     core::{
@@ -21,44 +22,69 @@ use crate::{
 };
 
 // ============================================================================
-// Projected State (SPEC-HAL-131 Stage 1)
+// Projected State (SPEC-HAL-130)
 // ============================================================================
 
-/// Projected state for a single RadioButton member.
+/// Snapshot of one member's semantic presentation from [`RadioGroupState`].
 ///
-/// This is a pure derivation from RadioGroupState — no persistent storage.
+/// This is an ordinary value, not a live binding or an independent selection owner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RadioButtonState {
-    pub checked:  bool,
-    pub focused:  bool,
-    pub active:   bool,
+    /// Whether the group's selected value equals this member's ID.
+    pub checked: bool,
+
+    /// Whether the group's internal focused member equals this member's ID.
+    pub focused: bool,
+
+    /// Whether the group's transient active member equals this member's ID.
+    pub active: bool,
+
+    /// Whether the supplied group is disabled.
     pub disabled: bool,
 }
 
 // ============================================================================
-// RadioButton Widget (SPEC-HAL-131 Stage 1 + SPEC-HAL-208)
+// RadioButton Widget (SPEC-HAL-130 + SPEC-HAL-208)
 // ============================================================================
 
-/// RadioButton projection widget.
+/// Radio member indicator with an optional owned label and retained hover presentation.
 ///
-/// Stores the member ID and optional label. All semantic state is projected
-/// from RadioGroupState. This widget is a pure, stateless view — it never
-/// owns checked/focused/active/disabled.
+/// Checked, focused, active and disabled values come from the supplied
+/// [`RadioGroupState`]; this widget owns no selection. It does retain its member
+/// ID, optional label, hover values and animation handles. Labels are painted
+/// directly under SPEC-HAL-208 rather than represented by child widgets.
 ///
-/// SPEC-HAL-208: Label is owned directly by this widget (INV-A1).
+/// [`Self::paint_with_group`] uses an explicit group snapshot. Ordinary [`Widget`]
+/// painting has no group argument and uses the existing enabled, unchecked,
+/// unfocused and inactive fallback; it does not provide automatic selection.
+/// The default is an indicator-only member with value `RadioId(0)`.
 pub struct RadioButton {
-    internal_id:    WidgetInternalId,
-    id:             RadioId,
-    /// SPEC-HAL-208 INV-A1: Owned label text. None = indicator-only.
-    label:          Option<String>,
-    hover_t:        f32,
-    hover_target:   f32,
-    hover_anim:     Option<TransitionHandle>,
+    /// Per-widget identity, separate from the caller-supplied member value.
+    internal_id: WidgetInternalId,
+
+    /// Member value used when projecting the supplied group state.
+    id: RadioId,
+
+    /// Owned label under SPEC-HAL-208 INV-A1; `None` means indicator-only.
+    label: Option<String>,
+
+    /// Current sampled hover interpolation used by the painter.
+    hover_t: f32,
+
+    /// Requested hover endpoint for the current presentation transition.
+    hover_target: f32,
+
+    /// Current hover transition owned by the existing Timeline.
+    hover_anim: Option<TransitionHandle>,
+
+    /// Previous transition awaiting cancellation or release at ordinary Update.
     hover_retiring: Option<TransitionHandle>,
 }
 
 impl RadioButton {
-    /// Create a new RadioButton with the given member ID.
+    /// Create an indicator-only member with fresh widget identity and zero hover.
+    ///
+    /// The supplied ID is stored without membership validation or group binding.
     pub fn new(id: RadioId) -> Self {
         Self {
             internal_id: WidgetInternalId::new(),
@@ -71,7 +97,10 @@ impl RadioButton {
         }
     }
 
-    /// SPEC-HAL-208: Create a RadioButton with an integrated label.
+    /// Create a member with fresh widget identity and an owned integrated label.
+    ///
+    /// The supplied text is retained even when empty, unlike the absent label in
+    /// [`Self::new`]. Construction does not bind or select the member in a group.
     pub fn with_label(id: RadioId, label: impl Into<String>) -> Self {
         Self {
             internal_id: WidgetInternalId::new(),
@@ -84,49 +113,47 @@ impl RadioButton {
         }
     }
 
-    /// Get the RadioId of this button.
+    /// Return the stored caller-supplied member value.
     pub fn radio_id(&self) -> RadioId {
         self.id
     }
 
-    /// Get the integrated label text, if any.
+    /// Borrow the stored label, distinguishing `None` from a present empty string.
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
     }
 
-    /// Project state from the group.
+    /// Derive an ordinary semantic snapshot from the supplied group state.
     ///
-    /// This is the sole source of semantic state for this widget.
-    /// Projection rules (exact):
-    /// - checked  = group.selected == Some(id)
-    /// - focused  = group.focused  == Some(id)
-    /// - active   = group.active   == Some(id)
-    /// - disabled = group.disabled
+    /// Selected, focused and active values compare the corresponding group field
+    /// with this member's ID; disabled copies the group flag. No state is mutated,
+    /// membership checked or future change subscribed to.
     pub fn project(&self, group: &RadioGroupState) -> RadioButtonState {
         project_radio_button(self.id, group)
     }
 
-    /// Paint using projected state from group.
+    /// Paint the supplied group's current semantic snapshot and stored presentation.
     ///
-    /// This is the primary paint entry point when group state is available.
+    /// Uses the owned label and hover interpolation without mutating group state.
+    /// Framework focus/capture cue qualification remains with the paint context.
     pub fn paint_with_group(&self, cx: &mut PaintContext, rect: RectF, group: &RadioGroupState) {
         let state = self.project(group);
         self.paint_projected(cx, rect, &state);
     }
 
-    /// Paint using pre-projected state.
-    ///
-    /// Internal helper — uses only the projected state, never mutates anything.
+    /// Emit primitives from the supplied snapshot, owned label and current hover.
     fn paint_projected(&self, cx: &mut PaintContext, rect: RectF, state: &RadioButtonState) {
         paint_radio_button(cx, rect, self.label(), state, self.hover_t, 0.0);
     }
 
     fn animate_hover(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
         self.hover_target = target;
+
         if cx.has_animation() {
             for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
+
             self.hover_anim = cx.start_animation(Animation {
                 from: self.hover_t,
                 to: target,
@@ -136,6 +163,7 @@ impl RadioButton {
         } else if let Some(handle) = self.hover_anim.take() {
             self.hover_retiring = Some(handle);
         }
+
         if self.hover_anim.is_none() && self.hover_t != target {
             self.hover_t = target;
             cx.invalidate_paint();
@@ -179,6 +207,7 @@ pub(crate) fn paint_radio_button(cx: &mut PaintContext, rect: RectF, label: Opti
 
     let mechanical = theme.ordinary_radio();
     let stock_focus = mechanical && theme.ordinary_control_focus();
+
     if mechanical {
         let hover = if state.disabled { 0.0 } else { hover_t };
         let pressed = if state.active { 1.0 } else { 0.0 };
@@ -190,6 +219,7 @@ pub(crate) fn paint_radio_button(cx: &mut PaintContext, rect: RectF, label: Opti
                 recipe.edge.lerp(theme.colors.borders.focus, hover)
             };
         }
+
         let (offset, blur, color) = theme.control_contact_shadow();
         cx.paint_drop_shadow_spread(circle_rect, outer_radius, offset, 0.0, blur, color, LAYER_CONTENT);
         paint_binary_indicator(cx, circle_rect, outer_radius, &recipe, LAYER_CONTENT + 1);
@@ -216,6 +246,7 @@ pub(crate) fn paint_radio_button(cx: &mut PaintContext, rect: RectF, label: Opti
         let dot_size = circle_size - inset - inset;
         let dot_rect = RectF::new(circle_rect.x + inset, circle_rect.y + inset, dot_size, dot_size);
         let dot_radius = dot_size * geom.checkmark_leg_ratio;
+
         if mechanical {
             let dot = theme.radio_dot(state.disabled);
             cx.scene.push_gradient_rect(dot_rect, dot_radius, &dot, LAYER_CONTENT + 4, None);
@@ -252,6 +283,7 @@ impl WidgetDowncast for RadioButton {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -263,6 +295,7 @@ impl Widget for RadioButton {
         let width = constraints.max_width;
         let height = cx.theme.geometry.text_field.height;
         let height = height.clamp(constraints.min_height, constraints.max_height);
+
         LayoutResult::fit(Size::new(width, height))
     }
 
@@ -274,6 +307,7 @@ impl Widget for RadioButton {
             active:   false,
             disabled: false,
         };
+
         self.paint_projected(cx, rect, &default_state);
     }
 
@@ -306,9 +340,11 @@ impl Widget for RadioButton {
                 None => {}
             }
         }
+
         let Some(handle) = self.hover_anim else {
             return;
         };
+
         let value = match cx.sample_animation::<f32>(handle) {
             Some(AnimationSample::Active(value)) => value,
             Some(AnimationSample::Completed(value)) => {
@@ -332,6 +368,7 @@ impl Widget for RadioButton {
                 panic!("RadioButton presentation handle must contain f32");
             }
         };
+
         if self.hover_t != value {
             self.hover_t = value;
             cx.invalidate_paint();

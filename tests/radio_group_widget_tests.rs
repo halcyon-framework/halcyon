@@ -384,20 +384,54 @@ fn disabled_group_blocks_focus_gain() {
 
 #[test]
 fn disabled_group_preserves_selection() {
-    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
+    use std::{cell::Cell, rc::Rc};
 
-    // Select first, then disable
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
+    let changes = Rc::new(Cell::new(0));
+    let observed = changes.clone();
+    group.set_on_selection_changed(move |_, _| observed.set(observed.get() + 1));
+
+    // Select first, then arm a different local member through the semantic owner.
     group.on_semantic_event(RadioGroupEvent::Select(RadioId(1)));
+    group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(2)));
+    group.on_semantic_event(RadioGroupEvent::Press(RadioId(2)));
     assert_eq!(group.state().selected, Some(RadioId(1)));
+    assert_eq!(group.state().focused, Some(RadioId(2)));
+    assert_eq!(group.state().active, Some(RadioId(2)));
+    assert_eq!(changes.get(), 1);
 
     group.set_disabled(true);
 
-    // Selection preserved
+    // Selection survives while local transients retire without another callback.
     assert_eq!(group.state().selected, Some(RadioId(1)), "Disabled should preserve selection");
+    assert_eq!(group.state().focused, None);
+    assert_eq!(group.state().active, None);
+    assert_eq!(changes.get(), 1);
+
+    let disabled = group.state().clone();
+    group.set_disabled(true);
+    assert_eq!(group.state(), &disabled);
 
     // Cannot change selection while disabled
     group.on_semantic_event(RadioGroupEvent::Select(RadioId(2)));
     assert_eq!(group.state().selected, Some(RadioId(1)), "Cannot change selection while disabled");
+    assert_eq!(changes.get(), 1);
+
+    // Enabling never restores the old internal focus or armed member.
+    group.set_disabled(false);
+    assert_eq!(group.state().selected, Some(RadioId(1)));
+    assert_eq!(group.state().focused, None);
+    assert_eq!(group.state().active, None);
+    assert_eq!(changes.get(), 1);
+
+    let enabled = group.state().clone();
+    group.set_disabled(false);
+    assert_eq!(group.state(), &enabled);
+    assert_eq!(changes.get(), 1);
+
+    group.on_semantic_event(RadioGroupEvent::Select(RadioId(2)));
+    assert_eq!(group.selected(), Some(RadioId(2)));
+    assert_eq!(changes.get(), 2);
 }
 
 #[test]

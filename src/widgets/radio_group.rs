@@ -1,32 +1,43 @@
-// SPEC-HAL-130 RadioGroup Core Reducer
-// Pure semantic core. No widget. No paint. No input mapping.
+//! Group-owned radio selection and synchronous semantic reduction under SPEC-HAL-130.
+//!
+//! Callers supply valid member identities and state. This core has no membership
+//! registry, raw input mapping, widget presentation, callback or scheduling owner.
 
 // ============================================================================
 // RadioId Type (SPEC-HAL-130 Stage 1)
 // ============================================================================
 
-/// Opaque identifier for a radio group member.
+/// Caller-supplied value identifying a member within a radio group.
+///
+/// This value is not generated or validated and is distinct from widget identity.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct RadioId(pub u32);
+pub struct RadioId(
+    /// Application-chosen member value; membership is the caller's responsibility.
+    pub u32,
+);
 
 // ============================================================================
 // Core State (SPEC-HAL-130 Stage 1)
 // ============================================================================
 
-/// RadioGroup state vector (SPEC-HAL-130 Stage 1)
+/// Writable semantic values owned by one radio group under SPEC-HAL-130.
 ///
-/// Selection is group-owned, not member-owned.
-/// Individual RadioButton members are stateless projections.
+/// Selection persists independently of transient member focus and pressed state.
+/// The default is enabled with no selected, focused or active member. This value
+/// does not register membership or own framework domain focus or pointer capture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RadioGroupState {
-    /// Sole persistent selection value (INV-G1)
+    /// Sole persistent selection value; `None` represents no selection (INV-G1).
     pub selected: Option<RadioId>,
-    /// Hard override for entire group (INV-G5)
+
+    /// Hard group override; valid disabled state has no focused or active member (INV-G5).
     pub disabled: bool,
-    /// Which member owns focus within the group (INV-G3)
-    pub focused:  Option<RadioId>,
-    /// Which member is armed/pressed (INV-G4)
-    pub active:   Option<RadioId>,
+
+    /// Current internal member target, independent of selection and domain focus (INV-G3).
+    pub focused: Option<RadioId>,
+
+    /// Transient armed member, independent of the persistent selection (INV-G4).
+    pub active: Option<RadioId>,
 }
 
 impl Default for RadioGroupState {
@@ -44,23 +55,28 @@ impl Default for RadioGroupState {
 // Semantic Events (SPEC-HAL-130 Stage 2) — CLOSED
 // ============================================================================
 
-/// Semantic events for RadioGroup (SPEC-HAL-130 Stage 2 + Stage 3)
+/// Closed set of member events reduced under SPEC-HAL-130 Stages 2 and 3.
 ///
-/// This is the complete, closed set of events the group processes.
-/// No other event type is legal input (INV-E1).
+/// All events are ignored when disabled. Navigation supplies `FocusGain`;
+/// admitted primary Down supplies `FocusGain`, `Select`, then `Press`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum RadioGroupEvent {
-    /// Request to select a member (direct or arrow-key navigation)
+    /// Set selection to this member, preserving focused and active members.
     Select(RadioId),
-    /// Arm + commit selection (pointer release or keyboard activation)
+
+    /// Select this member and clear active state, even if selection was already equal.
     Activate(RadioId),
-    /// Abort transient active state without changing selected
+
+    /// Clear active state only if this member is armed, leaving selection unchanged.
     Cancel(RadioId),
-    /// Member gains focus within group
+
+    /// Replace the internal focused member without changing selection or active state.
     FocusGain(RadioId),
-    /// Member loses focus within group
+
+    /// Clear matching focus and, only then, matching active state; preserve selection.
     FocusLoss(RadioId),
-    /// Stage 3: Arm a member (pointer down visual feedback)
+
+    /// Arm this member without selecting it or changing focus.
     Press(RadioId),
 }
 
@@ -68,13 +84,16 @@ pub enum RadioGroupEvent {
 // Core Reducer (SPEC-HAL-130 Stages 3 + 4)
 // ============================================================================
 
-/// Pure reducer implementing SPEC-HAL-130 Stages 3 + 4.
+/// Apply one semantic event synchronously to the borrowed group state.
 ///
-/// Mutates `state` synchronously.
-/// Returns `Some(new_selected)` only when `selected` actually changes.
-/// Returns `None` otherwise.
+/// The caller supplies valid membership and state; this reducer performs no
+/// registry lookup or raw input inspection. Disabled state ignores every event
+/// without mutation. No callback, binding write or scheduling occurs here.
 ///
-/// All transitions are atomic (INV-T2) and synchronous (INV-T4).
+/// Returns `Some(new_selected)` only for an actual selected-value delta. Outer
+/// `None` can still accompany transient focus or active changes. The current
+/// `Select` and `Activate` events select `Some(member)` and never clear selection.
+/// Transitions retain SPEC-HAL-130's atomic, synchronous contract (INV-T2/T4).
 pub fn reduce_radio_group(state: &mut RadioGroupState, event: RadioGroupEvent) -> Option<Option<RadioId>> {
     // INV-G5: Disabled overrides all (except selected survives per INV-G6)
     if state.disabled {

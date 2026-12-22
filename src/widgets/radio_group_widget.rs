@@ -1,6 +1,7 @@
-// SPEC-HAL-130/131 Stage 2 + Stage 3 + Stage 4: RadioGroup Widget Shell + Member Wiring + Input Mapping + Action Emission
-// SPEC-HAL-208: Integrated label support — labels are owned per row, not external siblings.
-// Owns RadioGroupState and projects member values through the reducer.
+//! Ordinary radio group input, selection emission and owned row presentation.
+//!
+//! SPEC-HAL-130 owns semantic state and reduction; SPEC-HAL-208 owns integrated
+//! labels. Members are values painted by this group, not embedded child widgets.
 
 use crate::{
     core::{
@@ -22,58 +23,89 @@ const OPTION_GAP: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RadioRowLayout {
-    top:           f32,
-    height:        f32,
+    /// Row origin below the group's top edge, in logical units.
+    top: f32,
+
+    /// Measured row height, in logical units.
+    height: f32,
+
+    /// Indicator, gap and optional label width used by paint and member hit testing.
     content_width: f32,
 }
 
-/// Group identifier for action emission.
+/// Caller-supplied group value included in selection callbacks.
+///
+/// This value is not generated or validated and is distinct from widget identity.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct RadioGroupId(pub u32);
+pub struct RadioGroupId(
+    /// Application-chosen group value used to identify callback output.
+    pub u32,
+);
 
 // ============================================================================
-// RadioGroup Widget (SPEC-HAL-130/131 Stage 2 + SPEC-HAL-208)
+// RadioGroup Widget (SPEC-HAL-130 + SPEC-HAL-208)
 // ============================================================================
 
-/// RadioGroup widget shell.
+/// Single selection owner for ordered radio member values and owned row labels.
 ///
-/// Owns the RadioGroupState and a list of member IDs.
-/// Members are ordinary values, not embedded Widget instances.
-/// All semantic events are dispatched to `reduce_radio_group`.
+/// Rows are painted and hit-tested by this widget; there are no embedded
+/// `RadioButton` children. Semantic events pass through [`reduce_radio_group`],
+/// with synchronous callback and optional FormBinder output only for a selected
+/// value delta. Member IDs are copied as supplied, without uniqueness validation.
 ///
-/// SPEC-HAL-208: Each row is a single labeled control. Labels are owned
-/// by this group, not by external sibling widgets.
-///
-/// Stage 4: Emits action via callback on selection delta only.
+/// The default is an empty enabled group with group value zero and fresh widget
+/// identity. Group-local member focus is separate from framework domain focus and
+/// capture; disabling clears only the local transient presentation.
 pub struct RadioGroup {
-    internal_id:          WidgetInternalId,
-    group_id:             RadioGroupId,
-    state:                RadioGroupState,
-    members:              Vec<RadioId>,
-    labels:               Vec<Option<String>>,
+    /// Per-widget identity, separate from the caller-supplied group value.
+    internal_id: WidgetInternalId,
+
+    /// Stored group value included in selection callbacks.
+    group_id: RadioGroupId,
+
+    /// Group-owned persistent selection and local transient member state.
+    state: RadioGroupState,
+
+    /// Copied member values in display and internal navigation order.
+    members: Vec<RadioId>,
+
+    /// Per-row owned labels; `None` is absent, while `Some("")` is present and empty.
+    labels: Vec<Option<String>>,
+
     /// Layout-owned member geometry, read by paint and pointer input.
-    rows:                 Vec<RadioRowLayout>,
+    rows: Vec<RadioRowLayout>,
+
     /// Pointer presentation only; never a reducer or keyboard-focus target.
-    hovered:              Option<RadioId>,
-    hover_dirty:          bool,
+    hovered: Option<RadioId>,
+
+    /// Hover or enabled-state presentation change awaiting ordinary Update paint invalidation.
+    paint_dirty: bool,
+
     /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
-    layout_bounds:        Size,
-    /// Stage 4: Callback invoked when selection changes.
-    /// Called only when reducer returns Some(new_selected).
+    layout_bounds: Size,
+
+    /// Selection-delta callback invoked synchronously before optional binding output.
     on_selection_changed: Option<Box<dyn FnMut(RadioGroupId, Option<RadioId>)>>,
-    /// SPEC-HAL-207: Binding key + writer for change store emission.
-    binding:              Option<(BindingKey, ChangeWriter)>,
+
+    /// Interned binding key and existing ChangeWriter for selected-value output.
+    binding: Option<(BindingKey, ChangeWriter)>,
 }
 
 impl RadioGroup {
-    /// Create a new RadioGroup with the given member IDs (no labels).
+    /// Copy the ordered member IDs into an unlabeled group with group value zero.
+    ///
+    /// Uses fresh widget identity and [`RadioGroupState::default`], without
+    /// validating uniqueness or membership relationships.
     pub fn new(members: &[RadioId]) -> Self {
         Self::with_id(RadioGroupId(0), members)
     }
 
-    /// Create a new RadioGroup with explicit group ID (no labels).
+    /// Copy ordered member IDs into an unlabeled group with the supplied group value.
+    ///
+    /// Each row has an absent label. Widget identity is fresh, semantic state uses
+    /// [`RadioGroupState::default`], and IDs are stored without validation.
     pub fn with_id(group_id: RadioGroupId, members: &[RadioId]) -> Self {
         Self {
             internal_id: WidgetInternalId::new(),
@@ -83,20 +115,22 @@ impl RadioGroup {
             labels: vec![None; members.len()],
             rows: Vec::new(),
             hovered: None,
-            hover_dirty: false,
+            paint_dirty: false,
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
         }
     }
 
-    /// SPEC-HAL-208: Create a RadioGroup with labeled options.
+    /// Copy ordered member values and own each supplied label under SPEC-HAL-208.
     ///
-    /// Each option is a (RadioId, label) pair. Labels are owned by the
-    /// group — not external widgets.
+    /// Even empty text is a present label, unlike an unlabeled constructor's
+    /// absent label. Uses the supplied group value, fresh widget identity and
+    /// [`RadioGroupState::default`]; no uniqueness or membership lookup is added.
     pub fn with_labeled_options(group_id: RadioGroupId, options: &[(RadioId, &str)]) -> Self {
         let members: Vec<RadioId> = options.iter().map(|(id, _)| *id).collect();
         let labels = options.iter().map(|(_, label)| Some((*label).to_owned())).collect();
+
         Self {
             internal_id: WidgetInternalId::new(),
             group_id,
@@ -105,22 +139,23 @@ impl RadioGroup {
             labels,
             rows: Vec::new(),
             hovered: None,
-            hover_dirty: false,
+            paint_dirty: false,
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
         }
     }
 
-    /// Get the group ID.
+    /// Return the stored caller-supplied group value used in callbacks.
     pub fn group_id(&self) -> RadioGroupId {
         self.group_id
     }
 
-    /// Stage 4: Set the selection changed callback.
+    /// Replace the selection callback and return this group for builder chaining.
     ///
-    /// Called only when selection actually changes (reducer returns Some).
-    /// Payload: (group_id, new_selected).
+    /// A selected-value delta from [`Self::on_semantic_event`] invokes it
+    /// synchronously with the stored group value and new selection, before binding
+    /// output. Focus, pressed state and equal selections do not invoke it.
     pub fn on_selection_changed<F>(mut self, callback: F) -> Self
     where
         F: FnMut(RadioGroupId, Option<RadioId>) + 'static,
@@ -129,7 +164,9 @@ impl RadioGroup {
         self
     }
 
-    /// Stage 4: Set callback via mutable reference (for testing).
+    /// Replace the callback used for synchronous semantic selected-value deltas.
+    ///
+    /// Uses the same callback timing and payload as [`Self::on_selection_changed`].
     pub fn set_on_selection_changed<F>(&mut self, callback: F)
     where
         F: FnMut(RadioGroupId, Option<RadioId>) + 'static,
@@ -137,31 +174,33 @@ impl RadioGroup {
         self.on_selection_changed = Some(Box::new(callback));
     }
 
-    /// Get immutable reference to the group state.
+    /// Borrow the current group-owned semantic state, including local member transients.
     pub fn state(&self) -> &RadioGroupState {
         &self.state
     }
 
-    /// Get the list of member IDs.
+    /// Borrow copied member values in their stored display and navigation order.
     pub fn members(&self) -> &[RadioId] {
         &self.members
     }
 
-    /// SPEC-HAL-207: Configure binding for change store emission.
+    /// Replace the optional selected-value binding using the existing change writer.
     ///
-    /// On selection change, emits the new selected RadioId (as `Option<u32>`) into the change store.
+    /// Interns `key` with `writer`. Semantic selection deltas write `Option<u32>`
+    /// after the callback; setting up the binding does not emit the current value.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
     }
 
-    /// Process a semantic event through the reducer.
+    /// Reduce one semantic event, then publish an actual selected-value delta.
     ///
-    /// Returns `Some(new_selected)` only when `selected` actually changes.
-    /// Returns `None` otherwise.
+    /// Returns `Some(new_selected)` only when selection changes. Outer `None`
+    /// can still accompany transient state changes. The reducer performs no
+    /// membership validation and ignores every event when disabled.
     ///
-    /// Stage 4: Invokes `on_selection_changed` callback when selection changes.
-    /// SPEC-HAL-207: Emits into change store when binding is configured.
+    /// On a delta, the configured callback runs synchronously before the optional
+    /// binding write. This method does not itself invalidate retained paint.
     pub fn on_semantic_event(&mut self, event: RadioGroupEvent) -> Option<Option<RadioId>> {
         let result = reduce_radio_group(&mut self.state, event);
 
@@ -170,6 +209,7 @@ impl RadioGroup {
             if let Some(callback) = &mut self.on_selection_changed {
                 callback(self.group_id, new_selected);
             }
+
             // SPEC-HAL-207: Emit into change store
             if let Some((key, writer)) = &self.binding {
                 writer.set_selection(*key, new_selected.map(|id| id.0));
@@ -179,25 +219,43 @@ impl RadioGroup {
         result
     }
 
-    /// Set the disabled state for the entire group.
+    /// Change the group's enabled state without changing selection or emitting output.
+    ///
+    /// Disabling clears local focused, active and hovered members (INV-G5/G6).
+    /// Enabling does not restore them. An actual change queues ordinary Update
+    /// paint invalidation even without hover; an equal request is a no-op.
+    /// Framework domain focus and pointer capture remain with their existing owners.
     pub fn set_disabled(&mut self, disabled: bool) {
-        self.state.disabled = disabled;
-        if disabled && self.set_hovered(None) {
-            self.hover_dirty = true;
+        if self.state.disabled == disabled {
+            return;
         }
+
+        self.state.disabled = disabled;
+
+        // SPEC-HAL-130 INV-G5/G6: retire only local transients, preserving selection.
+        if disabled {
+            self.state.focused = None;
+            self.state.active = None;
+            self.set_hovered(None);
+        }
+
+        self.paint_dirty = true;
     }
 
-    /// Check if the group is disabled.
+    /// Return the current group-owned disabled flag.
     pub fn is_disabled(&self) -> bool {
         self.state.disabled
     }
 
-    /// Get the currently selected member, if any.
+    /// Return the persistent selected member value, or `None` for no selection.
     pub fn selected(&self) -> Option<RadioId> {
         self.state.selected
     }
 
-    /// Set the initial selection (bypasses reducer, for initialization only).
+    /// Assign selection silently for initialization, bypassing reducer and validation.
+    ///
+    /// Does not invoke the callback, write the binding or queue retained paint
+    /// invalidation. It is not a runtime checked-projection operation.
     pub fn set_selected(&mut self, selected: Option<RadioId>) {
         self.state.selected = selected;
     }
@@ -206,9 +264,16 @@ impl RadioGroup {
     // Stage 3: Input Mapping
     // ========================================================================
 
-    /// Handle an input event and translate to semantic events.
+    /// Map a raw pointer or key event directly into semantic events using `rect`.
     ///
-    /// Returns true if the event was handled.
+    /// Disabled groups return `false`. Mouse/pen primary Down focuses, selects and
+    /// arms the hit member; Up cancels the active member. Key Down maps Up/Down to
+    /// member focus, Space/Enter to activation and Escape to local cancellation.
+    /// The return value reports whether this adapter handled the event.
+    ///
+    /// This inherent helper has no [`EventContext`]. Hover changes queue ordinary
+    /// Update paint invalidation; managed routing, capture and framework keyboard
+    /// qualification remain with the separate [`Widget`] input implementation.
     pub fn handle_event(&mut self, event: &Event, rect: RectF) -> bool {
         if self.state.disabled {
             return false;
@@ -227,12 +292,15 @@ impl RadioGroup {
         let y = position.1 - rect.y;
         let width = self.layout_bounds.width.min(rect.width);
         let height = self.layout_bounds.height.min(rect.height);
+
         if !(x >= 0.0 && y >= 0.0 && y < height) {
             return None;
         }
+
         self.rows.iter().enumerate().find_map(|(index, row)| {
             // Preserve the preceding row's ownership of the inter-row gap.
             let bottom = self.rows.get(index + 1).map_or(row.top + row.height, |next| next.top);
+
             if x < row.content_width.min(width) && y >= row.top && y < bottom {
                 self.members.get(index).copied()
             } else {
@@ -243,10 +311,13 @@ impl RadioGroup {
 
     fn set_hovered(&mut self, hovered: Option<RadioId>) -> bool {
         let hovered = if self.state.disabled { None } else { hovered };
+
         if self.hovered == hovered {
             return false;
         }
+
         self.hovered = hovered;
+
         true
     }
 
@@ -254,10 +325,12 @@ impl RadioGroup {
     fn handle_pointer(&mut self, event: &PointerEvent, rect: RectF) -> bool {
         if event.pointer_type == PointerType::Mouse && event.kind == PointerEventKind::Move {
             if self.set_hovered(self.hit_test_member(event.local_pos, rect)) {
-                self.hover_dirty = true;
+                self.paint_dirty = true;
             }
+
             return false;
         }
+
         if !matches!(event.pointer_type, PointerType::Mouse | PointerType::Pen) || event.button != Some(PointerButton::Primary) {
             return false;
         }
@@ -266,6 +339,7 @@ impl RadioGroup {
             if let Some(active) = self.state.active {
                 self.on_semantic_event(RadioGroupEvent::Cancel(active));
             }
+
             return true;
         }
 
@@ -279,6 +353,7 @@ impl RadioGroup {
                 if self.state.active.is_some() {
                     return true;
                 }
+
                 self.on_semantic_event(RadioGroupEvent::FocusGain(id));
                 self.on_semantic_event(RadioGroupEvent::Select(id));
                 self.on_semantic_event(RadioGroupEvent::Press(id));
@@ -337,6 +412,7 @@ impl RadioGroup {
         if self.members.is_empty() {
             return None;
         }
+
         let current_index = self.state.focused.and_then(|f| self.members.iter().position(|&m| m == f)).unwrap_or(0);
 
         if current_index == 0 {
@@ -352,6 +428,7 @@ impl RadioGroup {
         if self.members.is_empty() {
             return None;
         }
+
         let current_index = self
             .state
             .focused
@@ -377,6 +454,7 @@ impl WidgetDowncast for RadioGroup {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -387,9 +465,11 @@ impl Widget for RadioGroup {
         let indicator_size = cx.theme.geometry.checkbox.size;
         let label_gap = cx.theme.geometry.checkbox.label_gap;
         let font_size = cx.theme.typography.font_size;
+
         self.rows.clear();
         let mut max_content_w: f32 = 0.0;
         let mut total_height = 0.0;
+
         for label in &self.labels {
             let (content_width, row_height) = if let Some(label) = label {
                 let (text_width, text_height) = cx.text_engine.measure(label, font_size);
@@ -398,9 +478,11 @@ impl Widget for RadioGroup {
             } else {
                 (indicator_size, indicator_size)
             };
+
             if !self.rows.is_empty() {
                 total_height += OPTION_GAP;
             }
+
             self.rows.push(RadioRowLayout {
                 top: total_height,
                 height: row_height,
@@ -409,7 +491,9 @@ impl Widget for RadioGroup {
             total_height += row_height;
             max_content_w = max_content_w.max(content_width);
         }
+
         let height = total_height.clamp(constraints.min_height, constraints.max_height);
+
         // Flex measures non-growing row children with an unbounded main axis.
         // Returning that unbounded width leaves a painted label with a zero-sized
         // hit-test rect after Flex normalizes the measurement. The labeled group
@@ -418,6 +502,7 @@ impl Widget for RadioGroup {
 
         // Cache bounds for hit-testing
         self.layout_bounds = Size::new(width, height);
+
         LayoutResult::fit(self.layout_bounds)
     }
 
@@ -458,18 +543,23 @@ impl Widget for RadioGroup {
             Event::Pointer(pe) => {
                 if pe.pointer_type == PointerType::Mouse && pe.kind == PointerEventKind::Move {
                     let hovered = self.hit_test_member(pe.local_pos, RectF::new(0.0, 0.0, self.layout_bounds.width, self.layout_bounds.height));
+
                     if self.set_hovered(hovered) {
                         cx.invalidate_paint();
                     }
+
                     return false;
                 }
+
                 if !matches!(pe.pointer_type, PointerType::Mouse | PointerType::Pen) || pe.button != Some(PointerButton::Primary) {
                     return false;
                 }
+
                 if pe.kind == PointerEventKind::Up {
                     if let Some(active) = self.state.active {
                         self.on_semantic_event(RadioGroupEvent::Cancel(active));
                     }
+
                     return true;
                 }
 
@@ -483,6 +573,7 @@ impl Widget for RadioGroup {
                         if self.state.active.is_some() || cx.has_pointer_capture() {
                             return true;
                         }
+
                         self.on_semantic_event(RadioGroupEvent::FocusGain(id));
                         self.on_semantic_event(RadioGroupEvent::Select(id));
                         self.on_semantic_event(RadioGroupEvent::Press(id));
@@ -562,6 +653,7 @@ impl Widget for RadioGroup {
             Some(Direction::Down) => self.members.first().copied(),
             Some(Direction::Left) | Some(Direction::Right) | None => self.state.selected.or_else(|| self.members.first().copied()),
         };
+
         if let Some(id) = target {
             self.on_semantic_event(RadioGroupEvent::FocusGain(id));
         }
@@ -575,23 +667,23 @@ impl Widget for RadioGroup {
     }
 
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
-        if std::mem::take(&mut self.hover_dirty) {
+        if std::mem::take(&mut self.paint_dirty) {
             cx.invalidate_paint();
         }
     }
 
     fn needs_update(&self) -> bool {
-        self.hover_dirty
+        self.paint_dirty
     }
 
     fn on_mount(&mut self) {
         self.hovered = None;
-        self.hover_dirty = false;
+        self.paint_dirty = false;
     }
 
     fn on_unmount(&mut self) {
         self.hovered = None;
-        self.hover_dirty = false;
+        self.paint_dirty = false;
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
@@ -610,6 +702,7 @@ impl Widget for RadioGroup {
         let crate::core::event::TouchTarget::Item(member) = tap.target else {
             return false;
         };
+
         let id = RadioId(member as u32);
         self.on_semantic_event(RadioGroupEvent::FocusGain(id));
         self.on_semantic_event(RadioGroupEvent::Activate(id));
@@ -621,6 +714,7 @@ impl Widget for RadioGroup {
         // Activate the focused member
         if let Some(focused) = self.state.focused {
             let result = self.on_semantic_event(RadioGroupEvent::Activate(focused));
+
             if result.is_some() {
                 cx.invalidate_paint();
             }
@@ -724,10 +818,12 @@ mod tests {
 
     #[test]
     fn radio_group_rows_measure_and_paint_mixed_owned_labels() {
-        use crate::core::scene::SceneNode;
+        use crate::core::{math::snap_to_physical, paint::LAYER_CONTENT, scene::SceneNode};
 
         let mut theme = Theme::default();
         theme.typography.font_size = 32.0;
+        assert!(theme.ordinary_radio());
+
         let indicator = theme.geometry.checkbox.size;
         let label_gap = theme.geometry.checkbox.label_gap;
         let font_size = theme.typography.font_size;
@@ -776,13 +872,13 @@ mod tests {
         let circles: Vec<_> = nodes
             .iter()
             .filter_map(|node| match node {
-                SceneNode::RoundedRect(circle) if circle.z_index == 2 && circle.rect.width == indicator => Some(circle.rect),
+                SceneNode::RoundedRect(circle) if circle.z_index == LAYER_CONTENT + 1 && circle.rect.width == indicator => Some(circle.rect),
                 _ => None,
             })
             .collect();
         assert_eq!(circles.len(), 3);
         for (circle, row) in circles.iter().zip(&expected) {
-            assert_eq!(*circle, RectF::new(origin.x, origin.y + row.top + (row.height - indicator) / 2.0, indicator, indicator));
+            assert_eq!(*circle, RectF::new(origin.x, snap_to_physical(origin.y + row.top + (row.height - indicator) / 2.0, 1.0), indicator, indicator));
         }
         let label = nodes
             .iter()
@@ -1129,7 +1225,7 @@ mod tests {
             previous = fragment;
         }
 
-        // Disabling retires only the new hover dependency through ordinary Update.
+        // Disable clears local transients immediately; ordinary Update republishes retained paint.
         let group = tree.node_mut(group_node).unwrap().widget.as_any_mut().downcast_mut::<RadioGroup>().unwrap();
         group.set_disabled(true);
         assert_eq!(group.hovered, None);
@@ -1147,6 +1243,15 @@ mod tests {
             })
             .collect();
         assert_eq!(borders, vec![crate::core::scene::Color::from(theme.colors.borders.default); 2]);
+        let disabled_labels: Vec<_> = disabled_fragment
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Text(label) => Some(label.color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(disabled_labels, vec![crate::core::scene::Color::from(theme.colors.typography.muted); 2]);
+
         router.route_input_event(
             &mut tree,
             FusedInputEvent::PointerMove {
@@ -1174,9 +1279,60 @@ mod tests {
         assert_eq!(group.hovered, None);
         let mut disabled_semantic = semantic;
         disabled_semantic.disabled = true;
+        disabled_semantic.focused = None;
+        disabled_semantic.active = None;
         assert_eq!(group.state(), &disabled_semantic);
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(group_id));
         assert_eq!(changes.get(), 0);
+
+        // Enabling without hover must replace the disabled label presentation once.
+        let group = tree.node_mut(group_node).unwrap().widget.as_any_mut().downcast_mut::<RadioGroup>().unwrap();
+        group.set_disabled(false);
+        assert!(group.needs_update());
+        assert_eq!(group.hovered, None);
+        let mut enabled_semantic = disabled_semantic.clone();
+        enabled_semantic.disabled = false;
+        assert_eq!(group.state(), &enabled_semantic);
+
+        let enabled = harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+        assert!(enabled.scene_built);
+        assert!(enabled.visual_changed);
+        assert!(!enabled.needs_next_frame);
+        assert!(!tree.node(group_node).unwrap().widget.needs_update());
+        let enabled_fragment = harness.local_fragment(group_id).unwrap();
+        assert!(!Arc::ptr_eq(&enabled_fragment, &disabled_fragment));
+        let enabled_labels: Vec<_> = enabled_fragment
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Text(label) => Some(label.color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(enabled_labels, vec![crate::core::scene::Color::from(theme.colors.typography.primary); 2]);
+        assert!(Arc::ptr_eq(&harness.local_fragment(sibling_id).unwrap(), &sibling_fragment));
+        assert!(Arc::ptr_eq(&harness.local_fragment(root_id).unwrap(), &root_fragment));
+        let node = tree.node(group_node).unwrap();
+        assert!(!node.dirty_layout);
+        assert_eq!((node.id, node.widget.id(), tree.get_rect(group_node).unwrap(), node.layout_epoch), geometry);
+        assert_eq!(tree.get_absolute_paint_rect(group_node).unwrap(), origin);
+        assert_eq!(node.widget.as_any().downcast_ref::<RadioGroup>().unwrap().state(), &enabled_semantic);
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(group_id));
+        assert_eq!(changes.get(), 0);
+
+        // An equal enabled request leaves the settled retained fragments reusable.
+        let group = tree.node_mut(group_node).unwrap().widget.as_any_mut().downcast_mut::<RadioGroup>().unwrap();
+        group.set_disabled(false);
+        assert!(!group.needs_update());
+        assert_eq!(group.state(), &enabled_semantic);
+        let quiet = harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+        assert!(!quiet.scene_built);
+        assert!(!quiet.visual_changed);
+        assert!(!quiet.needs_next_frame);
+        assert!(Arc::ptr_eq(&harness.local_fragment(group_id).unwrap(), &enabled_fragment));
+        assert!(Arc::ptr_eq(&harness.local_fragment(sibling_id).unwrap(), &sibling_fragment));
+        assert!(Arc::ptr_eq(&harness.local_fragment(root_id).unwrap(), &root_fragment));
+        assert_eq!(changes.get(), 0);
+
         let mut app = AppContext::new(theme);
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
