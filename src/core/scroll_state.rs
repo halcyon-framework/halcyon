@@ -1,137 +1,81 @@
-// SPEC-HAL-131A: Scroll Substrate & Input Arbitration
-//
-// This module defines the canonical scroll state model.
-// Scroll is pure math + state - widget-agnostic, virtualization-agnostic.
-//
-// ============================================================================
-// SPEC-HAL-142: State Classification
-// ============================================================================
-//
-// ScrollState is GEOMETRIC STATE - a third category distinct from visual/interaction.
-// It is pure mathematics: offsets, extents, anchors for viewport positioning.
-//
-// Geometric state is consumed by BOTH visual and interaction systems:
-// - Visual: paint transforms use logical_offset for scroll positioning
-// - Interaction: hit testing uses geometry to determine item under pointer
-//
-// SPEC-HAL-142 compliance:
-// - ScrollState contains no visual state (no hover, no animation)
-// - ScrollState contains no interaction state (no selection, no focus)
-// - It is a neutral foundation both systems can read
-// - Mutations to ScrollState do not conflate visual and interaction concerns
-//
-// ============================================================================
-//
-// Key invariants from SPEC-HAL-131A:
-// - INV-STATE-1: Exactly one of (anchor, absolute offset) is authoritative
-// - INV-STATE-2: logical_offset is always clamped to [0, max(0, content - viewport)]
-// - INV-STATE-3: content_extent is reported by content, not computed by ScrollContainer
-// - INV-STATE-4: viewport_extent is determined by ScrollContainer's layout constraints
-// - INV-ANCHOR-RESOLVE-1: Anchor MUST be resolved to logical_offset before layout
-// - INV-ANCHOR-RESOLVE-2: Paint MUST consume resolved logical_offset only
-// - INV-ANCHOR-CALL-SITE: Anchor resolution MUST be invoked by ScrollContainer before layout.
-//                         It MUST NEVER be triggered from layout or paint code.
-//
-// Forbidden patterns (FORBID-SCROLL-*):
-// - No frame-time dependent scroll math
-// - No inertia, momentum, decay, easing, snapping, timers
-// - No realization -> scroll mutation
-// - No widget querying scroll state via tree traversal
-//
-// ============================================================================
-// VIRTUALIZATION RENDER & MOTION MODEL (BINDING)
-// ============================================================================
-//
-// Virtualized scrolling MUST behave identically to native scrolling:
-// - Content moves smoothly
-// - Scroll offset is continuous
-// - Only *instantiation* is virtualized, not motion
-//
-// INV-VIRT-SCROLL-1: Scroll Is Real, Not Simulated
-//   - logical_offset always changes continuously.
-//   - No snapping, no replacement-based illusion.
-//   - Render transform uses `-logical_offset` exactly like non-virtualized content.
-//
-// INV-VIRT-SCROLL-2: Virtualization Affects Existence, Not Position
-//   - Widgets outside the visible + overscan range are NOT instantiated.
-//   - Widgets inside range are positioned at their TRUE ABSOLUTE content coordinates.
-//   - No widget is ever "pinned" to viewport space.
-//
-// INV-VIRT-SCROLL-3: Anchor Resolution Is Pre-Layout Only
-//   - Anchor resolution may adjust logical_offset.
-//   - After resolution, scrolling is purely offset-based.
-//   - Anchor logic NEVER affects paint-time transforms.
-//
-// INV-VIRT-SCROLL-4: Stable Coordinate Space
-//   - Content space is infinite/large and monotonic.
-//   - Item y = index * item_height (or resolver-defined).
-//   - Virtualization never alters this mapping.
-//
-// INV-VIRT-SCROLL-5: Zero Web-Style Recycling
-//   - No DOM-style "reuse same node at different offsets".
-//   - Widgets may be reused internally, but their logical position MUST change.
-//   - Visual continuity is non-negotiable.
-//
-// FORBIDDEN BEHAVIORS:
-// - FORBID-VIRT-1: Replacing widgets without moving content.
-// - FORBID-VIRT-2: Jumping content on scroll.
-// - FORBID-VIRT-3: Anchors modifying paint transforms.
-// - FORBID-VIRT-4: Viewport-relative positioning for list items.
-// - FORBID-VIRT-5: Any behavior that would feel different from native OS scrolling.
+//! Canonical scroll offsets, anchor resolution and per-axis gesture metadata.
+//!
+//! SPEC-HAL-131A owns the scroll substrate; SPEC-HAL-133 owns linked coordination.
+//! [`ScrollState`] holds content-reported extents, a layout-supplied viewport and
+//! either an anchor intent or an absolute offset. Its public fields are raw
+//! carriers: hard bounds are restored by explicit settling operations, not by
+//! every assignment or extent change.
+//!
+//! Effectful engine anchor placement belongs to the post-layout/pre-paint owner
+//! under HAL131A's later locked stages 13/14 and HAL352. The ScrollArea pipeline
+//! dirty-gates its own jump/clear path. [`ScrollState::resolve_anchor`] is a
+//! separate helper: it neither checks nor clears the dirty flag and acquires no
+//! phase or scheduling authority. Raw math, metadata and read-only queries do not
+//! themselves establish a pipeline phase.
+//!
+//! HAL142/142A keep visual projection and interaction authority separate. These
+//! geometry values supply neither visual-state inference nor capture, routing or
+//! input qualification. Linked receivers clamp against their own surface bounds;
+//! propagation, ordering and token-loop prevention remain with engine coordination.
+//! No operation here realizes content, runs a timer or requests a frame.
 
 use crate::core::math::{Point, Size};
 
-// ============================================================================
-// SPEC-HAL-133: Linked Scrolling Support
-// ============================================================================
-
-/// Scroll group identifier for linked/synchronized scrolling.
+/// Caller-supplied group identity for SPEC-HAL-133 linked scrolling.
 ///
-/// SPEC-HAL-133: Multiple ScrollArea instances may share a ScrollGroupId
-/// to synchronize their scroll offsets.
-///
-/// INV-LINK-MODE-OFFSET-1: Follower offset is clamped to its own scroll bounds.
-/// INV-LINK-MODE-OFFSET-2: Offset sync does not assume identical content extents.
+/// Sharing an ID identifies a coordination group; it does not share ScrollState,
+/// register a surface or enforce synchronization. Each surface stores its own group
+/// attachment; engine coordination propagates intents, and followers keep local bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ScrollGroupId(pub u64);
+pub struct ScrollGroupId(
+    /// Raw group key; construction does not allocate or verify uniqueness.
+    pub u64,
+);
 
 impl ScrollGroupId {
+    /// Wraps the supplied group key without registration or validation.
     pub const fn new(id: u64) -> Self {
         Self(id)
     }
 }
 
-/// Stable identity for anchor targets.
+/// Content-defined identity used to locate an anchor target.
 ///
-/// SPEC-HAL-131A B.2: Opaque identifier for anchored scroll targets.
-/// May represent RowId, LineId, NodeId, or any stable identity.
+/// SPEC-HAL-131A B.2 leaves mapping to an [`AnchorResolver`]. This value does not
+/// look up content, prove that a target exists or impose a global ID namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct AnchorId(pub u64);
+pub struct AnchorId(
+    /// Raw target key whose meaning and stability belong to the content owner.
+    pub u64,
+);
 
 impl AnchorId {
+    /// Wraps the content owner's target key without resolving or validating it.
     pub const fn new(id: u64) -> Self {
         Self(id)
     }
 }
 
-/// Scroll anchor for visual stability.
+/// Anchor intent relating a content target to a desired viewport coordinate.
 ///
-/// SPEC-HAL-131A B.2: Anchors survive content mutations that preserve target_id.
-/// Anchor resolution converts this to logical_offset before layout.
-///
-/// INV-ANCHOR-1: Anchor survives content mutations that preserve target_id.
-/// INV-ANCHOR-2: If anchor target is removed, fallback to nearest or absolute mode.
+/// SPEC-HAL-131A B.2 preserves identity across content changes that retain the
+/// target. The resolver maps this intent to a content-space point; mutating
+/// resolution subtracts `viewport_offset` and clamps against current bounds.
+/// This copied value neither resolves itself nor establishes target freshness.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollAnchor {
-    /// Stable identity of the anchor target
-    pub target_id:       AnchorId,
-    /// Offset within the target (Point for axis-agnostic resolution)
-    pub target_offset:   Point,
-    /// Target's desired position in viewport (Point for axis-agnostic resolution)
+    /// Content-defined target identity supplied to the resolver.
+    pub target_id: AnchorId,
+
+    /// Offset within that target, interpreted by the content's resolver.
+    pub target_offset: Point,
+
+    /// Desired viewport coordinate subtracted from the resolved content point.
     pub viewport_offset: Point,
 }
 
 impl ScrollAnchor {
+    /// Stores the three supplied anchor components without lookup or validation.
     pub const fn new(target_id: AnchorId, target_offset: Point, viewport_offset: Point) -> Self {
         Self {
             target_id,
@@ -141,76 +85,80 @@ impl ScrollAnchor {
     }
 }
 
-/// Anchor resolver trait for content that supports anchor-based scrolling.
+/// Content-owned mapping from anchor identities and offsets to content geometry.
 ///
-/// SPEC-HAL-131A INV-ANCHOR-RESOLVE-1: Anchor resolution runs before layout.
-/// Content widgets implement this to resolve anchor targets to positions.
+/// The engine's effectful placement follows the post-layout/pre-paint owner in
+/// SPEC-HAL-131A/352. This public trait neither restricts who can hold a resolver
+/// reference nor enforces a phase, scheduling rule or exclusive caller.
 ///
-/// CALL SITE INVARIANT (INV-ANCHOR-CALL-SITE):
-/// - Anchor resolution MUST be invoked by ScrollContainer before layout begins.
-/// - Anchor resolution MUST NEVER be triggered from layout or paint code.
-/// - This is enforced by design: only ScrollContainer holds the resolver reference.
+/// State queries and explicit jumps have different failure policies; each
+/// [`ScrollState`] method documents whether it preserves, replaces or clears an
+/// anchor. A resolver implementation supplies the actual lookup behavior.
 pub trait AnchorResolver {
-    /// Resolve an anchor to a logical position in content space.
+    /// Resolves the supplied anchor to a content-space point, or returns `None`.
     ///
-    /// Returns the target's position as a Point (axis-agnostic).
-    /// Returns None if the anchor target no longer exists.
+    /// The caller's placement operation subtracts the anchor's viewport offset.
+    /// This method does not itself assign ScrollState or select a fallback.
     fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point>;
 
-    /// Find the nearest valid anchor when the current anchor is invalid.
+    /// Proposes a nearest valid anchor when the original target cannot resolve.
     ///
-    /// Returns None if no valid anchor can be found (fall back to absolute mode).
+    /// Return `None` when no fallback is available. The caller must still resolve
+    /// a returned anchor; returning one does not itself move the viewport.
     fn find_nearest_anchor(&self, anchor: &ScrollAnchor) -> Option<ScrollAnchor>;
 }
 
-/// Canonical scroll state.
+/// Canonical offset, anchor intent and extents for one scroll surface.
 ///
-/// SPEC-HAL-131A B.1: ScrollContainer is sole owner of scroll position and viewport geometry.
-/// No widget, layout, or realization logic may override this.
+/// SPEC-HAL-131A's host owns scroll position and viewport geometry. Content
+/// reports its extent; engine coordination does not merge this state with a
+/// follower's state. Public fields and copied values do not enforce those owners.
 ///
-/// This is the single source of truth for scroll position. All scroll consumers
-/// (scrollbars, virtualization, paint) read from this state.
+/// Explicit absolute operations clear the anchor and clamp the affected axes.
+/// Extent setters do not clamp, and several anchor operations deliberately retain
+/// the dirty flag. The engine's post-layout hook owns dirty-gated settlement;
+/// calling a raw state helper does not schedule that hook or prove presentation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollState {
-    /// Current scroll position (resolved, clamped).
+    /// Stored content-space offset; explicit settling methods restore hard bounds.
     ///
-    /// INV-STATE-2: Always clamped to [0, max(0, content - viewport)] per axis.
+    /// INV-STATE-2 governs settled state. Raw field writes and extent setters do
+    /// not themselves keep this value inside [`max_scroll`](Self::max_scroll).
     pub logical_offset: Point,
 
-    /// Optional anchor for visual stability.
+    /// Optional anchor intent, authoritative until an explicit absolute operation.
     ///
-    /// INV-STATE-1: If Some, anchor mode is authoritative. logical_offset is derived.
-    /// INV-STATE-1: If None, absolute mode - logical_offset is authoritative.
+    /// INV-STATE-1 distinguishes anchor intent from absolute offset authority.
+    /// Assigning this raw field does not dirty, resolve or validate the anchor.
     pub anchor: Option<ScrollAnchor>,
 
-    /// SPEC-HAL-131A Stage 11: Anchor dirty flag for state-driven resolution.
+    /// Resolution demand tracked separately from the optional anchor.
     ///
-    /// When true, anchor needs resolution. When false, anchor is clean and
-    /// resolution can be skipped.
-    ///
-    /// INV-ANCHOR-RESOLVE-SCHED-2: Anchors are resolved at most once per dirtied cycle.
+    /// Some operations clear only the anchor and leave this bit intact. The
+    /// engine checks is_anchor_dirty and explicitly clears it after settlement.
     anchor_dirty: bool,
 
-    /// Total scrollable content size.
+    /// Content-reported total extent, which may exceed realized widget bounds.
     ///
-    /// INV-STATE-3: Reported by content, not computed by ScrollContainer.
-    /// INV-EXTENT-2: May differ from realized widget bounds (virtualization).
+    /// INV-STATE-3/INV-EXTENT-2 leave reporting with content; raw assignment neither
+    /// clamps the offset nor marks an existing anchor dirty.
     pub content_extent: Size,
 
-    /// Visible viewport size.
+    /// Viewport extent supplied by the owning host's layout constraints.
     ///
-    /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
+    /// INV-STATE-4 does not make raw assignment a validation or clamping operation.
     pub viewport_extent: Size,
 }
 
 impl Default for ScrollState {
+    /// Returns the same origin, zero extents and absent clean anchor as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl ScrollState {
-    /// Create a new scroll state at origin with zero extents.
+    /// Creates an origin offset, zero extents, no anchor and a false dirty flag.
     pub const fn new() -> Self {
         Self {
             logical_offset:  Point { x: 0.0, y: 0.0 },
@@ -221,532 +169,245 @@ impl ScrollState {
         }
     }
 
-    /// Maximum scroll offset per axis.
+    /// Returns each axis's `(content extent - viewport extent).max(0.0)`.
     ///
-    /// INV-STATE-2: max = max(0, content - viewport)
+    /// This INV-STATE-2 bounds calculation does not modify or validate stored state.
     #[inline]
     pub fn max_scroll(&self) -> Point {
         Point::new((self.content_extent.width - self.viewport_extent.width).max(0.0), (self.content_extent.height - self.viewport_extent.height).max(0.0))
     }
 
-    /// Clamp logical_offset to valid range.
-    ///
-    /// INV-STATE-2: Ensures offset stays in [0, max_scroll] per axis.
+    /// Applies current per-axis hard bounds without changing anchor or dirty state.
     #[inline]
     fn clamp_offset(&mut self) {
         let max = self.max_scroll();
+
         self.logical_offset.x = self.logical_offset.x.clamp(0.0, max.x);
         self.logical_offset.y = self.logical_offset.y.clamp(0.0, max.y);
     }
 
-    /// Set content extent (total scrollable size).
+    /// Stores a content-reported extent without clamping the offset.
     ///
-    /// INV-STATE-3: Content reports this, ScrollContainer accepts without question.
-    /// INV-RESIZE-3: Resize is processed before next layout, not during.
-    /// SPEC-HAL-131A Stage 11: Marks anchor dirty if content size changed.
-    ///
-    /// NOTE: Does NOT clamp offset during layout. Clamping happens in scroll input
-    /// handlers to avoid premature clamping during Flex measurement pass.
+    /// A changed extent marks an existing anchor dirty before assignment; an equal
+    /// extent leaves dirty state unchanged. This schedules no resolution or layout.
     pub fn set_content_extent(&mut self, extent: Size) {
-        // SPEC-HAL-131A Stage 11: Mark anchor dirty on content size change
+        // Dirty an existing anchor only when the reported extent changes.
         if self.content_extent != extent {
             self.mark_anchor_dirty();
         }
+
         self.content_extent = extent;
-        // Removed: self.clamp_offset() - clamping now happens only in scroll input handlers
     }
 
-    // =========================================================================
-    // CONTENT EXTENSION CONTRACT (Model 1: Finite Illusion)
-    // =========================================================================
-    //
-    // For virtualized, unbounded feeds that grow over time (e.g. Twitter-style).
-    // Content may extend downward without disturbing viewport or anchors.
-    //
-    // INV-SCROLL-EXTEND-1: Bottom Extension Only
-    //   - Content extent may only grow downward (height += Δ)
-    //   - Top (0.0) is immutable
-    //
-    // INV-SCROLL-EXTEND-2: Viewport Stability
-    //   - Extending content MUST NOT change:
-    //     * logical_offset
-    //     * visible content
-    //     * anchor resolution result
-    //   - Viewport position is invariant under extension
-    //
-    // INV-SCROLL-EXTEND-3: No Re-layout Cascade
-    //   - Extension MUST NOT:
-    //     * trigger anchor resolution
-    //     * recompute visible range
-    //     * instantiate new items
-    //   - Effect is purely on scroll bounds (max_scroll_y)
-    //
-    // INV-SCROLL-EXTEND-4: Immediate Scrollbar Update
-    //   - Scrollbar thumb range reflects new content_extent in the same frame
-    //   - No easing, animation, or deferred update
-    //
-    // INV-SCROLL-EXTEND-5: Jump Safety
-    //   - Programmatic jumps after extension:
-    //     * use final offset only
-    //     * do not realize intermediate items
-    // =========================================================================
-
-    /// Extend content height by delta (downward growth only).
+    /// Extends only content height, preserving offset, anchor and dirty state.
     ///
-    /// INV-SCROLL-EXTEND-1: delta MUST be >= 0 (bottom extension only).
-    /// INV-SCROLL-EXTEND-2: Viewport position unchanged - no offset clamping.
-    /// INV-SCROLL-EXTEND-3: No anchor mutation, no visible range recompute.
-    /// INV-SCROLL-EXTEND-4: max_scroll_y updated immediately.
-    ///
-    /// Use case: Virtualized infinite feeds where new content appears at bottom.
-    /// After extension, scrollbar reflects new content extent; viewport stays put.
+    /// INV-SCROLL-EXTEND-1 requires nonnegative `delta` in debug builds; the stored
+    /// addition uses `delta.max(0.0)` in every build. Bounds queries reflect the
+    /// new extent immediately, but this method performs no layout, realization,
+    /// resolver call or notification.
     #[inline]
     pub fn extend_content_height(&mut self, delta: f32) {
         debug_assert!(delta >= 0.0, "INV-SCROLL-EXTEND-1 VIOLATION: delta must be >= 0, got {}", delta);
-        // INV-SCROLL-EXTEND-2: Only content extent changes.
-        // No offset clamping - viewport position must remain unchanged.
-        // INV-SCROLL-EXTEND-3: No anchor mutation here.
         self.content_extent.height += delta.max(0.0);
-        // INV-SCROLL-EXTEND-4: max_scroll() now returns updated value.
-        // Scrollbar consumers call thumb_fraction()/scroll_fraction() which
-        // read content_extent directly - no additional update needed.
     }
 
-    /// Extend content width by delta (rightward growth only).
+    /// Extends only content width, preserving offset, anchor and dirty state.
     ///
-    /// INV-SCROLL-EXTEND-1: delta MUST be >= 0 (right extension only).
-    /// INV-SCROLL-EXTEND-2: Viewport position unchanged - no offset clamping.
+    /// INV-SCROLL-EXTEND-1 is debug-asserted; the addition uses `delta.max(0.0)`.
+    /// Like [`extend_content_height`](Self::extend_content_height), this does not
+    /// clamp or invoke layout, realization, resolution or scheduling.
     #[inline]
     pub fn extend_content_width(&mut self, delta: f32) {
         debug_assert!(delta >= 0.0, "INV-SCROLL-EXTEND-1 VIOLATION: delta must be >= 0, got {}", delta);
         self.content_extent.width += delta.max(0.0);
     }
 
-    // =========================================================================
-    // CONTENT PREPEND CONTRACT (Model 2: Top Extension / History Prepend)
-    // =========================================================================
-    //
-    // For virtualized feeds where older content is loaded above the viewport
-    // (e.g., chat history loading, infinite scroll upward).
-    // Content grows upward; offset is compensated to maintain visual stability.
-    //
-    // INV-SCROLL-PREPEND-1: Top Extension Only
-    //   - Delta ≥ 0
-    //   - Content grows upward conceptually (prepend)
-    //
-    // INV-SCROLL-PREPEND-2: Viewport Stability
-    //   - Visual content must not move
-    //   - Logical offset MUST increase by delta
-    //   - Items previously at offset N are now at offset N + delta
-    //
-    // INV-SCROLL-PREPEND-3: Anchor Safety
-    //   - No anchor creation, resolution, clearing, or mutation
-    //   - Existing anchor (if any) is preserved untouched
-    //
-    // INV-SCROLL-PREPEND-4: Immediate Geometry Update
-    //   - max_scroll updates same frame
-    //   - Scrollbar updates immediately
-    //
-    // INV-SCROLL-PREPEND-5: Jump Safety
-    //   - Subsequent programmatic jumps use final offset only
-    //   - No intermediate states
-    // =========================================================================
-
-    /// Prepend content height by delta (upward growth with offset compensation).
+    /// Prepends height by increasing both content height and the Y offset.
     ///
-    /// INV-SCROLL-PREPEND-1: delta MUST be >= 0 (top extension only).
-    /// INV-SCROLL-PREPEND-2: Viewport stability - offset increased by delta.
-    /// INV-SCROLL-PREPEND-3: No anchor mutation.
-    /// INV-SCROLL-PREPEND-4: max_scroll updated immediately.
-    ///
-    /// Use case: Chat history loading, infinite scroll upward.
-    /// After prepend, viewport shows same content; old items shifted down logically.
+    /// INV-SCROLL-PREPEND-1 debug-asserts nonnegative `delta`; both additions use
+    /// `delta.max(0.0)`. X, anchor and dirty state remain unchanged, and no clamp
+    /// or resolver runs. Content must apply the corresponding coordinate shift
+    /// for the offset compensation to preserve the same visible items.
     #[inline]
     pub fn prepend_content_height(&mut self, delta: f32) {
         debug_assert!(delta >= 0.0, "INV-SCROLL-PREPEND-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0);
 
-        // INV-SCROLL-PREPEND-2: Offset compensation for viewport stability.
-        // Items at old offset Y are now at Y + delta.
-        // To keep viewing the same items, offset must also increase by delta.
+        // INV-SCROLL-PREPEND-2: Compensate Y for the matching content-origin shift.
         self.logical_offset.y += delta;
-
-        // Content extent grows.
         self.content_extent.height += delta;
-
-        // INV-SCROLL-PREPEND-3: Anchor is not touched.
-        // INV-SCROLL-PREPEND-4: max_scroll() now returns updated value.
     }
 
-    /// Prepend content width by delta (leftward growth with offset compensation).
+    /// Prepends width by increasing both content width and the X offset.
     ///
-    /// INV-SCROLL-PREPEND-1: delta MUST be >= 0 (left extension only).
-    /// INV-SCROLL-PREPEND-2: Viewport stability - offset increased by delta.
+    /// INV-SCROLL-PREPEND-1 debug-asserts nonnegative `delta`; both additions use
+    /// `delta.max(0.0)`. Y, anchor and dirty state remain unchanged, without
+    /// clamping or resolution.
     #[inline]
     pub fn prepend_content_width(&mut self, delta: f32) {
         debug_assert!(delta >= 0.0, "INV-SCROLL-PREPEND-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0);
+
         self.logical_offset.x += delta;
         self.content_extent.width += delta;
     }
 
-    // =========================================================================
-    // CONTENT TRIM CONTRACT (Model 3: Bidirectional Removal)
-    // =========================================================================
-    //
-    // For memory-bounded virtualized feeds that discard off-screen content.
-    // Required for:
-    //   - Memory-bounded infinite feeds
-    //   - Chat history truncation
-    //   - Long-running sessions
-    //
-    // INV-SCROLL-TRIM-1: Directional Legality
-    //   - Delta >= 0
-    //   - Top trim removes content above current content origin
-    //   - Bottom trim removes content below current content end
-    //
-    // INV-SCROLL-TRIM-2: Offset Compensation
-    //   - Top trim: logical_offset.y = max(0, logical_offset.y - delta)
-    //   - Bottom trim: logical_offset.y unchanged unless clamped by new max
-    //
-    // INV-SCROLL-TRIM-3: Viewport Stability
-    //   - If trimmed region is fully off-screen: visible content must not move
-    //   - If trim intersects viewport: clamp offset only (no animation, no easing)
-    //
-    // INV-SCROLL-TRIM-4: Anchor Safety
-    //   - No anchor resolution
-    //   - No anchor mutation
-    //   - Anchor may be invalidated ONLY if its target is removed (caller responsibility)
-    //
-    // INV-SCROLL-TRIM-5: Geometry Correctness
-    //   - content_extent shrinks immediately
-    //   - max_scroll() updates same frame
-    //   - Scrollbar reflects new geometry immediately
-    //
-    // INV-SCROLL-TRIM-6: No Hidden Side Effects
-    //   - No visible-range recompute
-    //   - No instantiation
-    //   - No resolver calls
-    // =========================================================================
-
-    /// Trim content from the top by delta (remove content above origin).
+    /// Trims height from the top and compensates Y with a zero lower bound.
     ///
-    /// INV-SCROLL-TRIM-1: delta MUST be >= 0.
-    /// INV-SCROLL-TRIM-2: Offset decreased by delta (clamped to 0).
-    /// INV-SCROLL-TRIM-3: If trim is off-screen, viewport stable.
-    /// INV-SCROLL-TRIM-4: Anchor not mutated (caller handles invalidation).
-    /// INV-SCROLL-TRIM-5: content_extent and max_scroll updated immediately.
-    ///
-    /// Use case: Discarding old chat history above viewport.
-    /// Items that were at offset Y are now at offset Y - delta.
-    /// Viewport offset is compensated to maintain visual stability.
+    /// INV-SCROLL-TRIM-1 debug-asserts nonnegative `delta`. The amount is
+    /// `delta.max(0.0).min(content_extent.height)`; Y becomes
+    /// `(Y - amount).max(0.0)` and height decreases by that amount.
+    /// There is no upper-bound clamp or anchor invalidation. X, anchor and dirty
+    /// state remain unchanged; the caller handles removal of an anchor target.
     #[inline]
     pub fn trim_content_top(&mut self, delta: f32) {
         debug_assert!(delta >= 0.0, "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0);
-
-        // Don't trim more than we have
         let delta = delta.min(self.content_extent.height);
 
-        // INV-SCROLL-TRIM-2: Offset compensation.
-        // Content above is removed, so items shift up logically.
-        // To maintain visual stability, offset decreases by delta.
+        // INV-SCROLL-TRIM-2/5: Compensate Y and shrink the corresponding extent.
         self.logical_offset.y = (self.logical_offset.y - delta).max(0.0);
-
-        // INV-SCROLL-TRIM-5: Content extent shrinks.
         self.content_extent.height -= delta;
-
-        // INV-SCROLL-TRIM-4: Anchor is not touched (caller responsibility).
-        // INV-SCROLL-TRIM-6: No side effects.
     }
 
-    /// Trim content from the bottom by delta (remove content below end).
+    /// Trims bottom height and lowers Y only when it exceeds the new maximum.
     ///
-    /// INV-SCROLL-TRIM-1: delta MUST be >= 0.
-    /// INV-SCROLL-TRIM-2: Offset unchanged unless clamped by new max.
-    /// INV-SCROLL-TRIM-3: If trim is off-screen, viewport stable.
-    /// INV-SCROLL-TRIM-4: Anchor not mutated (caller handles invalidation).
-    /// INV-SCROLL-TRIM-5: content_extent and max_scroll updated immediately.
-    ///
-    /// Use case: Discarding future content below viewport.
-    /// Only clamps offset if viewport was viewing the trimmed region.
+    /// INV-SCROLL-TRIM-1 debug-asserts nonnegative `delta`; the amount is
+    /// `delta.max(0.0).min(content_extent.height)`. This does not add a Y lower
+    /// clamp or affect X, anchor or dirty state, and it invokes no resolver.
     #[inline]
     pub fn trim_content_bottom(&mut self, delta: f32) {
         debug_assert!(delta >= 0.0, "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0);
-
-        // Don't trim more than we have
         let delta = delta.min(self.content_extent.height);
 
-        // INV-SCROLL-TRIM-5: Content extent shrinks.
         self.content_extent.height -= delta;
 
-        // INV-SCROLL-TRIM-2: Offset unchanged, but clamp to new max.
-        // INV-SCROLL-TRIM-3: If trim intersects viewport, clamp only.
+        // INV-SCROLL-TRIM-2: Lower Y only if the reduced extent puts it past the end.
         let max = self.max_scroll();
         if self.logical_offset.y > max.y {
             self.logical_offset.y = max.y;
         }
-
-        // INV-SCROLL-TRIM-4: Anchor is not touched (caller responsibility).
-        // INV-SCROLL-TRIM-6: No side effects.
     }
 
-    /// Trim content from the left by delta (remove content left of origin).
+    /// Trims left width and compensates X with a zero lower bound.
     ///
-    /// INV-SCROLL-TRIM-1: delta MUST be >= 0.
-    /// INV-SCROLL-TRIM-2: Offset decreased by delta (clamped to 0).
+    /// INV-SCROLL-TRIM-1 debug-asserts nonnegative `delta`; the amount is
+    /// `delta.max(0.0).min(content_extent.width)`. X becomes
+    /// `(X - amount).max(0.0)`, without an upper clamp. Y, anchor and dirty state
+    /// remain unchanged, and the caller retains target-invalidation ownership.
     #[inline]
     pub fn trim_content_left(&mut self, delta: f32) {
         debug_assert!(delta >= 0.0, "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0).min(self.content_extent.width);
+
         self.logical_offset.x = (self.logical_offset.x - delta).max(0.0);
         self.content_extent.width -= delta;
     }
 
-    /// Trim content from the right by delta (remove content right of end).
+    /// Trims right width and lowers X only when it exceeds the new maximum.
     ///
-    /// INV-SCROLL-TRIM-1: delta MUST be >= 0.
-    /// INV-SCROLL-TRIM-2: Offset unchanged unless clamped by new max.
+    /// INV-SCROLL-TRIM-1 debug-asserts nonnegative `delta`; the amount is
+    /// `delta.max(0.0).min(content_extent.width)`. This does not add an X lower
+    /// clamp or affect Y, anchor or dirty state, and it invokes no resolver.
     #[inline]
     pub fn trim_content_right(&mut self, delta: f32) {
         debug_assert!(delta >= 0.0, "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}", delta);
         let delta = delta.max(0.0).min(self.content_extent.width);
+
         self.content_extent.width -= delta;
+
+        // INV-SCROLL-TRIM-2: Lower X only if the reduced extent puts it past the end.
         let max = self.max_scroll();
         if self.logical_offset.x > max.x {
             self.logical_offset.x = max.x;
         }
     }
 
-    // =========================================================================
-    // ANCHOR INVALIDATION CONTRACT (Model 4: Explicit Invalidation)
-    // =========================================================================
-    //
-    // After trim operations, anchors may silently point to removed content.
-    // This contract provides an explicit, mechanical anchor invalidation rule.
-    //
-    // INV-ANCHOR-INV-1: Explicit Invalidation Only
-    //   - Anchor is removed ONLY via this API
-    //   - No trim/extend/prepend code may touch anchors directly
-    //   - All other content mutation APIs preserve anchor
-    //
-    // INV-ANCHOR-INV-2: Predicate-Based
-    //   - Caller provides a predicate closure
-    //   - Predicate returns true  → anchor cleared
-    //   - Predicate returns false → anchor preserved
-    //
-    // INV-ANCHOR-INV-3: No Side Effects
-    //   - No offset mutation
-    //   - No resolver calls
-    //   - No layout/visible-range recompute
-    //   - Pure anchor state mutation only
-    //
-    // INV-ANCHOR-INV-4: Idempotent
-    //   - Calling on None anchor is a no-op
-    //   - Calling twice is safe
-    // =========================================================================
-
-    /// Invalidate anchor if predicate returns true.
+    /// Clears an existing anchor only when the supplied predicate returns true.
     ///
-    /// INV-ANCHOR-INV-1: This is the ONLY API that removes anchors due to content mutation.
-    /// INV-ANCHOR-INV-2: Predicate-based - true clears, false preserves.
-    /// INV-ANCHOR-INV-3: No side effects - offset unchanged, no resolver calls.
-    /// INV-ANCHOR-INV-4: Idempotent - safe on None, safe to call multiple times.
-    ///
-    /// Use case: After trim_content_top, invalidate if anchor target was removed.
-    /// Example: `state.invalidate_anchor_if(|a| a.target_id.0 < trimmed_item_count)`
+    /// INV-ANCHOR-INV-2/3 preserve the offset, dirty flag and extents. With no
+    /// anchor the predicate is not called; a false predicate preserves the anchor.
+    /// No resolver, layout or realization is invoked by this operation.
     #[inline]
     pub fn invalidate_anchor_if<F>(&mut self, predicate: F)
     where
         F: FnOnce(&ScrollAnchor) -> bool,
     {
-        // INV-ANCHOR-INV-4: No anchor = no-op
         if let Some(anchor) = &self.anchor {
-            // INV-ANCHOR-INV-2: Predicate decides
             if predicate(anchor) {
-                // INV-ANCHOR-INV-3: Only anchor is mutated, nothing else
                 self.anchor = None;
             }
         }
-        // INV-ANCHOR-INV-3: No offset mutation, no resolver calls
     }
 
-    // =========================================================================
-    // ANCHOR RESOLUTION CONTRACT (Stage 5: Read-Only Path)
-    // =========================================================================
-    //
-    // Pure read-only anchor resolution without state mutation.
-    // Returns the resolved content-space position for display/query purposes.
-    //
-    // INV-ANCHOR-RESOLVE-RO-1: Pure Function
-    //   - No offset mutation
-    //   - No anchor mutation
-    //   - No geometry mutation
-    //   - No caching of resolved position
-    //
-    // INV-ANCHOR-RESOLVE-RO-2: Single Resolver Call
-    //   - Resolver called exactly once when anchor exists
-    //   - Resolver not called when anchor is None
-    //
-    // INV-ANCHOR-RESOLVE-RO-3: No Auto-Scroll
-    //   - Does not adjust viewport
-    //   - Does not clamp result
-    //   - Returns raw content-space position
-    //
-    // INV-ANCHOR-RESOLVE-RO-4: No Invalidation
-    //   - Does not invalidate anchor on resolution failure
-    //   - Returns None if resolver returns None
-    // =========================================================================
-
-    /// Resolve anchor to content-space position (read-only, no mutation).
+    /// Queries the existing anchor's content-space point without mutating this state.
     ///
-    /// INV-ANCHOR-RESOLVE-RO-1: Pure function - no state mutation.
-    /// INV-ANCHOR-RESOLVE-RO-2: Resolver called exactly once when anchor exists.
-    /// INV-ANCHOR-RESOLVE-RO-3: No auto-scroll, no clamping.
-    /// INV-ANCHOR-RESOLVE-RO-4: No anchor invalidation on failure.
-    ///
-    /// Returns the resolved content-space position of the anchor target,
-    /// or None if no anchor is set or resolution fails.
-    ///
-    /// Use case: Query where an anchor would resolve to without modifying state.
+    /// Calls [`AnchorResolver::resolve_anchor`] exactly once when an anchor exists,
+    /// otherwise not at all. Failure returns `None` without invalidating the
+    /// anchor; success is returned without clamping or viewport subtraction.
+    /// The resolver's own behavior remains with its implementation.
     #[inline]
     pub fn resolve_anchor_position(&self, resolver: &dyn AnchorResolver) -> Option<Point> {
-        // INV-ANCHOR-RESOLVE-RO-2: No anchor = no resolver call
         let anchor = self.anchor.as_ref()?;
-
-        // INV-ANCHOR-RESOLVE-RO-2: Call resolver exactly once
-        // INV-ANCHOR-RESOLVE-RO-1: No mutation - just return the result
-        // INV-ANCHOR-RESOLVE-RO-4: If None, return None (no invalidation)
         resolver.resolve_anchor(anchor)
     }
 
-    // =========================================================================
-    // ANCHOR-BASED SCROLL JUMP CONTRACT (Stage 6: Explicit, Single-Shot)
-    // =========================================================================
-    //
-    // One-shot, explicit jump API that scrolls to an anchor using the
-    // already-resolved position. First mutating consumer of anchor system.
-    //
-    // INV-ANCHOR-JUMP-1: Explicit Call Only
-    //   - No automatic jumps anywhere else
-    //   - Jump only occurs when this method is called
-    //
-    // INV-ANCHOR-JUMP-2: Single Resolver Call
-    //   - Must reuse read-only resolution logic (resolve_anchor_position)
-    //   - Resolver called exactly once
-    //
-    // INV-ANCHOR-JUMP-3: Single Mutation
-    //   - Offset written exactly once
-    //   - No intermediate states
-    //
-    // INV-ANCHOR-JUMP-4: Anchor Preserved
-    //   - Jump does NOT clear or mutate anchor
-    //   - Anchor remains available for subsequent operations
-    //
-    // INV-ANCHOR-JUMP-5: No Side Effects
-    //   - No trimming, no extending, no invalidation
-    //   - Only offset mutation
-    // =========================================================================
-
-    /// Jump to anchor position (explicit, single-shot).
+    /// Resolves the current anchor once and immediately clamps the resulting offset.
     ///
-    /// INV-ANCHOR-JUMP-1: This is the ONLY place where anchor-based jump occurs.
-    /// INV-ANCHOR-JUMP-2: Resolver called exactly once via resolve_anchor_position.
-    /// INV-ANCHOR-JUMP-3: Offset written exactly once.
-    /// INV-ANCHOR-JUMP-4: Anchor preserved after jump.
-    /// INV-ANCHOR-JUMP-5: No side effects - only offset mutation.
-    ///
-    /// Returns true if jump occurred, false if no anchor or resolution failed.
-    ///
-    /// Computation:
-    /// - target_offset = resolved_point - anchor.viewport_offset
-    /// - Clamped to [0, max_scroll]
+    /// Calls the resolver directly, not through
+    /// [`resolve_anchor_position`](Self::resolve_anchor_position). Each coordinate
+    /// is the resolved point minus the anchor's viewport offset, clamped to current
+    /// bounds. Returns false without mutation when no anchor exists or resolution
+    /// fails; success returns true and preserves anchor, dirty state and extents.
+    /// This explicit operation neither finds a nearest anchor nor schedules work.
     #[inline]
     pub fn jump_to_anchor(&mut self, resolver: &dyn AnchorResolver) -> bool {
-        // INV-ANCHOR-JUMP-1: No anchor = no jump
+        // INV-ANCHOR-JUMP-1: An absent anchor cannot supply a jump target.
         let anchor = match &self.anchor {
             Some(a) => a,
             None => return false,
         };
 
-        // INV-ANCHOR-JUMP-2: Single resolver call via read-only path
+        // INV-ANCHOR-JUMP-2: Resolve directly once; failure preserves state.
         let resolved = match resolver.resolve_anchor(anchor) {
             Some(p) => p,
             None => return false,
         };
 
-        // Capture viewport_offset before any mutation
         let viewport_offset = anchor.viewport_offset;
-
-        // Compute target offset: resolved_point - viewport_offset
         let target_x = resolved.x - viewport_offset.x;
         let target_y = resolved.y - viewport_offset.y;
 
-        // INV-ANCHOR-JUMP-3: Single mutation - clamp to [0, max_scroll]
+        // INV-ANCHOR-JUMP-3: Assign the final coordinates against current bounds.
         let max = self.max_scroll();
         self.logical_offset.x = target_x.clamp(0.0, max.x);
         self.logical_offset.y = target_y.clamp(0.0, max.y);
 
-        // INV-ANCHOR-JUMP-4: Anchor NOT cleared
-        // INV-ANCHOR-JUMP-5: No side effects - we only touched logical_offset
-
         true
     }
 
-    // =========================================================================
-    // ANCHOR RESOLUTION INTEGRATION (Stage 7: Write Path, Explicit Commit)
-    // =========================================================================
-    //
-    // Committed anchor resolution path that:
-    // - resolves an anchor
-    // - applies the jump
-    // - optionally clears the anchor explicitly when the caller decides
-    //
-    // This separates:
-    // - jumping (Stage 6)
-    // - from lifecycle ownership of the anchor
-    //
-    // INV-ANCHOR-COMMIT-1: Composition Only
-    //   - Must reuse jump_to_anchor, no duplicated logic.
-    //
-    // INV-ANCHOR-COMMIT-2: Explicit Clearing
-    //   - Anchor cleared ONLY if clear_after == true.
-    //
-    // INV-ANCHOR-COMMIT-3: No Hidden Invalidation
-    //   - Resolver failure does not clear anchor.
-    //
-    // INV-ANCHOR-COMMIT-4: Single Resolver Call
-    //   - Resolver still called exactly once (via jump).
-    // =========================================================================
-
-    /// Resolve anchor and jump, optionally clearing anchor after.
+    /// Reuses [`jump_to_anchor`](Self::jump_to_anchor) and optionally clears the anchor.
     ///
-    /// INV-ANCHOR-COMMIT-1: Reuses jump_to_anchor (no duplicated logic).
-    /// INV-ANCHOR-COMMIT-2: Anchor cleared only if clear_after == true.
-    /// INV-ANCHOR-COMMIT-3: Resolver failure does not clear anchor.
-    /// INV-ANCHOR-COMMIT-4: Resolver called exactly once (via jump).
-    ///
-    /// Returns true if jump occurred, false if no anchor or resolution failed.
-    ///
-    /// This completes the anchor lifecycle loop: create → resolve → jump → optionally retire.
+    /// Returns false for absence or failed resolution without clearing the anchor.
+    /// After a successful jump, `clear_after` clears only the anchor, not its dirty
+    /// flag. Extents remain unchanged and no scheduling is performed.
     #[inline]
     pub fn resolve_and_jump_anchor(&mut self, resolver: &dyn AnchorResolver, clear_after: bool) -> bool {
-        // INV-ANCHOR-COMMIT-1: No anchor = no jump (handled by jump_to_anchor)
+        // INV-ANCHOR-COMMIT-1: Skip the jump when no anchor is available.
         if self.anchor.is_none() {
             return false;
         }
 
-        // INV-ANCHOR-COMMIT-1: Reuse jump_to_anchor
-        // INV-ANCHOR-COMMIT-4: Resolver called exactly once via this call
+        // INV-ANCHOR-COMMIT-1/4: Reuse the single-resolution jump implementation.
         let jumped = self.jump_to_anchor(resolver);
 
-        // INV-ANCHOR-COMMIT-3: If jump failed (resolver returned None), do not clear
+        // INV-ANCHOR-COMMIT-3: Failed resolution must preserve the anchor.
         if !jumped {
             return false;
         }
 
-        // INV-ANCHOR-COMMIT-2: Clear only if requested
+        // INV-ANCHOR-COMMIT-2: Retire only when successful clearing was requested.
         if clear_after {
             self.anchor = None;
         }
@@ -754,67 +415,54 @@ impl ScrollState {
         true
     }
 
-    /// Set viewport extent (visible region size).
+    /// Stores the viewport extent without clamping offsets or changing anchor state.
     ///
-    /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
-    ///
-    /// NOTE: Does NOT clamp offset. Clamping happens in scroll input handlers
-    /// (scroll_by, set_offset) to avoid premature clamping during Flex measurement pass.
-    /// The measurement pass may temporarily set a larger viewport, and we must not
-    /// clamp offset based on that temporary value.
+    /// A host can report provisional measurement extents without losing position.
+    /// Use [`clamp_offset_on_resize`](Self::clamp_offset_on_resize) when current
+    /// bounds must be applied explicitly.
     pub fn set_viewport_extent(&mut self, extent: Size) {
         self.viewport_extent = extent;
-        // Removed: self.clamp_offset() - clamping now happens only in scroll input handlers
     }
 
-    /// Clamp logical_offset to current valid range without clearing anchor.
+    /// Clamps both offset axes against current extents, preserving anchor and dirty state.
     ///
-    /// Stage 2.5: Scroll Metrics Revalidation on Resize.
-    ///
-    /// This method is specifically for resize scenarios where:
-    /// - Viewport or content size has changed
-    /// - max_scroll may have decreased
-    /// - logical_offset may now exceed the valid range
-    /// - Anchor should be preserved (not cleared)
-    ///
-    /// INV-STATE-2: Ensures offset stays in [0, max_scroll] per axis.
-    ///
-    /// Call this after setting new viewport/content extents when the scroll
-    /// position must be validated immediately (not deferred to next input).
+    /// This immediate resize revalidation neither resolves an anchor nor schedules
+    /// a later operation.
     #[inline]
     pub fn clamp_offset_on_resize(&mut self) {
         self.clamp_offset();
     }
 
-    /// Set logical offset directly (absolute mode).
+    /// Enters absolute mode and clamps both supplied offset coordinates.
     ///
-    /// INV-STATE-1: Clears anchor - offset becomes authoritative.
-    /// INV-STATE-2: Value is clamped to valid range.
-    /// INV-SCROLL-CORE-6: Programmatic scroll mutates offset only.
+    /// Clears the anchor but leaves its dirty flag and both extents unchanged.
     pub fn set_offset(&mut self, offset: Point) {
         self.anchor = None;
         self.logical_offset = offset;
         self.clamp_offset();
     }
 
-    /// Set X offset only (absolute mode).
+    /// Enters absolute mode and clamps only X, preserving Y and the dirty flag.
+    ///
+    /// The anchor is cleared; no full-point clamp or resolver is invoked.
     pub fn set_offset_x(&mut self, x: f32) {
         self.anchor = None;
         let max = self.max_scroll();
         self.logical_offset.x = x.clamp(0.0, max.x);
     }
 
-    /// Set Y offset only (absolute mode).
+    /// Enters absolute mode and clamps only Y, preserving X and the dirty flag.
+    ///
+    /// The anchor is cleared; no full-point clamp or resolver is invoked.
     pub fn set_offset_y(&mut self, y: f32) {
         self.anchor = None;
         let max = self.max_scroll();
         self.logical_offset.y = y.clamp(0.0, max.y);
     }
 
-    /// Scroll by delta (absolute mode).
+    /// Adds a delta in absolute mode, then clamps both offset axes.
     ///
-    /// INV-STATE-1: Clears anchor - offset becomes authoritative.
-    /// INV-STATE-2: Result is clamped to valid range.
+    /// Clears the anchor without clearing its dirty flag or changing extents.
     pub fn scroll_by(&mut self, delta: Point) {
         self.anchor = None;
         self.logical_offset.x += delta.x;
@@ -822,7 +470,9 @@ impl ScrollState {
         self.clamp_offset();
     }
 
-    /// Scroll by delta on X axis only.
+    /// Adds and clamps only X in absolute mode, leaving Y and dirty state intact.
+    ///
+    /// The anchor is cleared even when the delta produces no coordinate change.
     pub fn scroll_by_x(&mut self, dx: f32) {
         self.anchor = None;
         self.logical_offset.x += dx;
@@ -830,7 +480,9 @@ impl ScrollState {
         self.logical_offset.x = self.logical_offset.x.clamp(0.0, max.x);
     }
 
-    /// Scroll by delta on Y axis only.
+    /// Adds and clamps only Y in absolute mode, leaving X and dirty state intact.
+    ///
+    /// The anchor is cleared even when the delta produces no coordinate change.
     pub fn scroll_by_y(&mut self, dy: f32) {
         self.anchor = None;
         self.logical_offset.y += dy;
@@ -838,26 +490,13 @@ impl ScrollState {
         self.logical_offset.y = self.logical_offset.y.clamp(0.0, max.y);
     }
 
-    // =========================================================================
-    // SPEC-HAL-133: Linked Scrolling Offset Receiver
-    // =========================================================================
-    //
-    // Receives offset from linked scrolling without clearing anchor.
-    // Used by ScrollLinkCoordinator to propagate offsets between group members.
-    //
-    // INV-LINK-MODE-OFFSET-1: Offset clamped to this surface's scroll bounds.
-    // INV-LINK-MODE-ANCHOR-1: Anchors remain per-surface (not copied).
-    // =========================================================================
-
-    /// Receive linked scroll offset (does not clear anchor).
+    /// Receives a linked point, preserving the local anchor and its dirty flag.
     ///
-    /// SPEC-HAL-133: Used for linked scrolling propagation.
-    /// Unlike set_offset(), this does NOT clear the anchor.
-    ///
-    /// INV-LINK-MODE-OFFSET-1: Offset clamped to this surface's bounds.
-    /// INV-LINK-MODE-ANCHOR-1: Anchor remains unchanged.
-    ///
-    /// Returns true if offset changed.
+    /// INV-LINK-MODE-OFFSET-1 clamps against this surface's own bounds. Returns
+    /// true and writes both clamped coordinates if either absolute difference
+    /// from the stored offset is strictly greater than 0.001; otherwise neither
+    /// coordinate is written. This tolerance is not token-based loop prevention,
+    /// and the method does not publish an intent or coordinate other surfaces.
     #[inline]
     pub fn receive_linked_offset(&mut self, offset: Point) -> bool {
         let max = self.max_scroll();
@@ -874,87 +513,71 @@ impl ScrollState {
         changed
     }
 
-    /// Receive linked scroll offset for Y axis only.
+    /// Receives linked Y, changing it only for a clamped difference above 0.001.
     ///
-    /// SPEC-HAL-133: Used for vertical linked scrolling.
-    /// Returns true if offset changed.
+    /// Returns whether Y was assigned. X, anchor and dirty state are preserved;
+    /// no publication, resolver or loop-prevention token is supplied.
     #[inline]
     pub fn receive_linked_offset_y(&mut self, y: f32) -> bool {
         let max = self.max_scroll();
         let new_y = y.clamp(0.0, max.y);
         let changed = (self.logical_offset.y - new_y).abs() > 0.001;
+
         if changed {
             self.logical_offset.y = new_y;
         }
+
         changed
     }
 
-    /// Receive linked scroll offset for X axis only.
+    /// Receives linked X, changing it only for a clamped difference above 0.001.
     ///
-    /// SPEC-HAL-133: Used for horizontal linked scrolling.
-    /// Returns true if offset changed.
+    /// Returns whether X was assigned. Y, anchor and dirty state are preserved;
+    /// no publication, resolver or loop-prevention token is supplied.
     #[inline]
     pub fn receive_linked_offset_x(&mut self, x: f32) -> bool {
         let max = self.max_scroll();
         let new_x = x.clamp(0.0, max.x);
         let changed = (self.logical_offset.x - new_x).abs() > 0.001;
+
         if changed {
             self.logical_offset.x = new_x;
         }
+
         changed
     }
 
-    /// Set anchor (anchor mode).
+    /// Stores an anchor intent and sets its dirty flag without resolving or clamping.
     ///
-    /// INV-STATE-1: Anchor becomes authoritative until next absolute operation.
-    /// INV-ANCHOR-RESOLVE-1: Must call resolve_anchor() before layout.
-    ///
-    /// SPEC-HAL-131A Stage 9: Internal API. Use ScrollArea::set_anchor_at_viewport_y
-    /// for intent-named anchor creation.
-    ///
-    /// SPEC-HAL-131A Stage 11: Sets anchor_dirty = true to trigger resolution.
+    /// This existing hidden API supports host integration. Ordinary intent-named
+    /// anchor creation belongs to ScrollArea; this method acquires no engine phase,
+    /// target validity or scheduling authority.
     #[doc(hidden)]
     pub fn set_anchor(&mut self, anchor: ScrollAnchor) {
         self.anchor = Some(anchor);
         self.anchor_dirty = true;
     }
 
-    /// Clear anchor, keeping current logical_offset.
+    /// Clears both anchor and dirty flag, preserving offset and extents.
     ///
-    /// INV-STATE-1: Switches to absolute mode.
-    /// SPEC-HAL-131A Stage 11: Clears both anchor and anchor_dirty.
+    /// Unlike absolute offset operations, this explicitly retires dirty state too.
     pub fn clear_anchor(&mut self) {
         self.anchor = None;
         self.anchor_dirty = false;
     }
 
-    // =========================================================================
-    // SPEC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics
-    // =========================================================================
-    //
-    // State-driven anchor resolution. Anchors persist across frames without
-    // being re-resolved unless explicitly dirtied.
-    //
-    // INV-ANCHOR-RESOLVE-SCHED-2: Anchors are resolved at most once per dirtied cycle.
-    //   - Resolution is skipped if anchor is clean.
-    //   - After successful resolution, anchor_dirty = false.
-    // =========================================================================
-
-    /// Check if anchor needs resolution.
+    /// Returns true only when an anchor exists and its dirty flag is set.
     ///
-    /// SPEC-HAL-131A Stage 11: Returns true if anchor exists AND is dirty.
+    /// This query does not resolve, mutate or schedule anything.
     #[inline]
     pub fn is_anchor_dirty(&self) -> bool {
         self.anchor.is_some() && self.anchor_dirty
     }
 
-    /// Mark anchor as dirty, triggering resolution on next cycle.
+    /// Marks an existing anchor dirty without resolving it or scheduling a frame.
     ///
-    /// SPEC-HAL-131A Stage 11: Public invalidation hook.
-    /// No-op if no anchor is set.
-    ///
-    /// Use case: Content mutations (insert, delete, resize) that require
-    /// anchor re-resolution.
+    /// With no anchor this leaves the stored flag unchanged. The engine's later
+    /// dirty-gated settlement owns whether and when to consume that demand.
     #[inline]
     pub fn mark_anchor_dirty(&mut self) {
         if self.anchor.is_some() {
@@ -962,36 +585,32 @@ impl ScrollState {
         }
     }
 
-    /// Clear anchor dirty flag after successful resolution.
+    /// Clears only the dirty flag; the host decides whether settlement succeeded.
     ///
-    /// SPEC-HAL-131A Stage 11: Internal API for resolution scheduling.
-    /// Called after anchor is successfully resolved.
+    /// This neither resolves nor clears an anchor or changes the offset.
     #[inline]
     pub(crate) fn clear_anchor_dirty(&mut self) {
         self.anchor_dirty = false;
     }
 
-    /// Resolve anchor to logical_offset before layout.
+    /// Resolves the stored anchor, trying one nearest replacement before absolute fallback.
     ///
-    /// SPEC-HAL-131A INV-ANCHOR-RESOLVE-1: This MUST be called before layout begins.
-    /// SPEC-HAL-131A INV-ANCHOR-RESOLVE-2: After this, paint uses logical_offset only.
+    /// This helper does not check or clear the dirty flag. With no anchor it
+    /// returns after the existing geometry-shape debug assertion. With an anchor,
+    /// it first calls [`AnchorResolver::resolve_anchor`]; success subtracts the
+    /// viewport offset and clamps both coordinates while preserving the anchor.
     ///
-    /// INV-ANCHOR-CALL-SITE: This method MUST be called ONLY by ScrollContainer,
-    /// BEFORE layout begins. It MUST NEVER be invoked from layout or paint code.
+    /// On failure, it asks [`AnchorResolver::find_nearest_anchor`] once. If that
+    /// replacement resolves, it is stored and its clamped coordinates are applied.
+    /// Otherwise the anchor is cleared and the current offset is clamped. Extents
+    /// and the dirty flag are preserved on every path.
     ///
-    /// If anchor resolution fails, falls back to absolute mode with current offset.
-    ///
-    /// # SPEC-HAL-133 Phase 2: Origin-Agnostic Resolution Guarantee
-    ///
-    /// This function is origin-agnostic by construction. The resolver receives only
-    /// `ScrollAnchor` (target_id, target_offset, viewport_offset) and returns geometry.
-    /// There is no field, flag, or branch for anchor origin (user vs linked).
-    /// Linked anchors are indistinguishable from user anchors at resolution time.
+    /// SPEC-HAL-133's geometry-only anchor has no origin metadata. This method is
+    /// not the dirty-gated ScrollArea pipeline hook; effectful engine placement
+    /// retains its post-layout/pre-paint owner under SPEC-HAL-131A/352. Calling this
+    /// helper does not establish a legal phase or schedule work.
     pub fn resolve_anchor(&mut self, resolver: &dyn AnchorResolver) {
-        // SPEC-HAL-133 Phase 2 INV: Anchor resolution is origin-agnostic.
-        // ScrollAnchor contains only: target_id, target_offset, viewport_offset.
-        // There is NO origin metadata (is_linked, from_link, source, token, etc.).
-        // Resolution depends solely on anchor geometry + resolver layout data.
+        // SPEC-HAL-133: Preserve the existing geometry-only anchor shape assertion.
         debug_assert!(
             std::mem::size_of::<ScrollAnchor>() == std::mem::size_of::<AnchorId>() + 2 * std::mem::size_of::<Point>(),
             "SPEC-HAL-133: ScrollAnchor must contain only target_id + two Points (no origin metadata)"
@@ -1000,14 +619,12 @@ impl ScrollState {
         let Some(anchor) = self.anchor else { return };
 
         if let Some(target_pos) = resolver.resolve_anchor(&anchor) {
-            // Convert anchor position to scroll offset (axis-agnostic)
-            // target_pos is the content-space position of the anchor
-            // viewport_offset is where we want it in the viewport
             self.logical_offset.x = target_pos.x - anchor.viewport_offset.x;
             self.logical_offset.y = target_pos.y - anchor.viewport_offset.y;
             self.clamp_offset();
         } else {
-            // Anchor target not found - try nearest
+            // Try a nearest identity only after the original target failed;
+            // it must itself resolve before replacing the anchor and offset.
             if let Some(new_anchor) = resolver.find_nearest_anchor(&anchor) {
                 if let Some(target_pos) = resolver.resolve_anchor(&new_anchor) {
                     self.logical_offset.x = target_pos.x - new_anchor.viewport_offset.x;
@@ -1017,38 +634,43 @@ impl ScrollState {
                     return;
                 }
             }
-            // INV-ANCHOR-2: Fall back to absolute mode
+
+            // INV-ANCHOR-2: Failed replacement preserves position in absolute bounds.
             self.anchor = None;
             self.clamp_offset();
         }
     }
 
-    /// Check if at start boundary (offset = 0).
+    /// Returns per-axis `offset <= 0.0` boundary tests without modifying the offset.
     ///
-    /// INV-CHAIN-2: Boundary for nested scroll chaining.
+    /// INV-CHAIN-2 supplies boundary facts to the owner of nested chaining; this
+    /// method neither routes input nor performs chaining.
     #[inline]
     pub fn at_start(&self) -> (bool, bool) {
         (self.logical_offset.x <= 0.0, self.logical_offset.y <= 0.0)
     }
 
-    /// Check if at end boundary (offset = max).
+    /// Returns per-axis `offset >= max_scroll` boundary tests.
     ///
-    /// INV-CHAIN-2: Boundary for nested scroll chaining.
+    /// The current extents determine the maximum; this does not clamp or route input.
     #[inline]
     pub fn at_end(&self) -> (bool, bool) {
         let max = self.max_scroll();
         (self.logical_offset.x >= max.x, self.logical_offset.y >= max.y)
     }
 
-    /// Check if scrolling is needed (content exceeds viewport).
+    /// Tests independently whether each content extent exceeds its viewport extent.
+    ///
+    /// This raw comparison neither qualifies input nor changes stored geometry.
     #[inline]
     pub fn can_scroll(&self) -> (bool, bool) {
         (self.content_extent.width > self.viewport_extent.width, self.content_extent.height > self.viewport_extent.height)
     }
 
-    /// Get scroll fraction for scrollbar positioning.
+    /// Divides each offset by its maximum when that maximum is positive, else returns zero.
     ///
-    /// INV-THUMB-1: Thumb position is pure function of logical_offset, content_extent, viewport_extent.
+    /// INV-THUMB-1 derives the value directly from stored geometry. There is no
+    /// additional clamp to 0..=1 or general invalid-input validation here.
     #[inline]
     pub fn scroll_fraction(&self) -> (f32, f32) {
         let max = self.max_scroll();
@@ -1057,45 +679,53 @@ impl ScrollState {
         (fx, fy)
     }
 
-    /// Get thumb size fraction for scrollbar sizing.
+    /// Returns per-axis viewport/content ratios capped above at one.
     ///
-    /// INV-THUMB-2: Thumb size = viewport_extent / content_extent (clamped to minimum).
+    /// A nonpositive content extent yields one. Positive content uses the raw
+    /// ratio's `min(1.0)`; this adds no lower clamp, minimum pixel thumb or
+    /// general invalid-input guarantee.
     #[inline]
     pub fn thumb_fraction(&self) -> (f32, f32) {
+        // INV-THUMB-2: Derive the horizontal fraction from the current width pair.
         let fx = if self.content_extent.width > 0.0 {
             (self.viewport_extent.width / self.content_extent.width).min(1.0)
         } else {
             1.0
         };
+
+        // INV-THUMB-2: Derive the vertical fraction from the current height pair.
         let fy = if self.content_extent.height > 0.0 {
             (self.viewport_extent.height / self.content_extent.height).min(1.0)
         } else {
             1.0
         };
+
         (fx, fy)
     }
 }
 
-/// Viewport information passed to scroll content via LayoutContext.
+/// Copied viewport and offset values supplied to content through LayoutContext.
 ///
-/// SPEC-HAL-131A INV-SCROLL-BOUNDARY-STRICT:
-/// This is the ONLY mechanism by which scroll info reaches content.
-/// No widget may query parent nodes or global state to infer scroll position.
-///
-/// FORBID-SCROLL-QUERY: Any widget querying scroll via tree traversal is forbidden.
+/// SPEC-HAL-131A's explicit content boundary replaces parent-tree or global
+/// scroll discovery. This carrier performs no lookup, validation or clamping,
+/// and does not prove that a copied viewport is fresh or already resolved.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollViewportInfo {
-    /// Viewport width available to content
-    pub viewport_width:  f32,
-    /// Viewport height available to content
+    /// Supplied viewport width in the scroll host's logical coordinate system.
+    pub viewport_width: f32,
+
+    /// Supplied viewport height in the scroll host's logical coordinate system.
     pub viewport_height: f32,
-    /// Current horizontal scroll offset
+
+    /// Copied horizontal content-space scroll offset.
     pub scroll_offset_x: f32,
-    /// Current vertical scroll offset
+
+    /// Copied vertical content-space scroll offset.
     pub scroll_offset_y: f32,
 }
 
 impl ScrollViewportInfo {
+    /// Stores four supplied values without validation, lookup or offset clamping.
     pub const fn new(viewport_width: f32, viewport_height: f32, scroll_offset_x: f32, scroll_offset_y: f32) -> Self {
         Self {
             viewport_width,
@@ -1105,7 +735,9 @@ impl ScrollViewportInfo {
         }
     }
 
-    /// Create from ScrollState
+    /// Copies the state's current viewport extents and logical offset as stored.
+    ///
+    /// No anchor is resolved and no bound or freshness check is performed.
     pub fn from_scroll_state(state: &ScrollState) -> Self {
         Self {
             viewport_width:  state.viewport_extent.width,
@@ -1116,53 +748,56 @@ impl ScrollViewportInfo {
     }
 }
 
-/// Input gesture classification.
+/// Declared source category used by the local priority table.
 ///
-/// SPEC-HAL-131A B.3: Gesture metadata for input arbitration.
+/// SPEC-HAL-131A B.3 supplies gesture metadata. Constructing a variant neither
+/// verifies physical input nor grants capture, routing or mutation authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GestureSource {
-    /// Mouse wheel steps
+    /// Wheel-step source, assigned priority 3 by [`InputGesture::priority`].
     Wheel,
-    /// Trackpad two-finger scroll
+
+    /// Trackpad source, assigned priority 4 by [`InputGesture::priority`].
     Trackpad,
-    /// Scrollbar thumb drag
+
+    /// Scrollbar-thumb source, assigned priority 5 by [`InputGesture::priority`].
     Thumb,
-    /// Keyboard (Page Up/Down, arrows, Home/End)
+
+    /// Keyboard scroll source, assigned priority 2 by [`InputGesture::priority`].
     Keyboard,
-    /// Programmatic (scroll_to, scroll_by, reveal)
+
+    /// Programmatic scroll source, assigned priority 1 by [`InputGesture::priority`].
     Programmatic,
 }
 
-/// Gesture lifetime.
-///
-/// SPEC-HAL-131A B.3: Discrete vs continuous gestures.
+/// Declared event lifetime, stored without an automatic start/end mechanism.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GestureLifetime {
-    /// Single intent per event (wheel, keyboard)
+    /// A discrete intent, such as a wheel step or keyboard request.
     Discrete,
-    /// start -> update* -> end (drag)
+
+    /// A start/update/end sequence whose termination remains with the input owner.
     Continuous,
 }
 
-/// Input gesture tracking for arbitration.
+/// Source and lifetime metadata considered by [`GestureState`].
 ///
-/// SPEC-HAL-131A G.1: At most one active gesture per axis at any time.
-/// Higher priority gesture preempts lower priority on same axis.
+/// Priority depends only on source; lifetime is retained but not interpreted by
+/// the arbitration methods. This record supplies no session or capture proof.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InputGesture {
-    pub source:   GestureSource,
+    /// Declared source from which the fixed priority is derived.
+    pub source: GestureSource,
+
+    /// Declared lifetime; storing it does not automatically end a gesture.
     pub lifetime: GestureLifetime,
 }
 
 impl InputGesture {
-    /// Get priority (higher number = higher priority).
+    /// Maps Thumb/Trackpad/Wheel/Keyboard/Programmatic to 5/4/3/2/1.
     ///
-    /// SPEC-HAL-131A G.1 Priority Table:
-    /// 1. Thumb drag (priority 5)
-    /// 2. Touch/Trackpad (priority 4)
-    /// 3. Wheel (priority 3)
-    /// 4. Keyboard (priority 2)
-    /// 5. Programmatic (priority 1)
+    /// SPEC-HAL-131A G.1 uses larger values for strictly higher priority; the
+    /// lifetime field does not participate in this calculation.
     pub fn priority(&self) -> u8 {
         match self.source {
             GestureSource::Thumb => 5,
@@ -1174,19 +809,23 @@ impl InputGesture {
     }
 }
 
-/// Active gesture state for input arbitration.
+/// Per-axis accepted gesture metadata for local arbitration.
 ///
-/// SPEC-HAL-131A INV-GESTURE-1: At most one active gesture per axis.
-/// SPEC-HAL-131A INV-INPUT-PRIORITY-STRICT: Programmatic scroll MUST NOT preempt user gesture.
+/// SPEC-HAL-131A's priority rule is applied by [`try_start`](Self::try_start).
+/// Public field assignment bypasses that comparison. These records are not
+/// capture/session owners and do not dispatch, cancel or release actual input.
+/// `Default` and [`new`](Self::new) both start with neither axis occupied.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct GestureState {
-    /// Active gesture on horizontal axis
+    /// Optional horizontal occupant, including a possible Programmatic gesture.
     pub horizontal: Option<InputGesture>,
-    /// Active gesture on vertical axis
-    pub vertical:   Option<InputGesture>,
+
+    /// Optional vertical occupant, including a possible Programmatic gesture.
+    pub vertical: Option<InputGesture>,
 }
 
 impl GestureState {
+    /// Creates two unoccupied axes without starting an input session.
     pub const fn new() -> Self {
         Self {
             horizontal: None,
@@ -1194,16 +833,18 @@ impl GestureState {
         }
     }
 
-    /// Try to start a gesture. Returns per-axis acceptance.
+    /// Tries each requested axis independently and returns its acceptance result.
     ///
-    /// SPEC-HAL-131A INV-GESTURE-2: Higher priority preempts lower priority.
-    ///
-    /// Returns (accepted_horizontal, accepted_vertical) for explicit per-axis semantics.
-    /// No silent partial acceptance: caller knows exactly which axes were accepted.
+    /// An empty requested axis accepts the gesture. An occupied one accepts only
+    /// strictly higher priority, so equal priority is refused even for the same
+    /// source. Unrequested axes remain unchanged and report false; one-axis
+    /// acceptance does not imply the other. Lifetime is only stored metadata.
+    /// Replacing a record performs no capture cancellation or input routing.
     pub fn try_start(&mut self, gesture: InputGesture, horizontal: bool, vertical: bool) -> (bool, bool) {
         let mut accepted_h = false;
         let mut accepted_v = false;
 
+        // INV-GESTURE-2: Apply strict priority only to the requested horizontal axis.
         if horizontal {
             if let Some(active) = &self.horizontal {
                 if gesture.priority() > active.priority() {
@@ -1216,6 +857,7 @@ impl GestureState {
             }
         }
 
+        // INV-GESTURE-2: Apply the same rule independently to the requested vertical axis.
         if vertical {
             if let Some(active) = &self.vertical {
                 if gesture.priority() > active.priority() {
@@ -1231,31 +873,35 @@ impl GestureState {
         (accepted_h, accepted_v)
     }
 
-    /// End a gesture of the given source.
+    /// Clears every occupied axis whose source matches, regardless of lifetime.
+    ///
+    /// Both axes may be cleared. Other sources remain intact; no actual capture,
+    /// session or input owner is released by this metadata operation.
     pub fn end(&mut self, source: GestureSource) {
+        // Match the horizontal record independently of the vertical occupant.
         if matches!(self.horizontal, Some(g) if g.source == source) {
             self.horizontal = None;
         }
+
+        // Match the vertical record independently of the horizontal occupant.
         if matches!(self.vertical, Some(g) if g.source == source) {
             self.vertical = None;
         }
     }
 
-    /// Check if programmatic scroll is allowed per axis.
+    /// Reports whether each axis is empty or already occupied by Programmatic.
     ///
-    /// SPEC-HAL-131A INV-INPUT-PRIORITY-STRICT:
-    /// Programmatic requests MUST be deferred or rejected if any non-programmatic
-    /// gesture is active on that axis.
-    ///
-    /// Returns (horizontal_allowed, vertical_allowed).
+    /// INV-INPUT-PRIORITY-STRICT leaves actual deferral/rejection to the input owner.
+    /// This read-only query neither starts a gesture nor queues a request.
     pub fn allows_programmatic(&self) -> (bool, bool) {
-        // Programmatic is allowed if no gesture is active, or if the active gesture is also Programmatic
         let h = self.horizontal.map_or(true, |g| g.source == GestureSource::Programmatic);
         let v = self.vertical.map_or(true, |g| g.source == GestureSource::Programmatic);
         (h, v)
     }
 
-    /// Check if any user gesture is active.
+    /// Returns whether either axis is occupied, including Programmatic occupants.
+    ///
+    /// This does not establish a live physical gesture, capture or input session.
     pub fn has_active_gesture(&self) -> bool {
         self.horizontal.is_some() || self.vertical.is_some()
     }
