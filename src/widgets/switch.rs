@@ -1,6 +1,7 @@
-// SPEC-HAL-209: Switch / Toggle Widget
-// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
-// Semantic sibling of Checkbox. Binary state, continuous visual affordance (track + thumb).
+//! Binary Switch semantics with owned labels and retained track/thumb presentation.
+//!
+//! SPEC-HAL-209 owns state and emission; SPEC-HAL-208/208A own label placement.
+//! Appearance and Timeline samples do not own the binary value or input authority.
 
 use crate::{
     core::{
@@ -24,13 +25,24 @@ use crate::{
 // State & Events (SPEC-HAL-209 INV-A1: Binary State Only)
 // ============================================================================
 
-/// Switch state vector. Mirrors CheckboxState semantics exactly.
+/// Writable semantic values for one Switch, with Checkbox's binary-state semantics.
+///
+/// The default is OFF, enabled, unfocused and inactive. Focus and active are local
+/// mirrors, not framework domain focus/capture. External values are not validated
+/// or normalized by this data type.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwitchState {
-    pub on:       bool,
+    /// Persistent ON/OFF value, independent of animation progress and focus.
+    pub on: bool,
+
+    /// Interaction override; actual widget disable clears local focus and active state.
     pub disabled: bool,
-    pub focused:  bool,
-    pub active:   bool,
+
+    /// Local focus mirror, not authoritative framework FocusManager state.
+    pub focused: bool,
+
+    /// Transient active press, independent of the committed ON/OFF value.
+    pub active: bool,
 }
 
 impl Default for SwitchState {
@@ -44,20 +56,30 @@ impl Default for SwitchState {
     }
 }
 
-/// Semantic events — closed set, identical to Checkbox semantics.
+/// Closed Switch semantic events, sharing Checkbox's value and transient rules.
+///
+/// Every variant is ignored without mutation when the supplied state is disabled.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SwitchEvent {
+    /// Toggle ON/OFF and clear active state while preserving local focus.
     Activate,
+
+    /// Clear active state without changing the value or local focus.
     Cancel,
+
+    /// Set local focus without changing the value or active state.
     FocusGain,
+
+    /// Clear local focus and active state without changing the value.
     FocusLoss,
 }
 
-/// Pure reducer for Switch state.
+/// Apply one semantic event synchronously to the borrowed Switch state.
 ///
-/// Mutates `state` synchronously.
-/// Returns `Some(new_on)` only when `Activate` toggles `on`.
-/// Returns `None` otherwise.
+/// Enabled `Activate` toggles `on` and returns `Some(new_on)`. `None` may still
+/// accompany transient changes. Disabled state ignores every event, including
+/// externally inconsistent focus/active values, without normalization. No raw
+/// input, callback, binding, appearance or scheduling owner is added here.
 pub fn reduce_switch(state: &mut SwitchState, event: SwitchEvent) -> Option<bool> {
     // SPEC-HAL-209 INV-E1: Disabled is absolute
     if state.disabled {
@@ -90,51 +112,92 @@ pub fn reduce_switch(state: &mut SwitchState, event: SwitchEvent) -> Option<bool
 // Widget (SPEC-HAL-209 + SPEC-HAL-208)
 // ============================================================================
 
-/// Switch / Toggle widget.
+/// Horizontal owned-label placement in LTR flow order under SPEC-HAL-208A.
 ///
-/// Binary state with continuous visual affordance (track + thumb).
-/// Semantically identical to Checkbox — different visual language only.
-///
-/// SPEC-HAL-208 INV-A3: Label is owned directly by this widget.
-/// SPEC-HAL-209 INV-B1: State changes on admitted direct PrimaryDown, qualified Touch Tap or keyboard activation.
-/// SPEC-HAL-208A: which side of the indicator the owned label occupies.
+/// Defaults to [`Self::Trailing`]. No automatic RTL remapping is performed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum LabelSide {
     /// Label before the indicator in flow order (left in LTR).
     Leading,
+
     /// Label after the indicator in flow order (right in LTR). Default.
     #[default]
     Trailing,
 }
 
+/// Binary Switch with a moving track/thumb presentation and optional owned label.
+///
+/// SPEC-HAL-209 semantic events reduce first, then synchronously publish a value
+/// delta through the callback and optional FormBinder binding. Admitted direct
+/// primary Down, qualified Touch Tap and framework keyboard activation retain
+/// their existing input owners. Timeline progress changes presentation only.
+///
+/// The default is OFF and enabled, with fresh widget identity, no local focus or
+/// active press, no label, trailing label side and no instance appearance. The
+/// label is owned and painted by this control, not a child or sibling widget.
+/// Ordinary Theme presentation and explicit checked [`SwitchAppearance`] retain
+/// their distinct paint and framework-qualified focus adapters.
 pub struct Switch {
-    id:                   WidgetInternalId,
-    state:                SwitchState,
-    appearance:           Option<SwitchAppearance>,
-    /// SPEC-HAL-208 INV-A3: Owned label text. None = track-only.
-    label:                Option<String>,
+    /// Fresh per-widget identity, independent of the ON/OFF value.
+    id: WidgetInternalId,
+
+    /// Persistent value and local interaction mirrors.
+    state: SwitchState,
+
+    /// Optional checked construction-time palette for the authored rounded recipe.
+    appearance: Option<SwitchAppearance>,
+
+    /// Owned label under SPEC-HAL-208 INV-A3; `None` is track-only.
+    label: Option<String>,
+
     /// SPEC-HAL-208A INV-H1: which side of the track the label occupies.
-    label_side:           LabelSide,
-    /// Callback invoked when on/off state changes.
-    on_toggle_changed:    Option<Box<dyn FnMut(bool)>>,
-    /// SPEC-HAL-207: Binding key + writer for change store emission.
-    binding:              Option<(BindingKey, ChangeWriter)>,
+    label_side: LabelSide,
+
+    /// Synchronous semantic toggle callback, invoked before optional binding output.
+    on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
+
+    /// Interned binding key and existing writer for bool value deltas.
+    binding: Option<(BindingKey, ChangeWriter)>,
+
     /// Layout-computed bounds for hit-testing.
-    layout_bounds:        Size,
+    layout_bounds: Size,
+
     /// Natural indicator, gap and owned-label span, before allocation clipping.
     cached_content_width: f32,
-    hover_t:              f32,
-    hover_target:         f32,
-    hover_anim:           Option<TransitionHandle>,
-    hover_retiring:       Option<TransitionHandle>,
-    toggle_t:             f32,
-    toggle_target:        f32,
-    toggle_anim:          Option<TransitionHandle>,
-    toggle_retiring:      Option<TransitionHandle>,
+
+    /// Enabled-state presentation change awaiting ordinary Update paint invalidation.
+    paint_dirty: bool,
+
+    /// Published hover interpolation consumed by the painter.
+    hover_t: f32,
+
+    /// Requested endpoint of the hover presentation.
+    hover_target: f32,
+
+    /// Current Timeline-owned hover playback.
+    hover_anim: Option<TransitionHandle>,
+
+    /// Displaced hover playback retained until cancellation becomes available.
+    hover_retiring: Option<TransitionHandle>,
+
+    /// Published thumb-travel interpolation, never the semantic ON/OFF value.
+    toggle_t: f32,
+
+    /// Requested presentation endpoint for the current binary value.
+    toggle_target: f32,
+
+    /// Current Timeline-owned thumb-travel playback.
+    toggle_anim: Option<TransitionHandle>,
+
+    /// Displaced toggle playback retained until cancellation becomes available.
+    toggle_retiring: Option<TransitionHandle>,
 }
 
 impl Switch {
-    /// Create a new switch in the off state.
+    /// Create an OFF, enabled Switch with fresh widget identity and settled presentation.
+    ///
+    /// Uses [`SwitchState::default`], no label, trailing side, no instance
+    /// appearance, callback, binding or playback. [`Self::default`] uses this path.
     pub fn new() -> Self {
         Self {
             id:                   WidgetInternalId::new(),
@@ -146,6 +209,7 @@ impl Switch {
             binding:              None,
             layout_bounds:        Size::zero(),
             cached_content_width: 0.0,
+            paint_dirty:          false,
             hover_t:              0.0,
             hover_target:         0.0,
             hover_anim:           None,
@@ -157,7 +221,10 @@ impl Switch {
         }
     }
 
-    /// Create a switch with initial on/off state.
+    /// Create a Switch with the supplied initial ON/OFF value and matching visual endpoint.
+    ///
+    /// Widget identity is fresh; it is enabled, locally unfocused/inactive, with
+    /// no label, trailing side and no instance appearance, callback or binding.
     pub fn on(on: bool) -> Self {
         Self {
             id:                   WidgetInternalId::new(),
@@ -169,6 +236,7 @@ impl Switch {
             binding:              None,
             layout_bounds:        Size::zero(),
             cached_content_width: 0.0,
+            paint_dirty:          false,
             hover_t:              0.0,
             hover_target:         0.0,
             hover_anim:           None,
@@ -180,53 +248,84 @@ impl Switch {
         }
     }
 
-    /// Select a rounded track and thumb with checked colors for this Switch.
+    /// Select the checked construction-time palette for this instance's rounded recipe.
+    ///
+    /// The four authored colors replace only the admitted track/thumb paint
+    /// inputs. Dimensions, label side/baseline, hit region, state and cadence stay
+    /// with their existing owners. Explicit appearance retains the framework's
+    /// eligible full-control cue. With no override, Theme supplies its ordinary
+    /// stock Light/Dark capsule recipe and indicator-local cue qualification, or
+    /// the existing rectangular fallback for explicitly customized theme values.
     pub fn with_switch_appearance(mut self, appearance: SwitchAppearance) -> Self {
         self.appearance = Some(appearance);
         self
     }
 
-    /// SPEC-HAL-208: Set label (builder pattern).
+    /// Store an owned label and return this control for builder chaining.
+    ///
+    /// A present empty label is distinct from an absent label. The indicator and
+    /// owned label retain one control and hit region under SPEC-HAL-208/208A.
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self
     }
 
-    /// SPEC-HAL-208: Set or replace label via mutable reference.
+    /// Store or replace the owned label, including a present empty string.
+    ///
+    /// Stores text only; does not itself request layout or schedule a frame.
     pub fn set_label(&mut self, text: impl Into<String>) {
         self.label = Some(text.into());
     }
 
-    /// SPEC-HAL-208A: Set label side (builder pattern). Default is Trailing.
+    /// Store the label side and return this control; the default is trailing.
+    ///
+    /// Uses LTR flow order without automatic RTL remapping; label ownership and
+    /// the unified hit region are unchanged.
     pub fn with_label_side(mut self, side: LabelSide) -> Self {
         self.label_side = side;
         self
     }
 
-    /// SPEC-HAL-208A: Set label side via mutable reference.
+    /// Store the label's LTR side without independently admitting layout or a frame.
     pub fn set_label_side(&mut self, side: LabelSide) {
         self.label_side = side;
     }
 
-    /// Set disabled state.
+    /// Change disabled state without changing ON/OFF or emitting a value delta.
+    ///
+    /// Actual disable immediately clears only local focus/active state; enable
+    /// does not restore it. Every real change queues ordinary Update paint
+    /// invalidation, while an equal request is a no-op. Framework domain focus,
+    /// capture and existing animation custody remain unchanged.
     pub fn set_disabled(&mut self, disabled: bool) {
+        if self.state.disabled == disabled {
+            return;
+        }
+
         self.state.disabled = disabled;
+
         if disabled {
+            self.state.focused = false;
             self.state.active = false;
         }
+
+        self.paint_dirty = true;
     }
 
-    /// Get current on/off state.
+    /// Return the current persistent ON/OFF value.
     pub fn is_on(&self) -> bool {
         self.state.on
     }
 
-    /// Get current disabled state.
+    /// Return the current local disabled flag.
     pub fn is_disabled(&self) -> bool {
         self.state.disabled
     }
 
-    /// Set the toggle changed callback (builder pattern).
+    /// Replace the synchronous toggle callback and return this control.
+    ///
+    /// A semantic value delta invokes it with the new ON/OFF value before optional
+    /// binding output. Focus, cancellation and disable setters do not invoke it.
     pub fn on_toggle_changed<F>(mut self, callback: F) -> Self
     where
         F: FnMut(bool) + 'static,
@@ -235,7 +334,9 @@ impl Switch {
         self
     }
 
-    /// Set callback via mutable reference.
+    /// Replace the callback used for synchronous semantic toggle deltas.
+    ///
+    /// Uses the same timing and value as [`Self::on_toggle_changed`].
     pub fn set_on_toggle_changed<F>(&mut self, callback: F)
     where
         F: FnMut(bool) + 'static,
@@ -243,16 +344,21 @@ impl Switch {
         self.on_toggle_changed = Some(Box::new(callback));
     }
 
-    /// SPEC-HAL-207 INV-F1: Configure binding for change store emission.
+    /// Replace the optional value binding using the existing change writer.
+    ///
+    /// Interns `key` with `writer`; a semantic toggle writes the new bool after the
+    /// callback. Installing the binding does not emit the current value.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
     }
 
-    /// Process a semantic event through the reducer.
+    /// Reduce one semantic event, then publish an actual ON/OFF delta.
     ///
-    /// Returns `Some(new_on)` only when `Activate` toggles state.
-    /// Invokes callback and emits binding when state changes.
+    /// Enabled `Activate` returns `Some(new_on)` and synchronously invokes the
+    /// callback before optional binding output. `None` may still accompany local
+    /// transient changes; disabled events are ignored. This method does not itself
+    /// start playback or invalidate retained paint.
     pub fn on_semantic_event(&mut self, event: SwitchEvent) -> Option<bool> {
         let result = reduce_switch(&mut self.state, event);
 
@@ -260,6 +366,7 @@ impl Switch {
             if let Some(callback) = &mut self.on_toggle_changed {
                 callback(new_on);
             }
+
             // SPEC-HAL-209 INV-F1: Emit via ChangeWriter::set_bool
             if let Some((key, writer)) = &self.binding {
                 writer.set_bool(*key, new_on);
@@ -269,17 +376,19 @@ impl Switch {
         result
     }
 
-    /// Get immutable reference to state.
+    /// Borrow semantic values, including local mirrors rather than domain focus/capture.
     pub fn state(&self) -> &SwitchState {
         &self.state
     }
 
     fn animate_hover(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
         self.hover_target = target;
+
         if cx.has_animation() {
             for handle in [self.hover_retiring.take(), self.hover_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
+
             self.hover_anim = cx.start_animation(Animation {
                 from: self.hover_t,
                 to: target,
@@ -290,6 +399,7 @@ impl Switch {
             // Retain cancellation ownership until Update has the capability.
             self.hover_retiring = Some(handle);
         }
+
         if self.hover_anim.is_none() && self.hover_t != target {
             self.hover_t = target;
             cx.invalidate_paint();
@@ -299,10 +409,12 @@ impl Switch {
     fn animate_toggle(&mut self, cx: &mut EventContext, on: bool) {
         let target = if on { 1.0 } else { 0.0 };
         self.toggle_target = target;
+
         if cx.has_animation() {
             for handle in [self.toggle_retiring.take(), self.toggle_anim.take()].into_iter().flatten() {
                 cx.cancel_animation(handle);
             }
+
             self.toggle_anim = cx.start_animation(Animation {
                 from:     self.toggle_t,
                 to:       target,
@@ -312,15 +424,18 @@ impl Switch {
         } else if let Some(handle) = self.toggle_anim.take() {
             self.toggle_retiring = Some(handle);
         }
+
         if self.toggle_anim.is_none() && self.toggle_t != target {
             self.toggle_t = target;
         }
+
         // The semantic endpoint also selects the thumb color at the start sample.
         cx.invalidate_paint();
     }
 
     fn paint_rounded_indicator(&self, cx: &mut PaintContext, track: RectF, appearance: SwitchAppearance) {
         let extent = track.width.min(track.height);
+
         if extent <= 0.0
             || ![track.x, track.y, track.width, track.height, track.right(), track.bottom()]
                 .into_iter()
@@ -334,6 +449,7 @@ impl Switch {
         } else {
             (appearance.off_track(), appearance.off_thumb())
         };
+
         let (track_color, thumb_color) = if self.state.disabled {
             (
                 track_color.lerp(cx.theme.colors.surfaces.content, 0.5).with_alpha(track_color.a),
@@ -343,6 +459,7 @@ impl Switch {
             let lift = 0.08 * self.hover_t.clamp(0.0, 1.0);
             (track_color.lighten(lift), thumb_color.lighten(lift))
         };
+
         cx.scene
             .push_rounded_rect(track, track_color, RoundedCorners::uniform(extent * 0.5), LAYER_CONTENT, cx.scene_key);
 
@@ -358,11 +475,14 @@ impl Switch {
         let scale = cx.scale_factor;
         let inset = snap_to_physical(geometry.thumb_inset, scale);
         let diameter = snap_to_physical(geometry.thumb_diameter, scale);
+
         if !inset.is_finite() || !diameter.is_finite() {
             return None;
         }
+
         let inset = inset.clamp(0.0, extent * 0.5);
         let diameter = diameter.min(extent - 2.0 * inset);
+
         if diameter <= 0.0 {
             return None;
         }
@@ -370,20 +490,24 @@ impl Switch {
         let left = track.x + inset;
         let travel = (track.width - 2.0 * inset - diameter).max(0.0);
         let x = snap_to_physical(left + travel * self.toggle_t.clamp(0.0, 1.0), scale).clamp(left, left + travel);
+
         x.is_finite()
             .then(|| RectF::new(x, track.y + (track.height - diameter) * 0.5, diameter, diameter))
     }
 
     fn paint_stock_indicator(&self, cx: &mut PaintContext, track: RectF, recipe: SliderTrackRecipe) {
         let extent = track.width.min(track.height);
+
         if extent <= 0.0 || !extent.is_finite() {
             return;
         }
+
         let theme = cx.theme;
         let radius = extent * 0.5;
         let corners = RoundedCorners::uniform(radius);
         let pixel = cx.one_px();
         let (edge, face) = theme.switch_track_recipe(self.state.on, self.hover_t.clamp(0.0, 1.0), self.state.disabled);
+
         cx.scene.push_rounded_rect(track, edge, corners, LAYER_CONTENT, cx.scene_key);
         if extent > 2.0 * pixel {
             cx.scene.push_gradient_rect(
@@ -394,6 +518,7 @@ impl Switch {
                 None,
             );
         }
+
         if let Some(thumb) = self.rounded_thumb(cx, track) {
             let (offset, blur, color) = theme.control_contact_shadow();
             let fill = if self.state.disabled {
@@ -401,11 +526,13 @@ impl Switch {
             } else {
                 recipe.thumb
             };
+
             cx.scene.begin_clip(track, Some(corners));
             cx.paint_drop_shadow_spread(thumb, thumb.height * 0.5, offset, 0.0, blur, color, LAYER_CONTENT + 2);
             paint_track_thumb_with_edge(cx, thumb, fill, recipe.thumb_edge, self.state.active && !self.state.disabled, false, LAYER_CONTENT + 3);
             cx.scene.end_clip();
         }
+
         if !self.state.disabled && cx.has_focus_cue() && !cx.has_capture() && theme.ordinary_control_focus() {
             cx.paint_control_focus(track, radius, f32::INFINITY, false, LAYER_CONTENT + 5);
         }
@@ -422,6 +549,7 @@ impl WidgetDowncast for Switch {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -440,13 +568,16 @@ impl Widget for Switch {
         } else {
             track_width
         };
+
         self.cached_content_width = content_width;
         let width = content_width.min(constraints.max_width);
 
         // Height = control_height for consistent alignment with TextField/SpinBox/etc.
         let height = cx.theme.geometry.text_field.height;
         let height = height.clamp(constraints.min_height, constraints.max_height);
+
         self.layout_bounds = Size::new(width, height);
+
         LayoutResult::fit(self.layout_bounds)
     }
 
@@ -570,6 +701,7 @@ impl Widget for Switch {
                 if !matches!(pe.pointer_type, PointerType::Mouse | PointerType::Pen) {
                     return false;
                 }
+
                 // SPEC-HAL-209 INV-C3: Full-area hit testing (track + label)
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0 && local_x <= self.layout_bounds.width && local_y >= 0.0 && local_y <= self.layout_bounds.height;
@@ -584,6 +716,7 @@ impl Widget for Switch {
                         if let Some(new_on) = self.on_semantic_event(SwitchEvent::Activate) {
                             self.animate_toggle(cx, new_on);
                         }
+
                         self.state.active = true;
                         cx.capture_pointer(PointerButton::Primary);
                         true
@@ -596,6 +729,7 @@ impl Widget for Switch {
                         if pe.button != Some(PointerButton::Primary) || !cx.has_pointer_capture() {
                             return false;
                         }
+
                         self.on_semantic_event(SwitchEvent::Cancel);
                         true
                     }
@@ -635,10 +769,15 @@ impl Widget for Switch {
             self.animate_toggle(cx, value);
             cx.invalidate_paint();
         }
+
         true
     }
 
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        if std::mem::take(&mut self.paint_dirty) {
+            cx.invalidate_paint();
+        }
+
         for retiring in [&mut self.hover_retiring, &mut self.toggle_retiring] {
             if let Some(handle) = *retiring {
                 match cx.sample_animation::<f32>(handle) {
@@ -657,6 +796,7 @@ impl Widget for Switch {
         let previous = (self.hover_t, self.toggle_t);
         let endpoint = if self.state.on { 1.0 } else { 0.0 };
         let semantic_changed = self.toggle_target != endpoint;
+
         if semantic_changed {
             if let Some(handle) = self.toggle_anim.take() {
                 match cx.sample_animation::<f32>(handle) {
@@ -667,6 +807,7 @@ impl Widget for Switch {
                     None => self.toggle_retiring = Some(handle),
                 }
             }
+
             self.toggle_target = endpoint;
             self.toggle_t = endpoint;
         }
@@ -696,6 +837,7 @@ impl Widget for Switch {
                 }
             };
         }
+
         self.toggle_t = if let Some(handle) = self.toggle_anim {
             match cx.sample_animation::<f32>(handle) {
                 Some(AnimationSample::Active(value)) => value,
@@ -719,6 +861,7 @@ impl Widget for Switch {
         } else {
             endpoint
         };
+
         if semantic_changed || previous != (self.hover_t, self.toggle_t) {
             cx.invalidate_paint();
         }
@@ -726,7 +869,9 @@ impl Widget for Switch {
 
     fn needs_update(&self) -> bool {
         let endpoint = if self.state.on { 1.0 } else { 0.0 };
-        self.hover_anim.is_some()
+
+        self.paint_dirty
+            || self.hover_anim.is_some()
             || self.hover_retiring.is_some()
             || self.toggle_anim.is_some()
             || self.toggle_retiring.is_some()
@@ -752,6 +897,7 @@ impl Widget for Switch {
 
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         let result = self.on_semantic_event(SwitchEvent::Activate);
+
         if let Some(new_on) = result {
             self.animate_toggle(cx, new_on);
         }
@@ -761,6 +907,7 @@ impl Widget for Switch {
         if self.state.disabled {
             return;
         }
+
         self.animate_hover(cx, 1.0, Easing::EaseOut);
     }
 
@@ -769,6 +916,7 @@ impl Widget for Switch {
     }
 
     fn on_mount(&mut self) {
+        self.paint_dirty = false;
         self.hover_t = 0.0;
         self.hover_target = 0.0;
         self.hover_anim = None;
@@ -1311,11 +1459,31 @@ mod tests {
         pointer.kind = PointerEventKind::TripleClick;
         assert!(control.handle_event(&mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
         assert!(control.is_on() && control.state.active);
+        assert!(control.state.focused);
+        let value_before_disable = control.is_on();
+        let output_before_disable = notifications.borrow().clone();
+
         control.set_disabled(true);
         assert!(control.is_on() && !control.state.active);
+        assert!(!control.state.focused);
+        assert_eq!(control.is_on(), value_before_disable);
+        assert_eq!(*notifications.borrow(), output_before_disable);
+        let disabled = control.state.clone();
+        control.set_disabled(true);
+        assert_eq!(control.state, disabled);
+        assert_eq!(*notifications.borrow(), output_before_disable);
+
         pointer.kind = PointerEventKind::Down;
         assert!(!control.handle_event(&mut cx, &Event::Pointer(pointer.clone()), EventPhase::Target));
         control.set_disabled(false);
+        assert!(!control.state.focused && !control.state.active);
+        assert_eq!(control.is_on(), value_before_disable);
+        assert_eq!(*notifications.borrow(), output_before_disable);
+        let enabled = control.state.clone();
+        control.set_disabled(false);
+        assert_eq!(control.state, enabled);
+        assert_eq!(*notifications.borrow(), output_before_disable);
+
         assert!(control.handle_event(&mut cx, &Event::Pointer(pointer), EventPhase::Target));
         assert!(!control.is_on() && control.state.active);
         assert_eq!(*notifications.borrow(), [true, false, true, false]);
@@ -1635,6 +1803,61 @@ mod tests {
         assert_eq!(calls.get(), 10);
         assert_eq!(take_binding(&mut binder), None);
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+
+        // Local state clears immediately; ordinary Update republishes settled paint.
+        let steady_state = switch(&tree, node).state.clone();
+        let steady_presentation = presentation(&tree);
+
+        for (disabled, ink) in [(true, theme.colors.typography.muted), (false, theme.colors.typography.primary)] {
+            let before = harness.local_fragment(owner).unwrap();
+            switch_mut(&mut tree, node).set_disabled(disabled);
+            let mut expected = steady_state.clone();
+            expected.disabled = disabled;
+            expected.focused = false;
+            expected.active = false;
+            assert_eq!(switch(&tree, node).state, expected);
+            assert_eq!(presentation(&tree), steady_presentation);
+            assert!(switch(&tree, node).needs_update());
+            assert!(!switch(&tree, node).needs_animation());
+            assert!(!tree.node(node).unwrap().dirty_paint);
+
+            let changed = frame(&mut tree, &mut harness, &mut text, &domains);
+            assert!(changed.scene_built && changed.visual_changed && !changed.needs_next_frame);
+            assert!(!switch(&tree, node).needs_update() && !switch(&tree, node).needs_animation());
+            let fragment = harness.local_fragment(owner).unwrap();
+            assert!(!Arc::ptr_eq(&before, &fragment));
+            assert_eq!(primitive_geometry(&fragment), initial);
+            let label_ink = fragment
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Text(label) => Some(label.color),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(label_ink, crate::core::scene::Color::from(ink));
+            assert_eq!(geometry(&tree), bounds);
+            let current_hit = tree.hit_test(bounds[1].2.x + 1.0, bounds[1].2.y + 1.0).unwrap();
+            assert_eq!((current_hit.widget_id, current_hit.local_pos, current_hit.absolute_bounds), (hit.widget_id, hit.local_pos, hit.absolute_bounds));
+            assert_eq!(switch(&tree, node).state, expected);
+            assert_eq!(presentation(&tree), steady_presentation);
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+            assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
+            assert!(!tree.node(node).unwrap().dirty_layout);
+            assert_eq!(calls.get(), 10);
+            assert_eq!(take_binding(&mut binder), None);
+
+            switch_mut(&mut tree, node).set_disabled(disabled);
+            assert!(!switch(&tree, node).needs_update());
+            assert_eq!(switch(&tree, node).state, expected);
+            let quiet = frame(&mut tree, &mut harness, &mut text, &domains);
+            assert!(!quiet.scene_built && !quiet.visual_changed && !quiet.needs_next_frame);
+            assert!(Arc::ptr_eq(&fragment, &harness.local_fragment(owner).unwrap()));
+            assert!(Arc::ptr_eq(&peer_fragment, &harness.local_fragment(peer_id).unwrap()));
+            assert!(Arc::ptr_eq(&root_fragment, &harness.local_fragment(root_id).unwrap()));
+            assert_eq!(calls.get(), 10);
+            assert_eq!(take_binding(&mut binder), None);
+        }
 
         // Local lifecycle reset is distinct from native App's owner cancellation on teardown.
         let value = switch_mut(&mut tree, node);

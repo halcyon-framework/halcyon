@@ -37,17 +37,33 @@ pub enum ButtonMaterialPolicy {
     SdfV3,
 }
 
-/// Checked colors for an instance's rounded Switch track and thumb (HAL-012).
+/// Immutable checked palette for one Switch's authored rounded track and thumb.
+///
+/// HAL-012 admits four stored linear RGBA colors for OFF/ON presentation. This
+/// value owns paint inputs, not geometry, theme publication, input/state, cadence
+/// or lifecycle. Construction validates every component without converting or
+/// normalizing the supplied colors.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwitchAppearance {
+    /// Authored track color selected by the actual OFF value.
     off_track: Color,
-    on_track:  Color,
+
+    /// Authored track color selected by the actual ON value.
+    on_track: Color,
+
+    /// Authored thumb color selected by the actual OFF value.
     off_thumb: Color,
-    on_thumb:  Color,
+
+    /// Authored thumb color selected by the actual ON value.
+    on_thumb: Color,
 }
 
+/// Failure to construct a checked Switch palette from the supplied colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SwitchAppearanceError {
+    /// At least one linear R/G/B/A component is nonfinite or outside inclusive `0..=1`.
+    ///
+    /// The error carries no per-color or per-channel payload.
     InvalidColor,
 }
 
@@ -60,10 +76,20 @@ impl std::fmt::Display for SwitchAppearanceError {
 impl std::error::Error for SwitchAppearanceError {}
 
 impl SwitchAppearance {
+    /// Retain the supplied OFF/ON track and thumb colors after checked validation.
+    ///
+    /// Every existing linear R/G/B/A component must be finite and in inclusive
+    /// `0..=1`. Values are stored unchanged: no clamping, normalization or color-space
+    /// conversion occurs here.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SwitchAppearanceError::InvalidColor`] if any component fails.
     pub fn try_new(off_track: Color, on_track: Color, off_thumb: Color, on_thumb: Color) -> Result<Self, SwitchAppearanceError> {
         if ![off_track, on_track, off_thumb, on_thumb].into_iter().all(valid_color) {
             return Err(SwitchAppearanceError::InvalidColor);
         }
+
         Ok(Self {
             off_track,
             on_track,
@@ -72,18 +98,22 @@ impl SwitchAppearance {
         })
     }
 
+    /// Return a copy of the stored OFF track color.
     pub const fn off_track(&self) -> Color {
         self.off_track
     }
 
+    /// Return a copy of the stored ON track color.
     pub const fn on_track(&self) -> Color {
         self.on_track
     }
 
+    /// Return a copy of the stored OFF thumb color.
     pub const fn off_thumb(&self) -> Color {
         self.off_thumb
     }
 
+    /// Return a copy of the stored ON thumb color.
     pub const fn on_thumb(&self) -> Color {
         self.on_thumb
     }
