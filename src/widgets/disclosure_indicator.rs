@@ -1,21 +1,14 @@
-// SPEC-HAL-224: DisclosureIndicator — Passive Visual Primitive
-// Renders an expand/collapse indicator reflecting externally provided state.
-// Strictly visual. No state ownership, no interaction, no layout authority.
-//
-// INV-A1: No state ownership — expanded flag is an explicit input.
-// INV-A2: No control authority — caller owns all semantics.
-// INV-B1: Non-interactive — no pointer, keyboard, or focus handling.
-// INV-B2: No implicit actions — paint output only.
-// INV-C1: Deterministic visual mapping — identical inputs produce identical output.
-// INV-C2: Theme-driven — color and size resolved from PaintContext theme.
-// INV-C3: No animation state — visual is immediate from inputs.
-// INV-D1: Always embedded — no standalone widget, no layout authority.
-// INV-D2: Caller provides bounding rect — no intrinsic size computation.
-// INV-E1: Deterministic — pure function of (rect, expanded, layer, theme).
-// INV-E2: Zero allocation steady state — no stored allocations across frames.
-// INV-E3: Invariant supremacy — these constraints override convenience.
-//
-// No references to MenuSurface, MenuItem, TreeView, ComboBox, DropdownMenu.
+//! Passive disclosure painting from explicit caller-provided geometry and state.
+//!
+//! [`paint_disclosure_indicator`] appends a one- or two-bar visual to the current
+//! scene. It owns no input, topology, layout, retained expansion or animation state;
+//! the caller supplies the rectangle, expanded projection and layer. Theme icon
+//! color and the scene's scale factor participate in the current paint output.
+//!
+//! SPEC-HAL-224 is binding for this passive primitive. The installed recipe uses
+//! fixed logical bar metrics, rather than the theme-provided geometry required by
+//! its INV-C2. This existing difference does not change that requirement or imply
+//! full conformance. The separate retained interactive toggle has its own owner.
 
 use crate::core::{
     math::{RectF, snap_to_physical},
@@ -23,22 +16,36 @@ use crate::core::{
     widget::PaintContext,
 };
 
+// Maximum logical length of each vertical bar before available-extent capping.
 const BAR_LENGTH: f32 = 7.0;
+
+// Maximum logical bar width before the same per-bar capping.
 const BAR_THICKNESS: f32 = 1.5;
+
+// Fixed logical gap between the collapsed pair, independent of available extent.
 const BAR_GAP: f32 = 3.0;
+
+// Logical corner radius passed to the existing rounded-rectangle primitive.
 const BAR_RADIUS: f32 = 0.5;
 
-/// Paint a disclosure indicator centered within the given rect.
+/// Paints a passive disclosure visual around the snapped center of `rect`.
 ///
-/// - `expanded = false`: two vertical bars (collapsed).
-/// - `expanded = true`: one centered vertical bar (expanded).
+/// `expanded = false` emits two vertical bars; `expanded = true` emits one.
+/// Each bar uses `cx.theme.colors.icons.primary` and the caller's `layer`.
+/// Rectangle coordinates and fixed metrics are logical; the current scene scale
+/// projects the center and each bar onto the physical grid.
 ///
-/// The indicator uses the same one/two-bar affordance language as dropdown controls,
-/// rotated for section disclosure. Caller controls positioning via rect.
-/// Color is `theme.colors.icons.primary`. Layer is caller-specified.
+/// A nonpositive available extent emits nothing. Each bar's length is capped at
+/// 7 logical units and width at 1.5, additionally capped by the smaller rectangle
+/// extent. The collapsed gap remains 3 and the corner radius 0.5. Per-bar capping
+/// does not guarantee that the whole two-bar cluster fits every positive rect.
+///
+/// This function only appends paint primitives. It performs no hit testing,
+/// callback, expansion mutation, animation sampling or layout negotiation.
 pub fn paint_disclosure_indicator(cx: &mut PaintContext, rect: RectF, expanded: bool, layer: u32) {
     let color = cx.theme.colors.icons.primary;
     let available = rect.width.min(rect.height).max(0.0);
+
     if available <= 0.0 {
         return;
     }
@@ -50,6 +57,7 @@ pub fn paint_disclosure_indicator(cx: &mut PaintContext, rect: RectF, expanded: 
     let cy0 = snap_to_physical(rect.y + rect.height * 0.5, sf);
     let radius = RoundedCorners::uniform(BAR_RADIUS);
 
+    // Both states share the same per-bar projection and caller-owned layer.
     let paint_bar = |cx: &mut PaintContext, x: f32, y: f32| {
         let bar_rect = RectF::new(x, y, bar_width, bar_height).snap_to_physical_pixels(sf);
         cx.scene.push_rounded_rect(bar_rect, color, radius, layer, None);
