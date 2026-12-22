@@ -1,103 +1,112 @@
-// SPEC-HAL-086 Stage 1: Unified Scroll Container Model
-// SPEC-HAL-086 Stage 3: Dual-offset state machine (target vs visual)
-// SPEC-HAL-086 Stage 4: Unified scroll input pipeline (wheel + drag)
-// SPEC-HAL-086 Stage 6: Frame-driven drag visual updates
-// SPEC-HAL-086 Stage 12: Both modes use smoothing (different lerp factors)
-//
-// Core scroll state container used by all scrollable widgets.
-// Decouples scroll logic from widget implementation.
-//
-// Visual Update Pipeline (Stage 12):
-// - Wheel input: updates target_offset via scroll_by()
-// - Drag input: push_drag_raw_*() sets absolute scroll position to target
-// - Frame loop calls update_visual() every frame
-// - Normal mode: visual smoothly interpolates toward target (NORMAL_LERP = 0.25)
-// - Drag mode: visual smoothly interpolates toward target (DRAG_LERP = 0.5)
-//
-// Stage 12 insight: Both wheel and drag go through frame-driven smoothing.
-// This decouples visual updates from input event frequency, ensuring smooth
-// motion regardless of PointerMove rate. Drag uses a snappier lerp factor
-// for responsive thumb tracking while still getting frame-rate interpolation.
+//! Scroll offsets and explicit shared coordinates for scroll hosts.
+//!
+//! [`ScrollContainer`] separates a target offset from its visual projection.
+//! [`ScrollContainer::update_visual`] applies fixed per-call interpolation in
+//! Update, not Paint; neither its time argument nor the stored compatibility
+//! smoothing factor changes that calculation. Legacy pending drag samples are
+//! separate storage and are not consumed by that update.
+//!
+//! Native `ScrollArea` direct-user input has its own settlement path under
+//! SPEC-HAL-086 §16; this helper does not require every scroll source to retain
+//! an interpolation tail. Canonical scroll state, input arbitration, layout
+//! anchoring and scheduling remain with their existing host owners.
+//!
+//! [`HorizontalScrollLink`] and [`VerticalScrollLink`] share scalar values.
+//! Hosts explicitly publish, read and, where attached for retention, restore
+//! those values; the links provide no reactive subscription or frame request.
+
+use std::{cell::Cell, rc::Rc};
 
 use crate::core::math::Size;
 
-/// SPEC-HAL-086 Stage 4: Scroll input mode determines smoothing behavior.
+/// Selects the fixed interpolation factor used by [`ScrollContainer::update_visual`].
 ///
-/// - `Normal`: Wheel/programmatic scroll uses exponential smoothing
-/// - `Drag`: Scrollbar thumb drag bypasses smoothing for pixel-perfect tracking
+/// This local mode does not acquire capture or arbitrate input. Normal and Drag
+/// both interpolate; Drag also keeps [`ScrollContainer::needs_animation`] true.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScrollInputMode {
+    /// Default mode: each visual update advances 0.25 of the remaining offset.
     #[default]
     Normal,
+
+    /// Drag mode: each visual update advances 0.5 of the remaining offset.
     Drag,
 }
 
-/// Unified scroll container state.
+/// Target and visual scroll offsets with caller-supplied content and viewport sizes.
 ///
-/// All scrollable widgets own a `ScrollContainer` to manage:
-/// - content_size: total size of scrollable content
-/// - viewport_size: visible viewport dimensions
-/// - scroll_offset_target: logical scroll position (precise, clamped)
-/// - scroll_offset_visual: smoothed scroll position (for rendering)
+/// Size setters store their inputs without revalidating offsets. Target setters
+/// clamp against [`max_scroll`](Self::max_scroll), while explicit jump, resize
+/// clamp and visual-update operations decide when the visual offset changes.
+/// [`sync_visual_to_target`](Self::sync_visual_to_target) copies without clamping.
 ///
-/// SPEC-HAL-086 Stage 3: Separates target (logic) from visual (rendering).
-/// The target offset is the true scroll position after user input.
-/// The visual offset smoothly interpolates toward target for animation.
-///
-/// SPEC-HAL-086 Stage 4: Unified input pipeline. All scroll sources go through
-/// target_offset -> smoothing/integration -> visual_offset. The input_mode
-/// determines whether smoothing is applied (Normal) or bypassed (Drag).
+/// SPEC-HAL-086's target/visual distinction is local state, not an output receipt.
+/// The owning host retains canonical scroll state, effective slack and anchoring
+/// under SPEC-HAL-131A/352, as well as native input settlement and frame scheduling.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollContainer {
-    /// Total size of the scrollable content
-    pub content_size:     Size,
-    /// Size of the visible viewport
-    pub viewport_size:    Size,
-    /// Target scroll offset (logical, clamped). Always in range [0, max_scroll]
+    /// Stored content extent; direct writes do not validate or clamp offsets.
+    pub content_size: Size,
+
+    /// Stored viewport extent; direct writes do not validate or clamp offsets.
+    pub viewport_size: Size,
+
+    /// Target coordinate, revalidated only by the explicit clamping operations.
     scroll_offset_target: (f32, f32),
-    /// Visual scroll offset (smoothed for rendering)
+
+    /// Visual projection, separate from the target and any presentation receipt.
     scroll_offset_visual: (f32, f32),
-    /// Smoothing factor for visual interpolation (0.0 = no smoothing, 1.0 = instant)
+
+    /// Stored compatibility setting, initially 0.25.
+    ///
+    /// [`update_visual`](Self::update_visual) does not read this field; changing it
+    /// does not alter that method's fixed 0.25/0.5 interpolation factors.
     pub smoothing_factor: f32,
-    /// SPEC-HAL-086 Stage 4: Current input mode (Normal = smooth, Drag = instant)
-    input_mode:           ScrollInputMode,
-    /// SPEC-HAL-086 Stage 7: Pending drag scroll position (X axis).
-    /// Set by PointerMove during drag, consumed by update_visual().
-    /// None = no pending update, Some(x) = scroll to this X position.
-    drag_pending_x:       Option<f32>,
-    /// SPEC-HAL-086 Stage 7: Pending drag scroll position (Y axis).
-    drag_pending_y:       Option<f32>,
-    /// SPEC-HAL-086 Stage 8: Low-pass filter alpha for drag input samples.
-    /// 0.0 = frozen (no movement), 1.0 = no filtering (raw samples pass through).
-    /// Default 0.35 provides mild smoothing similar to wheel scrolling feel.
-    drag_input_alpha:     f32,
-    /// SPEC-HAL-086 Stage 12: Whether we've had active drag input this session.
-    /// Used to clear pending state on end_drag().
-    has_drag_raw:         bool,
-    /// SPEC-HAL-268: Force needs_animation to return true (proximity scroll active)
-    force_animate:        bool,
+
+    /// Local interpolation mode; this field grants no input or capture authority.
+    input_mode: ScrollInputMode,
+
+    /// Legacy filtered X sample storage; visual updates do not consume it.
+    drag_pending_x: Option<f32>,
+
+    /// Legacy filtered Y sample storage; visual updates do not consume it.
+    drag_pending_y: Option<f32>,
+
+    /// Filter coefficient for pending samples, independent of visual interpolation.
+    drag_input_alpha: f32,
+
+    /// Legacy flag initialized and reset to false; current methods never set it true.
+    has_drag_raw: bool,
+
+    /// Additional demand bit read by needs_animation; setting it schedules nothing.
+    force_animate: bool,
 }
 
 impl Default for ScrollContainer {
+    /// Returns the same zero-sized, Normal-mode state as [`ScrollContainer::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Lerp factor for wheel/programmatic scroll (Normal mode)
+/// Fraction of remaining distance applied by each Normal-mode visual update.
 const NORMAL_LERP: f32 = 0.25;
-/// Lerp factor for drag scroll (snappier to track thumb)
+
+/// Fraction of remaining distance applied by each Drag-mode visual update.
 const DRAG_LERP: f32 = 0.5;
 
 impl ScrollContainer {
-    /// Default smoothing factor for scroll animation
+    /// Initial compatibility-field value, not the visual updater's configuration.
     const DEFAULT_SMOOTHING: f32 = 0.25;
 
-    /// SPEC-HAL-086 Stage 8: Default alpha for drag input low-pass filter.
-    /// 0.35 provides mild smoothing that makes drag feel similar to wheel.
+    /// Initial coefficient for the legacy pending-sample filter.
     const DEFAULT_DRAG_INPUT_ALPHA: f32 = 0.35;
 
-    /// Create a new scroll container with zero sizes and offset.
+    /// Creates zero content, viewport, target and visual offsets in Normal mode.
+    ///
+    /// The stored smoothing setting is 0.25 and pending-sample alpha is 0.35;
+    /// pending samples are absent and both legacy-raw and force-animation flags
+    /// are false. Construction does not request layout, input or a frame.
     pub const fn new() -> Self {
         Self {
             content_size:         Size::zero(),
@@ -114,120 +123,121 @@ impl ScrollContainer {
         }
     }
 
-    /// Set the content size (total scrollable area).
+    /// Stores the content extent without validation or offset clamping.
+    ///
+    /// Use [`clamp_offsets_on_resize`](Self::clamp_offsets_on_resize) when both
+    /// target and visual coordinates must immediately fit the resulting bounds.
     pub fn set_content_size(&mut self, size: Size) {
         self.content_size = size;
     }
 
-    /// Set the viewport size (visible area).
+    /// Stores the viewport extent without validation or offset clamping.
+    ///
+    /// Use [`clamp_offsets_on_resize`](Self::clamp_offsets_on_resize) when both
+    /// target and visual coordinates must immediately fit the resulting bounds.
     pub fn set_viewport_size(&mut self, size: Size) {
         self.viewport_size = size;
     }
 
-    /// Clamp both target and visual offsets to current valid range.
+    /// Immediately clamps both target and visual components to current bounds.
     ///
-    /// Stage 2.5: Scroll Metrics Revalidation on Resize.
-    ///
-    /// This method is specifically for resize scenarios where:
-    /// - Viewport or content size has changed
-    /// - max_scroll may have decreased
-    /// - Both target and visual offsets may now exceed the valid range
-    ///
-    /// Unlike update_visual() which lerps visual toward target, this method
-    /// clamps visual immediately. This prevents the scrollbar from showing
-    /// an invalid position until the next frame update.
-    ///
-    /// Call this after setting new viewport/content sizes when scroll
-    /// position must be validated immediately (before paint).
+    /// Call after size changes when resize revalidation is required before paint.
+    /// This does not interpolate, change input mode or clear pending samples.
     #[inline]
     pub fn clamp_offsets_on_resize(&mut self) {
         let max = self.max_scroll();
+
         self.scroll_offset_target.0 = self.scroll_offset_target.0.clamp(0.0, max.0);
         self.scroll_offset_target.1 = self.scroll_offset_target.1.clamp(0.0, max.1);
         self.scroll_offset_visual.0 = self.scroll_offset_visual.0.clamp(0.0, max.0);
         self.scroll_offset_visual.1 = self.scroll_offset_visual.1.clamp(0.0, max.1);
     }
 
-    /// Maximum scroll offset in each axis.
-    /// Returns (max_x, max_y) where each is (content_size - viewport_size).max(0).
+    /// Returns each axis's `(content extent - viewport extent).max(0.0)`.
+    ///
+    /// This calculation reads the stored sizes without modifying either offset.
     pub fn max_scroll(&self) -> (f32, f32) {
         ((self.content_size.width - self.viewport_size.width).max(0.0), (self.content_size.height - self.viewport_size.height).max(0.0))
     }
 
-    // =========================================================================
-    // SPEC-HAL-086 Stage 3: Dual-offset API
-    // =========================================================================
-
-    /// Get the target scroll offset (logical position).
+    /// Returns the stored target coordinate without revalidating it.
     pub fn target_offset(&self) -> (f32, f32) {
         self.scroll_offset_target
     }
 
-    /// Get the visual scroll offset (smoothed for rendering).
+    /// Returns the stored visual coordinate, not confirmation of rendered output.
     pub fn visual_offset(&self) -> (f32, f32) {
         self.scroll_offset_visual
     }
 
-    /// Set the target scroll offset, clamping to valid range [0, max_scroll].
-    /// Does NOT modify visual offset - call `update_visual()` to animate.
+    /// Clamps and stores both target components, leaving the visual offset intact.
+    ///
+    /// [`update_visual`](Self::update_visual) can subsequently advance the visual
+    /// projection; this setter itself requests no update or frame.
     pub fn set_target_offset(&mut self, offset: (f32, f32)) {
         let max = self.max_scroll();
         self.scroll_offset_target = (offset.0.clamp(0.0, max.0), offset.1.clamp(0.0, max.1));
     }
 
-    /// Jump to offset immediately, setting both target AND visual.
-    /// Use this for programmatic scrolls that should not animate.
+    /// Clamps both components and immediately assigns them to target and visual.
+    ///
+    /// Input mode, pending samples and the force-animation bit remain unchanged.
     pub fn jump_to_offset(&mut self, offset: (f32, f32)) {
         let max = self.max_scroll();
         let clamped = (offset.0.clamp(0.0, max.0), offset.1.clamp(0.0, max.1));
+
         self.scroll_offset_target = clamped;
         self.scroll_offset_visual = clamped;
     }
 
-    /// SPEC-HAL-366: Settle X without interrupting independent Y convergence.
+    /// SPEC-HAL-366: Settle clamped X without interrupting independent Y convergence.
     pub(crate) fn jump_to_offset_x(&mut self, x: f32) {
         let max = self.max_scroll();
         let x = x.clamp(0.0, max.0);
+
         self.scroll_offset_target.0 = x;
         self.scroll_offset_visual.0 = x;
     }
 
-    /// Jump only the vertical offset, preserving horizontal target and visual state.
+    /// SPEC-HAL-352: Settle clamped Y anchoring without interrupting X convergence.
     ///
-    /// SPEC-HAL-352: Layout-change anchoring settles vertical compensation
-    /// immediately without interrupting independent horizontal convergence.
+    /// The host decides the anchoring transaction; this helper only assigns the
+    /// vertical target and visual components.
     pub(crate) fn jump_to_offset_y(&mut self, y: f32) {
         let max = self.max_scroll();
         let y = y.clamp(0.0, max.1);
+
         self.scroll_offset_target.1 = y;
         self.scroll_offset_visual.1 = y;
     }
 
-    /// Clamp target offset to current max_scroll bounds.
-    /// Call after content/viewport size changes to ensure target stays valid.
+    /// Revalidates only the target against current content and viewport bounds.
+    ///
+    /// Unlike [`clamp_offsets_on_resize`](Self::clamp_offsets_on_resize), this
+    /// leaves the visual coordinate unchanged.
     pub fn clamp_target(&mut self) {
         let max = self.max_scroll();
         self.scroll_offset_target = (self.scroll_offset_target.0.clamp(0.0, max.0), self.scroll_offset_target.1.clamp(0.0, max.1));
     }
 
-    /// Update visual offset toward target using exponential smoothing.
+    /// Clamps the target and advances the visual offset by a fixed per-call factor.
     ///
-    /// SPEC-HAL-086 Stage 3: Call this each frame (typically in paint).
-    /// SPEC-HAL-086 Stage 4: Mode-aware smoothing.
-    /// SPEC-HAL-086 Stage 6: Frame-driven visual updates (render loop calls this, not events).
-    /// SPEC-HAL-086 Stage 12: Both modes use smoothing, with different lerp factors.
-    /// - Normal mode: NORMAL_LERP (0.25) for wheel/programmatic scroll
-    /// - Drag mode: DRAG_LERP (0.5) for snappier thumb tracking
+    /// Normal mode uses 0.25 and Drag uses 0.5 of each remaining axis difference.
+    /// After interpolation, an axis snaps to its target when the absolute
+    /// difference is strictly below 0.5. Neither `_dt` nor
+    /// [`smoothing_factor`](Self::smoothing_factor) affects the calculation;
+    /// pending drag samples and their alpha are not read here.
     ///
-    /// The `_dt` parameter is reserved for future frame-time-aware smoothing.
+    /// Invoke at the owning Update boundary, not during Paint. SPEC-HAL-146's
+    /// existing authority assertion is debug-only. Native direct-user scrolling
+    /// is settled separately by its host under SPEC-HAL-086 §16; this method
+    /// does not require those input paths to acquire a smoothing tail.
     pub fn update_visual(&mut self, _dt: f32) {
-        // SPEC-HAL-146: Assert Update-phase authority before visual state mutation
+        // SPEC-HAL-146: Assert Update-phase authority before visual state mutation.
         crate::core::rect_authority::assert_update_mutation_authorized("ScrollContainer::update_visual: scroll_offset_visual");
 
         match self.input_mode {
             ScrollInputMode::Drag => {
-                // Drag mode: target is driven by thumb, but visual is still smoothed
-                // to decouple from PointerMove frequency.
                 self.clamp_target();
 
                 let (vx, vy) = self.scroll_offset_visual;
@@ -236,16 +246,17 @@ impl ScrollContainer {
                 self.scroll_offset_visual.0 = vx + (tx - vx) * DRAG_LERP;
                 self.scroll_offset_visual.1 = vy + (ty - vy) * DRAG_LERP;
 
-                // Snap to target when close enough.
+                // Settle X once its interpolated difference is strictly below 0.5.
                 if (self.scroll_offset_visual.0 - tx).abs() < 0.5 {
                     self.scroll_offset_visual.0 = tx;
                 }
+
+                // Settle Y independently using the same strict threshold.
                 if (self.scroll_offset_visual.1 - ty).abs() < 0.5 {
                     self.scroll_offset_visual.1 = ty;
                 }
             }
             ScrollInputMode::Normal => {
-                // Normal mode: existing exponential smoothing for wheel/programmatic scroll.
                 self.clamp_target();
 
                 let (vx, vy) = self.scroll_offset_visual;
@@ -254,11 +265,12 @@ impl ScrollContainer {
                 self.scroll_offset_visual.0 = vx + (tx - vx) * NORMAL_LERP;
                 self.scroll_offset_visual.1 = vy + (ty - vy) * NORMAL_LERP;
 
-                // Snap to target when close enough — eliminates sub-pixel jitter tail.
-                // Below 0.5 logical pixels, no visual difference is perceptible.
+                // Settle X once its interpolated difference is strictly below 0.5.
                 if (self.scroll_offset_visual.0 - tx).abs() < 0.5 {
                     self.scroll_offset_visual.0 = tx;
                 }
+
+                // Settle Y independently using the same strict threshold.
                 if (self.scroll_offset_visual.1 - ty).abs() < 0.5 {
                     self.scroll_offset_visual.1 = ty;
                 }
@@ -266,28 +278,28 @@ impl ScrollContainer {
         }
     }
 
-    /// Sync visual offset to target immediately (no animation).
-    /// Use after initial layout or when visual must match target exactly.
+    /// Copies target to visual immediately without clamping or changing input mode.
+    ///
+    /// A target left outside new bounds by raw size changes is copied as stored.
     pub fn sync_visual_to_target(&mut self) {
         self.scroll_offset_visual = self.scroll_offset_target;
     }
 
-    // =========================================================================
-    // SPEC-HAL-086 Stage 4: Input Mode API
-    // =========================================================================
-
-    /// Get the current input mode.
+    /// Returns the local interpolation mode without qualifying input ownership.
     pub fn input_mode(&self) -> ScrollInputMode {
         self.input_mode
     }
 
-    /// Returns true if this scroll container needs continuous frame updates.
-    /// - Drag mode: always true (decouple from PointerMove frequency)
-    /// - Normal mode: true if visual is catching up to target (inertia)
+    /// Reports local animation demand without scheduling a frame.
+    ///
+    /// The force bit or Drag mode returns true unconditionally. Otherwise, a
+    /// target/visual axis difference strictly above 0.1 returns true. This is
+    /// not an inertia model or a guarantee about application-wide idleness.
     pub fn needs_animation(&self) -> bool {
         if self.force_animate {
             return true;
         }
+
         match self.input_mode {
             ScrollInputMode::Drag => true,
             ScrollInputMode::Normal => {
@@ -298,265 +310,251 @@ impl ScrollContainer {
         }
     }
 
-    /// SPEC-HAL-268: Set force-animate flag for proximity scroll
+    /// Stores an extra demand bit for [`needs_animation`](Self::needs_animation).
+    ///
+    /// SPEC-HAL-268's host owns proximity-scroll activation. This setter neither
+    /// starts that interaction nor schedules a frame or changes offsets.
     pub fn set_force_animate(&mut self, force: bool) {
         self.force_animate = force;
     }
 
-    /// Begin drag mode: uses DRAG_LERP smoothing for responsive thumb tracking.
+    /// Enters Drag mode and copies the stored target to visual without clamping.
     ///
-    /// Call this when scrollbar thumb drag starts.
-    /// Syncs visual to target immediately to avoid grab jump.
+    /// This acquires no capture and leaves pending samples and the force bit intact.
+    /// Later [`update_visual`](Self::update_visual) calls use the 0.5 factor.
     pub fn begin_drag(&mut self) {
         self.input_mode = ScrollInputMode::Drag;
-        // Sync visual to target immediately on drag start.
         self.scroll_offset_visual = self.scroll_offset_target;
     }
 
-    /// End drag mode: switches back to NORMAL_LERP smoothing.
+    /// Returns to Normal mode and clears pending samples and the legacy raw flag.
     ///
-    /// Call this when scrollbar thumb drag ends.
+    /// Neither offset is settled or clamped; the force-animation bit is retained.
     pub fn end_drag(&mut self) {
         self.input_mode = ScrollInputMode::Normal;
-        // SPEC-HAL-086 Stage 7: Clear any pending drag values
         self.drag_pending_x = None;
         self.drag_pending_y = None;
         self.has_drag_raw = false;
     }
 
-    // =========================================================================
-    // SPEC-HAL-086 Stage 7+8: Pending Drag Input API
-    // =========================================================================
-
-    /// Set pending drag scroll position for X axis (internal helper).
-    ///
-    /// SPEC-HAL-086 Stage 7: Internal helper, consumed by `update_visual()`.
-    /// SPEC-HAL-086 Stage 8: Widgets should use `push_drag_sample_x()` instead.
+    /// Stores the legacy filtered X sample without changing either offset.
     fn set_pending_drag_x(&mut self, scroll_x: f32) {
         self.drag_pending_x = Some(scroll_x);
     }
 
-    /// Set pending drag scroll position for Y axis (internal helper).
-    ///
-    /// SPEC-HAL-086 Stage 7: Internal helper, consumed by `update_visual()`.
-    /// SPEC-HAL-086 Stage 8: Widgets should use `push_drag_sample_y()` instead.
+    /// Stores the legacy filtered Y sample without changing either offset.
     fn set_pending_drag_y(&mut self, scroll_y: f32) {
         self.drag_pending_y = Some(scroll_y);
     }
 
-    /// Push a raw drag scroll sample for X axis with low-pass filtering.
+    /// Filters an X sample into legacy pending storage, only while in Drag mode.
     ///
-    /// SPEC-HAL-086 Stage 8: Primary API for scrollbar drag input.
-    /// Applies low-pass filter: `filtered = base + (raw - base) * drag_input_alpha`
-    /// where base is the previous pending value (or current target if none).
-    ///
-    /// Only active in Drag mode. Does nothing in Normal mode.
-    /// The filtered value is stored as pending and consumed by `update_visual()`.
-    /// No clamping here - clamping happens in `set_target_offset_x()`.
+    /// Computes `base + (raw_scroll - base) * drag_input_alpha`, where `base`
+    /// is the previous pending X or current target X when no sample is pending.
+    /// This neither clamps nor changes target/visual offsets, and
+    /// [`update_visual`](Self::update_visual) does not consume the stored sample.
+    /// Normal mode leaves the pending value unchanged.
     pub fn push_drag_sample_x(&mut self, raw_scroll: f32) {
         if self.input_mode != ScrollInputMode::Drag {
             return;
         }
+
         let base = self.drag_pending_x.unwrap_or(self.scroll_offset_target.0);
         let filtered = base + (raw_scroll - base) * self.drag_input_alpha;
         self.set_pending_drag_x(filtered);
     }
 
-    /// Push a raw drag scroll sample for Y axis with low-pass filtering.
+    /// Filters a Y sample into legacy pending storage, only while in Drag mode.
     ///
-    /// SPEC-HAL-086 Stage 8: Primary API for scrollbar drag input.
-    /// See `push_drag_sample_x()` for details.
+    /// Uses the previous pending Y, or target Y if absent, in the same formula
+    /// as [`push_drag_sample_x`](Self::push_drag_sample_x). This does not clamp
+    /// or change either offset; visual updates do not consume the sample.
+    /// Normal mode leaves the pending value unchanged.
     pub fn push_drag_sample_y(&mut self, raw_scroll: f32) {
         if self.input_mode != ScrollInputMode::Drag {
             return;
         }
+
         let base = self.drag_pending_y.unwrap_or(self.scroll_offset_target.1);
         let filtered = base + (raw_scroll - base) * self.drag_input_alpha;
         self.set_pending_drag_y(filtered);
     }
 
-    /// Set the drag input alpha (low-pass filter strength).
+    /// Clamps and stores the legacy pending-sample filter coefficient in 0..=1.
     ///
-    /// SPEC-HAL-086 Stage 8: Controls how aggressively drag samples are filtered.
-    /// - 0.0 = frozen (no movement)
-    /// - 1.0 = no filtering (raw samples pass through, Stage 7 behavior)
-    /// - 0.3-0.4 = mild smoothing (feels similar to wheel scrolling)
+    /// Zero retains the filter base and one accepts the raw sample. This setting
+    /// does not configure [`update_visual`](Self::update_visual) or apply pending
+    /// values to either offset.
     #[allow(dead_code)]
     pub fn set_drag_input_alpha(&mut self, alpha: f32) {
         self.drag_input_alpha = alpha.clamp(0.0, 1.0);
     }
 
-    /// Get the current drag input alpha.
+    /// Returns the stored coefficient used only by the pending-sample filter.
     #[allow(dead_code)]
     pub fn drag_input_alpha(&self) -> f32 {
         self.drag_input_alpha
     }
 
-    // =========================================================================
-    // SPEC-HAL-086 Stage 9: Velocity-Based Drag Input API
-    // =========================================================================
-
-    /// Push a raw drag scroll position for Y axis.
+    /// Clamps an absolute Y target while in Drag mode; Normal mode does nothing.
     ///
-    /// SPEC-HAL-086 Stage 9 (revised): For direct thumb drag, `raw` is the absolute
-    /// desired scroll position in content units. Sets target only; visual will be
-    /// interpolated in update_visual() using DRAG_LERP.
-    ///
-    /// Only active in Drag mode. Does nothing in Normal mode.
+    /// The visual coordinate is unchanged until an explicit visual update or
+    /// settlement. This does not filter a sample, set the legacy raw flag or
+    /// schedule a frame.
     pub fn push_drag_raw_y(&mut self, raw: f32) {
         if self.input_mode != ScrollInputMode::Drag {
             return;
         }
-        // Drag mode: raw is absolute desired scroll position.
-        // Only update target; visual will be interpolated in update_visual().
+
         self.set_target_offset_y(raw);
     }
 
-    /// Push a raw drag scroll position for X axis.
+    /// Clamps an absolute X target while in Drag mode; Normal mode does nothing.
     ///
-    /// SPEC-HAL-086 Stage 9 (revised): See `push_drag_raw_y()` for details.
+    /// Like [`push_drag_raw_y`](Self::push_drag_raw_y), this changes only its
+    /// target component, leaving visual, pending samples and scheduling intact.
     pub fn push_drag_raw_x(&mut self, raw: f32) {
         if self.input_mode != ScrollInputMode::Drag {
             return;
         }
+
         self.set_target_offset_x(raw);
     }
 
-    /// Scroll by a delta amount, clamping to valid range.
+    /// Adds deltas to the current target, then clamps both target components.
     ///
-    /// Use for wheel input and programmatic incremental scrolls.
-    /// This modifies the target offset; call `update_visual()` to animate.
+    /// The visual offset is unchanged. Input arbitration, native settlement and
+    /// any later [`update_visual`](Self::update_visual) call belong to the host.
     pub fn scroll_by(&mut self, dx: f32, dy: f32) {
         let (x, y) = self.scroll_offset_target;
         self.set_target_offset((x + dx, y + dy));
     }
 
-    /// Set only the X component of target offset, clamping to valid range.
-    ///
-    /// Use for horizontal scrollbar drag.
+    /// Clamps and stores only target X, preserving target Y and both visual axes.
     pub fn set_target_offset_x(&mut self, x: f32) {
         let max = self.max_scroll();
         self.scroll_offset_target.0 = x.clamp(0.0, max.0);
     }
 
-    /// Set only the Y component of target offset, clamping to valid range.
-    ///
-    /// Use for vertical scrollbar drag.
+    /// Clamps and stores only target Y, preserving target X and both visual axes.
     pub fn set_target_offset_y(&mut self, y: f32) {
         let max = self.max_scroll();
         self.scroll_offset_target.1 = y.clamp(0.0, max.1);
     }
 
-    // =========================================================================
-    // Backwards compatibility (deprecated, will be removed)
-    // =========================================================================
-
-    /// DEPRECATED: Use `set_target_offset` instead.
-    /// Set the scroll offset, clamping to valid range [0, max_scroll].
+    /// Compatibility target setter; prefer [`set_target_offset`](Self::set_target_offset).
+    ///
+    /// Delegates to the clamped target setter and does not change visual state.
     #[deprecated(since = "0.1.3", note = "Use set_target_offset instead")]
     pub fn set_scroll_offset(&mut self, offset: (f32, f32)) {
         self.set_target_offset(offset);
     }
 
-    /// DEPRECATED: Direct field access. Use `target_offset()` or `visual_offset()`.
-    /// Returns the target offset for backwards compatibility.
+    /// Compatibility getter returning the target, not the visual projection.
+    ///
+    /// Prefer [`target_offset`](Self::target_offset) or
+    /// [`visual_offset`](Self::visual_offset) to make that distinction explicit.
     #[deprecated(since = "0.1.3", note = "Use target_offset() or visual_offset() instead")]
     pub fn scroll_offset(&self) -> (f32, f32) {
         self.scroll_offset_target
     }
 }
 
-// ============================================================================
-// Horizontal Scroll Link
-// ============================================================================
-//
-// SPEC-HAL-086 Stage N: Explicit scroll offset linkage for external alignment.
-//
-// Problem: Header/footer are outside ScrollArea but must align with body scroll.
-// Solution: Shared link that ScrollArea writes and header/footer read.
-//
-// INV-HSCROLL-LINK-1: ScrollArea is the ONLY writer.
-// INV-HSCROLL-LINK-2: Readers (header/footer) must not write.
-// INV-HSCROLL-LINK-3: The engine publishes the ScrollArea's presented coordinate.
-
-use std::{cell::Cell, rc::Rc};
-
-/// Shared horizontal scroll offset for external alignment.
+/// Shared horizontal coordinate for explicit host publication and reader alignment.
 ///
-/// ScrollArea writes the current visual horizontal offset.
-/// Header/footer widgets read it during paint to apply the same X translation.
+/// Clones share the same strong `Rc<Cell<f32>>`; `new` and `Default` create
+/// independent zero-valued cells. Reading or writing the cell does not subscribe,
+/// invalidate layout/paint or request a frame.
+///
+/// INV-HSCROLL-LINK-1/2 require a single ScrollArea publisher and reader-only
+/// alignment consumers. This is a host ownership contract, not an access
+/// restriction enforced by the public [`set`](Self::set) method.
+/// INV-HSCROLL-LINK-3 leaves publication of the presented coordinate to that host;
+/// the link itself neither computes nor verifies a presented result.
+///
 /// Ordinary horizontal attachments are live-only. SPEC-HAL-366's explicitly
-/// retained attachments also restore X once across sequential ScrollArea lifetimes.
+/// retained attachments can restore X across sequential ScrollArea lifetimes;
+/// attachment and restoration are host operations, not automatic link behavior.
 ///
-/// # Example
+/// # Value sharing
 ///
 /// ```ignore
-/// // Setup: Create link and wire to ScrollArea and header
+/// use halcyon::core::scroll_container::HorizontalScrollLink;
+///
 /// let link = HorizontalScrollLink::new();
-/// scroll_area.set_horizontal_scroll_link(link.clone());
-/// header.set_horizontal_scroll_link(link.clone());
-///
-/// // The engine publishes the ScrollArea's presented coordinate
-/// link.set(visual_offset_x);
-///
-/// // Header reads during paint
-/// let scroll_x = link.get();
-/// let header_x = rect.x - scroll_x;
+/// let reader = link.clone();
+/// link.set(24.0);
+/// assert_eq!(reader.get(), 24.0);
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct HorizontalScrollLink {
+    /// Shared scalar lifetime; cloning a link keeps this cell alive.
     offset: Rc<Cell<f32>>,
 }
 
 impl HorizontalScrollLink {
-    /// Create a new horizontal scroll link with offset 0.
+    /// Creates a fresh zero-valued cell, independent of other newly created links.
+    ///
+    /// Cloning the returned link shares that cell instead of copying its value.
     pub fn new() -> Self {
         Self {
             offset: Rc::new(Cell::new(0.0)),
         }
     }
 
-    /// Get the current horizontal scroll offset.
+    /// Copies the current scalar without validation, subscription or side effects.
     ///
-    /// INV-HSCROLL-LINK-2: This is the read API for header/footer.
+    /// Alignment readers use this value under the host's single-publisher contract.
     #[inline]
     pub fn get(&self) -> f32 {
         self.offset.get()
     }
 
-    /// Set the horizontal scroll offset.
+    /// Stores the supplied scalar without clamping, notification or writer checks.
     ///
-    /// INV-HSCROLL-LINK-1: Only ScrollArea should call this.
+    /// Only the owning host should publish under INV-HSCROLL-LINK-1. The public
+    /// setter does not itself enforce that ownership or request any frame.
     #[inline]
     pub fn set(&self, offset: f32) {
         self.offset.set(offset);
     }
 }
 
-/// Retained vertical scroll coordinate for sequential `ScrollArea` lifetimes.
+/// Shared retained Y coordinate for sequential ScrollArea lifetimes.
 ///
-/// Unlike the live-alignment use of [`HorizontalScrollLink`], this link does not
-/// continuously align two live widgets. One `ScrollArea` writes the presented coordinate, and a
-/// replacement `ScrollArea` consumes it once after its first tight layout has
-/// established the new scroll bounds.
+/// Under SPEC-HAL-131A L.6, the host publishes its presented coordinate and a
+/// replacement ScrollArea restores it once after its first tight layout
+/// establishes current bounds. This link performs neither attachment nor restore
+/// itself and does not continuously align live widgets.
+///
+/// Clones share a strong `Rc<Cell<f32>>`; `new` and `Default` create independent
+/// zero-valued cells. Publication and retained reads are private host operations,
+/// with no reactive notification, automatic persistence or frame request.
 #[derive(Debug, Clone, Default)]
 pub struct VerticalScrollLink {
+    /// Shared scalar lifetime; cloning a link keeps this cell alive.
     offset: Rc<Cell<f32>>,
 }
 
 impl VerticalScrollLink {
-    /// Create a retained vertical scroll link at offset zero.
+    /// Creates a fresh retained-coordinate cell at zero, like `Default`.
+    ///
+    /// Cloning the returned link shares its cell across sequential host lifetimes.
     pub fn new() -> Self {
         Self {
             offset: Rc::new(Cell::new(0.0)),
         }
     }
 
+    /// Copies the retained scalar; the host supplies restore bounds and timing.
     #[inline]
     pub(crate) fn retained_offset(&self) -> f32 {
         self.offset.get()
     }
 
+    /// Publishes a scalar with only a zero lower bound and no notification.
+    ///
+    /// The host owns the single-publisher contract and any upper-bound validation.
     #[inline]
     pub(crate) fn publish(&self, offset: f32) {
         self.offset.set(offset.max(0.0));
