@@ -1,28 +1,12 @@
-// SPEC-HAL-220: Breadcrumbs Navigation Control
-// Pure navigation selector. Emits explicit navigation intents.
-// No routing, no history, no content ownership, no state.
-//
-// INV-A1: No routing authority.
-// INV-A2: Path is external.
-// INV-B1: Linear ordered path.
-// INV-B2: Exactly one current crumb.
-// INV-B3: Past crumbs are navigable. Crumbs after current must not exist.
-// INV-C1: Explicit activation only (pointer + keyboard).
-// INV-C2: Current crumb is non-navigational by default.
-// INV-C3: Optional dropdown on current crumb (explicit).
-// INV-D1: Dropdown follows SPEC-HAL-218 + SPEC-HAL-216.
-// INV-D2: No hidden navigation logic.
-// INV-D3: Dropdown does not change breadcrumb state.
-// INV-E1: Crumbs are visual labels.
-// INV-E2: Current crumb is visually distinct.
-// INV-E3: Geometry is self-contained.
-// INV-F1: Disabled breadcrumbs are absolute.
-// INV-F2: Disabled crumb is inert.
-// INV-G1: Intent emission only.
-// INV-G2: No form binding.
-// INV-H1: Deterministic interaction.
-// INV-H2: No per-frame allocation.
-// INV-H3: Invariant supremacy.
+//! Explicit resolved-path navigation display for HAL220.
+//!
+//! The application supplies path order, current identity, and destination meaning.
+//! Breadcrumbs keeps local focus and menu presentation state and writes chosen
+//! [`CrumbId`] values to a shared single-slot [`BreadcrumbsSink`]; it does not
+//! perform navigation or infer a hierarchy.
+//!
+//! Current-crumb menus use the existing shared dropdown/overlay owners described
+//! by HAL218 and HAL223. Configuration setters do not schedule layout or paint.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -47,6 +31,8 @@ use crate::{
     widgets::menu_surface::MenuSurfaceOverlay,
 };
 
+/// Paints the selected-crumb recipe inside snapped insets of the supplied allocation.
+/// The caller retains the original outer rectangle as the dropdown anchor.
 fn paint_current_crumb(cx: &mut PaintContext, rect: RectF, recipe: &InsetSurfaceRecipe) {
     let scale = cx.scale_factor;
     let x_inset = if rect.width > 2.0 { 1.0 } else { 0.0 };
@@ -63,6 +49,7 @@ fn paint_current_crumb(cx: &mut PaintContext, rect: RectF, recipe: &InsetSurface
     let radius = 4.0_f32.min(extent * 0.5);
     cx.scene
         .push_rounded_rect(RectF::new(left, top, width, height), recipe.edge, RoundedCorners::uniform(radius), LAYER_CONTENT, None);
+
     for (i, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
         let inset = cx.one_px() * (i as f32 + 1.0);
         if extent > 2.0 * inset {
@@ -77,45 +64,74 @@ fn paint_current_crumb(cx: &mut PaintContext, rect: RectF, recipe: &InsetSurface
     }
 }
 
-/// Opaque crumb identity for external coordination.
+/// Caller-defined navigation key carried by Breadcrumbs intents.
+///
+/// The public tuple value is supplied by the application, not issued or validated
+/// by this widget. Callers own uniqueness, path membership, and destination meaning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CrumbId(pub u32);
+pub struct CrumbId(
+    /// Application-defined navigation key, preserved verbatim in emitted intents.
+    pub u32,
+);
 
 /// Separator character rendered between crumbs.
 const SEPARATOR: &str = "\u{203A}"; // › (single right-pointing angle quotation mark)
 
+/// Displays a caller-supplied resolved path and emits explicit navigation choices.
+///
+/// The application owns the ordered path, current identity, and routing. The widget
+/// keeps local focus and dropdown presentation state; an activation writes to the
+/// provided [`BreadcrumbsSink`] rather than navigating. New writes replace unread
+/// slot values.
+///
+/// Current selection is explicit: None does not select the last crumb automatically.
+/// Configuration setters do not request layout/paint invalidation; mounted callers
+/// supply the required invalidation through their ordinary mutation owner.
 pub struct Breadcrumbs {
-    id:                  WidgetInternalId,
-    /// External navigation intent sink. Written on activation, read by caller.
-    /// Widget retains zero knowledge of emitted values.
-    sink:                BreadcrumbsSink,
-    /// Crumb definitions: (id, label, enabled). Owned snapshot, replace-only.
-    crumbs:              Vec<(CrumbId, String, bool)>,
-    /// Externally provided current crumb. Breadcrumbs do NOT own this.
-    current_crumb:       Option<CrumbId>,
-    /// Keyboard focus index within the crumb list (roving focus).
-    focus_index:         usize,
-    /// Widget focus state.
-    focused:             bool,
-    /// Global disabled state. When true, all input is rejected.
-    disabled:            bool,
-    /// Cached crumb rects from layout (relative to widget origin).
-    /// Recomputed only on layout, not per-frame.
-    crumb_rects:         Vec<RectF>,
-    // --- Optional dropdown on current crumb (INV-C3) ---
-    /// Dropdown controller (if configured). Persists in caller's state.
+    /// Stable identity of this widget instance.
+    id: WidgetInternalId,
+
+    /// Shared single-slot output, written by activation and consumed by the application.
+    sink: BreadcrumbsSink,
+
+    /// Owned ordered (ID, label, enabled) snapshot; it carries no routing authority.
+    crumbs: Vec<(CrumbId, String, bool)>,
+
+    /// Explicit current identity; None and unmatched values are retained as supplied.
+    current_crumb: Option<CrumbId>,
+
+    /// Local keyboard index, clamped to endpoints on nonempty paths.
+    focus_index: usize,
+
+    /// Local observation of framework Focus.
+    focused: bool,
+
+    /// Local input/activation gate, independent of popup lifetime settlement.
+    disabled: bool,
+
+    /// Most recently laid-out widget-local crumb allocations.
+    crumb_rects: Vec<RectF>,
+
+    /// Explicitly supplied shared dropdown controller.
     dropdown_controller: Option<DropdownMenuHandle>,
-    /// Dropdown selection sink (if configured). Widget bridges selections to BreadcrumbsSink.
-    dropdown_sink:       Option<Rc<Cell<Option<MenuItemId>>>>,
-    /// Dropdown items (explicitly provided, never inferred — INV-D2).
-    dropdown_items:      Vec<MenuItem>,
-    /// Overlay renderer for dropdown popup (INV-D1: follows SPEC-HAL-218).
-    overlay:             MenuSurfaceOverlay,
-    /// Cached rect of the current crumb (absolute coords) for anchoring dropdown.
+
+    /// Legacy menu result slot consumed by the raw-ID bridge.
+    dropdown_sink: Option<Rc<Cell<Option<MenuItemId>>>>,
+
+    /// Explicit menu declarations cloned when opening; no destinations are inferred.
+    dropdown_items: Vec<MenuItem>,
+
+    /// Existing prepared shared-menu projection and popup renderer.
+    overlay: MenuSurfaceOverlay,
+
+    /// Last absolute rectangle painted for an explicit current crumb.
     cached_current_rect: Cell<RectF>,
 }
 
 impl Breadcrumbs {
+    /// Prepares shared menu geometry from supplied owner/viewport and cached crumb cells.
+    /// A missing current match falls back to the last cell or owner for anchoring only;
+    /// this never infers or changes the current crumb identity.
     pub(crate) fn prepare_menu_surface(
         &self,
         text: &mut dyn crate::core::text_engine::TextEngine,
@@ -126,6 +142,7 @@ impl Breadcrumbs {
         let Some(controller) = &self.dropdown_controller else {
             return false;
         };
+
         let index = self
             .crumbs
             .iter()
@@ -136,12 +153,18 @@ impl Breadcrumbs {
         self.overlay
             .prepare(text, theme, controller.borrow().surface(), (current.x, current.bottom()), current.width.max(120.0), owner, viewport)
     }
+
+    /// Reports the prepared shared host's window-popup state for the configured controller.
     pub(crate) fn window_menu_open(&self) -> bool {
         self.dropdown_controller
             .as_ref()
             .is_some_and(|controller| self.overlay.window_popup_open(controller.borrow().surface()))
     }
 
+    /// Creates an empty, enabled, unfocused navigation display using the supplied slot.
+    ///
+    /// No current crumb or dropdown is selected and the focus index starts at zero.
+    /// The supplied sink is retained without clearing a value already stored in it.
     pub fn new(sink: BreadcrumbsSink) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -160,60 +183,73 @@ impl Breadcrumbs {
         }
     }
 
-    /// Replace crumb definitions. Owned snapshot, replace-only.
+    /// Copies (ID, label, enabled) entries in their supplied order, replacing the path snapshot.
+    ///
+    /// The focus index is clamped only when the new path is nonempty and the index is
+    /// out of range. Current identity and the navigation slot remain unchanged. This
+    /// does not validate IDs, dismiss an existing dropdown, or request layout/paint;
+    /// the caller retains path coherence and mounted invalidation responsibilities.
     pub fn set_crumbs(&mut self, crumbs: &[(CrumbId, &str, bool)]) {
         self.crumbs.clear();
         for &(id, label, enabled) in crumbs {
             self.crumbs.push((id, label.to_string(), enabled));
         }
+
         if !self.crumbs.is_empty() && self.focus_index >= self.crumbs.len() {
             self.focus_index = self.crumbs.len() - 1;
         }
     }
 
-    /// Set the externally-owned current crumb.
+    /// Stores the explicitly supplied current identity without inferring a replacement.
+    ///
+    /// None leaves no current crumb; a value is not checked for membership or uniqueness.
+    /// This does not navigate or request invalidation.
     pub fn set_current_crumb(&mut self, id: Option<CrumbId>) {
         self.current_crumb = id;
     }
 
-    /// Set global disabled state.
+    /// Stores the local disabled flag used by input, activation, and focus eligibility.
+    ///
+    /// This assignment does not itself settle Focus, dismiss a menu, clear the output
+    /// slot, or request paint. It is not a mounted availability transaction.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;
     }
 
-    /// Enable optional dropdown on current crumb (INV-C3).
-    /// Caller creates handle + sink via dropdown_menu_handle().
-    /// Breadcrumbs bridges dropdown selections to its own BreadcrumbsSink.
+    /// Replaces the explicit current-crumb dropdown controller, selection slot, and items.
+    ///
+    /// Nothing is inferred, validated, opened, or invalidated by configuration. An enabled
+    /// current crumb opens this menu only with a controller and nonempty items. Chosen
+    /// menu IDs are converted to [`CrumbId`] values; callers own the destination mapping.
     pub fn enable_dropdown(&mut self, controller: DropdownMenuHandle, sink: Rc<Cell<Option<MenuItemId>>>, items: Vec<MenuItem>) {
         self.dropdown_controller = Some(controller);
         self.dropdown_sink = Some(sink);
         self.dropdown_items = items;
     }
 
-    /// Is the given crumb the current crumb?
+    /// Compares the supplied ID with the explicit current value; None matches no ID.
     fn is_current(&self, id: CrumbId) -> bool {
         self.current_crumb == Some(id)
     }
 
-    /// Does the current crumb have a dropdown configured?
+    /// Requires a configured controller and at least one explicitly supplied menu item.
     fn has_dropdown(&self) -> bool {
         self.dropdown_controller.is_some() && !self.dropdown_items.is_empty()
     }
 
-    /// Attempt to activate the crumb at the given index.
-    /// Past crumbs: emit navigation intent.
-    /// Current crumb + dropdown: open dropdown.
-    /// Current crumb without dropdown: no-op (INV-C2).
-    /// No-op if: disabled, crumb disabled (INV-F1, INV-F2).
-    /// Returns whether dropdown presentation was opened or reset.
+    /// Attempts the indexed activation under the local widget/crumb enabled gates.
+    /// The current-menu branch returns true after invoking open; other enabled crumbs
+    /// write their raw ID and still return false. False therefore does not imply no effect.
     fn activate_crumb(&mut self, index: usize) -> bool {
         if self.disabled {
             return false;
         }
+
         if let Some((id, _, enabled)) = self.crumbs.get(index) {
             if !enabled {
                 return false; // INV-F2: disabled crumb is inert
             }
+
             if self.is_current(*id) {
                 // INV-C2: current crumb is non-navigational by default
                 // INV-C3: unless dropdown is configured
@@ -223,13 +259,15 @@ impl Breadcrumbs {
                 }
                 return false;
             }
+
             // Past crumb: emit navigation intent (INV-G1)
             self.sink.set(Some(*id));
         }
+
         false
     }
 
-    /// Open dropdown on current crumb.
+    /// Clones configured declarations and opens the controller at the last painted current rectangle.
     fn open_dropdown(&mut self) {
         if let Some(ref controller) = self.dropdown_controller {
             let trigger_rect = self.cached_current_rect.get();
@@ -238,8 +276,8 @@ impl Breadcrumbs {
         }
     }
 
-    /// Bridge dropdown selection to BreadcrumbsSink.
-    /// Maps MenuItemId -> CrumbId. INV-D3: dropdown does not change breadcrumb state.
+    /// Consumes one menu result and wraps its raw ID for the navigation slot.
+    /// The bridge does not revalidate path membership or change current/path state.
     fn bridge_dropdown_selection(&self) {
         if let Some(ref sink) = self.dropdown_sink {
             if let Some(menu_item_id) = sink.take() {
@@ -248,12 +286,13 @@ impl Breadcrumbs {
         }
     }
 
-    /// Move focus_index by delta, skipping disabled crumbs.
-    /// Clamps at boundaries (does not wrap).
+    /// Scans the focus index in the requested direction without wrapping.
+    /// Endpoint clamping precedes the enabled test and can leave the index on a disabled edge.
     fn move_focus(&mut self, delta: isize) {
         if self.crumbs.is_empty() {
             return;
         }
+
         let len = self.crumbs.len();
         let mut idx = self.focus_index as isize;
         for _ in 0..len {
@@ -266,29 +305,38 @@ impl Breadcrumbs {
                 idx = (len - 1) as isize;
                 break;
             }
+
             if self.crumbs[idx as usize].2 {
                 break;
             }
         }
+
         self.focus_index = idx.clamp(0, (len - 1) as isize) as usize;
     }
 
-    /// Is the dropdown currently open?
+    /// Reads the controller's logical open state, independently of physical presentation.
     fn is_dropdown_open(&self) -> bool {
         self.dropdown_controller.as_ref().is_some_and(|c| c.borrow().is_open())
     }
 }
 
 impl WidgetDowncast for Breadcrumbs {
+    /// Exposes this concrete widget for immutable type inspection.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this concrete widget for a scoped mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for Breadcrumbs {
+    /// Measures labels/separators and caches widget-local crumb rectangles.
+    ///
+    /// Height comes from the theme's button geometry; the reported width is capped by a
+    /// finite parent maximum. Cells retain their measured geometry for clipped painting.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let font_size = cx.theme.typography.font_size;
         let padding_x = cx.theme.geometry.button.padding_x;
@@ -331,6 +379,11 @@ impl Widget for Breadcrumbs {
         LayoutResult::fit(Size::new(width, height))
     }
 
+    /// Paints the cached path cells, separators, and explicit current/focus presentation.
+    ///
+    /// The live theme supplies recipes and text styling. Painting records the absolute
+    /// rectangle of a painted current crumb for dropdown anchoring; an empty path emits
+    /// no ordinary crumb paint.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         if self.crumbs.is_empty() {
             return;
@@ -374,6 +427,7 @@ impl Widget for Breadcrumbs {
                 } else {
                     cx.scene.push_rect(abs_rect, controls.background_pressed, LAYER_CONTENT, None);
                 }
+
                 // The actual allocation remains the dropdown anchor.
                 self.cached_current_rect.set(abs_rect);
             }
@@ -386,6 +440,7 @@ impl Widget for Breadcrumbs {
             } else {
                 controls.text
             };
+
             let mut run = cx.text_engine.shape(label, font_size);
             let mut text_y = abs_rect.y + (abs_rect.height - run.height) * 0.5;
             if mechanical && is_current {
@@ -403,6 +458,7 @@ impl Widget for Breadcrumbs {
             } else {
                 !is_current
             };
+
             if self.focused && i == self.focus_index && focus_target {
                 cx.scene
                     .push_border_rect(abs_rect, cx.theme.colors.borders.strong.with_alpha(0.35), cx.one_px(), LAYER_FOCUS + u32::from(mechanical), None);
@@ -412,6 +468,9 @@ impl Widget for Breadcrumbs {
         cx.scene.end_clip();
     }
 
+    /// Delegates an open controller's menu overlay using the cached current anchor.
+    ///
+    /// Menu projection, painting, and popup ownership remain with the shared overlay.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         if let Some(ref controller) = self.dropdown_controller {
             let ctrl = controller.borrow();
@@ -427,10 +486,16 @@ impl Widget for Breadcrumbs {
         }
     }
 
+    /// Handles enabled target-phase input, offering an open menu the event first.
+    ///
+    /// Primary pointer Down activates a cached local cell. Key Down Left/Right moves the
+    /// bounded local index; Enter/Space attempts activation. Handling can request frames
+    /// or publish a slot value without executing application navigation.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
+
         // INV-F1: Disabled breadcrumbs are absolute.
         if self.disabled {
             return false;
@@ -447,6 +512,7 @@ impl Widget for Breadcrumbs {
                     if changed {
                         cx.invalidate_paint();
                     }
+
                     drop(ctrl);
                     // Bridge dropdown selection to BreadcrumbsSink (INV-D3: no breadcrumb state mutation)
                     self.bridge_dropdown_selection();
@@ -492,25 +558,29 @@ impl Widget for Breadcrumbs {
         }
     }
 
+    /// Returns this widget instance's stable internal identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Allows framework Focus unless the local disabled flag is set.
     fn focusable(&self) -> bool {
         !self.disabled
     }
 
+    /// Records Focus and chooses the first enabled crumb when one exists.
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
-        // Initialize focus to first enabled crumb
+
         if let Some(idx) = self.crumbs.iter().position(|(_, _, enabled)| *enabled) {
             self.focus_index = idx;
         }
     }
 
+    /// Clears local Focus and calls the existing dropdown dismissal when it is open.
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
-        // Close dropdown if open (INV-D3: no state mutation, just dismiss)
+
         if self.is_dropdown_open() {
             if let Some(ref controller) = self.dropdown_controller {
                 controller.borrow_mut().dismiss();
@@ -518,19 +588,26 @@ impl Widget for Breadcrumbs {
         }
     }
 
+    /// Allows the existing framework keyboard-activation entry while locally enabled.
     fn accepts_keyboard_activation(&self) -> bool {
         !self.disabled
     }
 
+    /// Attempts activation at the local focus index when enabled.
+    ///
+    /// Paint is invalidated only for the helper's current-menu branch. An ordinary crumb
+    /// can publish its ID while that helper returns false and requests no local repaint.
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         if self.disabled {
             return;
         }
+
         if self.activate_crumb(self.focus_index) {
             cx.invalidate_paint();
         }
     }
 
+    /// Participates in framework hit testing; target routing still checks cached crumb cells.
     fn hit_testable(&self) -> bool {
         true
     }
