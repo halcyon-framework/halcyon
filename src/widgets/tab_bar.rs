@@ -1,25 +1,12 @@
-// SPEC-HAL-219: TabBar Control
-// Pure navigation selector. Emits explicit selection intents.
-// No content ownership, no layout authority, no routing.
-//
-// INV-A1: No content ownership.
-// INV-A2: No layout authority.
-// INV-B1: Single active tab.
-// INV-B2: Explicit selection emission.
-// INV-B3: No selection memory.
-// INV-C1: Explicit activation only (pointer + keyboard).
-// INV-C2: Keyboard parity.
-// INV-C3: Re-selecting active tab is no-op.
-// INV-D1: Tabs are visual labels.
-// INV-D2: Geometry is self-contained.
-// INV-D3: Overflow is explicit (clip).
-// INV-E1: Disabled tab is inert.
-// INV-E2: Disabled TabBar is absolute.
-// INV-F1: Selection emission only.
-// INV-F2: No form binding.
-// INV-G1: Deterministic selection.
-// INV-G2: No per-frame allocation.
-// INV-G3: Invariant supremacy.
+//! Retained tab selection and explicitly authored document reorder for HAL219/HAL420.
+//!
+//! The application supplies checked [`TabEntries`] and projects its active [`TabId`].
+//! [`TabBar`] publishes selection through [`TabBarSink`]; only the authored
+//! horizontal composed role also uses [`TabReorderSink`]. Neither output changes
+//! document order, content, lifetime or active state by itself.
+//! The existing composition owns real Close controls and its ancestor viewport;
+//! standalone strips retain their local overflow path. Framework routing and
+//! the existing Timeline own input qualification and presentation motion.
 
 use crate::{
     core::{
@@ -43,12 +30,14 @@ use crate::{
 };
 use std::cell::RefCell;
 
+/// Returns the existing physical-grid face inset for this scale and selected relief.
 fn face_inset(face: RectF, scale: f32, active: bool) -> f32 {
     let pixel = 1.0 / scale;
     let bevel = snap_to_physical(1.5, scale).max(pixel);
     if active && face.width.min(face.height) > 2.0 * (pixel + bevel) { pixel + bevel } else { pixel }
 }
 
+/// Paints one horizontal face, including any current shared-surface contact and neighbor shade.
 fn paint_tab_face(
     cx: &mut PaintContext,
     face: RectF,
@@ -63,6 +52,7 @@ fn paint_tab_face(
     if extent <= 0.0 {
         return;
     }
+
     let radius = 3.0_f32.min(extent * 0.5);
     let layer = base + 2;
     let surface = if active {
@@ -81,6 +71,7 @@ fn paint_tab_face(
         let upper = (radius - inset).max(0.0);
         RoundedCorners::new(upper, upper, 0.0, 0.0)
     };
+
     if let Some(contact) = contact.filter(|c| active && c.joined.iter().next().is_some()) {
         // The selection stripe follows the face's rounded top. Below it the
         // panel surface runs between the one-pixel sides to the open join.
@@ -117,8 +108,10 @@ fn paint_tab_face(
             cx.scene.end_clip();
             cx.scene.end_clip();
         }
+
         return;
     }
+
     cx.scene.begin_clip(face, Some(corners_at(0.0)));
     cx.scene.push_rect(face, surface.edge, layer, None);
     cx.scene.end_clip();
@@ -136,12 +129,14 @@ fn paint_tab_face(
     } else {
         (pixel, layer + 1)
     };
+
     if extent > 2.0 * face_inset {
         let bounds = bounds_at(face_inset);
         cx.scene.begin_clip(bounds, Some(corners_at(face_inset)));
         cx.scene.push_gradient_rect(bounds, 0.0, &surface.face, face_layer, None);
         cx.scene.end_clip();
     }
+
     if let Some(on_right) = active_neighbor_on_right.filter(|_| recipe.selected_relief) {
         // The selected face casts a short contact shade onto the neighboring
         // face. The rail and the selected face keep their original bounds.
@@ -154,6 +149,7 @@ fn paint_tab_face(
     }
 }
 
+/// Paints one vertical cell with stack-edge corners and the existing shared-row boundary rule.
 fn paint_vertical_tab_face(
     cx: &mut PaintContext,
     face: RectF,
@@ -166,6 +162,7 @@ fn paint_vertical_tab_face(
     if face.width <= 0.0 || face.height <= 0.0 {
         return;
     }
+
     let pixel = cx.one_px();
     let radius = 3.0f32.min(face.width * 0.5).min(face.height * 0.5);
     let corners =
@@ -179,9 +176,11 @@ fn paint_vertical_tab_face(
     } else {
         &recipe.inactive
     };
+
     cx.scene.begin_clip(face, Some(corners(0.0)));
     cx.scene.push_rect(face, surface.edge, LAYER_CONTENT + 2, None);
     cx.scene.end_clip();
+
     let bevel = snap_to_physical(1.5, cx.scale_factor).max(pixel);
     let inset = if recipe.selected_relief && active && face.width.min(face.height) > 2.0 * (pixel + bevel) {
         let inner = bounds(pixel);
@@ -199,6 +198,7 @@ fn paint_vertical_tab_face(
     } else {
         pixel
     };
+
     let inner = bounds(inset);
     if inner.width > 0.0 && inner.height > 0.0 {
         cx.scene.begin_clip(inner, Some(corners(inset)));
@@ -207,12 +207,15 @@ fn paint_vertical_tab_face(
     }
 }
 
+/// Finds a bounded focus mark in physical pixels, returning logical geometry.
+/// Caption clearance is tried first; the existing one-pixel fallback remains separate.
 fn tab_focus_mark(face: RectF, clip: RectF, caption: RectF, center_y: f32, stroke: f32, scale: f32) -> Option<(RectF, RoundedCorners)> {
     // Work in physical pixels so snapping cannot consume either clearance.
     let left = ((face.x * scale).round() + 1.0).max((clip.x * scale).ceil());
     let right = ((face.right() * scale).round() - 1.0).min((clip.right() * scale).floor());
     let top = ((face.y * scale).round() + 1.0).max((clip.y * scale).ceil());
     let bottom = ((face.bottom() * scale).round() - 1.0).min((clip.bottom() * scale).floor());
+
     if right - left < 1.0 || bottom - top < 1.0 {
         return None;
     }
@@ -222,6 +225,7 @@ fn tab_focus_mark(face: RectF, clip: RectF, caption: RectF, center_y: f32, strok
     let preferred_diameter = (stroke * scale).round().max(2.0).min(centered_height).min(right - left);
     let caption_left = (caption.x * scale).floor();
     let caption_right = (caption.right() * scale).ceil();
+
     for (edge, reserve, leading) in [(caption_left, caption_left - left, true), (caption_right, right - caption_right, false)] {
         let gap = if reserve >= preferred_diameter + 3.0 { 3.0 } else { 1.0 };
         let diameter = preferred_diameter.min(reserve - gap);
@@ -244,35 +248,65 @@ fn tab_focus_mark(face: RectF, clip: RectF, caption: RectF, center_y: f32, strok
     };
     let width = (right - left).min(6.0);
     let x = (caption.center().x * scale - width * 0.5).round().clamp(left, right - width);
+
     Some((RectF::new(x / scale, y / scale, width / scale, 1.0 / scale), RoundedCorners::uniform(0.0)))
 }
 
-/// Opaque tab identity for external coordination.
+/// Caller-supplied identity for a tab, independent of caption or ordinal.
+/// The public value is not issued or validated by the widget. Checked collections
+/// reject duplicates; the application owns document/view meaning and lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TabId(pub u32);
+pub struct TabId(
+    /// Application-defined key carried unchanged by selection and reorder intents.
+    pub u32,
+);
 
-/// Presentation of a prepared tab. Its label remains available in every mode.
+/// Declared caption presentation; the retained label remains available in every mode.
+/// Text is the default. Icon-bearing choices require an icon in checked entries.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TabDisplay {
+    /// Shows the label without an icon; this is the default display.
     #[default]
     Text,
+
+    /// Shows only the icon while retaining the identifying label for semantic observation.
     Icon,
+
+    /// Shows both the retained label and its supplied icon.
     TextAndIcon,
 }
 
-/// Application-owned item metadata, prepared before projection into a strip.
+/// Application-prepared identity, caption and passive metadata for one tab.
+/// Prepare a complete [`TabEntries`] before projection. A dirty mark has no separate
+/// activation target; its explicit description conveys the caller's meaning.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabEntry {
-    pub id:          TabId,
-    pub label:       String,
-    pub icon:        Option<IconId>,
-    pub enabled:     bool,
-    pub display:     TabDisplay,
-    pub dirty:       bool,
+    /// Stable caller-defined identity; checked snapshots require uniqueness.
+    pub id: TabId,
+
+    /// Owned identifying caption, retained even for icon-only display.
+    pub label: String,
+
+    /// Optional framework icon, required for either icon-bearing display.
+    pub icon: Option<IconId>,
+
+    /// Whether this entry can be the roving target or emit selection.
+    pub enabled: bool,
+
+    /// Declared text/icon presentation, checked against icon presence.
+    pub display: TabDisplay,
+
+    /// Passive caller-defined dirty indication, requiring a nonblank description.
+    pub dirty: bool,
+
+    /// Optional explicit semantic description; a dirty entry requires nonempty trimmed text.
     pub description: Option<String>,
 }
 
 impl TabEntry {
+    /// Retains the supplied identity and label with enabled text-only defaults.
+    /// Icon/description start absent and dirty starts false. This does not validate
+    /// identity uniqueness or install the entry in a live strip.
     pub fn new(id: TabId, label: impl Into<String>) -> Self {
         Self {
             id,
@@ -286,114 +320,207 @@ impl TabEntry {
     }
 }
 
+/// First typed refusal while preparing a complete owned TabEntries snapshot.
+/// Each variant identifies the offending tab. Display uses the variant/identity;
+/// the standard Error implementation provides no chained source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabEntriesError {
+    /// A later entry repeats an identity already encountered in the input order.
     DuplicateId(TabId),
+
+    /// An icon-bearing display has no supplied icon.
     MissingIcon(TabId),
+
+    /// A dirty entry has no description, or only whitespace after trimming.
     MissingDirtyDescription(TabId),
 }
 
 impl std::fmt::Display for TabEntriesError {
+    /// Formats the typed refusal and its tab identity without changing entry state.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "invalid tab entries: {self:?}")
     }
 }
+
 impl std::error::Error for TabEntriesError {}
 
-/// Validated, replace-only snapshot. No mutable entry access bypasses admission.
+/// Checked, replace-only owned snapshot with read-only entry access.
+/// Empty/default collections are valid. Clone preserves the admitted data;
+/// mutations require preparing another snapshot through [`Self::try_new`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TabEntries(Vec<TabEntry>);
 
 impl TabEntries {
+    /// Consumes and validates the whole entry vector before live projection.
+    /// In input order, each entry is checked for duplicate identity, missing required
+    /// icon, then a dirty flag without nonblank description. The first refusal is
+    /// returned; the consumed vector is not returned with it. An empty vector succeeds.
     pub fn try_new(entries: Vec<TabEntry>) -> Result<Self, TabEntriesError> {
         let mut ids = std::collections::HashSet::with_capacity(entries.len());
         for entry in &entries {
+            // Admit each unique identity before checking its presentation obligations.
             if !ids.insert(entry.id) {
                 return Err(TabEntriesError::DuplicateId(entry.id));
             }
+
+            // Icon-bearing entries require a concrete icon independently of identity admission.
             if entry.display != TabDisplay::Text && entry.icon.is_none() {
                 return Err(TabEntriesError::MissingIcon(entry.id));
             }
+
+            // Passive dirty meaning needs explicit nonblank text.
             if entry.dirty && entry.description.as_deref().is_none_or(|description| description.trim().is_empty()) {
                 return Err(TabEntriesError::MissingDirtyDescription(entry.id));
             }
         }
+
         Ok(Self(entries))
     }
+
+    /// Borrows the validated snapshot without permitting mutation that bypasses admission.
     pub fn entries(&self) -> &[TabEntry] {
         &self.0
     }
 }
 
-/// Pure retained item observation; this is not a platform accessibility bridge.
+/// Borrowed retained label, description and dirty metadata for one offered identity.
+/// This observation does not publish an accessibility tree or deliver platform narration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TabItemSemantics<'a> {
-    pub label:       &'a str,
+    /// Retained identifying caption, including when only an icon is painted.
+    pub label: &'a str,
+
+    /// Borrowed explicit description supplied by the application, if any.
     pub description: Option<&'a str>,
-    pub dirty:       bool,
+
+    /// Passive dirty flag projected by the application.
+    pub dirty: bool,
 }
 
+/// One mouse candidate in the current offered identity order; entry projection cancels incompatible order changes.
 #[derive(Clone, Copy, PartialEq)]
 struct ReorderPress {
-    pointer:     PointerId,
-    source:      TabId,
-    dragging:    bool,
-    cancelled:   bool,
+    /// Original mouse identity whose capture owns subsequent events.
+    pointer: PointerId,
+
+    /// Stable identity of the eligible primary region that armed the candidate.
+    source: TabId,
+
+    /// Whether the qualified DragStart has promoted the press into a preview.
+    dragging: bool,
+
+    /// Local retirement marker; a later release cannot emit or select through it.
+    cancelled: bool,
+
+    /// Outer None means no changed insertion; inner None means append at the end.
     destination: Option<Option<TabId>>,
-    grip:        f32,
-    current_x:   f32,
+
+    /// Content-space horizontal press distance from the source cell's leading edge.
+    grip: f32,
+
+    /// Latest content-space pointer x used by the passive lifted face.
+    current_x: f32,
 }
 
+/// One current entry's paint-only neighbor motion, sampled/retargeted through the existing Timeline.
 struct ReorderSlide {
-    id:       TabId,
-    value:    f32,
-    target:   f32,
-    handle:   Option<TransitionHandle>,
+    /// Entry identity qualifying this presentation sample against the current projection.
+    id: TabId,
+
+    /// Latest sampled logical horizontal displacement.
+    value: f32,
+
+    /// Current insertion-gap displacement without changing canonical layout.
+    target: f32,
+
+    /// Optional existing Timeline transition, retired by owner cleanup.
+    handle: Option<TransitionHandle>,
+
+    /// Whether ordinary Update must replace/settle the current transition.
     retarget: bool,
 }
 
+/// Retained selector with caller-owned active/content state and optional document reorder.
+///
+/// The default strip emits only selection intents; reselecting the projected active
+/// identity is a no-op. A separately authored horizontal composed mouse role emits
+/// [`TabReorderRequest`] without applying it. The application owns validation and
+/// the next projection. Close controls remain ordinary separately mounted children
+/// of the admitted composition, never document content or a generic child slot.
+///
+/// Setters do not automatically request layout/paint, transfer framework Focus or
+/// reveal a target. Mounted callers retain the ordinary projection/invalidation
+/// owner; composed topology changes belong to that composition's checked API.
 pub struct TabBar {
-    id:              WidgetInternalId,
-    /// External selection sink. Written on activation, read by caller.
-    /// Widget retains zero knowledge of emitted values.
-    sink:            TabBarSink,
-    reorder_sink:    Option<TabReorderSink>,
-    reorder:         Option<ReorderPress>,
-    reorder_slides:  Vec<ReorderSlide>,
-    // Input callbacks may have no animation service. Retain the bounded set of
-    // retired handles until the same owner's ordinary Update can release them.
+    /// Stable retained identity for this strip instance.
+    id: WidgetInternalId,
+
+    /// Shared latest-only selection output, consumed by the application.
+    sink: TabBarSink,
+
+    /// Separate optional reorder output, effective only in the authored composed role.
+    reorder_sink: Option<TabReorderSink>,
+
+    /// At most one captured mouse candidate/drag with stable source identity.
+    reorder: Option<ReorderPress>,
+
+    /// Bounded per-entry presentation samples for the current reorder preview.
+    reorder_slides: Vec<ReorderSlide>,
+
+    /// Retired handles retained until this owner's ordinary Update can release them.
     reorder_retired: Vec<TransitionHandle>,
-    /// Tab definitions: (id, label, enabled). Owned snapshot, replace-only.
-    tabs:            Vec<TabEntry>,
-    axis:            Axis,
-    composed:        bool,
-    close_roles:     Vec<(TabId, NodeId)>,
-    primary_rects:   Vec<RectF>,
-    scroll_y:        f32,
-    /// Externally provided active tab. TabBar does NOT own this.
-    active_tab:      Option<TabId>,
-    /// Keyboard focus index within the tab list (roving focus).
-    focus_index:     usize,
-    /// Global disabled state. When true, all input is rejected.
-    disabled:        bool,
-    /// Cached tab rects from layout (relative to widget origin).
-    /// Recomputed only on layout, not per-frame.
-    tab_rects:       Vec<RectF>,
+
+    /// Owned checked entry projection; order and document meaning remain caller-owned.
+    tabs: Vec<TabEntry>,
+
+    /// Configured primary layout/navigation axis.
+    axis: Axis,
+
+    /// Whether the existing composition installed Close roles and owns the viewport.
+    composed: bool,
+
+    /// Declared direct Close control nodes paired with offered tab identities.
+    close_roles: Vec<(TabId, NodeId)>,
+
+    /// Canonical content-space selection rectangles excluding measured Close suffixes.
+    primary_rects: Vec<RectF>,
+
+    /// Standalone vertical logical offset; composed Layout clears local offsets.
+    scroll_y: f32,
+
+    /// Exact externally projected active identity, independent of the roving target.
+    active_tab: Option<TabId>,
+
+    /// Current internal roving ordinal, or usize::MAX when no target is eligible.
+    focus_index: usize,
+
+    /// Local input/Focus eligibility flag; pending reorder cleanup still has its owner.
+    disabled: bool,
+
+    /// Canonical content-space cell geometry from the most recent Layout.
+    tab_rects: Vec<RectF>,
+
+    /// Current horizontal shared-surface contact supplied by its existing owner.
     surface_contact: RefCell<Option<TabsContact>>,
-    /// Horizontal scroll offset (px). Tabs are drawn shifted left by this.
-    /// Overflow policy is scroll (supersedes the prior clip policy).
-    scroll_x:        f32,
-    /// Total laid-out strip width (sum of tab widths), cached in layout.
-    content_width:   f32,
-    /// Visible width of the strip (the widget's allotted width), cached in layout.
-    viewport_width:  f32,
-    /// Index of the tab currently under the pointer, for hover highlight.
-    /// `None` when the pointer is outside the strip or over a gap. Written on
-    /// `PointerEventKind::Move`; cleared in `on_hover_leave`. Visual only.
-    hovered_index:   Option<usize>,
+
+    /// Local horizontal logical offset, clamped by standalone horizontal Layout.
+    scroll_x: f32,
+
+    /// Cached primary-axis content extent, despite the historical width name.
+    content_width: f32,
+
+    /// Cached allocated primary-axis extent for standalone overflow.
+    viewport_width: f32,
+
+    /// Latest primary-region hover ordinal; visual only, cleared on hover leave.
+    hovered_index: Option<usize>,
 }
 
 impl TabBar {
+    /// Creates an empty, enabled horizontal strip using the supplied selection slot.
+    /// Active identity starts None, roving ordinal starts zero and local offsets are
+    /// zero. No reorder role is configured. An existing value in the supplied slot
+    /// is retained; construction emits nothing and owns no document/content.
     pub fn new(sink: TabBarSink) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -420,23 +547,27 @@ impl TabBar {
         }
     }
 
-    /// Select the strip axis at construction. Horizontal remains the default.
+    /// Stores the construction-time layout/navigation axis; Horizontal is the default.
+    /// This creates neither a DocumentTabs composition nor Close controls.
     pub fn with_axis(mut self, axis: Axis) -> Self {
         self.axis = axis;
         self
     }
 
-    /// HAL-420 section 7: author mouse reordering for a composed horizontal strip.
-    /// Other roles retain their ordinary selection timing.
+    /// Authors the separate HAL420 mouse-reorder output for a composed horizontal strip.
+    /// The sink alone does not install that composition or enable vertical/touch/pen
+    /// reorder. Other roles retain their ordinary selection timing.
     pub fn with_reorder_sink(mut self, sink: TabReorderSink) -> Self {
         self.reorder_sink = Some(sink);
         self
     }
 
+    /// Checks the explicit composed-horizontal role and presence of its separate sink.
     fn reorder_authored(&self) -> bool {
         self.composed && self.axis == Axis::Horizontal && self.reorder_sink.is_some()
     }
 
+    /// Retires candidate eligibility locally without transferring pointer-capture ownership.
     fn cancel_reorder(&mut self) {
         if let Some(press) = &mut self.reorder {
             press.cancelled = true;
@@ -444,14 +575,17 @@ impl TabBar {
         }
     }
 
+    /// Reports local passive-preview eligibility; framework capture/lifetime remains qualified by its owners.
     pub(crate) fn reorder_preview_active(&self) -> bool {
         self.reorder_authored() && !self.disabled && self.reorder.is_some_and(|press| press.dragging && !press.cancelled)
     }
 
+    /// Returns a current entry's paint translation: captured source position or its identity-matched slide.
     fn reorder_offset(&self, index: usize) -> f32 {
         if !self.reorder_preview_active() {
             return 0.0;
         }
+
         let press = self.reorder.unwrap();
         if self.tabs[index].id == press.source {
             let cell = self.tab_rects[index];
@@ -464,34 +598,44 @@ impl TabBar {
         }
     }
 
+    /// Resolves a declared Close's finite preview translation and lifted-source flag.
+    /// The engine retains concrete mount, fragment and hit-sidecar qualification.
     pub(crate) fn reorder_close_pose(&self, child: NodeId) -> Option<(f32, bool)> {
         if !self.reorder_preview_active() {
             return None;
         }
+
         let id = self.close_roles.iter().find(|(_, node)| *node == child)?.0;
         let index = self.tabs.iter().position(|tab| tab.id == id)?;
         let offset = self.reorder_offset(index);
+
         offset.is_finite().then_some((offset, id == self.reorder.unwrap().source))
     }
 
+    /// Retargets current neighbors around the eligible insertion gap without changing model/layout order.
     fn update_reorder_targets(&mut self) {
         if !self.reorder_preview_active() {
             return;
         }
+
         let press = self.reorder.unwrap();
         let Some(source) = self.tabs.iter().position(|tab| tab.id == press.source) else {
             return;
         };
+
+        // The current source also needs its canonical cell geometry.
         let Some(cell) = self.tab_rects.get(source) else { return };
         let destination = press
             .destination
             .map(|before| before.and_then(|id| self.tabs.iter().position(|tab| tab.id == id)).unwrap_or(self.tabs.len()));
+
         for (index, slide) in self.reorder_slides.iter_mut().enumerate() {
             let target = match destination {
                 Some(destination) if index > source && index < destination => -cell.width,
                 Some(destination) if index < source && index >= destination => cell.width,
                 _ => 0.0,
             };
+
             if slide.target != target {
                 slide.target = target;
                 slide.retarget = true;
@@ -499,6 +643,7 @@ impl TabBar {
         }
     }
 
+    /// Cancels current slide handles where possible and retains their ordinary-Update cleanup custody.
     fn retire_reorder_animations(&mut self, cx: &mut EventContext) {
         for slide in std::mem::take(&mut self.reorder_slides) {
             if let Some(handle) = slide.handle {
@@ -508,16 +653,20 @@ impl TabBar {
         }
     }
 
+    /// Retires slide presentation, drops the candidate and invalidates the existing preview sidecars.
     fn clear_reorder_with_context(&mut self, cx: &mut EventContext) {
         self.retire_reorder_animations(cx);
         self.reorder = None;
         cx.invalidate_document_tab_preview();
     }
 
+    /// Resolves a currently visible changed insertion boundary for an enabled source.
+    /// Outer None rejects off-strip/missing/no-op moves; inner None denotes append.
     fn reorder_destination(&self, cx: &EventContext, local: (f32, f32), source: TabId) -> Option<Option<TabId>> {
         if !cx.tab_strip_visible_at(local) {
             return None;
         }
+
         let source_index = self.tabs.iter().position(|tab| tab.id == source && tab.enabled)?;
         let x = local.0 + self.scroll_x;
         let before = self
@@ -526,19 +675,25 @@ impl TabBar {
             .zip(&self.tab_rects)
             .find(|(tab, rect)| tab.id != source && x < rect.center().x)
             .map(|(tab, _)| tab.id);
+
         if before == self.tabs.get(source_index + 1).map(|tab| tab.id) { None } else { Some(before) }
     }
 
+    /// Copies the configured strip axis without querying or changing its viewport.
     pub fn axis(&self) -> Axis {
         self.axis
     }
 
+    /// Borrows the currently projected checked entries in their offered order.
     pub fn entries(&self) -> &[TabEntry] {
         &self.tabs
     }
 
+    /// Borrows label, description and dirty state for a matching offered identity.
+    /// An absent identity returns None; this performs no platform accessibility delivery.
     pub fn item_semantics(&self, id: TabId) -> Option<TabItemSemantics<'_>> {
         let entry = self.tabs.iter().find(|entry| entry.id == id)?;
+
         Some(TabItemSemantics {
             label:       &entry.label,
             description: entry.description.as_deref(),
@@ -546,11 +701,19 @@ impl TabBar {
         })
     }
 
+    /// Returns the enabled entry at the current internal roving index, if one exists.
+    /// This is independent of the active identity and does not transfer framework Focus.
     pub fn roving_target(&self) -> Option<TabId> {
         self.tabs.get(self.focus_index).filter(|entry| entry.enabled).map(|entry| entry.id)
     }
 
-    /// Project checked entries without selection, focus transfer or reveal.
+    /// Replaces the checked projection and reconciles the internal target silently.
+    ///
+    /// An eligible former target is retained by identity. Otherwise search forward
+    /// from its former ordinal, then backward; with no former target use the first
+    /// enabled entry. No eligible entry means no target. Hover is cleared; changed
+    /// identity order or an unavailable dragged source cancels a current reorder.
+    /// This does not select, move framework Focus, reveal or request invalidation.
     pub fn set_entries(&mut self, entries: TabEntries) {
         if !self.tabs.iter().map(|tab| tab.id).eq(entries.0.iter().map(|tab| tab.id))
             || self
@@ -559,6 +722,7 @@ impl TabBar {
         {
             self.cancel_reorder();
         }
+
         let previous = self.roving_target();
         let ordinal = self.focus_index.min(entries.0.len());
         let next = if let Some(id) = previous {
@@ -580,13 +744,15 @@ impl TabBar {
         } else {
             entries.0.iter().position(|entry| entry.enabled)
         };
+
         self.focus_index = next.unwrap_or(usize::MAX);
         self.tabs = entries.0;
         self.hovered_index = None;
     }
 
-    /// Replace legacy horizontal text definitions. Duplicate IDs refuse the
-    /// complete update silently; use TabEntries::try_new for a typed refusal.
+    /// Replaces legacy tuple data through the same checked text-entry path.
+    /// Duplicate identities silently refuse the whole update, preserving the old strip.
+    /// Use [`TabEntries::try_new`] for a typed refusal. The configured axis is unchanged.
     pub fn set_tabs(&mut self, tabs: &[(TabId, &str, bool)]) {
         let entries = tabs
             .iter()
@@ -596,30 +762,35 @@ impl TabBar {
                 entry
             })
             .collect();
+
         if let Ok(entries) = TabEntries::try_new(entries) {
             self.set_entries(entries);
         }
     }
 
-    /// Set the externally-owned active tab.
+    /// Stores the exact externally owned active option without membership validation.
+    /// No selection output, roving change, reveal or invalidation is requested.
     pub fn set_active_tab(&mut self, tab_id: Option<TabId>) {
         self.active_tab = tab_id;
     }
 
-    /// Current horizontal scroll offset (px). A consumer that recreates the
-    /// TabBar on rebuild can read this from the live bar and restore it via
-    /// `set_scroll_x` so the strip does not snap back to the start.
+    /// Returns the standalone horizontal logical offset, not an ancestor viewport position.
+    /// A composed strip clears local offsets during Layout and uses its ScrollArea.
     pub fn scroll_x(&self) -> f32 {
         self.scroll_x
     }
 
-    /// Restore a previously captured horizontal scroll offset. The next
-    /// `layout` clamps it to the current scrollable range.
+    /// Stores the supplied local horizontal logical offset without validation.
+    /// Standalone horizontal Layout clamps it to the current scroll range. Composed
+    /// Layout resets both offsets; vertical Layout manages its separate vertical offset.
+    /// This setter does not request layout/paint or scroll an ancestor.
     pub fn set_scroll_x(&mut self, scroll_x: f32) {
         self.scroll_x = scroll_x;
     }
 
-    /// Set global disabled state.
+    /// Stores local disabledness and marks an existing reorder canceled when disabling.
+    /// This does not independently settle framework Focus/Capture or request invalidation;
+    /// current interaction cleanup remains with the existing input/lifecycle owners.
     pub fn set_disabled(&mut self, disabled: bool) {
         if disabled {
             self.cancel_reorder();
@@ -627,56 +798,67 @@ impl TabBar {
         self.disabled = disabled;
     }
 
-    /// Attempt to activate the tab at the given index.
-    /// Emits to external sink. Zero retention after write.
-    /// No-op if: disabled, tab disabled, or already active (INV-C3).
+    /// Publishes an eligible nonactive identity to the latest-only selection slot.
+    /// The projected active identity is unchanged; disabled, missing and reselected targets are inert.
     fn activate_tab(&mut self, index: usize) -> bool {
         if self.disabled {
             return false;
         }
+
         if let Some(entry) = self.tabs.get(index) {
             if !entry.enabled {
                 return false; // INV-E1: disabled tab is inert
             }
+
+            // INV-C3: The externally projected active identity must not be re-emitted.
             if self.active_tab == Some(entry.id) {
-                return false; // INV-C3: re-selecting active tab is no-op
+                return false;
             }
+
             self.sink.set(Some(entry.id));
+
             return true;
         }
+
         false
     }
 
-    /// Move focus_index by delta, skipping disabled tabs.
-    /// Clamps at boundaries (does not wrap).
+    /// Moves the internal roving index without wrapping or selecting, skipping disabled entries.
+    /// Standalone reveal uses the last layout; composed reveal is requested separately.
     fn move_focus(&mut self, delta: isize) {
         if self.tabs.is_empty() {
             return;
         }
+
         let mut candidate = self.focus_index;
         for _ in 0..self.tabs.len() {
             let Some(next) = candidate.checked_add_signed(delta) else {
                 break;
             };
+
+            // A checked ordinal must also name an offered entry.
             let Some(entry) = self.tabs.get(next) else {
                 break;
             };
+
+            // Only eligible offered entries can become the internal roving target.
             if entry.enabled {
                 self.focus_index = next;
                 break;
             }
             candidate = next;
         }
+
         self.ensure_index_visible(self.focus_index);
     }
 
-    /// Scroll the strip so the tab at `index` is fully visible (no-op if it
-    /// already is). Clamps to the scrollable range. Uses geometry cached by
-    /// the most recent layout.
+    /// Reveals a cached cell through standalone axis-local overflow and clamps its offset.
+    /// Composed strips leave this operation to the existing ancestor viewport.
     fn ensure_index_visible(&mut self, index: usize) {
         if self.composed {
             return;
         }
+
         if let Some(r) = self.tab_rects.get(index).copied() {
             let vw = self.viewport_width;
             let (start, extent) = if self.axis == Axis::Horizontal { (r.x, r.width) } else { (r.y, r.height) };
@@ -686,11 +868,14 @@ impl TabBar {
             } else if start + extent > *offset + vw {
                 *offset = start + extent - vw;
             }
+
             let max_scroll = (self.content_width - vw).max(0.0);
             *offset = offset.clamp(0.0, max_scroll);
         }
     }
 
+    /// Installs the composition's declared direct Close roles and clears local offsets.
+    /// This private seam does not create generic children or own document content.
     pub(crate) fn set_close_roles(&mut self, roles: Vec<(TabId, NodeId)>) {
         self.composed = true;
         self.close_roles = roles;
@@ -698,20 +883,26 @@ impl TabBar {
         self.scroll_y = 0.0;
     }
 
+    /// Resolves the current enabled identity's cached primary rectangle, excluding its Close suffix.
     pub(crate) fn primary_rect(&self, id: TabId) -> Option<RectF> {
         let index = self.tabs.iter().position(|entry| entry.id == id && entry.enabled)?;
         self.primary_rects.get(index).copied()
     }
 
+    /// Reports whether the existing composition supplied this strip's Close-role topology.
     pub(crate) fn is_composed(&self) -> bool {
         self.composed
     }
+
+    /// Reports local navigation eligibility without changing framework Focus.
     pub(crate) fn navigation_enabled(&self) -> bool {
         !self.disabled
     }
 
+    /// Invalidates the local cue and requests eligible composed reveal through the existing deferred owner.
     fn note_roving(&self, cx: &mut EventContext) {
         cx.invalidate_paint();
+
         if self.composed {
             if let Some(id) = self.roving_target() {
                 cx.request_tab_strip_reveal(id);
@@ -721,15 +912,19 @@ impl TabBar {
 }
 
 impl WidgetDowncast for TabBar {
+    /// Exposes this strip for immutable concrete-type inspection.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this strip for a scoped mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl TabBar {
+    /// Replaces the current shared-surface contact and reports whether its value changed.
     pub(crate) fn set_surface_contact(&self, contact: Option<TabsContact>) -> bool {
         if *self.surface_contact.borrow() == contact {
             false
@@ -738,6 +933,8 @@ impl TabBar {
             true
         }
     }
+
+    /// Derives the existing snapped face from canonical geometry and local offsets.
     fn mechanical_face(&self, index: usize, rect: RectF, scale: f32) -> RectF {
         let tab = self.tab_rects[index];
         let abs = RectF::new(rect.x + tab.x - self.scroll_x, rect.y + tab.y - self.scroll_y, tab.width, tab.height);
@@ -748,13 +945,17 @@ impl TabBar {
             let bottom = snap_to_physical(abs.bottom(), scale);
             return RectF::new(left, top, (right - left).max(0.0), bottom - top);
         }
+
         let inset = if abs.width.min(abs.height) > 2.0 { 1.0 } else { 0.0 };
         let left = snap_to_physical(abs.x, scale);
         let boundary = self.tab_rects.get(index + 1).map_or(abs.right(), |next| rect.x + next.x - self.scroll_x);
         let right = snap_to_physical(boundary, scale);
         let top = snap_to_physical(abs.y + inset, scale);
+
         RectF::new(left, top, right - left, snap_to_physical(rect.bottom(), scale) - 1.0 / scale - top)
     }
+
+    /// Selects ordinary or mechanical face geometry without mutating layout or applying ancestor scroll twice.
     fn displayed_face(&self, index: usize, rect: RectF, scale: f32, mechanical: bool) -> RectF {
         if mechanical {
             self.mechanical_face(index, rect, scale)
@@ -763,6 +964,8 @@ impl TabBar {
             RectF::new(rect.x + tab.x - self.scroll_x, rect.y + tab.y - self.scroll_y, tab.width, tab.height)
         }
     }
+
+    /// Paints one current entry's face, caption/icon, passive dirty mark and independent focus cue.
     fn paint_entry(&self, cx: &mut PaintContext, rect: RectF, i: usize, layer: u32, recipe: Option<&TabBarRecipe>, contact: Option<&TabsContact>) {
         let font_size = cx.theme.typography.font_size;
         let controls = &cx.theme.colors.controls;
@@ -883,16 +1086,20 @@ impl TabBar {
         let text_y = primary.y + (primary.height - run.height) * 0.5;
         let text_x = start + icon_width;
         let content_layer = layer + if mechanical { 6 } else { 1 };
+
+        // Display controls icon/text emission; dirty is a separate passive mark.
         if entry.display != TabDisplay::Text {
             if let Some(glyph) = entry.icon.and_then(|icon| cx.icon_registry.get(icon)) {
                 cx.scene
                     .push_icon(glyph, start, primary.center().y - font_size * 0.5, font_size, text_color, content_layer);
             }
         }
+
         if entry.display != TabDisplay::Icon {
             cx.scene
                 .push_text_with_backgrounds(&run, text_x, text_y, text_color, vec![], content_layer, None);
         }
+
         if entry.dirty {
             let diameter = (font_size * 0.3).max(cx.one_px());
             cx.scene.push_rounded_rect(
@@ -921,32 +1128,40 @@ impl TabBar {
         }
     }
 
+    /// Offers the current horizontal active face's contact span when no reorder preview is active.
     pub(crate) fn selected_contact_span(&self, rect: RectF, scale: f32, mechanical: bool) -> Option<RectF> {
         if self.axis != Axis::Horizontal || self.reorder_preview_active() {
             return None;
         }
+
         let index = self.tabs.iter().position(|tab| Some(tab.id) == self.active_tab)?;
         let face = self.displayed_face(index, rect, scale, mechanical);
         let pixel = 1.0 / scale;
         let inset = if mechanical { pixel } else { 0.0 };
         let y = if mechanical { face.bottom() } else { face.bottom() - pixel };
+
         (face.width > 2.0 * inset && face.height > 0.0).then(|| RectF::new(face.x + inset, y, face.width - 2.0 * inset, pixel))
     }
 }
 
 impl Widget for TabBar {
+    /// Releases retired handles and settles/retargets current neighbor slides with the existing Timeline.
+    /// Preview motion uses the existing 0.22-second EaseOut; it never reorders entries.
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         for handle in self.reorder_retired.drain(..) {
             cx.cancel_animation(handle);
         }
+
         if !self.reorder_preview_active() {
             for slide in std::mem::take(&mut self.reorder_slides) {
                 if let Some(handle) = slide.handle {
                     cx.cancel_animation(handle);
                 }
             }
+
             return;
         }
+
         self.update_reorder_targets();
         let mut changed = false;
         for slide in &mut self.reorder_slides {
@@ -954,10 +1169,12 @@ impl Widget for TabBar {
                 .handle
                 .and_then(|handle| cx.sample_animation::<f32>(handle).and_then(|sample| sample.into_value()))
                 .unwrap_or(slide.value);
+
             if slide.retarget {
                 if let Some(handle) = slide.handle.take() {
                     cx.cancel_animation(handle);
                 }
+
                 slide.handle = (current != slide.target)
                     .then(|| {
                         cx.start_animation(Animation {
@@ -970,6 +1187,7 @@ impl Widget for TabBar {
                     .flatten();
                 slide.retarget = false;
             }
+
             let value = if slide.handle.is_some_and(|handle| cx.animation_is_active(handle)) {
                 current
             } else {
@@ -981,19 +1199,25 @@ impl Widget for TabBar {
             changed |= slide.value != value;
             slide.value = value;
         }
+
         if changed {
             cx.invalidate_paint();
         }
     }
 
+    /// Reports pending retired-handle cleanup, active slide handles or requested retargets.
     fn needs_update(&self) -> bool {
         !self.reorder_retired.is_empty() || self.reorder_slides.iter().any(|slide| slide.handle.is_some() || slide.retarget)
     }
 
+    /// Uses the same ordinary work predicate so motion and handle retirement can settle.
     fn needs_animation(&self) -> bool {
         self.needs_update()
     }
 
+    /// Measures current entries and actual declared Close children, reserving disjoint primary/suffix rectangles.
+    /// Publishes canonical geometry and axis-sensitive extent; composed strips clear local
+    /// offsets so the ancestor viewport remains the scroll/clip/reveal owner.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let font_size = cx.theme.typography.font_size;
         let padding_x = cx.theme.geometry.button.padding_x;
@@ -1043,6 +1267,7 @@ impl Widget for TabBar {
             cross_width = cross_width.max(width);
             cursor += if self.axis == Axis::Horizontal { width } else { cell_height };
         }
+
         let natural = if self.axis == Axis::Horizontal {
             Size::new(cursor, height)
         } else {
@@ -1057,6 +1282,7 @@ impl Widget for TabBar {
         for (index, entry) in self.tabs.iter().enumerate() {
             let cell = &mut self.tab_rects[index];
             let primary = &mut self.primary_rects[index];
+            // Canonical row/column geometry precedes placement of the real Close control.
             if self.axis == Axis::Horizontal {
                 cell.height = height;
                 primary.height = height;
@@ -1064,11 +1290,13 @@ impl Widget for TabBar {
                 primary.width += allocated_cross - cell.width;
                 cell.width = allocated_cross;
             }
+
             if let Some((_, child)) = self.close_roles.iter().find(|(id, _)| *id == entry.id) {
                 let size = cx.layout_child(*child, Constraints::unbounded());
                 cx.set_child_rect(*child, RectF::new(primary.right(), cell.y + (cell.height - size.height) * 0.5, size.width, size.height));
             }
         }
+
         self.content_width = cursor;
         self.update_reorder_targets();
         self.viewport_width = if self.axis == Axis::Horizontal { size.width } else { size.height };
@@ -1079,6 +1307,7 @@ impl Widget for TabBar {
             let offset = if self.axis == Axis::Horizontal { &mut self.scroll_x } else { &mut self.scroll_y };
             *offset = offset.clamp(0.0, (cursor - self.viewport_width).max(0.0));
         }
+
         if self.composed || self.axis == Axis::Vertical {
             LayoutResult::new(size, natural)
         } else {
@@ -1086,6 +1315,8 @@ impl Widget for TabBar {
         }
     }
 
+    /// Paints the current projection and finite passive reorder translations using canonical cached geometry.
+    /// The lifted source occurs once; actual Close fragments and ancestor clipping remain engine-owned.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         if self.tabs.is_empty() {
             return;
@@ -1100,10 +1331,11 @@ impl Widget for TabBar {
                 }
             }
         }
+
         let mechanical = recipe.is_some();
 
-        // Clip to widget bounds; tabs are translated left by scroll_x (scroll
-        // overflow policy). Content outside the viewport is clipped.
+        // Bound this strip's paint while applying its axis-local offsets.
+        // The composed ancestor retains its own viewport clip and transform.
         cx.scene.begin_clip(rect, None);
 
         let scroll = contact.map_or((0.0, 0.0), |c| c.scroll);
@@ -1137,6 +1369,7 @@ impl Widget for TabBar {
                 self.paint_entry(cx, rect.translate(self.reorder_offset(i), 0.0), i, LAYER_CONTENT, recipe.as_ref(), contact.as_ref());
             }
         }
+
         if let Some(source) = source {
             let moved = rect.translate(self.reorder_offset(source), 0.0);
             let face = self.displayed_face(source, moved, cx.scale_factor, mechanical);
@@ -1170,13 +1403,19 @@ impl Widget for TabBar {
                 }
             }
         }
+
         cx.scene.end_clip();
     }
 
+    /// Handles qualified Target input through the existing pointer/gesture and navigation routes.
+    /// Default PrimaryDown selects; the authored composed mouse role defers selection to
+    /// qualified release and can emit a separate reorder request. Close suffixes are excluded.
+    /// Standalone wheel offsets and axis-owned roving keys do not select content.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
+
         if let Event::Pointer(pe) = event {
             if let Some(mut press) = self.reorder.filter(|press| press.pointer == pe.id) {
                 if self.disabled || press.cancelled || pe.pointer_type != PointerType::Mouse || !cx.has_pointer_capture() {
@@ -1185,6 +1424,7 @@ impl Widget for TabBar {
                     cx.invalidate_paint();
                     return true;
                 }
+
                 match pe.kind {
                     PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
                         self.cancel_reorder();
@@ -1196,6 +1436,7 @@ impl Widget for TabBar {
                         if press.dragging {
                             return true;
                         }
+
                         press.dragging = true;
                         press.current_x = pe.local_pos.0 + self.scroll_x;
                         press.destination = self.reorder_destination(cx, pe.local_pos, press.source);
@@ -1229,6 +1470,7 @@ impl Widget for TabBar {
                     PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
                         self.clear_reorder_with_context(cx);
                         cx.release_pointer();
+
                         if press.dragging {
                             if let Some(before) = self.reorder_destination(cx, pe.local_pos, press.source) {
                                 self.reorder_sink.as_ref().expect("authored reorder sink").set(Some(TabReorderRequest {
@@ -1253,7 +1495,8 @@ impl Widget for TabBar {
                 }
             }
         }
-        // INV-E2: Disabled TabBar is absolute.
+
+        // INV-E2: Ordinary disabled input is inert after existing candidate cleanup.
         if self.disabled {
             return false;
         }
@@ -1261,16 +1504,13 @@ impl Widget for TabBar {
         match event {
             Event::Pointer(pe) => {
                 match pe.kind {
-                    // Wheel over the (hovered) TabBar scrolls the strip horizontally
-                    // and is absorbed regardless: wants_scroll() makes the TabBar the
-                    // sole scroll recipient under the cursor, so the event never
-                    // reaches the content below. Vertical wheel maps to horizontal
-                    // scroll; horizontal input is honored when present. Sign matches
-                    // ScrollArea (offset += -delta).
+                    // Standalone overflow uses the configured axis; horizontal wheel delta wins
+                    // when present. Composed strips yield to the existing ancestor viewport.
                     PointerEventKind::Scroll { delta_x, delta_y } => {
                         if self.composed {
                             return false;
                         }
+
                         let max_scroll = (self.content_width - self.viewport_width).max(0.0);
                         if max_scroll > 0.0 {
                             let d = if delta_x != 0.0 { delta_x } else { delta_y };
@@ -1294,6 +1534,7 @@ impl Widget for TabBar {
                                 if !self.tabs[i].enabled {
                                     return true;
                                 }
+
                                 self.focus_index = i;
                                 if self.reorder_authored() && pe.pointer_type == PointerType::Mouse {
                                     if self.reorder.is_none() {
@@ -1370,16 +1611,19 @@ impl Widget for TabBar {
         }
     }
 
+    /// Returns this strip instance's stable internal identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Declares framework Focus eligibility while the local disabled flag is false.
     fn focusable(&self) -> bool {
         !self.disabled
     }
 
+    /// Moves the internal target to an offered, enabled active identity when one exists.
+    /// Otherwise the existing roving target is retained; no selection is emitted.
     fn on_focus(&mut self, _cx: &mut EventContext) {
-        // Initialize focus to active tab if possible
         if let Some(active) = self.active_tab {
             if let Some(idx) = self.tabs.iter().position(|entry| entry.id == active && entry.enabled) {
                 self.focus_index = idx;
@@ -1387,6 +1631,7 @@ impl Widget for TabBar {
         }
     }
 
+    /// Retires a present reorder candidate and its preview without selecting or changing documents.
     fn on_blur(&mut self, cx: &mut EventContext) {
         if self.reorder.is_some() {
             self.cancel_reorder();
@@ -1394,25 +1639,26 @@ impl Widget for TabBar {
         }
     }
 
+    /// Declares Drag only for the explicitly authored composed-horizontal role.
+    /// Framework availability, pointer type and actual routing still qualify admission.
     fn gesture_surface(&self) -> &'static [GestureKind] {
         if self.reorder_authored() { &[GestureKind::Drag] } else { &[] }
     }
 
+    /// Clears the preview only when the canceled pointer matches the current candidate.
     fn on_pointer_capture_cancel(&mut self, cx: &mut EventContext, pointer: PointerId, _: CancellationReason) {
         if self.reorder.is_some_and(|press| press.pointer == pointer) {
             self.clear_reorder_with_context(cx);
         }
     }
 
+    /// Retires the current reorder candidate and preview on routed gesture cancellation.
     fn on_gesture_cancel(&mut self, cx: &mut EventContext, _: GestureKind) {
         self.cancel_reorder();
         self.clear_reorder_with_context(cx);
     }
 
-    /// Pointer left the strip: drop the hover highlight. Per-tab hover is
-    /// tracked positionally in `handle_event` (`PointerEventKind::Move`); this
-    /// clears it when the pointer is no longer over any tab and invalidates
-    /// this owner's paint so the cleared state is drawn.
+    /// Clears a retained hover ordinal and invalidates paint only when that local value existed.
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         if self.hovered_index.is_some() {
             self.hovered_index = None;
@@ -1420,29 +1666,33 @@ impl Widget for TabBar {
         }
     }
 
+    /// Allows the framework activation entry while locally enabled; the target is checked at use.
     fn accepts_keyboard_activation(&self) -> bool {
         !self.disabled
     }
 
+    /// Publishes the current eligible nonactive target and requests frames only on successful emission.
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         if self.disabled {
             return;
         }
+
         if self.activate_tab(self.focus_index) {
             cx.request_continuous_frames();
         }
     }
 
+    /// Participates in ordinary hit testing; current primary/suffix and preview exclusions retain their owners.
     fn hit_testable(&self) -> bool {
         true
     }
 
-    /// Receive wheel events when hovered so the strip scrolls and the event is
-    /// absorbed (never leaks to the content below). See handle_event Scroll arm.
+    /// Declares standalone wheel interest; composed scrolling remains with the ancestor viewport.
     fn wants_scroll(&self) -> bool {
         !self.composed
     }
 
+    /// Returns the stable diagnostic widget type name.
     fn debug_type_name(&self) -> &'static str {
         "TabBar"
     }
