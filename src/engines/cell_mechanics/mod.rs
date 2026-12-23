@@ -1192,38 +1192,6 @@ impl CellMechanicsSubstrate {
             .collect()
     }
 
-    pub(crate) fn collect_composite_choices<F>(
-        &mut self,
-        manifest: Option<CompositeChoiceManifest>,
-        provider_revision: OrderRevision,
-        mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
-        read_current: F,
-        on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, ResidentCellCommit)>,
-    ) -> Vec<CompositeChoiceWork>
-    where
-        F: FnMut(CompositeChoiceRoleKey, bool) -> CompositeChoiceAdmission,
-    {
-        let identities = manifest.map(|manifest| {
-            (
-                manifest.provider_revision,
-                manifest
-                    .roles
-                    .into_iter()
-                    .map(|role| {
-                        (
-                            role.key,
-                            CompositeChoiceIdentity {
-                                key:        role.key,
-                                widget_key: role.widget_key,
-                            },
-                        )
-                    })
-                    .collect(),
-            )
-        });
-        self.collect_composite_choice_identities(identities, provider_revision, mounts, read_current, on_commit)
-    }
-
     pub(crate) fn composite_choice_identities(&self) -> impl Iterator<Item = &CompositeChoiceIdentity> {
         self.composite_choice_desired.values()
     }
@@ -1786,8 +1754,8 @@ mod try_enter_edit_tests {
 #[cfg(test)]
 mod drag_reorder_editor_parking_tests {
     use super::{
-        CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest, CompositeChoiceMountFacts, CompositeChoiceReadiness, CompositeChoiceRole,
-        CompositeChoiceRoleKey, CompositeChoiceSettlement, CompositeChoiceWork, ResidentCellFamily, ResidentCellSpec, ResidentCellTarget,
+        CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceIdentity, CompositeChoiceMountFacts, CompositeChoiceReadiness, CompositeChoiceRoleKey,
+        CompositeChoiceSettlement, CompositeChoiceWork, ResidentCellFamily, ResidentCellSpec, ResidentCellTarget,
     };
     use crate::{
         core::{
@@ -1920,11 +1888,10 @@ mod drag_reorder_editor_parking_tests {
         assert_eq!(tree.get_rect(stable_child), Some(RectF::new(92.0, 8.0, 80.0, 24.0)));
     }
 
-    fn choice_role(row_id: u64, column_id: ColumnId) -> CompositeChoiceRole {
-        CompositeChoiceRole {
+    fn choice_identity(row_id: u64, column_id: ColumnId) -> CompositeChoiceIdentity {
+        CompositeChoiceIdentity {
             key:        CompositeChoiceRoleKey { row_id, column_id },
             widget_key: WidgetKey::U64(row_id),
-            rect:       RectF::new(0.0, 0.0, 80.0, 24.0),
         }
     }
 
@@ -1932,12 +1899,9 @@ mod drag_reorder_editor_parking_tests {
     fn readable_choice_policy_retirement_releases_paint_claim_and_reuses_resident() {
         let mut cms = CellMechanicsSubstrate::default();
         cms.set_editor_factory(Box::new(crate::widgets::cell_editor_factory::DefaultCellEditorFactory::new()));
-        let role = choice_role(1, ColumnId::new());
-        let work = cms.collect_composite_choices(
-            Some(CompositeChoiceManifest {
-                provider_revision: OrderRevision(1),
-                roles:             vec![role.clone()],
-            }),
+        let role = choice_identity(1, ColumnId::new());
+        let work = cms.collect_composite_choice_identities(
+            Some((OrderRevision(1), HashMap::from([(role.key, role.clone())]))),
             OrderRevision(1),
             &HashMap::new(),
             |_, _| CompositeChoiceAdmission::Ready(choice_spec("High")),
@@ -1965,7 +1929,7 @@ mod drag_reorder_editor_parking_tests {
             },
         )]);
         assert!(cms.has_always_mounted_editor(role.key.row_id, role.key.column_id));
-        let work = cms.collect_composite_choices(
+        let work = cms.collect_composite_choice_identities(
             None,
             OrderRevision(1),
             &mounts,
@@ -1986,8 +1950,13 @@ mod drag_reorder_editor_parking_tests {
             !cms.has_always_mounted_editor(role.key.row_id, role.key.column_id),
             "a retained but nonready Choice has no visible editor; the readable cell painter owns its caption"
         );
-        let work =
-            cms.collect_composite_choices(None, OrderRevision(1), &mounts, |_, _| CompositeChoiceAdmission::Ready(choice_spec("High")), Rc::new(|_, _| {}));
+        let work = cms.collect_composite_choice_identities(
+            None,
+            OrderRevision(1),
+            &mounts,
+            |_, _| CompositeChoiceAdmission::Ready(choice_spec("High")),
+            Rc::new(|_, _| {}),
+        );
         assert!(matches!(work.as_slice(), [CompositeChoiceWork::Sync { target: current, .. }] if current == &target));
         cms.settle_composite_choice(CompositeChoiceSettlement::Synced {
             role:    role.key,
@@ -2009,15 +1978,12 @@ mod drag_reorder_editor_parking_tests {
         let mut cms = CellMechanicsSubstrate::default();
         cms.set_editor_factory(Box::new(crate::widgets::cell_editor_factory::DefaultCellEditorFactory::new()));
         let column = ColumnId::new();
-        let ready = choice_role(1, column);
-        let pending = choice_role(2, column);
+        let ready = choice_identity(1, column);
+        let pending = choice_identity(2, column);
         cms.realized_cell_values
             .insert((1, column), Some(Cell::new(PropertyValue::String("old-cache".into()), true)));
-        let work = cms.collect_composite_choices(
-            Some(CompositeChoiceManifest {
-                provider_revision: OrderRevision(1),
-                roles:             vec![ready.clone(), pending.clone()],
-            }),
+        let work = cms.collect_composite_choice_identities(
+            Some((OrderRevision(1), HashMap::from([(ready.key, ready.clone()), (pending.key, pending.clone())]))),
             OrderRevision(1),
             &HashMap::new(),
             |role, _| {
@@ -2059,13 +2025,10 @@ mod drag_reorder_editor_parking_tests {
         let mut cms = CellMechanicsSubstrate::default();
         cms.set_editor_factory(Box::new(crate::widgets::cell_editor_factory::DefaultCellEditorFactory::new()));
         let column = ColumnId::new();
-        let live = choice_role(1, column);
-        let stale = choice_role(2, column);
-        let work = cms.collect_composite_choices(
-            Some(CompositeChoiceManifest {
-                provider_revision: OrderRevision(2),
-                roles:             vec![live.clone()],
-            }),
+        let live = choice_identity(1, column);
+        let stale = choice_identity(2, column);
+        let work = cms.collect_composite_choice_identities(
+            Some((OrderRevision(2), HashMap::from([(live.key, live.clone())]))),
             OrderRevision(2),
             &HashMap::new(),
             |_, _| CompositeChoiceAdmission::Ready(choice_spec("current")),
@@ -2085,11 +2048,8 @@ mod drag_reorder_editor_parking_tests {
             owner,
             target: target.clone(),
         });
-        let work = cms.collect_composite_choices(
-            Some(CompositeChoiceManifest {
-                provider_revision: OrderRevision(1),
-                roles:             vec![stale.clone()],
-            }),
+        let work = cms.collect_composite_choice_identities(
+            Some((OrderRevision(1), HashMap::from([(stale.key, stale.clone())]))),
             OrderRevision(2),
             &HashMap::from([(live.key, CompositeChoiceMountFacts { target, pinned: false })]),
             |_, _| CompositeChoiceAdmission::Ready(choice_spec("new-current")),

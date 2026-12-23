@@ -1034,16 +1034,6 @@ impl<S: DataSource> ListViewCore<S> {
 
     /// Collect owned choice work at the engine's deferred boundary, before Layout.
     /// Reads the provider directly: display placeholders are never editor values.
-    pub(crate) fn collect_composite_choice_work(
-        &mut self,
-        manifest: Option<CompositeChoiceManifest>,
-        mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
-        on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, ResidentCellCommit)>,
-    ) -> Vec<CompositeChoiceWork> {
-        self.sync_data_source();
-        self.collect_composite_choice_work_for_rows(manifest, mounts, on_commit, None)
-    }
-
     pub(crate) fn collect_composite_choice_work_for_rows(
         &mut self,
         manifest: Option<CompositeChoiceManifest>,
