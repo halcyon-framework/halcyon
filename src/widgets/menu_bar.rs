@@ -1,20 +1,9 @@
-// SPEC-HAL-333 Rev 4: MenuBar — in-window menu bar host widget (Class D).
-//
-// INV-D1: the bar drives one MenuSurface (SPEC-HAL-223) per open title. It
-//         implements no menu list layout, hover, or dismissal internally —
-//         MenuSurfaceOverlay owns all popup geometry and in-menu interaction.
-// INV-D2: the bar owns exactly: title open/close, hover-switch between titles
-//         while a menu is open, horizontal Left/Right traversal, and title
-//         chrome state (rest / hover / active-open).
-// INV-D3: titles are flat — no button fill at rest, no caret, no disclosure.
-// INV-D4: square corners; push_rect only.
-// INV-D5: all colors theme-resolved at paint.
-// INV-E2: activations are buffered (shared mailbox); the host drains.
-//
-// The concrete InWindowMenuHost bridge (INV-G2) lives at the bottom of this file.
-// Data flows host <-> widget through MenuBarMailbox — the App-side
-// shared-state pattern of ToastManager/ToastWidget. The WidgetTree remains
-// the sole owner of the widget; no tree access crosses the host bridge.
+//! In-window main-menu projection and mailbox bridge under HAL-333.
+//!
+//! [`MenuBar`] owns title interaction and delegates menu paths to the shared
+//! surface/overlay. [`InWindowMenuHost`] stages effective model presentation and
+//! drains qualified activations through [`MenuBarMailbox`], never through a
+//! WidgetTree reference. AppRoot owns action dispatch and layout invalidation.
 
 use std::{
     cell::{Cell, RefCell},
@@ -46,28 +35,41 @@ use crate::{
 // mirroring DropdownMenu's POPUP_MIN_WIDTH — narrow titles ("File") must not
 // produce unusably narrow popups.
 const POPUP_MIN_WIDTH: f32 = 120.0;
+
 // INV-justified literal: 1px structural hairline separating the bar from
 // content, per the SPEC-HAL-332 professional charter. Square push_rect.
 const HAIRLINE: f32 = 1.0;
 
-/// How a closed menu opens (SPEC-HAL-333 §4).
+/// Pointer policy for opening an otherwise closed title.
+///
+/// This controls in-window title interaction, not native platform menu tracking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenTrigger {
+    /// Open on a primary pointer Down in the title strip.
     ClickToOpen,
+
+    /// Open when pointer motion resolves to a title in the closed strip.
     HoverToOpen,
 }
 
-/// Conditions that dismiss the open menu (SPEC-HAL-333 §4).
-/// Distinct from core/overlay_root.rs DismissPolicy (SPEC-HAL-127);
-/// module-scoped, not re-exported.
+/// In-window bar dismissal choices, distinct from modal-overlay dismissal policy.
+///
+/// These gates govern this bar's routed outside-click, Escape and post-activation
+/// handling; they do not grant raw input or override framework structural owners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DismissPolicy {
+    /// Whether an outside pointer Down may close this bar's open menu.
     pub on_click_outside: bool,
-    pub on_escape:        bool,
-    pub on_activation:    bool,
+
+    /// Whether this bar's routed Escape path delegates dismissal.
+    pub on_escape: bool,
+
+    /// Whether a completed row activation closes the title rather than reopening it.
+    pub on_activation: bool,
 }
 
 impl Default for DismissPolicy {
+    /// Enables all three existing dismissal choices.
     fn default() -> Self {
         Self {
             on_click_outside: true,
@@ -77,18 +79,31 @@ impl Default for DismissPolicy {
     }
 }
 
-/// In-window bar interaction policy (SPEC-HAL-333 §4). Native hosts are
-/// exempt — OS-owned interaction governs native menus.
+/// Interaction policy for the in-window title strip and its open menu.
+///
+/// Defaults use ClickToOpen, hover switching, horizontal traversal, close on title
+/// reactivation and all dismissal choices. Native main-menu hosts do not use this
+/// widget policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuBarPolicy {
-    pub open_trigger:              OpenTrigger,
-    pub hover_switch_while_open:   bool,
-    pub horizontal_traversal:      bool,
+    /// Pointer opening choice for a closed title.
+    pub open_trigger: OpenTrigger,
+
+    /// Whether hovering another title switches an already open menu.
+    pub hover_switch_while_open: bool,
+
+    /// Whether the bar admits its existing Left/Right title traversal.
+    pub horizontal_traversal: bool,
+
+    /// Whether pressing the currently open title closes it.
     pub close_on_reactivate_title: bool,
-    pub dismiss:                   DismissPolicy,
+
+    /// Existing outside/Escape/activation dismissal gates.
+    pub dismiss: DismissPolicy,
 }
 
 impl Default for MenuBarPolicy {
+    /// Uses click opening, hover switching, horizontal traversal and all close gates.
     fn default() -> Self {
         Self {
             open_trigger:              OpenTrigger::ClickToOpen,
@@ -100,45 +115,71 @@ impl Default for MenuBarPolicy {
     }
 }
 
-/// One top-level title and its item tree. Projection copy — the MenuModel
-/// remains the single source of truth (INV-A2); the host refreshes this.
+/// Projected top-level caption and item declarations for the in-window bar.
+///
+/// The host refreshes this copy from the model; it is not an independent model
+/// or action registry.
 pub struct BarTitle {
+    /// Visible title-strip caption.
     pub label: String,
+
+    /// Ordered projected row tree for this title.
     pub items: Vec<MenuItem>,
 }
 
-/// Legacy item update data. Managed hosts stage complete effective rows.
+/// Legacy per-item synchronization data: item identity, effective gate and caption.
+///
+/// Managed host synchronization uses its complete private row presentation instead.
 pub struct StagedItemSync {
-    pub id:      MenuItemId,
+    /// Authored row ID targeted by the legacy update.
+    pub id: MenuItemId,
+
+    /// Effective enabled gate supplied by the owner.
     pub enabled: bool,
-    pub label:   String,
+
+    /// Effective visible caption supplied by the owner.
+    pub label: String,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 struct MenuRowPresentation {
-    label:      String,
-    enabled:    bool,
-    hidden:     bool,
-    icon:       Option<crate::core::icon::IconId>,
-    hint:       Option<String>,
-    mark:       ActionMark,
+    /// Effective caption for the installed row.
+    label: String,
+
+    /// Current combined enabled gate.
+    enabled: bool,
+
+    /// Whether the row is absent from effective presentation.
+    hidden: bool,
+
+    /// Optional provider icon, subordinate to an authored icon.
+    icon: Option<crate::core::icon::IconId>,
+
+    /// Current authoritative display-only shortcut hint.
+    hint: Option<String>,
+
+    /// Derived managed or legacy mark.
+    mark: ActionMark,
+
+    /// Installed activation snapshot, never an executable callback.
     activation: Option<MenuActivation>,
 }
 
-/// Shared mailbox between InWindowMenuHost (stages projection data, drains
-/// activations) and MenuBar (applies staged data, emits activations). The
-/// App-side shared-state pattern of ToastManager/ToastWidget (SPEC-HAL-269):
-/// the WidgetTree stays sole owner of the widget; no tree access crosses the
-/// MenuHost trait; AppRoot retains the bar's NodeId for mount lifecycle and
-/// layout-dirty marking only.
+/// UI-local projection/event mailbox shared by [`MenuBar`] and [`InWindowMenuHost`].
+///
+/// The host stages titles and item facts, and the widget applies them. Qualified
+/// activations travel back through the same mailbox for an explicit host drain.
+/// The mailbox has no WidgetTree access, action executor or layout-dirty authority.
 #[derive(Default)]
 pub struct MenuBarMailbox {
-    /// Full projection staged by install(); applied wholesale.
+    /// Whole-title replacement awaiting widget application.
     staged_titles: Option<Vec<BarTitle>>,
-    /// Per-item mirrors staged by sync_item(); applied in order.
-    staged_syncs:  Vec<(MenuItemId, MenuRowPresentation)>,
-    /// Activations emitted by the bar (INV-E2); drained by the host.
-    activations:   Vec<MenuActivation>,
+
+    /// Ordered effective per-row updates awaiting widget application.
+    staged_syncs: Vec<(MenuItemId, MenuRowPresentation)>,
+
+    /// Qualified row activations awaiting the host's explicit drain.
+    activations: Vec<MenuActivation>,
 }
 
 impl MenuBarMailbox {
@@ -150,32 +191,58 @@ impl MenuBarMailbox {
     }
 }
 
+/// Retained in-window main-menu title strip and shared cascade host.
+///
+/// An empty title projection has zero height and no chrome. Open menus use one
+/// shared surface; title interaction stays here while row geometry/input belongs
+/// to the prepared overlay. [`Self::apply_mailbox`] reports changes for its caller
+/// to invalidate layout; the widget does not reach into the owning tree.
 pub struct MenuBar {
-    id:                WidgetInternalId,
-    policy:            MenuBarPolicy,
-    titles:            Vec<BarTitle>,
+    /// Stable retained widget identity.
+    id: WidgetInternalId,
+
+    /// In-window title and dismissal policy.
+    policy: MenuBarPolicy,
+
+    /// Current copied title projection.
+    titles: Vec<BarTitle>,
+
+    /// Latest effective host facts keyed by authored row identity.
     row_presentations: HashMap<MenuItemId, MenuRowPresentation>,
-    /// Index of the open title. None = no menu open.
-    open_title:        Option<usize>,
-    /// Title under the pointer, for hover chrome. Visual only.
-    hovered_title:     Option<usize>,
-    focused:           bool,
-    /// One surface, re-shown per open title (INV-D1).
-    surface:           MenuSurface,
-    /// Selection sink shared with the surface; drained into the mailbox.
-    sink:              Rc<Cell<Option<MenuItemId>>>,
-    overlay:           MenuSurfaceOverlay,
-    /// Shared with InWindowMenuHost.
-    mailbox:           Rc<RefCell<MenuBarMailbox>>,
-    /// Title cell rects from layout, widget-local.
-    title_rects:       Vec<RectF>,
-    /// Bar strip height from layout (theme button height).
-    bar_height:        f32,
-    /// Absolute widget rect cached at paint, for popup anchoring.
-    cached_rect:       Cell<RectF>,
+
+    /// Open title index; separate from actual prepared popup admission.
+    open_title: Option<usize>,
+
+    /// Title hover used for local chrome only.
+    hovered_title: Option<usize>,
+
+    /// Local focus notification state, not keyboard authority.
+    focused: bool,
+
+    /// Shared root menu path and index interaction state.
+    surface: MenuSurface,
+
+    /// Legacy ID slot drained into qualified mailbox transport.
+    sink: Rc<Cell<Option<MenuItemId>>>,
+
+    /// Finalized geometry and qualified pointer state for the open menu.
+    overlay: MenuSurfaceOverlay,
+
+    /// UI-local projection/event transport shared with the host bridge.
+    mailbox: Rc<RefCell<MenuBarMailbox>>,
+
+    /// Widget-local title rectangles produced by layout.
+    title_rects: Vec<RectF>,
+
+    /// Current theme-derived strip height, zero for an empty projection.
+    bar_height: f32,
+
+    /// Last painted ordinary owner rect; finalized popup preparation uses its explicit owner input.
+    cached_rect: Cell<RectF>,
 }
 
 impl MenuBar {
+    /// Prepares the active title's popup from current layout and actual viewport.
     pub(crate) fn prepare_menu_surface(
         &self,
         text: &mut dyn crate::core::text_engine::TextEngine,
@@ -188,12 +255,19 @@ impl MenuBar {
         let min_width = cell.map_or(POPUP_MIN_WIDTH, |cell| cell.width.max(POPUP_MIN_WIDTH));
         self.overlay.prepare(text, theme, &self.surface, anchor, min_width, owner, viewport)
     }
+
+    /// Reports whether an open title has a current prepared popup.
     pub(crate) fn window_menu_open(&self) -> bool {
         self.overlay.window_popup_open(&self.surface)
     }
 
+    /// Creates an empty bar connected to the supplied mailbox.
+    ///
+    /// Uses [`MenuBarPolicy::default`], no open/hovered title and a fresh surface/result
+    /// slot. The host still needs to stage a model and the caller must apply it.
     pub fn new(mailbox: Rc<RefCell<MenuBarMailbox>>) -> Self {
         let sink: Rc<Cell<Option<MenuItemId>>> = Rc::new(Cell::new(None));
+
         Self {
             id: WidgetInternalId::new(),
             policy: MenuBarPolicy::default(),
@@ -212,16 +286,23 @@ impl MenuBar {
         }
     }
 
+    /// Stores the in-window interaction policy without changing current menu state.
+    ///
+    /// This setter does not request layout/paint or install a native policy.
     pub fn set_policy(&mut self, policy: MenuBarPolicy) {
         self.policy = policy;
     }
 
-    /// Replace the projected titles wholesale (INV-A2: structural change is
-    /// replacement). Any open menu closes; hover clears.
+    /// Replaces projected titles and clears open, hover and cached title geometry.
+    ///
+    /// An open surface is dismissed and per-row presentation is cleared. This does
+    /// not install an application model or schedule tree invalidation.
     pub fn set_titles(&mut self, titles: Vec<BarTitle>) {
+        // Retire the existing popup before replacing its title/row identities.
         if self.surface.is_open() {
             self.surface.dismiss();
         }
+
         self.open_title = None;
         self.hovered_title = None;
         self.titles = titles;
@@ -229,27 +310,31 @@ impl MenuBar {
         self.title_rects.clear();
     }
 
-    /// Apply any staged mailbox data (install projection, item syncs).
-    /// Returns true when anything was applied. Called by the Class G wiring
-    /// immediately after host install/sync staging; the CALLER marks the bar
-    /// node layout-dirty when this returns true — dirty authority is external
-    /// (SPEC-HAL-158), never the widget's.
+    /// Consumes staged full-title replacement and ordered effective-row updates.
+    ///
+    /// Returns true when staged data is applied. Refreshes an affected open menu and
+    /// retires stale activation qualification as needed. The caller must mark the
+    /// actual bar node layout-dirty on true; no tree access crosses this mailbox.
     pub fn apply_mailbox(&mut self) -> bool {
         let (staged_titles, syncs) = {
             let mut mb = self.mailbox.borrow_mut();
             (mb.staged_titles.take(), std::mem::take(&mut mb.staged_syncs))
         };
+
         let mut applied = staged_titles.is_some();
         if let Some(titles) = staged_titles {
             self.set_titles(titles);
         }
+
         let mut refresh_open = false;
         let mut retire = false;
         for (id, presentation) in syncs {
+            // Ignore identical facts; only changed current rows affect an open path.
             let previous = self.row_presentations.get(&id);
             if previous == Some(&presentation) {
                 continue;
             }
+
             if self.open_title.is_some_and(|index| find_row(&self.titles[index].items, id).is_some()) {
                 refresh_open = true;
                 retire |= previous
@@ -258,36 +343,44 @@ impl MenuBar {
             self.row_presentations.insert(id, presentation);
             applied = true;
         }
+
         if refresh_open && let Some(index) = self.open_title {
             let (items, marks) = self.project_title(index);
             self.surface.refresh_host_projection(items, marks, retire);
         }
+
         applied
     }
 
+    /// Builds one title's effective rows and derived marks from staged host facts.
     fn project_title(&self, index: usize) -> (Vec<MenuItem>, HashMap<MenuItemId, ActionMark>) {
         let mut marks = HashMap::new();
         let items = project_items(&self.titles[index].items, &self.row_presentations, &mut marks);
         (items, marks)
     }
 
+    /// Reports whether a title index is currently marked open.
     pub fn is_open(&self) -> bool {
         self.open_title.is_some()
     }
 
+    /// Returns the current open-title index, or None.
     pub fn open_title_index(&self) -> Option<usize> {
         self.open_title
     }
 
+    /// Opens a current title using its effective rows and marks.
     fn open_title_at(&mut self, index: usize) {
         if index >= self.titles.len() {
             return;
         }
+
         let (items, marks) = self.project_title(index);
         self.open_title = Some(index);
         self.surface.show_host_projection(items, marks);
     }
 
+    /// Dismisses an open surface and clears the title-open flag.
     fn close_menu(&mut self) {
         if self.surface.is_open() {
             self.surface.dismiss();
@@ -295,18 +388,20 @@ impl MenuBar {
         self.open_title = None;
     }
 
-    /// Reconcile bar state after the overlay handled an event: collect any
-    /// emitted activation into the mailbox (INV-E2) and apply the dismiss
-    /// policy; detect overlay-driven dismissal (Escape / click outside).
+    /// Collects an emitted ID into qualified mailbox transport, then applies bar policy.
+    ///
+    /// A successful surface selection has already dismissed before publication.
     fn reconcile_after_overlay(&mut self) {
         if let Some(id) = self.sink.take() {
             let activation = self
                 .row_presentations
                 .get(&id)
                 .map_or_else(|| Some(MenuActivation::legacy_transport(id)), |row| row.activation);
+
             if let Some(activation) = activation {
                 self.mailbox.borrow_mut().activations.push(activation);
             }
+
             if self.policy.dismiss.on_activation {
                 self.open_title = None;
             } else if let Some(idx) = self.open_title {
@@ -314,18 +409,22 @@ impl MenuBar {
                 let (items, marks) = self.project_title(idx);
                 self.surface.show_host_projection(items, marks);
             }
+
             return;
         }
+
         if !self.surface.is_open() {
             self.open_title = None;
         }
     }
 
+    /// Wraps between existing title indices while a menu is open.
     fn traverse(&mut self, dir: i32) {
         let n = self.titles.len();
         if n == 0 {
             return;
         }
+
         if let Some(open) = self.open_title {
             let next = (open as i32 + dir).rem_euclid(n as i32) as usize;
             if next != open {
@@ -334,24 +433,24 @@ impl MenuBar {
         }
     }
 
+    /// Finds a title using current widget-local layout rectangles.
     fn title_index_at(&self, x: f32, y: f32) -> Option<usize> {
         self.title_rects
             .iter()
             .position(|r| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
     }
 
-    /// True when (widget-local) point lies inside the strip band.
+    /// Checks the widget-local strip band without interpreting menu-row geometry.
     fn in_strip(&self, y: f32) -> bool {
         y >= 0.0 && y < self.bar_height
     }
 
-    /// True when (widget-local) point lies inside the open popup. Popup origin
-    /// is the anchor this widget paints with: (open cell x, bar height).
+    /// Tests the prepared popup chain using a widget-local point.
     fn point_in_open_popup(&self, x: f32, y: f32) -> bool {
         self.open_title.is_some() && self.overlay.contains_local_point((x, y))
     }
 
-    /// Pointer hover bookkeeping. Returns true when the hovered title changed.
+    /// Updates title hover only and reports whether visual state changed.
     fn update_hover(&mut self, x: f32, y: f32) -> bool {
         let new = if self.in_strip(y) { self.title_index_at(x, y) } else { None };
         if new != self.hovered_title {
@@ -364,21 +463,32 @@ impl MenuBar {
 }
 
 impl Default for MenuBar {
+    /// Creates an empty bar with its own private default mailbox.
+    ///
+    /// Use [`MenuBar::new`] to connect it to an externally constructed in-window host.
     fn default() -> Self {
         Self::new(Rc::new(RefCell::new(MenuBarMailbox::default())))
     }
 }
 
 impl WidgetDowncast for MenuBar {
+    /// Exposes this concrete bar for immutable widget downcasting.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this concrete bar for mutable widget downcasting.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for MenuBar {
+    /// Measures title cells and claims a full-width theme-height strip.
+    ///
+    /// With no titles it clears geometry and reports zero height. Finite maximum width
+    /// fills the slot; an unbounded width uses the measured sum. Popup geometry is
+    /// prepared separately through the admitted host seam.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // SPEC-HAL-333: an empty projection occupies nothing. Until an
         // application supplies a MenuModel (INV-G1), the bar collapses to
@@ -409,6 +519,10 @@ impl Widget for MenuBar {
         LayoutResult::fit(Size::new(width, height))
     }
 
+    /// Paints flat themed title chrome and captions, caching the ordinary owner rect.
+    ///
+    /// An empty projection paints nothing. Active and hovered title fills are distinct;
+    /// this callback does not prepare popup geometry or dispatch an action.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         self.cached_rect.set(rect);
 
@@ -449,13 +563,19 @@ impl Widget for MenuBar {
         }
     }
 
+    /// Paints an open title's already prepared cascade and overlay sidecars.
+    ///
+    /// Compatibility anchor arguments do not recompute the finalized geometry.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
+        // Open state and actual title geometry must both survive before emission.
         if !self.surface.is_open() {
             return;
         }
+
         let Some(idx) = self.open_title else {
             return;
         };
+
         let Some(cell) = self.title_rects.get(idx) else {
             return;
         };
@@ -468,6 +588,12 @@ impl Widget for MenuBar {
         self.overlay.paint(cx, &self.surface, anchor, min_width, tree_widget_id, Some(rect), rect);
     }
 
+    /// Routes target-phase title interaction, then delegates open-menu input.
+    ///
+    /// Title presses, hover switching and enabled horizontal traversal stay local.
+    /// Cascade navigation and row qualification use the shared overlay; emitted
+    /// activations enter the mailbox for later owner dispatch. Policy gates do not
+    /// create a second keyboard, focus or action authority.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
@@ -483,6 +609,7 @@ impl Widget for MenuBar {
                     match pe.kind {
                         PointerEventKind::Move => {
                             let changed = self.update_hover(lx, ly);
+
                             if self.policy.hover_switch_while_open {
                                 if let Some(i) = self.hovered_title {
                                     if Some(i) != self.open_title {
@@ -491,6 +618,7 @@ impl Widget for MenuBar {
                                     }
                                 }
                             }
+
                             if changed {
                                 cx.request_continuous_frames();
                             }
@@ -517,6 +645,7 @@ impl Widget for MenuBar {
                                     }
                                 }
                             }
+
                             return true;
                         }
                         PointerEventKind::Up => {
@@ -538,6 +667,7 @@ impl Widget for MenuBar {
                     if ke.key_code == KeyCode::Escape && !self.policy.dismiss.on_escape {
                         return false;
                     }
+
                     if self.policy.horizontal_traversal {
                         let cascade = self.surface.level_count() > 1
                             || self
@@ -545,11 +675,13 @@ impl Widget for MenuBar {
                                 .items()
                                 .iter()
                                 .any(|item| matches!(item, crate::model::menu_item::MenuItem::ActionRow { submenu: Some(_), .. }));
+
                         if cascade && matches!(ke.key_code, KeyCode::Left | KeyCode::Right) {
                             let (_, changed) = self.overlay.handle_event_observed(cx, &mut self.surface, event, true);
                             if changed {
                                 cx.invalidate_paint();
                             }
+
                             return true;
                         }
                         match ke.key_code {
@@ -571,13 +703,16 @@ impl Widget for MenuBar {
 
             // ---- Delegate everything else to the overlay (INV-D1) ----
             let (reply, changed) = self.overlay.handle_event_observed(cx, &mut self.surface, event, true);
+
             if let Some(consumed) = reply {
                 self.reconcile_after_overlay();
                 if changed {
                     cx.invalidate_paint();
                 }
+
                 return consumed;
             }
+
             return false;
         }
 
@@ -586,6 +721,7 @@ impl Widget for MenuBar {
             Event::Pointer(pe) if pe.kind == PointerEventKind::Move => {
                 let (lx, ly) = pe.local_pos;
                 let changed = self.update_hover(lx, ly);
+
                 if self.policy.open_trigger == OpenTrigger::HoverToOpen {
                     if let Some(i) = self.hovered_title {
                         self.open_title_at(i);
@@ -593,6 +729,7 @@ impl Widget for MenuBar {
                         return true;
                     }
                 }
+
                 if changed {
                     cx.request_continuous_frames();
                 }
@@ -607,31 +744,38 @@ impl Widget for MenuBar {
                         return true;
                     }
                 }
+
                 false
             }
             _ => false,
         }
     }
 
+    /// Returns the retained title-strip identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Declares the title strip focusable under ordinary routing availability.
     fn focusable(&self) -> bool {
         true
     }
 
+    /// Records local focus presence without opening a title.
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
     }
 
+    /// Clears local focus and closes an open title without selecting a command.
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
+
         if self.open_title.is_some() {
             self.close_menu();
         }
     }
 
+    /// Clears title hover and requests ordinary frames only when it changed.
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         if self.hovered_title.is_some() {
             self.hovered_title = None;
@@ -639,10 +783,12 @@ impl Widget for MenuBar {
         }
     }
 
+    /// Declares the strip eligible for ordinary hit testing.
     fn hit_testable(&self) -> bool {
         true
     }
 
+    /// Returns the diagnostic widget type name.
     fn debug_type_name(&self) -> &'static str {
         "MenuBar"
     }
@@ -652,23 +798,27 @@ impl Widget for MenuBar {
 // InWindowMenuHost — concrete bridge (SPEC-HAL-333 Rev 4 INV-G2)
 // ============================================================================
 
-/// The in-window menu host: the concrete bridge between AppRoot and the MenuBar widget.
-/// Holds no tree
-/// access and no authoritative state: projection data and activations flow
-/// through the shared mailbox; AppRoot retains the bar's NodeId for mount
-/// lifecycle and layout-dirty marking (SPEC-HAL-158).
+/// Projection-only bridge between AppRoot's menu owner and the retained bar.
+///
+/// Shares a mailbox rather than accessing WidgetTree. Installation and per-row
+/// sync stage model facts; activation drains return snapshots for AppRoot to
+/// revalidate and execute. The bridge owns no authoritative menu or command state.
 pub struct InWindowMenuHost {
+    /// Shared transport to the actual retained bar, without tree access.
     mailbox: Rc<RefCell<MenuBarMailbox>>,
 }
 
 impl InWindowMenuHost {
+    /// Connects the host bridge to the actual bar's shared mailbox.
     pub fn new(mailbox: Rc<RefCell<MenuBarMailbox>>) -> Self {
         Self { mailbox }
     }
 }
 
 impl PlatformMenuHost for InWindowMenuHost {
-    /// Realize the full model into the mailbox (INV-G3 step 1).
+    /// Stages the full authored title projection and every current effective row.
+    ///
+    /// Replaces stale staged per-item syncs, preserving pending activation transport.
     fn install(&mut self, model: &MenuModel, _registry: &ActionRegistry) {
         let titles: Vec<BarTitle> = model
             .titles()
@@ -678,38 +828,44 @@ impl PlatformMenuHost for InWindowMenuHost {
                 items: t.items.clone(),
             })
             .collect();
+
         let mut mb = self.mailbox.borrow_mut();
         mb.staged_titles = Some(titles);
+
         // Stale per-item syncs target the replaced projection: drop them.
         mb.staged_syncs.clear();
+
         for title in model.titles() {
             collect_row_presentations(&title.items, model, &mut mb.staged_syncs);
         }
     }
 
-    /// Mirror one item's current model state into the mailbox (INV-A5).
+    /// Stages the current effective presentation of a known row; unknown rows do nothing.
     fn sync_item(&mut self, model: &MenuModel, id: MenuItemId) {
         if let Some(row) = row_presentation(model, id) {
             self.mailbox.borrow_mut().staged_syncs.push((id, row));
         }
     }
 
-    /// Drain activations buffered since the last call (INV-E2).
+    /// Consumes qualified buffered events and returns only their item IDs.
+    ///
+    /// The application owner remains responsible for resolving/admitting execution.
     fn drain_activations(&mut self) -> Vec<MenuItemId> {
         self.drain_qualified_activations().into_iter().map(MenuActivation::id).collect()
     }
 
+    /// Consumes the buffered installed activation snapshots without executing them.
     fn drain_qualified_activations(&mut self) -> Vec<MenuActivation> {
         std::mem::take(&mut self.mailbox.borrow_mut().activations)
     }
 
+    /// Reports that this host uses an in-window menu-bar strip.
     fn occupies_in_window_bar(&self) -> bool {
         true
     }
 }
 
-/// Deep-copy a MenuItem tree applying live model state: enabled overrides the
-/// copy's disabled flag (the overlay renders from MenuItem data).
+/// Collects one row's effective caption/gate/icon/hint/mark and activation snapshot.
 fn row_presentation(model: &MenuModel, id: MenuItemId) -> Option<MenuRowPresentation> {
     Some(MenuRowPresentation {
         label:      model.item_label(id)?.to_owned(),
@@ -722,12 +878,14 @@ fn row_presentation(model: &MenuModel, id: MenuItemId) -> Option<MenuRowPresenta
     })
 }
 
+/// Recursively stages existing row presentation without changing declaration order.
 fn collect_row_presentations(items: &[MenuItem], model: &MenuModel, out: &mut Vec<(MenuItemId, MenuRowPresentation)>) {
     for item in items {
         if let MenuItem::ActionRow { id, submenu, .. } = item {
             if let Some(row) = row_presentation(model, *id) {
                 out.push((*id, row));
             }
+
             if let Some(children) = submenu {
                 collect_row_presentations(children, model, out);
             }
@@ -735,6 +893,7 @@ fn collect_row_presentations(items: &[MenuItem], model: &MenuModel, out: &mut Ve
     }
 }
 
+/// Builds effective rows, filtering hidden facts and preserving independent marks.
 fn project_items(items: &[MenuItem], rows: &HashMap<MenuItemId, MenuRowPresentation>, marks: &mut HashMap<MenuItemId, ActionMark>) -> Vec<MenuItem> {
     items
         .iter()
@@ -752,11 +911,13 @@ fn project_items(items: &[MenuItem], rows: &HashMap<MenuItemId, MenuRowPresentat
                 if row.is_some_and(|row| row.hidden) {
                     return None;
                 }
+
                 if let Some(row) = row
                     && row.mark != ActionMark::None
                 {
                     marks.insert(*id, row.mark);
                 }
+
                 Some(MenuItem::ActionRow {
                     id:       *id,
                     label:    row.map_or_else(|| label.clone(), |row| row.label.clone()),

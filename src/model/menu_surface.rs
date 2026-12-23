@@ -1,14 +1,11 @@
-// SPEC-HAL-223: MenuSurface Contract
-// Centralized menu interaction authority.
-// Owns items, highlighted index, open/closed state.
-// Emits MenuItemId on activation to external sink.
-// No knowledge of which widget hosts it. No persistent state after dismissal.
-//
-// INV-F1: MenuSurface is the sole interaction authority for all menu widgets.
-// INV-C1: No geometry, hit-testing, or popup metrics. Index-and-intent only.
-// INV-C2: Selection sink cleared on every dismissal — no stale intent survives.
-// INV-C3: Highlighted index cleared on every dismissal path.
-// INV-H1: All pointer/keyboard → index resolution happens in MenuSurfaceOverlay.
+//! Shared menu path, highlight and activation intent under HAL-223.
+//!
+//! [`MenuSurface`] operates on declared rows and level indices. The overlay's
+//! admitted preparation/input owner supplies geometry and qualified hits; this
+//! model does not measure, hit-test or execute application commands.
+//!
+//! Accepted leaves dismiss the complete chain before publishing one legacy ID
+//! or opaque managed token. Show and explicit dismissal clear previous results.
 
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
@@ -17,33 +14,72 @@ use crate::{
     runtime::actions::{ActionActivationToken, ActionAvailability, ActionExposure, ActionMark, ActionProjection, ActionRefusal},
 };
 
-/// Centralized menu interaction state per SPEC-HAL-223.
-/// All menu interaction logic lives here. Widget layer delegates to this.
-/// Operates strictly on indices and intent — no geometry parameters allowed.
+/// One root menu session with a single active submenu path.
+///
+/// The caller supplies declarations and a single-slot legacy result mailbox.
+/// Branches navigate without emitting their own ID; only enabled leaves select.
+/// Managed provider facts are projected by their existing owner, not inferred here.
+/// The overlay resolves coordinates against prepared geometry before using indices.
 pub struct MenuSurface {
-    open:                     bool,
-    items:                    Vec<MenuItem>,
-    highlighted_index:        Option<usize>,
-    selection_sink:           Rc<Cell<Option<MenuItemId>>>,
-    chain:                    Vec<MenuLevel>,
-    revision:                 u64,
-    session:                  u64,
-    visual_revision:          u64,
-    activation_revision:      u64,
+    /// Whether the root session currently accepts menu interaction.
+    open: bool,
+
+    /// Current effective root declarations, including projected action facts.
+    items: Vec<MenuItem>,
+
+    /// Stored root highlight; descendants retain their own indices.
+    highlighted_index: Option<usize>,
+
+    /// Caller-shared legacy result slot, cleared before accepted publication.
+    selection_sink: Rc<Cell<Option<MenuItemId>>>,
+
+    /// The one active descendant path, indexed from the root.
+    chain: Vec<MenuLevel>,
+
+    /// Path/geometry qualification revision.
+    revision: u64,
+
+    /// Checked identity advanced on each show, independent of item IDs.
+    session: u64,
+
+    /// Visual revision observed by event-driven paint invalidation.
+    visual_revision: u64,
+
+    /// Revision qualifying a pointer press against activation-relevant changes.
+    activation_revision: u64,
+
+    /// Revision of effective row membership and presentation.
     item_projection_revision: u64,
-    authored_actions:         Option<Vec<MenuItem>>,
-    action_bindings:          Vec<(MenuItemId, ActionExposure)>,
-    action_projections:       HashMap<MenuItemId, Option<ActionProjection>>,
-    marks:                    HashMap<MenuItemId, ActionMark>,
-    action_activation:        Option<ActionActivationToken>,
+
+    /// Original managed declarations retained separately from effective rows.
+    authored_actions: Option<Vec<MenuItem>>,
+
+    /// Explicit leaf exposures evaluated by the existing action owner.
+    action_bindings: Vec<(MenuItemId, ActionExposure)>,
+
+    /// Current optional facts for enrolled leaf IDs; missing facts grant no action.
+    action_projections: HashMap<MenuItemId, Option<ActionProjection>>,
+
+    /// Derived managed marks consumed by measurement and painting.
+    marks: HashMap<MenuItemId, ActionMark>,
+
+    /// One terminal managed activation awaiting its owner's drain.
+    action_activation: Option<ActionActivationToken>,
 }
 
+/// One child level in the root-owned active path.
 struct MenuLevel {
+    /// Branch index in the preceding level.
     parent_index: usize,
-    highlighted:  Option<usize>,
+
+    /// Current child-level highlight.
+    highlighted: Option<usize>,
 }
 
 impl MenuSurface {
+    /// Creates a closed empty surface using the supplied result mailbox.
+    ///
+    /// Construction does not clear a preexisting mailbox value or open a session.
     pub fn new(selection_sink: Rc<Cell<Option<MenuItemId>>>) -> Self {
         Self {
             open: false,
@@ -64,8 +100,10 @@ impl MenuSurface {
         }
     }
 
-    /// Open with the given items. Previous state fully replaced.
-    /// Selection sink cleared — no stale intent from prior lifetime.
+    /// Replaces declarations and opens a fresh root session.
+    ///
+    /// Clears the prior result, managed bindings, highlight and submenu chain. Session
+    /// and projection counters advance with checked arithmetic; exhaustion panics.
     pub fn show(&mut self, items: Vec<MenuItem>) {
         self.session = self.session.checked_add(1).expect("menu session exhausted");
         self.selection_sink.set(None);
@@ -77,8 +115,9 @@ impl MenuSurface {
         self.bump_revision();
     }
 
-    /// Close and fully reset. Items cleared, no state survives.
-    /// Selection sink cleared — no stale intent survives dismissal.
+    /// Dismisses the root and all descendants, clearing declarations and pending results.
+    ///
+    /// Projection counters advance even if already closed; checked exhaustion panics.
     pub fn dismiss(&mut self) {
         self.open = false;
         self.items.clear();
@@ -89,9 +128,11 @@ impl MenuSurface {
         self.bump_revision();
     }
 
-    /// Emit specific id to external sink, then dismiss. Zero retention.
-    /// Dismiss runs first (clears sink), then sink is written — emitted value survives
-    /// for consumer to read. Next show() clears stale intent (INV-C2).
+    /// Selects an enabled leaf ID present in a currently active level.
+    ///
+    /// Closed sessions, unknown IDs, branches and unavailable managed projections do
+    /// nothing. Accepted selection dismisses the full chain first, then publishes its
+    /// legacy ID or opaque managed activation token. It does not execute the command.
     pub fn select_id(&mut self, id: MenuItemId) {
         if !self.open
             || !(0..self.level_count()).any(|level| {
@@ -102,6 +143,7 @@ impl MenuSurface {
         {
             return;
         }
+
         if let Some(projection) = self.action_projections.get(&id) {
             let Some(token) = projection.as_ref().map(|p| p.activation) else { return };
             self.dismiss();
@@ -112,6 +154,7 @@ impl MenuSurface {
         }
     }
 
+    /// Clears managed enrollment, derived marks/projections and pending activation.
     fn clear_actions(&mut self) {
         self.authored_actions = None;
         self.action_bindings.clear();
@@ -120,8 +163,10 @@ impl MenuSurface {
         self.action_activation = None;
     }
 
+    /// Validates enrolled leaf IDs and non-engine requests before session mutation.
     pub(crate) fn validate_action_bindings(items: &[MenuItem], bindings: &[(MenuItemId, ActionExposure)]) -> Result<(), ActionRefusal> {
         let mut ids = std::collections::HashSet::with_capacity(bindings.len());
+
         for (id, exposure) in bindings {
             if !ids.insert(*id)
                 || exposure.request.id().is_engine_action()
@@ -130,34 +175,41 @@ impl MenuSurface {
                 return Err(ActionRefusal::InvalidRequest);
             }
         }
+
         Ok(())
     }
 
+    /// Opens a fresh session and retains its explicit managed exposures.
     pub(crate) fn show_actions(&mut self, items: Vec<MenuItem>, bindings: Vec<(MenuItemId, ActionExposure)>) {
         self.show_projected_actions(items, bindings.iter().map(|(id, _)| *id));
         self.action_bindings = bindings;
     }
 
+    /// Opens authored managed slots without inventing unpublished action facts.
     pub(crate) fn show_projected_actions(&mut self, items: Vec<MenuItem>, slots: impl ExactSizeIterator<Item = MenuItemId>) {
         if slots.len() == 0 {
             self.show(items);
             return;
         }
+
         self.show(Vec::new());
         self.action_projections.extend(slots.map(|id| (id, None)));
         self.authored_actions = Some(items);
         self.reproject_actions();
     }
 
+    /// Borrows the exposures that the existing action owner must evaluate.
     pub(crate) fn action_bindings(&self) -> &[(MenuItemId, ActionExposure)] {
         &self.action_bindings
     }
 
+    /// Publishes changed owner facts and retires activation qualification when needed.
     pub(crate) fn publish_actions(&mut self, projections: Vec<(MenuItemId, Option<ActionProjection>)>) -> bool {
         let mut changed = false;
         let mut retire = false;
         let activation =
             |projection: &Option<ActionProjection>| projection.as_ref().map(|p| (p.activation, p.facts.availability == ActionAvailability::Enabled));
+
         for (id, next) in projections {
             if let Some(current) = self.action_projections.get_mut(&id)
                 && *current != next
@@ -167,15 +219,19 @@ impl MenuSurface {
                 changed = true;
             }
         }
+
         if changed {
             self.reproject_actions();
             self.projection_changed(retire);
         }
+
         changed
     }
 
+    /// Rebuilds effective declarations and marks from the current authored rows and facts.
     fn reproject_actions(&mut self) {
         let Some(items) = &self.authored_actions else { return };
+
         let mut marks = HashMap::new();
         for (&id, action) in &self.action_projections {
             if let Some(action) = action
@@ -184,10 +240,13 @@ impl MenuSurface {
                 marks.insert(id, action.facts.mark);
             }
         }
+
         let projected = project_action_items(items, &self.action_projections);
+
         self.replace_items(projected, marks);
     }
 
+    /// Replaces effective rows while preserving only still-enabled path identities.
     fn replace_items(&mut self, items: Vec<MenuItem>, marks: HashMap<MenuItemId, ActionMark>) {
         let old_path = (0..self.level_count())
             .map(|level| {
@@ -197,18 +256,23 @@ impl MenuSurface {
                 )
             })
             .collect::<Vec<_>>();
+
         self.items = items;
         self.marks = marks;
         self.item_projection_revision = self.item_projection_revision.checked_add(1).expect("menu item projection revision exhausted");
         self.chain.clear();
         self.highlighted_index = old_path.first().and_then(|(_, highlighted)| enabled_index(&self.items, *highlighted));
+
         for (level, (branch, highlighted)) in old_path.into_iter().skip(1).enumerate() {
+            // Retain a descendant only while its original enabled branch still exists.
             let Some(parent_index) = enabled_index(self.items_at_level(level), branch) else {
                 break;
             };
+
             let Some(MenuItem::ActionRow { submenu: Some(children), .. }) = self.items_at_level(level).get(parent_index) else {
                 break;
             };
+
             self.chain.push(MenuLevel {
                 parent_index,
                 highlighted: enabled_index(children, highlighted),
@@ -216,25 +280,32 @@ impl MenuSurface {
         }
     }
 
+    /// Starts a host-projected session with its effective marks.
     pub(crate) fn show_host_projection(&mut self, items: Vec<MenuItem>, marks: HashMap<MenuItemId, ActionMark>) {
         self.show(items);
         self.marks = marks;
     }
 
+    /// Refreshes host-projected rows and advances the appropriate qualification revisions.
     pub(crate) fn refresh_host_projection(&mut self, items: Vec<MenuItem>, marks: HashMap<MenuItemId, ActionMark>, retire: bool) {
         self.replace_items(items, marks);
         self.projection_changed(retire);
     }
 
+    /// Returns a derived mark, defaulting to no mark for an unprojected row.
     pub(crate) fn action_mark(&self, id: MenuItemId) -> ActionMark {
         self.marks.get(&id).copied().unwrap_or_default()
     }
 
+    /// Consumes the one pending managed token without executing it.
     pub(crate) fn take_action_activation(&mut self) -> Option<ActionActivationToken> {
         self.action_activation.take()
     }
 
-    /// Select the currently highlighted item (if any). Used by keyboard Enter/Space.
+    /// Activates the deepest level's highlighted row, if present.
+    ///
+    /// An enabled branch opens its child and highlights its first enabled row. An
+    /// enabled leaf selects through [`Self::select_id`]; invalid highlights do nothing.
     pub fn select_highlighted(&mut self) {
         let level = self.chain.len();
         if let Some(index) = self.highlighted_at_level(level) {
@@ -242,36 +313,50 @@ impl MenuSurface {
         }
     }
 
-    /// Activate item at the given index. Used by overlay after hit-testing.
+    /// Activates a root-level index after the caller has resolved its qualified hit.
+    ///
+    /// Out-of-range, disabled or closed-session rows do nothing. Nonempty branches
+    /// navigate; enabled leaves dismiss and publish through [`Self::select_id`].
     pub fn activate_index(&mut self, index: usize) {
         self.activate_at_level(0, index);
     }
 
-    /// Set highlighted index directly. Used by overlay after pointer hit-testing.
+    /// Stores the root highlight index without validating row availability or bounds.
+    ///
+    /// This raw projection helper does not activate a row or truncate descendants.
+    /// The input owner must provide a suitable index; selection rechecks eligibility.
     pub fn set_highlighted(&mut self, index: Option<usize>) {
         self.set_level_highlight(0, index);
     }
 
+    /// Reports whether the root session is open.
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// Borrows the current effective root rows, excluding managed rows filtered by projection.
     pub fn items(&self) -> &[MenuItem] {
         &self.items
     }
 
+    /// Returns the stored root highlight, not the deepest child's highlight.
     pub fn highlighted_index(&self) -> Option<usize> {
         self.highlighted_index
     }
 
-    /// Navigate highlight forward (Down) or backward (Up), wrapping, skipping separators.
+    /// Moves the deepest active highlight forward or backward with wraparound.
+    ///
+    /// Skips separators, disabled rows and empty branches. An empty level is unchanged;
+    /// if no eligible row exists, the previous highlight is retained.
     pub fn navigate_highlight(&mut self, forward: bool) {
         let level = self.chain.len();
         let items = self.items_at_level(level);
         let len = items.len();
+
         if len == 0 {
             return;
         }
+
         let start = match self.highlighted_at_level(level) {
             Some(i) => {
                 if forward {
@@ -288,6 +373,7 @@ impl MenuSurface {
                 }
             }
         };
+
         for step in 0..len {
             let idx = if forward { (start + step) % len } else { (start + len - step) % len };
             if Self::enabled(&items[idx]) {
@@ -297,49 +383,77 @@ impl MenuSurface {
         }
     }
 
+    /// Classifies enabled leaves and nonempty branches for navigation or activation.
     fn enabled(item: &MenuItem) -> bool {
         matches!(item, MenuItem::ActionRow { disabled: false, submenu, .. }
             if submenu.as_ref().is_none_or(|items| !items.is_empty()))
     }
+
+    /// Retires activation qualification as well as geometry and visual revisions.
     fn bump_revision(&mut self) {
         self.projection_changed(true);
     }
+
+    /// Advances projection/visual identity and optionally retires armed activations.
     fn projection_changed(&mut self, retire: bool) {
         self.revision = self.revision.checked_add(1).expect("menu session revision exhausted");
+
         if retire {
             self.activation_revision = self.activation_revision.checked_add(1).expect("menu activation revision exhausted");
         }
+
         self.bump_visual();
     }
+
+    /// Advances visual identity after a highlight or projection change.
     fn bump_visual(&mut self) {
         self.visual_revision = self.visual_revision.checked_add(1).expect("menu visual revision exhausted");
     }
+
+    /// Returns the visual change revision observed by event invalidation.
     pub(crate) fn visual_revision(&self) -> u64 {
         self.visual_revision
     }
+
+    /// Returns the current complete-path projection revision.
     pub(crate) fn projection_revision(&self) -> u64 {
         self.revision
     }
+
+    /// Returns the identity used to reject armed input after activation-relevant changes.
     pub(crate) fn activation_revision(&self) -> u64 {
         self.activation_revision
     }
+
+    /// Returns the effective row-projection revision used by cached hits.
     pub(crate) fn item_projection_revision(&self) -> u64 {
         self.item_projection_revision
     }
+
+    /// Returns this surface's current show-session identity.
     pub(crate) fn session(&self) -> u64 {
         self.session
     }
+
+    /// Clears only the deepest level's hover highlight.
     pub(crate) fn clear_hover(&mut self) {
         self.set_level_highlight(self.chain.len(), None);
     }
+
+    /// Returns active root-plus-child depth, or zero when closed.
     pub(crate) fn level_count(&self) -> usize {
         if self.open { self.chain.len() + 1 } else { 0 }
     }
+
+    /// Finds the owning branch index of a child level.
     pub(crate) fn parent_index(&self, level: usize) -> Option<usize> {
         self.chain.get(level.checked_sub(1)?).map(|level| level.parent_index)
     }
+
+    /// Borrows declarations along the currently admitted path, or an empty invalid level.
     pub(crate) fn items_at_level(&self, level: usize) -> &[MenuItem] {
         let mut items = self.items.as_slice();
+
         for child in self.chain.iter().take(level) {
             let Some(MenuItem::ActionRow {
                 submenu: Some(next),
@@ -349,10 +463,14 @@ impl MenuSurface {
             else {
                 return &[];
             };
+
             items = next;
         }
+
         if level > self.chain.len() { &[] } else { items }
     }
+
+    /// Returns the stored highlight for the requested root or child level.
     pub(crate) fn highlighted_at_level(&self, level: usize) -> Option<usize> {
         if level == 0 {
             self.highlighted_index
@@ -360,24 +478,34 @@ impl MenuSurface {
             self.chain.get(level - 1).and_then(|child| child.highlighted)
         }
     }
+
+    /// Changes one stored highlight and advances visual identity only when different.
     fn set_level_highlight(&mut self, level: usize, index: Option<usize>) {
+        // Equal highlight is quiescent; a changed index affects visual projection only.
         if self.highlighted_at_level(level) == index {
             return;
         }
+
         if level == 0 {
             self.highlighted_index = index;
         } else if let Some(child) = self.chain.get_mut(level - 1) {
             child.highlighted = index;
         }
+
         self.bump_visual();
     }
+
+    /// Retires descendants beyond the retained level and advances path qualification.
     fn truncate_after(&mut self, level: usize) {
         if self.chain.len() > level {
             self.chain.truncate(level);
             self.bump_revision();
         }
     }
+
+    /// Opens a live nonempty branch, optionally selecting its first enabled child.
     fn open_branch(&mut self, level: usize, index: usize, focus: bool) {
+        // A branch must be current, enabled and nonempty before changing the path.
         let Some(MenuItem::ActionRow {
             disabled: false,
             submenu: Some(items),
@@ -386,9 +514,11 @@ impl MenuSurface {
         else {
             return;
         };
+
         if items.is_empty() {
             return;
         }
+
         let first = focus.then(|| items.iter().position(Self::enabled)).flatten();
         if self.chain.get(level).is_some_and(|child| child.parent_index == index) {
             if focus {
@@ -397,6 +527,7 @@ impl MenuSurface {
             }
             return;
         }
+
         self.chain.truncate(level);
         self.chain.push(MenuLevel {
             parent_index: index,
@@ -404,10 +535,13 @@ impl MenuSurface {
         });
         self.bump_revision();
     }
+
+    /// Applies a qualified hover index, replacing descendants for a different branch.
     pub(crate) fn hover_at_level(&mut self, level: usize, index: Option<usize>) {
         if level >= self.level_count() {
             return;
         }
+
         let enabled = index.filter(|index| self.items_at_level(level).get(*index).is_some_and(Self::enabled));
         self.set_level_highlight(level, enabled);
         if let Some(index) = enabled {
@@ -418,16 +552,22 @@ impl MenuSurface {
         }
         self.truncate_after(level);
     }
+
+    /// Rechecks a level/index and either navigates a branch or selects its leaf.
     pub(crate) fn activate_at_level(&mut self, level: usize, index: usize) {
+        // Recheck the live level before interpreting an index as navigation or intent.
         if !self.open {
             return;
         }
+
         let Some(item) = self.items_at_level(level).get(index) else {
             return;
         };
+
         if !Self::enabled(item) {
             return;
         }
+
         match item {
             MenuItem::ActionRow { id, submenu: None, .. } => {
                 let id = *id;
@@ -440,12 +580,16 @@ impl MenuSurface {
             MenuItem::Separator => {}
         }
     }
+
+    /// Enters the deepest highlighted branch using logical Right navigation.
     pub(crate) fn navigate_right(&mut self) {
         let level = self.chain.len();
         if let Some(index) = self.highlighted_at_level(level) {
             self.open_branch(level, index, true);
         }
     }
+
+    /// Retires one deepest child using logical Left navigation.
     pub(crate) fn navigate_left(&mut self) {
         if self.chain.pop().is_some() {
             self.bump_revision();
@@ -453,6 +597,7 @@ impl MenuSurface {
     }
 }
 
+/// Extracts the inert ID of an action row.
 fn row_id(row: Option<&MenuItem>) -> Option<MenuItemId> {
     match row {
         Some(MenuItem::ActionRow { id, .. }) => Some(*id),
@@ -460,15 +605,18 @@ fn row_id(row: Option<&MenuItem>) -> Option<MenuItemId> {
     }
 }
 
+/// Finds a still-enabled row with the retained identity.
 fn enabled_index(items: &[MenuItem], id: Option<MenuItemId>) -> Option<usize> {
     let id = id?;
     items.iter().position(|item| row_id(Some(item)) == Some(id) && MenuSurface::enabled(item))
 }
 
+/// Tests the provider's explicit Hidden availability.
 fn hidden_action(action: Option<&ActionProjection>) -> bool {
     action.is_some_and(|p| p.facts.availability == ActionAvailability::Hidden)
 }
 
+/// Projects managed captions, icons, hints and gates without changing authored rows.
 fn project_action_items(items: &[MenuItem], projections: &HashMap<MenuItemId, Option<ActionProjection>>) -> Vec<MenuItem> {
     items
         .iter()
@@ -484,11 +632,14 @@ fn project_action_items(items: &[MenuItem], projections: &HashMap<MenuItemId, Op
             else {
                 return Some(MenuItem::Separator);
             };
+            // Missing/hidden managed facts remove the effective row without changing its authored ID.
             let binding = projections.get(id);
             let action = binding.and_then(Option::as_ref);
+
             if binding.is_some() && (action.is_none() || hidden_action(action)) {
                 return None;
             }
+
             Some(MenuItem::ActionRow {
                 id:       *id,
                 label:    if label.is_empty() { action.map_or_else(String::new, |p| p.label.clone()) } else { label.clone() },

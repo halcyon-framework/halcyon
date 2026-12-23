@@ -1,5 +1,10 @@
-// SPEC-HAL-223: one shared root menu session and finalized chain projection.
-// Interaction geometry is prepared after Layout; Paint only consumes it.
+//! Shared prepared menu geometry and qualified interaction under HAL-223.
+//!
+//! The admitted host prepares the active root/cascade after layout settlement.
+//! Paint consumes that immutable projection; index/path intent stays with
+//! [`MenuSurface`], while action execution, Capture and routing keep their
+//! existing owners. Construction alone grants no generic overlay capability.
+
 use std::cell::{Cell, RefCell};
 
 use crate::{
@@ -26,21 +31,45 @@ const MENU_ROW_HEIGHT_MIN: f32 = 24.0;
 const MENU_PADDING_X_MIN: f32 = 8.0;
 const DEPTH_STRIDE: u32 = 8;
 
+/// Inputs qualifying a finalized geometry projection for one root session.
 #[derive(Clone, Copy, PartialEq)]
 struct ProjectionKey {
-    revision:                 u64,
-    session:                  u64,
+    /// Current complete-path projection revision.
+    revision: u64,
+
+    /// Root show-session identity.
+    session: u64,
+
+    /// Revision of effective row membership/presentation.
     item_projection_revision: u64,
-    anchor:                   (f32, f32),
-    min_width:                f32,
-    owner:                    RectF,
-    viewport:                 RectF,
-    font_size:                f32,
-    row_height:               f32,
-    padding_x:                f32,
-    dropdown_root:            bool,
+
+    /// Requested logical root origin.
+    anchor: (f32, f32),
+
+    /// Natural minimum-width preference shared across measured levels.
+    min_width: f32,
+
+    /// Actual logical host rectangle used as pointer-coordinate basis.
+    owner: RectF,
+
+    /// Admitted logical window viewport for clamping and clipping.
+    viewport: RectF,
+
+    /// Font size used for current measurement and content.
+    font_size: f32,
+
+    /// Current effective row-height minimum.
+    row_height: f32,
+
+    /// Current effective horizontal padding.
+    padding_x: f32,
+
+    /// Whether root placement follows actual dropdown trigger edges.
+    dropdown_root: bool,
 }
+
 impl ProjectionKey {
+    /// Compares geometry-relevant inputs while allowing revision-only refresh.
     fn same_geometry(self, other: Self) -> bool {
         Self {
             revision: other.revision,
@@ -49,58 +78,119 @@ impl ProjectionKey {
         } == other
     }
 }
+
+/// One finalized panel and its row/slot/child-placement geometry.
 struct LevelProjection {
-    rect:               RectF,
-    rows:               Vec<RectF>,
-    z:                  u32,
-    parent_index:       Option<usize>,
-    has_branches:       bool,
+    /// Natural panel rectangle, clipped externally by the viewport.
+    rect: RectF,
+
+    /// Actual row rectangles including separators.
+    rows: Vec<RectF>,
+
+    /// Checked local depth-band base above all parent content.
+    z: u32,
+
+    /// Original parent branch index qualifying this path prefix.
+    parent_index: Option<usize>,
+
+    /// Whether disclosure gutters are reserved for this level.
+    has_branches: bool,
+
+    /// Level-wide authored icon-column width.
     leading_icon_width: f32,
+
+    /// Independent level-wide provider-mark column width.
     leading_mark_width: f32,
-    children:           Vec<Option<ChildPlacement>>,
+
+    /// Prospective child placements also used by disclosure artwork.
+    children: Vec<Option<ChildPlacement>>,
 }
 
+/// Prepared prospective child placement, shared by disclosure artwork and opening.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ChildPlacement {
+    /// Natural child rectangle at its resolved viewport-bounded origin.
     rect: RectF,
+
+    /// Whether disclosure and child expansion are left-facing.
     left: bool,
 }
+
+/// Complete finalized chain, admitted under one projection key.
 struct MenuProjection {
-    key:    ProjectionKey,
+    /// Inputs under which these immutable panel geometries were prepared.
+    key: ProjectionKey,
+
+    /// Root-to-deepest finalized panel sequence.
     levels: Vec<LevelProjection>,
 }
+
+/// Exact leaf press identity; no current hit may replace this original subject.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Press {
-    session:  u64,
+    /// Original root-session identity at Down.
+    session: u64,
+
+    /// Original activation qualification revision.
     revision: u64,
-    level:    usize,
-    index:    usize,
-    id:       MenuItemId,
-    pointer:  PointerId,
+
+    /// Original level in the admitted active path.
+    level: usize,
+
+    /// Original row index within that level.
+    index: usize,
+
+    /// Original enabled leaf identity; never a successor hit.
+    id: MenuItemId,
+
+    /// Actual pointer that armed the leaf.
+    pointer: PointerId,
 }
 
+/// Shared prepared menu painter and pointer/key interaction adapter.
+///
+/// The existing host must prepare current geometry at its lawful post-layout
+/// boundary before paint or input. Paint reads only that projection, registers its
+/// overlay hit sidecars and clips natural menu dimensions to the actual viewport.
+/// It does not recompute placement from the legacy anchor arguments.
+///
+/// Pointer activation requires the same session, activation revision, pointer and
+/// enabled leaf on release. The first exit disarms the press; hover may navigate
+/// branches immediately, but never emits an action. This adapter does not acquire
+/// keyboard authority or execute application commands.
 pub struct MenuSurfaceOverlay {
-    projection:   RefCell<Option<MenuProjection>>,
+    /// Finalized geometry replaced only by the admitted preparation seam.
+    projection: RefCell<Option<MenuProjection>>,
+
+    /// Optional exact press identity, disarmed by exit or stale qualification.
     active_press: Cell<Option<Press>>,
 }
 
 impl MenuSurfaceOverlay {
+    /// Creates an overlay with no prepared projection or armed pointer press.
+    ///
+    /// The caller still needs an admitted menu host and current preparation; this
+    /// constructor does not register overlay hits, open a menu or grant input access.
     pub fn new() -> Self {
         Self {
             projection:   RefCell::new(None),
             active_press: Cell::new(None),
         }
     }
+
+    /// Clears only local press qualification, without requesting capture effects.
     pub(crate) fn reset_press(&self) {
         self.active_press.set(None);
     }
 
+    /// Clears an actual armed press and requests ordinary pointer release when needed.
     pub(crate) fn cancel_pointer_press(&self, cx: &mut EventContext) {
         if self.active_press.replace(None).is_some() {
             cx.release_pointer();
         }
     }
 
+    /// Measures natural root/child size and independent mark/icon/hint/disclosure columns.
     fn measure_items(
         text: &mut dyn TextEngine,
         theme: &Theme,
@@ -111,13 +201,16 @@ impl MenuSurfaceOverlay {
         let font = theme.typography.font_size;
         let height = theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN);
         let padding = theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
+
         let mut width = min_width;
         let mut total = 0.0;
+
         let leading_icon_width = if items.iter().any(|item| matches!(item, MenuItem::ActionRow { icon: Some(_), .. })) {
             font + 6.0
         } else {
             0.0
         };
+
         let leading_mark_width = if items
             .iter()
             .any(|item| matches!(item, MenuItem::ActionRow { id, .. } if mark(*id) != ActionMark::None))
@@ -126,11 +219,13 @@ impl MenuSurfaceOverlay {
         } else {
             0.0
         };
+
         let gutters = if items.iter().any(|item| matches!(item, MenuItem::ActionRow { submenu: Some(_), .. })) {
             2.0 * (IconSize::S.logical_px() + 8.0)
         } else {
             0.0
         };
+
         for item in items {
             match item {
                 MenuItem::ActionRow { label, shortcut, .. } => {
@@ -141,16 +236,23 @@ impl MenuSurfaceOverlay {
                 MenuItem::Separator => total += SEPARATOR_HEIGHT,
             }
         }
+
         (width, total, leading_icon_width, leading_mark_width)
     }
 
+    /// Measures the root menu's natural rectangle at the supplied logical origin.
+    ///
+    /// Uses current theme/text metrics, marks and the minimum-width preference. This
+    /// helper neither clamps to a viewport nor prepares/registers a popup projection;
+    /// it does not include descendant panels in the returned rectangle.
     pub fn compute_popup_rect(text: &mut dyn TextEngine, theme: &Theme, surface: &MenuSurface, anchor: (f32, f32), min_width: f32) -> RectF {
         let (width, height, _, _) = Self::measure_items(text, theme, surface.items(), min_width, |id| surface.action_mark(id));
         RectF::new(anchor.0, anchor.1, width, height)
     }
 
-    /// Closed hosts call this once after current Layout/scroll/transition settlement.
-    /// Equal session/path/geometry does not allocate or request more work.
+    /// Prepares geometry through the closed shared-host seam after actual layout settlement.
+    ///
+    /// Equal session/path/geometry retains the projection without allocating or waking.
     pub(crate) fn prepare(
         &self,
         text: &mut dyn TextEngine,
@@ -164,6 +266,7 @@ impl MenuSurfaceOverlay {
         self.prepare_root(text, theme, surface, anchor, min_width, owner, viewport, false)
     }
 
+    /// Prepares a dropdown root with current trigger-edge and above/below placement.
     pub(crate) fn prepare_dropdown(
         &self,
         text: &mut dyn TextEngine,
@@ -176,11 +279,13 @@ impl MenuSurfaceOverlay {
         self.prepare_root(text, theme, surface, (owner.x, owner.bottom()), min_width, owner, viewport, true)
     }
 
+    /// Chooses right/left by actual available extent and clamps the natural child origin.
     fn child_placement(parent: RectF, row: RectF, width: f32, height: f32, viewport: RectF) -> ChildPlacement {
         let right_space = viewport.right() - parent.right();
         let left_space = parent.x - viewport.x;
         let left = width > right_space && (width <= left_space || left_space > right_space);
         let x = if left { parent.x - width } else { parent.right() };
+
         ChildPlacement {
             rect: RectF::new(
                 x.max(viewport.x).min((viewport.right() - width).max(viewport.x)),
@@ -192,6 +297,7 @@ impl MenuSurfaceOverlay {
         }
     }
 
+    /// Finalizes root and child geometry from current session, metrics and viewport.
     #[allow(clippy::too_many_arguments)]
     fn prepare_root(
         &self,
@@ -205,10 +311,13 @@ impl MenuSurfaceOverlay {
         dropdown_root: bool,
     ) -> bool {
         let mut current = self.projection.borrow_mut();
+
+        // Retire unusable/closed geometry before testing reuse or building a new path.
         if !surface.is_open() || surface.items().is_empty() || viewport.width <= 0.0 || viewport.height <= 0.0 {
             self.reset_press();
             return current.take().is_some();
         }
+
         let key = ProjectionKey {
             revision: surface.projection_revision(),
             session: surface.session(),
@@ -222,9 +331,13 @@ impl MenuSurfaceOverlay {
             padding_x: theme.list_geom.padding_x.max(MENU_PADDING_X_MIN),
             dropdown_root,
         };
+
+        // Equal preparation is quiescent; changed geometry or activation identity disarms input.
         if current.as_ref().is_some_and(|p| p.key == key) {
             return false;
         }
+
+        // Preserve an armed press only across the same geometry and activation qualification.
         if current.as_ref().is_none_or(|p| !p.key.same_geometry(key))
             || self
                 .active_press
@@ -233,8 +346,10 @@ impl MenuSurfaceOverlay {
         {
             self.reset_press();
         }
+
         let mut levels: Vec<LevelProjection> = Vec::with_capacity(surface.level_count());
         for level in 0..surface.level_count() {
+            // Bound every panel's depth band before emitting geometry at that depth.
             let Some(z) = u32::try_from(level)
                 .ok()
                 .and_then(|v| v.checked_mul(DEPTH_STRIDE))
@@ -243,10 +358,12 @@ impl MenuSurfaceOverlay {
             else {
                 break;
             };
+
             let items = surface.items_at_level(level);
             let mark = |id| surface.action_mark(id);
             let (width, height, leading_icon_width, leading_mark_width) = Self::measure_items(text, theme, items, min_width, mark);
             let (mut x, mut y) = anchor;
+
             if level > 0 {
                 let parent = &levels[level - 1];
                 let Some(placement) = surface.parent_index(level).and_then(|index| parent.children.get(index)).copied().flatten() else {
@@ -258,6 +375,7 @@ impl MenuSurfaceOverlay {
                 if x + width > viewport.right() {
                     x = owner.right() - width;
                 }
+
                 let below = viewport.bottom() - owner.bottom();
                 let above = owner.y - viewport.y;
                 y = if height <= below {
@@ -268,10 +386,12 @@ impl MenuSurfaceOverlay {
                     owner.bottom()
                 };
             }
+
             // Preserve natural content size; the window clip truthfully handles no-fit geometry.
             x = x.max(viewport.x).min((viewport.right() - width).max(viewport.x));
             y = y.max(viewport.y).min((viewport.bottom() - height).max(viewport.y));
             let rect = RectF::new(x, y, width, height);
+
             let mut cursor = y;
             let rows: Vec<_> = items
                 .iter()
@@ -282,6 +402,7 @@ impl MenuSurfaceOverlay {
                     row
                 })
                 .collect();
+
             let children = items
                 .iter()
                 .zip(&rows)
@@ -297,6 +418,7 @@ impl MenuSurfaceOverlay {
                     _ => None,
                 })
                 .collect();
+
             levels.push(LevelProjection {
                 rect,
                 rows,
@@ -308,10 +430,13 @@ impl MenuSurfaceOverlay {
                 children,
             });
         }
+
         *current = Some(MenuProjection { key, levels });
+
         true
     }
 
+    /// Checks for an open surface with a current nonempty prepared chain.
     pub(crate) fn window_popup_open(&self, surface: &MenuSurface) -> bool {
         surface.is_open()
             && self
@@ -321,6 +446,12 @@ impl MenuSurfaceOverlay {
                 .is_some_and(|p| p.key.revision == surface.projection_revision() && !p.levels.is_empty())
     }
 
+    /// Paints the current prepared menu chain and registers its actual hit sidecars.
+    ///
+    /// Requires the same current surface projection; a missing/stale projection or
+    /// closed surface emits nothing. Legacy anchor/minimum-width/owner-rect/widget-rect
+    /// arguments are ignored for preparation. Natural panel sizes are preserved and
+    /// clipped by the actual admitted viewport, with strict per-depth local Z.
     pub fn paint(
         &self,
         cx: &mut PaintContext,
@@ -332,17 +463,22 @@ impl MenuSurfaceOverlay {
         _widget_rect: RectF,
     ) {
         let projection = self.projection.borrow();
+        // Paint requires the current finalized revision and a still-open surface.
         let Some(p) = projection.as_ref().filter(|p| p.key.revision == surface.projection_revision()) else {
             return;
         };
+
+        // An explicitly closed surface cannot publish sidecars or menu primitives.
         if !surface.is_open() {
             return;
         }
+
         cx.register_overlay_hit_region(OverlayHitRegion {
             abs_rect:       p.key.viewport,
             owner_abs_rect: p.key.owner,
             widget_id:      owner,
         });
+
         cx.scene.begin_clip(p.key.viewport, None);
         for (level, geometry) in p.levels.iter().enumerate() {
             cx.register_overlay_hit_region(OverlayHitRegion {
@@ -350,6 +486,7 @@ impl MenuSurfaceOverlay {
                 owner_abs_rect: p.key.owner,
                 widget_id:      owner,
             });
+
             let z = geometry.z;
             let shadows = &cx.theme.shadows;
             cx.scene.push_shadow(
@@ -363,9 +500,11 @@ impl MenuSurfaceOverlay {
                 z,
                 None,
             );
+
             cx.scene.push_rect(geometry.rect, cx.theme.colors.surfaces.level3, z + 1, None);
             cx.scene
                 .push_border_rect(geometry.rect, cx.theme.colors.borders.strong, cx.one_px(), z + 3, None);
+
             cx.scene.begin_clip(geometry.rect, None);
             for (index, (item, row)) in surface.items_at_level(level).iter().zip(&geometry.rows).enumerate() {
                 match item {
@@ -393,6 +532,7 @@ impl MenuSurfaceOverlay {
                                     && p.index == index
                                     && p.id == *id
                             });
+
                         if selected || pressed {
                             cx.scene.push_rect(*row, cx.theme.colors.list.row_selected, z + 2, None);
                         }
@@ -403,35 +543,42 @@ impl MenuSurfaceOverlay {
                         } else {
                             cx.theme.colors.list.text
                         };
+
                         let gutter = if geometry.has_branches { IconSize::S.logical_px() + 8.0 } else { 0.0 };
                         let mark_icon = match surface.action_mark(*id) {
                             ActionMark::On => Some(IconId::CHECK),
                             ActionMark::Mixed => Some(IconId::MINUS),
                             ActionMark::None | ActionMark::Off => None,
                         };
+
                         let mark_x = row.x + p.key.padding_x + gutter;
                         if let Some(def) = mark_icon.and_then(|id| cx.icon_registry.get(id)) {
                             cx.scene
                                 .push_icon(def, mark_x, row.y + (row.height - p.key.font_size) * 0.5, p.key.font_size, color, z + 5);
                         }
+
                         let icon_x = mark_x + geometry.leading_mark_width;
                         if let Some(def) = icon.and_then(|icon| cx.icon_registry.get(icon)) {
                             cx.scene
                                 .push_icon(def, icon_x, row.y + (row.height - p.key.font_size) * 0.5, p.key.font_size, color, z + 5);
                         }
+
                         let x = icon_x + geometry.leading_icon_width;
                         let hint = shortcut.as_ref().map(|hint| cx.text_engine.shape(hint, p.key.font_size));
                         let hint_width = hint.as_ref().map_or(0.0, |run| run.width + 16.0);
                         let right = row.right() - p.key.padding_x - gutter;
+
                         cx.scene.begin_clip(RectF::new(x, row.y, (right - hint_width - x).max(0.0), row.height), None);
                         let run = cx.text_engine.shape(label, p.key.font_size);
                         cx.scene
                             .push_text_with_backgrounds(&run, x, row.y + (row.height - run.height) * 0.5, color, vec![], z + 4, None);
                         cx.scene.end_clip();
+
                         if let Some(run) = hint {
                             cx.scene
                                 .push_text_with_backgrounds(&run, right - run.width, row.y + (row.height - run.height) * 0.5, color, vec![], z + 6, None);
                         }
+
                         let left = geometry.children.get(index).and_then(|c| *c).is_some_and(|c| c.left);
                         if submenu.is_some()
                             && let Some(def) = cx.icon_registry.get(if left { IconId::CHEVRON_LEFT } else { IconId::CHEVRON_RIGHT })
@@ -454,14 +601,18 @@ impl MenuSurfaceOverlay {
         cx.scene.end_clip();
     }
 
+    /// Finds the deepest qualified current row using the prepared visible path prefix.
     fn hit(&self, surface: &MenuSurface, point: Point) -> Option<(usize, usize)> {
         let projection = self.projection.borrow();
         let p = projection
             .as_ref()
             .filter(|p| surface.is_open() && p.key.session == surface.session() && p.key.item_projection_revision == surface.item_projection_revision())?;
+
+        // The visible viewport is the outer hit boundary; deeper current levels take priority.
         if !p.key.viewport.contains(point) {
             return None;
         }
+
         for (level, geometry) in p.levels.iter().enumerate().rev() {
             // Motion can open/replace a logical child before the next frame.
             // The unchanged prepared parent prefix remains authoritative;
@@ -469,17 +620,23 @@ impl MenuSurfaceOverlay {
             if level >= surface.level_count() || !(1..=level).all(|depth| p.levels[depth].parent_index == surface.parent_index(depth)) {
                 continue;
             }
+
             if geometry.rect.contains(point) {
                 return geometry.rows.iter().position(|row| row.contains(point)).map(|index| (level, index));
             }
         }
+
         None
     }
+
+    /// Converts owner-local compatibility coordinates to window-logical coordinates.
     fn window_point(&self, local: (f32, f32)) -> Point {
         let projection = self.projection.borrow();
         let owner = projection.as_ref().map_or(RectF::zero(), |p| p.key.owner);
         Point::new(owner.x + local.0, owner.y + local.1)
     }
+
+    /// Tests a local point against the prepared clipped chain.
     pub(crate) fn contains_local_point(&self, local: (f32, f32)) -> bool {
         let point = self.window_point(local);
         self.projection
@@ -487,13 +644,18 @@ impl MenuSurfaceOverlay {
             .as_ref()
             .is_some_and(|p| p.key.viewport.contains(point) && p.levels.iter().any(|level| level.rect.contains(point)))
     }
+
+    /// Resets prior press, dismisses outside hits, and arms only a primary enabled leaf.
     fn down(&self, surface: &mut MenuSurface, point: Point, primary: bool, pointer: PointerId) -> bool {
         self.reset_press();
+
         let Some((level, index)) = self.hit(surface, point) else {
             surface.dismiss();
             return true;
         };
+
         surface.hover_at_level(level, Some(index));
+
         if primary
             && let Some(MenuItem::ActionRow {
                 id,
@@ -511,10 +673,15 @@ impl MenuSurfaceOverlay {
                 pointer,
             }));
         }
+
         true
     }
+
+    /// Consumes the pending press and activates only its exact qualified primary release.
     fn up(&self, surface: &mut MenuSurface, point: Point, primary: bool, pointer: PointerId) -> bool {
         let press = self.active_press.replace(None);
+
+        // Releasing cannot substitute another pointer, session, revision or leaf.
         if primary
             && let Some(press) = press
             && press.session == surface.session()
@@ -526,31 +693,61 @@ impl MenuSurfaceOverlay {
         {
             surface.activate_at_level(press.level, press.index);
         }
+
         true
     }
+
+    /// Applies hover/path navigation and permanently disarms a press on its first exit.
     fn motion(&self, surface: &mut MenuSurface, point: Point) -> bool {
         let hit = self.hit(surface, point);
+
         if let Some(press) = self.active_press.get()
             && (press.session != surface.session() || press.revision != surface.activation_revision() || hit != Some((press.level, press.index)))
         {
             self.reset_press();
         }
+
         if let Some((level, index)) = hit {
             surface.hover_at_level(level, Some(index));
         } else {
             surface.clear_hover();
         }
+
         true
     }
+
+    /// Handles a compatibility mouse Down in prepared-owner-local coordinates.
+    ///
+    /// Resets any previous press. A hit may navigate a branch; only primary Down arms
+    /// an enabled leaf. A point outside admitted rows dismisses the surface. True
+    /// means the menu operation was consumed, not that an action was selected.
     pub fn handle_pointer_down(&self, surface: &mut MenuSurface, local: (f32, f32), primary: bool) -> bool {
         self.down(surface, self.window_point(local), primary, PointerId::MOUSE)
     }
+
+    /// Handles a compatibility mouse Up in prepared-owner-local coordinates.
+    ///
+    /// Consumes any pending press. Only a primary release on the same live session,
+    /// revision, pointer and enabled leaf activates; stale or disarmed input emits
+    /// nothing. True reports consumption rather than command success.
     pub fn handle_pointer_up(&self, surface: &mut MenuSurface, local: (f32, f32), primary: bool) -> bool {
         self.up(surface, self.window_point(local), primary, PointerId::MOUSE)
     }
+
+    /// Handles compatibility mouse motion in prepared-owner-local coordinates.
+    ///
+    /// Updates the delegated hover/path and disarms an armed press on the first exit
+    /// or qualification change. Returning to the leaf does not rearm it.
     pub fn handle_pointer_move(&self, surface: &mut MenuSurface, local: (f32, f32)) -> bool {
         self.motion(surface, self.window_point(local))
     }
+
+    /// Handles a key Down already admitted to this menu by its input owner.
+    ///
+    /// Escape clears press state and dismisses even when navigation is false. When
+    /// navigation is true, arrows move/enter/leave the active path and Enter/Space
+    /// activate its highlight. Handled keys return Some(true), others None. This
+    /// helper does not establish keyboard Capture or authorize a raw shortcut route.
     pub fn handle_key_down(&self, surface: &mut MenuSurface, key: KeyCode, navigation: bool) -> Option<bool> {
         match key {
             KeyCode::Escape => {
@@ -586,6 +783,13 @@ impl MenuSurfaceOverlay {
             _ => None,
         }
     }
+
+    /// Adapts already-qualified events to shared menu interaction.
+    ///
+    /// Pointer Down/Up/Move use the event's window-logical global position and actual
+    /// pointer ID; key Down delegates to [`Self::handle_key_down`]. Unsupported events
+    /// return None. Unlike the local mouse wrappers, this preserves pointer identity;
+    /// EventContext capture effects remain with the existing host adapter.
     pub fn handle_event(&self, surface: &mut MenuSurface, event: &Event, navigation: bool) -> Option<bool> {
         match event {
             Event::Pointer(pe) if pe.kind == PointerEventKind::Down => {
@@ -599,12 +803,19 @@ impl MenuSurfaceOverlay {
             _ => None,
         }
     }
+
+    /// Returns the last prepared root panel's natural width, or zero without a projection.
+    ///
+    /// This cache accessor alone does not establish current-session admission.
     pub fn cached_popup_width(&self) -> f32 {
         self.projection.borrow().as_ref().and_then(|p| p.levels.first()).map_or(0.0, |p| p.rect.width)
     }
+
+    /// Observes actual visual/press changes and preserves the real pointer session owner.
     pub(crate) fn handle_event_observed(&self, cx: &mut EventContext, surface: &mut MenuSurface, event: &Event, navigation: bool) -> (Option<bool>, bool) {
         let before = (surface.visual_revision(), self.active_press.get());
         let reply = self.handle_event(surface, event, navigation);
+        // Acquire/release only the real pointer session associated with this qualified press.
         if matches!(event, Event::Pointer(pe)
             if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary))
             && self.active_press.get().is_some()
@@ -615,16 +826,25 @@ impl MenuSurfaceOverlay {
         } else if before.1.is_some() && self.active_press.get().is_none() {
             cx.release_pointer();
         }
+
         (reply, before != (surface.visual_revision(), self.active_press.get()))
     }
+
+    /// Returns the last prepared root panel's natural height, or zero without a projection.
+    ///
+    /// This cache accessor alone does not establish current-session admission.
     pub fn cached_popup_height(&self) -> f32 {
         self.projection.borrow().as_ref().and_then(|p| p.levels.first()).map_or(0.0, |p| p.rect.height)
     }
+
+    /// Returns the union of actual viewport-clipped prepared panels, or zero.
     pub(crate) fn chain_bounds(&self) -> RectF {
         let projection = self.projection.borrow();
+
         let Some(projection) = projection.as_ref() else {
             return RectF::zero();
         };
+
         projection
             .levels
             .iter()
@@ -639,6 +859,7 @@ impl MenuSurfaceOverlay {
 }
 
 // Closed shared MenuSurface hosts, never a generic overlay escape capability.
+/// Recognizes only the existing closed set of shared-menu host widgets.
 pub(crate) fn is_host(widget: &dyn crate::core::widget::Widget) -> bool {
     let widget = widget.as_any();
     widget.is::<crate::widgets::dropdown_menu::DropdownMenu>()
@@ -648,6 +869,7 @@ pub(crate) fn is_host(widget: &dyn crate::core::widget::Widget) -> bool {
         || widget.is::<crate::widgets::breadcrumbs::Breadcrumbs>()
 }
 
+/// Dispatches preparation only to the actual admitted shared host family.
 pub(crate) fn prepare_widget(widget: &dyn crate::core::widget::Widget, text: &mut dyn TextEngine, theme: &Theme, owner: RectF, viewport: RectF) -> bool {
     macro_rules! prepare { ($($family:path),+) => { $(
         if let Some(host) = widget.as_any().downcast_ref::<$family>() {
@@ -661,8 +883,11 @@ pub(crate) fn prepare_widget(widget: &dyn crate::core::widget::Widget, text: &mu
         crate::widgets::menu_bar::MenuBar,
         crate::widgets::breadcrumbs::Breadcrumbs
     );
+
     false
 }
+
+/// Queries actual prepared visibility through the same closed host family.
 pub(crate) fn window_popup_open(widget: &dyn crate::core::widget::Widget) -> bool {
     macro_rules! open { ($($family:path),+) => { $(
         if let Some(host) = widget.as_any().downcast_ref::<$family>() { return host.window_menu_open(); }
@@ -674,6 +899,7 @@ pub(crate) fn window_popup_open(widget: &dyn crate::core::widget::Widget) -> boo
         crate::widgets::menu_bar::MenuBar,
         crate::widgets::breadcrumbs::Breadcrumbs
     );
+
     false
 }
 

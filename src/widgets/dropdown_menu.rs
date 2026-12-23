@@ -1,7 +1,9 @@
-// SPEC-HAL-218: DropdownMenu Widget
-// Action selector with integrated trigger + overlay popup.
-// Trigger is button-like (label + caret). Popup delegates to MenuSurface (SPEC-HAL-223).
-// No value display, no selection memory. Emits action to external sink.
+//! Action-only dropdown trigger and shared menu host under HAL-218/HAL-223.
+//!
+//! The mounted trigger opens through HAL-328 Category E Capture. MenuSurface
+//! owns path/selection intent and the prepared overlay owns popup geometry;
+//! emitted actions remain with the caller or checked action owner, not a value
+//! retained or displayed as the trigger's last choice.
 
 use crate::{
     core::{
@@ -30,24 +32,58 @@ use crate::{
 
 const POPUP_MIN_WIDTH: f32 = 120.0;
 
+/// Retained action-menu trigger with an ordinary shared popup.
+///
+/// The constructor label names the action surface, not a selected value. Pointer
+/// or admitted keyboard activation requests genuine Category E Capture; entry
+/// opens using the current trigger viewport rectangle. Leave/blur/disable retire
+/// local popup state through existing owners. No choice is remembered.
 pub struct DropdownMenu {
-    id:                   WidgetInternalId,
-    controller:           DropdownMenuHandle,
-    label:                String,
-    trigger_icons:        Option<(IconId, IconId)>,
-    actions:              Vec<MenuItem>,
-    action_slots:         Vec<MenuItemId>,
-    action_projections:   Vec<(MenuItemId, Option<ActionProjection>)>,
-    disabled:             bool,
+    /// Stable retained widget identity.
+    id: WidgetInternalId,
+
+    /// Shared temporary session, anchor and result coordinator.
+    controller: DropdownMenuHandle,
+
+    /// Authored action-surface name and descriptive icon fallback.
+    label: String,
+
+    /// Optional Light/Dark icon IDs selected from the actual theme.
+    trigger_icons: Option<(IconId, IconId)>,
+
+    /// Caller-authored action/navigation declarations, never a remembered value.
+    actions: Vec<MenuItem>,
+
+    /// Managed leaf identities validated by the external enrollment owner.
+    action_slots: Vec<MenuItemId>,
+
+    /// Current optional facts published for those managed slots.
+    action_projections: Vec<(MenuItemId, Option<ActionProjection>)>,
+
+    /// Local disabled gate applied by ordinary availability.
+    disabled: bool,
+
+    /// Revision retiring input-derived activation when the gate changes.
     action_gate_revision: u64,
-    focused:              bool,
-    hovered:              bool,
-    overlay:              MenuSurfaceOverlay,
-    sdf_trigger:          bool,
-    sdf_request:          ButtonSdfRequestState,
+
+    /// Local focus notification state, not keyboard authority.
+    focused: bool,
+
+    /// Local hover flag for trigger chrome.
+    hovered: bool,
+
+    /// Prepared popup geometry and qualified pointer state.
+    overlay: MenuSurfaceOverlay,
+
+    /// Existing V3 material presentation choice.
+    sdf_trigger: bool,
+
+    /// Ordinary retained V3 request/revision state.
+    sdf_request: ButtonSdfRequestState,
 }
 
 impl DropdownMenu {
+    /// Prepares the dropdown root and cascade from the actual settled trigger/viewport.
     pub(crate) fn prepare_menu_surface(
         &self,
         text: &mut dyn crate::core::text_engine::TextEngine,
@@ -59,10 +95,15 @@ impl DropdownMenu {
             .prepare_dropdown(text, theme, self.controller.borrow().surface(), owner.width.max(POPUP_MIN_WIDTH), owner, viewport)
     }
 
+    /// Reports a current open popup with prepared geometry.
     pub(crate) fn window_menu_open(&self) -> bool {
         self.overlay.window_popup_open(self.controller.borrow().surface())
     }
 
+    /// Wraps a controller with a named enabled text/caret trigger.
+    ///
+    /// Starts with no actions, icons or SDF material request, and clear local hover
+    /// and focus flags. Construction does not open or reset the supplied controller.
     pub fn new(controller: DropdownMenuHandle, label: &str) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -82,14 +123,21 @@ impl DropdownMenu {
         }
     }
 
-    /// Replace the trigger's label/caret artwork with an icon resolved from the
-    /// current Light/Dark palette. The constructor label remains its descriptive
-    /// name and the visible fallback if the selected registry icon is missing.
+    /// Uses separate Light/Dark registry icons instead of label/caret artwork.
+    ///
+    /// The constructor label remains the descriptive name and fitted visible fallback
+    /// when the selected icon is absent. Ordinary trigger allocation, input, enabledness
+    /// and popup behavior are preserved.
     pub fn with_icon_trigger(mut self, light: IconId, dark: IconId) -> Self {
         self.trigger_icons = Some((light, dark));
         self
     }
 
+    /// Replaces declared actions, closing an open local popup first.
+    ///
+    /// Clears the previous managed slots/projections and stores the supplied tree.
+    /// The caller still owns ordinary retained invalidation and any new enrollment;
+    /// this setter does not request framework Capture release.
     pub fn set_actions(&mut self, actions: Vec<MenuItem>) {
         if self.controller.borrow().is_open() {
             self.dismiss();
@@ -99,75 +147,101 @@ impl DropdownMenu {
         self.action_projections.clear();
     }
 
-    /// AppRoot supplies slot identities after validating external enrollment.
+    /// Installs owner-validated managed slot identities alongside their declarations.
     pub(crate) fn set_managed_action_slots(&mut self, actions: Vec<MenuItem>, slots: Vec<MenuItemId>) {
         self.set_actions(actions);
         self.action_slots = slots;
     }
 
+    /// Returns the actual shared surface's current session identity.
     pub(crate) fn action_session(&self) -> u64 {
         self.controller.borrow().surface().session()
     }
 
+    /// Reports local controller visibility for action publication.
     pub(crate) fn action_menu_open(&self) -> bool {
         self.controller.borrow().is_open()
     }
 
+    /// Publishes changed owner facts and updates an open effective projection.
     pub(crate) fn publish_actions(&mut self, projections: Vec<(MenuItemId, Option<ActionProjection>)>) -> bool {
+        // Equal owner facts are quiescent; an open session receives only changed projection.
         if self.action_projections == projections {
             return false;
         }
+
         let mut controller = self.controller.borrow_mut();
         let changed = controller.is_open() && controller.surface_mut().publish_actions(projections.clone());
         self.action_projections = projections;
+
         changed
     }
 
+    /// Stores the local disabled gate and retires popup/press state when disabled.
+    ///
+    /// A changed gate advances activation qualification. Repeating true still performs
+    /// local dismissal; this setter does not request framework Capture release or
+    /// schedule layout/paint. Mounted availability remains with its existing owner.
     pub fn set_disabled(&mut self, disabled: bool) {
         if self.disabled != disabled {
             self.action_gate_revision += 1;
         }
+
         self.disabled = disabled;
         if disabled {
             self.dismiss();
         }
     }
 
+    /// Returns the local availability gate.
     pub(crate) fn is_disabled(&self) -> bool {
         self.disabled
     }
 
+    /// Returns the revision used to retire input-derived activation after gate changes.
     pub(crate) fn action_gate_revision(&self) -> u64 {
         self.action_gate_revision
     }
 
-    /// Opt in to the existing theme-following V3 command-trigger material.
+    /// Selects the existing theme-following V3 command-trigger material.
+    ///
+    /// This changes trigger presentation only; action, input and popup ownership stay
+    /// with the ordinary control.
     pub fn with_sdf_trigger(mut self) -> Self {
         self.sdf_trigger = true;
         self
     }
 
+    /// Returns a material-request snapshot only for an SDF trigger.
     pub(crate) fn sdf_request_snapshot(&self) -> Option<ButtonSdfRequestSnapshot> {
         self.sdf_trigger.then(|| self.sdf_request.snapshot()).flatten()
     }
 
+    /// Applies the existing availability owner's gate through the ordinary setter.
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
         self.set_disabled(!enabled);
     }
 
+    /// Retires local Capture presentation while preserving an already emitted result.
     fn dismiss(&mut self) {
         self.controller.borrow_mut().retire_capture();
         self.overlay.reset_press();
     }
 
+    /// Paints the actual-theme icon or fitted descriptive fallback inside its allocation.
     fn paint_icon_trigger_content(&self, cx: &mut PaintContext, rect: RectF, color: Color, z: u32) {
+        // The icon variant must exist and have positive actual content extent.
         let Some((light, dark)) = self.trigger_icons else { return };
+
         let available = (rect.width.min(rect.height) - 4.0).max(0.0);
         if available == 0.0 {
             return;
         }
+
         cx.scene.begin_clip(rect, None);
+
         let id = if cx.theme.is_dark() { dark } else { light };
+
         if let Some(icon) = cx.icon_registry.get(id) {
             let size = IconSize::M.logical_px().min(available);
             cx.scene
@@ -176,18 +250,23 @@ impl DropdownMenu {
             let mut font_size = cx.theme.typography.font_size;
             let mut run = cx.text_engine.shape(&self.label, font_size);
             let width = (rect.width - 4.0).max(0.0);
+
             if run.width > width && run.width > 0.0 {
                 font_size *= width / run.width;
                 run = cx.text_engine.shape(&self.label, font_size);
             }
+
             let metrics = cx.text_engine.font_metrics(font_size);
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
+
             cx.text_engine
                 .draw(&run, rect.x + (rect.width - run.width) * 0.5, baseline_y - metrics.ascent, color, z, cx.scene);
         }
+
         cx.scene.end_clip();
     }
 
+    /// Consumes an admitted V3 material or the ordinary pending/disabled fallback.
     fn paint_sdf_trigger(&self, cx: &mut PaintContext, rect: RectF) {
         let request = self.sdf_request_snapshot();
         let material = request
@@ -195,11 +274,13 @@ impl DropdownMenu {
             .filter(|input| input.key.metrics().final_logical_rect == rect)
             .and_then(|input| input.image.as_ref())
             .cloned();
+
         let scale = cx.scale_factor;
         let open = self.controller.borrow().is_open();
         let enabled = !self.disabled;
         let content = if enabled { cx.theme.colors.controls.text } else { cx.theme.colors.typography.muted };
         let key = SceneNodeKey::from(self.id.0);
+
         if let Some(image) = &material {
             cx.scene
                 .push_admitted_image(image.coverage, &image.binding, image.uv, Color::from_hex(0xffffff), 0, Some(key));
@@ -208,27 +289,33 @@ impl DropdownMenu {
             cx.scene
                 .push_rounded_rect(rect, cx.theme.colors.controls.background, RoundedCorners::uniform(3.0), 0, Some(key));
         }
+
         if self.trigger_icons.is_some() {
             self.paint_icon_trigger_content(cx, rect, content, 3);
         } else {
             let trailing = rect.width.min(22.0).max(0.0);
             let seam = crate::core::math::snap_to_physical(rect.x + rect.width - trailing, scale);
             cx.scene.begin_clip(rect, Some(RoundedCorners::uniform(3.0)));
+
             if rect.width > trailing && rect.height > 12.0 {
                 cx.scene
                     .push_rect(RectF::new(seam, rect.y + 6.0, 1.0 / scale, rect.height - 12.0), cx.theme.colors.borders.subtle, 1, None);
             }
+
             let label_rect = RectF::new(rect.x, rect.y, (seam - rect.x).max(0.0), rect.height);
             cx.scene.begin_clip(label_rect, None);
             let font_size = cx.theme.typography.font_size;
             let run = cx.text_engine.shape(&self.label, font_size);
             let metrics = cx.text_engine.font_metrics(font_size);
             let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
+
             cx.text_engine
                 .draw(&run, label_rect.x + (label_rect.width - run.width) * 0.5, baseline_y - metrics.ascent, content, 2, cx.scene);
             cx.scene.end_clip();
+
             let caret_rect = RectF::new(seam, rect.y, (rect.x + rect.width - seam).max(0.0), rect.height);
             cx.scene.begin_clip(caret_rect, None);
+
             if let Some(icon) = cx.icon_registry.get(IconId::CHEVRON_DOWN) {
                 let size = IconSize::S.logical_px();
                 let color = if enabled && open { cx.theme.colors.accents.primary } else { content };
@@ -238,6 +325,7 @@ impl DropdownMenu {
             cx.scene.end_clip();
             cx.scene.end_clip();
         }
+
         let border = if enabled && open {
             Some(cx.theme.colors.accents.primary)
         } else if enabled && self.hovered {
@@ -247,10 +335,12 @@ impl DropdownMenu {
         } else {
             None
         };
+
         if let Some(color) = border {
             cx.scene
                 .push_border_rounded_rect(rect, color, 1.0 / scale, RoundedCorners::uniform(3.0), 4, None);
         }
+
         if enabled && cx.has_focus_cue() {
             let (color, width) = cx.theme.control_border(true, false, false);
             cx.scene.push_border_rounded_rect(rect, color, width, RoundedCorners::uniform(3.0), 5, None);
@@ -259,23 +349,33 @@ impl DropdownMenu {
 }
 
 impl WidgetDowncast for DropdownMenu {
+    /// Exposes this concrete trigger for immutable widget downcasting.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this concrete trigger for mutable widget downcasting.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for DropdownMenu {
+    /// Retires local popup and pending pointer-press state on unmount.
     fn on_unmount(&mut self) {
         self.dismiss();
     }
 
+    /// Clears local hover on mount without opening the menu.
     fn on_mount(&mut self) {
         self.hovered = false;
     }
 
+    /// Resolves trigger height from current control text metrics and Button padding.
+    ///
+    /// Text triggers fill finite maximum width or use the existing popup minimum;
+    /// icon triggers prefer the resolved height as width, bounded by constraints.
+    /// Popup measurement does not change this trigger allocation.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
         let content_height = compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
@@ -290,9 +390,14 @@ impl Widget for DropdownMenu {
         } else {
             POPUP_MIN_WIDTH
         };
+
         LayoutResult::fit(Size::new(width, height))
     }
 
+    /// Paints the ordinary or selected V3 trigger from current theme/state.
+    ///
+    /// Icon artwork or descriptive fallback remains clipped to the actual trigger;
+    /// this callback does not prepare popup geometry or mutate application state.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         if self.sdf_trigger {
             self.paint_sdf_trigger(cx, rect);
@@ -315,42 +420,59 @@ impl Widget for DropdownMenu {
                 caret: self.trigger_icons.is_none(),
             },
         );
+
         if self.trigger_icons.is_some() {
             let color = if self.disabled { cx.theme.colors.typography.muted } else { cx.theme.colors.list.text };
             self.paint_icon_trigger_content(cx, rect, color, crate::core::paint::LAYER_CONTENT + 3);
         }
     }
 
+    /// Publishes changed V3 material demand during ordinary Update.
+    ///
+    /// A refused publication retains the prior request and emits its existing
+    /// diagnostic. Paint is invalidated only when the request snapshot changes.
     fn update(&mut self, _: f32, cx: &mut UpdateContext) {
         if self.sdf_trigger
             && let Some(theme) = cx.theme()
         {
             let before = self.sdf_request.snapshot();
+
             if let Err(error) = self.sdf_request.publish_v3(!self.disabled, theme.is_dark()) {
                 tracing::error!(?error, "DropdownMenu V3 request refused; prior publication retained");
             }
+
             if self.sdf_request.snapshot() != before {
                 cx.invalidate_paint();
             }
         }
     }
 
+    /// Paints an open controller using finalized popup geometry and sidecars.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         let ctrl = self.controller.borrow();
+
         if !ctrl.is_open() {
             return;
         }
 
-        // Popup anchored below trigger. Min width includes trigger width.
+        // Paint consumes finalized geometry; these legacy arguments do not prepare it.
         let min_width = rect.width.max(POPUP_MIN_WIDTH);
         self.overlay
             .paint(cx, ctrl.surface(), (rect.x, rect.y + rect.height), min_width, tree_widget_id, Some(rect), rect);
     }
 
+    /// Handles target-phase enabled trigger or current popup input.
+    ///
+    /// Open-popup events delegate to the shared overlay. A terminal popup requests
+    /// Capture release and emits any qualified managed token through the existing
+    /// owner. Closed primary Down or admitted Enter/Space/Down requests Capture;
+    /// opening itself executes no menu action.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Admission remains Target-only and enabled; popup routing grants no wider gate.
         if phase != EventPhase::Target {
             return false;
         }
+
         if self.disabled {
             return false;
         }
@@ -361,16 +483,19 @@ impl Widget for DropdownMenu {
             // Popup open: delegate all events to overlay (with keyboard navigation enabled).
             let mut ctrl = self.controller.borrow_mut();
             let (reply, changed) = self.overlay.handle_event_observed(cx, ctrl.surface_mut(), event, true);
+
             if let Some(consumed) = reply {
                 if changed {
                     cx.invalidate_paint();
                 }
+
                 if !ctrl.is_open() {
                     cx.release_keyboard_capture();
                     if let Some(activation) = ctrl.surface_mut().take_action_activation() {
                         cx.emit_action_menu_activation(activation, ctrl.surface().session());
                     }
                 }
+
                 return consumed;
             }
             // Event not handled by overlay — fall through.
@@ -393,17 +518,21 @@ impl Widget for DropdownMenu {
             },
             _ => {}
         }
+
         false
     }
 
+    /// Returns the retained trigger identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Declares the trigger focusable while locally enabled.
     fn focusable(&self) -> bool {
         !self.disabled
     }
 
+    /// Sets enabled hover and invalidates paint only on an actual hover change.
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
         if !self.disabled && !self.hovered {
             self.hovered = true;
@@ -411,6 +540,7 @@ impl Widget for DropdownMenu {
         }
     }
 
+    /// Clears local hover and invalidates paint only when it was set.
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         if self.hovered {
             self.hovered = false;
@@ -418,10 +548,12 @@ impl Widget for DropdownMenu {
         }
     }
 
+    /// Records local focus without changing menu visibility.
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
     }
 
+    /// Clears local focus, cancels the real pointer press and retires the popup.
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
         self.overlay.cancel_pointer_press(_cx);
@@ -429,35 +561,47 @@ impl Widget for DropdownMenu {
         _cx.invalidate_paint();
     }
 
+    /// Declares Category E Capture eligibility while locally enabled.
     fn capture_eligible(&self) -> bool {
         !self.disabled
     }
 
+    /// Opens the menu on actual framework Capture entry.
+    ///
+    /// A disabled trigger or missing current viewport rectangle requests release and
+    /// opens nothing. Otherwise the current anchor, declarations and published action
+    /// facts initialize the session before paint invalidation.
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        // Capture entry needs both the current enabled trigger and its canonical anchor.
         if self.disabled {
             cx.release_keyboard_capture();
             return;
         }
+
         let Some(anchor) = cx.widget_viewport_rect() else {
             cx.release_keyboard_capture();
             return;
         };
+
         let mut controller = self.controller.borrow_mut();
         controller.show_actions(anchor, self.actions.clone(), &self.action_slots);
         controller.surface_mut().publish_actions(self.action_projections.clone());
         cx.invalidate_paint();
     }
 
+    /// Cancels pointer qualification and retires local popup state on Capture leave.
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.overlay.cancel_pointer_press(cx);
         self.dismiss();
         cx.invalidate_paint();
     }
 
+    /// Declares enabled trigger activation eligibility for the existing Category E route.
     fn accepts_keyboard_activation(&self) -> bool {
         !self.disabled
     }
 
+    /// Requests the same ordinary Capture entry when an enabled activation is admitted.
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         // Category-E entry is the sole opening authority (including Space).
         if !self.disabled {
@@ -465,6 +609,7 @@ impl Widget for DropdownMenu {
         }
     }
 
+    /// Keeps the trigger in ordinary hit testing; availability/input owners retain gating.
     fn hit_testable(&self) -> bool {
         true
     }

@@ -1,8 +1,8 @@
-// SPEC-HAL-217: ContextMenu Controller
-// Visibility coordinator. Delegates interaction to MenuSurface (SPEC-HAL-223).
-// Anchor + items injected at show(), cleared at dismiss().
-// Selection emitted to external sink immediately. Zero memory after emission.
-// One invocation, one instance: callers create new handle + sink each time.
+//! Explicit context-menu invocation state under HAL-217/HAL-223.
+//!
+//! Callers supply the anchor and inert declarations. The shared menu surface
+//! owns path/selection intent; application context and action execution remain
+//! outside this UI-local controller.
 
 use std::{
     cell::{Cell, RefCell},
@@ -18,16 +18,20 @@ use crate::{
     runtime::actions::{ActionExposure, ActionRefusal},
 };
 
-/// Anchor for context menu positioning.
+/// Caller-supplied logical positioning basis for a context menu.
+///
+/// [`Self::origin`] computes the requested root origin; the prepared overlay may
+/// clamp or reposition actual panels to its admitted viewport.
 pub enum Anchor {
-    /// Popup origin at this exact point.
+    /// Requested root origin at the supplied logical point.
     Point(Point),
-    /// Popup origin at bottom-left of this rect.
+
+    /// Requested root origin at the supplied rectangle's bottom-left corner.
     Rect(RectF),
 }
 
 impl Anchor {
-    /// Compute the popup origin from this anchor.
+    /// Returns the point, or `(rect.x, rect.y + rect.height)`, without viewport clamping.
     pub fn origin(&self) -> (f32, f32) {
         match self {
             Anchor::Point(p) => (p.x, p.y),
@@ -36,19 +40,26 @@ impl Anchor {
     }
 }
 
-/// External selection sink. Written by controller, read by caller.
-/// Controller retains zero knowledge of emitted values.
+/// Shared single-slot mailbox for a legacy selected item ID.
+///
+/// Show/dismiss clear the slot. Accepted leaf selection dismisses before writing
+/// it, so the caller can take the result; it is not a queue or model binding.
 pub type SelectionSink = Rc<Cell<Option<MenuItemId>>>;
 
-/// Visibility coordinator for context menu.
-/// Anchor and items are temporary (injected at show, cleared at dismiss).
-/// Selection is emitted to an external sink — no internal selection state.
+/// Context-menu session and explicit anchor coordinator.
+///
+/// The surface owns index/path interaction. The caller supplies context and
+/// consumes published legacy IDs; qualified managed execution remains external.
 pub struct ContextMenuController {
+    /// Shared menu interaction and result-publication state.
     surface: MenuSurface,
-    anchor:  Option<Anchor>,
+
+    /// Explicit invocation anchor, cleared by dismiss and select.
+    anchor: Option<Anchor>,
 }
 
 impl ContextMenuController {
+    /// Creates a closed controller with no anchor and the supplied result mailbox.
     fn new(selection_sink: SelectionSink) -> Self {
         Self {
             surface: MenuSurface::new(selection_sink),
@@ -56,60 +67,76 @@ impl ContextMenuController {
         }
     }
 
-    /// Open the context menu at the given anchor with the given items.
-    /// Previous state is fully replaced.
+    /// Replaces the anchor and declarations, opening a fresh session and clearing results.
     pub fn show(&mut self, anchor: Anchor, items: Vec<MenuItem>) {
         self.anchor = Some(anchor);
         self.surface.show(items);
     }
 
-    /// Begin a context-menu session whose enrolled leaves are semantic
-    /// requests. Unenrolled leaves retain the existing selection sink.
+    /// Opens a session with explicitly enrolled semantic command leaves.
+    ///
+    /// Duplicate enrollment IDs, engine-action requests or IDs that do not name leaf
+    /// rows return `ActionRefusal::InvalidRequest` before changing the current anchor
+    /// or session. Unenrolled leaves retain legacy ID emission; managed rows await
+    /// current owner-published facts and emit opaque activation tokens.
     pub fn show_actions(&mut self, anchor: Anchor, items: Vec<MenuItem>, bindings: Vec<(MenuItemId, ActionExposure)>) -> Result<(), ActionRefusal> {
         MenuSurface::validate_action_bindings(&items, &bindings)?;
+
         self.anchor = Some(anchor);
         self.surface.show_actions(items, bindings);
+
         Ok(())
     }
 
-    /// Close and fully reset. Items and anchor cleared, no state survives.
+    /// Clears the anchor and dismisses the surface, including pending results.
     pub fn dismiss(&mut self) {
         self.anchor = None;
         self.surface.dismiss();
     }
 
-    /// Emit selection to external sink, then dismiss. Zero retention.
+    /// Requests an enabled current leaf selection, then clears the anchor.
+    ///
+    /// The surface dismisses before accepted publication. Closed, unknown or invalid
+    /// selections publish nothing, but this wrapper still clears its anchor.
     pub fn select(&mut self, id: MenuItemId) {
         self.surface.select_id(id);
         self.anchor = None;
     }
 
+    /// Reports whether the surface remains open.
     pub fn is_open(&self) -> bool {
         self.surface.is_open()
     }
 
+    /// Borrows the current effective root declarations.
     pub fn items(&self) -> &[MenuItem] {
         self.surface.items()
     }
 
+    /// Borrows the current explicit anchor, if one is stored.
     pub fn anchor(&self) -> Option<&Anchor> {
         self.anchor.as_ref()
     }
 
+    /// Borrows the index/path interaction surface without geometry ownership.
     pub fn surface(&self) -> &MenuSurface {
         &self.surface
     }
 
+    /// Mutably borrows interaction state; it does not schedule projection or execution.
     pub fn surface_mut(&mut self) -> &mut MenuSurface {
         &mut self.surface
     }
 }
 
-/// Shared handle for cross-component access.
+/// UI-local shared context-menu controller handle.
+///
+/// Clones share one session and anchor through `Rc<RefCell<_>>`.
 pub type ContextMenuHandle = Rc<RefCell<ContextMenuController>>;
 
-/// Create a shared ContextMenuController handle and its external selection sink.
-/// One invocation, one instance: create new handle + sink each time.
+/// Creates a closed shared controller and initially empty single-slot result mailbox.
+///
+/// The caller supplies each invocation's context and explicit anchor.
 pub fn context_menu_handle() -> (ContextMenuHandle, SelectionSink) {
     let sink = Rc::new(Cell::new(None));
     let ctrl = Rc::new(RefCell::new(ContextMenuController::new(sink.clone())));

@@ -1,5 +1,9 @@
-// HAL-333: authored menu structure and local gates. Managed operation facts
-// arrive from AppRoot and are projected to the existing native/in-window hosts.
+//! Authored application menus and qualified host projections under HAL-333.
+//!
+//! [`MenuModel`] owns structure and local presentation gates. Managed action
+//! availability, marks and targets arrive from their existing provider through
+//! AppRoot. Hosts mirror effective rows and return [`MenuActivation`] snapshots;
+//! neither this model nor the host executes an action.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -13,37 +17,57 @@ use crate::{
     runtime::actions::{ActionActivationToken, ActionAvailability, ActionExposure, ActionId, ActionMark, ActionProjection, ActionRefusal, ActionRegistry},
 };
 
-/// Live, host-mirrored state of one item (SPEC-HAL-333 §1).
+/// Effective enabled/checkable state mirrored to a menu host.
+///
+/// For managed rows, enabledness includes provider availability and checked state
+/// is a compatibility projection of the provider's mark, not a second value owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuItemState {
+    /// Effective enabled gate after applicable action admission.
     pub enabled: bool,
-    /// None = not checkable (no check slot). Some(b) = checkable with value b.
+
+    /// None for no check slot; Some carries the projected boolean check state.
     pub checked: Option<bool>,
 }
 
-/// One top-level menu title and its item tree.
+/// One authored top-level title and its ordered inert item tree.
 pub struct MenuTitle {
+    /// Visible top-level caption supplied by the application.
     pub title: String,
+
+    /// Ordered declarations, including inert submenu trees and separators.
     pub items: Vec<MenuItem>,
 }
 
-/// Identity of one installed menu command item. Hosts carry this value with
-/// the actual activation; AppRoot is still the execution authority.
+/// Snapshot qualifying an installed menu leaf at activation time.
+///
+/// Built-in hosts carry the actual model lifetime and item revision, plus an
+/// optional managed action token. AppRoot revalidates the snapshot before dispatch;
+/// reading its ID or token does not execute or approve an action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MenuActivation {
-    item:      MenuItemId,
+    /// Original authored row ID, never a sentinel for a standard lifecycle role.
+    item: MenuItemId,
+
+    /// Optional installed model lifetime and item revision.
     installed: Option<(u64, u64)>,
-    action:    Option<ActionActivationToken>,
+
+    /// Managed exposure token frozen with the installed activation.
+    action: Option<ActionActivationToken>,
 }
 
 impl MenuActivation {
+    /// Returns the authored item ID carried by this snapshot.
     pub fn id(self) -> MenuItemId {
         self.item
     }
+
+    /// Returns the managed action token, or None for a legacy activation.
     pub fn action_token(self) -> Option<ActionActivationToken> {
         self.action
     }
 
+    /// Wraps an ID-only custom-host event without inventing installed qualification.
     pub(crate) fn legacy_transport(item: MenuItemId) -> Self {
         Self {
             item,
@@ -53,29 +77,64 @@ impl MenuActivation {
     }
 }
 
+/// An enrolled exposure and its latest optional owner-published facts.
 struct ManagedItem {
-    exposure:   ActionExposure,
+    /// Explicit request/provider/subject exposure enrolled for this leaf.
+    exposure: ActionExposure,
+
+    /// Last optional projection published by the existing action owner.
     projection: Option<ActionProjection>,
 }
 
-/// Single source of truth for the application menu (SPEC-HAL-333 Class A).
+/// Application menu structure, local gates and host synchronization state.
+///
+/// Build titles and bindings, mutate presentation through the explicit setters,
+/// then let AppRoot drain dirty IDs and refresh the host. Dirty IDs are deduplicated
+/// in first-change order; there is no polling or reactive model binding.
+///
+/// Managed exposures retain provider-owned availability and marks. Local enabled
+/// state can restrict them, never grant an unavailable operation. Hosts receive
+/// current effective presentation and installed activation qualifications only.
 pub struct MenuModel {
-    lifetime:             u64,
-    managed_revision:     u64,
-    titles:               Vec<MenuTitle>,
-    /// Per-item command binding (INV-A4): MenuItemId -> ActionId.
-    bindings:             HashMap<MenuItemId, ActionId>,
-    legacy_admitted:      HashSet<MenuItemId>,
-    managed:              HashMap<MenuItemId, ManagedItem>,
-    caption_overrides:    HashSet<MenuItemId>,
+    /// Fresh process-wide model identity used to reject replacement-model activations.
+    lifetime: u64,
+
+    /// Enrollment/local-gate revision observed by action publication.
+    managed_revision: u64,
+
+    /// Authored top-level titles in insertion order.
+    titles: Vec<MenuTitle>,
+
+    /// Legacy leaf-to-application-action bindings; no shortcut dispatch table.
+    bindings: HashMap<MenuItemId, ActionId>,
+
+    /// Legacy bindings currently admitted by the registered app-handler owner.
+    legacy_admitted: HashSet<MenuItemId>,
+
+    /// Managed leaf exposures and their latest provider facts.
+    managed: HashMap<MenuItemId, ManagedItem>,
+
+    /// IDs with explicit caller caption overrides, including equal first overrides.
+    caption_overrides: HashSet<MenuItemId>,
+
+    /// Per-item qualification revisions for installed host activations.
     activation_revisions: HashMap<MenuItemId, u64>,
-    binding_revision:     Option<(u64, usize)>,
-    state:                HashMap<MenuItemId, MenuItemState>,
-    /// Item ids mutated since the last drain (INV-A5). Deduplicated, FIFO.
-    dirty:                Vec<MenuItemId>,
+
+    /// Last binding-registry and action-definition revisions used for legacy hints.
+    binding_revision: Option<(u64, usize)>,
+
+    /// Local enabled/checkable presentation state, refined by managed facts.
+    state: HashMap<MenuItemId, MenuItemState>,
+
+    /// Deduplicated first-change FIFO, consumed only by explicit drain.
+    dirty: Vec<MenuItemId>,
 }
 
 impl MenuModel {
+    /// Creates an empty model with a fresh process-lifetime identity.
+    ///
+    /// No title, binding or dirty update is installed. Exhaustion of the checked
+    /// process-wide identity counter panics.
     pub fn new() -> Self {
         static NEXT_LIFETIME: AtomicU64 = AtomicU64::new(1);
         Self {
@@ -95,12 +154,13 @@ impl MenuModel {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Build API (application setup)
-    // ------------------------------------------------------------------
+    // Author structure and enrollment before ordinary host publication.
 
-    /// Append a top-level title with its item tree. Seeds live state for
-    /// every ActionRow, recursively: enabled = !disabled, checked = None.
+    /// Appends a top-level title and its authored tree.
+    ///
+    /// Recursively seeds enabled state from each row's disabled flag and leaves check
+    /// slots absent. This does not validate ID uniqueness or enqueue item dirtiness;
+    /// structural installation/replacement remains with the application owner.
     pub fn add_title(&mut self, title: &str, items: Vec<MenuItem>) {
         seed_states(&items, &mut self.state);
         self.titles.push(MenuTitle {
@@ -110,73 +170,101 @@ impl MenuModel {
         self.managed_revision += 1;
     }
 
-    /// Bind a legacy application action to an authored menu leaf.
+    /// Binds an authored leaf to a legacy application action.
+    ///
+    /// Unknown/branch IDs and engine action IDs are ignored without mutation. A valid
+    /// binding replaces managed enrollment, refreshes the current structured shortcut
+    /// hint and gates execution on a registered app handler. Changed qualification or
+    /// presentation is queued for host synchronization; this does not execute an action.
     pub fn bind(&mut self, id: MenuItemId, action: ActionId, registry: &ActionRegistry) {
         if !self.is_leaf(id) || action.is_engine_action() {
             return;
         }
+
         let changed = self.bindings.insert(id, action) != Some(action);
         if self.managed.remove(&id).is_some() || changed {
             self.managed_revision += 1;
             self.retire_activation(id);
             self.mark_dirty(id);
         }
+
         self.publish_legacy_binding(id, action, registry);
     }
 
-    /// Enroll one authored command leaf in the checked Action System.
+    /// Enrolls an authored leaf in the checked Action System.
+    ///
+    /// Unknown/branch IDs or engine-action requests return
+    /// `ActionRefusal::InvalidRequest` before mutation. Repeating the same exposure is
+    /// a no-op. A new enrollment replaces the legacy binding, clears its local check
+    /// slot and retires activation qualification; provider facts must be published
+    /// before the managed row becomes available.
     pub fn bind_action(&mut self, id: MenuItemId, exposure: ActionExposure) -> Result<(), ActionRefusal> {
+        // Reject invalid enrollment before replacing any existing binding or state.
         if !self.is_leaf(id) || exposure.request.id().is_engine_action() {
             return Err(ActionRefusal::InvalidRequest);
         }
+
         if self.managed.get(&id).is_some_and(|item| item.exposure == exposure) {
             return Ok(());
         }
+
         self.bindings.remove(&id);
         self.legacy_admitted.remove(&id);
         if let Some(state) = self.state.get_mut(&id) {
             state.checked = None;
         }
+
         self.managed.insert(id, ManagedItem { exposure, projection: None });
         self.managed_revision += 1;
         self.retire_activation(id);
         self.mark_dirty(id);
+
         Ok(())
     }
 
+    /// Enumerates explicitly enrolled exposures for the existing action publisher.
     pub(crate) fn managed_bindings(&self) -> impl Iterator<Item = (MenuItemId, &ActionExposure)> {
         self.managed.iter().map(|(&id, item)| (id, &item.exposure))
     }
 
+    /// Returns model lifetime and enrollment/local-gate revision for owner publication.
     pub(crate) fn action_revision(&self) -> (u64, u64) {
         (self.lifetime, self.managed_revision)
     }
 
+    /// Publishes changed managed facts and retires activation qualification when needed.
     pub(crate) fn publish_action(&mut self, id: MenuItemId, projection: Option<ActionProjection>) {
         let Some(item) = self.managed.get_mut(&id) else { return };
+
         if item.projection == projection {
             return;
         }
+
         let key = |projection: &Option<ActionProjection>| projection.as_ref().map(|p| (p.activation, p.facts.availability == ActionAvailability::Enabled));
         let retire = key(&item.projection) != key(&projection);
         item.projection = projection;
+
         if retire {
             self.retire_activation(id);
         }
+
         self.mark_dirty(id);
     }
 
+    /// Refreshes legacy hints only when current binding/definition revisions change.
     pub(crate) fn refresh_legacy_hints(&mut self, registry: &ActionRegistry) {
         let revision = (registry.binding_registry.effective_revision(), registry.definition_revision());
         if self.binding_revision.replace(revision) == Some(revision) {
             return;
         }
+
         let bindings: Vec<_> = self.bindings.iter().map(|(&id, &action)| (id, action)).collect();
         for (id, action) in bindings {
             self.publish_legacy_binding(id, action, registry);
         }
     }
 
+    /// Refreshes legacy executable admission and the authoritative preferred hint.
     fn publish_legacy_binding(&mut self, id: MenuItemId, action: ActionId, registry: &ActionRegistry) {
         let executable = registry.app_handler(action).is_some();
         let changed = if executable { self.legacy_admitted.insert(id) } else { self.legacy_admitted.remove(&id) };
@@ -184,13 +272,16 @@ impl MenuModel {
             self.retire_activation(id);
             self.mark_dirty(id);
         }
+
         let hint = executable
             .then(|| registry.binding_registry.preferred_binding(action))
             .flatten()
             .map(|binding| binding.shortcut().to_display_string());
+
         self.update_hint(id, hint);
     }
 
+    /// Changes the authored hint only when different and queues host synchronization.
     fn update_hint(&mut self, id: MenuItemId, hint: Option<String>) {
         if let Some(MenuItem::ActionRow { shortcut, .. }) = self.find_item_mut(id)
             && *shortcut != hint
@@ -200,23 +291,29 @@ impl MenuModel {
         }
     }
 
+    /// Checks whether the first matching declaration in a title is a leaf.
     fn is_leaf(&self, id: MenuItemId) -> bool {
         self.titles
             .iter()
             .any(|title| matches!(find_row(&title.items, id), Some(MenuItem::ActionRow { submenu: None, .. })))
     }
 
+    /// Advances an item's checked activation revision after an eligibility change.
     fn retire_activation(&mut self, id: MenuItemId) {
         let revision = self.activation_revisions.entry(id).or_default();
         *revision = revision.checked_add(1).expect("menu item activation revision exhausted");
     }
 
-    /// Declare an item checkable; initial value false. Build-time API:
-    /// does not mark dirty. No effect on items already checkable.
+    /// Declares an existing legacy row checkable with initial false state.
+    ///
+    /// Unknown IDs, managed rows and already-checkable rows are unchanged. This
+    /// build-time operation does not queue a dirty ID.
     pub fn set_checkable(&mut self, id: MenuItemId) {
+        // Managed marks remain provider-owned; legacy build-time checkability is local.
         if self.managed.contains_key(&id) {
             return;
         }
+
         if let Some(st) = self.state.get_mut(&id) {
             if st.checked.is_none() {
                 st.checked = Some(false);
@@ -224,15 +321,18 @@ impl MenuModel {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Mutation API (application runtime — INV-A5)
-    // ------------------------------------------------------------------
+    // Explicit runtime presentation changes; operation facts retain their owner.
 
-    /// Set enabled state. Marks dirty only when the value changes.
+    /// Changes the local enabled gate and queues a dirty ID only when different.
+    ///
+    /// Unknown IDs are ignored. Managed rows still require enabled provider facts;
+    /// setting this gate true cannot grant an unavailable command. A changed gate
+    /// retires the row's activation qualification.
     pub fn set_enabled(&mut self, id: MenuItemId, enabled: bool) {
         let Some(st) = self.state.get_mut(&id) else {
             return;
         };
+
         if st.enabled != enabled {
             st.enabled = enabled;
             self.managed_revision += 1;
@@ -241,58 +341,78 @@ impl MenuModel {
         }
     }
 
-    /// Set checked value. Applies only to items declared checkable via
-    /// set_checkable — no silent upgrade of non-checkable items. Marks
-    /// dirty only when the value changes.
+    /// Changes an already-checkable legacy row, queuing dirtiness only on change.
+    ///
+    /// Unknown, noncheckable and managed rows are ignored. Use
+    /// [`Self::set_checkable`] during construction; this method never creates a check
+    /// slot or changes a managed provider's mark.
     pub fn set_checked(&mut self, id: MenuItemId, checked: bool) {
+        // A runtime boolean write cannot create a check slot or override managed facts.
         if self.managed.contains_key(&id) {
             return;
         }
+
         let Some(st) = self.state.get_mut(&id) else {
             return;
         };
+
         let Some(current) = st.checked else {
             return;
         };
+
         if current != checked {
             st.checked = Some(checked);
             self.mark_dirty(id);
         }
     }
 
-    /// Set the item's label in the structure tree. Marks dirty only when
-    /// the value changes.
+    /// Sets an authored caption and queues its projection update.
+    ///
+    /// For a managed row the first call also records an explicit caption override,
+    /// even when the supplied text equals its original caption. Later equal overrides
+    /// are quiescent. No API here automatically clears that override. Unknown IDs do
+    /// nothing; no command or provider state is changed.
     pub fn set_label(&mut self, id: MenuItemId, label: String) {
+        // The first managed caption write is meaningful even when the text is equal.
         let mut changed = self.managed.contains_key(&id) && self.caption_overrides.insert(id);
+
         if let Some(MenuItem::ActionRow { label: slot, .. }) = self.find_item_mut(id) {
             if slot.as_str() != label.as_str() {
                 *slot = label;
                 changed = true;
             }
         }
+
         if changed {
             self.mark_dirty(id);
         }
     }
 
-    // ------------------------------------------------------------------
-    // Drain & queries (AppRoot / hosts)
-    // ------------------------------------------------------------------
+    // Owner drains and effective read-only projection.
 
-    /// Take all item ids mutated since the last drain (INV-A5).
+    /// Consumes the deduplicated FIFO of changed item IDs.
+    ///
+    /// This explicit drain does not synchronize a host or execute activations itself.
     pub fn drain_dirty(&mut self) -> Vec<MenuItemId> {
         std::mem::take(&mut self.dirty)
     }
 
+    /// Borrows the authored top-level titles in insertion order.
     pub fn titles(&self) -> &[MenuTitle] {
         &self.titles
     }
 
+    /// Returns effective state for an authored row, or None for an unknown ID.
+    ///
+    /// Enabledness combines the local gate with admitted legacy or managed action
+    /// availability. For managed rows, None means no mark, On becomes Some(true), and
+    /// Off or Mixed becomes Some(false); the full mark remains provider-owned.
     pub fn item_state(&self, id: MenuItemId) -> Option<MenuItemState> {
         let mut state = self.state.get(&id).copied()?;
         if self.bindings.contains_key(&id) {
             state.enabled &= self.legacy_admitted.contains(&id);
         }
+
         if let Some(item) = self.managed.get(&id) {
             state.enabled &= item.projection.as_ref().is_some_and(|p| p.facts.availability == ActionAvailability::Enabled);
             state.checked = match self.item_mark(id) {
@@ -301,23 +421,33 @@ impl MenuModel {
                 ActionMark::Off | ActionMark::Mixed => Some(false),
             };
         }
+
         Some(state)
     }
 
+    /// Borrows the effective caption for a known row.
+    ///
+    /// A managed provider label is used unless an explicit caption override exists;
+    /// otherwise the authored row text is returned. Unknown IDs return None.
     pub fn item_label(&self, id: MenuItemId) -> Option<&str> {
         if !self.caption_overrides.contains(&id)
             && let Some(label) = self.managed_projection(id).and_then(|p| p.facts.label.as_deref())
         {
             return Some(label);
         }
+
         for title in &self.titles {
             if let Some(MenuItem::ActionRow { label, .. }) = find_row(&title.items, id) {
                 return Some(label.as_str());
             }
         }
+
         None
     }
 
+    /// Returns the enrolled managed request ID or legacy action ID, if any.
+    ///
+    /// The returned ID is not a dispatch or availability guarantee.
     pub fn bound_action(&self, id: MenuItemId) -> Option<ActionId> {
         self.managed
             .get(&id)
@@ -325,22 +455,27 @@ impl MenuModel {
             .or_else(|| self.bindings.get(&id).copied())
     }
 
+    /// Borrows current managed projection facts without resolving them locally.
     pub(crate) fn managed_projection(&self, id: MenuItemId) -> Option<&ActionProjection> {
         self.managed.get(&id)?.projection.as_ref()
     }
 
+    /// Reports whether a leaf is explicitly managed.
     pub(crate) fn is_managed(&self, id: MenuItemId) -> bool {
         self.managed.contains_key(&id)
     }
 
+    /// Treats unpublished or explicitly Hidden managed rows as absent from projection.
     pub(crate) fn item_hidden(&self, id: MenuItemId) -> bool {
         self.is_managed(id) && self.managed_projection(id).is_none_or(|p| p.facts.availability == ActionAvailability::Hidden)
     }
 
+    /// Returns the provider mark or legacy local check state without mutating either.
     pub(crate) fn item_mark(&self, id: MenuItemId) -> ActionMark {
         if self.is_managed(id) {
             return self.managed_projection(id).map_or(ActionMark::None, |p| p.facts.mark);
         }
+
         match self.state.get(&id).and_then(|s| s.checked) {
             None => ActionMark::None,
             Some(false) => ActionMark::Off,
@@ -348,36 +483,49 @@ impl MenuModel {
         }
     }
 
+    /// Returns the current representable shortcut source for native projection.
     #[cfg(target_os = "macos")]
     pub(crate) fn item_shortcut(&self, id: MenuItemId, registry: &ActionRegistry) -> Option<Shortcut> {
         if self.is_managed(id) {
             return self.managed_projection(id)?.shortcut;
         }
+
         registry
             .binding_registry
             .preferred_binding(self.bound_action(id)?)
             .map(|binding| binding.shortcut())
     }
 
+    /// Formats the current managed shortcut or returns the authored legacy hint.
     pub(crate) fn item_hint(&self, id: MenuItemId) -> Option<String> {
         if self.is_managed(id) {
             return self.managed_projection(id)?.shortcut.map(|key| key.to_display_string());
         }
+
         self.titles.iter().find_map(|title| match find_row(&title.items, id) {
             Some(MenuItem::ActionRow { shortcut, .. }) => shortcut.clone(),
             _ => None,
         })
     }
 
+    /// Returns the managed provider icon, if published.
     pub(crate) fn item_icon(&self, id: MenuItemId) -> Option<crate::core::icon::IconId> {
         self.managed_projection(id)?.icon
     }
 
+    /// Captures the current qualification of an enabled authored leaf.
+    ///
+    /// Closed-over lifetime/item revision and any managed token travel with the host's
+    /// actual activation. Unknown, branch or currently unavailable rows return None.
+    /// The downstream execution owner must still validate binding, target and lifetime.
     pub fn activation_for(&self, id: MenuItemId) -> Option<MenuActivation> {
+        // Qualify only a current enabled leaf; later dispatch performs its own checks.
         if !self.is_leaf(id) || !self.item_state(id)?.enabled {
             return None;
         }
+
         let action = self.managed_projection(id).map(|p| p.activation);
+
         Some(MenuActivation {
             item: id,
             installed: Some((self.lifetime, *self.activation_revisions.get(&id).unwrap_or(&0))),
@@ -385,6 +533,7 @@ impl MenuModel {
         })
     }
 
+    /// Revalidates an installed snapshot; ID-only fallback admits legacy rows only.
     pub(crate) fn admits_activation(&self, activation: MenuActivation) -> bool {
         let Some(current) = self.activation_for(activation.id()) else { return false };
         if activation.installed.is_none() {
@@ -392,36 +541,39 @@ impl MenuModel {
             // a managed exposure, which requires an installed qualification.
             return !self.is_managed(activation.id());
         }
+
         activation == current
     }
 
-    // ------------------------------------------------------------------
-    // Internal
-    // ------------------------------------------------------------------
+    // Local bookkeeping; hosts receive projection rather than mutable authority.
 
+    /// Queues an item once, retaining first-change order until drain.
     fn mark_dirty(&mut self, id: MenuItemId) {
         if !self.dirty.contains(&id) {
             self.dirty.push(id);
         }
     }
 
+    /// Finds the first mutable authored row matching an ID across titles.
     fn find_item_mut(&mut self, id: MenuItemId) -> Option<&mut MenuItem> {
         for title in &mut self.titles {
             if let Some(item) = find_row_mut(&mut title.items, id) {
                 return Some(item);
             }
         }
+
         None
     }
 }
 
 impl Default for MenuModel {
+    /// Creates an empty model with the same fresh-identity behavior as [`MenuModel::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Seed live state for every ActionRow in the tree, recursively.
+/// Seeds raw enabled/checkable state for authored rows, recursively.
 fn seed_states(items: &[MenuItem], state: &mut HashMap<MenuItemId, MenuItemState>) {
     for item in items {
         if let MenuItem::ActionRow { id, disabled, submenu, .. } = item {
@@ -432,6 +584,7 @@ fn seed_states(items: &[MenuItem], state: &mut HashMap<MenuItemId, MenuItemState
                     checked: None,
                 },
             );
+
             if let Some(children) = submenu {
                 seed_states(children, state);
             }
@@ -439,41 +592,47 @@ fn seed_states(items: &[MenuItem], state: &mut HashMap<MenuItemId, MenuItemState
     }
 }
 
-/// Find the ActionRow with the given id, recursing into submenus.
+/// Finds the first matching row by depth-first declaration order.
 pub(crate) fn find_row_mut(items: &mut [MenuItem], id: MenuItemId) -> Option<&mut MenuItem> {
     for item in items.iter_mut() {
         let hit = match &*item {
             MenuItem::ActionRow { id: row_id, .. } => *row_id == id,
             MenuItem::Separator => false,
         };
+
         if hit {
             return Some(item);
         }
+
         if let MenuItem::ActionRow { submenu: Some(children), .. } = item {
             if let Some(found) = find_row_mut(children.as_mut_slice(), id) {
                 return Some(found);
             }
         }
     }
+
     None
 }
 
-/// Read-only twin of find_row_mut.
+/// Borrows the first matching row by depth-first declaration order.
 pub(crate) fn find_row(items: &[MenuItem], id: MenuItemId) -> Option<&MenuItem> {
     for item in items {
         let hit = match item {
             MenuItem::ActionRow { id: row_id, .. } => *row_id == id,
             MenuItem::Separator => false,
         };
+
         if hit {
             return Some(item);
         }
+
         if let MenuItem::ActionRow { submenu: Some(children), .. } = item {
             if let Some(found) = find_row(children, id) {
                 return Some(found);
             }
         }
     }
+
     None
 }
 
