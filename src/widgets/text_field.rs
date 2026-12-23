@@ -1,30 +1,13 @@
-// SPEC-HAL-101: TextField Widget
-// SPEC-HAL-105: Stage 1 — State Unification (Cleanup)
-//
-// ============================================================================
-// HORIZONTAL FOCUS VISIBILITY INVARIANTS (SPEC-HAL-109 Stage H.1)
-// ============================================================================
-//
-// INV-H.VIS1 — Focus X visibility:
-//   After any cursor/selection change, focus target must be fully visible:
-//   focus_x ∈ [scroll_x + margin, scroll_x + viewport_width - margin - target_w]
-//
-// INV-H.VIS2 — Idempotence:
-//   Calling ensure repeatedly with unchanged focus target must not change scroll_x.
-//
-// INV-H.VIS3 — Monotonicity:
-//   Focus moves right → scroll_x may only increase or stay.
-//   Focus moves left → scroll_x may only decrease or stay.
-//
-// INV-H.VIS4 — No overscroll:
-//   scroll_x ∈ [0, max(0, content_width - viewport_width)]
-//
-// INV-H.FOCUS1 — Single focus target:
-//   selection active → selection.head
-//   else → caret (cursor.pos)
-//   All logic uses focus_target_content_x() exclusively.
-//
-// ============================================================================
+//! Single-line text entry, selection, and editor-state handoff.
+//!
+//! HAL101's single-line shell delegates logical editing to the shared document,
+//! cursor, selection, and layout-cache substrate. Framework Focus and
+//! keyboard Capture remain distinct: focus alone does not admit text input.
+//!
+//! User edits can emit callbacks; programmatic text replacement is silent.
+//! HAL383's handoff carries owned committed text and cursor/selection data to a
+//! fresh field, with target shaping validated by the tree's pre-Layout owner.
+//! Neither that value nor the transient paint projection transfers input authority.
 
 use crate::core::{
     animation::{Animation, AnimationSample, Easing, TransitionHandle},
@@ -64,32 +47,62 @@ const PASSWORD_MASK_TEXT: &str = "•";
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BrowserPasteState {
-    revision:                 u64,
-    cursor:                   usize,
-    anchor:                   usize,
-    head:                     usize,
-    document_bytes:           usize,
-    selected_bytes:           usize,
-    max_len_bytes:            Option<usize>,
-    remaining_bytes:          Option<usize>,
+    /// Document revision that qualified the original paste source.
+    revision: u64,
+
+    /// Original logical cursor byte position.
+    cursor: usize,
+
+    /// Original directional selection anchor.
+    anchor: usize,
+
+    /// Original directional selection head.
+    head: usize,
+
+    /// Complete original UTF-8 byte length, without copying its source.
+    document_bytes: usize,
+
+    /// Bytes replaced by the original selection.
+    selected_bytes: usize,
+
+    /// Configured byte cap at source capture.
+    max_len_bytes: Option<usize>,
+
+    /// Checked remaining insertion budget after removing the selected bytes.
+    remaining_bytes: Option<usize>,
+
+    /// Single-line newline-normalization policy copied with that source.
     normalize_paste_newlines: bool,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
 impl BrowserPasteState {
+    /// Returns copied browser paste policy without exposing the live editor.
     pub(crate) fn text_policy(&self) -> (Option<usize>, bool) {
         (self.remaining_bytes, self.normalize_paste_newlines)
     }
 }
 
+/// Typed refusal before a trusted browser paste can become one logical edit.
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BrowserPasteRefusal {
+    /// The original editor is disabled.
     Disabled,
+
+    /// The original editor is read-only.
     ReadOnly,
+
+    /// A composition snapshot prevents this paste transaction.
     CompositionActive,
+
+    /// Byte positions or remaining-length arithmetic are incoherent.
     InvalidState,
+
+    /// Capture or the original exact source state no longer matches.
     StaleSource,
+
+    /// The clipboard payload did not produce an accepted insertion.
     ContentRejected,
 }
 
@@ -97,18 +110,40 @@ pub(crate) enum BrowserPasteRefusal {
 // TextFieldConfig
 // ============================================================================
 
-/// Configuration options for TextField behavior.
+/// Stored behavioral configuration for a single-line [`TextField`].
+///
+/// The live widget owns its configuration privately. These public values describe
+/// configuration data; changing an independent instance does not update a widget.
 pub struct TextFieldConfig {
-    pub placeholder:         Option<String>,
-    pub is_password:         bool,
+    /// Owned placeholder displayed only while the document is empty; defaults to None.
+    pub placeholder: Option<String>,
+
+    /// Whether paint masks the stored text; defaults to false and does not change its bytes.
+    pub is_password: bool,
+
+    /// Legacy focus-selection switch, false by default. Current Capture-entry selection
+    /// uses the separate TextField setter; true also makes an exact handoff target unsupported.
     pub select_all_on_focus: bool,
-    pub commit_on_enter:     bool,
-    pub max_len_bytes:       Option<usize>,
-    pub is_read_only:        bool,
-    pub is_enabled:          bool,
+
+    /// Stored legacy commit switch, false by default. Current Capture-qualified Enter
+    /// handling invokes the submit path independently of this value.
+    pub commit_on_enter: bool,
+
+    /// Optional maximum document length in UTF-8 bytes; None is unlimited by this setting.
+    /// Programmatic truncation uses scalar boundaries, not grapheme boundaries.
+    pub max_len_bytes: Option<usize>,
+
+    /// Whether logical input uses read-only policy; defaults to false.
+    /// Programmatic text replacement remains available.
+    pub is_read_only: bool,
+
+    /// Stored availability setting, true by default; mounted changes settle through the tree.
+    pub is_enabled: bool,
 }
 
 impl Default for TextFieldConfig {
+    /// Creates an enabled, editable, nonpassword configuration with no placeholder
+    /// or byte limit and both legacy focus/commit switches set to false.
     fn default() -> Self {
         Self {
             placeholder:         None,
@@ -122,53 +157,97 @@ impl Default for TextFieldConfig {
     }
 }
 
-/// Detached committed editor state; contains no widget, IME or input authority.
+/// Owned committed text, full cursor, and directional selection for a fresh field.
+///
+/// Created by [`TextField::capture_edit_handoff`]. Cloning copies detached data,
+/// not a widget reference, input permission, history, layout cache, or IME state.
+/// Cursor affinity and preferred horizontal position are retained internally;
+/// the getters expose UTF-8 byte positions. Debug output redacts all contents.
 #[derive(Clone)]
 pub struct TextFieldEditHandoff {
-    text:      String,
-    cursor:    TextCursor,
+    /// Owned committed source, independent of any mounted field.
+    text: String,
+
+    /// Complete native cursor, including affinity and preferred horizontal position.
+    cursor: TextCursor,
+
+    /// Original anchor/head order, without normalizing reverse selections.
     selection: Selection,
 }
 
 impl std::fmt::Debug for TextFieldEditHandoff {
+    /// Formats a fixed redacted marker without text, cursor, or selection offsets.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("TextFieldEditHandoff { .. }")
     }
 }
 
 impl TextFieldEditHandoff {
+    /// Borrows the captured committed UTF-8 text.
     pub fn text(&self) -> &str {
         &self.text
     }
 
+    /// Returns the captured cursor position as a UTF-8 byte offset.
     pub fn cursor_byte(&self) -> usize {
         self.cursor.pos
     }
 
+    /// Returns the selection's anchor byte offset, preserving its original direction.
     pub fn selection_anchor_byte(&self) -> usize {
         self.selection.anchor
     }
 
+    /// Returns the selection's moving head byte offset, which may precede the anchor.
     pub fn selection_head_byte(&self) -> usize {
         self.selection.head
     }
 }
 
+/// Typed refusal from capturing, staging, or qualifying an editor-state handoff.
+///
+/// Staging checks target data and configuration; genuine shaping checks occur
+/// later at the tree-owned deferred boundary. No refusal publishes partial state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextFieldHandoffError {
+    /// The source or target retains an active IME precomposition snapshot.
     CompositionActive,
+
+    /// A saved position is out of bounds, not a UTF-8 scalar boundary, or absent
+    /// from the target's actual shaped editing boundaries.
     InvalidBoundary,
+
+    /// The complete saved text exceeds the target's configured UTF-8 byte limit.
     LimitExceeded,
+
+    /// At least one saved character fails the target's configured input filter.
     InputRejected,
+
+    /// The target cannot establish coherent complete shaping, metrics, or boundary evidence.
     ShapingUnavailable,
+
+    /// The target is already mounted, used, or staged, or has an incompatible
+    /// password, composite, editing-policy, or automatic-selection configuration.
     UnsupportedTarget,
 }
 
+/// Observed progress of one field's editor-state handoff.
+///
+/// Reading this value neither schedules work nor applies a pending candidate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextFieldHandoffStatus {
+    /// No handoff has been successfully staged on this field.
     NotRequested,
+
+    /// An owned candidate is stored but has not been installed as active editor state.
     Pending,
+
+    /// The tree-owned deferred operation validated and installed the candidate.
+    /// This reports editor-state application, not rendering or presentation success.
     Applied,
+
+    /// The deferred operation discarded the target's candidate with this reason.
+    /// The caller's independent original handoff remains available for recovery.
     Rejected(TextFieldHandoffError),
 }
 
@@ -176,16 +255,37 @@ pub enum TextFieldHandoffStatus {
 // TextFieldDragMode
 // ============================================================================
 
-/// Drag mode for pointer-based selection.
+/// Pointer-selection state carried by [`TextFieldState`].
+///
+/// The current widget starts character dragging on a primary press. Double- and
+/// triple-click select their word or whole value, then leave drag mode as `None`;
+/// the retained Word and Line descriptors do not enable ongoing drag behavior.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TextFieldDragMode {
+    /// No pointer-selection drag is active.
     None,
-    Character { anchor: usize },
-    Word { initial: WordBoundary },
-    Line { anchor_line: usize },
+
+    /// Character dragging with a fixed anchor and a moving selection head.
+    Character {
+        /// Fixed UTF-8 byte anchor of the character drag.
+        anchor: usize,
+    },
+
+    /// A word-selection descriptor retained in the public state representation.
+    Word {
+        /// Original word boundary represented by this descriptor.
+        initial: WordBoundary,
+    },
+
+    /// A line-selection descriptor retained in the public state representation.
+    Line {
+        /// Original line index represented by this descriptor.
+        anchor_line: usize,
+    },
 }
 
 impl Default for TextFieldDragMode {
+    /// Starts with no active pointer-selection drag.
     fn default() -> Self {
         Self::None
     }
@@ -195,22 +295,42 @@ impl Default for TextFieldDragMode {
 // TextFieldState
 // ============================================================================
 
-/// Unified editing state for TextField widget.
-/// Contains only editing substrate state (document, cursor, selection, cache, scroll, drag, undo).
+/// Editing substrate data for one single-line text field.
+///
+/// This value can be constructed independently, but a live [`TextField`] keeps
+/// its instance private. Public fields do not grant access to another widget's
+/// editor or establish framework Focus, Capture, layout, or mount ownership.
 pub struct TextFieldState {
-    pub document:                     TextDocument,
-    pub cursor:                       TextCursor,
-    pub selection:                    Selection,
-    pub layout_cache:                 TextLayoutCache,
-    pub scroll_x:                     f32, // SPEC-HAL-141: Layout-owned, no Cell (mutated only in layout/event phase)
-    pub drag_mode:                    TextFieldDragMode,
-    /// SPEC-HAL-055: Undo/redo history
-    pub undo_history:                 UndoHistory,
-    /// SPEC-HAL-055 Stage 1.1: Snapshot before IME composition started (for atomic undo)
+    /// The document whose UTF-8 bytes are authoritative for this state.
+    pub document: TextDocument,
+
+    /// Logical editing cursor, with byte position, affinity, and preferred horizontal position.
+    pub cursor: TextCursor,
+
+    /// Directional selection; anchor and moving head are UTF-8 byte offsets.
+    pub selection: Selection,
+
+    /// Derived layout/boundary cache; it must match the current document before geometry reads.
+    pub layout_cache: TextLayoutCache,
+
+    /// Horizontal logical scroll offset settled by layout and editing, initially zero.
+    pub scroll_x: f32, // SPEC-HAL-141: Layout-owned, no Cell (mutated only in layout/event phase)
+
+    /// Pointer-selection drag descriptor, initially None.
+    pub drag_mode: TextFieldDragMode,
+
+    /// Owned undo/redo history for logical user editing transactions.
+    pub undo_history: UndoHistory,
+
+    /// Saved precomposition editor snapshot used to group an IME transaction.
+    /// Its presence is what is_composing observes.
     pub ime_pre_composition_snapshot: Option<EditSnapshot>,
 }
 
 impl TextFieldState {
+    /// Creates an empty document, cursor, selection, cache, history, and drag state.
+    ///
+    /// Horizontal scroll is zero and no precomposition snapshot is saved.
     pub fn new() -> Self {
         Self {
             document:                     TextDocument::new(),
@@ -224,18 +344,21 @@ impl TextFieldState {
         }
     }
 
-    /// SPEC-HAL-055 Stage 1.1: Check if IME composition is active.
+    /// Reports whether an IME precomposition snapshot is currently saved.
     pub fn is_composing(&self) -> bool {
         self.ime_pre_composition_snapshot.is_some()
     }
 
-    /// SPEC-HAL-055 Stage 1.1: Clear IME composition state.
+    /// Drops only the saved precomposition snapshot.
+    ///
+    /// This does not cancel a platform composition, restore text, or resume undo history.
     pub fn clear_composition(&mut self) {
         self.ime_pre_composition_snapshot = None;
     }
 }
 
 impl Default for TextFieldState {
+    /// Constructs the same empty substrate state as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
@@ -245,152 +368,263 @@ impl Default for TextFieldState {
 // TextField
 // ============================================================================
 
-/// Single-line editable text widget.
+/// Single-line text entry with retained selection, horizontal scrolling, and callbacks.
 ///
-/// SPEC-HAL-105 Stage 1: State unification complete.
-/// Uses TextDocument, TextCursor, Selection from editing substrate.
+/// The field owns its editor state. Logical input uses the shared editing substrate
+/// under framework keyboard Capture; Focus and pointer routing remain framework-owned.
+/// The tree installs any protected composite editor and qualifies its host delegation.
+///
+/// [`Self::set_text`] and text builders are silent programmatic replacements.
+/// [`Self::set_on_change`] observes logical user edits instead. Qualified caret and
+/// edit presentation is enabled by default and can be disabled per instance; visual
+/// motion does not delay editing, history, or callbacks.
+///
+/// Use [`Self::capture_edit_handoff`] and [`Self::try_stage_edit_handoff`] to carry
+/// committed text and directional selection through a fresh mount without retaining
+/// a live editor or transferring Focus, Capture, IME, or geometry.
 pub struct TextField {
-    id:                       WidgetInternalId,
-    state:                    TextFieldState,
-    pending_edit_handoff:     Option<TextFieldEditHandoff>,
-    edit_handoff_status:      TextFieldHandoffStatus,
-    edit_handoff_mounted:     bool,
-    focused:                  bool,
-    caret_animation_demand:   Option<bool>,
-    smooth_caret_enabled:     bool,
-    smooth_caret:             SmoothCaret,
-    hover:                    bool,
-    /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
-    blink_last_ms:            Cell<u64>,
-    /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
-    blink_caret_visible:      Cell<bool>,
-    config:                   TextFieldConfig,
-    // SPEC-HAL-109 Stage F: Single-line vs multi-line editing policy
-    editing_policy:           TextEditingPolicy,
-    // SPEC-HAL-107: Layout dirty flag - set by editing events, cleared by layout()
-    layout_dirty:             Cell<bool>,
-    // Cached metrics for paint (computed in layout)
-    ascent:                   f32,
-    descent:                  f32,
-    // Cached geometry from theme (synced in layout for event handler use)
-    padding_x:                f32,
-    // INV-TEXT-GEOM-PHASE: Last layout width for synchronous rebuild
-    last_layout_width:        f32,
-    // When true, skip painting background/border (hosted inside ComboBox or similar)
-    embedded:                 bool,
-    /// Construction-time selected standalone chrome; never an editing policy.
+    /// Stable identity of this widget instance.
+    id: WidgetInternalId,
+
+    /// The sole live editor state; hosts receive owned observations instead of a peer borrow.
+    state: TextFieldState,
+
+    /// Inert candidate consumed only by the tree's deferred handoff operation.
+    pending_edit_handoff: Option<TextFieldEditHandoff>,
+
+    /// Observation of staging or the one deferred terminal outcome.
+    edit_handoff_status: TextFieldHandoffStatus,
+
+    /// Mount notification closes the fresh-target staging window.
+    edit_handoff_mounted: bool,
+
+    /// Local focus observation, distinct from framework keyboard Capture.
+    focused: bool,
+
+    /// Last Update observation of active Capture or qualified composite delegation.
+    caret_animation_demand: Option<bool>,
+
+    /// Per-instance permission for qualified visual motion, not logical editing.
+    smooth_caret_enabled: bool,
+
+    /// Latest-only transient intent and scalar Timeline presentation.
+    smooth_caret: SmoothCaret,
+
+    /// Hover observation used by input chrome.
+    hover: bool,
+
+    /// Last blink boundary in framework frame milliseconds; paint updates visual state only.
+    blink_last_ms: Cell<u64>,
+
+    /// Local blink visibility; it never changes the logical cursor.
+    blink_caret_visible: Cell<bool>,
+
+    /// Stored behavior and display configuration for this owner.
+    config: TextFieldConfig,
+
+    /// Shared single-line editing policy used by event and layout operations.
+    editing_policy: TextEditingPolicy,
+
+    /// Editing marks geometry stale; ordinary Layout or an authorized geometry read rebuilds it.
+    layout_dirty: Cell<bool>,
+
+    /// Ascent of the layout-qualified input font, consumed by paint.
+    ascent: f32,
+
+    /// Descent paired with the current layout-qualified ascent.
+    descent: f32,
+
+    /// Theme padding synchronized by Layout for event and paint coordinates.
+    padding_x: f32,
+
+    /// Last policy-qualified shaping width used by synchronous cache rebuilding.
+    last_layout_width: f32,
+
+    /// Host-provided text region suppresses standalone background and border.
+    embedded: bool,
+
+    /// Optional standalone chrome selection; never an editing-policy override.
     input_surface_appearance: Option<InputSurfaceAppearance>,
-    leading_icon:             Option<IconId>,
-    leading_icon_size:        Option<f32>,
-    leading_icon_y_offset:    f32,
-    /// Layout-published icon plus content gap, consumed by paint and hit testing.
-    leading_width:            f32,
-    /// A real, protected WidgetTree child; never an independently focused editor.
-    composite_role:           bool,
-    composite_input_palette:  bool,
-    composite_delegation:     Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
-    /// Called when Enter is pressed during editing.
-    on_submit:                Option<Box<dyn FnMut(&str)>>,
-    /// Called when Escape is pressed during editing.
-    on_cancel:                Option<Box<dyn FnMut()>>,
-    /// When true, TextField enters capture mode on first layout.
-    /// Used by PropertyEditor to auto-activate on mount.
-    start_captured:           bool,
-    /// Character filter. When set, only characters passing this
-    /// filter are inserted. Others are silently consumed.
-    input_filter:             Option<Box<dyn Fn(char) -> bool>>,
-    /// Called after every text mutation (typing, delete, paste, undo).
-    /// Receives the current text content.
-    on_change:                Option<Box<dyn FnMut(&str)>>,
-    /// When true, on_capture_enter selects all text.
-    /// Used by filter TextFields where re-entering the field
-    /// should select existing text for easy overwrite.
-    select_all_on_capture:    bool,
-    /// After on_submit fires, redirect focus to this widget.
-    on_submit_redirect:       Option<TreeWidgetId>,
-    /// After on_cancel/on_capture_escape fires, redirect focus to this widget.
-    on_escape_redirect:       Option<TreeWidgetId>,
-    /// Text alignment within the viewport. Default: Left.
-    /// Center and Right only apply when text is shorter than
-    /// the viewport. When text overflows (scrolling active),
-    /// alignment is ignored — text is always left-anchored
-    /// with scroll offset.
-    text_align:               TextAlign,
-    /// Cached paint rect width for hit-test alignment in handle_event.
-    cached_paint_rect_width:  Cell<f32>,
-    /// Width of one password mask slot at the current font size.
-    /// Paint normalizes it to a whole physical-pixel advance so every mask
-    /// glyph is realized at the same horizontal subpixel phase.
-    password_mask_advance:    Cell<f32>,
-    /// Scalar text-owner font identity, qualified during active password Layout.
-    password_mask_font_id:    Option<u64>,
-    /// Set true before `on_submit` fires and `release_keyboard_capture` is
-    /// called from the Enter handler. Read by `on_capture_leave` to skip
-    /// firing `on_cancel` on the commit path (avoiding double-dispatch).
-    /// Cleared at the end of `on_capture_leave`. Same shape as ComboBox's
-    /// `committed_latch` guard. SPEC-HAL-328 §3.2: capture release is the
-    /// framework's domain; this flag only disambiguates the cause for the
-    /// consumer-facing callback.
-    commit_pending:           bool,
+
+    /// Optional leading icon realized inside the input's clip.
+    leading_icon: Option<IconId>,
+
+    /// Optional requested icon size before Layout fits it to the content region.
+    leading_icon_size: Option<f32>,
+
+    /// Icon-only vertical logical offset.
+    leading_icon_y_offset: f32,
+
+    /// Layout-published icon width plus gap shared by paint and hit testing.
+    leading_width: f32,
+
+    /// Registered tree-owned child role, without independent Focus or Capture.
+    composite_role: bool,
+
+    /// Selects the input palette for a composite child text region.
+    composite_input_palette: bool,
+
+    /// Current engine-qualified host/session facts; no peer widget is retained.
+    composite_delegation: Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
+
+    /// Submit emission from the Capture-qualified Enter path.
+    on_submit: Option<Box<dyn FnMut(&str)>>,
+
+    /// Cancellation notification, not a document rollback operation.
+    on_cancel: Option<Box<dyn FnMut()>>,
+
+    /// One-shot Layout request for deferred focus initialization.
+    start_captured: bool,
+
+    /// Predicate used by the admitting input paths and handoff validation, not all replacement routes.
+    input_filter: Option<Box<dyn Fn(char) -> bool>>,
+
+    /// Complete-text emission after a changed logical user edit.
+    on_change: Option<Box<dyn FnMut(&str)>>,
+
+    /// Actual Capture-entry selection policy, separate from the legacy focus flag.
+    select_all_on_capture: bool,
+
+    /// Requested focus destination after submitting.
+    on_submit_redirect: Option<TreeWidgetId>,
+
+    /// Stored legacy Escape destination; current standalone handlers do not consume it.
+    on_escape_redirect: Option<TreeWidgetId>,
+
+    /// Alignment for fitting content; overflowing text remains left anchored with scroll.
+    text_align: TextAlign,
+
+    /// Last painted width used to resolve event-time alignment.
+    cached_paint_rect_width: Cell<f32>,
+
+    /// One mask slot's physical-pixel-normalized advance; no source text or glyph run.
+    password_mask_advance: Cell<f32>,
+
+    /// Scalar font identity qualified during active password Layout.
+    password_mask_font_id: Option<u64>,
+
+    /// Enter marks commitment before the callback and release request; Capture leave
+    /// uses and clears this latch to suppress duplicate cancellation.
+    commit_pending: bool,
 }
 
 // HAL-101 §8.4.1: scalar presentation only; editing never reads these values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SmoothCaretDestination {
+    /// Document revision qualified with this logical destination.
     revision: u64,
-    cursor:   usize,
-    x:        f32,
+
+    /// Logical cursor byte position, never replaced by the visual sample.
+    cursor: usize,
+
+    /// Canonical logical x coordinate from the current editing geometry.
+    x: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SmoothCaretSpace {
-    geometry:            crate::core::widget::OwnedWidgetPresentationGeometry,
-    facts:               FrameworkAppearanceFacts,
-    delegation:          Option<(u64, u64, u64)>,
-    metrics:             [f32; 10],
-    leading_width:       f32,
-    mask_advance:        Option<f32>,
-    mask_font_id:        Option<u64>,
+    /// Owner-qualified geometry against which this scalar sample was admitted.
+    geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
+
+    /// Actual appearance and input-ownership facts for that sample.
+    facts: FrameworkAppearanceFacts,
+
+    /// Copied composite host/session identity, when applicable.
+    delegation: Option<(u64, u64, u64)>,
+
+    /// Finite font, viewport, padding, alignment, and scroll compatibility values.
+    metrics: [f32; 10],
+
+    /// Reserved icon region that shifts the text origin.
+    leading_width: f32,
+
+    /// Optional mask-slot advance for password compatibility.
+    mask_advance: Option<f32>,
+
+    /// Optional qualified font identity for mask-only presentation.
+    mask_font_id: Option<u64>,
+
+    /// Typography revision invalidating incompatible cached presentation.
     typography_revision: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SmoothCaretProjection {
+    /// Logical destination and source revision.
     destination: SmoothCaretDestination,
-    space:       SmoothCaretSpace,
-    x:           f32,
+
+    /// Geometry and ownership qualification for this presentation.
+    space: SmoothCaretSpace,
+
+    /// Current visual sample, read only by presentation.
+    x: f32,
 }
 
 #[derive(Default)]
 struct SmoothCaret {
-    handle:             Option<TransitionHandle>,
-    projection:         Option<SmoothCaretProjection>,
-    pending:            Option<SmoothCaretDestination>,
-    snap:               bool,
-    boundary:           Option<CaretBoundary>,
-    mask_boundary:      Option<PasswordMaskBoundary>,
-    range_origin:       Option<SmoothCaretProjection>,
+    /// The single current Timeline transition, reconciled by Update.
+    handle: Option<TransitionHandle>,
+
+    /// Latest admitted scalar sample and its qualification.
+    projection: Option<SmoothCaretProjection>,
+
+    /// Latest navigation destination staged by input without starting a clock.
+    pending: Option<SmoothCaretDestination>,
+
+    /// Requests retirement of incompatible transient presentation.
+    snap: bool,
+
+    /// At most one ordinary-text edit origin and destination.
+    boundary: Option<CaretBoundary>,
+
+    /// Mask-only edit state without retained password source.
+    mask_boundary: Option<PasswordMaskBoundary>,
+
+    /// Qualified range origin before a logical edit.
+    range_origin: Option<SmoothCaretProjection>,
+
+    /// Last distinct projection refusal for bounded diagnostic emission.
     projection_refusal: Option<edit_projection::Refusal>,
 }
 
 // Password presentation never carries a document, String, TextBinding or glyph run.
 #[derive(Clone, Copy)]
 struct PasswordMaskOrigin {
-    destination:   SmoothCaretDestination,
-    count:         usize,
+    /// Qualified logical destination before the mask edit.
+    destination: SmoothCaretDestination,
+
+    /// Number of mask slots in the original value.
+    count: usize,
+
+    /// Previous legal byte boundary, used only to qualify the edit's shape.
     previous_byte: usize,
-    advance:       f32,
+
+    /// Constant mask-slot advance at the admitted font and scale.
+    advance: f32,
 }
 
 #[derive(Clone, Copy)]
 struct PasswordMaskBoundary {
-    kind:        CaretBoundaryKind,
-    origin:      SmoothCaretDestination,
+    /// Reveal or conceal direction.
+    kind: CaretBoundaryKind,
+
+    /// Original logical destination and revision.
+    origin: SmoothCaretDestination,
+
+    /// Latest logical destination and revision.
     destination: SmoothCaretDestination,
-    old_count:   usize,
-    new_count:   usize,
-    advance:     f32,
-    pending:     bool,
+
+    /// Original mask count.
+    old_count: usize,
+
+    /// Latest mask count.
+    new_count: usize,
+
+    /// Qualified constant mask-slot advance.
+    advance: f32,
+
+    /// Input intent awaiting Update reconciliation.
+    pending: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,38 +642,80 @@ enum CaretRangeKind {
 
 #[derive(Clone)]
 struct CaretRange {
+    /// Admitted logical range-edit category.
     kind: CaretRangeKind,
-    old:  std::ops::Range<usize>,
-    new:  std::ops::Range<usize>,
+
+    /// Removed byte range in the old complete source.
+    old: std::ops::Range<usize>,
+
+    /// Inserted byte range in the current complete source.
+    new: std::ops::Range<usize>,
 }
 
 struct GeneralCaretEdit {
-    old:             std::ops::Range<usize>,
-    new:             std::ops::Range<usize>,
-    progress:        f32,
-    travel:          f32,
-    old_width:       f32,
-    new_width:       f32,
-    previous_width:  Option<f32>,
+    /// Removed source interval.
+    old: std::ops::Range<usize>,
+
+    /// Inserted source interval.
+    new: std::ops::Range<usize>,
+
+    /// Last normalized presentation progress.
+    progress: f32,
+
+    /// Qualified logical travel used by adaptive range timing.
+    travel: f32,
+
+    /// Complete old-run advance, without retaining shaped output.
+    old_width: f32,
+
+    /// Complete current-run advance.
+    new_width: f32,
+
+    /// Prior displayed width needed for coherent retarget qualification.
+    previous_width: Option<f32>,
+
+    /// Whether the current Timeline scalar represents a caret rather than normalized progress.
     sample_is_caret: bool,
 }
 
 // HAL-101 §8.4.2: owned source and scalar intent only, never shaped output.
 struct CaretBoundary {
-    kind:            CaretBoundaryKind,
-    old_source:      Option<String>,
+    /// Reveal or conceal direction for the current edit.
+    kind: CaretBoundaryKind,
+
+    /// Optional one complete old source; never an accumulated edit history.
+    old_source: Option<String>,
+
+    /// Document revision associated with that source and destination.
     source_revision: u64,
-    origin:          SmoothCaretDestination,
-    destination:     SmoothCaretDestination,
-    binding:         TextBinding,
-    metrics:         [f32; 4],
-    pending:         bool,
-    range:           Option<CaretRange>,
-    source_caret_x:  f32,
-    general:         Option<GeneralCaretEdit>,
+
+    /// Original logical caret and revision.
+    origin: SmoothCaretDestination,
+
+    /// Latest logical destination.
+    destination: SmoothCaretDestination,
+
+    /// Actual text-owner face binding shared by the qualified shapes.
+    binding: TextBinding,
+
+    /// Input font metrics required to remain compatible.
+    metrics: [f32; 4],
+
+    /// Logical edit intent awaiting ordinary Update.
+    pending: bool,
+
+    /// Optional source-associated range replacement.
+    range: Option<CaretRange>,
+
+    /// Canonical source caret x used by the projection.
+    source_caret_x: f32,
+
+    /// Contextual complete-run projection state when a simple boundary is insufficient.
+    general: Option<GeneralCaretEdit>,
 }
 
 impl TextField {
+    /// Copies current focus, hover, and read-only facts for the owning cell's visual projection.
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
             disabled: !self.config.is_enabled,
@@ -447,58 +723,68 @@ impl TextField {
         }
     }
 
-    /// Select initial policy before mounting. Runtime changes use WidgetTree requests.
+    /// Selects the stored enabled setting for this field; enabled is the default.
+    ///
+    /// This builder does not perform mounted availability settlement. Use the owning
+    /// tree's availability operation when changing an installed widget.
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.config.is_enabled = enabled;
         self
     }
 
+    /// Selects read-only input policy without preventing programmatic replacement.
+    ///
+    /// Read-only is false by default. This builder stores configuration; mounted
+    /// availability transitions retain their existing tree-owned settlement.
     pub fn with_read_only(mut self, read_only: bool) -> Self {
         self.config.is_read_only = read_only;
         self
     }
 
-    /// Select this standalone field's checked gradient and corner geometry.
+    /// Selects standalone input chrome without changing editing or input policy.
     ///
-    /// Default chrome is unchanged when absent. Qualified cell and composite
-    /// hosts retain their own exterior presentation; this does not skin them.
-    /// Focus/Capture cues, content padding and all editing semantics are unchanged.
+    /// Embedded and registered composite text regions retain their host-owned chrome.
+    /// The supplied appearance is stored as provided; this builder does not validate it.
     pub fn with_input_surface_appearance(mut self, value: InputSurfaceAppearance) -> Self {
         self.input_surface_appearance = Some(value);
         self
     }
 
-    /// Place a registered icon inside this field's existing input shell.
-    /// It is content, not another widget or input target (HAL101/HAL012).
+    /// Adds a leading icon in the field's own clipped content region.
+    ///
+    /// Layout reserves the fitted icon width plus the theme's content gap. The text
+    /// viewport and hit testing use that same reserved width.
     pub fn with_leading_icon(mut self, icon: IconId) -> Self {
         self.leading_icon = Some(icon);
         self
     }
 
-    /// Request a leading icon size in logical pixels before mounting.
+    /// Overrides the leading icon's requested logical size.
     ///
-    /// The icon defaults to the input font size. Layout fits the request
-    /// within the field's padded bounds and reserves room for the caret.
+    /// The size is fitted to the available content region during Layout; it does not
+    /// change the font or text baseline.
     ///
     /// # Panics
-    /// Panics when `logical_px` is non-finite or non-positive.
+    /// Panics if `logical_px` is nonfinite or not positive.
     pub fn with_leading_icon_size(mut self, logical_px: f32) -> Self {
         assert!(logical_px.is_finite() && logical_px > 0.0, "leading icon size must be finite and positive");
         self.leading_icon_size = Some(logical_px);
         self
     }
 
-    /// Offset only the leading icon's paint in logical pixels. Negative moves up.
-    /// The offset defaults to zero and fits within the existing icon's vertical clearance.
+    /// Requests an icon-only vertical offset in logical units.
+    ///
+    /// Paint clamps the offset to the fitted icon's available clearance; text stays fixed.
     ///
     /// # Panics
-    /// Panics when `logical_px` is non-finite.
+    /// Panics if `logical_px` is nonfinite.
     pub fn with_leading_icon_y_offset(mut self, logical_px: f32) -> Self {
         assert!(logical_px.is_finite(), "leading icon offset must be finite");
         self.leading_icon_y_offset = logical_px;
         self
     }
 
+    /// Fits a leading icon to current content dimensions and reserves its following gap.
     fn leading_width_for(&self, width: f32, height: f32, padding_x: f32, padding_y: f32, font_size: f32, caret: f32) -> f32 {
         if self.leading_icon.is_none() {
             return 0.0;
@@ -511,14 +797,17 @@ impl TextField {
         if size > 0.0 { size + padding_x } else { 0.0 }
     }
 
+    /// Returns the field's stored enabled setting.
     pub fn is_enabled(&self) -> bool {
         self.config.is_enabled
     }
 
+    /// Returns whether logical input currently uses the stored read-only policy.
     pub fn is_read_only(&self) -> bool {
         self.config.is_read_only
     }
 
+    /// Settles a tree-owned availability change and retires incompatible local editor state.
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool, read_only: bool) {
         self.snap_smooth_caret();
         if !enabled || (!self.config.is_read_only && read_only) {
@@ -534,18 +823,24 @@ impl TextField {
         }
     }
 
-    /// Enable qualified TextField motion, or select plain presentation with false.
-    /// Ordinary fields default to enabled; password motion uses only qualified masks.
+    /// Enables or disables this instance's qualified caret and edit presentation.
+    ///
+    /// The historical method name is retained; new fields already enable it. Passing
+    /// false keeps immediate logical editing with plain canonical presentation.
     pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
         self.set_smooth_caret_prototype(enabled);
         self
     }
 
+    /// Returns the per-instance presentation setting, not current motion eligibility.
     pub fn smooth_caret_prototype_enabled(&self) -> bool {
         self.smooth_caret_enabled
     }
 
-    /// Reconciliation and Timeline cancellation occur at the next ordinary Update.
+    /// Changes the presentation setting and requests a canonical snap when it differs.
+    ///
+    /// Existing motion is retired at its ordinary owner opportunity; this setter does
+    /// not advance a Timeline, dispatch input, or change editor text.
     pub fn set_smooth_caret_prototype(&mut self, enabled: bool) {
         if self.smooth_caret_enabled != enabled {
             self.smooth_caret_enabled = enabled;
@@ -553,6 +848,10 @@ impl TextField {
         }
     }
 
+    /// Creates an empty enabled, editable, standalone field with left alignment.
+    ///
+    /// There is no password mask, byte limit, placeholder, icon, callback, or staged
+    /// handoff. Qualified presentation is enabled; no Focus or Capture is granted.
     pub fn new() -> Self {
         Self {
             id:                       WidgetInternalId::new(),
@@ -599,12 +898,19 @@ impl TextField {
         }
     }
 
-    /// Capture committed text and the full native cursor/ordered selection.
-    /// Active IME preedit is never converted into a committed draft.
+    /// Copies committed text, the full cursor, and directional selection into owned data.
+    ///
+    /// Capturing the value is read-only: it does not move the cursor, finish IME,
+    /// or emit callbacks.
+    ///
+    /// # Errors
+    /// Returns [`TextFieldHandoffError::CompositionActive`] while a precomposition
+    /// snapshot is saved. Active preedit is never guessed to be committed text.
     pub fn capture_edit_handoff(&self) -> Result<TextFieldEditHandoff, TextFieldHandoffError> {
         if self.state.is_composing() {
             return Err(TextFieldHandoffError::CompositionActive);
         }
+
         Ok(TextFieldEditHandoff {
             text:      self.state.document.text().to_owned(),
             cursor:    self.state.cursor,
@@ -612,32 +918,54 @@ impl TextField {
         })
     }
 
-    /// Stage only on a fresh, unmounted ordinary field. Success is inert Pending;
-    /// the engine validates genuine target shaping at its pre-Layout owner cut.
-    /// A rejected staging attempt leaves this field and any prior request intact.
+    /// Stages an owned handoff on a fresh, unmounted ordinary field.
+    ///
+    /// The target must still have its initial empty editor, no prior request, no
+    /// password/composite role, and no automatic capture or selection setting.
+    /// Scalar byte positions, the complete byte limit, and the input filter are checked
+    /// before copying the candidate. A refusal leaves this field and any prior request intact.
+    ///
+    /// Success means only [`TextFieldHandoffStatus::Pending`]. After mounting, the
+    /// existing tree-owned pre-Layout operation uses the actual text engine and settled
+    /// theme to qualify shaped boundaries, then reports Applied or a typed Rejected
+    /// status. Keep the original value until that outcome is observed. Staging neither
+    /// publishes text nor transfers history, IME, geometry, Focus, or Capture.
+    ///
+    /// # Errors
+    /// Returns CompositionActive, InvalidBoundary, LimitExceeded, InputRejected, or
+    /// UnsupportedTarget from [`TextFieldHandoffError`] during immediate validation.
+    /// ShapingUnavailable and shaping-boundary refusal can arise at deferred qualification.
     pub fn try_stage_edit_handoff(&mut self, handoff: &TextFieldEditHandoff) -> Result<(), TextFieldHandoffError> {
         if self.edit_handoff_mounted || self.edit_handoff_status != TextFieldHandoffStatus::NotRequested {
             return Err(TextFieldHandoffError::UnsupportedTarget);
         }
+
         self.validate_edit_handoff(handoff)?;
         self.pending_edit_handoff = Some(handoff.clone());
         self.edit_handoff_status = TextFieldHandoffStatus::Pending;
+
         Ok(())
     }
 
+    /// Returns this field's current staging or terminal handoff status without applying work.
     pub fn edit_handoff_status(&self) -> TextFieldHandoffStatus {
         self.edit_handoff_status
     }
 
+    /// Lets the tree index only a field that actually holds a pending candidate.
     pub(crate) fn has_pending_edit_handoff(&self) -> bool {
         self.pending_edit_handoff.is_some()
     }
 
+    /// Checks fresh-target policy and source scalar bounds without publishing candidate state.
     fn validate_edit_handoff(&self, handoff: &TextFieldEditHandoff) -> Result<(), TextFieldHandoffError> {
         use TextFieldHandoffError as Error;
+
+        // Target validation: composition and freshness precede detached-data checks.
         if self.state.is_composing() {
             return Err(Error::CompositionActive);
         }
+
         if self.embedded
             || self.composite_role
             || self.config.is_password
@@ -652,21 +980,28 @@ impl TextField {
         {
             return Err(Error::UnsupportedTarget);
         }
+
+        // Saved cursor and directional selection must retain exact scalar byte positions.
         if [handoff.cursor.pos, handoff.selection.anchor, handoff.selection.head]
             .into_iter()
             .any(|pos| pos > handoff.text.len() || !handoff.text.is_char_boundary(pos))
         {
             return Err(Error::InvalidBoundary);
         }
+
+        // Apply the target's existing byte limit and character predicate without truncation.
         if self.config.max_len_bytes.is_some_and(|max| handoff.text.len() > max) {
             return Err(Error::LimitExceeded);
         }
+
         if self.input_filter.as_ref().is_some_and(|filter| handoff.text.chars().any(|ch| !filter(ch))) {
             return Err(Error::InputRejected);
         }
+
         Ok(())
     }
 
+    /// Qualifies exact saved offsets against complete shaping with the target engine and theme.
     fn validate_edit_handoff_shaping(
         handoff: &TextFieldEditHandoff,
         text_engine: &mut dyn TextEngine,
@@ -678,6 +1013,7 @@ impl TextField {
         if !font_size.is_finite() || font_size <= 0.0 || (text_engine.font_face_catalog().is_none() && text_engine.shaper().is_none()) {
             return Err(Error::ShapingUnavailable);
         }
+
         let mut cache = TextLayoutCache::new(font_size, theme.colors.typography.primary);
         cache
             .try_rebuild(text, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, text_engine)
@@ -703,6 +1039,7 @@ impl TextField {
             }
             ranges.push(run.range.clone());
         }
+
         ranges.sort_unstable_by_key(|range| range.start);
         let mut end = 0;
         for range in ranges {
@@ -714,6 +1051,8 @@ impl TextField {
         if end != text.len() {
             return Err(Error::ShapingUnavailable);
         }
+
+        // Require a complete finite boundary map, including the actual start and sentinel.
         let boundaries = cache.boundaries();
         if boundaries.first().is_none()
             || boundaries.last().is_none_or(|b| b.byte_start != text.len())
@@ -728,21 +1067,25 @@ impl TextField {
         {
             return Err(Error::ShapingUnavailable);
         }
+
+        // Each saved offset must be an actual target editing boundary, not just a scalar boundary.
         if [handoff.cursor.pos, handoff.selection.anchor, handoff.selection.head]
             .into_iter()
             .any(|pos| !boundaries.iter().any(|b| b.byte_start == pos))
         {
             return Err(Error::InvalidBoundary);
         }
+
         Ok(())
     }
 
-    /// HAL383 §9: called only by the mounted tree owner at the existing deferred
-    /// cut, with the same real TextEngine/Theme as the upcoming ordinary Layout.
+    /// Consumes one staged candidate at the tree-owned deferred cut before Layout.
+    /// Failure publishes only a typed rejection; success installs exact editor data once.
     pub(crate) fn apply_pending_edit_handoff(&mut self, text_engine: &mut dyn TextEngine, theme: &crate::core::theme::Theme) -> bool {
         let Some(handoff) = self.pending_edit_handoff.as_ref() else {
             return false;
         };
+
         let validation = self
             .validate_edit_handoff(handoff)
             .and_then(|()| Self::validate_edit_handoff_shaping(handoff, text_engine, theme));
@@ -751,6 +1094,8 @@ impl TextField {
             self.edit_handoff_status = TextFieldHandoffStatus::Rejected(error);
             return false;
         }
+
+        // All checks passed: consume the candidate and publish its editor state atomically.
         let handoff = self.pending_edit_handoff.take().unwrap();
         self.state.document.set_text(handoff.text);
         self.state.cursor = handoff.cursor;
@@ -758,59 +1103,90 @@ impl TextField {
         self.state.layout_cache.mark_stale();
         self.layout_dirty.set(true);
         self.edit_handoff_status = TextFieldHandoffStatus::Applied;
+
         true
     }
 
-    /// Set text alignment within the viewport. Default: Left.
+    /// Selects alignment for text that fits the viewport; the default is left aligned.
+    ///
+    /// Overflowing content remains left anchored with its horizontal scroll offset.
     pub fn with_text_align(mut self, align: TextAlign) -> Self {
         self.text_align = align;
         self
     }
 
+    /// Installs the callback for Enter delivered under this field's keyboard Capture.
+    ///
+    /// The handler marks the edit committed before calling back with the complete text,
+    /// then requests any configured focus redirect and keyboard-capture release.
+    /// The text borrow lasts only for the callback. Capture owned-value emission sinks,
+    /// not a live model, widget, or UI context; host commands retain composite ownership.
     pub fn set_on_submit<F: FnMut(&str) + 'static>(&mut self, f: F) {
         self.on_submit = Some(Box::new(f));
     }
 
+    /// Installs the callback for cancellation notification without rolling back text.
+    ///
+    /// An uncommitted Capture leave calls it; an Enter commit suppresses that leave
+    /// notification. A directly delivered Escape can also call it, subject to the
+    /// framework's existing Escape routing. Capture only an owned-value emission sink.
     pub fn set_on_cancel<F: FnMut() + 'static>(&mut self, f: F) {
         self.on_cancel = Some(Box::new(f));
     }
 
-    /// Start in capture mode (caret visible, typing active) on mount.
+    /// Sets whether the next ordinary Layout initializes focus automatically.
+    ///
+    /// When enabled, Layout clears the flag, requests deferred focus, and collapses the cursor and
+    /// selection to the current text end. This does not immediately grant keyboard Capture
+    /// or bypass framework focus and availability policy.
     pub fn set_start_captured(&mut self, v: bool) {
         self.start_captured = v;
     }
 
-    /// Set a character filter for text input.
+    /// Installs a character predicate for admitted ordinary text payloads and handoff data.
     ///
-    /// Only characters where `filter(ch)` returns true are inserted.
-    /// Others are silently consumed.
+    /// An ordinary Text payload is rejected in full if any character fails. This is not
+    /// a universal validation hook for programmatic replacement or every clipboard/IME
+    /// entry route; apply application-level validation at its own boundary.
     pub fn set_input_filter<F: Fn(char) -> bool + 'static>(&mut self, filter: F) {
         self.input_filter = Some(Box::new(filter));
     }
 
-    /// Set a callback that fires after every text mutation.
+    /// Installs a notification for logical user edits that change the field's text.
     ///
-    /// Called after typing, deletion, paste, and undo/redo.
-    /// Receives the current text content.
+    /// It receives the resulting complete text after typing, deletion, accepted paste,
+    /// undo/redo, and changed IME commit. Preedit, rejected/no-op edits, and silent
+    /// programmatic replacement do not notify. The borrowed string lasts only during
+    /// the call; capture an owned-value emission sink, not live model/widget/context access.
     pub fn set_on_change<F: FnMut(&str) + 'static>(&mut self, f: F) {
         self.on_change = Some(Box::new(f));
     }
 
-    /// When true, entering Capture mode selects all text.
+    /// Controls whether actual Capture entry selects all current text.
+    ///
+    /// This is separate from the legacy config focus switch. Enabling it excludes a
+    /// fresh target from exact handoff staging because it would replace the saved selection.
     pub fn set_select_all_on_capture(&mut self, v: bool) {
         self.select_all_on_capture = v;
     }
 
-    /// After Enter commits, redirect focus to this widget.
+    /// Stores a focus target requested after the Enter submit callback.
+    ///
+    /// The redirect request precedes the request to release keyboard Capture;
+    /// framework settlement still decides actual focus ownership.
     pub fn set_on_submit_redirect(&mut self, target: TreeWidgetId) {
         self.on_submit_redirect = Some(target);
     }
 
-    /// After Escape cancels, redirect focus to this widget.
+    /// Stores the legacy Escape redirect target without moving focus.
+    ///
+    /// The current standalone Escape and Capture-leave handlers do not consume this
+    /// setting; it does not establish an automatic redirect.
     pub fn set_on_escape_redirect(&mut self, target: TreeWidgetId) {
         self.on_escape_redirect = Some(target);
     }
 
+    /// Stages a canonical snap and discards transient intents without ticking the Timeline.
     fn snap_smooth_caret(&mut self) {
         if !self.smooth_caret_enabled
             && self.smooth_caret.handle.is_none()
@@ -821,10 +1197,12 @@ impl TextField {
         {
             return;
         }
+
         self.smooth_caret.snap = true;
         self.smooth_caret.pending = None;
     }
 
+    /// Returns an eligible unselected navigation destination from the current cache.
     fn smooth_destination(&self) -> Option<SmoothCaretDestination> {
         if self.has_active_selection() || (self.config.is_password && self.embedded) {
             return None;
@@ -832,6 +1210,7 @@ impl TextField {
         self.active_caret_destination()
     }
 
+    /// Resolves a unique finite cursor boundary from current cache and optional mask geometry.
     fn active_caret_destination(&self) -> Option<SmoothCaretDestination> {
         let doc = &self.state.document;
         let cache = &self.state.layout_cache;
@@ -842,6 +1221,7 @@ impl TextField {
         {
             return None;
         }
+
         let cursor = self.state.cursor.pos;
         let mut matching = cache.boundaries().iter().enumerate().filter(|(_, b)| b.byte_start == cursor);
         let (index, boundary) = matching.next()?;
@@ -854,9 +1234,11 @@ impl TextField {
         } else {
             boundary.x_logical
         };
+
         if matching.next().is_some() || !x.is_finite() {
             return None;
         }
+
         Some(SmoothCaretDestination {
             revision: doc.version(),
             cursor,
@@ -864,12 +1246,13 @@ impl TextField {
         })
     }
 
-    // Called only after qualified navigation changes a fresh canonical x.
+    /// Records a latest-only navigation destination; Update owns starting or replacing its transition.
     fn record_smooth_destination(&mut self) {
         if self.smooth_caret.boundary.is_some() || self.smooth_caret.mask_boundary.is_some() {
             self.snap_smooth_caret();
             return;
         }
+
         if self.smooth_caret_enabled && !self.smooth_caret.snap {
             match self.smooth_destination() {
                 Some(destination) => self.smooth_caret.pending = Some(destination),
@@ -878,6 +1261,7 @@ impl TextField {
         }
     }
 
+    /// Combines the current destination with compatible presentation-space facts.
     fn smooth_space(
         &self,
         geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
@@ -890,14 +1274,17 @@ impl TextField {
         self.caret_space(geometry, facts, theme)
     }
 
+    /// Consumes actual child delegation or standalone keyboard Capture, never a focus substitute.
     fn text_capture(&self, cx: &PaintContext) -> bool {
         if self.composite_role { cx.composite_delegation().is_some() } else { cx.has_capture() }
     }
 
+    /// Resolves active selection presentation from host delegation or local focus.
     fn text_selection_visible(&self, cx: &PaintContext) -> bool {
         if self.composite_role { cx.composite_delegation().is_some() } else { self.focused }
     }
 
+    /// Checks whether this event context authorizes text activity for the actual editor owner.
     fn event_text_active(&self, cx: &EventContext) -> bool {
         if self.composite_role {
             cx.composite_edit_authority().is_some() && cx.composite_edit_has_capture()
@@ -906,6 +1293,7 @@ impl TextField {
         }
     }
 
+    /// Rejects unavailable, inactive, composing, or nondelegated presentation before geometry work.
     fn motion_eligible(&self, facts: Option<FrameworkAppearanceFacts>) -> bool {
         self.smooth_caret_enabled
             && self.config.is_enabled
@@ -919,18 +1307,22 @@ impl TextField {
                 .is_some_and(|facts| facts.focused() && facts.keyboard_captured() && facts.window_active() && facts.interaction_domain_active())
     }
 
+    /// Builds compatibility facts from this owner's current finite geometry and text metrics.
     fn caret_space(
         &self,
         geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
         facts: FrameworkAppearanceFacts,
         theme: &crate::core::theme::Theme,
     ) -> Option<SmoothCaretSpace> {
+        // Qualify input ownership before metric and geometry compatibility.
         if !self.motion_eligible(Some(facts)) {
             return None;
         }
+
         if self.config.is_password && self.password_mask_font_id.is_none() {
             return None;
         }
+
         let geom = theme.geometry.text_field;
         let typography = &theme.typography;
         let metrics = [
@@ -945,6 +1337,7 @@ impl TextField {
             self.state.scroll_x,
             self.alignment_offset(),
         ];
+
         if metrics.iter().any(|v| !v.is_finite())
             || self.state.layout_cache.font_size() != typography.input_font_size
             || self.state.layout_cache.caret_thickness() != typography.caret_thickness
@@ -953,6 +1346,7 @@ impl TextField {
         {
             return None;
         }
+
         Some(SmoothCaretSpace {
             typography_revision: self.state.layout_cache.typography_revision(),
             geometry,
@@ -967,6 +1361,7 @@ impl TextField {
         })
     }
 
+    /// Refreshes the range origin only from a settled, qualified current caret sample.
     fn refresh_range_origin(&mut self, cx: &UpdateContext) {
         self.smooth_caret.range_origin = if self.smooth_caret.handle.is_none() && self.smooth_caret.boundary.is_none() {
             self.range_destination()
@@ -985,6 +1380,7 @@ impl TextField {
         };
     }
 
+    /// Reconciles pending intent and samples or retires the one Timeline-owned transition.
     fn update_smooth_caret(&mut self, cx: &mut UpdateContext) {
         // Eligibility precedes all motion-specific document scans and geometry.
         if !self.motion_eligible(cx.appearance_facts()) {
@@ -998,6 +1394,7 @@ impl TextField {
             }
             return;
         }
+
         let destination = self.smooth_destination();
         let space = cx
             .own_presentation_geometry()
@@ -1005,16 +1402,20 @@ impl TextField {
             .zip(cx.theme())
             .and_then(|((geometry, facts), theme)| self.smooth_space(geometry, facts, theme));
         let old = self.smooth_caret.projection;
+
+        // Reconcile the current edit intent before considering ordinary navigation.
         if let Some(boundary) = self.smooth_caret.mask_boundary.take() {
             self.update_password_mask_boundary(cx, boundary, destination, space, old);
             return;
         }
+
         if let Some(boundary) = self.smooth_caret.boundary.take() {
             let old = if boundary.range.is_some() { old.or(self.smooth_caret.range_origin) } else { old };
             self.update_caret_boundary(cx, boundary, destination, space, old);
             self.refresh_range_origin(cx);
             return;
         }
+
         let pending = self.smooth_caret.pending.take();
         let compatible = old.zip(space).is_some_and(|(old, space)| old.space == space)
             && old.zip(destination).is_some_and(|(old, destination)| {
@@ -1062,45 +1463,57 @@ impl TextField {
         } else if let Some(handle) = self.smooth_caret.handle.take() {
             cx.cancel_animation(handle);
         }
+
         self.smooth_caret.snap = false;
         self.smooth_caret.projection = destination
             .zip(space)
             .zip(x)
             .map(|((destination, space), x)| SmoothCaretProjection { destination, space, x });
+
         if old.map(|p| p.x) != self.smooth_caret.projection.map(|p| p.x) {
             cx.invalidate_paint();
         }
+
         self.refresh_range_origin(cx);
     }
 
+    /// Consumes a compatible visual caret sample, otherwise using the canonical logical position.
     fn painted_caret_x(&self, cx: &PaintContext, rect: RectF, canonical: f32) -> f32 {
         if self.composite_role && cx.composite_delegation() != self.composite_delegation {
             return canonical;
         }
+
         // No Timeline or motion-state write is permitted at this consuming gate.
         // A failed boundary paint must never fall back to a detached moving caret.
         if self.smooth_caret.boundary.is_some() || self.smooth_caret.mask_boundary.is_some() {
             return canonical;
         }
+
         let Some(projection) = self.smooth_caret.projection else {
             return canonical;
         };
+
         if !self.motion_eligible(cx.appearance_facts()) {
             return canonical;
         }
+
         if self.smooth_caret.snap || self.smooth_caret.pending.is_some() || self.smooth_destination() != Some(projection.destination) {
             return canonical;
         }
+
         let Some(geometry) = cx.own_presentation_geometry() else {
             return canonical;
         };
+
         if geometry.rect != rect {
             return canonical;
         }
+
         let space = cx.appearance_facts().and_then(|facts| self.smooth_space(geometry, facts, cx.theme));
         if space == Some(projection.space) { projection.x } else { canonical }
     }
 
+    /// Captures only scalar mask facts for a qualified single-line end edit.
     fn password_mask_origin(&self) -> Option<PasswordMaskOrigin> {
         if !self.config.is_password
             || self.embedded
@@ -1112,16 +1525,19 @@ impl TextField {
         {
             return None;
         }
+
         let destination = self.smooth_destination()?;
         let cache = &self.state.layout_cache;
         if cache.line_count() != 1 {
             return None;
         }
+
         let count = self.password_cluster_count();
         let boundaries = cache.boundaries();
         if boundaries.first()?.byte_start != 0 || boundaries.get(count)?.byte_start != destination.cursor {
             return None;
         }
+
         Some(PasswordMaskOrigin {
             destination,
             count,
@@ -1130,6 +1546,7 @@ impl TextField {
         })
     }
 
+    /// Coalesces a compatible mask-only end edit without retaining password source.
     fn record_password_mask_boundary(&mut self, before: Option<PasswordMaskOrigin>, kind: CaretBoundaryKind, allowed: bool) {
         let pair = before.zip(self.password_mask_origin());
         let Some((before, after)) = pair.filter(|(before, after)| {
@@ -1153,11 +1570,13 @@ impl TextField {
             self.snap_smooth_caret();
             return;
         };
+
         if let Some(boundary) = self.smooth_caret.mask_boundary.as_mut() {
             if boundary.kind != kind || boundary.destination != before.destination || boundary.advance != after.advance {
                 self.snap_smooth_caret();
                 return;
             }
+
             if !boundary.pending {
                 boundary.origin = before.destination;
             }
@@ -1171,6 +1590,7 @@ impl TextField {
                 self.snap_smooth_caret();
                 return;
             }
+
             self.smooth_caret.mask_boundary = Some(PasswordMaskBoundary {
                 kind,
                 origin: before.destination,
@@ -1181,10 +1601,12 @@ impl TextField {
                 pending: true,
             });
         }
+
         self.smooth_caret.pending = None;
         self.smooth_caret.range_origin = None;
     }
 
+    /// Starts, samples, or retires mask motion at the ordinary Update owner.
     fn update_password_mask_boundary(
         &mut self,
         cx: &mut UpdateContext,
@@ -1202,6 +1624,7 @@ impl TextField {
                 .is_some_and(|current| current.count == boundary.new_count && current.advance == boundary.advance)
             && old.zip(space).is_some_and(|(old, space)| old.space == space && old.destination == expected);
         let mut x = destination.map(|d| d.x);
+
         if compatible {
             let mut sampled = old.map(|p| p.x);
             let mut complete = false;
@@ -1216,12 +1639,14 @@ impl TextField {
                     _ => None,
                 };
             }
+
             if let Some(from) = sampled {
                 let target = boundary.destination.x;
                 let directed = match boundary.kind {
                     CaretBoundaryKind::Reveal => from <= target,
                     CaretBoundaryKind::Conceal => from >= target,
                 };
+
                 if directed && pending && from != target {
                     if let Some(handle) = self.smooth_caret.handle.take() {
                         cx.cancel_animation(handle);
@@ -1238,22 +1663,26 @@ impl TextField {
                 }
             }
         }
+
         if self.smooth_caret.mask_boundary.is_none() {
             if let Some(handle) = self.smooth_caret.handle.take() {
                 cx.cancel_animation(handle);
             }
         }
+
         self.smooth_caret.snap = false;
         self.smooth_caret.pending = None;
         self.smooth_caret.projection = destination
             .zip(space)
             .zip(x)
             .map(|((destination, space), x)| SmoothCaretProjection { destination, space, x });
+
         if pending || self.smooth_caret.mask_boundary.is_none() || old.map(|p| p.x) != self.smooth_caret.projection.map(|p| p.x) {
             cx.invalidate_paint();
         }
     }
 
+    /// Draws qualified complete mask slots and the clipped moving boundary.
     fn paint_password_mask_boundary(
         &self,
         cx: &mut PaintContext,
@@ -1268,15 +1697,19 @@ impl TextField {
         if !self.config.is_password || self.embedded {
             return false;
         }
+
         let Some(boundary) = self.smooth_caret.mask_boundary else {
             return false;
         };
+
         let Some(projection) = self.smooth_caret.projection else {
             return false;
         };
+
         if !self.motion_eligible(cx.appearance_facts()) || self.smooth_caret.snap || boundary.pending {
             return false;
         }
+
         // Match the existing mask painter's physical-pixel advance before its
         // consuming gate. No password source is shaped or stored by this path.
         let advance = Self::password_mask_advance_for_scale(cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0, cx.scale_factor);
@@ -1286,6 +1719,7 @@ impl TextField {
         if font_id.is_none() || font_id != projection.space.mask_font_id {
             return false;
         }
+
         if !self
             .password_mask_origin()
             .is_some_and(|current| current.destination == boundary.destination && current.count == boundary.new_count && current.advance == boundary.advance)
@@ -1293,6 +1727,7 @@ impl TextField {
         {
             return false;
         }
+
         let Some(geometry) = cx.own_presentation_geometry() else {
             return false;
         };
@@ -1300,11 +1735,13 @@ impl TextField {
         if geometry.rect != rect || space != Some(projection.space) {
             return false;
         }
+
         let text_x = snap_to_physical(viewport.x + self.alignment_offset() - self.state.scroll_x, cx.scale_factor);
         let edge = snap_to_physical(text_x + projection.x, cx.scale_factor);
         if !edge.is_finite() || edge < viewport.x || edge > viewport.right() {
             return false;
         }
+
         cx.scene
             .begin_clip(RectF::new(viewport.x, viewport.y, edge - viewport.x, viewport.height), None);
         let count = match boundary.kind {
@@ -1316,6 +1753,7 @@ impl TextField {
                 .draw(&run, text_x + index as f32 * advance, text_top_y, cx.theme.colors.typography.primary, text_layer, cx.scene);
         }
         cx.scene.end_clip();
+
         if self.text_capture(cx) && self.blink_caret_visible.get() {
             let empty = cx.text_engine.shape("", font_size);
             cx.text_engine.draw_with_backgrounds(
@@ -1334,9 +1772,11 @@ impl TextField {
                 cx.scene,
             );
         }
+
         true
     }
 
+    /// Qualifies an ordinary left-aligned single-line source-end edit origin.
     fn caret_boundary_origin(&self) -> Option<SmoothCaretDestination> {
         if !self.smooth_caret_enabled
             || self.smooth_caret.snap
@@ -1349,13 +1789,16 @@ impl TextField {
         {
             return None;
         }
+
         let destination = self.smooth_destination()?;
         if self.state.layout_cache.line_count() != 1 {
             return None;
         }
+
         Some(destination)
     }
 
+    /// Checks complete-run face, source, cluster, and glyph compatibility for a simple prefix edit.
     fn boundary_prefix_matches(short: &GlyphRun, long: &GlyphRun) -> bool {
         let join = short.text.len();
         if short.binding.is_none()
@@ -1372,6 +1815,7 @@ impl TextField {
         {
             return false;
         }
+
         for run in [short, long] {
             let mut end = 0;
             let mut x = 0.0;
@@ -1400,15 +1844,19 @@ impl TextField {
                 return false;
             }
         }
+
+        // The join must preserve both source association and the existing prefix geometry.
         if long.clusters.iter().any(|c| c.source.start < join && c.source.end > join) {
             return false;
         }
+
         let prefix_clusters = long.clusters.iter().take_while(|c| c.source.end <= join);
         if !short.clusters.iter().eq(prefix_clusters)
             || (long.text.len() > join && !long.clusters.iter().any(|c| c.source.start == join && c.x_start == short.width))
         {
             return false;
         }
+
         short
             .glyphs
             .iter()
@@ -1416,6 +1864,7 @@ impl TextField {
             .all(|(a, b)| a.id == b.id && a.x == b.x && a.y == b.y && a.advance == b.advance)
     }
 
+    /// Stages a source-end edit, falling back to qualified contextual projection when needed.
     fn record_caret_boundary(
         &mut self,
         before: &EditSnapshot,
@@ -1431,12 +1880,15 @@ impl TextField {
             self.snap_smooth_caret();
             return;
         };
+
         let old_run = text_engine.shape(&before.text, self.state.layout_cache.font_size());
         let new_run = text_engine.shape(self.state.document.text(), self.state.layout_cache.font_size());
+
         let (short, long) = match kind {
             CaretBoundaryKind::Reveal => (&old_run, &new_run),
             CaretBoundaryKind::Conceal => (&new_run, &old_run),
         };
+
         if !Self::boundary_prefix_matches(short, long)
             || old_run.width != origin.x
             || new_run.width != destination.x
@@ -1447,6 +1899,7 @@ impl TextField {
                 self.snap_smooth_caret();
                 return;
             }
+
             let source = previous.and_then(|b| b.old_source.as_deref()).unwrap_or(&before.text);
             let current = self.state.document.text();
             let (removed, inserted) = match kind {
@@ -1457,14 +1910,17 @@ impl TextField {
                     return;
                 }
             };
+
             let original_run = text_engine.shape(source, self.state.layout_cache.font_size());
             self.record_general_boundary(before, origin, destination, kind, None, removed, inserted, &original_run, &new_run, text_engine);
             return;
         }
+
         let Some(binding) = new_run.binding.as_ref() else {
             self.snap_smooth_caret();
             return;
         };
+
         if let Some(boundary) = self.smooth_caret.boundary.as_mut() {
             if boundary.kind != kind
                 || boundary.destination != origin
@@ -1478,6 +1934,7 @@ impl TextField {
                 self.snap_smooth_caret();
                 return;
             }
+
             if !boundary.pending {
                 boundary.origin = origin;
             }
@@ -1488,6 +1945,7 @@ impl TextField {
                 self.snap_smooth_caret();
                 return;
             }
+
             self.smooth_caret.boundary = Some(CaretBoundary {
                 kind,
                 old_source: Some(before.text.clone()),
@@ -1502,9 +1960,11 @@ impl TextField {
                 general: None,
             });
         }
+
         self.smooth_caret.pending = None;
     }
 
+    /// Finds an eligible single-line left-aligned range origin in current editor geometry.
     fn range_destination(&self) -> Option<SmoothCaretDestination> {
         if !self.smooth_caret_enabled
             || !self.config.is_enabled
@@ -1516,15 +1976,18 @@ impl TextField {
         {
             return None;
         }
+
         // Update precedes Layout. A programmatic edit can leave the cache stale;
         // qualify freshness before reading even its line count.
         let destination = self.active_caret_destination()?;
         if self.state.layout_cache.line_count() != 1 {
             return None;
         }
+
         Some(destination)
     }
 
+    /// Uses the existing platform word-delete modifier policy.
     fn word_delete_modifiers(modifiers: crate::core::event::Modifiers, browser: bool, macos: bool) -> bool {
         if modifiers.shift || modifiers.meta {
             return false;
@@ -1538,6 +2001,7 @@ impl TextField {
         }
     }
 
+    /// Classifies an already admitted edit event for presentation; it grants no input authority.
     fn range_event_kind(&self, event: &Event) -> Option<CaretRangeKind> {
         self.range_destination()?;
         if self.smooth_caret.snap {
@@ -1572,6 +2036,7 @@ impl TextField {
         }
     }
 
+    /// Verifies unchanged source/glyph regions across the actual range replacement.
     fn range_runs_match(
         old: &GlyphRun,
         new: &GlyphRun,
@@ -1583,6 +2048,8 @@ impl TextField {
         let a = range.old.start;
         let b = range.old.end;
         let c = range.new.end;
+
+        // The replacement must preserve source association, face evidence, and a real viewport.
         if range.new.start != a
             || a > b
             || b > old.text.len()
@@ -1603,6 +2070,7 @@ impl TextField {
         {
             return None;
         }
+
         match range.kind {
             CaretRangeKind::Paste if a == b && c > a => {}
             CaretRangeKind::WordDelete | CaretRangeKind::SelectionDelete if c == a && b > a => {
@@ -1610,9 +2078,11 @@ impl TextField {
             }
             _ => return None,
         }
+
         fn join(run: &GlyphRun, byte: usize) -> Option<f32> {
             let mut end = 0;
             let mut previous_x = 0.0;
+
             for cluster in &run.clusters {
                 if cluster.source.start != end
                     || cluster.source.end <= end
@@ -1626,12 +2096,15 @@ impl TextField {
                 {
                     return None;
                 }
+
                 end = cluster.source.end;
                 previous_x = cluster.x_end;
             }
+
             if end != run.text.len() || !run.width.is_finite() || previous_x > run.width {
                 return None;
             }
+
             if byte == run.text.len() {
                 Some(run.width)
             } else {
@@ -1640,6 +2113,7 @@ impl TextField {
                 found.next().is_none().then_some(x)
             }
         }
+
         let old_left = join(old, a)?;
         let old_right = join(old, b)?;
         let new_left = join(new, a)?;
@@ -1647,6 +2121,7 @@ impl TextField {
         if old_left != new_left {
             return None;
         }
+
         let extent = match range.kind {
             CaretRangeKind::Paste => new_right - new_left,
             _ => old_right - old_left,
@@ -1654,6 +2129,8 @@ impl TextField {
         if !extent.is_finite() || extent <= 0.0 {
             return None;
         }
+
+        // Both unchanged sides must retain their actual source-qualified glyph identity.
         let old_sources = crate::core::text_engine::glyph_source_ranges(old, shaper, scale)?;
         let new_sources = crate::core::text_engine::glyph_source_ranges(new, shaper, scale)?;
         for suffix in [false, true] {
@@ -1686,19 +2163,23 @@ impl TextField {
                 }
             }
         }
+
         Some((if range.kind == CaretRangeKind::Paste { old_left } else { old_right }, new_right))
     }
 
+    /// Stages or coalesces one source-associated range edit using current complete shapes.
     fn record_range_boundary(&mut self, before: &EditSnapshot, origin: Option<SmoothCaretDestination>, kind: CaretRangeKind, text_engine: &mut dyn TextEngine) {
         let qualified = origin.zip(self.range_destination()).filter(|_| !self.smooth_caret.snap);
         let Some((origin, destination)) = qualified else {
             self.snap_smooth_caret();
             return;
         };
+
         if self.has_active_selection() {
             self.snap_smooth_caret();
             return;
         }
+
         let a = match kind {
             CaretRangeKind::WordDelete => destination.cursor,
             CaretRangeKind::SelectionDelete => before.selection_anchor.min(before.selection_head),
@@ -1715,22 +2196,27 @@ impl TextField {
             self.snap_smooth_caret();
             return;
         }
+
         let direction = if kind == CaretRangeKind::Paste { CaretBoundaryKind::Reveal } else { CaretBoundaryKind::Conceal };
         let existing = self.smooth_caret.boundary.as_ref();
+
         let mut range = CaretRange { kind, old: a..b, new: a..c };
         let (source, static_origin) = if let Some(boundary) = existing {
             let Some(previous) = boundary.range.as_ref() else {
                 self.snap_smooth_caret();
                 return;
             };
+
             if previous.kind != kind || kind == CaretRangeKind::SelectionDelete || boundary.destination != origin || boundary.kind != direction {
                 self.snap_smooth_caret();
                 return;
             }
+
             let Some(source) = boundary.old_source.as_deref() else {
                 self.snap_smooth_caret();
                 return;
             };
+
             match kind {
                 CaretRangeKind::WordDelete if b == previous.new.end => {
                     range.old.end = previous.old.end;
@@ -1744,18 +2230,22 @@ impl TextField {
                     return;
                 }
             }
+
             (source, self.smooth_caret.projection.or(self.smooth_caret.range_origin))
         } else {
             (before.text.as_str(), self.smooth_caret.range_origin)
         };
+
         let Some(static_origin) = static_origin else {
             self.snap_smooth_caret();
             return;
         };
+
         if existing.is_none() && (self.smooth_caret.handle.is_some() || static_origin.destination != origin || static_origin.x != origin.x) {
             self.snap_smooth_caret();
             return;
         }
+
         let old_run = text_engine.shape(source, self.state.layout_cache.font_size());
         let new_run = text_engine.shape(self.state.document.text(), self.state.layout_cache.font_size());
         let viewport_width = static_origin.space.geometry.rect.width - 2.0 * self.padding_x - static_origin.space.leading_width;
@@ -1764,14 +2254,17 @@ impl TextField {
             self.record_general_boundary(before, origin, destination, direction, Some(range.clone()), range.old, range.new, &old_run, &new_run, text_engine);
             return;
         };
+
         if existing.is_some_and(|b| b.general.is_some()) {
             self.record_general_boundary(before, origin, destination, direction, Some(range.clone()), range.old, range.new, &old_run, &new_run, text_engine);
             return;
         }
+
         if new_join != destination.x || (existing.is_none() && old_join != origin.x) {
             self.snap_smooth_caret();
             return;
         }
+
         let binding = new_run.binding.as_ref().unwrap().clone();
         if let Some(boundary) = self.smooth_caret.boundary.as_mut() {
             if !boundary.pending {
@@ -1795,19 +2288,23 @@ impl TextField {
                 general: None,
             });
         }
+
         self.smooth_caret.pending = None;
     }
 
+    /// Converts finite remaining logical travel to the existing 100–220 ms range duration.
     fn range_duration(from: f32, target: f32) -> Option<f32> {
         let distance = (target - from).abs();
         if !distance.is_finite() || distance == 0.0 {
             return None;
         }
+
         // P8 measures remaining logical travel from the current Timeline sample.
         // Saturate before multiplication to preserve the finite upper bound.
         Some((80.0 + 1.25 * distance.min(112.0)).clamp(100.0, 220.0) / 1000.0)
     }
 
+    /// Builds one contextual edit origin and checks any retarget against displayed geometry.
     #[allow(clippy::too_many_arguments)]
     fn record_general_boundary(
         &mut self,
@@ -1826,10 +2323,13 @@ impl TextField {
             self.snap_smooth_caret();
             return;
         };
+
+        // A new origin cannot inherit an unrelated in-flight presentation sample.
         if self.smooth_caret.boundary.is_none() && (self.smooth_caret.handle.is_some() || presentation.destination != origin || presentation.x != origin.x) {
             self.snap_smooth_caret();
             return;
         }
+
         let plan = edit_projection::Projection::build(
             old_run,
             new_run,
@@ -1849,9 +2349,12 @@ impl TextField {
                 return;
             }
         };
+
         let Some(binding) = new_run.binding.as_ref() else {
             return;
         };
+
+        // A retarget must preserve the prior displayed intervals, not just total advance.
         if let Some(previous) = self.smooth_caret.boundary.as_ref().filter(|_| self.smooth_caret.handle.is_some()) {
             let before_run = text_engine.shape(&before.text, self.state.layout_cache.font_size());
             let (removed_before, inserted_before) = previous.range.as_ref().map_or_else(
@@ -1878,6 +2381,7 @@ impl TextField {
                 return;
             }
         }
+
         let previous = self.smooth_caret.boundary.take();
         let source_caret_x = previous.as_ref().map_or(origin.x, |b| b.source_caret_x);
         let source_revision = previous.as_ref().map_or(origin.revision, |b| b.source_revision);
@@ -1892,6 +2396,7 @@ impl TextField {
             .as_ref()
             .is_some_and(|b| b.general.as_ref().map_or(true, |g| b.pending && g.sample_is_caret));
         let old_source = previous.and_then(|mut b| b.old_source.take()).unwrap_or_else(|| before.text.clone());
+
         self.smooth_caret.boundary = Some(CaretBoundary {
             kind,
             old_source: Some(old_source),
@@ -1918,6 +2423,7 @@ impl TextField {
         self.smooth_caret.projection_refusal = None;
     }
 
+    /// Samples contextual edit presentation through the current Timeline and finite source geometry.
     fn update_general_boundary(
         &mut self,
         cx: &mut UpdateContext,
@@ -1935,6 +2441,7 @@ impl TextField {
         let previous_progress = general.progress;
         let mut progress = general.progress;
         let mut complete = false;
+
         if compatible {
             if general.sample_is_caret && self.smooth_caret.handle.is_none() {
                 progress = old.map_or(f32::NAN, |p| p.x);
@@ -1981,6 +2488,7 @@ impl TextField {
                 }
             }
         }
+
         let active =
             compatible && !boundary.pending && !complete && progress.is_finite() && (0.0..1.0).contains(&progress) && self.smooth_caret.handle.is_some();
         let x = if active {
@@ -1990,22 +2498,26 @@ impl TextField {
             // revision with the retired descriptor's old logical endpoint.
             destination.map_or(boundary.destination.x, |current| current.x)
         };
+
         if active {
             boundary.general.as_mut().unwrap().progress = progress;
             self.smooth_caret.boundary = Some(boundary);
         } else if let Some(handle) = self.smooth_caret.handle.take() {
             cx.cancel_animation(handle);
         }
+
         self.smooth_caret.snap = false;
         self.smooth_caret.pending = None;
         self.smooth_caret.projection = destination
             .zip(space)
             .map(|(destination, space)| SmoothCaretProjection { destination, space, x });
+
         if was_pending || !active || previous_progress != progress || old.map(|p| p.x) != Some(x) {
             cx.invalidate_paint();
         }
     }
 
+    /// Reconciles simple or range boundary intent, delegating contextual cases to their owner.
     fn update_caret_boundary(
         &mut self,
         cx: &mut UpdateContext,
@@ -2018,6 +2530,7 @@ impl TextField {
             self.update_general_boundary(cx, boundary, destination, space, old);
             return;
         }
+
         let expected_origin = if boundary.pending { boundary.origin } else { boundary.destination };
         let compatible = !self.smooth_caret.snap
             && destination == Some(boundary.destination)
@@ -2030,10 +2543,12 @@ impl TextField {
                 .zip(space)
                 .is_some_and(|(old, space)| old.space == space && old.destination == expected_origin)
             && boundary.source_revision <= boundary.destination.revision;
+
         let pending = boundary.pending;
         let mut x = destination.map(|d| d.x);
         let mut sampled = old.map(|p| p.x);
         let mut complete = false;
+
         if compatible {
             if let Some(handle) = self.smooth_caret.handle {
                 sampled = match cx.sample_animation::<f32>(handle) {
@@ -2046,12 +2561,14 @@ impl TextField {
                     _ => None,
                 };
             }
+
             if let Some(from) = sampled {
                 let target = boundary.destination.x;
                 let directed = match boundary.kind {
                     CaretBoundaryKind::Reveal => from <= target,
                     CaretBoundaryKind::Conceal => from >= target,
                 };
+
                 if directed && pending && from != target {
                     if let Some(handle) = self.smooth_caret.handle.take() {
                         cx.cancel_animation(handle);
@@ -2071,22 +2588,26 @@ impl TextField {
                 }
             }
         }
+
         if self.smooth_caret.boundary.is_none() {
             if let Some(handle) = self.smooth_caret.handle.take() {
                 cx.cancel_animation(handle);
             }
         }
+
         self.smooth_caret.snap = false;
         self.smooth_caret.pending = None;
         self.smooth_caret.projection = destination
             .zip(space)
             .zip(x)
             .map(|((destination, space), x)| SmoothCaretProjection { destination, space, x });
+
         if pending || self.smooth_caret.boundary.is_none() || old.map(|p| p.x) != self.smooth_caret.projection.map(|p| p.x) {
             cx.invalidate_paint();
         }
     }
 
+    /// Paints complete old/current runs through qualified clips without changing editor state.
     fn paint_caret_boundary(
         &self,
         cx: &mut PaintContext,
@@ -2098,21 +2619,27 @@ impl TextField {
         caret_color: Color,
         text_layer: crate::core::paint::ZIndex,
     ) -> bool {
+        // Only the current ordinary-text owner and its settled transition may supply this draw.
         if self.config.is_password {
             return false;
         }
+
         if self.composite_role && cx.composite_delegation() != self.composite_delegation {
             return false;
         }
+
         let Some(boundary) = self.smooth_caret.boundary.as_ref() else {
             return false;
         };
+
         let Some(projection) = self.smooth_caret.projection else {
             return false;
         };
+
         if !self.motion_eligible(cx.appearance_facts()) {
             return false;
         }
+
         if self.smooth_caret.snap
             || boundary.pending
             || (if boundary.range.is_some() { self.range_destination() } else { self.caret_boundary_origin() }) != Some(boundary.destination)
@@ -2120,6 +2647,7 @@ impl TextField {
         {
             return false;
         }
+
         let Some(geometry) = cx.own_presentation_geometry() else {
             return false;
         };
@@ -2127,6 +2655,8 @@ impl TextField {
         if geometry.rect != rect || space != Some(projection.space) {
             return false;
         }
+
+        // Complete current shaping must still agree with the canonical cache and bound metrics.
         let current = cx.text_engine.shape(self.state.document.text(), font_size);
         if !self.state.layout_cache.matches_single_run(&current)
             || current.binding.as_ref() != Some(&boundary.binding)
@@ -2135,6 +2665,7 @@ impl TextField {
         {
             return false;
         }
+
         let old = boundary.old_source.as_deref().map(|source| cx.text_engine.shape(source, font_size));
         if let Some(general) = boundary.general.as_ref() {
             let Some(old) = old.as_ref() else {
@@ -2145,16 +2676,19 @@ impl TextField {
             else {
                 return false;
             };
+
             let text_x = viewport.x - self.state.scroll_x;
             let Ok(fragments) = plan.fragments(general.progress, (viewport.x - text_x)..(viewport.right() - text_x)) else {
                 return false;
             };
+
             for fragment in fragments {
                 let left = snap_to_physical(text_x + fragment.clip.start, cx.scale_factor);
                 let right = snap_to_physical(text_x + fragment.clip.end, cx.scale_factor);
                 if right <= left {
                     continue;
                 }
+
                 cx.scene.begin_clip(RectF::new(left, viewport.y, right - left, viewport.height), None);
                 let run = match fragment.source {
                     edit_projection::Source::Old => old,
@@ -2164,6 +2698,7 @@ impl TextField {
                     .draw(run, text_x + fragment.offset, text_top_y, cx.theme.colors.typography.primary, text_layer, cx.scene);
                 cx.scene.end_clip();
             }
+
             if self.text_capture(cx) && self.blink_caret_visible.get() {
                 let edge = snap_to_physical(text_x + projection.x, cx.scale_factor);
                 let empty = cx.text_engine.shape("", font_size);
@@ -2183,12 +2718,15 @@ impl TextField {
                     cx.scene,
                 );
             }
+
             return true;
         }
+
         if let Some(range) = boundary.range.as_ref() {
             let Some(old) = old.as_ref() else {
                 return false;
             };
+
             if Self::range_runs_match(old, &current, range, cx.text_engine.shaper(), cx.scale_factor, viewport.width).map(|(_, new_join)| new_join)
                 != Some(boundary.destination.x)
             {
@@ -2197,6 +2735,8 @@ impl TextField {
         } else if boundary.kind == CaretBoundaryKind::Conceal && !old.as_ref().is_some_and(|old| Self::boundary_prefix_matches(&current, old)) {
             return false;
         }
+
+        // After qualification, clip complete runs around the one current visual boundary.
         let run = if boundary.kind == CaretBoundaryKind::Conceal { old.as_ref().unwrap() } else { &current };
         let text_width = if boundary.range.is_some() { current.width } else { boundary.destination.x };
         let text_x = if text_width <= viewport.width { viewport.x } else { viewport.x - self.state.scroll_x };
@@ -2204,11 +2744,13 @@ impl TextField {
         if !boundary_x.is_finite() || boundary_x < viewport.x || boundary_x > viewport.x + viewport.width {
             return false;
         }
+
         cx.scene
             .begin_clip(RectF::new(viewport.x, viewport.y, boundary_x - viewport.x, viewport.height), None);
         cx.text_engine
             .draw(run, text_x, text_top_y, cx.theme.colors.typography.primary, text_layer, cx.scene);
         cx.scene.end_clip();
+
         if boundary.range.is_some() {
             // The complete current suffix joins the same physical edge. This
             // changes only its draw origin; canonical layout is untouched.
@@ -2218,6 +2760,7 @@ impl TextField {
                 .draw(&current, boundary_x - boundary.destination.x, text_top_y, cx.theme.colors.typography.primary, text_layer, cx.scene);
             cx.scene.end_clip();
         }
+
         if self.text_capture(cx) && self.blink_caret_visible.get() {
             let empty = cx.text_engine.shape("", font_size);
             cx.text_engine.draw_with_backgrounds(
@@ -2236,48 +2779,59 @@ impl TextField {
                 cx.scene,
             );
         }
+
         true
     }
 
-    /// Fire the on_change callback with the current text.
+    /// Emits the current complete text after a logical user change, ending the borrow on return.
     fn fire_on_change(&mut self) {
         if let Some(cb) = &mut self.on_change {
             cb(self.state.document.text());
         }
     }
 
-    /// SPEC-HAL-101 Stage-4C: Update caret blink from raw frame time.
+    /// Refreshes blink only for an already active text owner.
     fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64, active: bool) {
         delegate::update_caret_blink(active, &self.blink_last_ms, &self.blink_caret_visible, now_ms, blink_interval_ms);
     }
 
-    /// Reset caret to visible on user activity.
-    /// Called from event handlers (NOT paint phase) - no guard needed.
+    /// Avoids restarting blink for passive hover over an inactive field.
     pub(crate) fn reset_caret_blink_on_activity(&self, cx: &EventContext) {
         if self.event_text_active(cx) {
             delegate::reset_caret_blink(&self.blink_last_ms, &self.blink_caret_visible, cx.frame_time_ms());
         }
     }
 
+    /// Builds with a silent programmatic text replacement via [`Self::set_text`].
+    ///
+    /// The UTF-8 byte cap is applied at a scalar boundary, cursor and selection move
+    /// to the end, and no input filter or user change callback runs.
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
         let text = text.into();
         self.set_text(&text);
         self
     }
 
-    /// Enable or disable SecureEntry password masking.
+    /// Builds with password masking enabled or disabled via [`Self::set_password`].
+    ///
+    /// The underlying text remains unchanged; this is presentation policy, not encryption.
     pub fn with_password(mut self, is_password: bool) -> Self {
         self.set_password(is_password);
         self
     }
 
-    /// Set the maximum text length in UTF-8 bytes.
+    /// Builds with a UTF-8 byte cap via [`Self::set_max_len_bytes`].
+    ///
+    /// An already stored value may be truncated at a scalar boundary.
     pub fn with_max_len(mut self, max_len_bytes: Option<usize>) -> Self {
         self.set_max_len_bytes(max_len_bytes);
         self
     }
 
-    /// Enable or disable SecureEntry password masking.
+    /// Changes password masking without replacing the underlying text.
+    ///
+    /// The operation snaps transient presentation and clears mask geometry. A changed
+    /// setting dirties layout; enabling masking also drops retained ordinary-text edit origins.
     pub fn set_password(&mut self, is_password: bool) {
         self.snap_smooth_caret();
         self.smooth_caret.mask_boundary = None;
@@ -2289,34 +2843,46 @@ impl TextField {
             self.smooth_caret.projection = None;
             self.smooth_caret.range_origin = None;
         }
+
         if self.config.is_password != is_password {
             self.config.is_password = is_password;
             self.layout_dirty.set(true);
         }
     }
 
-    /// Set the maximum text length in UTF-8 bytes.
+    /// Stores an optional UTF-8 byte limit and enforces it on the current text.
+    ///
+    /// When truncation is needed, the cut moves backward to a scalar boundary, the
+    /// cursor and selection collapse to the new end, and cache/layout become dirty.
+    /// This does not apply the input filter or emit a change callback, and is not a
+    /// grapheme-preserving truncation. `None` removes the configured byte cap.
     pub fn set_max_len_bytes(&mut self, max_len_bytes: Option<usize>) {
         self.config.max_len_bytes = max_len_bytes;
         self.enforce_current_text_constraints();
     }
 
+    /// Builds with an owned placeholder shown when the actual document is empty.
+    ///
+    /// The placeholder is display text, not an editable value or input event.
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.config.placeholder = Some(placeholder.into());
         self
     }
 
-    /// SPEC-HAL-319: Mutate placeholder in place (used by ConfigureWidget).
+    /// Stores an owned placeholder without changing the document or emitting callbacks.
+    ///
+    /// This setter does not itself request layout or paint invalidation.
     pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {
         self.config.placeholder = Some(placeholder.into());
     }
 
-    /// SPEC-HAL-319: Read placeholder (used by tree snapshot for diff reporting).
+    /// Borrows the configured placeholder, if one is stored.
     pub fn placeholder(&self) -> Option<&str> {
         self.config.placeholder.as_deref()
     }
 
     // Embedded hosts supply value colors while retaining ownership of their shell.
+    /// Paints this owner's input chrome, icon, full text, selection, and canonical or qualified caret.
     pub(crate) fn paint_with_value_colors(&self, cx: &mut PaintContext, rect: RectF, caret_color: Color, selection_color: Color) {
         self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530, self.text_selection_visible(cx));
 
@@ -2667,6 +3233,7 @@ impl TextField {
         self.embedded = embedded;
     }
 
+    /// Constructs the protected child directly from owned host configuration for tree installation.
     pub(crate) fn from_composite_seed(seed: crate::widgets::composite_edit_host::CompositeEditorSeed) -> Self {
         use crate::widgets::composite_edit_host::CompositeEditorFilter;
         let mut field = Self::new().with_text(seed.text).with_text_align(seed.align);
@@ -2685,6 +3252,7 @@ impl TextField {
         field
     }
 
+    /// Returns an owned editor observation for the engine's completed composite transaction.
     pub(crate) fn composite_snapshot(
         &self,
         id: crate::core::composite_text_edit::CompositeEditorId,
@@ -2701,12 +3269,14 @@ impl TextField {
         }
     }
 
+    /// Places the touch cursor from current cache geometry and invalidates its visible selection.
     fn place_touch_caret(&mut self, cx: &mut EventContext, local_x: f32) {
         if self.layout_dirty.get() {
             self.rebuild_layout_cache_now(cx.text_engine());
         }
         let x = local_x - self.padding_x - self.leading_width - self.alignment_offset() + self.state.scroll_x;
         let hit = self.hit_test_text_x(self.state.layout_cache.boundaries(), x);
+
         self.state.cursor.pos = hit;
         self.state.cursor.preferred_x = None;
         self.state.selection = Selection::at(hit);
@@ -2715,6 +3285,7 @@ impl TextField {
         cx.invalidate_paint();
     }
 
+    /// Applies only an engine-qualified operation to this concrete child/session.
     pub(crate) fn run_composite_operation(
         &mut self,
         operation: crate::core::composite_text_edit::CompositeEditOperation,
@@ -2779,24 +3350,26 @@ impl TextField {
         (Outcome::Applied, self.handle_event(cx, event, EventPhase::Target))
     }
 
+    /// Borrows the current document text, including text hidden by password masking.
+    ///
+    /// The borrow is tied to this field; it is not an owned observation or a peer editor handle.
     pub fn text(&self) -> &str {
         self.state.document.text()
     }
 
-    /// Read-only selection projection within the text owner.
+    /// Borrows this field's own directional selection.
     #[allow(dead_code, reason = "Retained read-only selection query within the text owner")]
     pub(crate) fn selection(&self) -> &Selection {
         &self.state.selection
     }
 
-    /// Read-only cursor byte position within the text owner.
+    /// Copies this field's logical cursor byte position.
     #[allow(dead_code, reason = "Retained byte-position query for the text owner")]
     pub(crate) fn cursor_pos(&self) -> usize {
         self.state.cursor.pos
     }
 
-    /// Clear text content without requiring tree context.
-    /// Preserves capture/focus state. For use by embedded hosts (e.g. TagInput).
+    /// Silently clears the owned document and collapses cursor/selection.
     pub(crate) fn clear_document(&mut self) {
         self.snap_smooth_caret();
         self.state.document.set_text("");
@@ -2806,19 +3379,27 @@ impl TextField {
         self.layout_dirty.set(true);
     }
 
-    /// Select all text in the field.
+    /// Selects the whole current document and places the cursor at its end.
+    ///
+    /// This snaps transient presentation but emits no text-change callback and does not
+    /// itself request invalidation or grant input authority.
     pub fn select_all(&mut self) {
         self.snap_smooth_caret();
         let text_len = self.state.document.text().len();
         crate::core::text_edit_delegate::select_all(&mut self.state.cursor, &mut self.state.selection, text_len);
     }
 
-    /// Replace the entire text content programmatically.
+    /// Silently replaces text after scalar-safe truncation to the configured UTF-8 byte cap.
+    ///
+    /// The cursor and selection collapse to the resulting end and cache/layout become
+    /// dirty, even for equal text. The input filter and user change callback are not
+    /// called. This operation does not promise to reset undo history or IME state.
     pub fn set_text(&mut self, text: &str) {
         let text = self.clamp_text_to_max_len(text);
         self.replace_programmatic_text(text);
     }
 
+    /// Skips an equal retained projection; public set_text deliberately does not use this shortcut.
     pub(crate) fn set_text_if_changed(&mut self, text: &str) -> bool {
         let text = self.clamp_text_to_max_len(text);
         if self.state.document.text() == text {
@@ -2828,6 +3409,7 @@ impl TextField {
         true
     }
 
+    /// Installs programmatic text, collapses to its end, and marks derived geometry stale.
     fn replace_programmatic_text(&mut self, text: &str) {
         self.snap_smooth_caret();
         self.state.document.set_text(text);
@@ -2837,6 +3419,7 @@ impl TextField {
         self.layout_dirty.set(true);
     }
 
+    /// Floors a configured byte cap to a UTF-8 scalar boundary without altering other bytes.
     fn clamp_text_to_max_len<'a>(&self, text: &'a str) -> &'a str {
         match self.config.max_len_bytes {
             Some(max_len) if text.len() > max_len => {
@@ -2847,6 +3430,7 @@ impl TextField {
         }
     }
 
+    /// Truncates only an over-limit document and dirties the resulting geometry.
     fn enforce_current_text_constraints(&mut self) {
         let Some(max_len) = self.config.max_len_bytes else {
             return;
@@ -2868,10 +3452,12 @@ impl TextField {
         self.layout_dirty.set(true);
     }
 
+    /// Measures selected UTF-8 bytes independent of anchor direction.
     fn selected_len(&self) -> usize {
         self.state.selection.anchor.abs_diff(self.state.selection.head)
     }
 
+    /// Checks replacement length arithmetic before admitting an insertion.
     fn can_insert_text(&self, text: &str) -> bool {
         self.state
             .document
@@ -2881,12 +3467,15 @@ impl TextField {
             .is_some_and(|length| length <= isize::MAX as usize && self.config.max_len_bytes.is_none_or(|max| length <= max))
     }
 
+    /// Copies current editable browser state without granting browser input authority.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn browser_text_projection(&self) -> Option<crate::core::event_router::browser_text::BrowserTextProjection> {
         use crate::core::event_router::browser_text::{BrowserTextKind, BrowserTextProjection};
+
         if !self.config.is_enabled || self.config.is_read_only {
             return None;
         }
+
         BrowserTextProjection::new(
             self.text(),
             self.state.document.version(),
@@ -2896,6 +3485,7 @@ impl TextField {
         )
     }
 
+    /// Borrows an allowed nonpassword selection for the trusted clipboard owner.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn browser_clipboard_selection(&self, cut: bool) -> Option<&str> {
         let policy = TextEditPolicy {
@@ -2908,15 +3498,18 @@ impl TextField {
         {
             return None;
         }
+
         delegate::get_selection_text(self.state.document.text(), &self.state.selection)
     }
 
+    /// Applies a browser action only under the current field's Capture and edit policy.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn handle_browser_text(&mut self, cx: &mut EventContext, action: crate::core::event_router::browser_text::BrowserTextAction) -> bool {
         use crate::core::event_router::browser_text::BrowserTextAction;
         if !self.config.is_enabled || self.config.is_read_only || cx.keyboard_mode != KeyboardAuthorityMode::Capture {
             return false;
         }
+
         match action {
             BrowserTextAction::Cut => {
                 if self.browser_clipboard_selection(true).is_none() {
@@ -2938,6 +3531,7 @@ impl TextField {
                 if self.state.is_composing() || !self.text().is_char_boundary(anchor) || !self.text().is_char_boundary(head) {
                     return false;
                 }
+
                 self.snap_smooth_caret();
                 self.state.selection = Selection { anchor, head };
                 self.state.cursor.pos = head;
@@ -2954,12 +3548,14 @@ impl TextField {
                 {
                     return false;
                 }
+
                 let previous = self.state.selection.clone();
                 self.state.selection = Selection { anchor: start, head: end };
                 if !self.can_insert_text(&text) {
                     self.state.selection = previous;
                     return false;
                 }
+
                 self.state.cursor.pos = end;
                 self.handle_event(
                     cx,
@@ -2973,17 +3569,22 @@ impl TextField {
         }
     }
 
+    /// Captures exact revision, directional selection, and remaining-byte facts for trusted paste.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn browser_paste_state(&self) -> Result<BrowserPasteState, BrowserPasteRefusal> {
+        // Trusted paste needs current writable, noncomposing editor state.
         if !self.config.is_enabled {
             return Err(BrowserPasteRefusal::Disabled);
         }
+
         if self.config.is_read_only {
             return Err(BrowserPasteRefusal::ReadOnly);
         }
+
         if self.state.is_composing() {
             return Err(BrowserPasteRefusal::CompositionActive);
         }
+
         let document = self.state.document.text();
         if [self.state.cursor.pos, self.state.selection.anchor, self.state.selection.head]
             .into_iter()
@@ -2991,6 +3592,7 @@ impl TextField {
         {
             return Err(BrowserPasteRefusal::InvalidState);
         }
+
         let selected_bytes = self.selected_len();
         let retained = document.len().checked_sub(selected_bytes).ok_or(BrowserPasteRefusal::InvalidState)?;
         let remaining_bytes = self
@@ -2998,6 +3600,7 @@ impl TextField {
             .max_len_bytes
             .map(|max| max.checked_sub(retained).ok_or(BrowserPasteRefusal::InvalidState))
             .transpose()?;
+
         Ok(BrowserPasteState {
             revision: self.state.document.version(),
             cursor: self.state.cursor.pos,
@@ -3011,11 +3614,13 @@ impl TextField {
         })
     }
 
+    /// Revalidates the original paste source before one ordinary clipboard transaction.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn apply_browser_paste(&mut self, cx: &mut EventContext, source: BrowserPasteState, text: String) -> Result<(), BrowserPasteRefusal> {
         if cx.keyboard_mode != KeyboardAuthorityMode::Capture || self.browser_paste_state()? != source {
             return Err(BrowserPasteRefusal::StaleSource);
         }
+
         // Same P7/P8 admission as the existing Paste command; no synthetic Key/Text.
         let range = (!self.has_active_selection() && !self.smooth_caret.snap && self.range_destination().is_some()).then_some(CaretRangeKind::Paste);
         if self.apply_clipboard_text(cx, text, range) {
@@ -3025,7 +3630,7 @@ impl TextField {
         }
     }
 
-    /// Complete the Cut after the clipboard transport has accepted the selection.
+    /// Applies a cut only after clipboard transfer succeeded, then records one user transaction.
     fn apply_cut(&mut self, cx: &mut EventContext, range_event: Option<CaretRangeKind>) {
         let before = self.capture_snapshot();
         let timestamp = cx.frame_time_ms();
@@ -3037,6 +3642,7 @@ impl TextField {
         let boundaries = self.state.layout_cache.boundaries();
         delegate::perform_cut(self.state.document.content_mut(), &mut self.state.selection, &mut self.state.cursor, boundaries);
         self.state.document.mark_modified();
+
         self.layout_dirty.set(true);
         self.state.layout_cache.mark_stale();
         self.rebuild_layout_cache_now(cx.text_engine());
@@ -3045,13 +3651,14 @@ impl TextField {
         } else {
             self.snap_smooth_caret();
         }
+
         self.record_edit(before, EditKind::Cut, timestamp);
         cx.invalidate_layout();
         self.reset_caret_blink(cx);
         self.fire_on_change();
     }
 
-    /// Shared native/browser Paste transaction. Transport never owns editing/history.
+    /// Applies a clipboard payload under existing normalization and size policy.
     fn apply_clipboard_text(&mut self, cx: &mut EventContext, clipboard_text: String, range_event: Option<CaretRangeKind>) -> bool {
         let paste_text = if self.editing_policy.normalize_paste_newlines {
             delegate::normalize_paste_newlines(clipboard_text)
@@ -3064,6 +3671,7 @@ impl TextField {
         }
         let before = self.capture_snapshot();
         let timestamp = cx.frame_time_ms();
+
         // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read.
         if self.layout_dirty.get() {
             self.rebuild_layout_cache_now(cx.text_engine());
@@ -3091,7 +3699,7 @@ impl TextField {
     // Text editing helpers (Stage 1: minimal changes for compilation)
     // =========================================================================
 
-    /// Reset caret blink to visible
+    /// Restarts visual blink using the existing framework frame time.
     fn reset_caret_blink(&self, cx: &EventContext) {
         delegate::reset_caret_blink(&self.blink_last_ms, &self.blink_caret_visible, cx.frame_time_ms());
     }
@@ -3100,22 +3708,17 @@ impl TextField {
     // SPEC-HAL-055: Undo/Redo helpers
     // =========================================================================
 
-    /// Capture current state as an EditSnapshot for undo/redo.
+    /// Copies the current editor data before a logical history transaction.
     fn capture_snapshot(&self) -> EditSnapshot {
         delegate::capture_snapshot(self.state.document.text(), &self.state.cursor, &self.state.selection)
     }
 
-    /// Record an edit in undo history.
-    ///
-    /// Call this AFTER the mutation is complete, passing the before snapshot.
+    /// Records the before/after editor snapshots under the existing history owner.
     fn record_edit(&mut self, before: EditSnapshot, kind: EditKind, timestamp_ms: u64) {
         delegate::record_edit(&mut self.state.undo_history, self.state.document.text(), &self.state.cursor, &self.state.selection, before, kind, timestamp_ms);
     }
 
-    /// Perform undo operation.
-    ///
-    /// Returns true if undo was performed, false if nothing to undo.
-    /// SPEC-HAL-055 Stage 1.1: Clears any active IME composition.
+    /// Restores one undo transaction, retires old composition, and emits only a changed document.
     fn perform_undo(&mut self, cx: &mut EventContext) -> bool {
         let performed = delegate::perform_undo(
             &mut self.state.ime_pre_composition_snapshot,
@@ -3135,13 +3738,11 @@ impl TextField {
             self.reset_caret_blink(cx);
             self.fire_on_change();
         }
+
         performed
     }
 
-    /// Perform redo operation.
-    ///
-    /// Returns true if redo was performed, false if nothing to redo.
-    /// SPEC-HAL-055 Stage 1.1: Clears any active IME composition.
+    /// Restores one redo transaction with the same owned history and notification boundary.
     fn perform_redo(&mut self, cx: &mut EventContext) -> bool {
         let performed = delegate::perform_redo(
             &mut self.state.ime_pre_composition_snapshot,
@@ -3161,6 +3762,7 @@ impl TextField {
             self.reset_caret_blink(cx);
             self.fire_on_change();
         }
+
         performed
     }
 
@@ -3173,11 +3775,12 @@ impl TextField {
     /// SPEC-HAL-109 Stage F: Used when editing_policy.single_line is true.
     const SINGLE_LINE_LAYOUT_WIDTH: f32 = 100_000.0;
 
-    /// Get layout width based on editing policy.
+    /// Chooses the existing large single-line shaping width independently of the visible viewport.
     fn layout_width_for_policy(&self, constrained_width: f32) -> f32 {
         if self.editing_policy.single_line { Self::SINGLE_LINE_LAYOUT_WIDTH } else { constrained_width }
     }
 
+    /// Counts visual password slots from current legal editing boundaries.
     fn password_cluster_count(&self) -> usize {
         if self.state.document.is_empty() {
             return 0;
@@ -3185,6 +3788,7 @@ impl TextField {
         self.state.layout_cache.boundaries().len().saturating_sub(1)
     }
 
+    /// Maps a logical byte position to its nearest preceding mask slot.
     fn password_mask_index_for_byte(&self, byte_idx: usize) -> usize {
         let boundaries = self.state.layout_cache.boundaries();
         let cluster_count = boundaries.len().saturating_sub(1);
@@ -3201,10 +3805,12 @@ impl TextField {
         cluster_count
     }
 
+    /// Converts a source byte offset to uniform mask-slot x without exposing source glyphs.
     fn password_x_for_byte(&self, byte_idx: usize) -> f32 {
         self.password_mask_index_for_byte(byte_idx) as f32 * self.password_mask_advance.get()
     }
 
+    /// Maps a mask slot hit back to an actual source boundary.
     fn password_hit_test_x(&self, x_logical: f32) -> usize {
         let boundaries = self.state.layout_cache.boundaries();
         let cluster_count = boundaries.len().saturating_sub(1);
@@ -3214,12 +3820,14 @@ impl TextField {
         }
 
         let index = ((x_logical / mask_advance) + 0.5).floor().clamp(0.0, cluster_count as f32) as usize;
+
         boundaries
             .get(index)
             .map(|boundary| boundary.byte_start)
             .unwrap_or_else(|| self.state.document.len())
     }
 
+    /// Uses uniform mask geometry or the shared actual text hit-test owner.
     fn hit_test_text_x(&self, boundaries: &[ClusterBoundary], x_logical: f32) -> usize {
         if self.config.is_password {
             self.password_hit_test_x(x_logical)
@@ -3228,6 +3836,7 @@ impl TextField {
         }
     }
 
+    /// Selects the entire password value or the actual word under an ordinary-text hit.
     fn double_click_selection(&self, boundaries: &[ClusterBoundary], text: &str, hit_pos: usize) -> WordBoundary {
         if self.config.is_password {
             WordBoundary { start: 0, end: text.len() }
@@ -3236,6 +3845,7 @@ impl TextField {
         }
     }
 
+    /// Normalizes a valid mask advance to a constant whole physical-pixel slot.
     fn password_mask_advance_for_scale(natural_advance: f32, scale: f32) -> f32 {
         if !natural_advance.is_finite() || natural_advance <= 0.0 || !scale.is_finite() || scale <= 0.0 {
             return natural_advance;
@@ -3244,7 +3854,7 @@ impl TextField {
         (natural_advance * scale).round().max(1.0) / scale
     }
 
-    /// SPEC-HAL-107: Get caret x_logical from boundaries (no shaping)
+    /// Resolves cursor x from current boundaries, with the existing end fallback.
     fn caret_x_from_boundaries(&self, caret_idx: usize) -> f32 {
         if self.config.is_password {
             return self.password_x_for_byte(caret_idx);
@@ -3261,7 +3871,7 @@ impl TextField {
         boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
     }
 
-    /// Get x_logical for selection start edge (left edge of first selected cluster).
+    /// Resolves the lower selection endpoint from current geometry.
     fn x_for_selection_start(&self, byte_idx: usize) -> f32 {
         if self.config.is_password {
             return self.password_x_for_byte(byte_idx);
@@ -3273,18 +3883,19 @@ impl TextField {
                 return b.x_logical;
             }
         }
+
         // Fallback: sentinel
         boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
     }
 
-    /// Get x_logical for selection end edge (right edge of last selected cluster).
-    /// Returns the NEXT boundary's x_logical to include full glyph width.
+    /// Resolves the upper selection edge using the current boundary's following slot.
     fn x_for_selection_end(&self, byte_idx: usize) -> f32 {
         if self.config.is_password {
             return self.password_x_for_byte(byte_idx);
         }
 
         let boundaries = self.state.layout_cache.boundaries();
+
         // Find the boundary at byte_idx, then return the next boundary's x_logical
         for (i, b) in boundaries.iter().enumerate() {
             if b.byte_start == byte_idx {
@@ -3300,20 +3911,19 @@ impl TextField {
         boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
     }
 
-    /// SPEC-HAL-107: Get total text width from boundaries (sentinel's x_logical)
+    /// Returns complete content advance from mask slots or the end sentinel.
     fn text_width_from_boundaries(&self) -> f32 {
         if self.config.is_password {
             return self.password_cluster_count() as f32 * self.password_mask_advance.get();
         }
 
         let boundaries = self.state.layout_cache.boundaries();
+
         // Sentinel is the last boundary on line 0 - its x_logical is the line width
         boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
     }
 
-    /// Compute the x offset from text_viewport.x to the aligned text start.
-    /// Returns 0.0 for Left, centering offset for Center, right offset for Right.
-    /// When text overflows the viewport, returns 0.0 (scroll takes over).
+    /// Aligns fitting text inside the cached viewport without recentering overflow.
     fn alignment_offset(&self) -> f32 {
         if self.text_align == TextAlign::Left {
             return 0.0;
@@ -3338,23 +3948,22 @@ impl TextField {
     // Focus target helpers (SPEC-HAL-109 Stage H.1)
     // =========================================================================
 
-    /// Caret X position in content coordinates (INV-H.FOCUS1).
+    /// Returns the logical caret x from the current cached boundaries.
     fn caret_content_x(&self) -> f32 {
         self.caret_x_from_boundaries(self.state.cursor.pos)
     }
 
-    /// Selection head X position in content coordinates (INV-H.FOCUS1).
+    /// Resolves the directional selection head as the scroll/reveal focus target.
     fn selection_head_content_x(&self) -> f32 {
         self.caret_x_from_boundaries(self.state.selection.head)
     }
 
-    /// Determine if selection is active (anchor != head).
+    /// Tests logical selection without normalizing its direction.
     fn has_active_selection(&self) -> bool {
         self.state.selection.anchor != self.state.selection.head
     }
 
-    /// Unified focus target X position in content coordinates.
-    /// INV-H.FOCUS1: Single source of horizontal focus tracking.
+    /// Returns the selection head's logical x when selected, otherwise the cursor's logical x.
     fn focus_target_content_x(&self) -> f32 {
         if self.has_active_selection() { self.selection_head_content_x() } else { self.caret_content_x() }
     }
@@ -3363,11 +3972,9 @@ impl TextField {
     // Horizontal scroll visibility (SPEC-HAL-101 section 7)
     // =========================================================================
 
-    /// Ensure focus target is visible within text viewport.
-    /// SPEC-HAL-107: Uses boundary lookup instead of prefix-shaping.
-    /// SPEC-HAL-101 section 7: Scroll extent includes the trailing caret footprint.
-    /// SPEC-HAL-141: Takes &mut self - called from layout/event phase only, not paint.
+    /// Settles horizontal reveal with finite viewport bounds and preserves an already visible target.
     fn ensure_focus_visible(&mut self, text_viewport: RectF, caret_margin: f32) {
+        // Reveal uses the real viewport and leaves already-visible logical targets stationary.
         let viewport_width = text_viewport.width;
 
         let target_w = self.state.layout_cache.caret_thickness();
@@ -3377,6 +3984,7 @@ impl TextField {
             self.state.layout_cache.content_width()
         };
         let max_scroll = (content_width - viewport_width).max(0.0);
+
         self.state.scroll_x = self.state.scroll_x.clamp(0.0, max_scroll);
 
         // Tight alignment may allocate less than one caret, including zero.
@@ -3448,8 +4056,7 @@ impl TextField {
         }
     }
 
-    /// Compute caret X position with scroll offset applied
-    /// SPEC-HAL-107: Uses boundary lookup instead of prefix-shaping.
+    /// Places the cached caret in the supplied viewport and subtracts the settled scroll offset.
     #[allow(dead_code, reason = "Retained scroll-adjusted caret geometry query")]
     fn caret_x_scrolled(&self, caret_idx: usize, text_viewport: RectF) -> f32 {
         let text_start_x = text_viewport.x;
@@ -3457,7 +4064,7 @@ impl TextField {
         caret_x_raw - self.state.scroll_x
     }
 
-    /// Compute text viewport rect from widget rect and padding
+    /// Computes the text viewport after theme padding and any fitted leading icon.
     fn text_viewport(&self, rect: RectF, padding_x: f32, padding_y: f32) -> RectF {
         let width = rect.width - padding_x * 2.0 - self.leading_width;
         RectF::new(
@@ -3476,16 +4083,7 @@ impl TextField {
     // INV-TEXT-GEOM-PHASE: Synchronous Cache Rebuild
     // =========================================================================
 
-    /// Synchronously rebuild layout cache.
-    ///
-    /// INV-TEXT-GEOM-PHASE: Use this when geometry must be read after mutation
-    /// in the same handler. Requires text_engine access.
-    ///
-    /// Pattern:
-    /// 1. Perform mutation
-    /// 2. mark_stale()
-    /// 3. rebuild_layout_cache_now()
-    /// 4. Read geometry
+    /// Synchronously refreshes stale editing geometry before an input-time geometry read.
     fn rebuild_layout_cache_now(&mut self, text_engine: &mut dyn crate::core::text_engine::TextEngine) {
         let doc = &self.state.document;
         let doc_version = doc.version();
@@ -3494,23 +4092,17 @@ impl TextField {
         self.layout_dirty.set(false);
     }
 
-    /// Public hook for hosts (e.g. ComboBox) that mutate or replace the
-    /// embedded TextField during event handling — `set_text()` or rebuilding
-    /// the TextField marks the cache stale, but the framework's next layout
-    /// pass may not run before paint. Call this from the event handler with
-    /// the width paint will use (typically the host's cached content width)
-    /// so the next paint reads a fresh cache instead of tripping
-    /// `assert_fresh`.
+    /// Rebuilds this field's own editing cache and font metrics using a supplied engine.
     ///
-    /// `font_size` is needed to populate `ascent`/`descent` so paint can
-    /// compute the correct text baseline before the next `layout()` pass
-    /// runs — without this, a freshly-replaced TextField's metrics are 0
-    /// and text renders shifted/clipped.
+    /// The ordinary single-line policy uses a fixed 100,000 logical-unit shaping width,
+    /// independent of the visible viewport. This prepares geometry; it does not apply
+    /// edits, settle handoffs, or authorize borrowing a composite peer's editor.
     pub fn rebuild_layout_cache(&mut self, layout_width: f32, font_size: f32, text_engine: &mut dyn crate::core::text_engine::TextEngine) {
         self.last_layout_width = self.layout_width_for_policy(layout_width);
         let metrics = text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
+
         let doc = &self.state.document;
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;
@@ -3520,6 +4112,7 @@ impl TextField {
     }
 }
 
+/// Returns the greatest scalar boundary not exceeding the requested byte cap.
 fn utf8_floor_boundary(text: &str, max_len: usize) -> usize {
     if max_len >= text.len() {
         return text.len();
@@ -3533,6 +4126,7 @@ fn utf8_floor_boundary(text: &str, max_len: usize) -> usize {
         }
         end = next;
     }
+
     end
 }
 
@@ -3631,12 +4225,12 @@ mod config_enforcement_tests {
     }
 }
 
-/// The ordinary TextField surface, also used by tree-owned numeric editor hosts.
-/// This paints chrome only; callers retain geometry and Focus/Capture authority.
+/// Paints theme input chrome with its ordinary outer-ring allowance.
 pub(crate) fn paint_input_surface(cx: &mut PaintContext, rect: RectF, style: &crate::core::theme::InputChrome, emphasized: bool) {
     paint_input_surface_impl(cx, rect, style, emphasized, None, false, None);
 }
 
+/// Paints the same theme chrome while constraining the outer ring to the supplied bounds.
 pub(crate) fn paint_bounded_input_surface(
     cx: &mut PaintContext,
     rect: RectF,
@@ -3647,6 +4241,7 @@ pub(crate) fn paint_bounded_input_surface(
     paint_input_surface_impl(cx, rect, style, emphasized, None, true, recipe)
 }
 
+/// Realizes input chrome and returns its actual face rectangle and radius.
 pub(super) fn paint_input_surface_impl(
     cx: &mut PaintContext,
     rect: RectF,
@@ -3665,6 +4260,7 @@ pub(super) fn paint_input_surface_impl(
     let bb = snap_to_physical(rect.bottom(), scale);
     let bw = br - bx;
     let bh = bb - by;
+
     if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
         cx.scene
             .push_rect(RectF::new(bx, by, bw, bh), chrome.fill.unwrap_or(cx.theme.colors.surfaces.content), LAYER_CONTENT + 2, None);
@@ -3676,6 +4272,7 @@ pub(super) fn paint_input_surface_impl(
             .chrome_radius(ControlChromeCategory::RecessedEditable, cx.theme.geometry.text_field.radius, false)
     });
     let radius = if bound_radius { radius.clamp(0.0, bw.min(bh).max(0.0) * 0.5) } else { radius };
+
     let shell_layer = LAYER_CONTENT + u32::from(recipe.is_some());
     if recipe.is_some() {
         let (offset, blur, color) = cx.theme.control_contact_shadow();
@@ -3718,7 +4315,7 @@ pub(super) fn paint_input_surface_impl(
     (face, (radius - inset).max(0.0))
 }
 
-/// Selected standalone chrome only; shared numeric/composite chrome stays intact.
+/// Realizes an explicitly selected input appearance without changing the text owner's geometry.
 fn paint_selected_input_surface(
     cx: &mut PaintContext,
     rect: RectF,
@@ -3728,6 +4325,7 @@ fn paint_selected_input_surface(
     hovered: bool,
 ) {
     let scale = cx.scale_factor;
+
     let bx = snap_to_physical(rect.x, scale);
     let by = snap_to_physical(rect.y, scale);
     let br = snap_to_physical(rect.right(), scale);
@@ -3771,21 +4369,31 @@ fn paint_selected_input_surface(
 }
 
 impl Default for TextField {
+    /// Creates the same empty standalone field as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl WidgetDowncast for TextField {
+    /// Exposes this concrete widget for immutable type inspection.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this concrete widget for a scoped mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for TextField {
+    /// Measures or arranges the field and refreshes its own text geometry.
+    ///
+    /// Measure-only traversal returns the constrained default size. Arrangement consumes
+    /// any staged focus initialization, synchronizes theme metrics and icon reservation,
+    /// rebuilds stale text geometry, and keeps the logical focus target visible. Handoff
+    /// publication belongs to the earlier tree-owned cut, not this Layout method.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Scoped intrinsic measurement must not consume editing/focus initialization.
         if !self.embedded && cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
@@ -3920,6 +4528,10 @@ impl Widget for TextField {
         LayoutResult::fit(Size::new(width, height))
     }
 
+    /// Paints the input surface and this field's current text, selection, and caret.
+    ///
+    /// Only source- and geometry-qualified transient projection can replace canonical
+    /// current output; painting does not perform a logical edit or advance the Timeline.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let style = cx.theme.input_chrome(ControlChromeState::Idle);
         let caret = if self.embedded && !self.composite_input_palette {
@@ -3930,6 +4542,11 @@ impl Widget for TextField {
         self.paint_with_value_colors(cx, rect, caret, style.selection);
     }
 
+    /// Handles target-phase pointer and Capture-qualified editing input.
+    ///
+    /// Shared editing operations own text/cursor/selection changes. Qualified user edits
+    /// update history and notifications immediately; transient intent is reconciled later
+    /// by ordinary Update. Framework Focus, Capture, and composite routing remain authoritative.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
@@ -4060,6 +4677,7 @@ impl Widget for TextField {
                             if self.layout_dirty.get() {
                                 self.rebuild_layout_cache_now(cx.text_engine());
                             }
+
                             let boundaries = self.state.layout_cache.boundaries();
                             let scroll_x = self.state.scroll_x;
                             let align_offset = self.alignment_offset();
@@ -4081,6 +4699,7 @@ impl Widget for TextField {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         // End drag mode and release capture
                         self.state.drag_mode = TextFieldDragMode::None;
                         cx.release_pointer();
@@ -4090,10 +4709,12 @@ impl Widget for TextField {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                         if self.layout_dirty.get() {
                             self.rebuild_layout_cache_now(cx.text_engine());
                         }
+
                         // Regular fields select the word at the click position.
                         // Password fields select the whole visually uniform mask.
                         let boundaries = self.state.layout_cache.boundaries();
@@ -4119,6 +4740,7 @@ impl Widget for TextField {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         // Triple-click: select all (single-line TextField)
                         let text_len = self.state.document.len();
                         self.state.selection.anchor = 0;
@@ -4143,6 +4765,7 @@ impl Widget for TextField {
                 if self.layout_dirty.get() {
                     self.rebuild_layout_cache_now(cx.text_engine());
                 }
+
                 let range_origin = range_event.and_then(|_| self.range_destination());
                 let cursor_before = self.state.cursor.pos;
                 let boundaries = self.state.layout_cache.boundaries();
@@ -4163,15 +4786,17 @@ impl Widget for TextField {
                         // sees the flag and skips firing on_cancel (would be
                         // a double-dispatch — see on_capture_leave below).
                         self.commit_pending = true;
+
                         if let Some(cb) = &mut self.on_submit {
                             cb(self.state.document.text());
                             cx.invalidate_layout();
                         }
+
                         if let Some(target) = self.on_submit_redirect {
                             cx.redirect_focus(target);
                         }
-                        // SPEC-HAL-328 §11.4: single-line TextField Enter
-                        // commits and releases capture.
+
+                        // SPEC-HAL-328 §11.4: commit precedes the framework Capture-release request.
                         cx.release_keyboard_capture();
                         return true;
                     }
@@ -4180,6 +4805,7 @@ impl Widget for TextField {
                             cb();
                             cx.invalidate_layout();
                         }
+
                         return true;
                     }
                     KeyCode::Left => {
@@ -4216,6 +4842,7 @@ impl Widget for TextField {
                         } else {
                             delegate::perform_backspace(self.state.document.content_mut(), &mut self.state.selection, &mut self.state.cursor, boundaries);
                         }
+
                         if before.text != self.state.document.text() {
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
@@ -4238,6 +4865,7 @@ impl Widget for TextField {
                                     cx.text_engine(),
                                 );
                             }
+
                             self.record_edit(before, edit_kind, timestamp);
                             cx.invalidate_layout();
                             self.fire_on_change();
@@ -4250,6 +4878,7 @@ impl Widget for TextField {
                         let edit_kind = delegate::edit_kind_for_delete(&self.state.selection);
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
+
                         if modifiers.alt || modifiers.ctrl {
                             crate::core::editing::apply_delete_word_forward(
                                 self.state.document.content_mut(),
@@ -4260,6 +4889,7 @@ impl Widget for TextField {
                         } else {
                             delegate::perform_delete(self.state.document.content_mut(), &mut self.state.selection, &mut self.state.cursor, boundaries);
                         }
+
                         if before.text != self.state.document.text() {
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
@@ -4270,6 +4900,7 @@ impl Widget for TextField {
                             } else {
                                 self.snap_smooth_caret();
                             }
+
                             self.record_edit(before, edit_kind, timestamp);
                             cx.invalidate_layout();
                             self.fire_on_change();
@@ -4286,12 +4917,15 @@ impl Widget for TextField {
                             }
                             return true;
                         }
+
                         let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                         let boundary_origin = self.caret_boundary_origin();
                         let mask_origin = self.password_mask_origin();
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
+
                         delegate::perform_text_insert(self.state.document.content_mut(), &mut self.state.selection, &mut self.state.cursor, boundaries, " ");
+
                         if before.text != self.state.document.text() {
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
@@ -4312,12 +4946,14 @@ impl Widget for TextField {
                                     cx.text_engine(),
                                 );
                             }
+
                             self.record_edit(before, edit_kind, timestamp);
                             cx.invalidate_layout();
                             self.fire_on_change();
                         } else if before.selection_anchor != self.state.selection.anchor || before.selection_head != self.state.selection.head || *is_repeat {
                             self.snap_smooth_caret();
                         }
+
                         return true;
                     }
                     _ => {}
@@ -4329,6 +4965,7 @@ impl Widget for TextField {
                         // changed logical caret must reach it before retained Paint.
                         cx.invalidate_layout();
                     }
+
                     self.reset_caret_blink(cx);
                     if eligible_navigation {
                         match (navigation_before, self.smooth_destination()) {
@@ -4341,6 +4978,7 @@ impl Widget for TextField {
                         }
                     }
                 }
+
                 cursor_moved
             }
             // SPEC-HAL-107: Text input via substrate
@@ -4390,6 +5028,7 @@ impl Widget for TextField {
                     if transferred && selected_text.is_some() {
                         self.apply_cut(cx, range_event);
                     }
+
                     return true;
                 }
 
@@ -4403,6 +5042,7 @@ impl Widget for TextField {
                     } else {
                         self.snap_smooth_caret();
                     }
+
                     return true;
                 }
 
@@ -4411,7 +5051,7 @@ impl Widget for TextField {
                     return false;
                 }
 
-                // Apply input filter — reject characters that don't pass.
+                // Reject the whole ordinary Text payload when any character fails.
                 if let Some(ref filter) = self.input_filter {
                     if !text_event.text.chars().all(|c| filter(c)) {
                         return true; // Consume event but don't insert
@@ -4422,12 +5062,15 @@ impl Widget for TextField {
                 if !self.can_insert_text(&text_event.text) {
                     return true;
                 }
+
                 let before = self.capture_snapshot();
                 let timestamp = cx.frame_time_ms();
+
                 // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                 if self.layout_dirty.get() {
                     self.rebuild_layout_cache_now(cx.text_engine());
                 }
+
                 let boundary_origin = self.caret_boundary_origin();
                 let mask_origin = self.password_mask_origin();
                 let boundaries = self.state.layout_cache.boundaries();
@@ -4438,6 +5081,7 @@ impl Widget for TextField {
                     boundaries,
                     &text_event.text,
                 );
+
                 if before.text != self.state.document.text() {
                     self.state.document.mark_modified();
                     self.reset_caret_blink(cx);
@@ -4459,6 +5103,7 @@ impl Widget for TextField {
                             cx.text_engine(),
                         );
                     }
+
                     self.record_edit(before, edit_kind, timestamp);
                     self.fire_on_change();
                     cx.invalidate_layout();
@@ -4468,6 +5113,7 @@ impl Widget for TextField {
                     }
                     self.reset_caret_blink(cx);
                 }
+
                 true
             }
             // SPEC-HAL-055 Stage 1.1: IME composition events
@@ -4492,14 +5138,17 @@ impl Widget for TextField {
                             .ime_pre_composition_snapshot
                             .take()
                             .unwrap_or_else(|| delegate::capture_snapshot(self.state.document.text(), &self.state.cursor, &self.state.selection));
+
                         if !self.can_insert_text(text) {
                             self.reset_caret_blink(cx);
                             return true;
                         }
+
                         // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                         if self.layout_dirty.get() {
                             self.rebuild_layout_cache_now(cx.text_engine());
                         }
+
                         // The Undo snapshot may predate a silent projection.
                         let committed_before = self.on_change.is_some().then(|| self.state.document.text().to_owned());
                         let boundaries = self.state.layout_cache.boundaries();
@@ -4510,17 +5159,20 @@ impl Widget for TextField {
                             boundaries,
                             text,
                         );
+
                         let timestamp = cx.frame_time_ms();
                         let changed = committed_before.as_deref().is_some_and(|text| text != self.state.document.text());
                         self.record_edit(before, EditKind::ImeCommit, timestamp);
                         if changed {
                             self.fire_on_change();
                         }
+
                         self.state.document.mark_modified();
                         self.reset_caret_blink(cx);
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
+
                         true
                     }
                     ImeEvent::Cancel => {
@@ -4534,44 +5186,60 @@ impl Widget for TextField {
         }
     }
 
+    /// Returns this widget instance's stable internal identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Marks this concrete field mounted, closing construction-time handoff staging.
     fn on_mount(&mut self) {
         self.edit_handoff_mounted = true;
     }
 
+    /// Admits independent focus only for an enabled, noncomposite field.
     fn focusable(&self) -> bool {
         self.config.is_enabled && !self.composite_role
     }
 
+    /// Reports that this input surface supplies its own focus/capture visual cue.
     fn paints_own_focus_indicator(&self) -> bool {
         true
     }
 
+    /// Excludes registered composite editor children from independent hit targeting.
     fn hit_testable(&self) -> bool {
         !self.composite_role
     }
 
+    /// Reconciles host delegation and samples qualified presentation through Update.
+    ///
+    /// The supplied delta is unused: motion consumes the current framework Timeline
+    /// sample, while editing and host session authority stay with their existing owners.
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         let delegation = cx.composite_delegation();
         if self.composite_role && self.composite_delegation != delegation {
             self.snap_smooth_caret();
         }
+
         self.composite_delegation = delegation;
         self.caret_animation_demand = if self.composite_role {
             Some(self.composite_delegation.is_some())
         } else {
             cx.appearance_facts().map(|facts| facts.keyboard_captured())
         };
+
         self.update_smooth_caret(cx);
     }
 
+    /// Requests animation while enabled and the current capture/delegation demand applies.
+    ///
+    /// Before an explicit demand observation, local focus is the fallback. This includes
+    /// caret blinking; it does not report that a text-edit transition is currently active.
     fn needs_animation(&self) -> bool {
         self.config.is_enabled && self.caret_animation_demand.unwrap_or(self.focused)
     }
 
+    /// Records focus and resets local caret blink without granting Capture.
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.snap_smooth_caret();
         self.focused = true;
@@ -4579,93 +5247,95 @@ impl Widget for TextField {
         self.blink_last_ms.set(cx.frame_time_ms());
     }
 
+    /// Clears local focus, drag, and saved composition, then resumes undo history.
+    ///
+    /// This notification does not independently release framework Capture.
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.snap_smooth_caret();
         self.focused = false;
         self.blink_caret_visible.set(false);
         // Clear drag mode on blur
         self.state.drag_mode = TextFieldDragMode::None;
+
         // SPEC-HAL-055 Stage 1.1: Clear IME composition on blur
         self.state.clear_composition();
         self.state.undo_history.resume();
     }
 
+    /// Records hover and resets blink only when the editor is already text-active.
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
         // EventRouter invalidates retained paint after each hover transition.
         self.hover = true;
         self.reset_caret_blink_on_activity(cx);
     }
 
+    /// Clears the local hover observation.
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
         self.hover = false;
     }
 
+    /// Offers the editor touch role only when this field is independently capture-eligible.
     fn touch_target(&self, _hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
         self.capture_eligible().then_some(crate::core::event::TouchTarget::Editor)
     }
 
+    /// Places the touch caret using current text geometry and consumes the admitted tap.
     fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
         self.place_touch_caret(cx, tap.local_position.x);
         true
     }
 
+    /// Allows independent keyboard Capture only when enabled and not a composite child.
     fn capture_eligible(&self) -> bool {
         self.config.is_enabled && !self.composite_role
     }
 
+    /// Snaps old motion, applies capture-entry selection, and resets the active caret.
+    ///
+    /// An active standalone password field requests Layout to qualify mask font geometry.
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.snap_smooth_caret();
+
         if self.config.is_password && !self.embedded && self.smooth_caret_enabled {
             // Resolve the constant mask's font through the existing Layout
             // owner before admitting presentation. Capture alone is paint-only.
             _cx.invalidate_layout();
         }
+
         if self.select_all_on_capture {
             self.select_all();
         }
+
         self.focused = true;
         self.reset_caret_blink_on_activity(_cx);
     }
 
+    /// Notifies cancellation for an uncommitted Capture leave and clears the commit latch.
+    ///
+    /// Focus is retained. The host reconciliation Layout request is skipped during an
+    /// availability transition; actual Capture release is already framework-owned.
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.snap_smooth_caret();
-        // SPEC-HAL-328 §3.2: capture release is the framework's domain.
-        // This is the notification — the widget reacts to capture loss
-        // without consulting Escape itself (framework already intercepted).
-        //
-        // Edit-lifecycle signal: if a commit just fired (Enter path), the
-        // commit_pending flag is set; skip on_cancel to avoid double
-        // dispatch with the on_submit that already ran. All other
-        // capture-release paths (framework Escape, focus-elsewhere,
-        // programmatic) reach here with commit_pending=false and DO fire
-        // on_cancel. Consumers (PE editor_registry — SPEC-HAL-260A §6.3)
-        // route this to EditIntent::Cancel which clears edit_session.
-        //
-        // Same shape as ComboBox::on_capture_leave → close_without_commit
-        // → on_cancelled guard against committed_latch.
+
+        // HAL328 owns Capture release. This notification only distinguishes
+        // the committed Enter path from an uncommitted editing-session exit.
         if !self.commit_pending {
             if let Some(cb) = &mut self.on_cancel {
                 cb();
             }
         }
+
         self.commit_pending = false;
-        // SPEC-HAL-026: invalidate layout so the host's reconciliation
-        // pass runs on the next frame. PE Body's edit_session unmount
-        // (body.rs step 6a) is the canonical consumer — without this
-        // dirty mark, the editor child stays in the tree (and visually
-        // mounted in edit mode) until an unrelated event triggers
-        // layout. The framework's request_continuous_frames_after_mode_
-        // transition (app.rs:2566) schedules paint, not layout.
-        //
-        // Unconditional: on_capture_leave is only invoked on a real
-        // capture release. Standalone TextField hosts pay one no-op
-        // layout pass per release, which is acceptable.
+
+        // Reconcile host edit-mode state after an ordinary release. Availability
+        // transitions retain their own cleanup and invalidation owner.
         if !cx.is_availability_transition() {
             cx.invalidate_layout();
         }
         // Keep focused — capture release doesn't blur.
     }
 
+    /// Returns the diagnostic widget type label.
     fn debug_type_name(&self) -> &'static str {
         "TextField"
     }

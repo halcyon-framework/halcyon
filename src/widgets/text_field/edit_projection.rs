@@ -1,4 +1,8 @@
-//! HAL101 §13: ephemeral complete-run edit projection. No document or clock owner.
+//! Transient complete-run edit geometry for HAL101 §13.
+//!
+//! The TextField owner supplies complete old/current shapes with actual source
+//! and face evidence. This module derives finite clips and offsets only: it
+//! retains neither a document nor a clock and never reshapes a substring.
 
 use crate::core::{
     text_engine::{GlyphRun, glyph_source_ranges},
@@ -6,49 +10,91 @@ use crate::core::{
 };
 use std::{collections::BTreeMap, ops::Range};
 
+/// The exact missing evidence that prevents a transient projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Refusal {
+    /// Old/current source intervals do not describe the same replacement.
     SourceAssociation,
+
+    /// Complete glyph, face, or source-range association cannot be established.
     GlyphEvidence,
+
+    /// A complete shape contains a missing glyph.
     MissingGlyph,
+
+    /// Intervals, progress, or travel are nonfinite or incoherent.
     Geometry,
+
+    /// A retarget cannot preserve the already displayed interval geometry.
     RetargetGeometry,
+
+    /// There is no visible travel for a transition to represent.
     NoVisibleTravel,
 }
 
+/// The complete run supplying a fragment's ink.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Source {
+    /// Use the complete shape captured before the logical edit.
     Old,
+
+    /// Use the complete current shape after the logical edit.
     Current,
 }
 
+/// Corresponding visual intervals separated by verified stationary anchors.
 #[derive(Debug)]
 struct Part {
-    old:    Range<f32>,
-    new:    Range<f32>,
+    /// Original visual extent.
+    old: Range<f32>,
+
+    /// Corresponding current visual extent.
+    new: Range<f32>,
+
+    /// Whether identical glyph ink can move as one current-run interval.
     stable: bool,
 }
 
+/// Source-qualified geometry for the single current edit.
 #[derive(Debug)]
 enum Geometry {
+    /// Stable and replacement intervals in complete old/current visual order.
     Context(Vec<Part>),
+
+    /// A terminal reveal whose verified prefix ink remains at the canonical origin.
     StationaryAppend(Range<f32>),
 }
 
+/// Ephemeral interval geometry and its qualified logical travel.
+/// No shape or source string is retained here.
 #[derive(Debug)]
 pub(super) struct Projection {
-    geometry:   Geometry,
+    /// Intervals owned by this one projection.
+    geometry: Geometry,
+
+    /// Maximum qualified logical travel used by the TextField timing owner.
     pub travel: f32,
 }
 
+/// One clipped draw of an entire supplied run at a translated origin.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Fragment {
+    /// Complete old or current run to draw.
     pub source: Source,
-    pub clip:   Range<f32>,
+
+    /// Visible logical x interval in the projection's coordinate space.
+    pub clip: Range<f32>,
+
+    /// Logical x translation applied to the complete run.
     pub offset: f32,
 }
 
 impl Projection {
+    /// Builds geometry from an exact source replacement and complete bound shapes.
+    ///
+    /// Source associations, finite cluster extents, and unchanged glyph anchors are
+    /// checked before intervals are admitted. Context-sensitive regions remain whole-run
+    /// replacement fragments rather than being shaped or attributed independently.
     pub fn build(
         old: &GlyphRun,
         new: &GlyphRun,
@@ -60,6 +106,7 @@ impl Projection {
         let a = removed.start;
         let b = removed.end;
         let c = inserted.end;
+
         if inserted.start != a
             || a > b
             || a > c
@@ -70,32 +117,41 @@ impl Projection {
         {
             return Err(Refusal::SourceAssociation);
         }
+
+        // Complete-run face and metric evidence must agree before glyph attribution.
         if old.binding.is_none()
             || old.binding != new.binding
             || [old.font_size, old.height, old.ascent, old.descent] != [new.font_size, new.height, new.ascent, new.descent]
         {
             return Err(Refusal::GlyphEvidence);
         }
+
         if old.glyphs.iter().chain(&new.glyphs).any(|glyph| glyph.id == 0) {
             return Err(Refusal::MissingGlyph);
         }
+
         // The text owner's helper reproduces both complete shapes and actual
         // glyph/source ranges. Never derive attribution from glyph ordinal.
         let old_sources = glyph_source_ranges(old, shaper, scale).ok_or(Refusal::GlyphEvidence)?;
         let new_sources = glyph_source_ranges(new, shaper, scale).ok_or(Refusal::GlyphEvidence)?;
+
         fn groups(sources: &[Range<usize>]) -> BTreeMap<(usize, usize), Vec<usize>> {
             let mut groups = BTreeMap::<_, Vec<_>>::new();
             for (index, source) in sources.iter().enumerate() {
                 groups.entry((source.start, source.end)).or_default().push(index);
             }
+
             groups
         }
+
         fn ends(run: &GlyphRun) -> Result<Vec<f32>, Refusal> {
             if !run.width.is_finite() || run.width < 0.0 {
                 return Err(Refusal::Geometry);
             }
+
             let mut result = Vec::with_capacity(run.clusters.len());
             let mut previous = 0.0;
+
             for (i, cluster) in run.clusters.iter().enumerate() {
                 let end = run.clusters.get(i + 1).map_or(run.width, |c| c.x_start);
                 if ![cluster.x_start, cluster.x_end, end].iter().all(|x| x.is_finite())
@@ -105,16 +161,21 @@ impl Projection {
                 {
                     return Err(Refusal::Geometry);
                 }
+
                 previous = end;
                 result.push(end);
             }
+
             if previous != run.width {
                 return Err(Refusal::Geometry);
             }
+
             Ok(result)
         }
+
         let old_ends = ends(old)?;
         let new_ends = ends(new)?;
+
         // Terminal kerning can change the prefix's advance without moving any
         // of its ink. When the appended clusters start after that prefix in
         // visual order, reveal the complete current run at its canonical origin.
@@ -134,11 +195,13 @@ impl Projection {
                 travel:   new.width - old.width,
             });
         }
+
         let old_groups = groups(&old_sources);
         let new_groups = groups(&new_sources);
         let new_indices: BTreeMap<_, _> = new.clusters.iter().enumerate().map(|(i, c)| ((c.source.start, c.source.end), i)).collect();
         let mut anchors = Vec::new();
         let mut preceding_new = None;
+
         for (oi, oc) in old.clusters.iter().enumerate() {
             let mapped = if oc.source.end <= a {
                 Some((oc.source.start, oc.source.end))
@@ -151,15 +214,18 @@ impl Projection {
             } else {
                 None
             };
+
             let Some((start, end)) = mapped else { continue };
             let Some(&ni) = new_indices.get(&(start, end)) else {
                 continue;
             };
+
             // Keep actual visual order. Reordered or contextually reshaped
             // clusters belong to complete old/current replacement subregions.
             if preceding_new.is_some_and(|previous| ni <= previous) {
                 continue;
             }
+
             let nc = &new.clusters[ni];
             let Some(og) = old_groups.get(&(oc.source.start, oc.source.end)) else {
                 return Err(Refusal::GlyphEvidence);
@@ -167,6 +233,7 @@ impl Projection {
             let Some(ng) = new_groups.get(&(start, end)) else {
                 return Err(Refusal::GlyphEvidence);
             };
+
             if old_ends[oi] - oc.x_start != new_ends[ni] - nc.x_start
                 || oc.direction != nc.direction
                 || og.len() != ng.len()
@@ -178,11 +245,14 @@ impl Projection {
             {
                 continue;
             }
+
             anchors.push((oi, ni));
             preceding_new = Some(ni);
         }
+
         let mut parts = Vec::new();
         let (mut old_start, mut new_start) = (0.0, 0.0);
+
         for (oi, ni) in anchors {
             let old_left = old.clusters[oi].x_start;
             let new_left = new.clusters[ni].x_start;
@@ -193,6 +263,7 @@ impl Projection {
                     stable: false,
                 });
             }
+
             parts.push(Part {
                 old:    old_left..old_ends[oi],
                 new:    new_left..new_ends[ni],
@@ -201,6 +272,7 @@ impl Projection {
             old_start = old_ends[oi];
             new_start = new_ends[ni];
         }
+
         if old_start != old.width || new_start != new.width {
             parts.push(Part {
                 old:    old_start..old.width,
@@ -208,6 +280,7 @@ impl Projection {
                 stable: false,
             });
         }
+
         let mut travel = 0.0_f32;
         for part in &parts {
             travel = travel.max((part.new.start - part.old.start).abs()).max((part.new.end - part.old.end).abs());
@@ -215,12 +288,15 @@ impl Projection {
                 travel = travel.max(part.old.end - part.old.start).max(part.new.end - part.new.start);
             }
         }
+
         if !travel.is_finite() {
             return Err(Refusal::Geometry);
         }
+
         if travel == 0.0 {
             return Err(Refusal::NoVisibleTravel);
         }
+
         Ok(Self {
             geometry: Geometry::Context(parts),
             travel,
@@ -231,9 +307,11 @@ impl Projection {
     /// interval, not merely the total advance. Context replacements with an
     /// independently moving old/current split need additional origin geometry.
     pub fn retarget_geometry_matches(&self, previous: &Self, ratio: f32) -> bool {
+        // Only positive finite remaps can preserve a previously displayed interval.
         if !ratio.is_finite() || ratio <= 0.0 {
             return false;
         }
+
         match (&self.geometry, &previous.geometry) {
             (Geometry::StationaryAppend(next), Geometry::StationaryAppend(prior)) => {
                 next.start == prior.start && prior.end - prior.start == (next.end - next.start) * ratio
@@ -260,18 +338,23 @@ impl Projection {
     /// over admitted source ranges, not a script or byte-count classifier.
     pub fn current_prefix_matches(before: &GlyphRun, current: &GlyphRun, shaper: Option<&TextShaper>, scale: f32) -> bool {
         let (short, long) = if before.text.len() <= current.text.len() { (before, current) } else { (current, before) };
+
         if !long.text.starts_with(&short.text) || short.binding != long.binding {
             return false;
         }
+
         let Some(short_sources) = glyph_source_ranges(short, shaper, scale) else {
             return false;
         };
+
         let Some(long_sources) = glyph_source_ranges(long, shaper, scale) else {
             return false;
         };
+
         Self::prefix_glyphs_match(short, long, &short_sources, &long_sources)
     }
 
+    /// Compares the actual prefix source ranges and bound glyph ink positions.
     fn prefix_glyphs_match(short: &GlyphRun, long: &GlyphRun, short_sources: &[Range<usize>], long_sources: &[Range<usize>]) -> bool {
         let mut actual = long.glyphs.iter().zip(long_sources).filter(|(_, source)| source.end <= short.text.len());
         short.glyphs.iter().zip(short_sources).all(|(glyph, source)| {
@@ -287,9 +370,11 @@ impl Projection {
     /// Emit only visible, adjacent-coalesced whole-run draws. The scratch work
     /// scales with admitted shape clusters, never source bytes times glyphs.
     pub fn fragments(&self, t: f32, visible: Range<f32>) -> Result<Vec<Fragment>, Refusal> {
+        // Clip and progress validation precedes fragment emission.
         if !t.is_finite() || !(0.0..=1.0).contains(&t) || !visible.start.is_finite() || !visible.end.is_finite() || visible.start > visible.end {
             return Err(Refusal::Geometry);
         }
+
         // Exact endpoint ink comes from the complete original/current run,
         // including overhang outside its advance width inside the real viewport.
         if t == 0.0 || t == 1.0 {
@@ -299,6 +384,7 @@ impl Projection {
                 offset: 0.0,
             }]);
         }
+
         let parts = match &self.geometry {
             Geometry::Context(parts) => parts,
             Geometry::StationaryAppend(reveal) => {
@@ -306,6 +392,7 @@ impl Projection {
                 if end <= visible.start {
                     return Ok(Vec::new());
                 }
+
                 return Ok(vec![Fragment {
                     source: Source::Current,
                     clip:   visible.start..end,
@@ -313,16 +400,20 @@ impl Projection {
                 }]);
             }
         };
+
         let mut result: Vec<Fragment> = Vec::new();
         let mut emit = |source, start: f32, end: f32, offset: f32| -> Result<(), Refusal> {
             if ![start, end, offset].iter().all(|v| v.is_finite()) || end < start {
                 return Err(Refusal::Geometry);
             }
+
             let start = start.max(visible.start);
             let end = end.min(visible.end);
+
             if end <= start {
                 return Ok(());
             }
+
             if let Some(last) = result
                 .last_mut()
                 .filter(|last| last.source == source && last.offset == offset && last.clip.end == start)
@@ -335,8 +426,10 @@ impl Projection {
                     offset,
                 });
             }
+
             Ok(())
         };
+
         for part in parts {
             let left = part.old.start + (part.new.start - part.old.start) * t;
             if part.stable {
@@ -354,6 +447,7 @@ impl Projection {
                 emit(Source::Current, boundary, right, boundary - part.new.start)?;
             }
         }
+
         Ok(result)
     }
 }
