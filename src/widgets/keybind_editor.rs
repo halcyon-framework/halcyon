@@ -1,15 +1,13 @@
-// SPEC-HAL-329: KeybindEditor — Single-Stroke Keybinding Capture Widget
-// SPEC-HAL-328 §11.K: Category K (Single-Stroke Capture)
-//
-// Invariants enforced:
-//   INV-KBE-ONE-SHOT          — one commit per capture session
-//   INV-KBE-NO-OVERRIDE-ESCAPE — Escape never consumed; framework releases
-//   INV-KBE-NO-OVERRIDE-TAB    — Tab never consumed; framework moves focus
-//   INV-KBE-VERBATIM-COMMIT    — captured value is byte-for-byte the event
-//   INV-KBE-EXPLICIT-COMMIT    — only user keystroke commits
-//   INV-KBE-NO-REGISTRY        — widget does not touch BindingRegistry
-//   INV-KBE-DISPLAY-CANONICAL  — display via Shortcut::to_display_string()
-//   INV-KBE-SOVEREIGNTY        — capture state engine-derived, not OS-derived
+//! Single-stroke shortcut recording under SPEC-HAL-329 and HAL-328 Category K.
+//!
+//! [`KeybindEditor`] produces [`Shortcut`] values during framework-owned keyboard
+//! Capture. It records a logical key by default or an explicitly selected physical
+//! key, using the delivered event's modifier snapshot. Escape and Tab remain with
+//! the framework; bare Backspace clears the value.
+//!
+//! The caller owns action assignment, binding registration and conflict policy.
+//! Callbacks report recorded values or unavailable input; they do not install a
+//! binding. Local recording flags and focus animation do not grant Capture.
 
 use std::cell::Cell;
 
@@ -28,14 +26,18 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
-/// SPEC-HAL-329 §6.4: Optional conflict info returned by the caller's
-/// conflict_check callback. Displayed verbatim adjacent to the value.
+/// Caller-supplied conflict text for a recorded shortcut.
+///
+/// The editor displays this message below its allocated control while idle,
+/// without reserving additional layout height. It is advisory: returning a
+/// conflict neither rejects the value nor resolves a binding conflict.
 #[derive(Clone, Debug)]
 pub struct ConflictInfo {
+    /// Message drawn as supplied, using the theme's warning text color.
     pub message: String,
 }
 
-/// Tracks which modifiers are currently held during a capture session.
+/// Stateless classification of logical modifier keys; no held-key state is stored.
 struct ModifierTracker;
 
 impl ModifierTracker {
@@ -44,76 +46,116 @@ impl ModifierTracker {
     }
 }
 
-/// Outcome of the cx-independent key state-machine core.
+/// Result of processing a key without an EventContext.
 ///
-/// The cx-facing `handle_key` adapter maps this onto the `bool` return
-/// plus the single framework effect (`release_keyboard_capture`).
-/// Splitting the pure transition from the cx edge keeps the SPEC-HAL-329
-/// §5 one-shot state machine directly testable; behavior is 1:1 with the
-/// §5.2 / §7.3 contract.
+/// The transition may mutate the value and invoke callbacks. The context-facing
+/// adapter translates release outcomes into a framework Capture-release request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeyOutcome {
-    /// Widget does not consume — framework handles (navigation / Escape / Tab).
+    /// Leave the event unconsumed for its existing framework owner.
     NotConsumed,
-    /// Widget consumes (modifier tracking / non-modifier Key Up) — no commit.
+
+    /// Consume the event without changing the recorded value.
     Consumed,
-    /// Non-modifier Key Down committed: value set, conflict computed,
-    /// on_change fired. Caller must release capture programmatically.
+
+    /// A shortcut was stored and its callbacks completed; request Capture release.
     CommitAndRelease,
-    /// SPEC-HAL-329 §5.5 / INV-KBE-BACKSPACE-CLEARS: Backspace with no
-    /// modifiers held cleared value to None; on_change(None) fired;
-    /// last_conflict cleared. Caller must release capture programmatically.
-    /// Functionally identical to CommitAndRelease at the cx adapter; the
-    /// distinct variant exists so tests can assert which path fired.
+
+    /// Bare Backspace cleared the value and notified the caller; request release.
     ClearAndRelease,
+
+    /// Recording failed and its optional notification completed; request release.
     UnavailableAndRelease,
 }
 
+/// Reason an input could not produce a recorded shortcut.
+///
+/// Reported through [`KeybindEditor::on_unavailable`] without changing the value
+/// or firing its change callback. The ordinary Capture leave may subsequently
+/// notify [`KeybindEditor::on_cancel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyRecordingUnavailable {
+    /// Physical recording was selected, but the event has no usable physical key.
     UnknownPhysicalKey,
+
+    /// Logical recording was selected, but the logical key is unknown.
     UnknownLogicalKey,
+
+    /// The shared physical-response admission rejected the input with this reason.
     PhysicalBinding(crate::core::event::PhysicalBindingUnavailable),
 }
 
+/// A single-stroke shortcut value editor with framework-owned keyboard Capture.
+///
+/// [`Self::new`] starts empty and records logical keys. During Capture, the first
+/// eligible nonrepeat, nonmodifier Down records a shortcut; bare Backspace instead
+/// clears it. Key Up, modifier-only input and repeated Down do not commit. Escape
+/// and Tab are left to their framework owners.
+///
+/// An accepted shortcut is stored before the optional conflict check and
+/// [`Self::on_change`] callback. Only then does the event adapter request Capture
+/// release. Conflict information is advisory; the caller owns registration,
+/// displacement and any application conflict policy.
+///
+/// The current prompt, canonical shortcut display and idle conflict message are
+/// painted directly with the text engine. The conflict line adds no layout height.
+/// [`Self::cancel`] changes only local recording state, not framework authority.
 pub struct KeybindEditor {
-    id:              WidgetInternalId,
-    value:           Option<Shortcut>,
-    placeholder:     String,
-    capture_prompt:  String,
-    conflict_check:  Option<Box<dyn Fn(Shortcut) -> Option<ConflictInfo>>>,
-    on_change:       Option<Box<dyn Fn(Option<Shortcut>)>>,
-    /// Fires when a capture session ends without a commit having fired
-    /// in that session (Escape / Tab / blur during capture). NOT a
-    /// commit — INV-KBE-EXPLICIT-COMMIT preserved. The host receives a
-    /// session-end signal; the widget's `value` is unchanged on this
-    /// path. Fires at most once per `enter_capture_core` →
-    /// `leave_capture_core` cycle.
-    on_cancel:       Option<Box<dyn Fn()>>,
-    on_unavailable:  Option<Box<dyn Fn(KeyRecordingUnavailable)>>,
+    /// Stable widget identity used by the retained tree.
+    id: WidgetInternalId,
+
+    /// Current caller-supplied or recorded shortcut; None is an empty binding.
+    value: Option<Shortcut>,
+
+    /// Idle text when no shortcut is stored.
+    placeholder: String,
+
+    /// Text displayed while the local recording session is active.
+    capture_prompt: String,
+
+    /// Caller-owned advisory check, run after storing a newly recorded shortcut.
+    conflict_check: Option<Box<dyn Fn(Shortcut) -> Option<ConflictInfo>>>,
+
+    /// Notification for user-driven shortcut commits and bare Backspace clears.
+    on_change: Option<Box<dyn Fn(Option<Shortcut>)>>,
+
+    /// Once-only notification when an active local session leaves uncommitted.
+    on_cancel: Option<Box<dyn Fn()>>,
+
+    /// Typed notification for an unavailable key or observed physical interruption.
+    on_unavailable: Option<Box<dyn Fn(KeyRecordingUnavailable)>>,
+
+    /// Construction choice between logical and checked physical recording.
     record_physical: bool,
 
-    // Capture-internal state.
-    in_capture:           bool,
-    /// Last conflict info computed at commit, displayed in idle until value changes.
-    last_conflict:        Option<ConflictInfo>,
-    /// Tracks whether `on_change` fired during the current capture
-    /// session. Reset to `false` by `enter_capture_core`; set to `true`
-    /// by `process_key`'s commit and clear branches before firing
-    /// `on_change`. Read by `leave_capture_core` to decide whether to
-    /// fire `on_cancel` on the in_capture true→false transition.
+    /// Local session flag updated by Capture notifications; not keyboard authority.
+    in_capture: bool,
+
+    /// Advisory text from the last recorded shortcut, hidden during recording.
+    last_conflict: Option<ConflictInfo>,
+
+    /// One-shot guard set before the change callback and reset on Capture entry.
     committed_in_session: bool,
 
-    // Layout-computed bounds for hit-testing.
-    layout_bounds:        Size,
+    /// Last allocation size produced by layout.
+    layout_bounds: Size,
+
+    /// Last measured display width including horizontal field padding.
     cached_content_width: f32,
 
-    // Focus / capture animation (TextField / Checkbox pattern).
-    focus_t:    Cell<f32>,
+    /// Sampled focus-ring interpolation value; independent of Capture ownership.
+    focus_t: Cell<f32>,
+
+    /// Optional focus animation handle queried during paint.
     focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl KeybindEditor {
+    /// Creates an empty logical-key editor with no callbacks or conflict check.
+    ///
+    /// The idle placeholder is empty, the recording prompt is "Press shortcut…",
+    /// and no local recording session or focus animation is active. Construction
+    /// does not acquire focus or keyboard Capture.
     pub fn new() -> Self {
         Self {
             id:                   WidgetInternalId::new(),
@@ -135,186 +177,208 @@ impl KeybindEditor {
         }
     }
 
+    /// Stores an initial shortcut without invoking callbacks or a conflict check.
+    ///
+    /// This builder only replaces the value; it does not clear an existing conflict
+    /// message or reset recording state. Use [`Self::set_value`] to also clear the
+    /// last conflict on a mutable editor.
     pub fn with_value(mut self, value: Option<Shortcut>) -> Self {
         self.value = value;
         self
     }
 
-    /// Construction-time choice; ordinary editors continue recording logical keys.
+    /// Selects physical-key recording when true; the default is logical recording.
+    ///
+    /// Physical recording uses checked physical-response admission and the event's
+    /// authoritative modifiers. An unavailable physical identity is reported through
+    /// [`Self::on_unavailable`], with no fallback to a logical key. Escape, Tab and
+    /// bare Backspace retain their existing handling.
     pub fn with_physical_keys(mut self, physical: bool) -> Self {
         self.record_physical = physical;
         self
     }
 
+    /// Replaces the callback for typed recording failures.
+    ///
+    /// Failure leaves the current value and conflict unchanged and emits no change
+    /// callback. The event adapter then requests Capture release; an uncommitted
+    /// leave may also invoke [`Self::on_cancel`]. Observed physical interruptions
+    /// other than focus loss notify this callback before the existing release path.
     pub fn on_unavailable<F: Fn(KeyRecordingUnavailable) + 'static>(mut self, callback: F) -> Self {
         self.on_unavailable = Some(Box::new(callback));
         self
     }
 
+    /// Replaces the idle text shown when the value is None.
+    ///
+    /// The default is empty. This builder stores text without requesting layout.
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = placeholder.into();
         self
     }
 
+    /// Replaces the text shown during a local recording session.
+    ///
+    /// The default is "Press shortcut…". This builder does not start Capture or
+    /// request layout.
     pub fn with_capture_prompt(mut self, prompt: impl Into<String>) -> Self {
         self.capture_prompt = prompt.into();
         self
     }
 
+    /// Replaces the advisory check for a newly recorded shortcut.
+    ///
+    /// The editor stores the shortcut, runs this check and saves its result before
+    /// invoking [`Self::on_change`]. A conflict does not veto the commit. The callback
+    /// may inspect caller-owned bindings; the editor itself does not access a registry.
+    /// Programmatic value changes and bare Backspace do not run the check.
     pub fn with_conflict_check(mut self, check: impl Fn(Shortcut) -> Option<ConflictInfo> + 'static) -> Self {
         self.conflict_check = Some(Box::new(check));
         self
     }
 
+    /// Replaces the callback for user-driven value changes.
+    ///
+    /// Receives Some(shortcut) after successful recording and its advisory conflict
+    /// check, or None after bare Backspace clears the value and conflict, even if the
+    /// value was already empty. The session is marked committed before this callback,
+    /// and the adapter requests Capture release after it returns. Programmatic
+    /// setters and recording failures do not invoke it.
     pub fn on_change(mut self, callback: impl Fn(Option<Shortcut>) + 'static) -> Self {
         self.on_change = Some(Box::new(callback));
         self
     }
 
-    /// Set the cancel callback. Fired when a capture session ends
-    /// without a commit having fired (framework Escape / Tab / blur
-    /// during capture). NOT a commit — `value` is unchanged on this
-    /// path. The host typically routes this to its cancel disposition
-    /// (PropertyEditor routes to `EditExitReason::Cancel`).
+    /// Replaces the notification for leaving an active session without a commit.
+    ///
+    /// Framework Capture leave or blur invokes this at most once for that local
+    /// session, leaving the value unchanged. A successful shortcut commit or clear
+    /// suppresses it; an unavailable-key notification does not. Calling
+    /// [`Self::cancel`] directly does not invoke this callback.
     pub fn on_cancel(mut self, callback: impl Fn() + 'static) -> Self {
         self.on_cancel = Some(Box::new(callback));
         self
     }
 
+    /// Returns a copy of the current shortcut, or None for an empty binding.
     pub fn value(&self) -> Option<Shortcut> {
         self.value
     }
 
-    /// Programmatic value set. Does NOT fire on_change (INV-KBE-EXPLICIT-COMMIT).
+    /// Silently replaces the value and clears the last conflict message.
+    ///
+    /// Does not run the conflict check or any callback, reset recording or one-shot
+    /// state, request layout, or release framework Capture.
     pub fn set_value(&mut self, value: Option<Shortcut>) {
         self.value = value;
         self.last_conflict = None;
     }
 
-    /// Host-side cancel hook. Releases capture without committing.
-    /// Used by PropertyEditor's ForcedCancel path.
-    /// Does NOT fire on_change. INV-KBE-EXPLICIT-COMMIT.
+    /// Clears only the editor's local recording flag.
+    ///
+    /// Preserves the value, conflict and committed-session flag. It does not request
+    /// framework Capture release, invoke any callback or invalidate layout. Framework
+    /// focus, Capture and mount lifetime remain with their existing owners.
     pub fn cancel(&mut self) {
         self.in_capture = false;
     }
 
-    // ------------------------------------------------------------------
-    // cx-independent state-machine core (SPEC-HAL-329 §5).
-    // ------------------------------------------------------------------
+    // Local recording transitions; EventContext requests stay in the adapter.
 
-    /// SPEC-HAL-329 §5.2: capture entry. Clear the modifier tracker and
-    /// flip the display to the capture prompt. `last_conflict` is
-    /// preserved until a commit replaces it.
+    /// Starts a local one-shot session, preserving the value and conflict.
     fn enter_capture_core(&mut self) {
         self.in_capture = true;
         self.committed_in_session = false;
     }
 
-    /// SPEC-HAL-329 §5.3 / INV-KBE-NO-OVERRIDE-ESCAPE: the framework
-    /// released capture (Escape / Tab / blur / host forced-unmount). No
-    /// commit occurred on this path; `value` is unchanged. Reset the
-    /// capture-internal state.
-    /// Returns `true` iff `in_capture` transitioned true→false on this
-    /// call (a real capture-leave). Callers with `cx` access
-    /// (`on_capture_leave`, `on_blur`) invalidate layout on `true` so
-    /// the host's reconciliation pass runs on the next frame. Without
-    /// this, the editor child stays mounted in the host's tree until
-    /// some unrelated event marks layout dirty — SPEC-HAL-026.
+    /// Ends a local session and notifies an uncommitted leave once.
+    ///
+    /// Returns whether the local flag changed. Context-facing callers use that
+    /// transition to request layout after any host callback effects.
     fn leave_capture_core(&mut self) -> bool {
         let was_in_capture = self.in_capture;
         self.in_capture = false;
-        // Fire on_cancel exactly when a capture session ends without a
-        // commit having fired in that session. Guards:
-        //  - was_in_capture: only fire on the true→false transition.
-        //    Idempotent calls (already-false leave) are no-ops.
-        //  - !committed_in_session: a commit (process_key's commit or
-        //    clear branch) already notified the host via on_change.
-        //    on_cancel and on_change are mutually exclusive per session.
+
+        // INV-KBE-ONE-SHOT: notify only an actual uncommitted leave; a commit
+        // or clear already delivered its value through on_change.
         if was_in_capture && !self.committed_in_session {
             if let Some(cb) = &self.on_cancel {
                 cb();
             }
         }
+
         was_in_capture
     }
 
-    /// The one-shot key state machine. `mode` is `cx.keyboard_mode`.
-    /// Mirrors the SPEC-HAL-329 §5.2 transition table exactly.
+    /// Processes a delivered key using the current framework keyboard mode.
+    ///
+    /// Mutates local state and invokes callbacks without changing framework Capture.
+    /// Release outcomes are handled by the EventContext adapter.
     fn process_key(&mut self, mode: KeyboardAuthorityMode, key: &KeyEvent) -> KeyOutcome {
-        // Navigation mode: NEVER consume keys. Framework handles
-        // navigation. SPEC-HAL-329 §7.3 / SPEC-HAL-328 §11.K.
+        // HAL-328 Category K: Navigation keys stay with the framework.
         if mode != KeyboardAuthorityMode::Capture {
             return KeyOutcome::NotConsumed;
         }
 
-        // FORBID-KBE-ESCAPE-OVERRIDE / FORBID-KBE-TAB-OVERRIDE: Escape and
-        // Tab are framework-reserved. Return NotConsumed so the framework
-        // handles them via §3.2 / §3.7. The commit path is not executed,
-        // so the value is unchanged.
+        // FORBID-KBE-ESCAPE-OVERRIDE / FORBID-KBE-TAB-OVERRIDE:
+        // neither reserved key becomes a recorded value.
         if matches!(key.key_code, KeyCode::Escape | KeyCode::Tab) {
             return KeyOutcome::NotConsumed;
         }
 
-        // Modifier key: update tracker, never commit.
-        // FORBID-KBE-MODIFIER-ONLY-COMMIT.
+        // INV-KBE-ONE-SHOT: ignore input outside an active uncommitted session.
         if !self.in_capture || self.committed_in_session {
             return KeyOutcome::Consumed;
         }
+
+        // FORBID-KBE-MODIFIER-ONLY-COMMIT: logical or physical modifier identity
+        // cannot commit. The later key's event supplies the modifier snapshot.
         if ModifierTracker::is_modifier(key.key_code) || key.physical_key.is_modifier() {
             return KeyOutcome::Consumed;
         }
 
+        // Repeated Down cannot become a fresh recording intent.
         if key.is_down && key.is_repeat {
             return KeyOutcome::Consumed;
         }
 
-        // Backspace clear path. SPEC-HAL-329 §5.5 / INV-KBE-BACKSPACE-CLEARS.
-        // Backspace Key Down with NO modifiers held mutates value to None,
-        // fires on_change(None), and releases capture. With any modifier
-        // held, Backspace falls through to the standard non-modifier commit
-        // path. Key Up of Backspace alone falls through to the Key Up branch
-        // below (Consumed, no clear).
+        // INV-KBE-BACKSPACE-CLEARS: only an unmodified Down clears the value.
+        // Modified Backspace continues through ordinary shortcut recording.
         if key.key_code == KeyCode::Backspace && key.is_down {
             let no_modifiers_held = key.modifiers == crate::core::event::Modifiers::default();
             if no_modifiers_held {
-                // Guard parallel to FORBID-KBE-MULTI-COMMIT: clear path is
-                // also single-shot. After clear, capture is released; further
-                // events route through Navigation mode.
+                // Retain the local-session guard before the clear effects.
                 if !self.in_capture {
                     return KeyOutcome::NotConsumed;
                 }
+
                 self.value = None;
                 self.last_conflict = None;
-                // Mark commit-in-session BEFORE firing on_change so that
-                // the eventual leave_capture_core (driven by framework
-                // release via cx.release_keyboard_capture in the handle_key
-                // adapter) sees committed_in_session=true and suppresses
-                // on_cancel. on_change and on_cancel are mutually
-                // exclusive per session.
+
+                // Mark the session before notifying, so ordinary leave cannot
+                // also report an uncommitted cancellation.
                 self.committed_in_session = true;
                 if let Some(cb) = &self.on_change {
                     cb(None);
                 }
+
                 return KeyOutcome::ClearAndRelease;
             }
-            // Backspace + at least one modifier held → fall through to the
-            // standard non-modifier commit path below.
+            // Modified Backspace continues to the standard commit path.
         }
 
-        // Non-modifier key. Commit fires on Key Down only; Key Up is
-        // observed but does not commit.
+        // Up is consumed without recording a shortcut.
         if !key.is_down {
             return KeyOutcome::Consumed;
         }
 
-        // FORBID-KBE-MULTI-COMMIT guard: a second Key Down in the same
-        // session (race / repeat) must not re-commit. After commit the
-        // framework releases capture and routes events to navigation.
+        // FORBID-KBE-MULTI-COMMIT: retain the active-session check at commit.
         if !self.in_capture {
             return KeyOutcome::NotConsumed;
         }
 
-        // INV-KBE-VERBATIM-COMMIT: build Shortcut from event + tracker.
+        // INV-KBE-VERBATIM-COMMIT: use the selected key identity and the
+        // authoritative modifier snapshot carried by this event.
         let shortcut = if self.record_physical {
             Shortcut::from_physical_response(Some(key), None).map_err(|reason| match reason {
                 crate::core::event::PhysicalBindingUnavailable::UnknownPhysicalKey => KeyRecordingUnavailable::UnknownPhysicalKey,
@@ -325,42 +389,39 @@ impl KeybindEditor {
         } else {
             Ok(Shortcut::from_key_and_modifiers(key.key_code, key.modifiers))
         };
+
         let shortcut = match shortcut {
             Ok(shortcut) => shortcut,
             Err(reason) => {
                 if let Some(callback) = &self.on_unavailable {
                     callback(reason);
                 }
+
                 return KeyOutcome::UnavailableAndRelease;
             }
         };
 
-        // Commit.
+        // Store the value before the caller-owned advisory conflict check.
         self.value = Some(shortcut);
 
-        // Optional conflict check. Display-only. FORBID-KBE-REGISTRY-ACCESS:
-        // the callback may inspect the registry; the widget itself does not.
+        // FORBID-KBE-REGISTRY-ACCESS: only the supplied check may inspect a
+        // caller's registry; its result cannot veto the recorded value.
         self.last_conflict = self.conflict_check.as_ref().and_then(|f| f(shortcut));
 
-        // Mark commit-in-session BEFORE firing on_change so that the
-        // eventual leave_capture_core (driven by framework release via
-        // cx.release_keyboard_capture in the handle_key adapter) sees
-        // committed_in_session=true and suppresses on_cancel. on_change
-        // and on_cancel are mutually exclusive per session.
+        // INV-KBE-ONE-SHOT: mark completion before the change callback, so
+        // the subsequent framework leave does not also invoke on_cancel.
         self.committed_in_session = true;
 
-        // Fire on_change. INV-KBE-ONE-SHOT.
+        // Notify the caller before the adapter requests Capture release.
         if let Some(cb) = &self.on_change {
             cb(self.value);
         }
 
-        // Caller releases capture programmatically. The framework's
-        // on_capture_leave then resets in_capture / modifier_tracker.
+        // Framework release is requested by the adapter after callbacks finish.
         KeyOutcome::CommitAndRelease
     }
 
-    /// cx-facing adapter. Reads the keyboard mode from cx, runs the pure
-    /// state machine, and applies the single framework effect.
+    /// Runs local key processing, then requests Capture release for terminal outcomes.
     fn handle_key(&mut self, cx: &mut EventContext, key: &KeyEvent) -> bool {
         match self.process_key(cx.keyboard_mode, key) {
             KeyOutcome::NotConsumed => false,
@@ -372,9 +433,7 @@ impl KeybindEditor {
         }
     }
 
-    /// SPEC-HAL-329 §6.1 / §6.2: the string the widget renders.
-    /// In capture: the capture prompt. Else: the canonical display of the
-    /// value (INV-KBE-DISPLAY-CANONICAL) or the placeholder.
+    /// Chooses the prompt, canonical shortcut display or idle placeholder.
     fn current_display(&self) -> String {
         if self.in_capture {
             self.capture_prompt.clone()
@@ -387,25 +446,32 @@ impl KeybindEditor {
 }
 
 impl Default for KeybindEditor {
+    /// Creates the same empty logical-key editor as [`KeybindEditor::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl WidgetDowncast for KeybindEditor {
+    /// Exposes this concrete editor for immutable widget downcasting.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this concrete editor for mutable widget downcasting.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for KeybindEditor {
+    /// Measures the active display and uses the theme's text-field height.
+    ///
+    /// Fills a finite maximum width, otherwise uses measured text plus horizontal
+    /// padding, then clamps both dimensions to the supplied constraints. The idle
+    /// conflict line does not increase this allocation.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        // Single-line control sized like TextField. Width derived from the
-        // currently-active display string (value / placeholder / capture
-        // prompt), clamped to constraints; height = control height.
+        // Measure the prompt, value or placeholder used by the current local state.
         let font_size = cx.theme.typography.font_size;
         let display = self.current_display();
         let (text_width, _) = cx.text_engine.measure(&display, font_size);
@@ -420,13 +486,20 @@ impl Widget for KeybindEditor {
         let width = width.clamp(constraints.min_width, constraints.max_width);
         let height = geom.height.clamp(constraints.min_height, constraints.max_height);
         self.layout_bounds = Size::new(width, height);
+
         LayoutResult::fit(self.layout_bounds)
     }
 
+    /// Paints the field, direct text, idle conflict and animated focus cue.
+    ///
+    /// Samples the existing focus animation, snaps each allocated edge, and uses the
+    /// current theme's field metrics and border projection. Conflict text is drawn
+    /// below the allocation without reserving additional height.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Consume the focus-ring animation (Checkbox / TextField pattern).
+        // Sample visual animation only; this does not change Capture authority.
         {
             let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+
             if let Some(handle) = self.focus_anim.get() {
                 if let Some(value) = cx.get_animation::<f32>(handle) {
                     self.focus_t.set(value);
@@ -439,7 +512,7 @@ impl Widget for KeybindEditor {
         let t = cx.theme;
         let geom = t.geometry.text_field;
 
-        // SPEC-HAL-093 v3: per-coordinate snap to the physical pixel grid.
+        // Snap each allocated edge independently to the current physical grid.
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
         let bx = crate::core::math::snap_to_physical(rect.x, scale);
@@ -453,10 +526,8 @@ impl Widget for KeybindEditor {
         // Background fill.
         cx.scene.push_rect(snapped, t.colors.surfaces.content, 2, cx.scene_key);
 
-        // SPEC-HAL-329 §6.3 / SPEC-HAL-328 §12.3 (amended): focus = 1px in
-        // borders.focus, capture = 2px in borders.focus. Theme::control_border
-        // supplies the canonical (color, width) pair; the same 4 edge
-        // primitives are painted in every state (no new geometry on focus).
+        // Project the existing focus/Capture border state onto the same four
+        // edge primitives; otherwise retain the shadow/highlight pair.
         let (border_color, border_w_logical) = t.control_border(cx.has_focus_cue(), cx.has_capture(), false);
         let edge_thick = if cx.has_focus_cue() { border_w_logical } else { one_px };
         let (top_color, bottom_color) = if cx.has_focus_cue() {
@@ -464,6 +535,7 @@ impl Widget for KeybindEditor {
         } else {
             (t.colors.borders.shadow, t.colors.borders.highlight)
         };
+
         cx.scene.push_rect(RectF::new(bx, by, bw, edge_thick), top_color, 3, None);
         cx.scene
             .push_rect(RectF::new(bx, by + edge_thick, edge_thick, bh - 2.0 * edge_thick), top_color, 3, None);
@@ -471,8 +543,7 @@ impl Widget for KeybindEditor {
         cx.scene
             .push_rect(RectF::new(br - edge_thick, by + edge_thick, edge_thick, bh - 2.0 * edge_thick), bottom_color, 3, None);
 
-        // Display string: capture prompt while capturing, else the
-        // canonical value display, else the placeholder.
+        // Draw the current display directly using the normal baseline policy.
         let display = self.current_display();
         if !display.is_empty() {
             let font_size = t.typography.font_size;
@@ -482,16 +553,18 @@ impl Widget for KeybindEditor {
             let text_x = rect.x + geom.padding_x;
             let text_color = if self.in_capture { t.colors.typography.muted } else { t.colors.typography.primary };
             let run = cx.text_engine.shape(&display, font_size);
+
             cx.text_engine.draw(&run, text_x, text_top_y, text_color, LAYER_CONTENT + 2, cx.scene);
         }
 
-        // SPEC-HAL-329 §6.4: conflict line below the value (idle only).
+        // Idle advisory text uses a separate line; layout reserves no extra height.
         if !self.in_capture {
             if let Some(conflict) = &self.last_conflict {
                 let font_size = t.typography.font_size;
                 let metrics = cx.text_engine.font_metrics(font_size);
                 let line_y = rect.y + rect.height + metrics.ascent;
                 let run = cx.text_engine.shape(&conflict.message, font_size);
+
                 cx.text_engine
                     .draw(&run, rect.x + geom.padding_x, line_y, t.colors.semantic.warning, LAYER_CONTENT + 2, cx.scene);
             }
@@ -500,23 +573,28 @@ impl Widget for KeybindEditor {
         cx.paint_focus_ring(rect, self.focus_t.get(), geom.radius);
     }
 
+    /// Returns the editor's stable retained-widget identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Declares the editor focusable; routing still applies ordinary availability.
     fn focusable(&self) -> bool {
         true
     }
 
+    /// Reports animation demand only while a focus animation handle is retained.
     fn needs_animation(&self) -> bool {
         self.focus_anim.get().is_some()
     }
 
+    /// Handles target-phase keys and primary pointer Down.
+    ///
+    /// Keys use the current framework keyboard mode. A primary press requests
+    /// keyboard Capture through the normal owner; it does not set the local session
+    /// directly. Other phases and events remain unconsumed.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // Canonical capture-widget guard (Checkbox / TextField): handle
-        // only in the Target phase. Required for INV-KBE-ONE-SHOT — without
-        // it the same Key Down dispatches in Capture, Target, and Bubble
-        // phases and would commit up to three times.
+        // INV-KBE-ONE-SHOT: accept only the routed Target occurrence.
         if phase != EventPhase::Target {
             return false;
         }
@@ -524,13 +602,8 @@ impl Widget for KeybindEditor {
         match event {
             Event::Key(key_event) => self.handle_key(cx, key_event),
             Event::Pointer(p) if p.kind == PointerEventKind::Down && p.button == Some(PointerButton::Primary) => {
-                // SPEC-HAL-329 §5.2 / SPEC-HAL-328 §3.1 pointer path. Pattern
-                // verbatim from TextField (src/widgets/text_field.rs:1212):
-                // capture-eligible widgets explicitly request keyboard
-                // capture on Pointer Down. The framework routes the request
-                // through the engine action chain and dispatches
-                // on_capture_enter. The framework does NOT auto-engage
-                // capture on click — widgets call this themselves.
+                // HAL-328 pointer entry: request the ordinary Capture transition;
+                // on_capture_enter establishes local recording after admission.
                 cx.request_keyboard_capture();
                 true
             }
@@ -538,14 +611,16 @@ impl Widget for KeybindEditor {
         }
     }
 
+    /// Starts the visual focus transition toward one without changing the value.
     fn on_focus(&mut self, cx: &mut EventContext) {
-        // Animate focus_t 0 → 1 (Checkbox pattern). No other state change.
+        // Prepare the focus animation, with the current sample as its starting value.
         let anim = Animation {
             from:     self.focus_t.get(),
             to:       1.0,
             duration: 0.08,
             easing:   Easing::EaseOut,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
         } else {
@@ -554,25 +629,24 @@ impl Widget for KeybindEditor {
         }
     }
 
+    /// Ends any local uncommitted session and animates the focus cue toward zero.
+    ///
+    /// An actual local leave requests layout after its optional cancellation callback.
+    /// This notification does not commit a value or request keyboard Capture.
     fn on_blur(&mut self, cx: &mut EventContext) {
-        // INV-KBE-EXPLICIT-COMMIT: blur does NOT commit. If blurred
-        // mid-capture (programmatic focus shift), reset capture state — the
-        // framework releases capture as part of the focus transition; the
-        // widget must not retain a stale in_capture.
-        //
-        // SPEC-HAL-026: invalidate layout on the true→false transition
-        // for the same reason as on_capture_leave — the host's edit
-        // session may have been cleared via on_cancel, and Body's
-        // reconciliation pass must run.
+        // INV-KBE-EXPLICIT-COMMIT: blur ends local recording without committing.
+        // Layout observes the display transition and any host cancellation effect.
         if self.leave_capture_core() {
             cx.invalidate_layout();
         }
+
         let anim = Animation {
             from:     self.focus_t.get(),
             to:       0.0,
             duration: 0.08,
             easing:   Easing::EaseIn,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
         } else {
@@ -581,15 +655,23 @@ impl Widget for KeybindEditor {
         }
     }
 
+    /// Declares ordinary keyboard Capture eligibility.
     fn capture_eligible(&self) -> bool {
         true
     }
 
+    /// Returns the configured logical-versus-physical Capture choice.
     fn physical_keyboard_capture(&self) -> bool {
         self.record_physical
     }
 
+    /// Reports an observed interruption of active, uncommitted physical recording.
+    ///
+    /// Focus loss is excluded from this notification branch. The callback receives the
+    /// reserved-input reason without changing the value or requesting release here;
+    /// the existing interruption owner retains its release operation.
     fn on_keyboard_capture_interrupted(&mut self, interruption: &crate::core::event::KeyboardCaptureInterruption, _cx: &mut EventContext) {
+        // Notify only the live physical session; focus loss follows normal teardown.
         if self.record_physical
             && self.in_capture
             && !self.committed_in_session
@@ -601,38 +683,34 @@ impl Widget for KeybindEditor {
         }
     }
 
+    /// Declares that the editor does not introduce a focus scope.
     fn defines_focus_scope(&self) -> bool {
         false
     }
 
+    /// Declares Capture entry rather than Button-style keyboard activation.
     fn accepts_keyboard_activation(&self) -> bool {
         false
     }
 
+    /// Starts local recording after framework Capture entry, preserving the value.
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
-        // SPEC-HAL-329 §5.2: clear modifier tracker, flip display to the
-        // capture prompt. last_conflict preserved until commit replaces it.
+        // Reset the one-shot guard and select the prompt without tracking held keys.
         self.enter_capture_core();
     }
 
+    /// Ends local recording after Capture leave and requests layout if it changed.
+    ///
+    /// An uncommitted leave may notify the caller once; completed commits do not
+    /// produce a cancellation notification.
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
-        // SPEC-HAL-329 §5.3 / INV-KBE-NO-OVERRIDE-ESCAPE: framework
-        // released capture (Escape / Tab / forced). No commit on this path;
-        // value unchanged. Reset capture-internal state.
-        //
-        // SPEC-HAL-026: invalidate layout on the true→false transition
-        // so the host's reconciliation pass runs on the next frame.
-        // The framework sets request_continuous_frames_after_mode_transition
-        // (app.rs:2566) after Escape, which schedules paint but NOT
-        // layout. Without the dirty mark, PE Body's edit_session
-        // unmount (body.rs step 6a) waits for an unrelated dirty
-        // event — pointer move, hover, focus change — leaving the
-        // editor child visually mounted in the meantime.
+        // Observe an actual local leave before requesting the host's layout work.
         if self.leave_capture_core() {
             cx.invalidate_layout();
         }
     }
 
+    /// Returns the diagnostic widget type name.
     fn debug_type_name(&self) -> &'static str {
         "KeybindEditor"
     }
