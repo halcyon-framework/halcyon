@@ -35,7 +35,6 @@ impl Screen for HelloWorld {
                 build(|scope| {
                     scope.mount(widget(Label::new("Hello, world!")))?;
                     scope.mount(widget(button))?;
-
                     scope.mount(widget(Label::new(format!("Clicks: {}", self.clicks))).capture())
                 }),
             ))
@@ -73,7 +72,6 @@ impl Screen for HelloWorld {
                 Ok(_) => LocalCommandProjection::Complete,
                 Err(error) => {
                     eprintln!("Hello World projection refused: {error}");
-
                     LocalCommandProjection::Refused
                 }
             }
