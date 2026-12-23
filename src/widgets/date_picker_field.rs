@@ -1,5 +1,10 @@
-// DatePickerField — Trigger surface + anchored popup for DatePickerWidget.
-// Follows ComboBox/DropdownMenu overlay pattern.
+//! Trigger and anchored calendar popup for the HAL238 DatePicker family.
+//!
+//! [`DatePickerField`] owns an embedded [`DatePickerWidget`] and cached popup
+//! placement under the existing HAL236 overlay owner. [`DateFieldCommitMode`]
+//! controls pointer-close behavior; it does not create a model transaction.
+//! The application consumes binding output, while HAL176/framework routing
+//! retain Focus, Capture and delivery of the original outside press.
 
 use std::cell::Cell;
 
@@ -19,48 +24,88 @@ use crate::{
     widgets::date_picker::{DATEPICKER_H, DATEPICKER_W, DateMark, DatePickerState, DatePickerWidget, DatePolicy},
 };
 
-/// Controls when the DatePickerField popup closes after selection.
+/// Pointer-selection popup-close policy for DatePickerField.
+///
+/// The two button-bearing modes still update the inner selection and may emit
+/// binding values before the popup closes. Keyboard-close paths are separate;
+/// button-mode cancellation uses the field's saved selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DateFieldCommitMode {
-    /// Single click on a date commits and closes the popup.
-    /// Default for single-date pickers.
+    /// Default mode: closes after a forwarded pointer event yields a pending change.
+    /// No OK/Cancel button row is shown.
     CommitOnClick,
-    /// Single click highlights, popup stays open. Enter or
-    /// double-click commits and closes.
+
+    /// Shows OK/Cancel; closes on a DoubleClick only when a pending change is drained.
+    /// An ordinary pointer selection can update state/output while the popup stays open.
     CommitOnDoubleClick,
-    /// Popup stays open until explicitly closed (Escape, outside
-    /// click, or Enter). Selection is updated live but popup
-    /// remains for browsing.
+
+    /// Shows OK/Cancel and leaves the popup open after pointer date selection.
+    /// Explicit buttons, keyboard and outside-dismissal paths retain their existing effects.
     ExplicitCommit,
 }
 
+/// Retained date trigger with an owned embedded calendar and nonmodal popup.
+///
+/// The closed caption is the selected ISO date or placeholder; it is empty while
+/// open. Pointer selection can publish binding output before closure in every mode.
+/// Button-mode cancellation restores the saved selection through
+/// [`DatePickerState::set_selected`], including its view update for a present date.
+/// It does not retract writer output or restore cursor/dirty state. That snapshot
+/// is captured by pointer opening, not refreshed by every keyboard/Capture entry.
+/// Configuration and raw state mutation do not schedule layout or paint.
 pub struct DatePickerField {
-    id:                    WidgetInternalId,
-    picker:                DatePickerWidget,
-    popup_open:            bool,
-    focused:               bool,
-    hovered:               bool,
-    in_capture:            bool,
-    placeholder:           String,
-    cached_trigger_rect:   Cell<RectF>,
-    cached_open_above:     Cell<bool>,
-    /// Popup origin offset relative to trigger origin, in trigger-local
-    /// coordinates. (popup_rect.x - trigger.x, popup_rect.y - trigger.y).
-    /// Populated by paint_overlay (via compute_popup_rect) and consumed
-    /// by handle_event for hit-testing.
-    cached_popup_offset:   Cell<(f32, f32)>,
-    commit_mode:           DateFieldCommitMode,
-    /// Snapshot of selected date when popup opened — for Cancel revert.
-    pre_open_date:         Option<DateValue>,
-    /// Cached OK button rect (popup-local coordinates) for hit-testing.
-    cached_ok_rect:        Cell<RectF>,
-    /// Cached Cancel button rect (popup-local coordinates) for hit-testing.
-    cached_cancel_rect:    Cell<RectF>,
-    /// Trigger height computed in layout from theme; consumed by handle_event.
+    /// Stable internal identity for the field, distinct from its embedded calendar.
+    id: WidgetInternalId,
+
+    /// Owned embedded calendar state, binding, input and rendering.
+    picker: DatePickerWidget,
+
+    /// Logical popup visibility, independent of the selected date.
+    popup_open: bool,
+
+    /// Local Focus observation forwarded to the embedded calendar.
+    focused: bool,
+
+    /// Local trigger-hover observation from pointer motion.
+    hovered: bool,
+
+    /// Local framework Capture observation.
+    in_capture: bool,
+
+    /// Owned closed-field caption used when no date is selected.
+    placeholder: String,
+
+    /// Last painted absolute trigger rectangle.
+    cached_trigger_rect: Cell<RectF>,
+
+    /// Last viewport-aware popup placement direction.
+    cached_open_above: Cell<bool>,
+
+    /// Last painted popup origin minus trigger origin, used to translate routed pointer positions.
+    cached_popup_offset: Cell<(f32, f32)>,
+
+    /// Pointer-close policy and whether the popup shows OK/Cancel controls.
+    commit_mode: DateFieldCommitMode,
+
+    /// Selected-date snapshot captured on pointer opening for local button-mode cancellation.
+    pre_open_date: Option<DateValue>,
+
+    /// Last painted OK hit rectangle in popup-local coordinates.
+    cached_ok_rect: Cell<RectF>,
+
+    /// Last painted Cancel hit rectangle in popup-local coordinates.
+    cached_cancel_rect: Cell<RectF>,
+
+    /// Theme trigger height cached by layout for pointer handling.
     cached_trigger_height: Cell<f32>,
 }
 
 impl DatePickerField {
+    /// Creates an empty, closed field with CommitOnClick and an empty placeholder.
+    ///
+    /// The embedded calendar has no selection/range bounds and uses Sunday first.
+    /// Focus, hover and Capture observations start false; no binding, policy, marks
+    /// or today marker are installed. No system date is queried.
     pub fn new() -> Self {
         Self {
             id:                    WidgetInternalId::new(),
@@ -81,70 +126,90 @@ impl DatePickerField {
         }
     }
 
+    /// Replaces the pointer-close policy and its button-row choice without opening or committing.
     pub fn with_commit_mode(mut self, mode: DateFieldCommitMode) -> Self {
         self.commit_mode = mode;
         self
     }
 
+    /// Stores the supplied today marker and navigation target on the embedded calendar.
     pub fn with_today(mut self, today: DateValue) -> Self {
         self.picker = self.picker.with_today(today);
         self
     }
 
+    /// Replaces the embedded calendar state wholesale, including its cursor, bounds and dirty latch.
+    /// This does not validate state, emit a value or alter popup visibility.
     pub fn with_state(mut self, state: DatePickerState) -> Self {
         *self.picker.state_mut() = state;
         self
     }
 
+    /// Replaces the embedded calendar's highlight/exclusion policy without changing selection.
     pub fn with_policy(mut self, policy: DatePolicy) -> Self {
         self.picker = self.picker.with_policy(policy);
         self
     }
 
+    /// Replaces the embedded calendar's owned static date annotations.
     pub fn with_marks(mut self, marks: Vec<DateMark>) -> Self {
         self.picker = self.picker.with_marks(marks);
         self
     }
 
+    /// Configures the embedded calendar's HAL207 ISO-text/empty-text output binding.
+    /// Configuration emits nothing; the application owns consuming later writer output.
     pub fn with_binding(mut self, key: &str, writer: ChangeWriter) -> Self {
         self.picker = self.picker.with_binding(key, writer);
         self
     }
 
+    /// Copies the caption shown when the field is closed and no date is selected.
     pub fn with_placeholder(mut self, s: &str) -> Self {
         self.placeholder = s.to_string();
         self
     }
 
+    /// Borrows the embedded calendar state without consuming its pending change.
     pub fn state(&self) -> &DatePickerState {
         self.picker.state()
     }
 
+    /// Borrows the actual embedded calendar state for caller-owned mutation.
+    /// Raw state operations bypass widget policy and automatic binding/invalidation;
+    /// callers retain those responsibilities for a mounted field.
     pub fn state_mut(&mut self) -> &mut DatePickerState {
         self.picker.state_mut()
     }
 
+    /// Reports whether the pointer-close mode adds the existing OK/Cancel row.
     fn shows_buttons(&self) -> bool {
         self.commit_mode != DateFieldCommitMode::CommitOnClick
     }
 
-    /// Effective popup height (taller when buttons are shown).
+    /// Returns the fixed calendar height plus the existing button-row allowance when needed.
     fn popup_height(&self) -> f32 {
         if self.shows_buttons() { DATEPICKER_H + 32.0 } else { DATEPICKER_H }
     }
 
+    /// Closes the popup after set_selected restores the saved date in button-bearing modes.
+    /// Its view update remains; the pointer-opening baseline does not retract bindings
+    /// or restore cursor/dirty.
     fn cancel_popup(&mut self) {
         if self.shows_buttons() {
             self.picker.state_mut().set_selected(self.pre_open_date);
         }
+
         self.popup_open = false;
     }
 
+    /// Applies local popup cancellation and requests framework keyboard-Capture release.
     fn cancel_and_close(&mut self, cx: &mut EventContext) {
         self.cancel_popup();
         cx.release_keyboard_capture();
     }
 
+    /// Closes the popup and requests keyboard-Capture release without committing another date.
     fn commit_and_close(&mut self, cx: &mut EventContext) {
         self.popup_open = false;
         cx.release_keyboard_capture();
@@ -152,15 +217,20 @@ impl DatePickerField {
 }
 
 impl WidgetDowncast for DatePickerField {
+    /// Exposes this field for immutable concrete-type inspection.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this field for a scoped mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for DatePickerField {
+    /// Lays out the embedded fixed calendar and reports a theme-height trigger.
+    /// Trigger width respects the parent width bounds; popup geometry remains separate.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // Run picker layout so cell_rects are populated for paint_overlay
         let picker_constraints = Constraints {
@@ -169,22 +239,29 @@ impl Widget for DatePickerField {
             min_height: DATEPICKER_H,
             max_height: DATEPICKER_H,
         };
+
         self.picker.layout(cx, picker_constraints, &[]);
 
         let width = DATEPICKER_W.min(constraints.max_width).max(constraints.min_width);
         let height = cx.theme.geometry.text_field.height;
         self.cached_trigger_height.set(height);
+
         LayoutResult::fit(Size::new(width, height))
     }
 
+    /// Paints input chrome, the closed ISO/placeholder caption and calendar affordances.
+    /// Caches the trigger rectangle; an open popup suppresses the caption.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         self.cached_trigger_rect.set(rect);
+
         let t = cx.theme;
         let radius = t.geometry.combo_box.radius;
+
         use crate::core::{
             paint::LAYER_CONTENT,
             theme::{ColorSpec, ControlChromeState},
         };
+
         let state = if cx.has_capture() {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
@@ -200,6 +277,7 @@ impl Widget for DatePickerField {
             (standalone && !self.popup_open && t.colors.surfaces.content == defaults.surfaces.content && t.colors.borders.default == defaults.borders.default)
                 .then(|| t.input_surface_recipe(&style))
                 .flatten();
+
         if let Some(recipe) = &recipe {
             crate::widgets::text_field::paint_input_surface_impl(cx, rect, &style, emphasized, Some(radius), true, Some(recipe));
         } else {
@@ -210,6 +288,7 @@ impl Widget for DatePickerField {
             cx.scene
                 .push_border_rounded_rect(rect, border, width, RoundedCorners::uniform(radius), LAYER_CONTENT + 1, None);
         }
+
         let content_layer = LAYER_CONTENT + if recipe.is_some() { 4 } else { 1 };
         let indicator_layer = LAYER_CONTENT + 4 * u32::from(recipe.is_some());
 
@@ -266,11 +345,15 @@ impl Widget for DatePickerField {
         let icon_margin = 6.0;
         let icon_x = aff_rect.x - icon_margin - icon_size;
         let icon_y = rect.y + (rect.height - icon_size) / 2.0;
+
         if let Some(def) = cx.icon_registry.get(IconId::CALENDAR) {
             cx.scene.push_icon(def, icon_x, icon_y, icon_size, t.colors.typography.secondary, content_layer);
         }
     }
 
+    /// Places an open calendar against the viewport, registers its actual hit region and paints it.
+    /// Caches pointer offsets and optional button hit rectangles; the field supplies
+    /// surface chrome/text blocking around the embedded calendar.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         if !self.popup_open {
             return;
@@ -335,6 +418,7 @@ impl Widget for DatePickerField {
             let ok_rect = RectF::new(ok_x, bar_y, btn_w, btn_h);
             cx.scene
                 .push_rounded_rect(ok_rect, cx.theme.colors.accents.primary, RoundedCorners::uniform(3.0), LAYER_OVERLAY + 2, None);
+
             let ok_run = cx.text_engine.shape("OK", cx.theme.typography.font_size);
             let (ok_tw, _) = cx.text_engine.measure("OK", cx.theme.typography.font_size);
             cx.scene
@@ -345,6 +429,7 @@ impl Widget for DatePickerField {
             let cancel_rect = RectF::new(cancel_x, bar_y, btn_w, btn_h);
             cx.scene
                 .push_rounded_rect(cancel_rect, cx.theme.colors.surfaces.level1, RoundedCorners::uniform(3.0), LAYER_OVERLAY + 2, None);
+
             let cancel_run = cx.text_engine.shape("Cancel", cx.theme.typography.font_size);
             let (cancel_tw, _) = cx.text_engine.measure("Cancel", cx.theme.typography.font_size);
             cx.scene.push_text_with_backgrounds(
@@ -364,14 +449,23 @@ impl Widget for DatePickerField {
         }
     }
 
+    /// Settles an open popup's existing local cancellation and reports whether it was open.
+    /// This notification does not consume/forward the original press, request Capture
+    /// release or settle embedded lifecycle; those remain with existing engine owners.
     fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
         if !self.popup_open {
             return false;
         }
+
         self.cancel_popup();
+
         true
     }
 
+    /// Handles qualified target-phase trigger/popup input and delegates calendar events.
+    /// Pointer opening snapshots selection; calendar changes are drained before mode-based
+    /// closure. Enter/i forwarding and text forwarding retain their separate drain/close
+    /// paths. Capture requests are requests, not direct framework authority changes.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
@@ -380,6 +474,7 @@ impl Widget for DatePickerField {
         let popup_h = self.popup_height();
         let trigger_h = self.cached_trigger_height.get();
         let (off_x, off_y) = self.cached_popup_offset.get();
+
         match event {
             Event::Pointer(pe) => {
                 let (lx, ly) = pe.local_pos;
@@ -390,6 +485,7 @@ impl Widget for DatePickerField {
                             let popup_local_x = lx - off_x;
                             let popup_local_y = ly - off_y;
                             let in_popup = popup_local_x >= 0.0 && popup_local_x < DATEPICKER_W && popup_local_y >= 0.0 && popup_local_y < popup_h;
+
                             if in_popup {
                                 let mut translated = pe.clone();
                                 translated.local_pos = (popup_local_x, popup_local_y);
@@ -409,6 +505,7 @@ impl Widget for DatePickerField {
                             let popup_local_x = lx - off_x;
                             let popup_local_y = ly - off_y;
                             let in_popup = popup_local_x >= 0.0 && popup_local_x < DATEPICKER_W && popup_local_y >= 0.0 && popup_local_y < popup_h;
+
                             if in_popup {
                                 if self.shows_buttons() {
                                     let ok_r = self.cached_ok_rect.get();
@@ -421,6 +518,8 @@ impl Widget for DatePickerField {
                                         self.commit_and_close(cx);
                                         return true;
                                     }
+
+                                    // Cancel uses its own last-painted popup-local control rectangle.
                                     let cancel_r = self.cached_cancel_rect.get();
                                     if cancel_r.width > 0.0
                                         && popup_local_x >= cancel_r.x
@@ -432,10 +531,12 @@ impl Widget for DatePickerField {
                                         return true;
                                     }
                                 }
+
                                 let mut translated = pe.clone();
                                 translated.local_pos = (popup_local_x, popup_local_y);
                                 let consumed = self.picker.handle_event(cx, &Event::Pointer(translated), EventPhase::Target);
                                 let changed = self.picker.state_mut().take_changed().is_some();
+
                                 match self.commit_mode {
                                     DateFieldCommitMode::CommitOnClick => {
                                         if changed {
@@ -456,6 +557,7 @@ impl Widget for DatePickerField {
                                         // User closes via Escape, Enter, or outside click.
                                     }
                                 }
+
                                 return consumed;
                             } else {
                                 // Outside popup — dismiss (backdrop click)
@@ -474,6 +576,7 @@ impl Widget for DatePickerField {
                             let popup_local_x = lx - off_x;
                             let popup_local_y = ly - off_y;
                             let in_popup = popup_local_x >= 0.0 && popup_local_x < DATEPICKER_W && popup_local_y >= 0.0 && popup_local_y < popup_h;
+
                             if in_popup {
                                 let mut translated = pe.clone();
                                 translated.local_pos = (popup_local_x, popup_local_y);
@@ -490,30 +593,21 @@ impl Widget for DatePickerField {
                     self.cancel_and_close(cx);
                     return true;
                 }
+
+                // Calendar forwarding/draining precedes keyboard closure, independently of pointer policy.
                 if ke.key_code == KeyCode::Enter || matches!(ke.key_code, KeyCode::Character('i')) {
-                    // SPEC-HAL-176: `i` is the Navigation-mode Enter alias.
-                    // Both Enter and `i` commit the cursor's date and close
-                    // the popup unconditionally — they bypass `commit_mode`
-                    // (CommitOnClick / CommitOnDoubleClick / ExplicitCommit),
-                    // which governs pointer interaction only. JC's spec:
-                    // "no matter what interaction policy of DatePicker
-                    // dictates, pressing `i` on the date will select AND
-                    // commit it."
-                    //
-                    // If year-jump buffer is active, the picker's year-jump
-                    // apply block consumes Enter or `i` to apply the partial
-                    // buffer (no popup close). Otherwise forward, drain, and
-                    // close synchronously — explicit popup_open=false plus
-                    // release_keyboard_capture for same-frame consistency,
-                    // mirroring the prior Enter path.
                     let consumed = self.picker.handle_event(cx, event, EventPhase::Target);
                     self.picker.state_mut().take_changed(); // drain
+
+                    // This is the post-forward buffer state, not the pre-event state.
                     if !self.picker.is_year_jump_active() {
                         self.popup_open = false;
                         cx.release_keyboard_capture();
                     }
+
                     return consumed || true;
                 }
+
                 // All other keys: forward to picker
                 self.picker.handle_event(cx, event, EventPhase::Target)
             }
@@ -534,44 +628,55 @@ impl Widget for DatePickerField {
         }
     }
 
+    /// Returns the field's stable internal identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Declares this field eligible for ordinary framework Focus.
     fn focusable(&self) -> bool {
         true
     }
 
+    /// Declares this field eligible for framework keyboard Capture.
     fn capture_eligible(&self) -> bool {
         true
     }
 
+    /// Records Focus and delegates the Focus notification to the embedded calendar.
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
         self.picker.on_focus(cx);
     }
 
+    /// Clears local Focus and delegates blur without directly changing popup visibility.
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
         self.picker.on_blur(cx);
     }
 
+    /// Records actual Capture entry, opens the popup and notifies the embedded calendar.
+    /// This path does not refresh the pointer-opening selection snapshot.
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
         self.in_capture = true;
         self.popup_open = true;
         self.picker.on_capture_enter(cx);
     }
 
+    /// Clears local Capture, closes the popup and notifies the embedded calendar.
+    /// This lifecycle path does not perform button-mode selection restoration.
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.in_capture = false;
         self.popup_open = false;
         self.picker.on_capture_leave(cx);
     }
 
+    /// Participates in ordinary trigger hit testing and the registered popup region.
     fn hit_testable(&self) -> bool {
         true
     }
 
+    /// Returns the stable diagnostic field type name.
     fn debug_type_name(&self) -> &'static str {
         "DatePickerField"
     }

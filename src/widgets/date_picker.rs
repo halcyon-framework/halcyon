@@ -1,6 +1,11 @@
-// SPEC-HAL-238: DatePicker Widget — Inline calendar picker.
-// Structural contract and invariants defined in SPEC-HAL-238.
-// Popup mode deferred — inline only.
+//! Fixed-grid calendar state and rendering for HAL238 date selection.
+//!
+//! [`DatePickerState`] keeps selection, view, cursor and pending-change state distinct.
+//! [`DatePickerWidget`] adds input, static marks, [`DatePolicy`] and optional
+//! FormBinder output; the application owns consuming values and applying them.
+//! The companion [`DatePickerField`](super::date_picker_field::DatePickerField)
+//! owns the anchored popup. HAL176 and the framework retain keyboard authority.
+//! Configuration and direct state mutation do not schedule layout or paint.
 
 use std::cell::Cell;
 
@@ -27,8 +32,12 @@ use crate::{
 // Geometry Constants
 // ============================================================================
 
+/// Preferred calendar width in logical units: seven fixed 36-unit columns.
 pub const DATEPICKER_W: f32 = 252.0;
+
+/// Preferred calendar height in logical units, including header and six day rows.
 pub const DATEPICKER_H: f32 = 236.0;
+
 const HEADER_H: f32 = 32.0;
 const CELL_W: f32 = 36.0;
 const CELL_H: f32 = 30.0;
@@ -40,24 +49,48 @@ const DOW_ROW_H: f32 = 24.0;
 // DatePickerState
 // ============================================================================
 
+/// Owned calendar selection, view, keyboard cursor and pending-change latch.
+///
+/// Construction retains supplied dates and range bounds without validation or clamping.
+/// Keep dates and view positions valid when using the raw state operations. State
+/// range checks do not evaluate widget [`DatePolicy`] or framework availability.
 pub struct DatePickerState {
-    selected:   Option<DateValue>,
-    view_year:  i32,
+    /// Current selection, independent of the displayed month and navigation cursor.
+    selected: Option<DateValue>,
+
+    /// Year of the displayed month, retained independently of selection.
+    view_year: i32,
+
+    /// Month of the displayed view; calendar operations expect 1 through 12.
     view_month: u8,
+
+    /// Optional keyboard navigation date, which need not equal the selection.
     kbd_cursor: Option<DateValue>,
-    min_date:   Option<DateValue>,
-    max_date:   Option<DateValue>,
-    dirty:      bool,
+
+    /// Inclusive lower selectable date bound, if supplied.
+    min_date: Option<DateValue>,
+
+    /// Inclusive upper selectable date bound, if supplied.
+    max_date: Option<DateValue>,
+
+    /// Pending selection-change latch, consumed only by take_changed.
+    dirty: bool,
 }
 
 impl DatePickerState {
+    /// Retains the initial selection and inclusive optional range bounds as supplied.
+    ///
+    /// A supplied date initializes view and cursor. With `None`, selection/cursor are
+    /// empty and the view is fixed at March 2026; no clock is consulted. Dirty starts
+    /// false. Dates, bound ordering and initial range membership are not validated.
     pub fn new(initial: Option<DateValue>, min_date: Option<DateValue>, max_date: Option<DateValue>) -> Self {
         let (vy, vm) = if let Some(d) = initial {
             (d.year, d.month)
         } else {
-            // Default view: 2026-03 (current date context)
+            // Fixed fallback view; no current-time lookup.
             (2026, 3)
         };
+
         Self {
             selected: initial,
             view_year: vy,
@@ -69,23 +102,28 @@ impl DatePickerState {
         }
     }
 
+    /// Copies the current selection without consuming a pending change.
     pub fn selected(&self) -> Option<DateValue> {
         self.selected
     }
 
+    /// Returns the year of the displayed calendar month.
     pub fn view_year(&self) -> i32 {
         self.view_year
     }
 
+    /// Returns the stored displayed month, conventionally 1 through 12.
     pub fn view_month(&self) -> u8 {
         self.view_month
     }
 
+    /// Copies the optional navigation cursor independently of the selection.
     pub fn kbd_cursor(&self) -> Option<DateValue> {
         self.kbd_cursor
     }
 
-    /// Navigate view to previous month. No effect on selected or dirty.
+    /// Moves the view one month backward, then applies the range-based view clamp.
+    /// Selection, cursor and the pending-change latch remain unchanged.
     pub fn prev_month(&mut self) {
         if self.view_month == 1 {
             self.view_month = 12;
@@ -93,10 +131,12 @@ impl DatePickerState {
         } else {
             self.view_month -= 1;
         }
+
         self.clamp_view_to_constraints();
     }
 
-    /// Navigate view to next month. No effect on selected or dirty.
+    /// Moves the view one month forward, then applies the range-based view clamp.
+    /// Selection, cursor and the pending-change latch remain unchanged.
     pub fn next_month(&mut self) {
         if self.view_month == 12 {
             self.view_month = 1;
@@ -104,41 +144,51 @@ impl DatePickerState {
         } else {
             self.view_month += 1;
         }
+
         self.clamp_view_to_constraints();
     }
 
-    /// Navigate view to previous year.
+    /// Decrements a view year above 1, then applies the range-based view clamp.
+    /// Selection, cursor and the pending-change latch remain unchanged.
     pub fn prev_year(&mut self) {
         if self.view_year > 1 {
             self.view_year -= 1;
         }
+
         self.clamp_view_to_constraints();
     }
 
-    /// Navigate view to next year.
+    /// Increments a view year below 9999, then applies the range-based view clamp.
+    /// Selection, cursor and the pending-change latch remain unchanged.
     pub fn next_year(&mut self) {
         if self.view_year < 9999 {
             self.view_year += 1;
         }
+
         self.clamp_view_to_constraints();
     }
 
-    /// Jump view to the given date and place kbd cursor on it.
+    /// Sets the view and cursor from the supplied date without range or policy checks.
+    /// Selection and the pending-change latch remain unchanged.
     pub fn jump_to_date(&mut self, date: DateValue) {
         self.view_year = date.year;
         self.view_month = date.month;
         self.kbd_cursor = Some(date);
     }
 
-    /// Clamp view to min_date/max_date constraints so the user cannot navigate
-    /// to a month where every day is outside the allowed range.
+    /// Clamps the displayed year/month against the minimum, then the maximum bound.
+    /// This changes only the view; it does not clamp selection or cursor, validate
+    /// bounds, or evaluate a widget policy.
     pub fn clamp_view_to_constraints(&mut self) {
+        // Apply the lower view bound before the upper check.
         if let Some(min) = self.min_date {
             if self.view_year < min.year || (self.view_year == min.year && self.view_month < min.month) {
                 self.view_year = min.year;
                 self.view_month = min.month;
             }
         }
+
+        // Apply the upper view bound after the lower bound.
         if let Some(max) = self.max_date {
             if self.view_year > max.year || (self.view_year == max.year && self.view_month > max.month) {
                 self.view_year = max.year;
@@ -147,51 +197,73 @@ impl DatePickerState {
         }
     }
 
-    /// Returns true if the given date is within constraints.
+    /// Tests the supplied date against the inclusive optional min/max bounds only.
+    /// This does not validate the date, consult a widget policy, or inspect availability.
     pub fn is_enabled(&self, date: DateValue) -> bool {
+        // Inclusive range admission leaves the supplied date untouched.
         if let Some(min) = self.min_date {
             if date < min {
                 return false;
             }
         }
+
+        // Check the upper selectable bound independently.
         if let Some(max) = self.max_date {
             if date > max {
                 return false;
             }
         }
+
         true
     }
 
-    /// Commit a day in the current view month.
+    /// Commits a valid, in-range day of the current view when it differs from selection.
+    /// A changed commit also sets the cursor and latches a pending change. Invalid,
+    /// out-of-range and already-selected targets leave state unchanged. No widget
+    /// policy is evaluated and no binding is emitted by this state helper.
     pub fn commit_day(&mut self, day: u8) {
         if let Some(date) = DateValue::new(self.view_year, self.view_month, day) {
+            // Range admission precedes changed-only selection publication.
             if !self.is_enabled(date) {
                 return;
             }
+
+            // An identical selection preserves any already pending change.
             if self.selected == Some(date) {
                 return; // Idempotent — no dirty
             }
+
             self.selected = Some(date);
             self.kbd_cursor = Some(date);
             self.dirty = true;
         }
     }
 
-    /// Commit the current keyboard cursor position.
+    /// Commits a present, in-range cursor when it differs from selection.
+    /// A changed selection latches a pending change; a missing, excluded or identical
+    /// cursor leaves the existing latch unchanged. No widget policy or binding is used.
     pub fn commit_kbd_cursor(&mut self) {
         if let Some(date) = self.kbd_cursor {
+            // Range admission precedes changed-only selection publication.
             if !self.is_enabled(date) {
                 return;
             }
+
+            // An identical selection preserves any already pending change.
             if self.selected == Some(date) {
                 return;
             }
+
             self.selected = Some(date);
             self.dirty = true;
         }
     }
 
-    /// Move keyboard cursor by delta_days. Skips disabled dates.
+    /// Moves the cursor by checked day steps, then searches past range-excluded dates.
+    /// The search allows at most 60 additional steps; a boundary or exhausted search
+    /// leaves state unchanged. Positive deltas search forward, all others backward.
+    /// Without a cursor, the valid view month's first day is the starting point.
+    /// Success updates cursor and view, preserving selection/dirty and ignoring policy.
     pub fn move_kbd_cursor(&mut self, delta_days: i32) {
         let start = self.kbd_cursor.unwrap_or_else(|| {
             // If no cursor, start from view month day 1
@@ -217,7 +289,7 @@ impl DatePickerState {
             }
         }
 
-        // INV-238-KBD-5: Skip disabled dates in movement direction
+        // INV-238-KBD-5: Skip range-excluded dates in the movement direction.
         let mut skip_count = 0;
         while !self.is_enabled(current) && skip_count < 60 {
             if forward {
@@ -239,12 +311,15 @@ impl DatePickerState {
         }
 
         self.kbd_cursor = Some(current);
-        // Update view to show the cursor
+
+        // Update the view without changing selection or the dirty latch.
         self.view_year = current.year;
         self.view_month = current.month;
     }
 
-    /// If dirty, clear dirty and return Some(selected). Else None.
+    /// Consumes the pending-change latch and returns the selection stored at that time.
+    /// `None` means no pending change; `Some(None)` reports a cleared selection.
+    /// The returned value is a snapshot, not an event history or binding acknowledgment.
     pub fn take_changed(&mut self) -> Option<Option<DateValue>> {
         if self.dirty {
             self.dirty = false;
@@ -254,7 +329,10 @@ impl DatePickerState {
         }
     }
 
-    /// Set the selected date directly (used for revert on cancel).
+    /// Silently replaces selection and, for `Some(date)`, its displayed year/month.
+    /// `None` leaves the view unchanged. Cursor and dirty are retained: a previously
+    /// pending change can therefore report this replacement on the next take_changed.
+    /// No range/policy validation or binding emission occurs.
     pub fn set_selected(&mut self, date: Option<DateValue>) {
         self.selected = date;
         if let Some(d) = date {
@@ -276,7 +354,9 @@ fn day_of_week(year: i32, month: u8, day: u8) -> u8 {
     if month < 3 {
         y -= 1;
     }
+
     let dow = (y + y / 4 - y / 100 + y / 400 + T[(month - 1) as usize] + day as i32) % 7;
+
     // Ensure non-negative
     ((dow + 7) % 7) as u8
 }
@@ -310,6 +390,7 @@ fn dow_labels(first_dow: u8) -> [&'static str; 7] {
     for i in 0..7 {
         out[i] = ALL[((first_dow as usize) + i) % 7];
     }
+
     out
 }
 
@@ -317,18 +398,23 @@ fn dow_labels(first_dow: u8) -> [&'static str; 7] {
 // Date Marks
 // ============================================================================
 
-/// Visual annotation for a specific date cell.
+/// Static visual annotation style for a supplied calendar date.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DateMarkKind {
-    /// Small dot below the day number (default accent color).
+    /// Adds a small accent dot below the day number.
     Dot,
-    /// Subtle background tint (uses accent at low alpha).
+
+    /// Adds a subtle accent background tint when the cell is not selected.
     Tint,
 }
 
+/// A caller-supplied date and static cell annotation, independent of selection.
 #[derive(Debug, Clone)]
 pub struct DateMark {
+    /// Date whose visible calendar cell receives the annotation.
     pub date: DateValue,
+
+    /// Annotation style to combine with any policy highlight.
     pub kind: DateMarkKind,
 }
 
@@ -336,33 +422,37 @@ pub struct DateMark {
 // DatePolicy — predicate-based date annotation and disable policy
 // ============================================================================
 
-/// Visual highlight produced by a DatePolicy rule.
+/// Visual annotation returned by a DatePolicy highlight rule.
 #[derive(Debug, Clone, Copy)]
 pub enum PolicyHighlight {
-    /// Small dot below the day number (same rendering as DateMarkKind::Dot).
+    /// Adds an accent dot using the same presentation as DateMarkKind::Dot.
     Dot,
-    /// Subtle accent tint behind the cell fill (same as DateMarkKind::Tint).
+
+    /// Adds the standard accent tint behind the cell fill.
     Tint,
-    /// Caller-specified background tint color (replaces accent color for the tint fill).
+
+    /// Uses the supplied color for a background tint; painting applies its existing alpha.
     Custom(Color),
 }
 
-/// Predicate-based date annotation and disable policy.
+/// Optional per-date highlight and exclusion rules, supplementing static marks/range bounds.
 ///
-/// Both closures are evaluated per visible cell at paint time.
-/// Neither closure may mutate external state.
-///
-/// `marked_dates: Vec<DateMark>` remains fully functional and is evaluated
-/// first; policy results are merged additively.
+/// Paint evaluates both rules for visible in-month cells. Widget commit paths
+/// also consult the exclusion rule; raw DatePickerState helpers do not.
+/// Callers must keep rules free of external mutation. The `Fn + Send + Sync`
+/// bounds do not enforce that purity obligation.
 pub struct DatePolicy {
-    /// Returns a highlight annotation for the given date, or None.
+    /// Optional highlight for a visible in-month date; None adds no policy annotation.
+    /// Static marks remain effective alongside this result.
     pub highlight: Option<Box<dyn Fn(DateValue) -> Option<PolicyHighlight> + Send + Sync>>,
-    /// Returns true if the given date should be treated as disabled/unselectable.
-    /// OR'd with the existing min_date/max_date constraint from DatePickerState.
-    pub disabled:  Option<Box<dyn Fn(DateValue) -> bool + Send + Sync>>,
+
+    /// Optional predicate whose true result excludes a date from widget user commits.
+    /// Paint combines it with min/max exclusion; direct state operations do not call it.
+    pub disabled: Option<Box<dyn Fn(DateValue) -> bool + Send + Sync>>,
 }
 
 impl DatePolicy {
+    /// Creates a policy with no highlight or exclusion rule.
     pub fn new() -> Self {
         Self {
             highlight: None,
@@ -370,6 +460,8 @@ impl DatePolicy {
         }
     }
 
+    /// Replaces the highlight rule with the supplied owned closure.
+    /// The rule must remain free of external mutation when paint evaluates it.
     pub fn with_highlight<F>(mut self, f: F) -> Self
     where
         F: Fn(DateValue) -> Option<PolicyHighlight> + Send + Sync + 'static,
@@ -378,6 +470,8 @@ impl DatePolicy {
         self
     }
 
+    /// Replaces the exclusion rule, which supplements the state's min/max constraints.
+    /// It must remain free of external mutation during paint and widget commit checks.
     pub fn with_disabled<F>(mut self, f: F) -> Self
     where
         F: Fn(DateValue) -> bool + Send + Sync + 'static,
@@ -391,39 +485,106 @@ impl DatePolicy {
 // DatePickerWidget
 // ============================================================================
 
+/// Retained fixed-grid calendar with independent selection, view and keyboard cursor.
+///
+/// HAL238 owns the calendar and value-binding contract; HAL176 and the framework
+/// own input/Capture qualification. Optional binding writes ISO date text, or
+/// empty text for a cleared selection, without mutating an application model.
+/// State change consumption remains explicit through [`DatePickerState::take_changed`].
+/// This widget can paint standalone or inside the field's existing popup.
 pub struct DatePickerWidget {
-    id:               WidgetInternalId,
-    state:            DatePickerState,
-    first_dow:        u8, // 0=Sunday, 1=Monday
-    today:            Option<DateValue>,
-    binding:          Option<(BindingKey, ChangeWriter)>,
-    // Cached from layout
-    cell_rects:       [[RectF; 7]; 6],
-    header_rect:      RectF,
-    prev_month_rect:  RectF,
-    next_month_rect:  RectF,
-    prev_year_rect:   RectF,
-    next_year_rect:   RectF,
-    dow_row_rect:     RectF,
-    hovered_cell:     Option<(usize, usize)>,
-    hovered_arrow:    Option<u8>, // 0=prev_year, 1=prev_month, 2=next_month, 3=next_year
-    layout_bounds:    Size,
-    focused:          bool,
-    in_capture:       bool,
-    hover_t:          Cell<f32>,
-    hover_anim:       Cell<Option<TransitionHandle>>,
-    focus_t:          Cell<f32>,
-    focus_anim:       Cell<Option<TransitionHandle>>,
-    marked_dates:     Vec<DateMark>,
-    digit_buffer:     Option<(u8, u64)>, // (first_digit: 0–9, typed_at_ms: frame_time_ms)
+    /// Stable internal identity for this calendar instance.
+    id: WidgetInternalId,
+
+    /// Owned selected/view/cursor/range state and pending-change latch.
+    state: DatePickerState,
+
+    /// Raw first weekday; callers supply 0 through 6, with Sunday at zero.
+    first_dow: u8,
+
+    /// Caller-supplied today marker and navigation target; no clock lookup.
+    today: Option<DateValue>,
+
+    /// Optional interned output key and writer; emission does not consume dirty.
+    binding: Option<(BindingKey, ChangeWriter)>,
+
+    /// Widget-local six-by-seven cell rectangles produced by layout.
+    cell_rects: [[RectF; 7]; 6],
+
+    /// Widget-local header rectangle from the fixed calendar layout.
+    header_rect: RectF,
+
+    /// Previous-month arrow hit rectangle in widget-local coordinates.
+    prev_month_rect: RectF,
+
+    /// Next-month arrow hit rectangle in widget-local coordinates.
+    next_month_rect: RectF,
+
+    /// Previous-year arrow hit rectangle in widget-local coordinates.
+    prev_year_rect: RectF,
+
+    /// Next-year arrow hit rectangle in widget-local coordinates.
+    next_year_rect: RectF,
+
+    /// Widget-local weekday-label row from layout.
+    dow_row_rect: RectF,
+
+    /// Latest pointer-hover row and column, independent of selection.
+    hovered_cell: Option<(usize, usize)>,
+
+    /// Latest hovered arrow: previous year/month, then next month/year, numbered 0–3.
+    hovered_arrow: Option<u8>,
+
+    /// Fixed logical calendar size cached by layout.
+    layout_bounds: Size,
+
+    /// Local Focus observation; the framework retains keyboard authority.
+    focused: bool,
+
+    /// Local Capture observation set by lifecycle callbacks.
+    in_capture: bool,
+
+    /// Current hover animation sample retained for painting.
+    hover_t: Cell<f32>,
+
+    /// Optional framework Timeline handle for hover interpolation.
+    hover_anim: Cell<Option<TransitionHandle>>,
+
+    /// Current Focus/Capture emphasis animation sample.
+    focus_t: Cell<f32>,
+
+    /// Optional framework Timeline handle for focus interpolation.
+    focus_anim: Cell<Option<TransitionHandle>>,
+
+    /// Owned static annotations supplied by the caller.
+    marked_dates: Vec<DateMark>,
+
+    /// First day-number digit and its frame timestamp in milliseconds.
+    digit_buffer: Option<(u8, u64)>,
+
+    /// Active progressively typed year/month digits, including an empty buffer.
     year_jump_buffer: Option<String>,
-    policy:           Option<DatePolicy>,
-    last_cursor:      Option<DateValue>,
-    embedded:         bool,
+
+    /// Optional caller-supplied annotation and exclusion rules.
+    policy: Option<DatePolicy>,
+
+    /// Last observed cursor used when a missing cursor is restored.
+    last_cursor: Option<DateValue>,
+
+    /// Whether the enclosing field supplies calendar surface chrome.
+    embedded: bool,
+
+    /// Text layer selected by standalone or embedded configuration.
     paint_text_layer: u32,
 }
 
 impl DatePickerWidget {
+    /// Creates a standalone calendar with supplied raw state and first weekday.
+    ///
+    /// `first_dow` expects 0–6, Sunday first at zero; it is retained without validation.
+    /// The initial selection/bounds follow [`DatePickerState::new`]. There is no today
+    /// marker, binding, mark, policy, digit buffer or active Capture/Focus initially.
+    /// No system date is queried.
     pub fn new(initial: Option<DateValue>, min_date: Option<DateValue>, max_date: Option<DateValue>, first_dow: u8) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -457,47 +618,61 @@ impl DatePickerWidget {
         }
     }
 
+    /// Stores the supplied today marker and the Capture-mode `t` navigation target.
+    /// No clock is queried and selection is not changed.
     pub fn with_today(mut self, today: DateValue) -> Self {
         self.today = Some(today);
         self
     }
 
-    /// SPEC-HAL-207: Configure binding for date emission.
+    /// Interns and replaces the HAL207 text-output binding without emitting a value.
+    /// Later widget commit paths write ISO date text or empty text. The application
+    /// owns consuming the writer; it does not push state back through this binding.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
     }
 
+    /// Configures the text-output binding through set_binding and returns this calendar.
     pub fn with_binding(mut self, key: &str, writer: ChangeWriter) -> Self {
         self.set_binding(key, writer);
         self
     }
 
+    /// Replaces the owned static date annotations without changing selection or policy.
     pub fn with_marks(mut self, marks: Vec<DateMark>) -> Self {
         self.marked_dates = marks;
         self
     }
 
+    /// Replaces the highlight/exclusion policy without validating or changing stored state.
     pub fn with_policy(mut self, policy: DatePolicy) -> Self {
         self.policy = Some(policy);
         self
     }
 
+    /// Selects embedded painting and its existing overlay text layer.
+    /// Embedded mode suppresses the calendar gradient, outer border and focus ring;
+    /// the enclosing field supplies surface chrome. This grants no popup or lifecycle ownership.
     pub fn with_embedded(mut self, embedded: bool) -> Self {
         self.embedded = embedded;
         self.paint_text_layer = if embedded { crate::core::paint::LAYER_OVERLAY + 2 } else { 0 };
         self
     }
 
+    /// Reports whether the year/month input buffer exists, including an empty buffer.
+    /// The field uses this after forwarding input to decide whether to close.
     pub fn is_year_jump_active(&self) -> bool {
         self.year_jump_buffer.is_some()
     }
 
+    /// Records both the current cursor and its restoration fallback without selecting.
     fn set_cursor(&mut self, date: DateValue) {
         self.state.kbd_cursor = Some(date);
         self.last_cursor = Some(date);
     }
 
+    /// Restores a missing cursor from selection or the last cursor and reveals its month.
     fn restore_cursor_if_needed(&mut self) {
         if self.state.kbd_cursor.is_none() {
             let fallback = self.state.selected.or(self.last_cursor);
@@ -509,6 +684,7 @@ impl DatePickerWidget {
         }
     }
 
+    /// Checks only the optional widget exclusion rule; range checks remain separate.
     fn policy_allows(&self, date: DateValue) -> bool {
         match self.policy.as_ref() {
             Some(pol) => pol.disabled.as_ref().map_or(true, |f| !f(date)),
@@ -516,21 +692,27 @@ impl DatePickerWidget {
         }
     }
 
+    /// Borrows the owned calendar state without consuming its pending-change latch.
     pub fn state(&self) -> &DatePickerState {
         &self.state
     }
 
+    /// Borrows the actual calendar state for explicit caller-owned mutation.
+    /// Raw state helpers do not apply DatePolicy, emit a binding or request invalidation;
+    /// callers retain those responsibilities when mutating a mounted calendar.
     pub fn state_mut(&mut self) -> &mut DatePickerState {
         &mut self.state
     }
 
-    /// Emit current selection via binding.
-    /// Commit the current kbd_cursor as the selection (toggle off if already selected).
+    /// Toggles a range- and policy-qualified cursor selection, then emits while dirty is latched.
+    /// The caller, not emission, consumes the pending state change.
     fn commit_cursor_selection(&mut self) {
         if let Some(cursor) = self.state.kbd_cursor {
             if !self.policy_allows(cursor) {
                 return;
             }
+
+            // Range admission remains separate from the widget policy check.
             if self.state.is_enabled(cursor) {
                 if self.state.selected == Some(cursor) {
                     self.state.selected = None;
@@ -538,6 +720,7 @@ impl DatePickerWidget {
                 } else {
                     self.state.commit_kbd_cursor();
                 }
+
                 if self.state.dirty {
                     self.emit_binding();
                 }
@@ -545,29 +728,23 @@ impl DatePickerWidget {
         }
     }
 
-    /// SPEC-HAL-176: Commit the keyboard cursor's date as the selection
-    /// unconditionally — no toggle, never deselects on repeat.
+    /// Attempts an idempotent cursor commit after widget policy and range checks.
     ///
-    /// Behaviorally identical to `commit_cursor_selection` EXCEPT for
-    /// the toggle: when `state.selected == Some(cursor)`, this method
-    /// is a no-op (idempotent), whereas `commit_cursor_selection`
-    /// deselects.
-    ///
-    /// Used by the `i` Enter-alias key path (in both standalone
-    /// DatePickerWidget and DatePickerField-embedded modes), and by
-    /// DatePickerField's `i` handling. Respects `policy_allows` and
-    /// `state.is_enabled` constraints — disabled and policy-excluded
-    /// dates are not committed.
-    ///
-    /// Emits the binding via `emit_binding` if the commit actually
-    /// changed the selection (dirty flag set).
+    /// Unlike the internal toggle helper, an already selected cursor is not cleared.
+    /// A qualified attempt emits the current selection whenever dirty is already
+    /// latched, even if this call did not change it. Emission does not clear dirty;
+    /// [`DatePickerState::take_changed`] owns consumption. A missing cursor or
+    /// excluded date produces no emission.
     pub fn force_commit_cursor(&mut self) {
         if let Some(cursor) = self.state.kbd_cursor {
             if !self.policy_allows(cursor) {
                 return;
             }
+
+            // Range admission remains separate from the widget policy check.
             if self.state.is_enabled(cursor) {
                 self.state.commit_kbd_cursor();
+
                 if self.state.dirty {
                     self.emit_binding();
                 }
@@ -575,6 +752,7 @@ impl DatePickerWidget {
         }
     }
 
+    /// Publishes the current ISO selection or empty text without clearing pending dirty state.
     fn emit_binding(&self) {
         if let Some((key, writer)) = &self.binding {
             let text = self.state.selected.map(|d| d.to_iso8601()).unwrap_or_default();
@@ -589,6 +767,7 @@ impl DatePickerWidget {
         let cell_index = row * 7 + col;
         let day_num = cell_index as i32 - offset as i32 + 1;
         let max_days = date_value::days_in_month(self.state.view_year, self.state.view_month);
+
         if day_num >= 1 && day_num <= max_days as i32 { Some(day_num as u8) } else { None }
     }
 
@@ -617,9 +796,11 @@ impl DatePickerWidget {
                 }
             }
         }
+
         None
     }
 
+    /// Rebuilds an existing cursor in the displayed month, clamping only its day number.
     fn clamp_cursor_to_view(&mut self) {
         if let Some(cursor) = self.state.kbd_cursor {
             let max_day = crate::model::date_value::days_in_month(self.state.view_year, self.state.view_month);
@@ -628,7 +809,8 @@ impl DatePickerWidget {
         }
     }
 
-    /// Flush any pending single digit in the buffer. Returns true if a cursor move occurred.
+    /// Consumes a pending digit and, if it is a valid nonzero day, updates cursor/view.
+    /// This helper neither selects a date nor returns a cursor-movement flag.
     fn flush_digit_buffer(&mut self) {
         if let Some((d, _)) = self.digit_buffer.take() {
             if d >= 1 {
@@ -646,15 +828,20 @@ impl DatePickerWidget {
 }
 
 impl WidgetDowncast for DatePickerWidget {
+    /// Exposes this calendar for immutable concrete-type inspection.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this calendar for a scoped mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for DatePickerWidget {
+    /// Caches the fixed header/arrow/weekday/six-row cell geometry and reports 252×236.
+    /// The supplied parent constraints do not alter this calendar's internal geometry.
     fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let w = DATEPICKER_W;
         let h = DATEPICKER_H;
@@ -684,10 +871,14 @@ impl Widget for DatePickerWidget {
         LayoutResult::fit(self.layout_bounds)
     }
 
+    /// Paints cached calendar geometry, current view/state and caller-supplied annotations.
+    /// Standalone and embedded paths retain their existing surface/text layers;
+    /// paint consumes Timeline samples without committing or emitting selection.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let key = SceneNodeKey::from(self.id.0);
         cx.with_scene_key(key, |cx| {
-            // Consume animations
+            // Consume independent hover/focus Timeline samples.
+            // Each unavailable handle retires without changing calendar state.
             {
                 let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
                 if let Some(handle) = self.hover_anim.get() {
@@ -697,6 +888,7 @@ impl Widget for DatePickerWidget {
                         self.hover_anim.set(None);
                     }
                 }
+
                 if let Some(handle) = self.focus_anim.get() {
                     if let Some(value) = cx.get_animation::<f32>(handle) {
                         self.focus_t.set(value);
@@ -846,6 +1038,7 @@ impl Widget for DatePickerWidget {
                     } else {
                         None
                     };
+
                     // Policy evaluation — per cell, closures called only for in-month dates
                     let (policy_highlight, policy_disabled) = if let (Some(d), Some(pol)) = (cell_date, self.policy.as_ref()) {
                         let hi = pol.highlight.as_ref().and_then(|f| f(d));
@@ -1055,6 +1248,10 @@ impl Widget for DatePickerWidget {
         });
     }
 
+    /// Handles qualified target-phase pointer, key and Capture text input.
+    /// Pointer Down/click-count variants select range/policy-eligible days. Focused
+    /// keys and Capture text operate the existing navigation, toggle/idempotent commit,
+    /// digit and year-jump paths. Framework routing retains Focus/Capture authority.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
@@ -1063,6 +1260,7 @@ impl Widget for DatePickerWidget {
         let result = match event {
             Event::Pointer(pe) => {
                 let (lx, ly) = pe.local_pos;
+
                 match pe.kind {
                     PointerEventKind::Move => {
                         // Hit-test arrows
@@ -1093,6 +1291,7 @@ impl Widget for DatePickerWidget {
                                 3 => self.state.next_year(),
                                 _ => {}
                             }
+
                             return true;
                         }
 
@@ -1104,6 +1303,7 @@ impl Widget for DatePickerWidget {
                                         return true;
                                     }
                                 }
+
                                 self.state.commit_day(day);
                                 if self.state.dirty {
                                     self.emit_binding();
@@ -1121,6 +1321,7 @@ impl Widget for DatePickerWidget {
                 if !self.focused {
                     return false;
                 }
+
                 // Year-jump mode: Enter applies partial buffer, other non-character keys cancel
                 if self.year_jump_buffer.is_some() {
                     if ke.key_code == KeyCode::Enter || matches!(ke.key_code, KeyCode::Character('i')) {
@@ -1143,10 +1344,13 @@ impl Widget for DatePickerWidget {
                         }
                         return true;
                     }
+
+                    // Other non-character keys retire the active year-jump buffer.
                     if !matches!(ke.key_code, KeyCode::Character(_)) {
                         self.year_jump_buffer = None;
                     }
                 }
+
                 match ke.key_code {
                     KeyCode::Left if ke.modifiers.ctrl => {
                         self.flush_digit_buffer();
@@ -1230,28 +1434,8 @@ impl Widget for DatePickerWidget {
                         }
                     }
                     KeyCode::Character('i') if self.in_capture => {
-                        // SPEC-HAL-176: `i` is the Navigation-mode Enter alias.
-                        // In Capture mode, `i` commits the cursor's date and
-                        // releases capture. Unlike plain Enter, `i` uses
-                        // `force_commit_cursor` (no toggle): pressing `i` on
-                        // the already-selected date is idempotent — it does
-                        // NOT deselect. JC's spec: "no matter what interaction
-                        // policy of DatePicker dictates, pressing `i` on the
-                        // date will select AND commit it."
-                        //
-                        // Navigation-mode entry (`i` → ENTER_WIDGET → Capture)
-                        // is handled exclusively by the framework binding
-                        // registry — dispatch_engine_action consumes the
-                        // Key(Character('i')) event before route_input_event
-                        // runs. handle_event only sees Character('i') here
-                        // when already in Capture, where dispatch_engine_action's
-                        // Capture branch returns false for plain keys and lets
-                        // the event fall through.
-                        //
-                        // The paired TextInput("i") that arrives in the same
-                        // frame is harmless: after this arm runs, release_capture
-                        // flips in_capture to false, and the Event::Text branch's
-                        // `if self.in_capture` guard rejects the Text event.
+                        // The delivered Capture alias uses idempotent commit, then requests release.
+                        // Framework routing and later lifecycle callbacks own actual authority loss.
                         self.flush_digit_buffer();
                         self.force_commit_cursor();
                         cx.release_keyboard_capture();
@@ -1274,6 +1458,7 @@ impl Widget for DatePickerWidget {
                 if te.text.len() != 1 {
                     return false;
                 }
+
                 let ch = te.text.chars().next().unwrap();
                 // Ctrl+h/l: month navigation (before the modifier drop guard)
                 if te.modifiers.ctrl && !te.modifiers.alt && !te.modifiers.meta {
@@ -1293,7 +1478,8 @@ impl Widget for DatePickerWidget {
                         _ => return false,
                     }
                 }
-                // Don't consume modified text input
+
+                // Remaining Alt/Meta text is not calendar input.
                 if te.modifiers.alt || te.modifiers.meta {
                     return false;
                 }
@@ -1415,55 +1601,68 @@ impl Widget for DatePickerWidget {
         result
     }
 
+    /// Returns this calendar's stable internal identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Declares this calendar eligible for ordinary framework Focus.
     fn focusable(&self) -> bool {
         true
     }
 
+    /// Declares this calendar eligible for framework keyboard Capture.
     fn capture_eligible(&self) -> bool {
         true
     }
 
+    /// Records Focus, starts the existing 80ms emphasis transition and restores a missing cursor.
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
+
         let anim = Animation {
             from:     self.focus_t.get(),
             to:       1.0,
             duration: 0.08,
             easing:   Easing::EaseOut,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
         } else {
             self.focus_t.set(1.0);
             self.focus_anim.set(None);
         }
+
         self.restore_cursor_if_needed();
     }
 
+    /// Records actual Capture entry and restores a missing cursor without selecting.
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.in_capture = true;
         self.restore_cursor_if_needed();
     }
 
+    /// Clears the local Capture observation without changing selection or input buffers.
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
     }
 
+    /// Clears local Focus/Capture and digit/year-jump buffers, then fades focus emphasis.
+    /// Selection, view and cursor remain stored.
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
         self.in_capture = false;
         self.digit_buffer = None;
         self.year_jump_buffer = None;
+
         let anim = Animation {
             from:     self.focus_t.get(),
             to:       0.0,
             duration: 0.08,
             easing:   Easing::EaseIn,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.focus_anim.set(Some(handle));
         } else {
@@ -1472,6 +1671,7 @@ impl Widget for DatePickerWidget {
         }
     }
 
+    /// Starts the existing 80ms hover transition, or stores its endpoint without a Timeline handle.
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
         let anim = Animation {
             from:     self.hover_t.get(),
@@ -1479,6 +1679,7 @@ impl Widget for DatePickerWidget {
             duration: 0.08,
             easing:   Easing::EaseOut,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
         } else {
@@ -1487,15 +1688,18 @@ impl Widget for DatePickerWidget {
         }
     }
 
+    /// Clears hovered cells/arrows and starts the existing 80ms hover fade.
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         self.hovered_cell = None;
         self.hovered_arrow = None;
+
         let anim = Animation {
             from:     self.hover_t.get(),
             to:       0.0,
             duration: 0.08,
             easing:   Easing::EaseIn,
         };
+
         if let Some(handle) = cx.start_animation(anim) {
             self.hover_anim.set(Some(handle));
         } else {
@@ -1504,6 +1708,7 @@ impl Widget for DatePickerWidget {
         }
     }
 
+    /// Resets retained hover/focus animation samples and handles for this mount.
     fn on_mount(&mut self) {
         self.hover_t.set(0.0);
         self.hover_anim.set(None);
@@ -1511,6 +1716,7 @@ impl Widget for DatePickerWidget {
         self.focus_anim.set(None);
     }
 
+    /// Returns the stable diagnostic widget type name.
     fn debug_type_name(&self) -> &'static str {
         "DatePickerWidget"
     }
