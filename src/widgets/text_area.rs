@@ -1,60 +1,13 @@
-// SPEC-HAL-108: TextArea Widget — Multi-line plain text editor
-//
-// Reuses the editing substrate (editing.rs, editing_history.rs) and paragraph layout engine.
-// Key differences from TextField:
-// - Multi-line text with soft-wrap
-// - Vertical scrolling via ScrollContainer
-// - Per-line paint iteration
-// - Multi-line selection painting
-// - Up/Down arrow key navigation
-// - Enter inserts newline
-//
-// ============================================================================
-// VIEWPORT & CARET VISIBILITY INVARIANTS (SPEC-HAL-109 Stage G)
-// ============================================================================
-//
-// INV-G.VIS1 — Caret Y visibility:
-//   After any cursor movement or edit, caret must be fully visible:
-//   caret_y ∈ [scroll_y, scroll_y + viewport_height - caret_height]
-//
-// INV-G.VIS2 — Scroll idempotence:
-//   Repeated ensure_focus_visible() calls with unchanged focus target
-//   must not change scroll_y (stable equilibrium).
-//
-// INV-G.VIS3 — Scroll monotonicity:
-//   Moving caret down may only increase scroll_y (or keep unchanged).
-//   Moving caret up may only decrease scroll_y (or keep unchanged).
-//
-// INV-G.VIS4 — No overscroll:
-//   scroll_y ∈ [0, max(0, content_height - viewport_height)]
-//
-// ============================================================================
-// SELECTION VISIBILITY INVARIANTS (SPEC-HAL-109 Stage G.2)
-// ============================================================================
-//
-// INV-G.SEL1 — Active edge visibility:
-//   After any selection-changing action, selection.head must be visible.
-//   (The "active edge" is always the head, never the anchor.)
-//
-// INV-G.SEL2 — Anchor neutrality:
-//   selection.anchor does NOT affect scrolling. Only head matters.
-//
-// INV-G.SEL3 — Stability:
-//   Repeated ensure with unchanged selection.head must not change scroll.
-//
-// INV-G.SEL4 — No oscillation:
-//   Dragging selection across viewport boundary must not cause scroll jitter.
-//
-// ============================================================================
-// UNIFIED FOCUS TARGET (SPEC-HAL-109 Stage G.3)
-// ============================================================================
-//
-// INV-G.FOCUS1 — Single focus target:
-//   At any time, exactly one vertical focus target exists.
-//   It is selection.head if selection active, otherwise caret (cursor.pos).
-//   All visibility logic consults focus_target_content_y() exclusively.
-//
-// ============================================================================
+//! Multiline plain-text editing with wrapping, selection, and a scrollable viewport.
+//!
+//! HAL109 describes the editing/viewport wiring, HAL108 owns enabled/read-only
+//! policy, and HAL131A owns the scroll substrate and input arbitration. The field
+//! keeps one document, editing cache, selection, and scroll state; framework Focus
+//! and keyboard Capture qualify input.
+//!
+//! Logical user edits can emit complete-text observations. Construction and
+//! programmatic replacement remain silent. Optional caret projection applies only
+//! to qualified same-line navigation and never delays a logical edit.
 
 use crate::core::editing::{
     Selection,
@@ -103,20 +56,37 @@ use std::cell::{Cell, RefCell};
 // TextAreaConfig
 // ============================================================================
 
-/// Configuration options for TextArea behavior.
+/// Stored behavior and height configuration for a [`TextArea`].
+///
+/// The widget owns its live instance privately. Height values are raw requests;
+/// Layout applies finite-value fallbacks and parent constraints before allocating
+/// the actual viewport. An independent config value does not update a mounted field.
 pub struct TextAreaConfig {
-    pub placeholder:  Option<String>,
+    /// Owned display text used only while the document is empty; defaults to None.
+    pub placeholder: Option<String>,
+
+    /// Stored read-only input policy, false by default; programmatic replacement remains available.
     pub is_read_only: bool,
-    pub is_enabled:   bool,
-    /// Minimum height (initial height before content grows)
-    pub min_height:   f32,
-    /// Maximum height before scrolling (None = unlimited growth)
-    pub max_height:   Option<f32>,
-    /// Fixed height (overrides min/max, always scroll when content exceeds)
+
+    /// Stored enabled policy, true by default; mounted changes settle through the owning tree.
+    pub is_enabled: bool,
+
+    /// Requested minimum logical height for content growth, initially 100.
+    /// Layout sanitizes it and may lower the effective minimum to satisfy parent bounds.
+    pub min_height: f32,
+
+    /// Optional content-growth cap, initially None. A usable cap is combined with parent
+    /// constraints; fixed-height mode takes precedence.
+    pub max_height: Option<f32>,
+
+    /// Optional fixed logical-height request, initially None. It overrides content-driven
+    /// min/max sizing but remains subject to finite-value fallback and parent constraints.
     pub fixed_height: Option<f32>,
 }
 
 impl Default for TextAreaConfig {
+    /// Creates an enabled, writable configuration with no placeholder, a 100-unit
+    /// minimum height, and no maximum or fixed-height request.
     fn default() -> Self {
         Self {
             placeholder:  None,
@@ -133,15 +103,31 @@ impl Default for TextAreaConfig {
 // TextAreaDragMode
 // ============================================================================
 
-/// Drag mode for pointer-based selection.
+/// Pointer-selection descriptor stored with [`TextAreaState`].
+///
+/// A primary press starts character dragging. Current double- and triple-click
+/// paths select a word or line and then set None; the retained Word descriptor
+/// does not enable an ongoing word-drag path.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TextAreaDragMode {
+    /// No pointer-selection drag is active.
     None,
-    Character { anchor: usize },
-    Word { initial: WordBoundary },
+
+    /// Character dragging with a fixed anchor and a moving selection head.
+    Character {
+        /// Fixed UTF-8 byte anchor for character dragging.
+        anchor: usize,
+    },
+
+    /// Retained word-selection data, rather than a currently entered word-drag mode.
+    Word {
+        /// Original word boundary represented by this descriptor.
+        initial: WordBoundary,
+    },
 }
 
 impl Default for TextAreaDragMode {
+    /// Starts with no active pointer-selection drag.
     fn default() -> Self {
         Self::None
     }
@@ -151,19 +137,41 @@ impl Default for TextAreaDragMode {
 // TextAreaState
 // ============================================================================
 
-/// Unified editing state for TextArea widget.
+/// Independently constructible editing and scroll substrate data.
+///
+/// A live [`TextArea`] keeps its own instance private. Public document, cursor,
+/// selection, cache, history, and scroll values do not grant access to another
+/// mounted widget or establish framework Focus, Capture, or geometry authority.
 pub struct TextAreaState {
-    pub document:                     TextDocument,
-    pub cursor:                       TextCursor,
-    pub selection:                    Selection,
-    pub layout_cache:                 TextLayoutCache,
-    pub scroll:                       RefCell<ScrollContainer>,
-    pub drag_mode:                    TextAreaDragMode,
-    pub undo_history:                 UndoHistory,
+    /// Authoritative UTF-8 document bytes for this state.
+    pub document: TextDocument,
+
+    /// Logical cursor with byte position, affinity, and preferred horizontal position.
+    pub cursor: TextCursor,
+
+    /// Directional selection whose anchor and head are document byte offsets.
+    pub selection: Selection,
+
+    /// Derived text layout and editing-boundary cache.
+    pub layout_cache: TextLayoutCache,
+
+    /// Interior-mutable scroll substrate owned with this editor state.
+    pub scroll: RefCell<ScrollContainer>,
+
+    /// Current pointer-selection drag descriptor.
+    pub drag_mode: TextAreaDragMode,
+
+    /// Undo/redo history for logical user editing transactions.
+    pub undo_history: UndoHistory,
+
+    /// Saved precomposition editor snapshot; its presence is what is_composing observes.
     pub ime_pre_composition_snapshot: Option<EditSnapshot>,
 }
 
 impl TextAreaState {
+    /// Creates an empty document, cursor, selection, cache, history, and scroll container.
+    ///
+    /// No drag or precomposition snapshot is active.
     pub fn new() -> Self {
         Self {
             document:                     TextDocument::new(),
@@ -177,16 +185,21 @@ impl TextAreaState {
         }
     }
 
+    /// Reports whether an IME precomposition snapshot is currently saved.
     pub fn is_composing(&self) -> bool {
         self.ime_pre_composition_snapshot.is_some()
     }
 
+    /// Drops only the saved precomposition snapshot.
+    ///
+    /// This does not cancel platform IME, restore text, or resume undo history.
     pub fn clear_composition(&mut self) {
         self.ime_pre_composition_snapshot = None;
     }
 }
 
 impl Default for TextAreaState {
+    /// Constructs the same empty substrate state as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
@@ -196,115 +209,211 @@ impl Default for TextAreaState {
 // TextArea
 // ============================================================================
 
-/// Multi-line editable text widget.
+/// Multiline plain-text editor with wrapping, retained selection, and scrolling.
 ///
-/// Uses the same editing substrate as TextField but supports:
-/// - Multiple lines with soft-wrap
-/// - Vertical scrolling
-/// - Up/Down arrow navigation
-/// - Enter key for newlines
+/// Logical edits use the shared editing substrate under framework Capture and
+/// centralized enabled/read-only policy. Layout owns current text metrics and
+/// viewport dimensions; the field's one scroll container retains scrolling state.
+///
+/// [`Self::set_on_change`] observes changed logical user content. Construction
+/// [`Self::with_text`] and programmatic [`Self::set_text`] / [`Self::replace_text`]
+/// are silent and have different state-preservation contracts. Optional visual caret
+/// motion is disabled by default and does not change editing, callbacks, or scrolling.
 pub struct TextArea {
-    id:                            WidgetInternalId,
-    on_change:                     Option<Box<dyn FnMut(&str)>>,
-    state:                         TextAreaState,
-    focused:                       bool,
-    caret_animation_demand:        Option<bool>,
-    hover:                         bool,
-    /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
-    blink_last_ms:                 Cell<u64>,
-    /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
-    blink_caret_visible:           Cell<bool>,
-    /// Accumulated time for dt-based blink update in update() phase.
-    /// Reset on focus acquisition and user activity.
-    blink_accumulated_secs:        Cell<f32>,
-    config:                        TextAreaConfig,
-    // SPEC-HAL-109 Stage F: Single-line vs multi-line editing policy
-    editing_policy:                TextEditingPolicy,
-    layout_dirty:                  Cell<bool>,
-    // K.INV1: Deferred focus visibility update (set after mutation, cleared after layout)
+    /// Stable identity of this widget instance.
+    id: WidgetInternalId,
+
+    /// Owned-value notification after a changed logical user edit.
+    on_change: Option<Box<dyn FnMut(&str)>>,
+
+    /// The one live document, editing cache, history, and scroll substrate.
+    state: TextAreaState,
+
+    /// Local focus observation, distinct from actual keyboard Capture.
+    focused: bool,
+
+    /// Last Update observation of framework Capture demand, before local-focus fallback.
+    caret_animation_demand: Option<bool>,
+
+    /// Local hover observation.
+    hover: bool,
+
+    /// Frame-time blink timestamp maintained by focus/activity helpers; Update uses the dt accumulator.
+    blink_last_ms: Cell<u64>,
+
+    /// Visible caret blink state, changed by Update and lifecycle/activity notifications.
+    blink_caret_visible: Cell<bool>,
+
+    /// Accumulated Update seconds for the existing 530 ms blink interval.
+    blink_accumulated_secs: Cell<f32>,
+
+    /// Stored input and requested-height configuration.
+    config: TextAreaConfig,
+
+    /// The shared multiline editing policy consumed by the ordinary event/layout owners.
+    editing_policy: TextEditingPolicy,
+
+    /// Whether derived text geometry needs rebuilding.
+    layout_dirty: Cell<bool>,
+
+    /// Existing deferred request to reveal the logical focus target after current Layout.
     needs_focus_visibility_update: Cell<bool>,
-    // K3.INV1: Auto-height vertical origin (shifts when content grows above first visible line)
-    // SPEC-HAL-141: Visual-only offset, NOT authoritative geometry.
-    // Written: layout/event phases. Read: paint.
-    visual_content_origin_y:       Cell<f32>,
-    // Cached metrics for paint (computed in layout)
-    ascent:                        f32,
-    descent:                       f32,
-    // SPEC-HAL-141: Widget rect set in layout (no Cell - mutated only in layout phase)
-    layout_rect:                   RectF,
-    // Vertical scrollbar state for rendering and drag
-    scrollbar_v:                   ScrollbarV,
-    // Horizontal scrollbar state for rendering
-    scrollbar_h:                   ScrollbarH,
-    // Whether scrollbar thumb is being dragged (vertical)
-    scrollbar_v_dragging:          bool,
-    // Whether scrollbar thumb is being dragged (horizontal)
-    scrollbar_h_dragging:          bool,
-    // Vertical height stabilization: once laid out with finite height, preserve it.
-    // This prevents Flex second-pass (max_height=INFINITY) from triggering auto-grow.
-    bounded_height:                Cell<Option<f32>>,
-    // Cached geometry from theme (synced in layout for use in event handler and text_viewport)
-    padding:                       f32,
-    caret_margin:                  f32,
-    /// Scroll margin: minimum distance (in pixels) from caret to viewport edge.
-    /// Ensures context lines remain visible when editing near top/bottom.
-    scroll_margin:                 f32,
-    gutter_gap:                    f32,
-    caret_thickness:               f32,
-    selection_y_offset:            f32,
-    empty_line_selection_width:    f32,
-    // Auto-scroll velocity during drag-selection (pixels per frame, 0 = inactive)
-    // Vertical: Positive = scroll down, negative = scroll up
-    auto_scroll_velocity_y:        Cell<f32>,
-    // Horizontal: Positive = scroll right, negative = scroll left
-    auto_scroll_velocity_x:        Cell<f32>,
-    // Last frame's dt for anticipating scroll delta in selection hit-test
-    // Stored in update(), used in PointerMove to eliminate selection-scroll phase skew
-    last_frame_dt:                 Cell<f32>,
-    // INV-TEXT-GEOM-PHASE: Last layout width for synchronous rebuild
-    last_layout_width:             f32,
-    smooth_caret_enabled:          bool,
-    smooth_caret:                  AreaSmoothCaret,
-    motion_font:                   Option<crate::core::text_engine::TextGenerationLease>,
+
+    /// Auto-height visual origin, separate from authoritative layout geometry.
+    visual_content_origin_y: Cell<f32>,
+
+    /// Layout-qualified input-font ascent.
+    ascent: f32,
+
+    /// Layout-qualified input-font descent.
+    descent: f32,
+
+    /// Current widget-local rectangle assigned only by Layout.
+    layout_rect: RectF,
+
+    /// Vertical thumb geometry, hover, and drag model.
+    scrollbar_v: ScrollbarV,
+
+    /// Horizontal thumb geometry, hover, and drag model.
+    scrollbar_h: ScrollbarH,
+
+    /// Active vertical thumb session; excludes horizontal enrollment.
+    scrollbar_v_dragging: bool,
+
+    /// Active horizontal thumb session; excludes vertical enrollment.
+    scrollbar_h_dragging: bool,
+
+    /// Last bounded allocation retained across an unbounded follow-up layout pass.
+    bounded_height: Cell<Option<f32>>,
+
+    /// Theme padding cached by Layout for event and paint consumers.
+    padding: f32,
+
+    /// Cached horizontal caret-reveal margin.
+    caret_margin: f32,
+
+    /// Cached logical vertical reveal margin derived from the current input-font height.
+    scroll_margin: f32,
+
+    /// Cached gap between content viewport and scrollbar gutters.
+    gutter_gap: f32,
+
+    /// Cached positive logical caret thickness.
+    caret_thickness: f32,
+
+    /// Cached vertical offset of selection backgrounds.
+    selection_y_offset: f32,
+
+    /// Cached width of a selected empty-line marker.
+    empty_line_selection_width: f32,
+
+    /// Signed vertical drag-autoscroll displacement per nominal 60 Hz frame.
+    auto_scroll_velocity_y: Cell<f32>,
+
+    /// Signed horizontal drag-autoscroll displacement per nominal 60 Hz frame.
+    auto_scroll_velocity_x: Cell<f32>,
+
+    /// Previous Update delta used by the existing drag hit-test anticipation.
+    last_frame_dt: Cell<f32>,
+
+    /// Last authoritative finite wrapping width for synchronous post-edit rebuilds.
+    last_layout_width: f32,
+
+    /// Explicit opt-in to qualified same-line caret projection.
+    smooth_caret_enabled: bool,
+
+    /// Latest navigation destination and one current Timeline leg.
+    smooth_caret: AreaSmoothCaret,
+
+    /// Text-generation lease qualified with the current motion cache.
+    motion_font: Option<crate::core::text_engine::TextGenerationLease>,
 }
 
+/// Scalar destination from one current source revision and visual line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct AreaCaretDestination {
+    /// Document revision whose boundaries supplied this destination.
     revision: u64,
-    cursor:   usize,
-    line:     usize,
-    start:    usize,
-    end:      usize,
-    font:     u64,
-    x:        f32,
-    y:        f32,
-    height:   f32,
+
+    /// Logical cursor byte position.
+    cursor: usize,
+
+    /// Current visual line index.
+    line: usize,
+
+    /// Source start of the qualified visual line.
+    start: usize,
+
+    /// Source end of the qualified visual line.
+    end: usize,
+
+    /// Shared font identity of that line's current runs.
+    font: u64,
+
+    /// Canonical cached content-space caret x.
+    x: f32,
+
+    /// Canonical cached content-space line y.
+    y: f32,
+
+    /// Cached ascent-plus-descent caret height.
+    height: f32,
 }
 
+/// Geometry and owner facts that must remain equal throughout a caret leg.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct AreaCaretSpace {
-    geometry:            crate::core::widget::OwnedWidgetPresentationGeometry,
-    facts:               FrameworkAppearanceFacts,
-    viewport:            RectF,
-    auto_height:         bool,
-    line:                (usize, usize, usize, u64),
-    metrics:             [f32; 17],
+    /// Current owned geometry, viewport, clip, and scale qualification.
+    geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
+
+    /// Actual framework Focus/Capture/window/domain facts.
+    facts: FrameworkAppearanceFacts,
+
+    /// Text viewport in widget-local coordinates.
+    viewport: RectF,
+
+    /// Whether current content fits the vertical viewport and uses visual origin.
+    auto_height: bool,
+
+    /// Current line index, source range, and font identity.
+    line: (usize, usize, usize, u64),
+
+    /// Cached metric/offset/content scalars required to remain finite and compatible.
+    metrics: [f32; 17],
+
+    /// Text-layout typography revision.
     typography_revision: u64,
 }
 
+/// One qualified visual x sample paired with its current text-generation lease.
 struct AreaCaretProjection {
+    /// Logical destination and current line/source identity.
     destination: AreaCaretDestination,
-    space:       AreaCaretSpace,
-    font:        crate::core::text_engine::TextGenerationLease,
-    x:           f32,
+
+    /// Owner and geometry qualification for this sample.
+    space: AreaCaretSpace,
+
+    /// Actual text-generation lease; an incompatible generation cannot reuse the sample.
+    font: crate::core::text_engine::TextGenerationLease,
+
+    /// Visual-only x; logical editing never reads it.
+    x: f32,
 }
 
+/// Latest-only same-line presentation state, without a second editor or scroll owner.
 #[derive(Default)]
 struct AreaSmoothCaret {
-    handle:     Option<TransitionHandle>,
+    /// The single currently owned Timeline leg.
+    handle: Option<TransitionHandle>,
+
+    /// Latest admitted immutable caret projection.
     projection: Option<AreaCaretProjection>,
-    pending:    Option<AreaCaretDestination>,
-    snap:       bool,
+
+    /// Latest qualified navigation destination staged by input.
+    pending: Option<AreaCaretDestination>,
+
+    /// A canonical snap dominates pending motion until ordinary Update reconciles it.
+    snap: bool,
 }
 
 impl TextArea {
@@ -318,11 +427,12 @@ impl TextArea {
     /// Maximum auto-scroll speed (pixels per frame)
     const AUTO_SCROLL_MAX_SPEED: f32 = 24.0;
 
-    /// Get layout width based on editing policy.
+    /// Chooses the existing large width only for a single-line policy; otherwise keeps the supplied wrapping width.
     fn layout_width_for_policy(&self, constrained_width: f32) -> f32 {
         if self.editing_policy.single_line { Self::SINGLE_LINE_LAYOUT_WIDTH } else { constrained_width }
     }
 
+    /// Uses a finite nonnegative value, then a usable fallback, otherwise zero.
     fn finite_nonnegative(value: f32, fallback: f32) -> f32 {
         if value.is_finite() && value >= 0.0 {
             value
@@ -333,6 +443,7 @@ impl TextArea {
         }
     }
 
+    /// Uses a finite positive value, then a usable fallback, otherwise one.
     fn finite_positive(value: f32, fallback: f32) -> f32 {
         if value.is_finite() && value > 0.0 {
             value
@@ -343,35 +454,48 @@ impl TextArea {
         }
     }
 
-    /// Select initial policy before mounting. Runtime changes use WidgetTree requests.
+    /// Selects initial enabled policy before mounting; enabled is the default.
+    ///
+    /// This builder stores configuration only. Mounted changes use the owning tree's
+    /// availability requests and existing atomic settlement.
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.config.is_enabled = enabled;
         self
     }
 
+    /// Selects initial read-only policy without preventing programmatic replacement.
+    ///
+    /// Read-only is false by default. Mounted changes retain the tree-owned availability
+    /// boundary rather than taking effect through this construction builder.
     pub fn with_read_only(mut self, read_only: bool) -> Self {
         self.config.is_read_only = read_only;
         self
     }
 
+    /// Returns this owner's current enabled policy, not an enqueued availability request.
     pub fn is_enabled(&self) -> bool {
         self.config.is_enabled
     }
 
+    /// Returns this owner's current read-only policy.
     pub fn is_read_only(&self) -> bool {
         self.config.is_read_only
     }
 
+    /// Settles the framework's mounted policy and retires incompatible local interaction state.
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool, read_only: bool) {
         if enabled != self.config.is_enabled || read_only != self.config.is_read_only {
             self.snap_smooth_caret();
         }
+
         if !enabled || (!self.config.is_read_only && read_only) {
             delegate::handle_ime_cancel(&mut self.state.ime_pre_composition_snapshot, &mut self.state.undo_history);
             self.state.clear_composition();
         }
+
         self.config.is_enabled = enabled;
         self.config.is_read_only = read_only;
+
         if !enabled {
             self.state.drag_mode = TextAreaDragMode::None;
             self.blink_caret_visible.set(false);
@@ -380,6 +504,7 @@ impl TextArea {
             self.auto_scroll_velocity_y.set(0.0);
             self.scrollbar_v_dragging = false;
             self.scrollbar_h_dragging = false;
+
             let mut scroll = self.state.scroll.borrow_mut();
             let visible = scroll.visual_offset();
             scroll.end_drag();
@@ -388,6 +513,10 @@ impl TextArea {
         }
     }
 
+    /// Creates an empty enabled, writable editor with multiline policy and no callback.
+    ///
+    /// The requested minimum height is 100 logical units, maximum and fixed height are
+    /// unset, and optional caret motion is off. Construction grants neither Focus nor Capture.
     pub fn new() -> Self {
         Self {
             id:                            WidgetInternalId::new(),
@@ -438,26 +567,34 @@ impl TextArea {
     // Builder Methods
     // =========================================================================
 
-    /// Set minimum height (initial height before content grows)
+    /// Stores the requested minimum logical height for content-driven growth.
+    ///
+    /// No validation or invalidation occurs here. Layout sanitizes the value, applies
+    /// parent bounds, and lets a fixed-height request take precedence.
     pub fn with_min_height(mut self, height: f32) -> Self {
         self.config.min_height = height;
         self
     }
 
-    /// Set maximum height (content scrolls after this)
+    /// Stores a requested maximum logical height for content-driven growth.
+    ///
+    /// No validation or invalidation occurs here. Layout combines a usable cap with
+    /// parent bounds; fixed-height mode takes precedence.
     pub fn with_max_height(mut self, height: f32) -> Self {
         self.config.max_height = Some(height);
         self
     }
 
-    /// Set fixed height (overrides min/max, always uses this height)
+    /// Stores a fixed logical-height request in place of content-driven min/max sizing.
+    ///
+    /// No validation or invalidation occurs here. The actual allocation still follows
+    /// Layout's finite-value fallbacks and parent constraints; overflow uses the existing scroll path.
     pub fn with_fixed_height(mut self, height: f32) -> Self {
         self.config.fixed_height = Some(height);
         self
     }
 
-    /// Reset caret to visible on user activity.
-    /// Called from event handlers (NOT paint phase) - no guard needed.
+    /// Resets the existing blink state on activity only while locally focused.
     fn reset_caret_blink_on_activity(&self, cx: &EventContext) {
         if self.focused {
             delegate::reset_caret_blink(&self.blink_last_ms, &self.blink_caret_visible, cx.frame_time_ms());
@@ -465,35 +602,49 @@ impl TextArea {
         }
     }
 
+    /// Writes initial document text without emitting a user change.
+    ///
+    /// This consuming construction builder writes directly, without mounted invalidation
+    /// or byte-anchor repair. The explicit replacement methods describe their respective
+    /// runtime invalidation, cursor/selection, history, and IME behavior.
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
         self.state.document.set_text(text);
         self
     }
 
+    /// Stores owned display text for an empty document.
+    ///
+    /// The placeholder is not editable content and does not emit a change callback.
+    /// This construction builder does not itself request layout or paint invalidation.
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.config.placeholder = Some(placeholder.into());
         self
     }
 
+    /// Borrows this field's current complete UTF-8 document text.
     pub fn text(&self) -> &str {
         self.state.document.text()
     }
 
-    /// Observe accepted user changes to committed text, once per changed edit.
+    /// Installs or replaces the callback for accepted user edits that change text bytes.
     ///
-    /// Preedit, navigation, denied/no-op edits and programmatic text assignment
-    /// do not emit. The borrowed text is valid only during the callback; copy
-    /// owned data into a form writer rather than capturing application owners.
+    /// The callback receives the resulting complete text after insertion, replacement,
+    /// newline, deletion, cut/paste, undo/redo, and changed IME commit. Preedit, navigation,
+    /// policy-denied/no-op edits, revision-only changes, and programmatic projection do
+    /// not notify. The borrow lasts only during the call; capture an owned-value emission
+    /// sink rather than a live model, widget, or UI context.
     pub fn set_on_change<F: FnMut(&str) + 'static>(&mut self, f: F) {
         self.on_change = Some(Box::new(f));
     }
 
+    /// Emits the current complete document through the installed change callback.
     fn fire_on_change(&mut self) {
         if let Some(callback) = &mut self.on_change {
             callback(self.state.document.text());
         }
     }
 
+    /// Copies current editable browser state without granting browser input authority.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn browser_text_projection(&self) -> Option<crate::core::event_router::browser_text::BrowserTextProjection> {
         use crate::core::event_router::browser_text::{BrowserTextKind, BrowserTextProjection};
@@ -509,6 +660,7 @@ impl TextArea {
         )
     }
 
+    /// Delegates a browser action only under current enabled/read-only policy and Capture.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn handle_browser_text(&mut self, cx: &mut EventContext, action: crate::core::event_router::browser_text::BrowserTextAction) -> bool {
         use crate::core::event_router::browser_text::BrowserTextAction;
@@ -552,24 +704,39 @@ impl TextArea {
         }
     }
 
-    /// Set the text content.
+    /// Silently replaces text and marks the supplied tree node for Layout.
     ///
-    /// SPEC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.
-    /// Callers must provide tree context to ensure layout invalidation.
+    /// The caller supplies this field's current node and owning tree. Existing cursor,
+    /// selection, and drag byte anchors are retained where valid, otherwise bounded to
+    /// the new length and preceding UTF-8 scalar boundary. The auto-height visual origin
+    /// is reset. Undo/redo history, saved IME snapshot, and preferred horizontal position
+    /// are not cleared by this legacy path.
+    ///
+    /// Even equal text follows replacement/invalidation; no user callback is emitted.
+    /// See [`Self::replace_text`] for typed invalidation and its distinct equality and
+    /// history/IME policy.
     pub fn set_text(&mut self, text: impl Into<String>, tree: &mut WidgetTree, node_id: NodeId) {
         self.snap_smooth_caret();
         self.state.document.set_text(text);
         self.repair_document_anchors();
         // K3.INV1: Reset auto-height origin when text is replaced wholesale
         self.visual_content_origin_y.set(0.0);
+
         // SPEC-HAL-158B: Propagate dirty to tree
         tree.mark_layout_dirty(node_id);
     }
 
-    /// Project a complete document through the typed mutation context (HAL-109 §19).
-    /// Equal bytes preserve all editing state and dirtiness. A changed value is
-    /// non-emitting, repairs byte anchors, retires old history/IME, and reports
-    /// local layout work; the normal layout owner retains scroll clamping.
+    /// Silently projects complete text through the owning typed mutation context.
+    ///
+    /// Equal bytes return false without changing document revision, editing state,
+    /// history, IME, or dirtiness. A changed value returns true after installation,
+    /// repairs cursor/selection/drag anchors to scalar-valid byte bounds, clears preferred
+    /// horizontal position, undo/redo history and the saved IME snapshot, invalidates the
+    /// text cache, and resets the wholesale-replacement visual origin.
+    ///
+    /// The supplied [`WidgetInvalidation`] records local Layout work. The same scroll
+    /// container and current offset survive for ordinary Layout clamping and visibility
+    /// recomputation. No user change callback or input event is synthesized.
     pub fn replace_text(&mut self, text: &str, invalidation: &mut WidgetInvalidation) -> bool {
         if self.state.document.text() == text {
             return false;
@@ -586,9 +753,11 @@ impl TextArea {
         self.visual_content_origin_y.set(0.0);
         self.needs_focus_visibility_update.set(true);
         invalidation.invalidate_layout();
+
         true
     }
 
+    /// Preserves valid cursor/selection/drag byte anchors and floors invalid ones to scalar boundaries.
     fn repair_document_anchors(&mut self) {
         let text = self.state.document.text();
         let bound = |anchor: usize| {
@@ -598,6 +767,7 @@ impl TextArea {
             }
             anchor
         };
+
         self.state.cursor.pos = bound(self.state.cursor.pos);
         self.state.selection.anchor = bound(self.state.selection.anchor);
         self.state.selection.head = bound(self.state.selection.head);
@@ -617,29 +787,36 @@ impl TextArea {
     // Helpers
     // =========================================================================
 
+    /// Resets both existing blink time representations on admitted activity.
     fn reset_caret_blink(&self, cx: &EventContext) {
         delegate::reset_caret_blink(&self.blink_last_ms, &self.blink_caret_visible, cx.frame_time_ms());
         self.blink_accumulated_secs.set(0.0); // Reset dt-based timer
     }
 
+    /// Copies document, cursor, and directional selection before a user history transaction.
     fn capture_snapshot(&self) -> EditSnapshot {
         delegate::capture_snapshot(self.state.document.text(), &self.state.cursor, &self.state.selection)
     }
 
+    /// Derives notification from actual before/after text, independently of revision increments.
     fn record_edit(&mut self, before: EditSnapshot, kind: EditKind, timestamp_ms: u64) {
         let changed = self.on_change.is_some() && before.text != self.state.document.text();
         self.record_edit_with_change(before, kind, timestamp_ms, changed);
     }
 
+    /// Records the user transaction, then emits only the already established content change.
     fn record_edit_with_change(&mut self, before: EditSnapshot, kind: EditKind, timestamp_ms: u64, changed: bool) {
         delegate::record_edit(&mut self.state.undo_history, self.state.document.text(), &self.state.cursor, &self.state.selection, before, kind, timestamp_ms);
+
         if changed {
             self.fire_on_change();
         }
     }
 
+    /// Restores one undo transaction and notifies only if actual document text differs.
     fn perform_undo(&mut self, cx: &mut EventContext) -> bool {
         let before = (self.on_change.is_some() && self.state.undo_history.can_undo()).then(|| self.text().to_owned());
+
         let performed = delegate::perform_undo(
             &mut self.state.ime_pre_composition_snapshot,
             &mut self.state.undo_history,
@@ -648,10 +825,12 @@ impl TextArea {
             &mut self.state.selection,
             &self.layout_dirty,
         );
+
         if performed {
             if before.as_deref().is_some_and(|text| text != self.text()) {
                 self.fire_on_change();
             }
+
             self.state.document.mark_modified();
             // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
             self.layout_dirty.set(true);
@@ -660,11 +839,14 @@ impl TextArea {
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
         }
+
         performed
     }
 
+    /// Restores one redo transaction and notifies only if actual document text differs.
     fn perform_redo(&mut self, cx: &mut EventContext) -> bool {
         let before = (self.on_change.is_some() && self.state.undo_history.can_redo()).then(|| self.text().to_owned());
+
         let performed = delegate::perform_redo(
             &mut self.state.ime_pre_composition_snapshot,
             &mut self.state.undo_history,
@@ -673,10 +855,12 @@ impl TextArea {
             &mut self.state.selection,
             &self.layout_dirty,
         );
+
         if performed {
             if before.as_deref().is_some_and(|text| text != self.text()) {
                 self.fire_on_change();
             }
+
             self.state.document.mark_modified();
             // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
             self.layout_dirty.set(true);
@@ -685,6 +869,7 @@ impl TextArea {
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
         }
+
         performed
     }
 
@@ -692,20 +877,13 @@ impl TextArea {
     // INV-TEXT-GEOM-PHASE: Synchronous Cache Rebuild
     // =========================================================================
 
-    /// Synchronously rebuild layout cache.
-    ///
-    /// INV-TEXT-GEOM-PHASE: Use this when geometry must be read after mutation
-    /// in the same handler. Requires text_engine access.
-    ///
-    /// Pattern:
-    /// 1. Perform mutation
-    /// 2. mark_stale()
-    /// 3. rebuild_layout_cache_now()
-    /// 4. Read geometry
+    /// Rebuilds current editing geometry before an input-time geometry read.
+    /// The existing debug assertion requires a previously established finite layout width.
     fn rebuild_layout_cache_now(&mut self, text_engine: &mut dyn crate::core::text_engine::TextEngine) {
         // INV-TEXT-GEOM-PHASE: Geometry may not be queried before first layout.
         // If this fires, something is reading geometry before layout() ever ran.
         debug_assert!(self.last_layout_width.is_finite(), "rebuild_layout_cache_now called before first layout (last_layout_width not set)");
+
         let doc = &self.state.document;
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;
@@ -715,20 +893,13 @@ impl TextArea {
         self.request_focus_visibility_update();
     }
 
-    /// Get text viewport rect from widget rect (includes padding, excludes scrollbar gutters)
-    ///
-    /// This is the content area where text is rendered and clipped.
-    /// Scrollbar gutters are reserved when scrollbars are visible.
-    ///
-    /// Uses `layout_rect` (local coordinates, 0,0 origin) for event handling.
+    /// Returns the event-time widget-local text viewport using cached layout geometry.
     fn text_viewport(&self) -> RectF {
         self.text_viewport_from_rect(self.layout_rect)
     }
 
-    /// Compute text viewport from an arbitrary rect.
-    ///
-    /// SPEC-HAL-141: Paint uses this with the absolute paint rect parameter.
-    /// Event handlers use `text_viewport()` which passes layout_rect (local coords).
+    /// Computes the text viewport in the supplied rectangle's coordinate space.
+    /// Scrollbar gutters use current content extents and cached geometry; no scroll is mutated.
     fn text_viewport_from_rect(&self, rect: RectF) -> RectF {
         let scroll = self.state.scroll.borrow();
         let content_w = scroll.content_size.width;
@@ -755,9 +926,9 @@ impl TextArea {
         RectF::new(rect.x + padding, rect.y + padding, width, height)
     }
 
-    /// Find the line index and x_logical for a given byte position
-    ///
-    /// K.INV1: Cache must be fresh. K.INV3: No fallback-to-end.
+    /// Resolves an exact cached byte boundary to its logical line and x.
+    /// Debug builds assert freshness and panic on a missing boundary; release retains
+    /// the existing last-boundary or zero fallback.
     fn caret_position(&self, byte_pos: usize) -> (usize, f32) {
         // K.INV1: Assert cache freshness in debug builds
         #[cfg(debug_assertions)]
@@ -776,7 +947,7 @@ impl TextArea {
 
         let boundaries = self.state.layout_cache.boundaries();
 
-        // K.INV3: No fallback-to-end. Must find exact boundary.
+        // K.INV3: Search the exact boundary before the existing build-specific fallback.
         for b in boundaries {
             if b.byte_start == byte_pos {
                 return (b.line_index, b.x_logical);
@@ -795,46 +966,41 @@ impl TextArea {
             );
         }
 
-        // In release, return last boundary (but this should never happen if code is correct)
+        // Release retains the existing last-boundary or zero fallback.
         #[cfg(not(debug_assertions))]
         {
             boundaries.last().map(|b| (b.line_index, b.x_logical)).unwrap_or((0, 0.0))
         }
     }
 
-    /// Compute caret Y position in content coordinates (S_content).
-    /// This is the single source of truth for caret vertical position.
-    /// Used by: ensure_focus_visible, paint, debug assertions.
+    /// Returns the logical cursor's cached content-space line y.
     fn caret_content_y(&self) -> f32 {
         let (caret_line, _) = self.caret_position(self.state.cursor.pos);
         self.state.layout_cache.line_y(caret_line)
     }
 
-    /// Caret height (ascent + descent).
+    /// Returns the current cached ascent plus descent.
     fn caret_height(&self) -> f32 {
         self.ascent + self.descent
     }
 
-    /// Compute selection head Y position in content coordinates (S_content).
-    /// INV-G.SEL2: Only head matters for scrolling, anchor is neutral.
+    /// Returns the directional selection head's cached content-space line y.
     fn selection_head_content_y(&self) -> f32 {
         let (head_line, _) = self.caret_position(self.state.selection.head);
         self.state.layout_cache.line_y(head_line)
     }
 
-    /// Determine if selection is active (anchor != head).
+    /// Tests whether the directional selection is noncollapsed.
     fn has_active_selection(&self) -> bool {
         self.state.selection.anchor != self.state.selection.head
     }
 
-    /// Unified focus target Y position in content coordinates (S_content).
-    /// INV-G.FOCUS1: Single source of vertical focus tracking.
+    /// Returns selection-head y when selected, otherwise logical cursor y.
     fn focus_target_content_y(&self) -> f32 {
         if self.has_active_selection() { self.selection_head_content_y() } else { self.caret_content_y() }
     }
 
-    /// S1.INV5: Unified focus target X position in content coordinates.
-    /// S1.INV6: Uses caret_x_for_byte for correct EOL positioning.
+    /// Resolves selection-head or cursor x through the cache's authoritative caret lookup.
     fn focus_target_content_x(&self) -> f32 {
         // Use selection.head position for X (same as caret when collapsed)
         let byte_pos = if self.has_active_selection() { self.state.selection.head } else { self.state.cursor.pos };
@@ -842,13 +1008,12 @@ impl TextArea {
         self.state.layout_cache.caret_x_for_byte(byte_pos)
     }
 
-    /// K.INV1: Request deferred focus visibility update.
-    /// Called after mutations to schedule ensure_focus_visible() for after layout rebuild.
+    /// Sets the existing pending Layout reveal flag without immediately revealing or waking.
     fn request_focus_visibility_update(&self) {
         self.needs_focus_visibility_update.set(true);
     }
 
-    /// Defer visibility until Layout has published current text and scroll geometry.
+    /// Defers reveal while geometry or the existing request is pending; otherwise uses current reveal geometry.
     fn update_focus_visibility(&self) {
         if self.layout_dirty.get() || self.needs_focus_visibility_update.get() {
             // Layout publishes scroll dimensions before consuming this request.
@@ -858,8 +1023,7 @@ impl TextArea {
         }
     }
 
-    /// K.INV0: Check if in auto-height mode (no scrolling).
-    /// True when content fits within viewport.
+    /// Reports whether current content fits the vertical viewport, independently of the requested height mode.
     fn is_auto_height_mode(&self) -> bool {
         let scroll = self.state.scroll.borrow();
         let content_h = scroll.content_size.height;
@@ -867,14 +1031,8 @@ impl TextArea {
         content_h <= viewport_h
     }
 
-    /// Ensure focus target is visible within viewport (vertical + horizontal scrolling)
-    /// SPEC-HAL-109 Stage C: Scroll-to-caret discipline
-    /// SPEC-HAL-109 Stage G: Viewport & caret visibility invariants
-    /// SPEC-HAL-109 Stage G.2: Selection visibility invariants
-    /// SPEC-HAL-109 Stage G.3: Unified focus target (INV-G.FOCUS1)
-    /// SPEC-HAL-109 Stage K.3: Auto-height vertical origin (K3.INV1)
-    /// S1.INV5: Horizontal scroll support
-    /// S2.FIX: Use fresh layout widths, not stale scroll container values
+    /// Settles the current focus target's existing origin/vertical/horizontal reveal paths.
+    /// Only visual origin and scroll state change; document, cursor, and selection remain untouched.
     fn ensure_focus_visible(&self) {
         let scroll = self.state.scroll.borrow();
         let viewport_height = scroll.viewport_size.height;
@@ -930,6 +1088,7 @@ impl TextArea {
             // Scroll margin: trigger scroll when caret enters margin zone.
             // Only apply margin if viewport is tall enough (at least 4x caret height).
             let margin = if viewport_height > self.scroll_margin * 2.0 + target_h { self.scroll_margin } else { 0.0 };
+
             if !(target_viewport_top >= margin && target_viewport_bottom <= viewport_height - margin) {
                 let new_scroll_y = if target_viewport_top < margin {
                     // Caret above margin zone — scroll up to place caret at margin
@@ -1036,9 +1195,8 @@ impl TextArea {
         }
     }
 
-    /// Get x_logical for selection start edge
-    ///
-    /// K.INV1: Cache must be fresh. K.INV3: No fallback-to-end.
+    /// Resolves an exact cached byte boundary to logical x.
+    /// Debug builds validate freshness and panic when absent; release retains the last-boundary/zero fallback.
     #[allow(dead_code, reason = "Retained text geometry query used by the native inspection fixture")]
     fn x_for_byte(&self, byte_idx: usize) -> f32 {
         // K.INV1: Assert cache freshness in debug builds
@@ -1079,9 +1237,8 @@ impl TextArea {
         }
     }
 
-    /// Get line_index for a byte position
-    ///
-    /// K.INV1: Cache must be fresh. K.INV3: No fallback-to-end.
+    /// Resolves an exact cached byte boundary to its line index.
+    /// Debug builds validate freshness and panic when absent; release retains the last-boundary/zero fallback.
     #[allow(dead_code, reason = "Retained text geometry query used by the native inspection fixture")]
     fn line_for_byte(&self, byte_idx: usize) -> usize {
         // K.INV1: Assert cache freshness in debug builds
@@ -1122,7 +1279,7 @@ impl TextArea {
         }
     }
 
-    /// Get the x_logical of the end of a line (last cluster + advance)
+    /// Returns the cached requested line's width, or zero when that line is absent.
     #[allow(dead_code, reason = "Retained text geometry query used by the native inspection fixture")]
     fn line_end_x(&self, line_index: usize) -> f32 {
         let lines = self.state.layout_cache.lines();
@@ -1133,7 +1290,7 @@ impl TextArea {
     // Scrollbar Drag Handling (mirroring ScrollArea pattern)
     // =========================================================================
 
-    /// Handle scrollbar click (PointerDown) - check for thumb hit
+    /// Enrolls a vertical thumb/track press using local hit geometry and the event's global drag coordinate.
     fn handle_scrollbar_down(&mut self, cx: &mut EventContext, pe: &crate::core::event::PointerEvent) -> bool {
         // Drag exclusivity: if horizontal drag is active, don't start vertical
         if self.scrollbar_h_dragging {
@@ -1185,6 +1342,7 @@ impl TextArea {
             if let Some(button) = pe.button {
                 cx.capture_pointer(button);
             }
+
             return true;
         } else if hit_area_contains {
             // Click in track area (not on thumb) - jump to position AND start drag
@@ -1199,13 +1357,14 @@ impl TextArea {
             if let Some(button) = pe.button {
                 cx.capture_pointer(button);
             }
+
             return true;
         }
 
         false
     }
 
-    /// Handle scrollbar drag (PointerMove while dragging)
+    /// Forwards the captured global vertical coordinate to the current thumb drag model.
     fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
         if !self.scrollbar_v_dragging {
             return false;
@@ -1217,7 +1376,7 @@ impl TextArea {
         true
     }
 
-    /// End vertical scrollbar drag
+    /// Ends this owner's vertical thumb and scroll drag state when active.
     fn end_scrollbar_v_drag(&mut self) {
         if self.scrollbar_v_dragging {
             self.scrollbar_v.end_drag();
@@ -1230,7 +1389,7 @@ impl TextArea {
     // Horizontal Scrollbar Drag Handling
     // =========================================================================
 
-    /// Handle horizontal scrollbar click (PointerDown) - check for thumb hit
+    /// Enrolls a horizontal thumb/track press while preserving vertical-drag exclusion.
     fn handle_scrollbar_h_down(&mut self, cx: &mut EventContext, pe: &crate::core::event::PointerEvent) -> bool {
         // Drag exclusivity: if vertical drag is active, don't start horizontal
         if self.scrollbar_v_dragging {
@@ -1283,6 +1442,7 @@ impl TextArea {
             if let Some(button) = pe.button {
                 cx.capture_pointer(button);
             }
+
             return true;
         } else if hit_area_contains {
             // Click in track area (not on thumb) - jump to position AND start drag
@@ -1297,13 +1457,14 @@ impl TextArea {
             if let Some(button) = pe.button {
                 cx.capture_pointer(button);
             }
+
             return true;
         }
 
         false
     }
 
-    /// Handle horizontal scrollbar drag (PointerMove while dragging)
+    /// Forwards the captured global horizontal coordinate to the current thumb drag model.
     fn handle_scrollbar_h_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
         if !self.scrollbar_h_dragging {
             return false;
@@ -1315,7 +1476,7 @@ impl TextArea {
         true
     }
 
-    /// End horizontal scrollbar drag
+    /// Ends this owner's horizontal thumb and scroll drag state when active.
     fn end_scrollbar_h_drag(&mut self) {
         if self.scrollbar_h_dragging {
             self.scrollbar_h.end_drag();
@@ -1324,7 +1485,7 @@ impl TextArea {
         }
     }
 
-    /// Update scrollbar hover state for both vertical and horizontal scrollbars
+    /// Projects thumb hover from current target-offset geometry, leaving active drag state intact.
     fn update_scrollbar_hover(&mut self, pe: &crate::core::event::PointerEvent) {
         let scroll = self.state.scroll.borrow();
         let content_h = scroll.content_size.height;
@@ -1369,8 +1530,7 @@ impl TextArea {
         }
     }
 
-    /// Paint scrollbars outside the text clip region.
-    /// Called from paint() after end_clip() to ensure scrollbars aren't clipped.
+    /// Paints target-offset thumb geometry in a widget clip after the text clip closes.
     fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF) {
         let thickness = self.scrollbar_v.config.thickness;
         let corner_radius = self.scrollbar_v.config.corner_radius;
@@ -1421,16 +1581,24 @@ impl TextArea {
 }
 
 impl TextArea {
-    /// Opt into HAL-109 §17 same-line navigation presentation. Default: off.
+    /// Selects optional qualified same-line visual caret navigation; the default is false.
+    ///
+    /// Eligible motion requires collapsed selection, an unchanged printable-ASCII visual
+    /// line, unmodified nonrepeat Left/Right/Home/End input, actual Focus/Capture, current
+    /// font/clip geometry, and settled scrolling. Ordinary Update reconciles its existing
+    /// 40 ms Timeline leg. Logical input remains immediate; this adds no content-edit,
+    /// text, or selection animation.
     pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
         self.smooth_caret_enabled = enabled;
         self
     }
 
+    /// Returns the instance's optional caret-projection setting, not current eligibility.
     pub fn smooth_caret_prototype_enabled(&self) -> bool {
         self.smooth_caret_enabled
     }
 
+    /// Requests a canonical snap when motion is enabled or a current handle must be retired.
     fn snap_smooth_caret(&mut self) {
         if self.smooth_caret_enabled || self.smooth_caret.handle.is_some() {
             self.smooth_caret.snap = true;
@@ -1438,6 +1606,7 @@ impl TextArea {
         }
     }
 
+    /// Checks current input-owner and editor-state eligibility before motion source scanning.
     fn motion_eligible(&self, facts: Option<FrameworkAppearanceFacts>) -> bool {
         self.smooth_caret_enabled
             && self.config.is_enabled
@@ -1446,6 +1615,7 @@ impl TextArea {
             && facts.is_some_and(|f| f.focused() && f.keyboard_captured() && f.window_active() && f.interaction_domain_active())
     }
 
+    /// Requires fresh editing geometry, no active drag/reveal, and settled existing scrolling.
     fn motion_idle(&self) -> bool {
         self.config.is_enabled
             && !self.layout_dirty.get()
@@ -1463,6 +1633,7 @@ impl TextArea {
             }
     }
 
+    /// Qualifies current owner geometry, metrics, and settled viewport for optional caret motion.
     fn motion_geometry_eligible(&self, geometry: crate::core::widget::OwnedWidgetPresentationGeometry, theme: &crate::core::theme::Theme) -> bool {
         self.motion_idle()
             && geometry.rect.width == self.layout_rect.width
@@ -1480,10 +1651,12 @@ impl TextArea {
             && self.caret_thickness == theme.typography.caret_thickness
     }
 
-    // INV-109-MOTION-SCOPE: exact current cache evidence, never prefix shaping.
+    /// INV-109-MOTION-SCOPE: Resolves a same-line destination from current complete cache/source evidence.
     fn smooth_destination(&self) -> Option<AreaCaretDestination> {
         let doc = &self.state.document;
         let cache = &self.state.layout_cache;
+
+        // Qualify cache freshness, selection, and composition before scanning motion source.
         if self.layout_dirty.get()
             || self.has_active_selection()
             || self.state.is_composing()
@@ -1492,6 +1665,7 @@ impl TextArea {
         {
             return None;
         }
+
         let cursor = self.state.cursor.pos;
         let boundaries = cache.boundaries();
         let index = boundaries.binary_search_by_key(&cursor, |b| b.byte_start).ok()?;
@@ -1499,6 +1673,8 @@ impl TextArea {
         if index.checked_sub(1).is_some_and(|i| boundaries[i].byte_start == cursor) || boundaries.get(index + 1).is_some_and(|b| b.byte_start == cursor) {
             return None;
         }
+
+        // Only the current printable-ASCII line with unambiguous one-font attribution qualifies.
         let line = cache.lines().get(boundary.line_index)?;
         let first = line.runs.first()?;
         let start = first.range.start;
@@ -1506,6 +1682,7 @@ impl TextArea {
         if cursor < start || cursor > end || !doc.text().get(start..end)?.bytes().all(|b| (b' '..=b'~').contains(&b)) {
             return None;
         }
+
         let mut next = start;
         for run in &line.runs {
             if run.range.start != next
@@ -1522,11 +1699,15 @@ impl TextArea {
             }
             next = run.range.end;
         }
+
         let y = cache.line_y(boundary.line_index);
         let height = self.caret_height();
+
+        // Current canonical x/y/height must remain finite and the caret height positive.
         if ![boundary.x_logical, y, height].iter().all(|v| v.is_finite()) || height <= 0.0 {
             return None;
         }
+
         Some(AreaCaretDestination {
             revision: doc.version(),
             cursor,
@@ -1540,6 +1721,7 @@ impl TextArea {
         })
     }
 
+    /// Builds compatibility facts from actual geometry, current source line, metrics, and settled scroll.
     fn smooth_space(
         &self,
         geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
@@ -1547,6 +1729,7 @@ impl TextArea {
         theme: &crate::core::theme::Theme,
         destination: AreaCaretDestination,
     ) -> Option<AreaCaretSpace> {
+        // Current input ownership and settled interaction state precede geometry qualification.
         if !self.motion_eligible(Some(facts))
             || self.scrollbar_v_dragging
             || self.scrollbar_h_dragging
@@ -1559,13 +1742,17 @@ impl TextArea {
         {
             return None;
         }
+
         let scroll = self.state.scroll.borrow();
         let offset = scroll.visual_offset();
         if offset != scroll.target_offset() || scroll.needs_animation() {
             return None;
         }
+
         let viewport = self.text_viewport();
         let cache = &self.state.layout_cache;
+
+        // Viewport, clip, and cumulative-scroll facts must describe finite visible space.
         if [geometry.rect, geometry.viewport, geometry.root_viewport, geometry.clip, viewport]
             .iter()
             .any(|r| ![r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()) || r.width <= 0.0 || r.height <= 0.0)
@@ -1574,6 +1761,7 @@ impl TextArea {
         {
             return None;
         }
+
         let metrics = [
             self.ascent,
             self.descent,
@@ -1593,6 +1781,8 @@ impl TextArea {
             self.scrollbar_v.config.thickness,
             theme.typography.line_height,
         ];
+
+        // Cached metrics must still match the live theme and a positive scale.
         if metrics.iter().any(|v| !v.is_finite())
             || cache.font_size() != theme.typography.input_font_size
             || self.padding != theme.padding.m
@@ -1605,6 +1795,7 @@ impl TextArea {
         {
             return None;
         }
+
         Some(AreaCaretSpace {
             typography_revision: cache.typography_revision(),
             geometry,
@@ -1616,6 +1807,7 @@ impl TextArea {
         })
     }
 
+    /// Checks complete caret containment at the sample x in its qualified viewport and clips.
     fn caret_inside_space(space: AreaCaretSpace, x: f32) -> bool {
         let viewport = space.viewport;
         let origin = space.geometry.rect;
@@ -1629,6 +1821,7 @@ impl TextArea {
         let caret_y = top + space.metrics[13] - scroll_y;
         let clip = space.geometry.clip;
         let root = space.geometry.root_viewport;
+
         caret_x.is_finite()
             && caret_y.is_finite()
             && caret_x >= left.max(clip.left()).max(root.left())
@@ -1637,6 +1830,7 @@ impl TextArea {
             && caret_y + space.metrics[14] <= (top + viewport.height).min(clip.bottom()).min(root.bottom())
     }
 
+    /// Reconciles the latest navigation intent through the one existing Timeline owner.
     fn update_smooth_caret(&mut self, cx: &mut UpdateContext) {
         // INV-109-MOTION-LIFETIME: excluded paths never scan motion source.
         if !self.motion_eligible(cx.appearance_facts()) {
@@ -1649,6 +1843,7 @@ impl TextArea {
             }
             return;
         }
+
         let geometry = cx
             .own_presentation_geometry()
             .zip(cx.theme())
@@ -1670,6 +1865,7 @@ impl TextArea {
                 .is_some_and(|(p, d)| p.destination.revision == d.revision && (pending == Some(d) || p.destination == d))
             && old.as_ref().zip(self.motion_font.as_ref()).is_some_and(|(p, f)| p.font.same_generation(f));
         let mut x = destination.map(|d| d.x);
+
         if !self.smooth_caret.snap && compatible {
             let previous = old.as_ref().unwrap();
             let mut from = Some(previous.x);
@@ -1687,6 +1883,7 @@ impl TextArea {
                     }
                 };
             }
+
             if let (Some(from), Some(d)) = (from, destination) {
                 x = Some(from);
                 if d.x != previous.destination.x {
@@ -1704,6 +1901,7 @@ impl TextArea {
         } else if let Some(handle) = self.smooth_caret.handle.take() {
             cx.cancel_animation(handle);
         }
+
         self.smooth_caret.snap = false;
         self.smooth_caret.projection = destination
             .zip(space)
@@ -1715,32 +1913,40 @@ impl TextArea {
                 x,
                 font: font.clone(),
             });
+
         if old.as_ref().map(|p| p.x) != self.smooth_caret.projection.as_ref().map(|p| p.x) {
             cx.invalidate_paint();
         }
     }
 
+    /// Returns a fully qualified visual x sample, otherwise the canonical cached x.
     fn painted_caret_x(&self, cx: &PaintContext, rect: RectF, canonical: f32) -> f32 {
         if !self.motion_eligible(cx.appearance_facts()) || self.smooth_caret.snap || self.smooth_caret.pending.is_some() {
             return canonical;
         }
+
         let Some(projection) = self.smooth_caret.projection.as_ref() else {
             return canonical;
         };
+
         let Some(geometry) = cx
             .own_presentation_geometry()
             .filter(|g| g.rect == rect && self.motion_geometry_eligible(*g, cx.theme))
         else {
             return canonical;
         };
+
         let destination = self.smooth_destination();
         if destination != Some(projection.destination) {
             return canonical;
         }
+
         let space = Some(geometry)
             .zip(cx.appearance_facts())
             .zip(destination)
             .and_then(|((g, f), d)| self.smooth_space(g, f, cx.theme, d));
+
+        // The sample must still fit both endpoint clips and the actual text generation.
         if space != Some(projection.space)
             || !Self::caret_inside_space(projection.space, projection.destination.x)
             || !Self::caret_inside_space(projection.space, projection.x)
@@ -1751,36 +1957,42 @@ impl TextArea {
         {
             return canonical;
         }
+
         projection.x
     }
 }
 
 impl Default for TextArea {
+    /// Creates the same empty multiline field as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl WidgetDowncast for TextArea {
+    /// Exposes this concrete TextArea for immutable type inspection.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this concrete TextArea for a scoped mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for TextArea {
-    /// Per-frame update for time-based state changes.
+    /// Advances the existing scroll, drag-autoscroll, blink, and caret presentation owners.
     ///
-    /// Handles auto-scroll during drag-selection and scroll visual animation.
-    /// This is the single authority for time-based scroll mutation.
+    /// Scroll and blink consume the supplied delta; optional caret projection consumes
+    /// the framework Timeline. This does not reapply a logical text edit.
     fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
         self.caret_animation_demand = cx.appearance_facts().map(|facts| facts.keyboard_captured());
         if !self.config.is_enabled {
             self.update_smooth_caret(cx);
             return;
         }
+
         let scroll_before = self.state.scroll.borrow().visual_offset();
         // Auto-scroll: apply stored velocity if drag-selection is active outside viewport
         let velocity_x = self.auto_scroll_velocity_x.get();
@@ -1815,15 +2027,22 @@ impl Widget for TextArea {
                 self.blink_accumulated_secs.set(accumulated);
             }
         }
+
         self.update_smooth_caret(cx);
     }
 
+    /// Publishes theme metrics, current text layout, viewport, and scroll bounds.
+    ///
+    /// Finite content widths remain authoritative across loose measurement passes.
+    /// Height policy is sanitized and constrained by the parent, with an existing bounded
+    /// height retained across unbounded passes. Fresh content/viewport dimensions precede
+    /// pending focus reveal and normal scroll clamping.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         // =======================================================================
         // INV-SCROLLBAR-GEOM-1: Scrollbar config sync (CANONICAL LOCATION)
         // =======================================================================
         // Theme → Config sync MUST happen here, before any paint/event consumer.
-        // Layout always runs before paint/event each frame (engine guarantee).
+        // Publish changed metrics before their paint/event consumers use them.
         // All consumers (paint_overlay, handle_scrollbar_down, update_scrollbar_hover,
         // ScrollbarV/H::layout helper) read from config, never theme directly.
         // =======================================================================
@@ -1889,7 +2108,7 @@ impl Widget for TextArea {
         cache.set_caret_thickness(self.caret_thickness);
 
         // =======================================================================
-        // INV-TEXTAREA-TIGHT-WIDTH: Only rebuild on tight-width layout passes.
+        // INV-TEXTAREA-TIGHT-WIDTH: Preserve authoritative width across loose passes.
         // =======================================================================
         // Flex performs multiple layout passes with different constraints:
         // - First pass: loose constraints (min=0, max=available) for measurement
@@ -1904,6 +2123,7 @@ impl Widget for TextArea {
             || cache
                 .typography_changed(cx.text_engine)
                 .expect("UI-TYPOGRAPHY-INPUT: TextArea typography identity failed");
+
         // INV-TEXT-GEOM-PHASE: Only check lines() if we don't already know we need rebuild.
         // Calling lines() on a stale cache (after mark_stale) triggers the assertion.
         let cache_uninitialized = !needs_rebuild && cache.lines().is_empty();
@@ -1968,10 +2188,8 @@ impl Widget for TextArea {
             content_height.clamp(min_h, max_h)
         };
 
-        // FLEX-PASS-IMMUNITY: Cache bounded height to survive Flex second pass with INFINITY.
-        // BUG FIX: Previous code only set bounded_height on first layout (when None), causing
-        // widget height to be frozen during resize. Now we update cache whenever constraints
-        // are bounded, and only use cache when constraints are infinite (Flex second pass).
+        // FLEX-PASS-IMMUNITY: Refresh bounded allocations from finite constraints;
+        // only an unbounded follow-up pass reuses the saved height.
         let raw_height = if !constraints.max_height.is_finite() {
             // Flex second pass: use cached height to avoid using INFINITY
             self.bounded_height.get().filter(|h| h.is_finite() && *h >= 0.0).unwrap_or(policy_height)
@@ -1982,6 +2200,7 @@ impl Widget for TextArea {
         let final_size = constraints.constrain(Size::new(width, raw_height));
         let width = final_size.width;
         let height = final_size.height;
+
         if constraints.max_height.is_finite() {
             self.bounded_height.set(Some(height));
         }
@@ -1993,10 +2212,8 @@ impl Widget for TextArea {
         let cache_content_height = Self::finite_nonnegative(cache.content_height(), 0.0);
         let _cache_doc_len = cache.cached_doc_len();
 
-        // INV-VIEWPORT-FRESH: Compute viewport using FRESH cache values for scrollbar visibility.
-        // BUG FIX: text_viewport() reads stale scroll.content_size from previous layout,
-        // causing incorrect viewport when content size changes (e.g., scrollbar visibility change).
-        // The fix: compute scrollbar visibility using FRESH cache_content_* values.
+        // INV-VIEWPORT-FRESH: Publish scrollbar gutters from current cache extents
+        // before updating the owned scroll container.
 
         // Base viewport from current layout (widget minus padding)
         let base_vp_width = text_width;
@@ -2043,6 +2260,12 @@ impl Widget for TextArea {
         LayoutResult::fit(Size::new(width, height))
     }
 
+    /// Paints input chrome, cached text/selection/caret, then scrollbar thumbs outside the text clip.
+    ///
+    /// Text uses the current visual scroll transform and cached boundaries. Optional
+    /// qualified caret x is presentation-only. Dirty geometry skips the remaining text
+    /// paint path rather than reading a stale cache; painting does not edit the document
+    /// or advance scroll or caret time.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // SPEC-HAL-141: layout_rect is now set in layout(), not here.
         // Paint only reads layout_rect, never writes it.
@@ -2114,16 +2337,14 @@ impl Widget for TextArea {
         // Selection/caret are rendered as part of the text pass (backgrounds before glyphs)
         // This guarantees correct layering without z-index or submission order dependencies.
         let text = self.state.document.text();
-        // Defensive: if Part 1's post-mutation rebuilds missed any site
-        // (or a future mutation path forgets to rebuild), skip the
-        // lines() read this frame to avoid the assert_fresh panic.
-        // Text content not rendered for this frame; layout reruns next
-        // frame and the normal path resumes — one-frame gap is
-        // imperceptible.
+
+        // Stale geometry cannot supply this paint's text. Leave the clip balanced;
+        // normal Layout retains the rebuild responsibility.
         if self.layout_dirty.get() {
             cx.scene.end_clip();
             return;
         }
+
         let lines = self.state.layout_cache.lines();
 
         if !text.is_empty() {
@@ -2203,6 +2424,7 @@ impl Widget for TextArea {
                         );
                         emit_text_count += 1;
                     }
+
                     run_x += run.width;
                 }
 
@@ -2293,6 +2515,7 @@ impl Widget for TextArea {
         let viewport_w = scroll.viewport_size.width;
         let viewport_h = scroll.viewport_size.height;
         drop(scroll);
+
         let scrollbar_v_visible = self.scrollbar_v.is_visible(content_h, viewport_h);
         let scrollbar_h_visible = self.scrollbar_h.is_visible(content_w, viewport_w);
         let emit_scrollbar_rect_count = (if scrollbar_v_visible { 1 } else { 0 }) + (if scrollbar_h_visible { 1 } else { 0 });
@@ -2316,13 +2539,16 @@ impl Widget for TextArea {
             );
         }
 
-        // SPEC-HAL-XXX: Paint scrollbars AFTER text clip ends
-        // Scrollbars are overlays - they must NOT be clipped by text_viewport.
-        // Painting them here (after end_clip but still in paint()) ensures
-        // they're outside the text clip but in the same scene context.
+        // Paint scrollbars after the text clip, within their own widget clip.
         self.paint_scrollbars(cx, rect);
     }
 
+    /// Routes target-phase input through framework Capture and centralized editing policy.
+    ///
+    /// Admitted operations delegate logical editing/navigation to the shared substrate.
+    /// Changed user content is recorded and emitted immediately. Scrollbar/selection
+    /// capture, deferred reveal, and optional caret intent retain their existing owners;
+    /// no presentation qualification can grant an otherwise denied edit.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let observe = phase == EventPhase::Target && self.smooth_caret_enabled;
         let revision = self.state.document.version();
@@ -2351,9 +2577,11 @@ impl Widget for TextArea {
                 }
                 _ => false,
             };
+
         if snap {
             self.snap_smooth_caret();
         }
+
         // No source scan before the original centralized editing-policy decision.
         let before = if navigation && !self.smooth_caret.snap {
             self.smooth_caret
@@ -2363,6 +2591,7 @@ impl Widget for TextArea {
         } else {
             None
         };
+
         let handled = (|| {
             if phase != EventPhase::Target {
                 return false;
@@ -2382,8 +2611,7 @@ impl Widget for TextArea {
                 PolicyDecision::DenyBubble => return false,
             }
 
-            // Request continuous frames while focused to ensure caret blink updates
-            // This must be called every frame (flag is per-frame and reset by event router)
+            // Admitted activity can renew the existing per-frame caret wake request.
             if self.focused {
                 cx.request_continuous_frames();
             }
@@ -2447,6 +2675,7 @@ impl Widget for TextArea {
                             if self.handle_scrollbar_h_down(cx, pe) {
                                 return true;
                             }
+
                             if self.handle_scrollbar_down(cx, pe) {
                                 return true;
                             }
@@ -2478,6 +2707,7 @@ impl Widget for TextArea {
                                 self.state.selection.anchor = hit_pos;
                                 self.state.selection.head = hit_pos;
                             }
+
                             // Start drag mode - use selection anchor for shift-click consistency
                             self.state.drag_mode = TextAreaDragMode::Character {
                                 anchor: self.state.selection.anchor,
@@ -2586,6 +2816,7 @@ impl Widget for TextArea {
                             if pe.button != Some(PointerButton::Primary) {
                                 return false;
                             }
+
                             self.state.drag_mode = TextAreaDragMode::None;
                             // Stop auto-scroll immediately on button release
                             self.auto_scroll_velocity_y.set(0.0);
@@ -2597,10 +2828,12 @@ impl Widget for TextArea {
                             if pe.button != Some(PointerButton::Primary) {
                                 return false;
                             }
+
                             // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                             if self.layout_dirty.get() {
                                 self.rebuild_layout_cache_now(cx.text_engine());
                             }
+
                             let boundaries = self.state.layout_cache.boundaries();
                             let lines = self.state.layout_cache.lines();
                             let text = self.state.document.text();
@@ -2621,10 +2854,12 @@ impl Widget for TextArea {
                             if pe.button != Some(PointerButton::Primary) {
                                 return false;
                             }
+
                             // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                             if self.layout_dirty.get() {
                                 self.rebuild_layout_cache_now(cx.text_engine());
                             }
+
                             // Triple-click: select entire line
                             let boundaries = self.state.layout_cache.boundaries();
                             let lines = self.state.layout_cache.lines();
@@ -2735,6 +2970,7 @@ impl Widget for TextArea {
                     if needs_boundaries && self.layout_dirty.get() {
                         self.rebuild_layout_cache_now(cx.text_engine());
                     }
+
                     let boundaries = if needs_boundaries { self.state.layout_cache.boundaries() } else { &[] };
 
                     let mut cursor_moved = false;
@@ -2863,6 +3099,7 @@ impl Widget for TextArea {
                             delegate::handle_end_key(&mut self.state.cursor, &mut self.state.selection, boundaries, false);
                             cursor_moved = true;
                         }
+
                         // ============================================================
                         // PageUp / PageDown: Move cursor by viewport height
                         // ============================================================
@@ -2898,6 +3135,7 @@ impl Widget for TextArea {
                             }
                             cursor_moved = true;
                         }
+
                         // ============================================================
                         // Editing keys (ignore modifiers for these)
                         // ============================================================
@@ -2911,6 +3149,7 @@ impl Widget for TextArea {
                             let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
+
                             delegate::perform_text_insert(
                                 self.state.document.content_mut(),
                                 &mut self.state.selection,
@@ -2918,6 +3157,7 @@ impl Widget for TextArea {
                                 boundaries,
                                 "\n",
                             );
+
                             self.record_edit(before, edit_kind, timestamp);
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
@@ -2951,6 +3191,7 @@ impl Widget for TextArea {
                             let edit_kind = delegate::edit_kind_for_backspace(&self.state.selection);
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
+
                             if modifiers.alt || modifiers.ctrl {
                                 crate::core::editing::apply_delete_word_back(
                                     self.state.document.content_mut(),
@@ -2961,6 +3202,7 @@ impl Widget for TextArea {
                             } else {
                                 delegate::perform_backspace(self.state.document.content_mut(), &mut self.state.selection, &mut self.state.cursor, boundaries);
                             }
+
                             self.record_edit(before, edit_kind, timestamp);
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
@@ -2973,6 +3215,7 @@ impl Widget for TextArea {
                             let edit_kind = delegate::edit_kind_for_delete(&self.state.selection);
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
+
                             if modifiers.alt || modifiers.ctrl {
                                 crate::core::editing::apply_delete_word_forward(
                                     self.state.document.content_mut(),
@@ -2983,6 +3226,7 @@ impl Widget for TextArea {
                             } else {
                                 delegate::perform_delete(self.state.document.content_mut(), &mut self.state.selection, &mut self.state.cursor, boundaries);
                             }
+
                             self.record_edit(before, edit_kind, timestamp);
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
@@ -2996,6 +3240,7 @@ impl Widget for TextArea {
                             let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
+
                             delegate::perform_text_insert(
                                 self.state.document.content_mut(),
                                 &mut self.state.selection,
@@ -3003,6 +3248,7 @@ impl Widget for TextArea {
                                 boundaries,
                                 " ",
                             );
+
                             self.record_edit(before, edit_kind, timestamp);
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
@@ -3021,6 +3267,7 @@ impl Widget for TextArea {
                         self.reset_caret_blink(cx);
                         self.update_focus_visibility();
                     }
+
                     cursor_moved
                 }
                 Event::Text(text_event) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
@@ -3062,12 +3309,15 @@ impl Widget for TextArea {
 
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
+
                             // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                             if self.layout_dirty.get() {
                                 self.rebuild_layout_cache_now(cx.text_engine());
                             }
+
                             let boundaries = self.state.layout_cache.boundaries();
                             delegate::perform_cut(self.state.document.content_mut(), &mut self.state.selection, &mut self.state.cursor, boundaries);
+
                             self.record_edit(before, EditKind::Cut, timestamp);
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
@@ -3077,6 +3327,7 @@ impl Widget for TextArea {
                             self.update_focus_visibility();
                             self.reset_caret_blink(cx);
                         }
+
                         return true;
                     }
 
@@ -3093,10 +3344,12 @@ impl Widget for TextArea {
                             if !paste_text.is_empty() {
                                 let before = self.capture_snapshot();
                                 let timestamp = cx.frame_time_ms();
+
                                 // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                                 if self.layout_dirty.get() {
                                     self.rebuild_layout_cache_now(cx.text_engine());
                                 }
+
                                 let boundaries = self.state.layout_cache.boundaries();
                                 delegate::perform_paste(
                                     self.state.document.content_mut(),
@@ -3105,6 +3358,7 @@ impl Widget for TextArea {
                                     boundaries,
                                     &paste_text,
                                 );
+
                                 self.record_edit(before, EditKind::Paste, timestamp);
                                 self.state.document.mark_modified();
                                 self.layout_dirty.set(true);
@@ -3116,6 +3370,7 @@ impl Widget for TextArea {
                                 self.reset_caret_blink(cx);
                             }
                         }
+
                         return true;
                     }
 
@@ -3128,11 +3383,13 @@ impl Widget for TextArea {
                     let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                     let before = self.capture_snapshot();
                     let timestamp = cx.frame_time_ms();
+
                     // PERF: apply_insert_op does NOT use boundaries (documented as "unused,
                     // for API consistency" in editing.rs). Skip cache rebuild to avoid O(n)
                     // full reshaping on each char during key repeat. The single layout()
                     // pass after event handling will do the necessary reshaping.
                     delegate::perform_text_insert(self.state.document.content_mut(), &mut self.state.selection, &mut self.state.cursor, &[], &text_event.text);
+
                     self.record_edit(before, edit_kind, timestamp);
                     self.state.document.mark_modified();
                     self.layout_dirty.set(true);
@@ -3142,6 +3399,7 @@ impl Widget for TextArea {
                     // Typing MUST trigger focus visibility (caret follow)
                     self.needs_focus_visibility_update.set(true);
                     self.reset_caret_blink(cx);
+
                     true
                 }
                 Event::Ime(ime_event) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
@@ -3165,10 +3423,12 @@ impl Widget for TextArea {
                                 .ime_pre_composition_snapshot
                                 .take()
                                 .unwrap_or_else(|| delegate::capture_snapshot(self.state.document.text(), &self.state.cursor, &self.state.selection));
+
                             // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                             if self.layout_dirty.get() {
                                 self.rebuild_layout_cache_now(cx.text_engine());
                             }
+
                             // Undo may start at preedit, before a silent projection.
                             // Notification compares only this admitted commit's text.
                             let committed_before = self.on_change.is_some().then(|| self.state.document.text().to_owned());
@@ -3180,9 +3440,11 @@ impl Widget for TextArea {
                                 boundaries,
                                 text,
                             );
+
                             let timestamp = cx.frame_time_ms();
                             let changed = committed_before.as_deref().is_some_and(|text| text != self.state.document.text());
                             self.record_edit_with_change(before, EditKind::ImeCommit, timestamp, changed);
+
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
                             self.state.layout_cache.mark_stale();
@@ -3191,6 +3453,7 @@ impl Widget for TextArea {
                             // Typing MUST trigger focus visibility (caret follow)
                             self.needs_focus_visibility_update.set(true);
                             self.reset_caret_blink(cx);
+
                             true
                         }
                         ImeEvent::Cancel => {
@@ -3203,6 +3466,7 @@ impl Widget for TextArea {
                 _ => false,
             }
         })();
+
         if observe {
             if revision != self.state.document.version() || self.has_active_selection() || scroll_before != self.state.scroll.borrow().target_offset() {
                 self.snap_smooth_caret();
@@ -3217,27 +3481,36 @@ impl Widget for TextArea {
                 }
             }
         }
+
         handled
     }
 
+    /// Returns this widget instance's stable internal identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Allows focus for an enabled field, including an enabled read-only editor.
     fn focusable(&self) -> bool {
         self.config.is_enabled
     }
 
+    /// Aggregates enabled caret/blink and scroll demand with any still-owned smooth handle.
+    ///
+    /// Before an explicit Capture observation, local focus supplies caret demand.
+    /// A retained handle can request its ordinary reconciliation independently.
     fn needs_animation(&self) -> bool {
         (self.config.is_enabled && self.caret_animation_demand.unwrap_or(self.focused))
             || (self.config.is_enabled && self.state.scroll.borrow().needs_animation())
             || self.smooth_caret.handle.is_some()
     }
 
+    /// Offers scroll-routing eligibility while enabled; this does not capture scroll input.
     fn wants_scroll(&self) -> bool {
         self.config.is_enabled
     }
 
+    /// Records local focus and resets blink without independently granting Capture.
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
         self.blink_caret_visible.set(true);
@@ -3245,6 +3518,9 @@ impl Widget for TextArea {
         self.blink_accumulated_secs.set(0.0); // Reset dt-based timer
     }
 
+    /// Snaps motion, clears local focus/blink/drag and saved composition, and resumes history.
+    ///
+    /// Framework focus and Capture settlement remain outside this notification.
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.snap_smooth_caret();
         self.focused = false;
@@ -3254,30 +3530,26 @@ impl Widget for TextArea {
         self.state.undo_history.resume();
     }
 
+    /// Records hover and resets blink only when the field is already locally focused.
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
         self.hover = true;
         self.reset_caret_blink_on_activity(cx);
     }
 
+    /// Clears the local hover observation.
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
         self.hover = false;
     }
 
-    fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF, _tree_widget_id: TreeWidgetId) {
-        // SPEC-HAL-XXX: Scrollbars are now painted in paint() after end_clip().
-        // This ensures they're outside the text_viewport clip.
-        // paint_overlay is intentionally empty for TextArea.
-    }
+    /// Leaves the separate overlay callback empty.
+    ///
+    /// Scrollbar thumbs are already emitted by the ordinary paint path after its text clip closes.
+    fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF, _tree_widget_id: TreeWidgetId) {}
 
-    /// SPEC-HAL-131A: Return self as AnchorResolver when layout cache is valid.
+    /// Offers this anchor resolver when layout is not dirty and cached lines are nonempty.
     ///
-    /// Returns Some(self) only when:
-    /// - layout cache is valid (layout_dirty is false)
-    /// - line metrics are available (lines is not empty)
-    ///
-    /// Returns None otherwise, falling back to absolute scrolling.
+    /// Otherwise returns None; any absolute-scroll fallback remains with the scrolling owner.
     fn as_anchor_resolver(&self) -> Option<&dyn AnchorResolver> {
-        // Cache must be fresh and have valid line metrics
         if !self.layout_dirty.get() && !self.state.layout_cache.lines().is_empty() {
             Some(self)
         } else {
@@ -3285,14 +3557,20 @@ impl Widget for TextArea {
         }
     }
 
+    /// Offers the editor touch role while this field is enabled.
     fn touch_target(&self, _hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
         self.config.is_enabled.then_some(crate::core::event::TouchTarget::Editor)
     }
 
+    /// Places a collapsed touch cursor using current cache, padding, and target scroll offsets.
+    ///
+    /// The admitted tap ends local selection drag and requests paint; framework touch
+    /// and Capture routing remain authoritative.
     fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
         if self.layout_dirty.get() {
             self.rebuild_layout_cache_now(cx.text_engine());
         }
+
         let (scroll_x, scroll_y) = self.state.scroll.borrow().target_offset();
         let hit = hit_test(
             self.state.layout_cache.boundaries(),
@@ -3300,29 +3578,35 @@ impl Widget for TextArea {
             tap.local_position.x - self.padding + scroll_x,
             tap.local_position.y - self.padding + scroll_y,
         );
+
         self.state.cursor.pos = hit;
         self.state.cursor.preferred_x = None;
         self.state.selection = Selection::at(hit);
         self.state.drag_mode = TextAreaDragMode::None;
         self.reset_caret_blink(cx);
         cx.invalidate_paint();
+
         true
     }
 
+    /// Admits keyboard Capture eligibility while enabled, including read-only selection/navigation.
     fn capture_eligible(&self) -> bool {
         self.config.is_enabled
     }
 
+    /// Records actual Capture entry and resets the locally focused caret blink.
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
         self.focused = true;
         self.reset_caret_blink_on_activity(cx);
     }
 
+    /// Snaps old caret projection on Capture leave while retaining local Focus.
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.snap_smooth_caret();
         // Keep focused — capture release doesn't blur
     }
 
+    /// Returns the diagnostic widget type label.
     fn debug_type_name(&self) -> &'static str {
         "TextArea"
     }
@@ -3333,11 +3617,11 @@ impl Widget for TextArea {
 // ============================================================================
 
 impl AnchorResolver for TextArea {
-    /// Resolve anchor to logical position in content space.
+    /// Resolves a logical line-index anchor using current cached line geometry.
     ///
-    /// Anchor target_id.0 = logical line index.
-    /// Returns Point(0.0, line_y(index) + target_offset.y).
-    /// Returns None if index >= line_count.
+    /// The numeric target ID selects the line. A valid line returns x=0 and its cached y
+    /// plus the anchor's target y offset; an absent line returns None. This reads geometry
+    /// without revealing the target or mutating scroll.
     fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point> {
         let line_index = anchor.target_id.0 as usize;
         let lines = self.state.layout_cache.lines();
@@ -3354,10 +3638,10 @@ impl AnchorResolver for TextArea {
         Some(Point::new(0.0, y))
     }
 
-    /// Find nearest valid anchor when target line is missing.
+    /// Returns a last-line replacement only when the requested line index is out of range.
     ///
-    /// Clamps to valid line range, preserving viewport_offset.
-    /// Returns None if no lines exist (empty document).
+    /// No lines or an already valid index returns None. A replacement keeps the supplied
+    /// target and viewport offsets; it does not apply scrolling or change geometry.
     fn find_nearest_anchor(&self, anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
         let line_count = self.state.layout_cache.lines().len();
         if line_count == 0 {
