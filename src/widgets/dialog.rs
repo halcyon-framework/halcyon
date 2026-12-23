@@ -1,5 +1,10 @@
-// Dialog modal screen: shared compact chrome and ordinary tree-owned action Buttons.
-// Opened and dismissed through the existing Screen/modal owner.
+//! Dialog Screen, configuration and checked appearance roles under HAL137 section M.
+//!
+//! [`Dialog`] builds real ordinary [`Button`] children inside the shared private
+//! modal card. Callbacks stage an action index; ordinary Screen settlement
+//! publishes the configured result through [`DialogHandle`] and requests close.
+//! The existing modal/Screen owners retain opening, input, dismissal and focus
+//! restoration. Construction and handle observations do not establish modal membership.
 
 use std::{
     cell::{Cell, RefCell},
@@ -27,29 +32,69 @@ use crate::{
     },
 };
 
+/// Caller-supplied heading, initial body, ordered actions and dismissal policy.
+///
+/// All fields are explicit; this type has no Default implementation. Dialog keeps
+/// the configuration immutable while its local body can change through
+/// [`Dialog::with_body_update`]. Action keys and default/cancel flags are not
+/// globally validated or given an alternate Button appearance.
 pub struct DialogConfig {
-    pub title:                    String,
-    pub body:                     String,
-    pub buttons:                  Vec<DialogButton>,
-    pub dismiss_on_escape:        bool,
+    /// Heading text measured and wrapped by the shared card layout.
+    pub title: String,
+
+    /// Initial body text, copied into local body storage when Dialog is constructed.
+    pub body: String,
+
+    /// Ordered action definitions; each becomes one ordinary Button and keeps its configured result key.
+    pub buttons: Vec<DialogButton>,
+
+    /// Allows direct Escape dismissal through the existing overlay policy.
+    /// When false, an Escape delivered to the Screen is still consumed and queues
+    /// the first configured cancel action, if present.
+    pub dismiss_on_escape: bool,
+
+    /// Allows engine dismissal outside the cached actual panel rectangle.
+    /// This does not grant the underlay the original modal press.
     pub dismiss_on_outside_click: bool,
 }
 
+/// One ordinary Dialog action with a caller-owned result key and focus/cancel flags.
+/// Keys need not be unique globally. Default/cancel flags select existing behavior;
+/// they do not change the ordinary Button's material, input or action ownership.
 pub struct DialogButton {
-    pub label:      String,
-    pub key:        String,
+    /// Caption copied into the real ordinary Button.
+    pub label: String,
+
+    /// Result string published when this configured action settles.
+    pub key: String,
+
+    /// Marks a candidate for initial deferred focus; the first default wins before cancel/first-button fallback.
     pub is_default: bool,
-    pub is_cancel:  bool,
+
+    /// Marks a cancel action; the first is used by the delivered Escape fallback when direct Escape dismissal is off.
+    pub is_cancel: bool,
 }
 
-/// A checked appearance key is distinct from a Dialog command or result.
+/// Refusal to assign an explicit appearance role to exactly one configured action key.
+/// The original requested key is retained. Display explains the mismatch; the
+/// standard Error implementation does not supply a chained source.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DialogAppearanceError {
-    UnknownButtonKey { key: String },
-    AmbiguousButtonKey { key: String },
+    /// No configured action has the requested key.
+    UnknownButtonKey {
+        /// Requested appearance key, retained unchanged in the refusal.
+        key: String,
+    },
+
+    /// More than one configured action has the requested key.
+    AmbiguousButtonKey {
+        /// Requested appearance key whose configured matches are ambiguous.
+        key: String,
+    },
 }
 
 impl fmt::Display for DialogAppearanceError {
+    /// Formats the missing/ambiguous-key explanation and the original requested key.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownButtonKey { key } => write!(f, "Dialog has no button with key {key:?}"),
@@ -60,40 +105,70 @@ impl fmt::Display for DialogAppearanceError {
 
 impl std::error::Error for DialogAppearanceError {}
 
+/// Local appearance metadata, independent of configured results and ordinary Button style.
 #[derive(Clone, Default)]
 struct DialogPresentation {
-    icon:        Option<IconId>,
+    /// Optional registry identity; configuration reserves the heading's existing icon offset.
+    icon: Option<IconId>,
+
+    /// Unique configured action indices that request dialog-level destructive emphasis.
     destructive: Vec<usize>,
 }
 
+/// Shared local body text and optional ordinary-Update producer, separate from immutable configuration.
 struct DialogBody {
-    text:   String,
+    /// Current owned body text, initially copied from DialogConfig.
+    text: String,
+
+    /// Optional engine-delta producer; None/equal replacements retain the current body.
     update: Option<Box<dyn FnMut(f32) -> Option<String>>>,
 }
 
 impl DialogBody {
+    /// Starts static body storage without a live producer.
     fn new(text: String) -> Self {
         Self { text, update: None }
     }
 }
 
-// HAL-137 M: chrome occupies Main 0..6, body Main 7, and the complete action group Main 16.
+/// HAL137 M: body text uses Main7 between shared chrome Main0..6 and the complete action group at Main16.
 const DIALOG_BODY_LAYER: u32 = 7;
+
+/// Logical gap between actual action Buttons and between wrapped footer rows.
 const BUTTON_GAP: f32 = 8.0;
 
+/// Private shared-card root that measures real action children and paints heading/body only.
 struct DialogWidget {
-    id:                WidgetInternalId,
-    config:            Rc<DialogConfig>,
-    presentation:      DialogPresentation,
-    body:              Rc<RefCell<DialogBody>>,
+    /// Stable retained identity for this private layout root.
+    id: WidgetInternalId,
+
+    /// Immutable configured heading/actions used by measurement.
+    config: Rc<DialogConfig>,
+
+    /// Explicit dialog-level appearance metadata, not ordinary Button styling.
+    presentation: DialogPresentation,
+
+    /// Current body and optional producer shared with the owning Screen.
+    body: Rc<RefCell<DialogBody>>,
+
+    /// Panel observation used by Screen outside-dismissal checks; Layout publishes local and Paint absolute bounds.
     panel_rect_shared: Rc<Cell<RectF>>,
-    panel_rect:        Cell<RectF>,
-    body_lines:        RefCell<Vec<String>>,
-    heading:           RefCell<HeadingLayout>,
-    body_offset:       Cell<f32>,
+
+    /// Layout-cached panel rectangle relative to the root.
+    panel_rect: Cell<RectF>,
+
+    /// Wrapped body lines published by Layout and read by Paint.
+    body_lines: RefCell<Vec<String>>,
+
+    /// Shared measured heading layout.
+    heading: RefCell<HeadingLayout>,
+
+    /// Layout-cached logical body start relative to the panel top.
+    body_offset: Cell<f32>,
 }
 
 impl DialogWidget {
+    /// Retains immutable configuration and shared body/panel storage with empty layout caches.
     fn new(config: Rc<DialogConfig>, body: Rc<RefCell<DialogBody>>, panel_rect_shared: Rc<Cell<RectF>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -108,6 +183,7 @@ impl DialogWidget {
         }
     }
 
+    /// Stores explicit card/heading presentation without changing action controls.
     fn with_presentation(mut self, presentation: DialogPresentation) -> Self {
         self.presentation = presentation;
         self
@@ -115,19 +191,24 @@ impl DialogWidget {
 }
 
 impl WidgetDowncast for DialogWidget {
+    /// Exposes this private layout root for immutable concrete-type inspection.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
 
+    /// Exposes this private layout root for a scoped mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for DialogWidget {
+    /// Calls the installed body producer with ordinary engine delta and publishes a changed string locally.
+    /// None/equal text leaves layout untouched; changed text invalidates Layout without rebuilding action Buttons.
     fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
         let mut body = self.body.borrow_mut();
         let Some(update) = body.update.as_mut() else { return };
+
         let Some(next) = update(dt) else { return };
 
         if next != body.text {
@@ -136,16 +217,20 @@ impl Widget for DialogWidget {
         }
     }
 
+    /// Keeps ordinary Update participation while a producer exists, even after it returns None.
     fn needs_update(&self) -> bool {
         self.body.borrow().update.is_some()
     }
 
+    /// Measures content-derived card width, wraps heading/body and arranges actual Button rows.
+    /// Publishes the panel, text and heading caches without changing child membership or input ownership.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let screen_width = if constraints.max_width.is_finite() {
             constraints.max_width
         } else {
             modal_frame::CARD_WIDTH + 2.0 * modal_frame::VIEWPORT_MARGIN
         };
+
         let font_size = cx.theme.typography.font_size;
         let body_width = self
             .body
@@ -155,6 +240,7 @@ impl Widget for DialogWidget {
             .map(|line| cx.text_engine.measure(line, font_size).0)
             .fold(0.0, f32::max);
         let heading_width = cx.text_engine.measure(&self.config.title, font_size + 3.0).0 + if self.presentation.icon.is_some() { 30.0 } else { 0.0 };
+
         let natural_sizes: Vec<_> = children.iter().map(|&child| cx.layout_child(child, Constraints::unbounded())).collect();
         let footer_width = natural_sizes.iter().map(|size| size.width).sum::<f32>() + BUTTON_GAP * children.len().saturating_sub(1) as f32;
         let desired_width = (body_width.max(heading_width).max(footer_width) + 2.0 * modal_frame::CARD_PADDING).clamp(280.0, modal_frame::CARD_WIDTH);
@@ -179,9 +265,12 @@ impl Widget for DialogWidget {
                 row_width = 0.0;
                 row_height = 0.0;
             }
+
             row_width += if i > start { BUTTON_GAP + size.width } else { size.width };
             row_height = row_height.max(size.height);
         }
+
+        // The last row is retained even when no further Button forces a wrap.
         if start < button_sizes.len() {
             rows.push((start, button_sizes.len(), row_width, row_height));
         }
@@ -219,11 +308,15 @@ impl Widget for DialogWidget {
         LayoutResult::fit(screen_size)
     }
 
+    /// Paints shared card chrome and cached body at Main7, publishing the absolute panel observation.
+    /// The real action subtree retains its separately installed Main16 paint and Button ownership.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let panel_rect = self.panel_rect.get();
+
         if panel_rect.width <= 0.0 {
             return;
         }
+
         let panel_abs_rect = panel_rect.translate(rect.x, rect.y);
         self.panel_rect_shared.set(panel_abs_rect);
 
@@ -233,10 +326,12 @@ impl Widget for DialogWidget {
         let metrics = CardMetrics::for_width(panel_rect.width);
         let (_, line_height) = cx.text_engine.measure("Ag", font_size);
         let body_y_start = panel_abs_rect.y + self.body_offset.get();
+
         for (i, line) in self.body_lines.borrow().iter().enumerate() {
             if line.is_empty() {
                 continue;
             }
+
             let run = cx.text_engine.shape(line, font_size);
             cx.text_engine.draw(
                 &run,
@@ -249,29 +344,61 @@ impl Widget for DialogWidget {
         }
     }
 
+    /// Returns the private layout root's stable internal identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Declares the real action subtree as a focus scope, without adding a virtual action target.
     fn is_focus_scope(&self) -> bool {
         true
     }
 }
 
+/// Modal Screen using shared compact card layout and real ordinary action Buttons.
+///
+/// Construct this value, then open it through the existing Screen/modal owner.
+/// [`DialogHandle::is_open`] is a shared observation flag, not proof of actual
+/// modal membership. Button callbacks stage the latest configured index; ordinary
+/// Screen settlement records its key and requests modal closure.
+///
+/// Initial deferred focus chooses the first default action, then the first cancel,
+/// then the first action. Dynamic body updates reflow the existing controls.
+/// Dropping this Screen marks the shared handle closed without clearing a stored
+/// result; constructing a Dialog does not reset a reused handle.
 pub struct Dialog {
-    config:        Rc<DialogConfig>,
-    presentation:  DialogPresentation,
-    body:          Rc<RefCell<DialogBody>>,
-    handle:        DialogHandle,
+    /// Immutable owned configuration shared with each constructed card root.
+    config: Rc<DialogConfig>,
+
+    /// Explicit heading/icon and destructive-emphasis metadata.
+    presentation: DialogPresentation,
+
+    /// Mutable local body/producer retained across ordinary body reflow.
+    body: Rc<RefCell<DialogBody>>,
+
+    /// Shared result observation; its lifetime is distinct from live modal membership.
+    handle: DialogHandle,
+
+    /// Existing Screen reconstruction request, initially true.
     needs_rebuild: bool,
-    placeholder:   Label,
+
+    /// Inert return value for the Screen build interface after real children are mounted.
+    placeholder: Label,
+
+    /// Latest pending configured action index; callbacks publish, ordinary flush takes it.
     pressed_index: Rc<Cell<Option<usize>>>,
-    panel_rect:    Rc<Cell<RectF>>,
+
+    /// Latest shared panel observation for the Screen's covers_point contract.
+    panel_rect: Rc<Cell<RectF>>,
 }
 
 impl Dialog {
+    /// Owns the supplied configuration and shared result handle without opening a modal.
+    /// Starts with the configured body, no producer/appearance roles, an empty pending
+    /// action index and rebuild requested. Existing handle flags/keys are not reset.
     pub fn new(config: DialogConfig, handle: DialogHandle) -> Self {
         let body = Rc::new(RefCell::new(DialogBody::new(config.body.clone())));
+
         Self {
             config: Rc::new(config),
             presentation: DialogPresentation::default(),
@@ -284,42 +411,54 @@ impl Dialog {
         }
     }
 
-    /// Select a registry icon for the shared modal heading (unreleased source API).
-    /// Unknown identities omit the icon.
+    /// Stores a registry identity for the shared modal heading.
+    /// An unknown identity emits no icon, while configured icon spacing remains reserved.
     pub fn with_header_icon(mut self, icon: IconId) -> Self {
         self.presentation.icon = Some(icon);
         self
     }
 
-    /// Mark one uniquely keyed action for dialog-level destructive emphasis.
-    /// This does not override its ordinary Button appearance or action semantics.
-    /// Zero/duplicate matches return a typed appearance error; reapplying is idempotent.
+    /// Marks exactly one configured key for dialog-level destructive emphasis.
+    ///
+    /// This can tint the heading icon; it does not override ordinary Button appearance,
+    /// results or default/cancel behavior. Reapplying the same role is idempotent and
+    /// multiple distinct roles are allowed.
+    ///
+    /// # Errors
+    ///
+    /// Zero matches returns UnknownButtonKey; multiple matches returns
+    /// AmbiguousButtonKey, each carrying the requested key. This builder consumes
+    /// the Dialog: refusal drops it and marks its shared handle closed, preserving
+    /// any previously stored result key. It is not a state-preserving refusal.
     pub fn with_destructive_button(mut self, key: impl Into<String>) -> Result<Self, DialogAppearanceError> {
         let key = key.into();
         let mut matches = self.config.buttons.iter().enumerate().filter(|(_, button)| button.key == key);
+
+        // Appearance roles require an existing configured action key.
         let Some((index, _)) = matches.next() else {
             return Err(DialogAppearanceError::UnknownButtonKey { key });
         };
+
+        // Reject ambiguity before recording the role's action index.
         if matches.next().is_some() {
             return Err(DialogAppearanceError::AmbiguousButtonKey { key });
         }
+
         if !self.presentation.destructive.contains(&index) {
             self.presentation.destructive.push(index);
         }
+
         Ok(self)
     }
 
-    /// Attach a live body producer for this dialog's mounted lifetime.
+    /// Replaces the local body producer with an owned engine-delta callback.
     ///
-    /// Runs only in the widget update phase with the engine's frame delta in
-    /// seconds. `None` retains the current body; identical text does no work.
-    /// Changed text invalidates wrapping and panel/button geometry through the
-    /// normal layout phase without rebuilding the modal or changing its buttons,
-    /// dismissal policy, focus, Capture or pending button activation.
-    ///
-    /// Attaching a producer opts into engine-paced update ticks while mounted;
-    /// it does not request animation or repaint on unchanged ticks. Without a
-    /// producer, the body remains the static `DialogConfig::body`.
+    /// The mounted widget calls it during ordinary Update with delta seconds. None or
+    /// equal text retains the current body without invalidation; a changed string
+    /// requests Layout only. The producer's presence keeps needs_update true, including
+    /// after None. No producer means the initial configured body remains static.
+    /// Body changes reflow the same root/Buttons without reconstruction, action replay,
+    /// or a new timer, polling service or reactive subscription.
     pub fn with_body_update(self, update: impl FnMut(f32) -> Option<String> + 'static) -> Self {
         self.body.borrow_mut().update = Some(Box::new(update));
         self
@@ -327,17 +466,22 @@ impl Dialog {
 }
 
 impl Drop for Dialog {
+    /// Marks the shared handle closed without clearing a prior result key or directly navigating.
     fn drop(&mut self) {
         self.handle.set_closed();
     }
 }
 
 impl Screen for Dialog {
+    /// Mounts the shared private card root and one real ordinary Button per configured action.
+    /// Wires the fresh same-parent cyclic neighbors, installs the complete Main16 action
+    /// group and requests initial deferred focus in default/cancel/first order.
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let widget = DialogWidget::new(self.config.clone(), self.body.clone(), self.panel_rect.clone()).with_presentation(self.presentation.clone());
         let root = cx.mount_child(Box::new(widget));
         let mut buttons = Vec::new();
         let mut handles = Vec::new();
+
         for (index, action) in self.config.buttons.iter().enumerate() {
             let pending = self.pressed_index.clone();
             let button = Button::with_text(action.label.clone()).on_click(move || pending.set(Some(index)));
@@ -348,6 +492,7 @@ impl Screen for Dialog {
 
         // NOTE: This is the complete freshly mounted action group; its handles belong to this same parent.
         assert_eq!(cx.tree.children(root), buttons);
+
         if handles.len() > 1 {
             for (index, handle) in handles.iter().enumerate() {
                 let previous = handles[(index + handles.len() - 1) % handles.len()].clone();
@@ -357,6 +502,7 @@ impl Screen for Dialog {
                     .expect("fresh Dialog action membership");
             }
         }
+
         cx.tree
             .set_control_subtree_order(root, &buttons, ControlSubtreePlacement::Main { z_index: 16 })
             .expect("fresh complete Dialog action order");
@@ -368,6 +514,7 @@ impl Screen for Dialog {
             .position(|button| button.is_default)
             .or_else(|| self.config.buttons.iter().position(|button| button.is_cancel))
             .or_else(|| (!buttons.is_empty()).then_some(0));
+
         if let Some(index) = initial {
             cx.tree.defer_focus_sequence([buttons[index]]);
         }
@@ -375,10 +522,14 @@ impl Screen for Dialog {
         &mut self.placeholder
     }
 
+    /// Requests the existing Screen build path by setting its rebuild flag.
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
         self.needs_rebuild = true;
     }
 
+    /// Handles only an Escape KeyDown actually delivered while direct Escape dismissal is disabled.
+    /// Queues the first configured cancel action when present and consumes the key even
+    /// without one. Other input and actual Capture/Escape priority remain framework-owned.
     fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         match event {
             FusedInputEvent::KeyDown { key_code: KeyCode::Escape, .. } if !self.config.dismiss_on_escape => {
@@ -391,6 +542,7 @@ impl Screen for Dialog {
         }
     }
 
+    /// Copies the configured direct Escape/outside dismissal policy for the existing modal owner.
     fn dismiss_policy(&self) -> DismissPolicy {
         DismissPolicy {
             on_escape:        self.config.dismiss_on_escape,
@@ -398,10 +550,14 @@ impl Screen for Dialog {
         }
     }
 
+    /// Covers all points when outside dismissal is off, otherwise checks the cached panel rectangle.
+    /// The engine retains modal routing and original-input blocking.
     fn covers_point(&self, logical_pos: Point) -> bool {
         !self.config.dismiss_on_outside_click || self.panel_rect.get().contains(logical_pos)
     }
 
+    /// Takes one pending action index and, when valid, stores its configured key/closed flag before requesting modal close.
+    /// This does not replay the Button callback or directly mutate an application model.
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         if let Some(index) = self.pressed_index.take()
             && let Some(button) = self.config.buttons.get(index)
@@ -411,10 +567,12 @@ impl Screen for Dialog {
         }
     }
 
+    /// Marks this Screen for its existing deferred reconstruction path.
     fn mark_rebuild(&mut self) {
         self.needs_rebuild = true;
     }
 
+    /// Consumes the reconstruction request, leaving the flag false.
     fn take_rebuild_flag(&mut self) -> bool {
         std::mem::take(&mut self.needs_rebuild)
     }

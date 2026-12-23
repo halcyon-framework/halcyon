@@ -1,5 +1,8 @@
-//! Private shared card/layout owner for HAL-137 M and HAL-408 section 14.
-//! Screen/modal owners retain all input, focus, dismissal and lifecycle authority.
+//! Crate-private shared card/layout owner for HAL137 section M and HAL408 section14.
+//!
+//! The closed composition installs one ordinary body subtree. This widget measures
+//! and decorates it; mounting the frame does not open a modal. Screen/engine owners
+//! retain actions, input, dismissal, Focus/Capture and central restoration.
 
 use std::{any::Any, cell::RefCell};
 use unicode_segmentation::UnicodeSegmentation;
@@ -18,27 +21,54 @@ use crate::{
 };
 
 // HAL-137 M.3: scoped modal geometry, independent of global Theme defaults.
+/// Maximum ordinary card width in logical units under the scoped modal recipe.
 pub(crate) const CARD_WIDTH: f32 = 360.0;
+
+/// Logical margin reserved on each viewport edge when deriving card width.
 pub(crate) const VIEWPORT_MARGIN: f32 = 16.0;
+
+/// Normal logical inner padding, reduced for narrow supplied widths.
 pub(crate) const CARD_PADDING: f32 = 16.0;
+
+/// Scoped modal card corner radius in logical units.
 pub(crate) const CARD_RADIUS: f32 = 4.0;
+
+/// Logical heading-to-content gap used by the shared card owners.
 pub(crate) const CONTENT_GAP: f32 = 12.0;
+
+/// Dialog's logical body-to-action-row gap when a footer is present.
 pub(crate) const FOOTER_GAP: f32 = 16.0;
+
+/// Logical size of the optional bare heading icon.
 const ICON_SIZE: f32 = 20.0;
+
+/// Logical gap reserved between a configured icon and heading text.
 const ICON_GAP: f32 = 10.0;
+
+/// Minimum logical heading height when an icon is configured.
 const HEADING_HEIGHT: f32 = 24.0;
 
+/// Shared card width, derived padding and usable content width; no input or modal lifetime owner.
 pub(crate) struct CardMetrics {
-    pub width:         f32,
-    pub padding:       f32,
+    /// Supplied logical card width, retained by for_width without independent validation.
+    pub width: f32,
+
+    /// Normal inner padding limited to half the supplied width.
+    pub padding: f32,
+
+    /// Nonnegative derived width after subtracting both padding edges.
     pub content_width: f32,
 }
 
 impl CardMetrics {
+    /// Derives a card width after both viewport margins, clamped to 0 through CARD_WIDTH.
+    /// This is geometry calculation only; it performs no placement or modal construction.
     pub fn for_viewport(width: f32) -> Self {
         Self::for_width((width - 2.0 * VIEWPORT_MARGIN).clamp(0.0, CARD_WIDTH))
     }
 
+    /// Retains the supplied width and derives padding/content width using the existing formulas.
+    /// It does not independently validate finiteness or impose the viewport width cap.
     pub fn for_width(width: f32) -> Self {
         let padding = CARD_PADDING.min(width * 0.5);
         Self {
@@ -49,20 +79,33 @@ impl CardMetrics {
     }
 }
 
+/// Layout-published wrapped heading text and its reserved icon/text geometry.
 #[derive(Default)]
 pub(crate) struct HeadingLayout {
-    pub lines:       Vec<String>,
+    /// Owned wrapped heading lines, read in order by Paint.
+    pub lines: Vec<String>,
+
+    /// Measured logical line height from the current TextEngine.
     pub line_height: f32,
-    pub height:      f32,
+
+    /// Wrapped text height with the configured icon's minimum heading height.
+    pub height: f32,
+
+    /// Reserved leading text offset for a configured icon, even if its registry definition is absent.
     pub text_offset: f32,
 }
 
-/// Basic TextEngine measurement only; long tokens split at grapheme boundaries.
+/// Wraps newline-separated paragraphs using ordinary TextEngine measurements.
+/// Whitespace-delimited words are packed with one space; oversized tokens split at
+/// grapheme boundaries. A single oversized grapheme can still exceed the width.
+/// Empty input yields no lines; nonempty input preserves its paragraph boundaries.
 pub(crate) fn wrap_text(engine: &mut dyn TextEngine, text: &str, size: f32, width: f32) -> Vec<String> {
     let mut lines = Vec::new();
+
     if text.is_empty() {
         return lines;
     }
+
     for paragraph in text.split('\n') {
         let mut line = String::new();
         for word in paragraph.split_whitespace() {
@@ -71,27 +114,35 @@ pub(crate) fn wrap_text(engine: &mut dyn TextEngine, text: &str, size: f32, widt
                 line = candidate;
                 continue;
             }
+
+            // Emit the preceding line before splitting an oversized word.
             if !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
             }
+
             for grapheme in word.graphemes(true) {
                 let candidate = format!("{line}{grapheme}");
                 if !line.is_empty() && engine.measure(&candidate, size).0 > width {
                     lines.push(std::mem::take(&mut line));
                 }
+
                 line.push_str(grapheme);
             }
         }
         lines.push(line);
     }
+
     lines
 }
 
+/// Wraps the heading beside any configured icon reservation and measures its height.
+/// Icon presence is configuration, not a registry lookup; missing definitions do not remove that reservation.
 pub(crate) fn measure_heading(engine: &mut dyn TextEngine, title: &str, font_size: f32, width: f32, has_icon: bool) -> HeadingLayout {
     let text_offset = if has_icon { (ICON_SIZE + ICON_GAP).min(width) } else { 0.0 };
     let lines = wrap_text(engine, title, font_size, (width - text_offset).max(0.0));
     let line_height = engine.measure("Ag", font_size).1;
     let height = (lines.len() as f32 * line_height).max(if has_icon { HEADING_HEIGHT } else { 0.0 });
+
     HeadingLayout {
         lines,
         line_height,
@@ -100,10 +151,13 @@ pub(crate) fn measure_heading(engine: &mut dyn TextEngine, title: &str, font_siz
     }
 }
 
+/// Paints current Theme scrim/card/shadow/borders/icon/heading at base through base+6.
+/// Uses supplied measured geometry only; no actions, modal lifetime or input ownership is acquired.
 pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, heading: &HeadingLayout, icon: Option<IconId>, destructive: bool, base: u32) {
     let metrics = CardMetrics::for_width(card.width);
     let fill = cx.theme.colors.surfaces.level2.with_alpha(1.0);
     let upper = cx.theme.colors.surfaces.level3.with_alpha(1.0);
+
     cx.scene.push_rect(viewport, Color::BLACK.with_alpha(0.30), base, None);
 
     let elevation = cx.theme.shadows.elevation[2];
@@ -114,6 +168,7 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
         cx.scene
             .push_shadow(card, CARD_RADIUS, ShadowMode::Drop, (0.0, offset), 0.0, blur, Color::BLACK.with_alpha(alpha), base + 1, None);
     }
+
     cx.scene.push_gradient_rect(
         card,
         CARD_RADIUS,
@@ -132,12 +187,15 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
         base + 2,
         None,
     );
+
     let border_width = cx.one_px();
     cx.scene
         .push_border_rounded_rect(card, cx.theme.colors.borders.strong, border_width, RoundedCorners::uniform(CARD_RADIUS), base + 3, None);
+
     let inset = border_width.min(card.width.max(0.0) * 0.5).min(card.height.max(0.0) * 0.5);
     let inner = RectF::new(card.x + inset, card.y + inset, (card.width - 2.0 * inset).max(0.0), (card.height - 2.0 * inset).max(0.0));
     let radius = (CARD_RADIUS - inset).max(0.0).min(inner.width * 0.5).min(inner.height * 0.5);
+
     cx.scene
         .push_border_rounded_rect(inner, fill.lerp(upper, 0.5), border_width, RoundedCorners::uniform(radius), base + 4, None);
 
@@ -149,6 +207,7 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
 
     let font_size = cx.theme.typography.font_size + 3.0;
     let title_height = heading.lines.len() as f32 * heading.line_height;
+
     for (i, line) in heading.lines.iter().enumerate() {
         let run = cx.text_engine.shape(line, font_size);
         cx.text_engine.draw(
@@ -162,14 +221,25 @@ pub(crate) fn paint_chrome(cx: &mut PaintContext, viewport: RectF, card: RectF, 
     }
 }
 
+/// Private one-body layout/decorating widget installed by the closed ordinary modal-frame recipe.
+/// The recipe retains installation, output and failure cleanup; this value opens no modal.
 pub(crate) struct ModalFrame {
-    id:       WidgetInternalId,
-    title:    String,
-    icon:     Option<IconId>,
+    /// Stable retained identity for this private frame.
+    id: WidgetInternalId,
+
+    /// Owned heading text measured by the shared heading helper.
+    title: String,
+
+    /// Optional registry identity whose configuration reserves heading space.
+    icon: Option<IconId>,
+
+    /// Latest layout-published local card rectangle and measured heading.
     geometry: RefCell<(RectF, HeadingLayout)>,
 }
 
 impl ModalFrame {
+    /// Creates a private frame with empty layout geometry and the supplied title/icon.
+    /// The closed recipe must install its sole body before Layout runs.
     pub(crate) fn new(title: String, icon: Option<IconId>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -181,24 +251,31 @@ impl ModalFrame {
 }
 
 impl WidgetDowncast for ModalFrame {
+    /// Exposes this private frame for immutable concrete-type inspection.
     fn as_any(&self) -> &dyn Any {
         self
     }
+
+    /// Exposes this private frame for a scoped mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
 }
 
 impl Widget for ModalFrame {
+    /// Returns the private frame's stable internal identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Checks the closed one-child invariant, measures that real body and centers the shared card.
+    /// Publishes child placement and cached heading/card geometry without changing topology.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         // NOTE: The closed recipe installs the complete single body before layout can run.
         let [body] = children else {
             panic!("HAL-408: modal frame requires its one installed body")
         };
+
         let width = if constraints.max_width.is_finite() {
             constraints.max_width
         } else {
@@ -207,6 +284,7 @@ impl Widget for ModalFrame {
         let metrics = CardMetrics::for_viewport(width);
         let heading = measure_heading(cx.text_engine, &self.title, cx.theme.typography.font_size + 3.0, metrics.content_width, self.icon.is_some());
         let remaining = (constraints.max_height - 2.0 * VIEWPORT_MARGIN - 2.0 * metrics.padding - heading.height - CONTENT_GAP).max(0.0);
+
         let body_size = cx.layout_child(*body, Constraints::new(metrics.content_width, metrics.content_width, 0.0, remaining));
 
         let card_height = 2.0 * metrics.padding + heading.height + CONTENT_GAP + body_size.height;
@@ -217,14 +295,18 @@ impl Widget for ModalFrame {
         };
         let viewport = constraints.constrain(Size::new(width, height));
         let card = RectF::new((viewport.width - metrics.width) * 0.5, ((viewport.height - card_height) * 0.5).max(0.0), metrics.width, card_height);
+
         cx.set_child_rect(
             *body,
             RectF::new(card.x + metrics.padding, card.y + metrics.padding + heading.height + CONTENT_GAP, metrics.content_width, body_size.height),
         );
+
         *self.geometry.borrow_mut() = (card, heading);
+
         LayoutResult::fit(viewport)
     }
 
+    /// Paints shared chrome from cached layout geometry; the real body keeps its Main16 composition.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let geometry = self.geometry.borrow();
         paint_chrome(cx, rect, geometry.0.translate(rect.x, rect.y), &geometry.1, self.icon, false, 0);
