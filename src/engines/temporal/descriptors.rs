@@ -1,113 +1,169 @@
-// =============================================================================
-// SPEC-HAL-335 §5–§6: Identity, Descriptors, and the IntervalSource Contract
-// =============================================================================
-//
-// INV-335-ID1: Every interval carries a source-owned, stable IntervalId.
-//              Selection, focus, intents, and hit results are keyed on
-//              IntervalId exclusively. Positional indices are never identity
-//              (SPEC-PM-001).
-// INV-335-D1:  Sources hold no pixel knowledge. TimeRange is the only query
-//              vocabulary that crosses this trait.
-// INV-335-D3:  Pull-based with invalidation events. Data changes never force
-//              a frame (SPEC-HAL-258); collection happens during the frame,
-//              after deferred mutations.
-// =============================================================================
+//! Source-owned interval identities, passive temporal descriptors and pull queries.
+//!
+//! Records carry time, row, identity and requested appearance data, including existing
+//! paint colors; they do not resolve pixel geometry or apply UI/domain effects. Providers
+//! append query results explicitly. Invalidation events and identity-liveness queries
+//! are separate inputs to the external temporal frame/selection owners.
 
 use crate::{
     core::paint::Color,
     model::time::{TimeRange, Timestamp},
 };
 
-/// Source-owned, stable interval identity. INV-335-ID1.
+/// A stable interval identity supplied and maintained by its source.
+///
+/// The source owns identity meaning and uniqueness. This raw wrapper generates/reserves
+/// nothing and supplies no membership or generation credential.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct IntervalId(pub u64);
+pub struct IntervalId(
+    /// Raw source-assigned identity, without uniqueness or membership checks.
+    pub u64,
+);
 
-/// Paint layer. Declaration order is canonical paint order (back to front).
+/// Layer order used by current canonical projection sorting and painting, back to front.
+///
+/// Derived ordering follows this declaration order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IntervalLayer {
+    /// Background/baseline layer before Primary.
     Baseline,
+    /// Ordinary primary interval layer.
     Primary,
+    /// Preview layer after Primary.
     Preview,
 }
 
+/// Requested interval appearance, separate from the raw time range.
+///
+/// Current projection point-culls any empty interval independently of this style; the
+/// style value itself neither validates duration nor performs painting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntervalStyle {
+    /// Requests a filled interval appearance.
     Solid,
+    /// Requests a hatched interval appearance.
     Hatched,
+    /// Requests an outlined interval appearance.
     Hollow,
-    /// Zero-duration, row-anchored. Distinct from MarkerDescriptor, which is
-    /// row-independent. They are not alternatives (SPEC-HAL-335 §6.1).
+    /// Requests a row-anchored milestone, intended for a zero-duration interval.
+    ///
+    /// The style does not enforce an empty range. [`MarkerDescriptor`] remains row-independent.
     Milestone,
 }
 
+/// Endpoint selector for an interval relationship; it resolves no identity or geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntervalEdge {
+    /// The interval's start endpoint.
     Start,
+    /// The interval's end endpoint.
     End,
 }
 
+/// Requested appearance of a row-independent timestamp marker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkerStyle {
+    /// Requests a vertical-line marker.
     VerticalLine,
+    /// Requests a diamond marker.
     Diamond,
+    /// Requests a flag marker.
     Flag,
 }
 
+/// Owned provider data for one interval and its requested presentation.
+///
+/// This record does not validate identities/ranges/progress/lanes or compute pixel
+/// geometry. Row and lane interpretation belongs to the consuming projection/layout.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IntervalDescriptor {
+    /// Stable source-owned interval identity.
     pub id:       IntervalId,
-    /// Row identity (RowSource row_id). Ignored in free mode.
+    /// Source row identity; ignored by the consumer in free mode.
     pub row:      u64,
+    /// Raw absolute range, conventionally ordered and half-open.
     pub range:    TimeRange,
+    /// Requested interval color.
     pub color:    Color,
+    /// Optional owned label text.
     pub label:    Option<String>,
-    /// 0.0 – 1.0.
+    /// Raw progress fraction, conventionally `0.0..=1.0`; this record does not clamp it.
     pub progress: f32,
+    /// Requested interval appearance, without duration validation.
     pub style:    IntervalStyle,
+    /// Requested canonical layer.
     pub layer:    IntervalLayer,
-    /// Explicit lane under LanePolicy::Explicit; None under Auto.
+    /// Optional requested explicit lane; consumer LanePolicy owns its interpretation and validation.
     pub lane:     Option<u8>,
 }
 
-/// Row-scoped background band: per-row non-working time, capacity strips,
-/// shift windows — everything the default calendar must not know
-/// (INV-335-G7). Painted beneath intervals.
+/// Row-scoped background time/color data without an interval identity.
+///
+/// It can describe working/capacity windows beneath intervals; this passive record
+/// contains no calendar policy or pixel-geometry calculation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RowBandDescriptor {
+    /// Source row identity for the band.
     pub row:   u64,
+    /// Raw absolute time span associated with that row.
     pub range: TimeRange,
+    /// Requested background color.
     pub color: Color,
 }
 
+/// An interval-to-interval endpoint relationship with raw appearance hints.
+///
+/// The consumer resolves surviving identities and geometry; this record creates no
+/// pixel path and verifies neither endpoint's existence.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArrowDescriptor {
+    /// Source interval identity at the relationship's origin.
     pub from:      IntervalId,
+    /// Origin endpoint selector.
     pub from_edge: IntervalEdge,
+    /// Target interval identity.
     pub to:        IntervalId,
+    /// Target endpoint selector.
     pub to_edge:   IntervalEdge,
+    /// Raw critical/emphasis hint for the consumer.
     pub critical:  bool,
+    /// Optional explicit color; `None` leaves color choice to the consumer.
     pub color:     Option<Color>,
 }
 
-/// Row-independent date annotation spanning the canvas.
+/// Row-independent timestamp annotation data, separate from row-anchored milestones.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MarkerDescriptor {
+    /// Raw absolute marker timestamp.
     pub ts:    Timestamp,
+    /// Requested marker color.
     pub color: Color,
+    /// Optional owned marker label.
     pub label: Option<String>,
+    /// Requested row-independent marker appearance.
     pub style: MarkerStyle,
 }
 
-/// Collection buffer filled by IntervalSource::collect.
+/// Four owned append buffers used by [`IntervalSource::collect`].
+///
+/// Derived Default starts them empty. Clearing or filling them does not itself mutate
+/// external selection, invalidate a tree, notify observers or schedule a frame.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TemporalDescriptors {
+    /// Owned interval records supplied for the query.
     pub intervals: Vec<IntervalDescriptor>,
+    /// Owned row-background records.
     pub bands:     Vec<RowBandDescriptor>,
+    /// Owned interval-relationship records.
     pub arrows:    Vec<ArrowDescriptor>,
+    /// Owned row-independent marker records.
     pub markers:   Vec<MarkerDescriptor>,
 }
 
 impl TemporalDescriptors {
+    /// Empties all four vectors while retaining their capacities.
+    ///
+    /// Does not clear external state, notify/invalidate consumers or schedule collection.
     pub fn clear(&mut self) {
         self.intervals.clear();
         self.bands.clear();
@@ -116,27 +172,42 @@ impl TemporalDescriptors {
     }
 }
 
+/// Passive source changes consumed by the ordinary temporal frame owner.
+///
+/// An event does not itself start a frame, recollect descriptors or prune selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemporalInvalidationEvent {
-    /// Values or geometry of intervals changed.
+    /// Reports changed interval values/geometry for explicit consumer recollection.
     IntervalsChanged,
-    /// Wholesale replacement; selection is pruned to surviving ids
-    /// (INV-335-S2, wired at the substrate assembly).
+    /// Reports wholesale set replacement.
+    ///
+    /// The ordinary frame owner uses source liveness to prune selection, focus and anchors;
+    /// this value does not perform pruning or substitute snapshot membership for liveness.
     SetReplaced,
 }
 
-/// Pull-based data contract. INV-335-D1/D3.
+/// Pull-based provider contract over source rows and absolute time, not pixel viewports.
+///
+/// Consumers own frame scheduling, query preparation, output-buffer clearing, projection
+/// culling and selection maintenance. This trait installs no reactive observer or implicit
+/// model mutation.
 pub trait IntervalSource {
-    /// Append descriptors intersecting `range` for the given rows.
-    /// `rows = None` in free mode. Over-returning is permitted; the
-    /// projection culls precisely (INV-335-D2).
+    /// Appends descriptors for the supplied row/time query into caller-provided buffers.
+    ///
+    /// `rows = None` is free mode; `Some(empty)` remains a distinct bound query. Over-returning
+    /// is permitted because the current projection culls exact rows/time. Callers manage
+    /// buffer clearing; returned records do not certify domain availability or completed effects.
     fn collect(&self, rows: Option<&[u64]>, range: TimeRange, out: &mut TemporalDescriptors);
 
+    /// Drains the source's pending invalidation events for explicit consumer processing.
+    ///
+    /// The ordinary frame owner decides when to call, recollect and resolve geometry; this
+    /// method supplies no automatic wakeup or frame.
     fn drain_invalidation_events(&mut self) -> Vec<TemporalInvalidationEvent>;
 
-    /// Identity liveness: does an interval with this id currently exist in
-    /// the source, regardless of visibility? Pruning oracle for
-    /// INV-335-S2 — the culled snapshot cannot answer this, because
-    /// selection survives cull.
+    /// Reports whether an identity currently exists in the source, regardless of visibility.
+    ///
+    /// This is the liveness query used for replacement pruning. A culled projection snapshot
+    /// cannot substitute for it because selection may survive culling.
     fn interval_exists(&self, id: IntervalId) -> bool;
 }

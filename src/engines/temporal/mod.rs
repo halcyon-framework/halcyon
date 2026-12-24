@@ -1,10 +1,13 @@
-// =============================================================================
-// SPEC-HAL-335: TemporalSubstrate — Engine Modules
-// =============================================================================
-//
-// Structural engines for time-positioned projection. Engines own invariants
-// and resolve logic; they have no widget, layout, or rendering dependencies.
-// =============================================================================
+//! Temporal source contracts and structural time-positioned projection engines.
+//!
+//! [`IntervalSource`] supplies row/time descriptors; [`IntervalProjection`] retains the
+//! culled identity snapshot. [`TimeGeometryEngine`] and [`LaneLayoutEngine`] resolve their
+//! current geometry roles, while [`TemporalSubstrate`] coordinates frame inputs and
+//! selection state. Descriptors include existing paint-color value data; actual widget
+//! presentation and GPU drawing remain with consumers.
+//!
+//! The facade preserves the existing containment, emphasis, row, lane, projection,
+//! substrate and time-geometry modules and reexports.
 
 pub mod containment;
 pub mod descriptors;
