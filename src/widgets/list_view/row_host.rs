@@ -1,12 +1,6 @@
-// =============================================================================
-// SPEC-HAL-187/188/189: RowHost — Standalone row-state compatibility API
-// =============================================================================
-//
-// The public RowHost stores RowId-keyed dirty state. Its caller owns residency
-// and identity-domain decisions. Mounted ListView row details use
-// ExpandableRowHost, and its body realizes cells through CMS/HTS.
-//
-// =============================================================================
+// HAL-187/HAL-189: standalone RowId-keyed value-state compatibility API.
+// The caller owns identity-domain and residency decisions. Mounted ListView
+// cell/expanded subtrees retain their separate CMS/HTS/ExpandableRowHost owners.
 
 use std::collections::HashMap;
 
@@ -15,23 +9,27 @@ use crate::widgets::tabular_view::row::RowId;
 // Shared dirty tracking types — canonical location: tabular_view::dirty
 pub use crate::widgets::tabular_view::dirty::{DirtyFlags, DirtyOutcome, UpdatePhase};
 
-// =============================================================================
-// Row Widget State
-// =============================================================================
+// Explicit row state; no widget construction or frame scheduling.
 
-/// Row identity and dirty-phase state for the standalone RowHost API.
+/// Standalone row-identity, version and explicit dirty-bit value state.
+///
+/// HAL-189 supplies the row identity/dirty-state vocabulary. This record is not
+/// a mounted Widget and performs no binding, layout, paint or scheduling.
+/// Its [`RowId`] is supplied at construction, with no row-ID mutation method.
+///
+/// Use [`Self::consume_dirty`] for gated bit consumption. The compatibility
+/// [`Self::rebind_complete`] clears binding and increments the version unconditionally.
 #[derive(Debug)]
 pub struct RowWidgetState {
-    /// The RowId this widget represents.
     row_id:  RowId,
-    /// Version counter for rebind tracking.
     version: u64,
-    /// Dirty flags per SPEC-HAL-189.
     dirty:   DirtyFlags,
 }
 
 impl RowWidgetState {
-    /// Create a new row widget state.
+    /// Creates a record for `row_id` with version zero and no dirty bits.
+    ///
+    /// Constructs value state only; no widget, binding or provider lookup occurs.
     pub fn new(row_id: RowId) -> Self {
         Self {
             row_id,
@@ -40,114 +38,92 @@ impl RowWidgetState {
         }
     }
 
-    /// Get the RowId.
+    /// Copies the identity supplied when this record was constructed.
     pub fn row_id(&self) -> RowId {
         self.row_id
     }
 
-    /// Get the version counter.
+    /// Copies the current binding/version counter.
+    ///
+    /// Gated consumption of a set binding bit increments it; the legacy
+    /// [`Self::rebind_complete`] increments it unconditionally.
     pub fn version(&self) -> u64 {
         self.version
     }
 
-    /// Get current dirty flags.
+    /// Copies the current dirty-bit set without consuming anything.
     pub fn dirty(&self) -> DirtyFlags {
         self.dirty
     }
 
-    /// Check if any dirty flag is set (needs work).
+    /// Returns whether at least one dirty bit is set.
+    ///
+    /// This query does not execute or schedule the corresponding work.
     pub fn is_dirty(&self) -> bool {
         !self.dirty.is_empty()
     }
 
-    /// Check if clean (no work needed).
-    ///
-    /// SPEC-HAL-189 INV-189-CLEAN-NOOP: Clean widgets MUST NOT be touched.
+    /// Returns whether the dirty-bit set is empty.
     pub fn is_clean(&self) -> bool {
         self.dirty.is_empty()
     }
 
-    // =========================================================================
-    // Dirty Flag Setters (per SPEC-HAL-189 §5)
-    // =========================================================================
+    // Marking only records the requested category of work.
 
-    /// Mark binding dirty (value changed).
-    ///
-    /// SPEC-HAL-189: BindingDirty means underlying data value changed.
-    /// Requires rebind to existing widget. Does NOT affect identity or geometry.
+    /// Sets `DirtyFlags::BINDING` without executing a bind or changing identity.
     pub fn mark_binding_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::BINDING);
     }
 
-    /// Mark policy dirty (capabilities changed).
-    ///
-    /// SPEC-HAL-189: PolicyDirty means permissions/capabilities/editability changed.
-    /// Requires capability re-evaluation. Does NOT recreate widgets.
+    /// Sets `DirtyFlags::POLICY` without evaluating capabilities or scheduling work.
     pub fn mark_policy_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::POLICY);
     }
 
-    /// Mark geometry dirty (layout change).
-    ///
-    /// SPEC-HAL-189: GeometryDirty means layout-affecting change (row height, column width).
-    /// Requires layout recomputation. Does NOT recreate widgets.
+    /// Sets `DirtyFlags::GEOMETRY` without recomputing layout.
     pub fn mark_geometry_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::GEOMETRY);
     }
 
-    /// Mark presentation dirty (visual change).
-    ///
-    /// SPEC-HAL-189: PresentationDirty means purely visual change (theme, style, selection).
-    /// Requires repaint only. Does NOT recreate widgets.
+    /// Sets `DirtyFlags::PRESENTATION` without painting or scheduling a frame.
     pub fn mark_presentation_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::PRESENTATION);
     }
 
-    /// Mark all dirty (composite).
+    /// Replaces the bit set with `DirtyFlags::all()`.
     ///
-    /// SPEC-HAL-189: FullDirty is equivalent to all flags. Still does NOT permit recreation.
+    /// Does not change identity/version or execute the marked work.
     pub fn mark_full_dirty(&mut self) {
         self.dirty = DirtyFlags::all();
     }
 
-    // =========================================================================
-    // Dirty Flag Clearers (pub(crate) — use consume_dirty() from external code)
-    // =========================================================================
+    // The compatibility path retains its existing unconditional version advance.
 
-    /// Clear binding dirty flag after rebind.
-    ///
-    /// **Internal:** Use `consume_dirty(UpdatePhase::Bind)` from external code.
+    // Compatibility clearing is unconditional; consume_dirty has its own gate.
     pub(crate) fn clear_binding(&mut self) {
         self.dirty.remove(DirtyFlags::BINDING);
         self.version += 1;
     }
 
-    // =========================================================================
-    // Authoritative Dirty Consumption (SPEC-HAL-189 §5 enforcement)
-    // =========================================================================
+    // Consume bookkeeping tags without entering a framework execution phase.
 
-    /// Consume dirty flag for the given phase.
+    /// Consumes the bit associated with an explicit [`UpdatePhase`] tag.
     ///
-    /// SPEC-HAL-189: This is the SINGLE authoritative path for clearing dirty flags.
-    /// No ad-hoc `if dirty.contains(...)` followed by clear is permitted outside this function.
+    /// `Bind` checks `GEOMETRY | POLICY` blockers before testing `BINDING`, even
+    /// when the binding bit is absent. A blocker returns `DirtyOutcome::Blocked`
+    /// without changing flags or version. Otherwise a set binding bit is cleared
+    /// and increments the version; an absent bit returns `Clean`.
     ///
-    /// ## Ordering Rules (enforced via debug_assert)
+    /// `Policy`, `Layout` and `Paint` independently clear only `POLICY`,
+    /// `GEOMETRY` and `PRESENTATION`, respectively. They return `Consumed` or
+    /// `Clean` without changing the version.
     ///
-    /// - GEOMETRY blocks BINDING: Must process layout before binding.
-    /// - POLICY blocks BINDING: Must process policy before binding.
-    /// - BINDING cannot clear POLICY: Policy is independent.
-    /// - PRESENTATION never clears anything else: Paint is terminal.
-    ///
-    /// ## Returns
-    ///
-    /// - `DirtyOutcome::Clean` — flag was not set, no work needed.
-    /// - `DirtyOutcome::Consumed` — flag was set and cleared.
-    /// - `DirtyOutcome::Blocked(flags)` — precondition not met, blocked by `flags`.
+    /// Ordering refusal is a returned outcome, not a debug assertion. These tags
+    /// consume bookkeeping; they do not enter a framework phase or perform its work.
     pub fn consume_dirty(&mut self, phase: UpdatePhase) -> DirtyOutcome {
         match phase {
             UpdatePhase::Bind => {
-                // Precondition: GEOMETRY and POLICY must be clean.
-                // SPEC-HAL-189: Ordering violation is reported via Blocked return, not panic.
+                // Check blockers first, even when BINDING itself is not set.
                 let blockers = self.dirty & (DirtyFlags::GEOMETRY | DirtyFlags::POLICY);
                 if !blockers.is_empty() {
                     return DirtyOutcome::Blocked(blockers);
@@ -163,7 +139,7 @@ impl RowWidgetState {
             }
 
             UpdatePhase::Policy => {
-                // No precondition. Policy can be consumed independently.
+                // Independent policy-bit consumption does not change version.
                 if self.dirty.contains(DirtyFlags::POLICY) {
                     self.dirty.remove(DirtyFlags::POLICY);
                     DirtyOutcome::Consumed
@@ -173,7 +149,7 @@ impl RowWidgetState {
             }
 
             UpdatePhase::Layout => {
-                // No precondition. Layout can be consumed independently.
+                // Independent geometry-bit consumption does not change version.
                 if self.dirty.contains(DirtyFlags::GEOMETRY) {
                     self.dirty.remove(DirtyFlags::GEOMETRY);
                     DirtyOutcome::Consumed
@@ -183,8 +159,7 @@ impl RowWidgetState {
             }
 
             UpdatePhase::Paint => {
-                // PRESENTATION never clears anything else.
-                // It only clears itself.
+                // Presentation consumption leaves every other bit and version alone.
                 if self.dirty.contains(DirtyFlags::PRESENTATION) {
                     self.dirty.remove(DirtyFlags::PRESENTATION);
                     DirtyOutcome::Consumed
@@ -195,10 +170,10 @@ impl RowWidgetState {
         }
     }
 
-    /// Check if consuming a phase would be blocked.
+    /// Returns the current blockers for a proposed consumption without mutation.
     ///
-    /// Returns the blocking flags if blocked, or empty if not blocked.
-    /// This is a read-only check that does not modify state.
+    /// Only `Bind` reports `GEOMETRY | POLICY`; other tags return an empty set.
+    /// This does not test whether that phase's own dirty bit is present.
     pub fn would_block(&self, phase: UpdatePhase) -> DirtyFlags {
         match phase {
             UpdatePhase::Bind => self.dirty & (DirtyFlags::GEOMETRY | DirtyFlags::POLICY),
@@ -206,214 +181,198 @@ impl RowWidgetState {
         }
     }
 
-    // =========================================================================
-    // Legacy Compatibility (deprecated but preserved for migration)
-    // =========================================================================
+    // Compatibility aliases retain their distinct existing effects.
 
-    /// Mark for rebind (legacy, maps to mark_binding_dirty).
-    ///
-    /// **DEPRECATED:** Use mark_binding_dirty() for explicit flag control.
+    /// Compatibility alias for [`Self::mark_binding_dirty`].
     pub fn mark_rebind(&mut self) {
         self.mark_binding_dirty();
     }
 
-    /// Clear rebind flag after rebinding (legacy, maps to clear_binding).
+    /// Unconditionally clears `BINDING` and increments the version.
     ///
-    /// **DEPRECATED:** Use clear_binding() or clear_all_dirty() instead.
+    /// This compatibility path does not check geometry/policy blockers or whether
+    /// binding was dirty. It preserves all other bits and performs no actual bind.
+    /// Use [`Self::consume_dirty`] when gated consumption is required.
     pub fn rebind_complete(&mut self) {
         self.clear_binding();
     }
 
-    /// Check if rebind is needed (legacy, maps to BindingDirty check).
-    ///
-    /// **DEPRECATED:** Use is_dirty() or dirty().contains(DirtyFlags::BINDING) instead.
+    /// Returns whether `BINDING` is set, without considering other dirty bits.
     pub fn needs_rebind(&self) -> bool {
         self.dirty.contains(DirtyFlags::BINDING)
     }
 }
 
-// =============================================================================
-// Row Host
-// =============================================================================
+// Membership and retention remain explicit caller decisions.
 
-/// RowId-keyed state store for compatibility callers.
+/// Standalone store of [`RowWidgetState`] records keyed by [`RowId`].
 ///
-/// SPEC-HAL-189 INV-189-ROWHOST: Keyed by RowId, not by index.
-/// The caller owns identity-domain and residency decisions under HAL-189 §§3.3 and 7.
-///
-/// **RowHost is an identity cache, not a view cache.**
+/// Stores value records, not mounted row widgets or subtrees. Under HAL-189's
+/// identity/residency roles, the caller qualifies the identity domain and chooses
+/// which records to retain, remove or clear. There is no automatic provider
+/// observation, creation on invalidation, bounded eviction policy or tree work.
 pub struct RowHost {
-    /// Row widgets keyed by RowId.
-    ///
-    /// INV-ROW-INDEX-EPHEMERAL: We use RowId as key, never index.
-    /// There is NO index↔RowId mapping stored here.
+    // INV-ROW-INDEX-EPHEMERAL: RowId-keyed records; no ordinal mapping.
     widgets: HashMap<RowId, RowWidgetState>,
 }
 
 impl RowHost {
-    /// Create a new RowHost.
+    /// Creates an empty value-state store.
     pub fn new() -> Self {
         Self { widgets: HashMap::new() }
     }
 
-    /// Get or create a widget for the given RowId.
+    /// Borrows an existing record or inserts a new clean, version-zero record.
     ///
-    /// This is the ONLY entry point for widget creation.
-    /// If the widget exists, returns it (reuse). Otherwise creates a new one.
-    ///
-    /// SPEC-HAL-189 INV-189-ROW-REUSE: Existing widgets are reused.
+    /// Construction uses [`RowWidgetState::new`] with the supplied identity.
+    /// No widget is mounted and no provider value is read.
     pub fn get_or_create(&mut self, row_id: RowId) -> &mut RowWidgetState {
         self.widgets.entry(row_id).or_insert_with(|| RowWidgetState::new(row_id))
     }
 
-    /// Get a widget by RowId (if it exists).
+    /// Borrows the existing record for `row_id`, or returns `None`.
     pub fn get(&self, row_id: RowId) -> Option<&RowWidgetState> {
         self.widgets.get(&row_id)
     }
 
-    /// Get a mutable widget by RowId (if it exists).
+    /// Borrows the existing record mutably, or returns `None`.
+    ///
+    /// Does not create an entry. The caller retains identity-consistency and
+    /// scheduling responsibilities when mutating or replacing the value.
     pub fn get_mut(&mut self, row_id: RowId) -> Option<&mut RowWidgetState> {
         self.widgets.get_mut(&row_id)
     }
 
-    // =========================================================================
-    // Dirty Flag Propagation (SPEC-HAL-189 §6)
-    // =========================================================================
+    // Mark only existing records; missing identities are ignored.
 
-    /// Mark a row's binding dirty.
+    /// Sets the binding bit on an existing row record.
     ///
-    /// Called when CellsInvalidated affects this row.
-    /// SPEC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty.
+    /// Missing identities are ignored. This is explicit caller-driven mutation,
+    /// not an automatic data-source subscription.
     pub fn mark_binding_dirty(&mut self, row_id: RowId) {
         if let Some(widget) = self.widgets.get_mut(&row_id) {
             widget.mark_binding_dirty();
         }
     }
 
-    /// Mark a row's policy dirty.
+    /// Sets the policy bit on an existing row record.
     ///
-    /// Called when PolicyInvalidated affects this row.
-    /// SPEC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty.
+    /// Missing identities are ignored; no capability query or scheduling occurs.
     pub fn mark_policy_dirty(&mut self, row_id: RowId) {
         if let Some(widget) = self.widgets.get_mut(&row_id) {
             widget.mark_policy_dirty();
         }
     }
 
-    /// Mark binding dirty for multiple rows.
+    /// Marks binding dirty for the supplied identities that already have records.
+    ///
+    /// Does not create missing entries or change record identity/version.
     pub fn mark_binding_dirty_many(&mut self, row_ids: &[RowId]) {
         for &row_id in row_ids {
             self.mark_binding_dirty(row_id);
         }
     }
 
-    /// Mark policy dirty for multiple rows.
+    /// Marks policy dirty for the supplied identities that already have records.
+    ///
+    /// Does not create missing entries or evaluate provider policy.
     pub fn mark_policy_dirty_many(&mut self, row_ids: &[RowId]) {
         for &row_id in row_ids {
             self.mark_policy_dirty(row_id);
         }
     }
 
-    /// Mark binding dirty for all rows.
+    /// Marks binding dirty on every currently stored record.
     pub fn mark_binding_dirty_all(&mut self) {
         for widget in self.widgets.values_mut() {
             widget.mark_binding_dirty();
         }
     }
 
-    /// Mark policy dirty for all rows.
+    /// Marks policy dirty on every currently stored record.
     pub fn mark_policy_dirty_all(&mut self) {
         for widget in self.widgets.values_mut() {
             widget.mark_policy_dirty();
         }
     }
 
-    // =========================================================================
-    // Legacy Compatibility (deprecated)
-    // =========================================================================
+    // Compatibility aliases forward the corresponding marking operation.
 
-    /// Mark a row for rebind (legacy, maps to mark_binding_dirty).
-    ///
-    /// **DEPRECATED:** Use mark_binding_dirty() instead.
+    /// Compatibility alias for [`Self::mark_binding_dirty`].
     pub fn mark_rebind(&mut self, row_id: RowId) {
         self.mark_binding_dirty(row_id);
     }
 
-    /// Mark multiple rows for rebind (legacy, maps to mark_binding_dirty_many).
-    ///
-    /// **DEPRECATED:** Use mark_binding_dirty_many() instead.
+    /// Compatibility alias for [`Self::mark_binding_dirty_many`].
     pub fn mark_rebind_many(&mut self, row_ids: &[RowId]) {
         self.mark_binding_dirty_many(row_ids);
     }
 
-    /// Mark all rows for rebind (legacy, maps to mark_binding_dirty_all).
-    ///
-    /// **DEPRECATED:** Use mark_binding_dirty_all() instead.
+    /// Compatibility alias for [`Self::mark_binding_dirty_all`].
     pub fn mark_rebind_all(&mut self) {
         self.mark_binding_dirty_all();
     }
 
-    // =========================================================================
-    // Identity Death (SPEC-HAL-189 §3.3)
-    // =========================================================================
+    // Callers qualify record retirement and retained identity sets.
 
-    /// Clear all widgets.
+    /// Drops all currently stored value records.
     ///
-    /// Use for teardown or an authoritative identity-domain replacement.
-    /// Surviving resident records are retained across order revisions.
+    /// The caller qualifies teardown or identity-domain replacement. This does not
+    /// remove mounted widgets or query the provider.
     pub fn clear(&mut self) {
         self.widgets.clear();
     }
 
-    /// Remove a specific row (row identity death).
+    /// Drops the record for `row_id` if present.
     ///
-    /// SPEC-HAL-189: Called when RowId is removed from data source.
+    /// The caller qualifies identity/residency retirement; no subtree is removed.
     pub fn remove(&mut self, row_id: RowId) {
         self.widgets.remove(&row_id);
     }
 
-    /// Remove widgets for rows that no longer exist.
+    /// Retains only records whose identities occur in `valid_row_ids`.
     ///
-    /// The caller supplies the qualified set of retained RowIds.
+    /// Builds a HashSet from the supplied slice and drops other records.
+    /// The caller supplies the qualified retained set; this does not establish
+    /// provider liveness or implement automatic cache eviction.
     pub fn retain_only(&mut self, valid_row_ids: &[RowId]) {
         let valid_set: std::collections::HashSet<RowId> = valid_row_ids.iter().copied().collect();
         self.widgets.retain(|row_id, _| valid_set.contains(row_id));
     }
 
-    // =========================================================================
-    // Query Methods
-    // =========================================================================
+    // Queries and iterators observe current map membership only.
 
-    /// Get the number of cached widgets.
+    /// Returns the number of stored value records, not mounted widgets.
     pub fn widget_count(&self) -> usize {
         self.widgets.len()
     }
 
-    /// Check if a widget exists for the given RowId.
+    /// Tests current map membership without consulting the provider.
     pub fn contains(&self, row_id: RowId) -> bool {
         self.widgets.contains_key(&row_id)
     }
 
-    /// Iterate all widgets.
+    /// Iterates immutable keys and records in unspecified HashMap order.
     pub fn iter(&self) -> impl Iterator<Item = (&RowId, &RowWidgetState)> {
         self.widgets.iter()
     }
 
-    /// Iterate all widgets mutably.
+    /// Iterates immutable keys and mutable records in unspecified HashMap order.
+    ///
+    /// The caller maintains identity consistency when mutating or replacing values.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&RowId, &mut RowWidgetState)> {
         self.widgets.iter_mut()
     }
 }
 
 impl Default for RowHost {
+    /// Creates an empty store, as [`Self::new`] does.
     fn default() -> Self {
         Self::new()
     }
 }
 
-// =============================================================================
 // Tests
-// =============================================================================
 
 #[cfg(test)]
 mod tests {

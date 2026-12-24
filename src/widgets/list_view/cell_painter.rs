@@ -1,7 +1,13 @@
-// SPEC-HAL-310 prerequisite: CellPainter delegate for custom cell rendering.
-//
-// Default: text rendering (current behavior).
-// Consumer overrides for specific columns or all columns.
+//! Cell-paint delegates for positioned ListView cell and expansion allocations.
+//!
+//! [`CellPainter`] receives supplied value state and an optional borrowed glyph
+//! run; the caller owns preparation, clipping and valid paint/borrow context.
+//! PM-016 governs prepared cell content for virtualized callers.
+//!
+//! [`DefaultCellPainter`] draws a supplied run directly. Without one it retains
+//! the existing value-to-text and shaping fallback. Current ListViewBody custom
+//! painter calls pass no run and hold an immutable shared-core borrow while
+//! calling the delegate. Mutable core re-entry is therefore not available.
 
 use crate::{
     core::{math::RectF, text_engine::GlyphRun, widget::PaintContext},
@@ -12,8 +18,8 @@ use crate::{
     },
 };
 
-/// Canonical cell value -> display text mapping. Single source of truth shared
-/// by realization-time shaping (ListViewBody) and the paint-time fallback.
+// Display conversion used only by this painter's missing-run fallback.
+// Realization-time content mappings remain with their existing owners.
 pub(crate) fn cell_value_text(value: &ValueState<CellValue>) -> String {
     match value {
         ValueState::Ready(CellValue::String(s)) => s.clone(),
@@ -29,22 +35,27 @@ pub(crate) fn cell_value_text(value: &ValueState<CellValue>) -> String {
     }
 }
 
-/// Delegate for custom cell rendering in ListView.
+/// Delegate for painting supplied ListView cell content and expansion decoration.
 ///
-/// Implement this trait to control how individual cells are painted.
-/// The default implementation renders text (identical to the current
-/// hardcoded behavior).
+/// `rect` is an already positioned allocation, not an installed clip.
+/// The caller owns clipping and prepared, eligible content. Callbacks do not
+/// acquire input, mounting or data-source authority; current body callbacks
+/// retain an immutable core borrow. Resident editors keep their paint ownership.
+///
+/// Implement every requested column or delegate ordinary cases to
+/// [`DefaultCellPainter`]. This interface does not replace CMS's ordinary
+/// cell renderer.
 pub trait CellPainter {
-    /// Paint a single cell.
+    /// Paints one supplied value in its positioned cell allocation.
     ///
-    /// `cx` — paint context (scene, text_engine, theme)
-    /// `rect` — the cell's clip rect (already positioned)
-    /// `row_id` — which row
-    /// `column_id` — which column
-    /// `value` — the cell's data value from DataSource
-    /// `selected` — whether this row is in the selection set
-    /// `font_size` — current theme font size
-    /// `text_padding` — current theme text padding
+    /// `row_id` and `column_id` identify the cell; `value` is owned supplied
+    /// [`ValueState`], and `shaped` optionally borrows a prepared [`GlyphRun`].
+    /// `selected` is the row's selection projection. The caller supplies
+    /// `font_size` and `text_padding` for the delegate's rendering policy.
+    ///
+    /// The rectangle does not clip by itself. Use the supplied content within the
+    /// caller's existing clip and phase/borrow boundaries; do not assume mutable
+    /// shared-core access during a ListViewBody callback.
     fn paint_cell(
         &self,
         cx: &mut PaintContext,
@@ -58,19 +69,23 @@ pub trait CellPainter {
         text_padding: f32,
     );
 
-    /// Paint decoration in the expansion region for a specific column.
+    /// Paints optional decoration below a mounted expanded row's collapsed strip.
     ///
-    /// Called by ListViewBody for each column of each expanded row.
-    /// `rect` is the expansion region rect for this column (below the collapsed strip).
-    /// Default: no-op. Override for column-specific expansion decorations
-    /// (e.g., stretched severity indicators, background bands).
+    /// ListViewBody calls this per current column allocation. The positioned
+    /// `rect` does not install its own clip; caller clipping still applies.
+    /// The provided implementation does nothing.
     fn paint_expansion(&self, _cx: &mut PaintContext, _rect: RectF, _row_id: RowId, _column_id: ColumnId) {}
 }
 
-/// Default cell painter — renders cell values as text.
-/// This preserves the exact current ListView behavior.
+/// Text implementation of [`CellPainter`].
+///
+/// Consumes the optional supplied run or uses its existing local text/shaping
+/// fallback. It does not fetch a DataSource, install clipping or paint a cell
+/// background. Use it directly or delegate ordinary columns from a custom painter.
 pub struct DefaultCellPainter;
 
+// Draw a prepared date caption with the current theme font (_font_size is unused).
+// Selected color wins over subdued, then severity; clipping belongs to the caller.
 pub(crate) fn paint_date_time_presentation(
     cx: &mut PaintContext,
     rect: RectF,
@@ -80,6 +95,7 @@ pub(crate) fn paint_date_time_presentation(
     text_padding: f32,
 ) {
     use crate::engines::cell_source::Severity;
+
     let font_size = cx.theme.typography.font_size;
     let color = if selected {
         cx.theme.colors.list.text_selected
@@ -94,16 +110,24 @@ pub(crate) fn paint_date_time_presentation(
             Severity::Info => cx.theme.colors.semantic.info,
         }
     };
+
     let run = cx.text_engine.shape(&presentation.caption, font_size);
     let metrics = cx.text_engine.font_metrics(font_size);
     let text_y = rect.y
         + crate::core::text_engine::compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset)
         - metrics.ascent;
+
     cx.scene
         .push_text_with_backgrounds(&run, rect.x + text_padding, text_y, color, Vec::new(), 3, None);
 }
 
 impl CellPainter for DefaultCellPainter {
+    /// Draws `shaped` unchanged when present, without formatting or reshaping `value`.
+    ///
+    /// With no run, converts the supplied value to text and shapes it using
+    /// `font_size`. Selection chooses the theme's selected text color; baseline
+    /// placement uses the run metrics and theme offset. Emits text at layer3 with
+    /// `text_padding`, adding neither a background nor a clip.
     fn paint_cell(
         &self,
         cx: &mut PaintContext,
@@ -119,8 +143,8 @@ impl CellPainter for DefaultCellPainter {
         let list_colors = &cx.theme.colors.list;
         let text_color = if selected { list_colors.text_selected } else { list_colors.text };
 
-        // SPEC-PM-016 R1/R2: paint the run resolved at realization. Shape only
-        // as a fallback, when no realized run was supplied (non-ListView callers).
+        // Keep a supplied run untouched; only None uses local conversion/shaping.
+        // Prepared-content and paint-phase obligations remain with the caller.
         if let Some(run) = shaped {
             let text_y = rect.y
                 + crate::core::text_engine::compute_control_text_baseline_y(rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset)
