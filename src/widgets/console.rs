@@ -1,12 +1,15 @@
-// SPEC-HAL-305: Console Widget — High-Throughput Colored Log Display
-//
-// Architecture: Console (container) → ScrollArea → ConsoleBody
-// Shared state via Rc<RefCell<ConsoleState>>.
-// Same pattern as OrderBook (SPEC-HAL-303).
-//
-// Storage: SlidingWindow<ConsoleLine> — Halcyon's ring buffer
-// (crate::core::sliding_window). Auto-evicts oldest on push.
-// FORBID-305-5: Do NOT use VecDeque.
+//! Styled console entries, explicit updates and retained text review.
+//!
+//! [`Console`] and [`ConsoleBody`] share entry storage and view geometry. The
+//! framework's typed composition mounts the container, [`ScrollArea`] and body;
+//! direct mutations remain separate from widget-tree invalidation. An optional
+//! unbounded update channel is applied during the container's ordinary Update.
+//!
+//! [`ConsoleLine`] contains owned spans; [`parse_ansi`] is a separate, stateless
+//! utility rather than part of [`Console::push_text`]. Selection uses entry indices
+//! and byte offsets, with an independent full snapshot while reviewing history.
+//! The current text/wrap caches follow SPEC-HAL-344's Console-side ownership;
+//! SPEC-HAL-305 supplies the Console design context.
 
 use std::{
     cell::{Cell, RefCell},
@@ -33,47 +36,62 @@ use crossbeam_channel::Receiver;
 
 const CONSOLE_TEXT_LAYER: ZIndex = LAYER_CONTENT + 1;
 
-// ─── Text Model (SPEC-HAL-305 §3) ────────────────────────
+// Owned entry text and stored style are separate from paint-time resolution.
 
-/// Visual style for a console span.
-/// SPEC-HAL-305 §3: Resolved at paint time (INV-305-4).
+/// Stored styling for one [`ConsoleSpan`], resolved by the body painter.
+///
+/// The default has no foreground/background overrides and all flags false.
+/// Foreground falls back to the entry level or theme. Bold lightens the color by
+/// 0.2 and dim halves its alpha; neither selects a font variant. Italic and
+/// underline are retained data flags without current drawing. Span backgrounds
+/// are drawn in HorizontalScroll mode, but not in Wrap mode.
 #[derive(Clone, Debug, Default)]
 pub struct ConsoleStyle {
-    /// Foreground color. None = level default or theme primary.
-    pub fg:        Option<Color>,
-    /// Background color. None = transparent.
-    pub bg:        Option<Color>,
-    /// Bold — renders as lightened color (20%).
-    /// Real bold font variant requires font switching (future).
-    pub bold:      bool,
-    /// Italic — no-op until font variant switching is available.
-    /// Field exists for API stability (SPEC-HAL-305 §3).
-    pub italic:    bool,
-    /// Dimmed — alpha multiplied by 0.5.
-    pub dim:       bool,
-    /// Underline — 1px line below text.
+    /// Foreground override; `None` uses the entry level's paint-time color or theme primary.
+    pub fg: Option<Color>,
+
+    /// Background override; `None` adds no span background.
+    /// Currently drawn only in [`ConsoleOverflowMode::HorizontalScroll`].
+    pub bg: Option<Color>,
+
+    /// Lightens the resolved foreground by 0.2; does not change font weight.
+    pub bold: bool,
+
+    /// Stored italic flag, including ANSI input; currently does not change drawing.
+    pub italic: bool,
+
+    /// Multiplies the resolved foreground alpha by 0.5.
+    pub dim: bool,
+
+    /// Stored underline flag, including ANSI input; currently does not draw an underline.
     pub underline: bool,
 }
 
-/// A single styled text span within a console line.
+/// Owned text and its stored [`ConsoleStyle`] within a console entry.
 #[derive(Clone, Debug)]
 pub struct ConsoleSpan {
-    /// Text content.
-    pub text:  String,
-    /// Visual style.
+    /// Owned UTF-8 content passed to the existing text/wrapping pipeline.
+    pub text: String,
+
+    /// Stored style resolved when this span is painted.
     pub style: ConsoleStyle,
 }
 
-/// A single line of console output.
+/// One owned console entry containing ordered styled spans and an optional level.
+///
+/// A logical entry can occupy multiple visual rows in Wrap mode. The default has
+/// an empty span vector and no severity level.
 #[derive(Clone, Debug)]
 pub struct ConsoleLine {
-    /// Styled text spans.
+    /// Ordered owned spans whose text forms this entry's selection/copy content.
     pub spans: Vec<ConsoleSpan>,
-    /// Optional log level (determines default color when span.fg is None).
+
+    /// Optional severity used for default foreground when a span's `fg` is `None`.
     pub level: Option<ConsoleLevel>,
 }
 
 impl Default for ConsoleLine {
+    /// Creates an empty entry with no spans and no severity level.
     fn default() -> Self {
         Self {
             spans: Vec::new(),
@@ -82,18 +100,31 @@ impl Default for ConsoleLine {
     }
 }
 
-/// Log severity level.
+/// Severity metadata used for paint-time foreground fallback and uppercase tags.
+///
+/// Trace, Debug and Info use the current theme's muted, secondary and primary
+/// text colors. Warn and Error use the painter's fixed amber and red colors.
+/// A span foreground override takes precedence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsoleLevel {
+    /// Trace-level entry; uses muted theme text unless a span overrides it.
     Trace,
+
+    /// Debug-level entry; uses secondary theme text unless a span overrides it.
     Debug,
+
+    /// Information-level entry; uses primary theme text unless a span overrides it.
     Info,
+
+    /// Warning entry; uses the painter's fixed amber foreground fallback.
     Warn,
+
+    /// Error entry; uses the painter's fixed red foreground fallback.
     Error,
 }
 
 impl ConsoleLevel {
-    /// Short tag string for display.
+    /// Returns exactly `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR` for this level.
     pub fn tag(self) -> &'static str {
         match self {
             ConsoleLevel::Trace => "TRACE",
@@ -105,11 +136,25 @@ impl ConsoleLevel {
     }
 }
 
-/// Parse text with ANSI SGR escape sequences into styled spans.
+/// Parses the current ASCII CSI/SGR subset into nonempty owned [`ConsoleSpan`]s.
 ///
-/// Supports: Reset (0), Bold (1), Dim (2), Italic (3), Underline (4),
-/// Standard FG (30-37), Bright FG (90-97), Standard BG (40-47), Bright BG (100-107),
-/// 256-color: 38;5;N / 48;5;N, 24-bit RGB: 38;2;R;G;B / 48;2;R;G;B.
+/// Style starts at [`ConsoleStyle::default`] on each call and never carries across
+/// calls. Plain UTF-8 text is copied by scalar. SGR supports reset, bold, dim,
+/// italic and underline; codes 22, 23 and 24 clear their respective flags, while
+/// 39 and 49 clear foreground/background overrides. It handles fixed 16-color
+/// values, indexed 256-color values and RGB components clamped to 255. The indexed
+/// cube uses uniform 51-unit steps, followed by grayscale; out-of-range palette
+/// indices become white.
+///
+/// Unsupported parameters are ignored. A scanned non-SGR CSI terminator is
+/// consumed without applying style. This is not a terminal emulator or streaming
+/// decoder, and [`Console::push_text`] does not invoke it automatically.
+///
+/// # Panics
+///
+/// CSI parameters and terminators must be ASCII. A non-ASCII character in that
+/// scan is advanced one byte and can leave the cursor inside a UTF-8 scalar,
+/// causing a subsequent string slice to panic.
 pub fn parse_ansi(input: &str) -> Vec<ConsoleSpan> {
     let mut spans = Vec::new();
     let mut current_style = ConsoleStyle::default();
@@ -126,9 +171,11 @@ pub fn parse_ansi(input: &str) -> Vec<ConsoleSpan> {
                     style: current_style.clone(),
                 });
             }
+
             i += 2;
             let mut params = Vec::new();
             let mut param_buf = String::new();
+
             while i < len {
                 let c = bytes[i] as char;
                 if c.is_ascii_digit() {
@@ -139,9 +186,12 @@ pub fn parse_ansi(input: &str) -> Vec<ConsoleSpan> {
                     param_buf.clear();
                     i += 1;
                 } else {
+                    // Finish the parameter preceding this terminator.
                     if !param_buf.is_empty() {
                         params.push(param_buf.parse::<u32>().unwrap_or(0));
                     }
+
+                    // Only an SGR terminator applies the completed parameters.
                     if c == 'm' {
                         apply_sgr_params(&params, &mut current_style);
                     }
@@ -166,6 +216,7 @@ pub fn parse_ansi(input: &str) -> Vec<ConsoleSpan> {
     }
 
     spans.retain(|s| !s.text.is_empty());
+
     spans
 }
 
@@ -178,6 +229,7 @@ fn apply_sgr_params(params: &[u32], style: &mut ConsoleStyle) {
         *style = ConsoleStyle::default();
         return;
     }
+
     let mut i = 0;
     while i < params.len() {
         match params[i] {
@@ -271,114 +323,156 @@ fn ansi_256_to_color(n: u32) -> Color {
     }
 }
 
-// NOTE: Level-default colors are resolved at paint time inside
-// ConsoleBody::paint using theme colors for Trace/Debug/Info and
-// hardcoded colors for Warn/Error. There is NO default_color()
-// method — the widget must have theme access to resolve correctly
-// (dark mode, custom themes). FORBID-305-4.
+// Level fallback stays in Paint, where the current theme is available.
 
-// ─── Console Config ──────────────────────────────────────
+// Raw configuration and the existing input/view data values.
 
-/// How long entries handle overflow.
+/// How the body lays out entries wider than its viewport.
+///
+/// HorizontalScroll is the default fixed-height path. Wrap computes visual lines
+/// and replaces estimated entry heights with measurements from visible Paint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsoleOverflowMode {
-    /// Horizontal scroll for long entries. Fixed row height.
+    /// Keeps one fixed-height row per entry and exposes measured horizontal extent.
     HorizontalScroll,
-    /// Wrap entries at viewport edge. Variable row height.
-    /// Requires Phase 6 variable-height virtualization.
+
+    /// Wraps text at the available width with variable entry heights.
     Wrap,
 }
 
 impl Default for ConsoleOverflowMode {
+    /// Selects [`Self::HorizontalScroll`].
     fn default() -> Self {
         ConsoleOverflowMode::HorizontalScroll
     }
 }
 
-/// SPEC-HAL-305 §12: Interaction policy governing Console behavior.
+/// Selects the current Console input branch, not a separate data model.
+///
+/// OutputOnly still permits ordinary scrolling and return-to-Live controls.
+/// Selectable and Interactive currently share text selection/copy behavior;
+/// Interactive does not add a search bar or filtering UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsolePolicy {
-    /// Scroll only. No text selection, no search.
+    /// Allows output viewing, scrolling and resume controls without text selection.
     OutputOnly,
-    /// OutputOnly + text selection via click+drag. Ctrl+C copies selection.
+
+    /// Enables pointer text selection and the platform Copy/SelectAll text shortcuts.
     Selectable,
-    /// Selectable + Ctrl+F search bar. Level/source filter.
+
+    /// Uses the same selection/copy branch as Selectable; adds no current search/filter UI.
     Interactive,
 }
 
 impl Default for ConsolePolicy {
+    /// Selects [`Self::OutputOnly`].
     fn default() -> Self {
         ConsolePolicy::OutputOnly
     }
 }
 
-/// SPEC-HAL-305 §11.5: Console viewing mode.
+/// Data value describing the live entry window or a frozen review snapshot.
+///
+/// This enum does not provide a public mounted-mode setter. The container's
+/// existing scroll, selection and resume paths control actual transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsoleViewMode {
-    /// Auto-follow tail. Live data from SlidingWindow.
+    /// Reads the live SlidingWindow and participates in the existing tail-follow path.
     Live,
-    /// Frozen snapshot. User scrolls freely within cloned history.
+
+    /// Reads an independent full-window clone while the live buffer continues receiving entries.
     Review,
 }
 
-/// SPEC-HAL-305 §13.2: Position within console text.
-/// Two-level: entry index + byte offset within concatenated span text.
+/// Raw position ordered first by entry index, then by byte offset.
+///
+/// The offset is within concatenated span text for the active view. Construction
+/// and comparison do not validate an entry, byte boundary or grapheme boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConsoleTextPosition {
+    /// Entry index in the active live window or review snapshot.
     pub entry_index: usize,
+
+    /// Byte offset within that entry's concatenated span text; not validated here.
     pub byte_offset: usize,
 }
 
 impl PartialOrd for ConsoleTextPosition {
+    /// Returns `Some` of the same total entry-then-byte comparison as [`Self::cmp`].
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl Ord for ConsoleTextPosition {
+    /// Compares entry indices first, then byte offsets when entry indices match.
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.entry_index.cmp(&other.entry_index).then(self.byte_offset.cmp(&other.byte_offset))
     }
 }
 
-/// SPEC-HAL-305 §13.2: Text selection across console entries.
+/// Raw anchor/head endpoints for cross-entry console text selection.
+///
+/// Endpoints may be reversed. Helpers compare/copy them without validating their
+/// entries or UTF-8/grapheme boundaries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleTextSelection {
+    /// Stored selection origin, retained when a Shift-click extends the head.
     pub anchor: ConsoleTextPosition,
-    pub head:   ConsoleTextPosition,
+
+    /// Stored moving or final endpoint; may precede the anchor.
+    pub head: ConsoleTextPosition,
 }
 
 impl ConsoleTextSelection {
-    /// Ordered (start, end) where start <= end.
+    /// Copies endpoints into ascending entry-then-byte order without validating them.
     pub fn ordered(&self) -> (ConsoleTextPosition, ConsoleTextPosition) {
         if self.anchor <= self.head { (self.anchor, self.head) } else { (self.head, self.anchor) }
     }
 
+    /// Reports whether the two stored endpoints compare equal; does not inspect text.
     pub fn is_empty(&self) -> bool {
         self.anchor == self.head
     }
 }
 
+/// Raw storage, text geometry and input configuration for [`Console`].
+///
+/// Values are stored without validation or normalization. Defaults are OutputOnly,
+/// 10,000 live entries, 16-unit rows, 12-unit font size, 8-unit left padding,
+/// `live = true` and HorizontalScroll. Capacity bounds live entry count, not text
+/// bytes, review snapshots, caches or queued channel payloads.
+///
+/// A zero capacity is accepted at construction; a later push into that buffer
+/// panics in the underlying storage.
 pub struct ConsoleConfig {
-    /// SPEC-HAL-305 §12: Interaction policy. Default: OutputOnly.
-    pub policy:       ConsolePolicy,
-    /// Maximum lines in ring buffer. Default: 10_000.
-    /// INV-305-0: Bounded memory (enforced by SlidingWindow).
-    pub capacity:     usize,
-    /// Row height in logical pixels. Default: 16.0.
-    pub row_height:   f32,
-    /// Font size. Default: 12.0.
-    pub font_size:    f32,
-    /// Left padding. Default: 8.0.
+    /// Input policy; defaults to [`ConsolePolicy::OutputOnly`].
+    pub policy: ConsolePolicy,
+
+    /// Maximum live ring entry count, default 10,000.
+    /// Does not bound entry text, the review snapshot, caches or the update channel.
+    /// Zero is accepted here but a later push into zero-capacity storage panics.
+    pub capacity: usize,
+
+    /// Raw logical row height, default 16.0; also the estimate/base row height for wrapping.
+    pub row_height: f32,
+
+    /// Raw text size, default 12.0; not checked for finiteness or positivity.
+    pub font_size: f32,
+
+    /// Raw logical left inset for entry text, default 8.0.
     pub padding_left: f32,
-    /// If true, widget signals needs_animation().
-    pub live:         bool,
-    /// How long entries handle viewport overflow.
-    /// Default: HorizontalScroll.
-    pub overflow:     ConsoleOverflowMode,
+
+    /// Continuous animation demand term, default `true`.
+    /// Setting it false does not remove other pending/channel/review/selection demand.
+    pub live: bool,
+
+    /// Text overflow mode; defaults to [`ConsoleOverflowMode::HorizontalScroll`].
+    pub overflow: ConsoleOverflowMode,
 }
 
 impl Default for ConsoleConfig {
+    /// Creates the documented raw OutputOnly/10,000-entry geometry and live defaults.
     fn default() -> Self {
         Self {
             policy:       ConsolePolicy::default(),
@@ -392,55 +486,53 @@ impl Default for ConsoleConfig {
     }
 }
 
-// ─── Console State (shared between Console + ConsoleBody) ─
+// Shared retained entry storage, active view and derived viewport geometry.
 
 pub(crate) struct ConsoleState {
-    /// INV-305-0: Ring buffer. SlidingWindow auto-evicts oldest.
-    pub lines:                      SlidingWindow<ConsoleLine>,
-    pub config:                     ConsoleConfig,
-    /// Scroll Y offset from ScrollArea (set by Console in layout).
-    pub scroll_y:                   f32,
-    /// Viewport height (set by Console in layout).
-    pub viewport_h:                 f32,
-    /// Viewport width (set by Console in layout).
-    pub viewport_w:                 f32,
-    /// Visible range engine. Uses RowHeights for O(1) fixed / O(log N) variable.
-    pub virtualization:             VirtualizationEngine,
-    /// Height oracle. Fixed-height mode for Phase 1.
-    pub row_heights:                RowHeights,
-    /// Identity sorted indices — [0, 1, 2, ..., len-1].
-    /// Resized on line count change. No sorting.
-    pub sorted_indices:             Vec<usize>,
-    /// Topology stamp — incremented on push/clear.
-    pub topology_stamp:             u64,
-    /// Cached visible range (first, last_exclusive, y_offset).
-    pub visible_range:              (usize, usize, f32),
-    /// Maximum content width across all measured entries (for horizontal scroll).
-    pub max_content_width:          f32,
-    /// SPEC-HAL-305 §11.5: Current viewing mode.
-    pub view_mode:                  ConsoleViewMode,
-    /// SPEC-HAL-305 §11.5: Frozen snapshot of entire window (Review mode only).
-    pub snapshot:                   Option<Vec<ConsoleLine>>,
-    /// Monotonic push counter. Incremented on every push.
-    pub push_count:                 u64,
-    /// Push generation represented by `row_heights`.
+    // Live entry count is ring-bounded; config values remain raw.
+    pub lines:  SlidingWindow<ConsoleLine>,
+    pub config: ConsoleConfig,
+
+    // The container stores viewport geometry; ScrollArea supplies settled vertical offset.
+    pub scroll_y:   f32,
+    pub viewport_h: f32,
+    pub viewport_w: f32,
+
+    // The oracle supports fixed rows or estimated/measured wrapped entry heights.
+    pub virtualization: VirtualizationEngine,
+    pub row_heights:    RowHeights,
+
+    // Identity indices and their stamp qualify the cached visible range.
+    pub sorted_indices: Vec<usize>,
+    pub topology_stamp: u64,
+    pub visible_range:  (usize, usize, f32),
+
+    // Horizontal extent grows from measured entries until an existing reset.
+    pub max_content_width: f32,
+
+    // Review retains an independent clone; live pushes keep their own count.
+    pub view_mode:  ConsoleViewMode,
+    pub snapshot:   Option<Vec<ConsoleLine>>,
+    pub push_count: u64,
+
+    // Track which view/push generation the retained height oracle represents.
     row_heights_push_count:         u64,
-    /// Active view represented by `row_heights`.
     row_heights_view_mode:          ConsoleViewMode,
-    /// A visible wrapped entry replaced an estimate with an exact height.
     wrap_height_correction_pending: bool,
-    /// Push count at the moment the snapshot was taken.
-    pub snapshot_push_count:        u64,
-    /// SPEC-HAL-305 §13.2: Active text selection.
-    pub text_selection:             Option<ConsoleTextSelection>,
-    /// Horizontal scroll offset (synced from ScrollArea for hit-testing).
-    pub scroll_x:                   f32,
+
+    // Snapshot push generation and raw active-view selection endpoints.
+    pub snapshot_push_count: u64,
+    pub text_selection:      Option<ConsoleTextSelection>,
+
+    // Settled horizontal offset used by entry hit testing.
+    pub scroll_x: f32,
 }
 
 impl ConsoleState {
     fn new(config: ConsoleConfig) -> Self {
         let capacity = config.capacity;
         let row_height = config.row_height;
+
         Self {
             lines: SlidingWindow::new(capacity),
             config,
@@ -497,6 +589,7 @@ impl ConsoleState {
         for _ in 0..line_count {
             self.row_heights.push_with_height(estimate);
         }
+
         self.row_heights_push_count = self.push_count;
         self.row_heights_view_mode = self.view_mode;
         self.topology_stamp += 1;
@@ -510,6 +603,7 @@ impl ConsoleState {
 
         let line_count = self.effective_line_count();
         let estimate = self.config.row_height;
+
         if self.view_mode == ConsoleViewMode::Review {
             let changed = self.row_heights.len() != line_count;
             if changed {
@@ -520,16 +614,22 @@ impl ConsoleState {
             return changed;
         }
 
+        // Reconstruct counts before height mutation: convert the push delta,
+        // then guard the existing-plus-new sum before deriving evictions.
         let Ok(new_entries) = usize::try_from(self.push_count.saturating_sub(self.row_heights_push_count)) else {
             self.reset_wrap_row_heights();
             return true;
         };
+
         let old_len = self.row_heights.len();
         let Some(pre_eviction_len) = old_len.checked_add(new_entries) else {
             self.reset_wrap_row_heights();
             return true;
         };
+
         let evicted = pre_eviction_len.saturating_sub(line_count);
+
+        // Inconsistent eviction arithmetic falls back to fresh estimates.
         if evicted > old_len || pre_eviction_len.saturating_sub(evicted) != line_count {
             self.reset_wrap_row_heights();
             return true;
@@ -538,10 +638,14 @@ impl ConsoleState {
         for _ in 0..evicted {
             self.row_heights.remove(0);
         }
+
+        // Estimate heights for newly pushed entries after removing evicted heights.
         for _ in 0..new_entries {
             self.row_heights.push_with_height(estimate);
         }
+
         self.row_heights_push_count = self.push_count;
+
         evicted > 0 || new_entries > 0
     }
 
@@ -550,58 +654,80 @@ impl ConsoleState {
     }
 }
 
-// ─── Console Update (channel-based) ──────────────────────
+// Explicit channel input is applied by the container's ordinary Update.
 
+/// Owned message applied by the container's ordinary Update channel drain.
+///
+/// Messages are collected from the unbounded channel, then applied in receive
+/// order. They do not carry a widget-tree scheduling or delivery guarantee.
 pub enum ConsoleUpdate {
+    /// Appends the owned [`ConsoleLine`] to the live ring and increments the push count.
     Line(ConsoleLine),
+
+    /// Replaces only live entry storage, retaining the current review snapshot and counters.
     Clear,
 }
 
-// ─── Console Widget (container) ──────────────────────────
+// Container state coordinates the framework-composed ScrollArea/body subtree.
 
+/// Retained container coordinating console storage, scrolling and text review.
+///
+/// Shares internal entry/view state with its [`ConsoleBody`]. The framework's
+/// typed composition mounts and wires Console → [`ScrollArea`] → body in one tree;
+/// [`create_body`](Self::create_body) alone does not mount anything. Review holds an
+/// independent full snapshot while the live ring receives and evicts entries.
+///
+/// Direct mutation methods change shared state without tree invalidation. Their
+/// caller retains lawful scheduling/invalidation ownership; the optional channel
+/// is consumed by the container's ordinary Update. Input policy and raw geometry
+/// are described by [`ConsoleConfig`].
 pub struct Console {
-    id:                       WidgetInternalId,
-    pub(crate) state:         Rc<RefCell<ConsoleState>>,
-    /// ScrollArea child NodeId (for programmatic scroll).
+    // The container and bodies share state; WidgetTree retains mounted widget values.
+    id:               WidgetInternalId,
+    pub(crate) state: Rc<RefCell<ConsoleState>>,
+
+    // Same-tree ScrollArea wiring and local follow/manual-scroll state.
     scroll_area_id:           Option<NodeId>,
-    /// Pending scroll-to-bottom request (applied in layout).
     pending_scroll_to_bottom: bool,
-    /// INV-305-7: manual_scroll lives on Console container, not shared state.
     manual_scroll:            bool,
-    /// Channel receiver for cross-thread updates.
-    update_rx:                Option<Receiver<ConsoleUpdate>>,
-    /// Track line count to detect new content in layout.
-    /// Push count at last step 2 detection. Detects new content at capacity.
-    last_push_count:          u64,
-    /// True when update() drained content this frame. Cleared next frame.
-    has_pending_activity:     bool,
-    /// Value last passed to scroll_to_y in step 3.
-    /// Used to detect external (user) scroll: if ScrollArea target
-    /// differs from this value, the user scrolled.
-    last_set_target:          f32,
-    /// Cached pill rect for hit-testing (set in paint_overlay, read in handle_event).
-    /// In LOCAL coordinates (relative to Console's origin).
-    review_pill_rect:         Cell<Option<RectF>>,
-    /// Review indicator: current opacity (0.0 = hidden, 1.0 = visible).
-    indicator_alpha:          f32,
-    /// Review indicator: countdown timer before fade starts (seconds).
-    indicator_timer:          f32,
-    /// Review indicator: mouse is hovering directly over the indicator.
-    indicator_hovered:        bool,
-    /// One-shot: reset horizontal scroll on next step 3 execution.
+
+    // Unbounded channel receiver and push/activity observation.
+    update_rx:            Option<Receiver<ConsoleUpdate>>,
+    last_push_count:      u64,
+    has_pending_activity: bool,
+
+    // Detect external scroll from targets before writing a pending tail target.
+    last_set_target: f32,
+
+    // Overlay Paint writes this local hit rectangle for later input.
+    review_pill_rect: Cell<Option<RectF>>,
+
+    // Review indicator state is forced visible/hidden by ordinary Update.
+    indicator_alpha:   f32,
+    indicator_timer:   f32,
+    indicator_hovered: bool,
+
+    // Horizontal reset is consumed with the next pending tail request.
     pending_horizontal_reset: bool,
-    /// Text selection drag in progress.
-    selection_dragging:       bool,
-    /// True if Review mode was entered automatically for selection stability.
-    /// Return to Live when selection is cleared.
-    selection_auto_review:    bool,
+
+    // The Escape branch uses selection_auto_review to leave selection-triggered Review.
+    selection_dragging:    bool,
+    selection_auto_review: bool,
 }
 
 impl Console {
+    /// Creates an empty Console using [`ConsoleConfig::default`].
+    ///
+    /// Starts in Live mode with initial tail-follow and activity flags set; construction
+    /// alone does not mount or wire a body.
     pub fn new() -> Self {
         Self::with_config(ConsoleConfig::default())
     }
 
+    /// Creates shared empty entry/view state using the supplied raw `config`.
+    ///
+    /// No configuration validation or normalization is performed. A zero capacity is
+    /// accepted, but pushing into that buffer later panics in underlying storage.
     pub fn with_config(config: ConsoleConfig) -> Self {
         Self {
             id:                       WidgetInternalId::new(),
@@ -623,6 +749,11 @@ impl Console {
         }
     }
 
+    /// Replaces the live ring with an empty ring of `capacity` and stores that capacity.
+    ///
+    /// Existing live lines are discarded. Other state, including counters, review
+    /// snapshot, selection and measured width, is retained. Zero is accepted but a
+    /// later push into it panics. This builder does not invalidate a mounted tree.
     pub fn with_capacity(self, capacity: usize) -> Self {
         {
             let mut state = self.state.borrow_mut();
@@ -636,33 +767,51 @@ impl Console {
         self.state.borrow().config.overflow == ConsoleOverflowMode::HorizontalScroll
     }
 
-    /// Create the inner body widget (shares state via Rc).
+    /// Creates another [`ConsoleBody`] sharing this container's retained state.
+    ///
+    /// Does not mount a widget, create a ScrollArea or wire node IDs. Ordinary typed
+    /// composition already performs that wiring for a Console.
     pub fn create_body(&self) -> ConsoleBody {
         ConsoleBody::new(Rc::clone(&self.state))
     }
 
-    /// Create a channel for cross-thread updates.
-    /// Returns (self, sender).
+    /// Returns this Console and a sender for a new unbounded update channel.
+    ///
+    /// Replaces any prior receiver, so older senders lose that receiver. Ordinary
+    /// Update collects currently available messages before applying them in order.
+    /// There is no channel capacity, bounded-drain or automatic wake guarantee.
     pub fn with_update_channel(mut self) -> (Self, crossbeam_channel::Sender<ConsoleUpdate>) {
         let (tx, rx) = crossbeam_channel::unbounded();
         self.update_rx = Some(rx);
         (self, tx)
     }
 
-    /// Set the ScrollArea NodeId (for auto-scroll-to-bottom).
+    /// Stores the actual same-tree [`ScrollArea`] node used by this container.
+    ///
+    /// This low-level wiring method neither validates the node nor mounts a child.
+    /// Ordinary typed composition supplies the node automatically.
     pub fn set_scroll_area(&mut self, id: NodeId) {
         self.scroll_area_id = Some(id);
     }
 
-    /// Push a line directly (same-thread).
-    /// SlidingWindow auto-evicts oldest when at capacity.
+    /// Appends an owned entry to live storage and increments its push counter.
+    ///
+    /// At capacity the oldest live entry is evicted. The review snapshot is independent.
+    /// No widget-tree invalidation is requested; the caller owns lawful scheduling.
+    ///
+    /// # Panics
+    ///
+    /// Panics when pushing into the existing zero-capacity storage.
     pub fn push_line(&self, line: ConsoleLine) {
         let mut state = self.state.borrow_mut();
         state.lines.push(line);
         state.push_count += 1;
     }
 
-    /// Convenience: push a plain text line with optional level.
+    /// Appends the entire `text` as one plain-style entry with optional `level`.
+    ///
+    /// Does not parse ANSI or split newline-delimited records. Uses [`Self::push_line`],
+    /// including its storage panic and caller-owned invalidation obligations.
     pub fn push_text(&self, text: &str, level: Option<ConsoleLevel>) {
         self.push_line(ConsoleLine {
             spans: vec![ConsoleSpan {
@@ -673,7 +822,10 @@ impl Console {
         });
     }
 
-    /// Clear all lines by replacing with a fresh SlidingWindow.
+    /// Replaces the live buffer with an empty buffer of its configured capacity.
+    ///
+    /// Retains push count, review snapshot, selection and measured width. It does not
+    /// request tree invalidation or independently return a mounted review to Live.
     pub fn clear(&self) {
         let mut state = self.state.borrow_mut();
         let capacity = state.config.capacity;
@@ -720,10 +872,12 @@ impl Console {
                 Some(snap) => snap.get(i).cloned(),
                 None => state.lines.get(i).cloned(),
             };
+
             if let Some(line) = line {
                 visible_lines.push((i, line));
             }
         }
+
         drop(state);
 
         let (ei, entry_top_y) =
@@ -734,7 +888,11 @@ impl Console {
         (content_x, content_y, font_size, is_wrap, ei, entry_top_y, line)
     }
 
-    /// Change font size at runtime.
+    /// Stores raw `size`, sets row height to `ceil(size + 4)` and resets width/height geometry.
+    ///
+    /// Updates the wrap estimates or current fixed-height oracle as applicable. Does
+    /// not validate the size or request immediate tree invalidation; the caller owns
+    /// lawful scheduling.
     pub fn set_font_size(&self, size: f32) {
         let mut state = self.state.borrow_mut();
         state.config.font_size = size;
@@ -742,6 +900,7 @@ impl Console {
         state.topology_stamp += 1;
         state.max_content_width = 0.0;
         let new_row_h = state.config.row_height;
+
         if state.config.overflow == ConsoleOverflowMode::Wrap {
             state.reset_wrap_row_heights();
         } else if state.row_heights.fixed_height().is_some() {
@@ -751,21 +910,15 @@ impl Console {
 }
 
 impl Default for Console {
+    /// Creates the same empty, default-configured Console as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Find entry index from content-space Y using variable row heights.
-/// Returns (entry_index, entry_top_y).
-/// Find entry index from content-space Y.
-///
-/// In wrap mode, walks visible entries with exact wrapped heights
-/// (same computation as paint). In non-wrap mode, O(1) division.
-///
-/// Returns (entry_index, entry_top_y).
-///
-/// Requires: lines already cloned from state (caller handles RefCell).
+// Resolve an entry from content-space Y using exact visible wrap measurements.
+// Fixed rows use division. Callers clone required entries and release state borrows
+// before invoking text measurement; returns the entry index and its top Y.
 fn entry_index_from_y_exact(
     content_y: f32,
     line_count: usize,
@@ -827,10 +980,8 @@ pub(crate) struct WrappedLine {
     segments: Vec<WrappedSegment>,
 }
 
-/// SPEC-PM-016 (Console port): a shaped run plus the frame generation in which
-/// it was last used. Mirrors ListView's `CachedRun`. Keyed by the exact shaped
-/// text; `gen` drives hard-cap LRU eviction, and a font-size change clears the
-/// whole cache.
+// HAL344: cache exact shaped text with its last-used paint generation. The caller
+// clears on font-size changes and trims old generations before each Paint.
 struct CachedConsoleRun {
     run:   crate::core::text_engine::GlyphRun,
     r#gen: u64,
@@ -882,9 +1033,7 @@ fn console_wrap_cache_key(line: &ConsoleLine, available_width: f32, font_size: f
     }
 }
 
-/// Ensure `text` is shaped in `cache` (shaping only on a miss), stamp the entry
-/// with the current frame `gen`, and return its width. No clone — used by the
-/// wrap-measurement pass, which needs only widths.
+// Reuse a cached shape width and stamp this paint generation; shape only on a miss.
 fn cached_shape_width(
     cache: &mut std::collections::HashMap<String, CachedConsoleRun>,
     r#gen: u64,
@@ -896,17 +1045,14 @@ fn cached_shape_width(
         entry.r#gen = r#gen;
         return entry.run.width;
     }
+
     let run = text_engine.shape(text, font_size);
     let width = run.width;
     cache.insert(text.to_string(), CachedConsoleRun { run, r#gen });
     width
 }
 
-/// Ensure `text` is shaped in `cache` (shaping only on a miss), stamp the entry
-/// with the current frame `gen`, and return an owned clone of the run. Cloning
-/// keeps the caller free of any borrow into the cache (`GlyphRun: Clone`), which
-/// keeps the paint borrow choreography trivial; the clone is cheap relative to
-/// shaping.
+// Return an owned run so the caller does not retain a borrow into the shape cache.
 fn cached_shape(
     cache: &mut std::collections::HashMap<String, CachedConsoleRun>,
     r#gen: u64,
@@ -918,14 +1064,13 @@ fn cached_shape(
         entry.r#gen = r#gen;
         return entry.run.clone();
     }
+
     let run = text_engine.shape(text, font_size);
     cache.insert(text.to_string(), CachedConsoleRun { run: run.clone(), r#gen });
     run
 }
 
-/// Compute wrapped visual lines for a console entry (uncached convenience form
-/// for cold callers — hit-testing and measurement). Delegates to the cached
-/// form with a throwaway cache so the wrap logic stays single-sourced.
+// Cold hit-test/measurement callers use the same wrap decisions with a temporary cache.
 fn compute_wrapped_lines(
     line: &ConsoleLine,
     available_width: f32,
@@ -936,8 +1081,7 @@ fn compute_wrapped_lines(
     compute_wrapped_lines_cached(line, available_width, font_size, text_engine, &mut throwaway, 0)
 }
 
-/// SINGLE SOURCE OF TRUTH for wrap decisions. Shapes each word and whitespace
-/// run through `cache` (keyed by text), reusing shapes computed on prior frames.
+// Shared wrap algorithm: measure words/whitespace through the exact-text shape cache.
 fn compute_wrapped_lines_cached(
     line: &ConsoleLine,
     available_width: f32,
@@ -984,6 +1128,7 @@ fn compute_wrapped_lines_cached(
 
             let remaining = &span_text[pos..];
             let ws_end = remaining.find(|c: char| !c.is_whitespace()).unwrap_or(remaining.len());
+
             if ws_end > 0 {
                 let ws = &remaining[..ws_end];
                 let ws_width = cached_shape_width(cache, r#gen, text_engine, ws, font_size);
@@ -1033,6 +1178,7 @@ fn cached_wrapped_lines(
     r#gen: u64,
 ) -> Vec<WrappedLine> {
     let key = console_wrap_cache_key(line, available_width, font_size);
+
     if let Some(entry) = wrap_cache.get_mut(&key) {
         entry.r#gen = r#gen;
         return entry.lines.clone();
@@ -1043,7 +1189,7 @@ fn cached_wrapped_lines(
     lines
 }
 
-/// Hit-test byte offset within a wrapped console entry.
+// Resolve a raw entry byte offset from wrapped-row and segment hit geometry.
 fn byte_offset_in_wrapped_entry(
     line: &ConsoleLine,
     content_x: f32,
@@ -1060,6 +1206,7 @@ fn byte_offset_in_wrapped_entry(
     let span_byte_starts: Vec<usize> = {
         let mut offsets = Vec::with_capacity(line.spans.len());
         let mut cum = 0_usize;
+
         for span in &line.spans {
             offsets.push(cum);
             cum += span.text.len();
@@ -1068,6 +1215,7 @@ fn byte_offset_in_wrapped_entry(
     };
 
     let wline = &wrapped[target_line];
+
     if wline.segments.is_empty() {
         return line.spans.iter().map(|s| s.text.len()).sum();
     }
@@ -1086,7 +1234,7 @@ fn byte_offset_in_wrapped_entry(
     span_byte_starts[last.span_index] + last.byte_end
 }
 
-/// Extract selected text as plain string. Entries joined by newlines.
+// Extract available endpoint ranges as plain text, joining included entries with newlines.
 fn extract_selection_text(selection: &ConsoleTextSelection, get_line: impl Fn(usize) -> Option<ConsoleLine>) -> String {
     let (start, end) = selection.ordered();
     let mut result = String::new();
@@ -1109,10 +1257,17 @@ fn extract_selection_text(selection: &ConsoleTextSelection, get_line: impl Fn(us
             result.push_str(s);
         }
     }
+
     result
 }
 
 impl Widget for Console {
+    /// Caches the finite viewport and settles the existing child/scroll geometry.
+    ///
+    /// Keeps the last positive finite viewport height during loose measurement, dirties
+    /// content geometry before child Layout, then detects manual scroll before changing
+    /// tail targets. Manual review clones the live window; push observation and pending
+    /// tail/horizontal-reset requests retain their existing one-shot ordering.
     fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let w = constraints.max_width;
 
@@ -1130,9 +1285,11 @@ impl Widget for Console {
         let wrap_width_changed = {
             let mut state = self.state.borrow_mut();
             let width_changed = state.config.overflow == ConsoleOverflowMode::Wrap && (state.viewport_w - w).abs() > 0.5;
+
             if constraints.max_height.is_finite() && constraints.max_height > 0.0 {
                 state.viewport_h = constraints.max_height;
             }
+
             state.viewport_w = w;
             width_changed
         };
@@ -1145,6 +1302,7 @@ impl Widget for Console {
             state.wrap_height_correction_pending = false;
             (geometry_changed, correction_pending)
         };
+
         if height_correction_pending && !self.manual_scroll {
             self.pending_scroll_to_bottom = true;
         }
@@ -1153,6 +1311,7 @@ impl Widget for Console {
         // it out. Dirtying it after this point would leave retained paint with
         // invalid completed geometry.
         let content_changed = self.state.borrow().push_count != self.last_push_count;
+
         if self.pending_scroll_to_bottom || (content_changed && !self.manual_scroll) || wrap_geometry_changed {
             if let Some(sa_id) = self.scroll_area_id {
                 _cx.tree.mark_layout_dirty(sa_id);
@@ -1179,26 +1338,18 @@ impl Widget for Console {
             return LayoutResult::fit(Size::new(w, h));
         }
 
-        // ── Auto-scroll logic ──────────────────────────────
-        //
-        // CRITICAL ORDER:
-        // 1. Detect manual scroll FIRST (read target BEFORE we touch anything)
-        // 2. Detect new content → set pending only if !manual_scroll
-        // 3. Execute pending scroll
-        //
-        // If step 1 ran AFTER step 3, auto-scroll would override the user's
-        // drag position before detection. That's the scrollbar drag bug.
+        // Detect manual targets before writing any tail target. New push observation
+        // only schedules following outside manual review, then pending work is consumed.
+        // Reversing that order would overwrite the user's target before detection.
 
-        // Step 1: Detect manual scroll.
-        // SKIP when pending_scroll_to_bottom is set — the scroll position is stale
-        // and about to be reset by step 3. Detecting manual scroll on stale state
-        // would immediately re-lock after return-to-Live.
+        // Skip manual detection while a pending tail request will replace stale targets.
         if !self.pending_scroll_to_bottom {
             if let Some(sa_id) = self.scroll_area_id {
                 if let Some(node) = _cx.tree.node(sa_id) {
                     if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
                         let target_y = sa.target_scroll_y();
                         self.state.borrow_mut().scroll_x = sa.target_scroll_x();
+
                         let state = self.state.borrow();
                         let content_h = if state.config.overflow == ConsoleOverflowMode::Wrap {
                             state.total_content_height()
@@ -1207,6 +1358,7 @@ impl Widget for Console {
                         };
                         let max_scroll = (content_h - h).max(0.0);
                         let at_bottom = max_scroll < 1.0 || (max_scroll - target_y) < state.config.row_height * 1.5;
+
                         let user_scrolled = (target_y - self.last_set_target).abs() > 0.5;
 
                         if user_scrolled && !at_bottom {
@@ -1219,9 +1371,7 @@ impl Widget for Console {
             }
         }
 
-        // Step 1b: Enter Review mode when manual scroll detected.
-        // INV-305-10: Full-window clone — data source's concern.
-        // INV-305-11: Clone does not block live window.
+        // Enter Review with an independent full-window clone; no live storage is shared.
         if self.manual_scroll {
             let view_mode = self.state.borrow().view_mode;
             if view_mode == ConsoleViewMode::Live {
@@ -1231,6 +1381,7 @@ impl Widget for Console {
                 state.snapshot_push_count = state.push_count;
                 state.snapshot = Some(entries);
                 state.view_mode = ConsoleViewMode::Review;
+
                 // Reset virtualization indices for snapshot dimensions.
                 state.sorted_indices.clear();
                 state.sorted_indices.extend(0..count);
@@ -1243,11 +1394,12 @@ impl Widget for Console {
             }
         }
 
-        // Step 2: Detect new content.
+        // Observe push count even when the ring's entry count stays at capacity.
         {
             let state = self.state.borrow();
             let push_count = state.push_count;
             drop(state);
+
             if push_count != self.last_push_count {
                 self.last_push_count = push_count;
                 if !self.manual_scroll {
@@ -1256,7 +1408,7 @@ impl Widget for Console {
             }
         }
 
-        // Step 3: Execute pending scroll-to-bottom (one-shot — INV-305-12).
+        // Consume the pending tail request once, with any queued horizontal reset.
         if self.pending_scroll_to_bottom {
             self.pending_scroll_to_bottom = false;
 
@@ -1268,6 +1420,7 @@ impl Widget for Console {
                 } else {
                     state.effective_line_count() as f32 * state.config.row_height
                 };
+
                 (content_h - h).max(0.0)
             }; // state dropped here.
 
@@ -1286,6 +1439,7 @@ impl Widget for Console {
                         } else {
                             sa.scroll_to_y(target);
                         }
+
                         self.last_set_target = target;
                     }
                 }
@@ -1295,9 +1449,11 @@ impl Widget for Console {
             {
                 let mut state = self.state.borrow_mut();
                 state.scroll_y = target;
+
                 if do_horizontal_reset {
                     state.scroll_x = 0.0;
                 }
+
                 state.compute_visible_range();
             }
         }
@@ -1305,10 +1461,16 @@ impl Widget for Console {
         LayoutResult::fit(Size::new(w, h))
     }
 
+    /// Paints the container's theme content background; [`ConsoleBody`] paints entries.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         cx.scene.push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
     }
 
+    /// Collects current channel messages and applies Line/Clear in receive order.
+    ///
+    /// Marks Layout for active following or Paint during manual review when channel
+    /// activity occurred. Sets the indicator visible throughout Review and hidden in
+    /// Live; it does not impose a bounded drain or add a wake mechanism.
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
         self.has_pending_activity = false;
 
@@ -1332,9 +1494,12 @@ impl Widget for Console {
             }
         }
 
+        // New lines request tail following only outside manual review.
         if new_lines && !self.manual_scroll {
             self.pending_scroll_to_bottom = true;
         }
+
+        // Channel activity owns the current invalidation choice.
         if self.has_pending_activity {
             if self.manual_scroll {
                 _cx.invalidate_paint();
@@ -1344,8 +1509,7 @@ impl Widget for Console {
         }
 
         if self.state.borrow().view_mode == ConsoleViewMode::Review {
-            // INV-305-14: this is the sole cue and return-to-Live control for
-            // the frozen snapshot, so it remains visible for all of Review.
+            // Review keeps its existing resume cue visible; Live hides it.
             self.indicator_alpha = 1.0;
             self.indicator_timer = 0.0;
         } else {
@@ -1354,6 +1518,10 @@ impl Widget for Console {
         }
     }
 
+    /// Reports current continuous/pending animation demand.
+    ///
+    /// Includes `config.live` (true by default), activity/tail requests, review indicator,
+    /// selection drag and queued messages. It is not a zero-idle-work guarantee.
     fn needs_animation(&self) -> bool {
         self.state.borrow().config.live
             || self.has_pending_activity
@@ -1364,6 +1532,15 @@ impl Widget for Console {
             || self.update_rx.as_ref().map_or(false, |rx| !rx.is_empty())
     }
 
+    /// Handles the existing console resume, selection and clipboard input branches.
+    ///
+    /// Target/Bubble pointer input manages the painted review pill and, for selection
+    /// policies, primary-button text selection/drag capture, Shift anchoring and
+    /// word/entry selection. Move updates state without consuming the event; primary
+    /// Up releases an active drag. Target nonrepeat keys retain resume/font-size and
+    /// local selection-clear behavior. Platform-modified Text events supply Copy and
+    /// SelectAll. Framework routing still owns actual Focus/Capture and reserved keys;
+    /// this method grants no input authority of its own.
     fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let policy = self.state.borrow().config.policy;
         let is_selectable = policy == ConsolePolicy::Selectable || policy == ConsolePolicy::Interactive;
@@ -1371,10 +1548,11 @@ impl Widget for Console {
         match event {
             // ── PointerDown ──
             Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == crate::core::event::PointerEventKind::Down => {
-                // 1. Indicator click (Review mode only).
+                // Pill hit handling precedes the primary-button selection check.
                 if self.state.borrow().view_mode == ConsoleViewMode::Review {
                     if let Some(indicator_rect) = self.review_pill_rect.get() {
                         let (lx, ly) = pe.local_pos;
+
                         if lx >= indicator_rect.x
                             && lx <= indicator_rect.x + indicator_rect.width
                             && ly >= indicator_rect.y
@@ -1382,6 +1560,7 @@ impl Widget for Console {
                         {
                             self.manual_scroll = false;
                             self.pending_scroll_to_bottom = true;
+
                             {
                                 let mut state = self.state.borrow_mut();
                                 state.snapshot = None;
@@ -1391,13 +1570,16 @@ impl Widget for Console {
 
                                 state.text_selection = None;
                             }
+
                             self.indicator_alpha = 0.0;
                             self.indicator_timer = 0.0;
                             self.indicator_hovered = false;
                             self.pending_horizontal_reset = true;
                             self.selection_dragging = false;
                             self.selection_auto_review = false;
+
                             _cx.invalidate_layout();
+
                             return true;
                         }
                     }
@@ -1414,6 +1596,7 @@ impl Widget for Console {
                             let available_width = (state.viewport_w - state.config.padding_left).max(1.0);
                             let base_lh = state.config.row_height;
                             drop(state);
+
                             byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font_size, _cx.text_engine())
                         } else {
                             let mut cum_x = 0.0_f32;
@@ -1421,14 +1604,17 @@ impl Widget for Console {
                             let mut found = None;
                             for span in &line.spans {
                                 let run = _cx.text_engine().shape(&span.text, font_size);
+
                                 if content_x < cum_x + run.width {
                                     let off = hit_test_run(&run, content_x - cum_x);
                                     found = Some(cum_bytes + off);
                                     break;
                                 }
+
                                 cum_x += run.width;
                                 cum_bytes += span.text.len();
                             }
+
                             found.unwrap_or(cum_bytes)
                         }
                     } else {
@@ -1439,6 +1625,7 @@ impl Widget for Console {
 
                     let selection = if pe.modifiers.shift {
                         let existing = self.state.borrow().text_selection.clone();
+
                         match existing {
                             Some(sel) => ConsoleTextSelection {
                                 anchor: sel.anchor,
@@ -1476,7 +1663,7 @@ impl Widget for Console {
                 false
             }
 
-            // ── DoubleClick: select word ──
+            // Word selection uses the same content-space hit geometry.
             Event::Pointer(pe)
                 if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == crate::core::event::PointerEventKind::DoubleClick =>
             {
@@ -1495,6 +1682,7 @@ impl Widget for Console {
                         let available_width = (state.viewport_w - state.config.padding_left).max(1.0);
                         let base_lh = state.config.row_height;
                         drop(state);
+
                         byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font_size, _cx.text_engine())
                     } else {
                         let mut cum_x = 0.0_f32;
@@ -1502,13 +1690,16 @@ impl Widget for Console {
                         let mut found = full_text.len();
                         for span in &line.spans {
                             let run = _cx.text_engine().shape(&span.text, font_size);
+
                             if content_x < cum_x + run.width {
                                 found = cum_bytes + hit_test_run(&run, content_x - cum_x);
                                 break;
                             }
+
                             cum_x += run.width;
                             cum_bytes += span.text.len();
                         }
+
                         found
                     };
 
@@ -1524,15 +1715,17 @@ impl Widget for Console {
                             byte_offset: word_end,
                         },
                     };
+
                     self.state.borrow_mut().text_selection = Some(selection);
                     self.selection_dragging = false;
+
                     return true;
                 }
 
                 false
             }
 
-            // ── TripleClick: select entire entry ──
+            // Entry selection spans its concatenated text bytes.
             Event::Pointer(pe)
                 if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == crate::core::event::PointerEventKind::TripleClick =>
             {
@@ -1550,17 +1743,20 @@ impl Widget for Console {
                         byte_offset: total_bytes,
                     },
                 };
+
                 self.state.borrow_mut().text_selection = Some(selection);
                 self.selection_dragging = false;
+
                 true
             }
 
-            // ── PointerMove ──
+            // Hover and drag updates intentionally leave Move unconsumed.
             Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == crate::core::event::PointerEventKind::Move => {
                 // Indicator hover (existing).
                 if self.state.borrow().view_mode == ConsoleViewMode::Review {
                     self.indicator_timer = 2.0;
                     self.indicator_alpha = 1.0;
+
                     if let Some(indicator_rect) = self.review_pill_rect.get() {
                         let (lx, ly) = pe.local_pos;
                         self.indicator_hovered = lx >= indicator_rect.x
@@ -1581,6 +1777,7 @@ impl Widget for Console {
                             let available_width = (state.viewport_w - state.config.padding_left).max(1.0);
                             let base_lh = state.config.row_height;
                             drop(state);
+
                             byte_offset_in_wrapped_entry(line, content_x, within_y, available_width, base_lh, font_size, _cx.text_engine())
                         } else {
                             let mut cum_x = 0.0_f32;
@@ -1588,14 +1785,17 @@ impl Widget for Console {
                             let mut found = None;
                             for span in &line.spans {
                                 let run = _cx.text_engine().shape(&span.text, font_size);
+
                                 if content_x < cum_x + run.width {
                                     let off = hit_test_run(&run, content_x - cum_x);
                                     found = Some(cum_bytes + off);
                                     break;
                                 }
+
                                 cum_x += run.width;
                                 cum_bytes += span.text.len();
                             }
+
                             found.unwrap_or(cum_bytes)
                         }
                     } else {
@@ -1604,6 +1804,7 @@ impl Widget for Console {
 
                     let pos = ConsoleTextPosition { entry_index, byte_offset };
                     let mut state = self.state.borrow_mut();
+
                     if let Some(ref mut sel) = state.text_selection {
                         sel.head = pos;
                     }
@@ -1612,25 +1813,27 @@ impl Widget for Console {
                 false
             }
 
-            // ── Scroll during selection drag: don't consume ──
+            // Let the existing scroll owner handle scrolling during a drag.
             Event::Pointer(pe) if matches!(pe.kind, crate::core::event::PointerEventKind::Scroll { .. }) => false,
 
-            // ── PointerUp ──
+            // Only a primary Up ends and releases an active selection drag.
             Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble) && pe.kind == crate::core::event::PointerEventKind::Up => {
                 if self.selection_dragging && pe.button == Some(PointerButton::Primary) {
                     self.selection_dragging = false;
                     _cx.release_pointer();
                     return true;
                 }
+
                 false
             }
 
-            // ── Keyboard ──
+            // Retain Target/nonrepeat key admission; routing owns reserved keys.
             Event::Key(ke) if phase == EventPhase::Target && ke.is_down && !ke.is_repeat => {
                 match ke.key_code {
                     KeyCode::Space | KeyCode::End => {
                         self.manual_scroll = false;
                         self.pending_scroll_to_bottom = true;
+
                         {
                             let mut state = self.state.borrow_mut();
                             state.snapshot = None;
@@ -1640,19 +1843,24 @@ impl Widget for Console {
 
                             state.text_selection = None;
                         }
+
                         self.indicator_alpha = 0.0;
                         self.indicator_timer = 0.0;
                         self.indicator_hovered = false;
                         self.pending_horizontal_reset = true;
                         self.selection_dragging = false;
                         self.selection_auto_review = false;
+
                         _cx.invalidate_layout();
+
                         true
                     }
                     KeyCode::Escape => {
                         let mut state = self.state.borrow_mut();
+
                         if state.text_selection.is_some() {
                             state.text_selection = None;
+
                             // Return to Live if Review was entered for selection.
                             if self.selection_auto_review {
                                 state.snapshot = None;
@@ -1665,33 +1873,37 @@ impl Widget for Console {
                                 self.pending_horizontal_reset = true;
                                 _cx.invalidate_layout();
                             }
+
                             return true;
                         }
+
                         false
                     }
-                    // Debug: font size cycling.
+                    // Existing bracket-key size steps use the same raw size setter.
                     KeyCode::Character('[') => {
                         let current = self.state.borrow().config.font_size;
                         let sizes = [10.0_f32, 12.0, 14.0, 16.0, 18.0, 20.0];
+
                         if let Some(idx) = sizes.iter().rposition(|&s| s < current) {
                             self.set_font_size(sizes[idx]);
                         }
+
                         true
                     }
                     KeyCode::Character(']') => {
                         let current = self.state.borrow().config.font_size;
                         let sizes = [10.0_f32, 12.0, 14.0, 16.0, 18.0, 20.0];
+
                         if let Some(idx) = sizes.iter().position(|&s| s > current) {
                             self.set_font_size(sizes[idx]);
                         }
+
                         true
                     }
                     _ => false,
                 }
             }
-            // ── Text input (Cmd/Ctrl+C, Cmd/Ctrl+A) ──
-            // SPEC-HAL-033: Text events carry the character. KeyCode::Character
-            // does not fire reliably on all platforms.
+            // Platform-modified Text events provide Copy/SelectAll characters.
             Event::Text(text_event) if phase == EventPhase::Target => {
                 if !is_selectable {
                     return false;
@@ -1709,6 +1921,7 @@ impl Widget for Console {
                 match text_event.text.as_str() {
                     "c" | "C" => {
                         let state = self.state.borrow();
+
                         if let Some(ref sel) = state.text_selection {
                             if !sel.is_empty() {
                                 let text = extract_selection_text(sel, |i| match &state.snapshot {
@@ -1716,26 +1929,32 @@ impl Widget for Console {
                                     None => state.lines.get(i).cloned(),
                                 });
                                 drop(state);
+
                                 if !text.is_empty() {
                                     _cx.clipboard_set_text(&text);
                                 }
+
                                 return true;
                             }
                         }
+
                         false
                     }
                     "a" | "A" => {
                         let state = self.state.borrow();
                         let line_count = state.effective_line_count();
+
                         if line_count == 0 {
                             return false;
                         }
+
                         let last_idx = line_count - 1;
                         let last_line = match &state.snapshot {
                             Some(snap) => snap.get(last_idx).cloned(),
                             None => state.lines.get(last_idx).cloned(),
                         };
                         let last_byte = last_line.map(|l| l.spans.iter().map(|s| s.text.len()).sum::<usize>()).unwrap_or(0);
+
                         drop(state);
 
                         let selection = ConsoleTextSelection {
@@ -1748,7 +1967,9 @@ impl Widget for Console {
                                 byte_offset: last_byte,
                             },
                         };
+
                         self.state.borrow_mut().text_selection = Some(selection);
+
                         true
                     }
                     _ => false,
@@ -1758,39 +1979,47 @@ impl Widget for Console {
         }
     }
 
+    /// Requests ordinary scroll routing for this retained console subtree.
     fn wants_scroll(&self) -> bool {
         true
     }
 
+    /// Requires container Layout when descendant scrolling changes its review/tail decisions.
     fn layout_depends_on_descendant_scroll(&self) -> bool {
         true
     }
 
-    /// SPEC-PM-005 / Widget trait contract: a virtualizing widget that derives
-    /// its viewport from `constraints.max_height` MUST request a bounded main
-    /// axis. Console stores `viewport_h` from `max_height` and computes its
-    /// auto-scroll target from it; without this, a parent Flex
-    /// (INV-FLEX-MEASURE-UNBOUNDED) measures Console with `max_height = INFINITY`,
-    /// collapsing the scroll target to 0 (snap-to-top) and defeating
-    /// manual-scroll detection. List/ListView return true for the same reason.
+    /// Requests a bounded main-axis viewport from the parent.
+    ///
+    /// The container derives viewport height and tail targets from that allocation;
+    /// ScrollArea's unbounded content measurement is not a viewport height.
     fn needs_viewport_constraint(&self) -> bool {
         true
     }
 
+    /// Returns this container's stable internal widget identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Allows the framework to consider this container as a focus target.
     fn focusable(&self) -> bool {
         true
     }
 
+    /// Includes the container in ordinary hit testing; routing still owns admission.
     fn hit_testable(&self) -> bool {
         true
     }
 
+    /// Paints the visible Review indicator and records its current hit geometry.
+    ///
+    /// Stores a local pill rectangle for subsequent input and registers the corresponding
+    /// absolute overlay hit region. The label reports pushes since the snapshot; the
+    /// text-native background and text keep their existing overlay order.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         let state = self.state.borrow();
+
         if state.view_mode != ConsoleViewMode::Review || self.indicator_alpha < 0.01 {
             self.review_pill_rect.set(None);
             return;
@@ -1818,10 +2047,8 @@ impl Widget for Console {
         let indicator_x = rect.x + (rect.width - indicator_w) / 2.0;
         let indicator_y = rect.y + rect.height - indicator_h - 16.0;
 
-        // Background + text in ONE call via TextBackgroundSpan.
-        // Same pattern as TooltipSurface (tooltip_surface.rs:207-221).
-        // Background span renders BEFORE glyphs within the text pipeline.
-        // No z-order fight between separate rect and text passes.
+        // Submit the pill's text-native background with its glyphs in the existing
+        // overlay text pipeline, preserving their primitive/layer ownership.
         let accent = cx.theme.colors.accents.primary;
         let text_y = indicator_y + (indicator_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
         let text_color = Color::WHITE.with_alpha(alpha);
@@ -1853,43 +2080,49 @@ impl Widget for Console {
         });
     }
 
+    /// Returns `Console` for widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "Console"
     }
 }
 
 impl WidgetDowncast for Console {
+    /// Borrows the concrete container for checked immutable widget downcasting.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Borrows the concrete container for checked mutable widget downcasting.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
-// ─── Console Body (inner paint widget) ───────────────────
+// Entry layout/paint child; shares retained data but keeps its own caches.
 
+/// Retained entry layout/paint child sharing state with its [`Console`] container.
+///
+/// Obtain one through [`Console::create_body`]; ordinary typed composition mounts it
+/// inside the container's ScrollArea. It uses container-supplied viewport geometry
+/// and scroll synchronization for visible entries. SPEC-HAL-344's text/wrap caches
+/// retain shapes and segmentation; Paint also records measured wrap heights for a
+/// following Layout request rather than being a mutation-free pass.
 pub struct ConsoleBody {
-    id:                    WidgetInternalId,
-    pub(crate) state:      Rc<RefCell<ConsoleState>>,
-    /// SPEC-PM-016 (Console port): per-text shaped-run cache. Console's paint is
-    /// forced every frame in always-on hosts (e.g. the Showcase status bar), so
-    /// without this it re-wraps and re-shapes every visible entry each frame.
-    /// Keyed by the exact shaped text; reused across frames; entries untouched
-    /// since the previous frame are evicted via `shape_gen`. `RefCell` because
-    /// paint takes `&self`.
-    shape_cache:           RefCell<std::collections::HashMap<String, CachedConsoleRun>>,
-    /// SPEC-HAL-344: cached wrap segmentation for exact entry text at the active
-    /// width/font. Stores only wrapped segment geometry; GlyphRuns remain owned
-    /// by `shape_cache`.
-    wrap_cache:            RefCell<std::collections::HashMap<ConsoleWrapCacheKey, CachedWrappedConsoleLine>>,
-    /// Monotonic frame generation, bumped at the start of each paint and stamped
-    /// onto every cache entry touched that frame; drives eviction.
-    shape_gen:             Cell<u64>,
-    /// Font size the cached runs were shaped at. A change clears the cache.
-    shaped_font_size:      Cell<f32>,
-    /// Exact paint-time measurements need one following layout pass to update
-    /// ScrollArea's extent and the virtualization prefix sums.
+    // Shared entry/view state does not transfer mounted widget ownership.
+    id:               WidgetInternalId,
+    pub(crate) state: Rc<RefCell<ConsoleState>>,
+
+    // HAL344: exact-text shapes are trimmed before Paint; insertions may grow this cache.
+    shape_cache: RefCell<std::collections::HashMap<String, CachedConsoleRun>>,
+
+    // Wrap geometry keys include exact text/span boundaries, width and font bits.
+    wrap_cache: RefCell<std::collections::HashMap<ConsoleWrapCacheKey, CachedWrappedConsoleLine>>,
+
+    // Each Paint advances the use generation; font-size changes clear both caches.
+    shape_gen:        Cell<u64>,
+    shaped_font_size: Cell<f32>,
+
+    // Paint-time height corrections request one following Layout from body Update.
     height_layout_pending: Cell<bool>,
 }
 
@@ -1908,15 +2141,19 @@ impl ConsoleBody {
 }
 
 impl Widget for ConsoleBody {
+    /// Computes entry extents and the visible range from shared viewport/scroll state.
+    ///
+    /// Wrap uses current estimated/measured entry heights. HorizontalScroll uses fixed
+    /// row height and the largest measured width. The container supplies viewport height;
+    /// the body's unbounded content constraint is not the viewport.
     fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let mut state = self.state.borrow_mut();
         let viewport_width = constraints.max_width;
         let line_count = state.effective_line_count();
         let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
 
-        // viewport_h is written by Console::layout (container).
-        // Do NOT use constraints.max_height — ScrollArea passes unbounded.
-
+        // The container supplies viewport_h; ScrollArea's unbounded content height
+        // must not replace it.
         if is_wrap {
             state.compute_visible_range();
             let content_h = state.total_content_height();
@@ -1933,6 +2170,14 @@ impl Widget for ConsoleBody {
         }
     }
 
+    /// Paints visible entries from the active live window or review snapshot.
+    ///
+    /// Resolves current theme/level colors and stored bold/dim effects through the
+    /// existing text engine. HorizontalScroll draws span backgrounds; Wrap does not.
+    /// Font-size changes clear caches, shape entries are trimmed before painting and
+    /// wrap entries retain visible-generation use. Paint may add cache entries, update
+    /// measured wrap heights/pending Layout, or increase measured horizontal width;
+    /// it is not a pure/no-mutation pass.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let state = self.state.borrow();
         let row_h = state.config.row_height;
@@ -1940,20 +2185,22 @@ impl Widget for ConsoleBody {
         let pad_left = state.config.padding_left;
         let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
 
-        // SPEC-PM-016 / SPEC-HAL-344: bump the frame generation, clear shaped
-        // runs on font-size changes, and otherwise keep them until the hard LRU
-        // cap evicts oldest entries. Wrap segmentation remains visible-set scoped.
+        // Advance the Paint generation and apply current font-size invalidation.
+        // Shapes are trimmed before drawing; wrap segmentation retains recent use.
         let shape_gen = self.shape_gen.get().wrapping_add(1);
         self.shape_gen.set(shape_gen);
         let font_size_changed = (self.shaped_font_size.get() - font_size).abs() > f32::EPSILON;
+
         {
             let mut sc = self.shape_cache.borrow_mut();
             if font_size_changed {
                 sc.clear();
                 self.shaped_font_size.set(font_size);
             }
+
             trim_console_shape_cache(&mut sc);
         }
+
         {
             let mut wc = self.wrap_cache.borrow_mut();
             if font_size_changed {
@@ -1992,25 +2239,33 @@ impl Widget for ConsoleBody {
                     Some(snap) => snap.get(i).cloned(),
                     None => state.lines.get(i).cloned(),
                 };
+
                 if let Some(line) = line_ref {
                     let sel_range = state.text_selection.as_ref().and_then(|sel| {
+                        // Selection coverage excludes empty endpoints, then limits
+                        // contributing entries to the ordered endpoint range.
                         if sel.is_empty() {
                             return None;
                         }
+
                         let (s, e) = sel.ordered();
+
                         if i < s.entry_index || i > e.entry_index {
                             return None;
                         }
+
                         let sb = if i == s.entry_index { s.byte_offset } else { 0 };
                         let eb = if i == e.entry_index { e.byte_offset } else { usize::MAX };
+
                         Some((sb, eb))
                     });
                     vis_entries.push(VisEntry { index: i, line, sel_range });
                 }
             }
+
             drop(state);
 
-            // Paint with on-the-fly wrapping. Accumulate exact heights.
+            // Reuse cached wrap segmentation and accumulate exact visible entry heights.
             let mut entry_y = rect.y + first_y_offset_val;
             let mut measured_heights = Vec::with_capacity(vis_entries.len());
 
@@ -2020,6 +2275,7 @@ impl Widget for ConsoleBody {
                     let mut wc = self.wrap_cache.borrow_mut();
                     cached_wrapped_lines(&vis.line, available_width, font_size, cx.text_engine, &mut sc, &mut wc, shape_gen)
                 };
+
                 let exact_height = wrapped.len().max(1) as f32 * row_h;
                 measured_heights.push((vis.index, exact_height));
 
@@ -2036,6 +2292,7 @@ impl Widget for ConsoleBody {
                 let span_byte_starts: Vec<usize> = {
                     let mut offsets = Vec::new();
                     let mut cum = 0_usize;
+
                     for span in &vis.line.spans {
                         offsets.push(cum);
                         cum += span.text.len();
@@ -2052,9 +2309,13 @@ impl Widget for ConsoleBody {
                         let x = rect.x + pad_left + seg.x_offset;
 
                         let mut color = span.style.fg.unwrap_or(level_color);
+
+                        // Bold changes the resolved color, not the font variant.
                         if span.style.bold {
                             color = color.lighten(0.2);
                         }
+
+                        // Dim attenuates the resolved foreground alpha.
                         if span.style.dim {
                             color = color.with_alpha(color.a * 0.5);
                         }
@@ -2075,6 +2336,7 @@ impl Widget for ConsoleBody {
                                 let oe = sel_end.min(global_byte_end) - global_byte_start;
                                 let x0 = x_for_offset(&run, os);
                                 let x1 = x_for_offset(&run, oe);
+
                                 if (x1 - x0) > 0.01 {
                                     backgrounds.push(TextBackgroundSpan {
                                         x_offset: x0,
@@ -2084,6 +2346,7 @@ impl Widget for ConsoleBody {
                                         color:    sel_color,
                                     });
                                 }
+
                                 shaped_run = Some(run);
                             }
                         }
@@ -2104,16 +2367,19 @@ impl Widget for ConsoleBody {
 
             let mut state = self.state.borrow_mut();
             let mut changed = false;
+
             for (index, measured_height) in measured_heights {
                 if (state.row_heights.height_at(index) - measured_height).abs() > 0.01 {
                     state.row_heights.set_height(index, measured_height);
                     changed = true;
                 }
             }
+
             if changed {
                 state.wrap_height_correction_pending = true;
                 self.height_layout_pending.set(true);
             }
+
             return;
         }
 
@@ -2129,6 +2395,7 @@ impl Widget for ConsoleBody {
                 Some(snap) => snap.get(i),
                 None => state.lines.get(i),
             };
+
             if let Some(line) = line {
                 let y = rect.y + i as f32 * row_h;
                 let level_color = match line.level {
@@ -2139,16 +2406,23 @@ impl Widget for ConsoleBody {
                     Some(ConsoleLevel::Error) => Color::from_hex(0xE74C3C),
                     None => cx.theme.colors.typography.primary,
                 };
+
                 let sel_range = state.text_selection.as_ref().and_then(|sel| {
+                    // Selection coverage excludes empty endpoints, then limits
+                    // contributing entries to the ordered endpoint range.
                     if sel.is_empty() {
                         return None;
                     }
+
                     let (s, e) = sel.ordered();
+
                     if i < s.entry_index || i > e.entry_index {
                         return None;
                     }
+
                     let sb = if i == s.entry_index { s.byte_offset } else { 0 };
                     let eb = if i == e.entry_index { e.byte_offset } else { usize::MAX };
+
                     Some((sb, eb))
                 });
 
@@ -2157,9 +2431,13 @@ impl Widget for ConsoleBody {
 
                 for span in &line.spans {
                     let mut color = span.style.fg.unwrap_or(level_color);
+
+                    // Bold changes the resolved color, not the font variant.
                     if span.style.bold {
                         color = color.lighten(0.2);
                     }
+
+                    // Dim attenuates the resolved foreground alpha.
                     if span.style.dim {
                         color = color.with_alpha(color.a * 0.5);
                     }
@@ -2183,6 +2461,7 @@ impl Widget for ConsoleBody {
                             let oe = sel_end.min(span_byte_end) - span_byte_start;
                             let x0 = x_for_offset(&run, os);
                             let x1 = x_for_offset(&run, oe);
+
                             if (x1 - x0) > 0.01 {
                                 backgrounds.push(TextBackgroundSpan {
                                     x_offset: x0,
@@ -2207,11 +2486,13 @@ impl Widget for ConsoleBody {
                 }
 
                 let entry_width = x - rect.x;
+
                 if entry_width > tracked_max_w {
                     tracked_max_w = entry_width;
                 }
             }
         }
+
         drop(state);
 
         let mut state = self.state.borrow_mut();
@@ -2220,47 +2501,62 @@ impl Widget for ConsoleBody {
         }
     }
 
+    /// Copies a changed settled vertical offset and recomputes the visible range.
+    ///
+    /// Differences below the existing threshold return `false`; an applied change returns
+    /// `true` for the framework's scroll synchronization invalidation.
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let mut state = self.state.borrow_mut();
         if (state.scroll_y - scroll_y).abs() < 0.001 {
             return false;
         }
+
         state.scroll_y = scroll_y;
         state.compute_visible_range();
+
         true
     }
 
+    /// Consumes the paint-measurement pending flag and requests the following Layout.
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         if self.height_layout_pending.replace(false) {
             cx.invalidate_layout();
         }
     }
 
+    /// Reports whether measured wrap heights have a pending Layout request.
     fn needs_update(&self) -> bool {
         self.height_layout_pending.get()
     }
 
+    /// Selects Paint invalidation when scroll synchronization changes the visible range.
     fn scroll_sync_invalidation(&self) -> ScrollSyncInvalidation {
         ScrollSyncInvalidation::Paint
     }
 
+    /// Returns this body's stable internal widget identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Excludes the body itself from hit testing; the container handles console input.
     fn hit_testable(&self) -> bool {
         false
     }
 
+    /// Returns `ConsoleBody` for widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "ConsoleBody"
     }
 }
 
 impl WidgetDowncast for ConsoleBody {
+    /// Borrows the concrete body for checked immutable widget downcasting.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Borrows the concrete body for checked mutable widget downcasting.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
