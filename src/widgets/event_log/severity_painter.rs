@@ -1,4 +1,7 @@
-// SPEC-HAL-312 §8.1: Severity Column Rendering
+//! Read-only severity painting over the shared entry source.
+//!
+//! Cell backgrounds/text remain with the existing default painter; mounted
+//! detail TextBlock children paint their own content under the expansion owner.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -19,13 +22,12 @@ use super::{
     types::EventLogLevel,
 };
 
-/// Paints all EventLog cells.
+/// Read-only severity decoration and default text-cell delegation for EventLog.
 ///
-/// SPEC-HAL-312 §8.1: Severity column renders a colored indicator.
-/// Other columns delegate to DefaultCellPainter.
-/// SPEC-HAL-313: paint_expansion renders a vertical severity band
-/// in the expansion region.
-/// FORBID-312A-PAINT-TIME-STATE: Only reads from the source — never mutates.
+/// Paints a fixed-palette square in the configured severity column and delegates
+/// the configured timestamp/source/message columns to DefaultCellPainter. Unknown
+/// columns are ignored. The expansion callback adds only the severity band;
+/// the mounted TextBlock child paints detail content.
 pub struct EventLogCellPainter {
     severity_column:  ColumnId,
     timestamp_column: ColumnId,
@@ -36,6 +38,10 @@ pub struct EventLogCellPainter {
 }
 
 impl EventLogCellPainter {
+    /// Stores the provided column IDs and shared source without validating them.
+    ///
+    /// Cell queries use generated RowIds. The painter reads source severity and leaves
+    /// entry mutation, expansion state and input to their existing owners.
     pub fn new(
         severity_column: ColumnId,
         timestamp_column: ColumnId,
@@ -60,12 +66,11 @@ impl EventLogCellPainter {
             EventLogLevel::Info => Color::from_hex(0x3498DB),     // blue
             EventLogLevel::Warning => Color::from_hex(0xF39C12),  // amber
             EventLogLevel::Error => Color::from_hex(0xE74C3C),    // red
-            EventLogLevel::Critical => Color::from_hex(0xE74C3C), // red (filled + bold in later phase)
+            EventLogLevel::Critical => Color::from_hex(0xE74C3C), // red
         }
     }
 
-    /// Indicator size (px) by severity level. Used by both paint_severity_indicator
-    /// and paint_expansion to keep the square and the vertical band the same width.
+    // Shared square/band width in logical coordinates, selected only by severity.
     fn indicator_size(level: EventLogLevel) -> f32 {
         match level {
             EventLogLevel::Trace | EventLogLevel::Debug | EventLogLevel::Info => 6.0,
@@ -74,18 +79,23 @@ impl EventLogCellPainter {
         }
     }
 
-    /// Paint the severity indicator (colored square) centered in the given rect.
+    // Centre the existing fixed-size severity square within the supplied cell.
     fn paint_severity_indicator(&self, cx: &mut PaintContext, rect: RectF, level: EventLogLevel) {
         let color = Self::level_color(level);
         let cx_center = rect.x + rect.width / 2.0;
         let cy_center = rect.y + rect.height / 2.0;
         let size = Self::indicator_size(level);
         let indicator = RectF::new(cx_center - size / 2.0, cy_center - size / 2.0, size, size);
+
         cx.scene.push_rect(indicator, color, 3, None);
     }
 }
 
 impl CellPainter for EventLogCellPainter {
+    /// Looks up current severity for a square, or delegates one of the three text columns.
+    ///
+    /// Drops its source borrow before default text painting. Unknown columns and
+    /// severity rows without a current entry add no severity primitive.
     fn paint_cell(
         &self,
         cx: &mut PaintContext,
@@ -106,22 +116,29 @@ impl CellPainter for EventLogCellPainter {
                 self.paint_severity_indicator(cx, rect, level);
             }
         } else if column_id == self.timestamp_column || column_id == self.source_column || column_id == self.message_column {
+            // Release the read-only source borrow before delegated text painting.
             drop(source);
             self.default
                 .paint_cell(cx, rect, row_id, column_id, value, shaped, selected, font_size, text_padding);
         }
     }
 
+    /// Paints only the vertical severity band in the configured severity column.
+    ///
+    /// Uses the same fixed color/indicator width as the row square. Does not paint
+    /// expanded detail text or mutate entry/expansion state.
     fn paint_expansion(&self, cx: &mut PaintContext, rect: RectF, row_id: RowId, column_id: ColumnId) {
         // Severity column: paint a vertical colored band spanning the expansion height.
         if column_id == self.severity_column {
             let source = self.source.borrow();
+
             if let Some(level) = source.level_for_row(row_id) {
                 let color = Self::level_color(level);
                 // Match indicator width from paint_severity_indicator, centered in column.
                 let size = Self::indicator_size(level);
                 let cx_center = rect.x + rect.width / 2.0;
                 let band = RectF::new(cx_center - size / 2.0, rect.y, size, rect.height);
+
                 cx.scene.push_rect(band, color, 5, None);
             }
         }
