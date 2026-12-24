@@ -1,74 +1,73 @@
-// =============================================================================
-// Tree Model: Substrate + Interaction Semantics
-// =============================================================================
-//
-// Minimal Tree model layer. Owns TreeSubstrate, focus state, and navigation
-// semantics (up/down/left/right). Exposes a stable projection interface.
-//
-// No UI. No rendering. No geometry. Only semantic engine.
-// =============================================================================
+//! Logical single-focus navigation over an owned tree substrate.
+//!
+//! The adapter supplies topology and stable identities; [`Tree`] owns one
+//! logical focus value and delegates expansion/projection to [`TreeSubstrate`].
+//! This model does not own Widget/native focus, selection, geometry or routing.
+//! Adapter mutation requires explicit revision reconciliation.
 
 use super::{
     tree_substrate::TreeSubstrate,
     tree_types::{ProjectedNode, TreeAdapter, TreeExpansionOp, TreeNodeId},
 };
 
-/// Tree model: substrate + focus + navigation.
+/// Owns a standalone substrate and one logical focused node, without a selection model.
 ///
-/// Single-focus only. No selection model.
+/// Focus moves use cached projection order; expansion and reconciliation rebuild
+/// or consult the substrate and revalidate focus. Pure focus navigation does not
+/// advance substrate revision. Adapter changes require explicit revision
+/// reconciliation; borrowing this model grants no Widget/native focus authority.
+///
+/// Supply a valid acyclic adapter forest. Hidden-focus recovery scans current
+/// adapter subtrees without a cycle cutoff rather than using stored parent links.
 pub struct Tree<A: TreeAdapter> {
     substrate: TreeSubstrate<A>,
     focused:   Option<TreeNodeId>,
 }
 
 impl<A: TreeAdapter> Tree<A> {
-    /// Create a new Tree with the given adapter.
-    /// If projection non-empty, focus first row. Else focus = None.
+    /// Builds an initially collapsed substrate and focuses its first projected root, or `None` when empty.
     pub fn new(adapter: A) -> Self {
         let substrate = TreeSubstrate::new(adapter);
         let focused = substrate.projection().first().map(|p| p.node_id);
         Self { substrate, focused }
     }
 
-    // =========================================================================
-    // Projection Access
-    // =========================================================================
+    // Cached projection and logical focus queries.
 
-    /// Current linear projection of visible nodes.
+    /// Borrows the cached visible preorder projection; it does not refresh adapter changes.
     pub fn projection(&self) -> &[ProjectedNode] {
         self.substrate.projection()
     }
 
-    /// Current substrate revision.
+    /// Returns the substrate rebuild revision, initially `1`; pure focus moves do not advance it.
     pub fn revision(&self) -> u64 {
         self.substrate.revision()
     }
 
-    /// Currently focused node, if any.
+    /// Copies the logical focused node, without native or Widget focus effects.
     pub fn focused(&self) -> Option<TreeNodeId> {
         self.focused
     }
 
-    /// Row index of the currently focused node, if any.
+    /// Looks up the focused ID in the cached projection, returning `None` when no projected focus exists.
     pub fn focused_index(&self) -> Option<usize> {
         self.focused.and_then(|id| self.substrate.row_index(id))
     }
 
-    // =========================================================================
-    // Navigation API
-    // =========================================================================
+    // Logical navigation uses cached rows and current adapter hints.
 
-    /// Move focus to previous visible row.
+    /// Moves logical focus to the previous visible row when one exists, without wrapping or rebuilding.
     pub fn move_up(&mut self) {
         if let Some(idx) = self.focused_index() {
             if idx > 0 {
                 self.focused = Some(self.substrate.projection()[idx - 1].node_id);
             }
         }
+
         debug_assert!(self.verify_focus_invariant());
     }
 
-    /// Move focus to next visible row.
+    /// Moves logical focus to the next visible row when one exists, without wrapping or rebuilding.
     pub fn move_down(&mut self) {
         if let Some(idx) = self.focused_index() {
             let proj = self.substrate.projection();
@@ -76,20 +75,22 @@ impl<A: TreeAdapter> Tree<A> {
                 self.focused = Some(proj[idx + 1].node_id);
             }
         }
+
         debug_assert!(self.verify_focus_invariant());
     }
 
-    /// Right: if focused has children and is collapsed → expand.
-    /// Else if expanded → move to first child (index + 1).
+    /// For a focused node whose adapter reports children, expands it if collapsed or advances to the next visible row if already expanded.
+    ///
+    /// For a valid forest with consistent hints that row is the first child. Only the expansion path rebuilds the substrate.
     pub fn move_right(&mut self) {
         if let Some(id) = self.focused {
             if self.substrate.adapter().has_children(id) {
                 if !self.substrate.is_expanded(id) {
-                    // Collapsed with children → expand.
+                    // Expand before repairing logical focus.
                     self.substrate.apply_expansion(TreeExpansionOp::Expand(id));
                     self.revalidate_focus();
                 } else {
-                    // Expanded → move to first child (next row in projection).
+                    // An expanded node advances to the next visible row.
                     if let Some(idx) = self.substrate.row_index(id) {
                         let proj = self.substrate.projection();
                         if idx + 1 < proj.len() {
@@ -99,103 +100,101 @@ impl<A: TreeAdapter> Tree<A> {
                 }
             }
         }
+
         debug_assert!(self.verify_focus_invariant());
     }
 
-    /// Left: if focused is expanded → collapse.
-    /// Else → move focus to parent (walk backward by depth).
+    /// Collapses an expanded focused node; otherwise finds its projected parent by scanning backward for depth minus one.
+    ///
+    /// Pure parent-focus movement does not rebuild the substrate.
     pub fn move_left(&mut self) {
         if let Some(id) = self.focused {
             if self.substrate.is_expanded(id) {
-                // Expanded → collapse.
+                // Collapse before repairing logical focus.
                 self.substrate.apply_expansion(TreeExpansionOp::Collapse(id));
                 self.revalidate_focus();
             } else {
-                // Not expanded → move to parent.
+                // Parent lookup uses cached preorder depth.
                 if let Some(parent) = self.find_parent(id) {
                     self.focused = Some(parent);
                 }
             }
         }
+
         debug_assert!(self.verify_focus_invariant());
     }
 
-    /// Expand a specific node.
+    /// Requests target expansion, rebuilds even for a logical no-op and revalidates focus.
     pub fn expand(&mut self, id: TreeNodeId) {
         self.substrate.apply_expansion(TreeExpansionOp::Expand(id));
         self.revalidate_focus();
     }
 
-    /// Collapse a specific node.
+    /// Removes target expansion while preserving descendant memberships, then rebuilds and revalidates focus.
     pub fn collapse(&mut self, id: TreeNodeId) {
         self.substrate.apply_expansion(TreeExpansionOp::Collapse(id));
         self.revalidate_focus();
     }
 
-    /// Toggle expansion of a specific node.
+    /// Toggles target membership using the current expandability hint, then rebuilds and revalidates focus.
     pub fn toggle(&mut self, id: TreeNodeId) {
         self.substrate.apply_expansion(TreeExpansionOp::Toggle(id));
         self.revalidate_focus();
     }
 
-    /// Expand node and all descendants.
+    /// Expands expandable nodes in the target subtree, rebuilds and revalidates focus.
     pub fn expand_all(&mut self, id: TreeNodeId) {
         self.substrate.apply_expansion(TreeExpansionOp::ExpandAll(id));
         self.revalidate_focus();
     }
 
-    /// Collapse node and all descendants.
+    /// Removes target and descendant expansion, rebuilds and revalidates focus.
     pub fn collapse_all(&mut self, id: TreeNodeId) {
         self.substrate.apply_expansion(TreeExpansionOp::CollapseAll(id));
         self.revalidate_focus();
     }
 
-    // =========================================================================
-    // Adapter Reconciliation
-    // =========================================================================
+    // Reconcile adapter changes before repairing logical focus.
 
-    /// Reconcile with adapter revision changes, then revalidate focus.
+    /// Reconciles an unequal adapter revision, then always revalidates logical focus.
+    ///
+    /// An equal raw adapter revision skips substrate rebuilding; monotonicity remains the adapter's obligation.
     pub fn reconcile(&mut self) {
         self.substrate.reconcile_adapter_revision();
         self.revalidate_focus();
     }
 
-    // =========================================================================
-    // Adapter Access
-    // =========================================================================
+    // Adapter mutation is explicit; cached queries do not refresh it.
 
-    /// Immutable access to the adapter.
+    /// Borrows the adapter without reconciling its topology or revision.
     pub fn adapter(&self) -> &A {
         self.substrate.adapter()
     }
 
-    /// Mutable access to the adapter.
+    /// Mutably borrows the adapter without automatic refresh or invalidation.
+    ///
+    /// Advance its revision for topology/order changes and call [`Self::reconcile`] explicitly before relying on refreshed rows.
     pub fn adapter_mut(&mut self) -> &mut A {
         self.substrate.adapter_mut()
     }
 
-    /// O(1) row index lookup for a node. None if not in projection.
+    /// Looks up an ID in the cached row map, returning `None` when absent; this is not a current adapter-liveness check.
     pub fn row_index(&self, node: TreeNodeId) -> Option<usize> {
         self.substrate.row_index(node)
     }
 
-    /// Check if a node is expanded.
+    /// Reports stored expansion membership, including memberships hidden under collapsed ancestors.
     pub fn is_expanded(&self, id: TreeNodeId) -> bool {
         self.substrate.is_expanded(id)
     }
 
-    // =========================================================================
-    // Private: Focus Revalidation
-    // =========================================================================
+    // Logical focus repair and topology lookup.
 
-    /// Revalidate focus after any mutation.
-    ///
-    /// If focused node no longer in projection:
-    /// - Move focus to nearest visible ancestor.
-    /// - If none → clamp to first visible.
-    /// - If projection empty → focus = None.
+    // Repair cached visibility using current adapter ancestry when focus becomes hidden.
     fn revalidate_focus(&mut self) {
         let proj = self.substrate.projection();
+
+        // An empty projection has no logical focus.
         if proj.is_empty() {
             self.focused = None;
             return;
@@ -203,22 +202,22 @@ impl<A: TreeAdapter> Tree<A> {
 
         match self.focused {
             None => {
-                // Projection non-empty but no focus → force to first visible.
+                // Nonempty rows need an initial logical focus.
                 self.focused = Some(proj[0].node_id);
             }
             Some(id) => {
-                // Still in projection → nothing to do.
+                // A still-visible focused ID is retained.
                 if self.substrate.row_index(id).is_some() {
                     return;
                 }
 
-                // Not in projection → find nearest visible ancestor.
+                // Prefer the deepest currently visible ancestor.
                 if let Some(ancestor) = self.find_nearest_visible_ancestor(id) {
                     self.focused = Some(ancestor);
                     return;
                 }
 
-                // No ancestor found → clamp to first visible.
+                // Otherwise fall back to the first visible row.
                 self.focused = Some(proj[0].node_id);
             }
         }
@@ -226,39 +225,33 @@ impl<A: TreeAdapter> Tree<A> {
         debug_assert!(self.verify_focus_invariant());
     }
 
-    /// Find parent of a node using projection depth logic.
-    /// Walk backward from node's row until depth == current_depth - 1.
+    // Find the preceding depth level by scanning cached preorder, without parent pointers.
     fn find_parent(&self, node: TreeNodeId) -> Option<TreeNodeId> {
         let idx = self.substrate.row_index(node)?;
         let proj = self.substrate.projection();
         let current_depth = proj[idx].depth;
+
         if current_depth == 0 {
             return None; // Root node has no parent.
         }
+
         let target_depth = current_depth - 1;
+
         // Walk backward.
         for i in (0..idx).rev() {
             if proj[i].depth == target_depth {
                 return Some(proj[i].node_id);
             }
         }
+
         None
     }
 
-    /// Find the nearest visible ancestor of a node that's no longer in projection.
-    /// Uses the adapter to walk the parent chain.
+    // Find the deepest projected ancestor by scanning its current adapter subtree.
     fn find_nearest_visible_ancestor(&self, node: TreeNodeId) -> Option<TreeNodeId> {
-        // Walk adapter parent chain by checking all projected nodes.
-        // Since we don't store parent pointers, use brute force:
-        // find which projected node is the ancestor of `node` at the
-        // deepest level.
-        //
-        // Strategy: check if any node in projection is a parent of `node`
-        // in the adapter topology. Walk from roots down and find the deepest
-        // ancestor that contains `node` in its subtree.
         let proj = self.substrate.projection();
 
-        // Build set of projected node IDs for fast lookup.
+        // Equal depths keep the first candidate in projection order.
         let mut best: Option<(usize, TreeNodeId)> = None; // (depth, node_id)
 
         for p in proj {
@@ -274,30 +267,33 @@ impl<A: TreeAdapter> Tree<A> {
         best.map(|(_, id)| id)
     }
 
-    /// Check if `ancestor` is an ancestor of `descendant` in the adapter topology.
-    /// Iterative DFS from ancestor looking for descendant.
+    // Uncapped iterative DFS relies on the adapter's acyclic-forest obligation.
     fn is_ancestor_of(&self, ancestor: TreeNodeId, descendant: TreeNodeId) -> bool {
         let adapter = self.substrate.adapter();
         let mut stack = vec![ancestor];
+
         while let Some(node) = stack.pop() {
             for &child in adapter.children(node) {
                 if child == descendant {
                     return true;
                 }
+
                 stack.push(child);
             }
         }
+
         false
     }
 
-    /// Debug-only focus invariant check.
-    /// R5: If projection non-empty, focused must be Some and in projection.
-    ///     If projection empty, focused must be None.
+    // Debug validation checks only the cached projection/focus relationship.
     fn verify_focus_invariant(&self) -> bool {
         let proj = self.substrate.projection();
+
         if proj.is_empty() {
             return self.focused.is_none();
         }
+
+        // A nonempty projection requires projected logical focus.
         match self.focused {
             None => false, // Forbidden: projection non-empty requires focus.
             Some(id) => self.substrate.row_index(id).is_some(),

@@ -1,51 +1,45 @@
-// =============================================================================
-// SPEC-HAL-251: TreeSubstrate State Model & Projection Law
-// SPEC-HAL-254: TreeSubstrate Internal State Structure & Storage Layout
-// =============================================================================
-//
-// Hierarchical projection engine. Projects a tree-structured dataset into
-// a flat, deterministic, virtualizable row stream.
-//
-// Full rebuild on every structural mutation. No incremental diffing.
-// No UI. No rendering. No geometry. Only substrate state.
-// =============================================================================
+//! Explicit expansion state and cached preorder projection over an owned adapter.
+//!
+//! HAL251 and HAL254 describe this family. [`TreeSubstrate`] rebuilds visible
+//! rows and their index, then prunes expansion against full adapter reachability.
+//! Topology, identity and ordering remain adapter obligations; callers explicitly
+//! reconcile revision changes. This model performs no UI or rendering work.
 
 use std::collections::{HashMap, HashSet};
 
 use super::tree_types::{ProjectedNode, TreeAdapter, TreeExpansionOp, TreeNodeId};
 
-/// Hierarchical projection engine.
+/// Owns an adapter, explicit expansion membership, cached preorder rows and a row index.
 ///
-/// SPEC-HAL-254 §3: Canonical stored state. Stores expansion state and
-/// visible linear projection. Does NOT store topology, geometry, UI state,
-/// selection, or focus. Separation of concerns is absolute.
+/// Each rebuild projects explicit roots at depth zero, descends only through
+/// expanded nodes and separately scans all reachable adapter topology to prune
+/// unreachable memberships, including collapsed branches. Initial construction
+/// finishes at revision `1`; every expansion request rebuilds even for a logical
+/// no-op. Revisions use ordinary integer increments, not an observer or clock.
+///
+/// The adapter must supply a valid acyclic forest with stable unique IDs and
+/// consistent hints. Visible traversal has no cycle cutoff; expanded depth beyond
+/// `u16` panics, and debug checks verify row uniqueness/index consistency. This
+/// is not a universal cycle, depth or panic-safety guarantee.
 pub struct TreeSubstrate<A: TreeAdapter> {
     adapter: A,
 
-    /// Expanded node set.
-    /// Node ∈ expanded ⇒ children are visible in projection.
-    /// SPEC-HAL-254 §5: If node not in set ⇒ collapsed.
+    // Membership can survive under collapsed ancestors.
     expanded: HashSet<TreeNodeId>,
 
-    /// Linear visible projection (depth-first pre-order).
-    /// SPEC-HAL-254 §6: Index in vector = row index for virtualization.
+    // Cached preorder and row map are rebuilt together.
     projection: Vec<ProjectedNode>,
+    row_index:  HashMap<TreeNodeId, usize>,
 
-    /// O(1) row lookup by node ID.
-    /// SPEC-HAL-254 §7: projection[row_index[node]].node_id == node
-    row_index: HashMap<TreeNodeId, usize>,
-
-    /// Revision counter. Increments on every rebuild.
-    /// SPEC-HAL-254 §8: Every structural mutation increments revision.
-    revision: u64,
-
-    /// Last seen adapter revision for reconciliation.
+    // Rebuild count and last explicitly reconciled adapter revision.
+    revision:         u64,
     adapter_revision: u64,
 }
 
 impl<A: TreeAdapter> TreeSubstrate<A> {
-    /// Create a new TreeSubstrate with the given adapter.
-    /// Performs initial projection rebuild.
+    /// Takes ownership of the adapter, remembers its revision and performs the initial rebuild.
+    ///
+    /// Expansion starts empty; the cached projection contains the supplied roots at depth zero and substrate revision becomes `1`.
     pub fn new(adapter: A) -> Self {
         let adapter_rev = adapter.revision();
         let mut s = Self {
@@ -56,21 +50,25 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
             revision: 0,
             adapter_revision: adapter_rev,
         };
+
         s.rebuild();
+
         s
     }
 
-    /// Current linear projection of visible nodes.
+    /// Borrows cached visible preorder rows, without automatic adapter reconciliation.
     pub fn projection(&self) -> &[ProjectedNode] {
         &self.projection
     }
 
-    /// O(1) row index lookup for a node.
+    /// Looks up an ID in the cached row map, returning `None` when absent.
     pub fn row_index(&self, node: TreeNodeId) -> Option<usize> {
         self.row_index.get(&node).copied()
     }
 
-    /// Check if a node is in the expanded set.
+    /// Reports stored set membership, which can remain hidden under a collapsed ancestor.
+    ///
+    /// Reachable entries that became non-expandable are removed by explicit changed-revision reconciliation.
     pub fn is_expanded(&self, node: TreeNodeId) -> bool {
         self.expanded.contains(&node)
     }
@@ -81,21 +79,28 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
         self.expanded.clone()
     }
 
-    /// Apply an expansion operation.
+    /// Applies the requested membership operation and always performs a full rebuild.
     ///
-    /// SPEC-HAL-254 §11: Mutate expanded, validate, rebuild.
-    /// No incremental projection diffing allowed.
+    /// Collapse removes only the target, preserving descendant memberships; CollapseAll
+    /// removes the traversed subtree. Even leaf, unknown or otherwise ineffective
+    /// requests advance rebuild revision. Reachability pruning alone does not remove
+    /// reachable entries that became non-expandable.
+    ///
+    /// # Panics
+    ///
+    /// Panics if expanded traversal exceeds `u16` depth or debug row/index checks fail.
+    /// Invalid cyclic adapter input can fail to terminate; no topology validation or
+    /// transactional panic isolation is added.
     pub fn apply_expansion(&mut self, op: TreeExpansionOp) {
         match op {
             TreeExpansionOp::Expand(id) => {
-                // INV-TREE-STATE-001: Only expandable nodes (has_children).
+                // INV-TREE-STATE-001: insertion requires the current expandable hint.
                 if self.adapter.has_children(id) {
                     self.expanded.insert(id);
                 }
             }
             TreeExpansionOp::Collapse(id) => {
-                // SPEC-HAL-254 §12: Remove from expanded, do NOT remove descendants.
-                // Preserves subtree expansion state for re-expand.
+                // Retain descendant expansion for later re-expansion of this target.
                 self.expanded.remove(&id);
             }
             TreeExpansionOp::Toggle(id) => {
@@ -108,23 +113,27 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
             TreeExpansionOp::ExpandAll(id) => self.expand_all(id),
             TreeExpansionOp::CollapseAll(id) => self.collapse_all(id),
         }
+
+        // Every request rebuilds, even when membership did not change.
         self.rebuild();
     }
 
-    /// Reconcile with adapter revision changes.
+    /// Reconciles any unequal raw adapter revision and rebuilds.
     ///
-    /// SPEC-HAL-254 §13: If adapter revision changed, remove stale
-    /// expansion entries (non-existent or non-expandable nodes) and
-    /// rebuild projection. Must never panic on stale entries.
+    /// Equal revision returns immediately. Otherwise remembers the new value, scans
+    /// full reachability and retains only reachable, currently expandable entries
+    /// before rebuilding. Monotonicity is required from the adapter but not checked;
+    /// this performs no automatic observation or panic isolation.
     pub fn reconcile_adapter_revision(&mut self) {
         let current_rev = self.adapter.revision();
+
         if current_rev == self.adapter_revision {
             return;
         }
+
         self.adapter_revision = current_rev;
 
-        // INV-TREE-STATE-001: Every node in expanded must be reachable and expandable.
-        // Compute full reachability from roots via adapter topology.
+        // Full reachability visits children independently of stored expansion.
         let adapter = &self.adapter;
         let mut reachable = HashSet::new();
         let mut stack: Vec<TreeNodeId> = adapter.roots().to_vec();
@@ -135,44 +144,39 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
                 }
             }
         }
-        // Node must be reachable from roots AND expandable.
+
+        // INV-TREE-STATE-001: reconcile reachability and current expandability.
         self.expanded.retain(|&id| reachable.contains(&id) && adapter.has_children(id));
 
         self.rebuild();
     }
 
-    /// Current substrate revision.
+    /// Copies the rebuild counter, incremented even for expansion no-ops; it is not an adapter revision or freshness credential.
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
-    /// Immutable access to the adapter.
+    /// Borrows the owned adapter without triggering reconciliation.
     pub fn adapter(&self) -> &A {
         &self.adapter
     }
 
-    /// Mutable access to the adapter.
+    /// Mutably borrows the adapter without refreshing projection, expansion or row cache.
+    ///
+    /// Topology/order changes must advance adapter revision and be followed by explicit [`Self::reconcile_adapter_revision`].
     pub fn adapter_mut(&mut self) -> &mut A {
         &mut self.adapter
     }
 
-    // =========================================================================
-    // Private: Rebuild
-    // =========================================================================
+    // Cached rows, full-topology pruning and local validation.
 
-    /// Full projection rebuild.
-    ///
-    /// SPEC-HAL-254 §9.2: Clear projection, clear row_index, traverse
-    /// depth-first pre-order, rebuild row_index, increment revision.
-    ///
-    /// Iterative to avoid stack overflow on deep trees (SPEC-HAL-251 Case G).
+    // Rebuild visible preorder, then scan full topology for membership pruning.
+    // Heap traversal does not validate cycles or remove the u16 depth limit.
     fn rebuild(&mut self) {
         self.projection.clear();
         self.row_index.clear();
 
-        // Iterative depth-first pre-order traversal.
-        // Stack elements: (node, depth).
-        // Push roots in reverse so first root is processed first.
+        // Reverse-push explicit roots to preserve adapter order at depth zero.
         let roots: Vec<TreeNodeId> = self.adapter.roots().to_vec();
         let mut stack: Vec<(TreeNodeId, u16)> = Vec::with_capacity(roots.len());
         for &root in roots.iter().rev() {
@@ -194,9 +198,8 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
             }
         }
 
-        // Reachability pruning: Expanded ⊆ ReachableNodes.
-        // Walk full adapter topology (all children, regardless of expansion)
-        // to find every node reachable from roots. Prune expanded set.
+        // Prune expansion against all reachable topology, not just visible rows.
+        // This pass has a visited set; visible traversal above does not.
         let mut reachable = HashSet::with_capacity(self.projection.len());
         let mut reach_stack: Vec<TreeNodeId> = self.adapter.roots().to_vec();
         while let Some(node) = reach_stack.pop() {
@@ -206,6 +209,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
                 }
             }
         }
+
         self.expanded.retain(|id| reachable.contains(id));
 
         self.revision += 1;
@@ -213,10 +217,10 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
         debug_assert!(self.verify_invariants());
     }
 
-    /// Iterative expand-all: expand node and all descendants.
-    /// SPEC-HAL-253 §5: INV-EXP-003 — O(size_of_subtree).
+    // Expand along current child hints; valid acyclic adapter topology is required.
     fn expand_all(&mut self, root: TreeNodeId) {
         let mut stack = vec![root];
+
         while let Some(node) = stack.pop() {
             if self.adapter.has_children(node) {
                 self.expanded.insert(node);
@@ -227,10 +231,10 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
         }
     }
 
-    /// Iterative collapse-all: collapse node and all descendants.
-    /// SPEC-HAL-253 §5: INV-EXP-003 — O(size_of_subtree).
+    // Remove descendant memberships using topology, independently of child hints.
     fn collapse_all(&mut self, root: TreeNodeId) {
         let mut stack = vec![root];
+
         while let Some(node) = stack.pop() {
             self.expanded.remove(&node);
             for &child in self.adapter.children(node) {
@@ -239,7 +243,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
         }
     }
 
-    /// Verify structural invariants (debug builds only).
+    // Debug-only checks over cached row uniqueness and index consistency.
     fn verify_invariants(&self) -> bool {
         // INV-TREE-STATE-002: No duplicate node IDs in projection.
         let mut seen = HashSet::with_capacity(self.projection.len());
