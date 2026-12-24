@@ -1,6 +1,6 @@
-// =============================================================================
-// ListViewCore: shared ListView state
-// =============================================================================
+// Shared ListView value host for provider projection, reducer selection and
+// retained cell mechanics. Facade/body/footer retain their existing phase,
+// input, mounting and invalidation responsibilities.
 
 use std::{
     cell::{Cell as StdCell, Ref},
@@ -50,6 +50,8 @@ use crate::{
 
 use super::cell_painter::{CellPainter, DefaultCellPainter};
 
+// Geometry/configuration stamp for the existing Choice window reuse path;
+// it qualifies this cache's basis, not global provider freshness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChoiceWindowBasis {
     order:       OrderRevision,
@@ -62,45 +64,54 @@ pub(crate) struct ChoiceWindowBasis {
     item_height: u32,
 }
 
-// =============================================================================
-// Resize State Machine (SPEC-HAL-192)
-// =============================================================================
-
-/// Column resize state machine state.
+/// Stored separator-resize state driven by the ListView facade.
+///
+/// Carries current delta baselines and the original cancellation width.
+/// These values do not themselves acquire pointer capture, change column
+/// geometry or invalidate a widget tree.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ResizeState {
-    /// No resize in progress.
+    /// No separator resize is armed.
     Idle,
-    /// PointerDown detected on separator, waiting for first move.
+    /// Separator press recorded, awaiting the first admitted movement.
     Armed {
-        /// Column whose trailing separator is being dragged.
-        column_id:      ColumnId,
-        /// Global X coordinate for the active drag baseline.
-        start_x:        f32,
-        /// Column width for the active drag baseline.
-        initial_width:  f32,
-        /// Original column width at arm, used for cancellation rollback.
+        /// Column whose trailing separator owns the resize gesture.
+        column_id: ColumnId,
+
+        /// Current global logical X baseline for width deltas.
+        start_x: f32,
+
+        /// Width at the current pointer baseline; clamping can reset this baseline.
+        initial_width: f32,
+
+        /// Original width saved at arming for cancellation through the width authority.
         rollback_width: f32,
     },
-    /// Active resize drag with pointer capture.
+    /// Active resize; the facade owns pointer-capture requests and width updates.
     Dragging {
-        /// Column whose trailing separator is being dragged.
-        column_id:      ColumnId,
-        /// Global X coordinate for the active drag baseline.
-        start_x:        f32,
-        /// Column width for the active drag baseline.
-        initial_width:  f32,
-        /// Original column width at arm, used for cancellation rollback.
+        /// Column whose trailing separator owns the resize gesture.
+        column_id: ColumnId,
+
+        /// Current global logical X baseline for width deltas.
+        start_x: f32,
+
+        /// Width at the current pointer baseline; clamping can reset this baseline.
+        initial_width: f32,
+
+        /// Original width saved at arming for cancellation through the width authority.
         rollback_width: f32,
     },
 }
 
 impl Default for ResizeState {
+    /// Returns the idle resize state.
     fn default() -> Self {
         Self::Idle
     }
 }
 
+// Selection's ephemeral order oracle uses legacy IDs or ready provider lookups.
+// An accepted range must make each required key available to key_at.
 struct ListViewSelectionIndex<'a, S: DataSource> {
     row_ids:   &'a [RowId],
     adapter:   &'a DataAdapter<S>,
@@ -112,6 +123,7 @@ impl<S: DataSource> OrderedIndex<RowId> for ListViewSelectionIndex<'_, S> {
         self.row_count
     }
 
+    // Fail on a missing accepted member instead of inventing a row identity.
     fn key_at(&self, index: usize) -> RowId {
         if !self.row_ids.is_empty() {
             return self.row_ids[index];
@@ -126,6 +138,7 @@ impl<S: DataSource> OrderedIndex<RowId> for ListViewSelectionIndex<'_, S> {
         if !self.row_ids.is_empty() {
             return self.row_ids.iter().position(|row_id| *row_id == key);
         }
+
         match self.adapter.locate_row(key) {
             ValueState::Ready(index) => index,
             _ => None,
@@ -133,131 +146,196 @@ impl<S: DataSource> OrderedIndex<RowId> for ListViewSelectionIndex<'_, S> {
     }
 }
 
-/// Core state shared between ListView and ListViewBody.
+/// Shared retained state for the ListView facade, body and footer.
+///
+/// HAL-192/HAL-193 describe the closed composite; HAL-347 separates row
+/// observation from activation and HAL-353 assigns provider order ownership.
+///
+/// Holds one cell/hierarchical substrate, the provider adapter and the existing
+/// ordered-selection state. Provider identities/order, row-axis focus,
+/// selection, activation and contextual targets remain separate authorities.
+///
+/// Public fields expose existing storage, not permission to bypass its owning
+/// phase, borrow or lifecycle. Direct mutations do not automatically invalidate
+/// a widget tree or invoke consumer callbacks. Coordinate related settings
+/// through their owning methods and release shared guards before framework work.
+///
+/// Range selection requires ready current-order members for every accepted
+/// index; the internal order oracle can panic when one is unavailable. Extent
+/// counts and row-height queries describe current geometry, not necessarily
+/// exact provider cardinality or viewport-bounded total memory/work.
 pub struct ListViewCore<S: DataSource> {
-    /// Cell mechanics substrate. HTS inside CMS owns geometry, rows, columns, and expansion.
+    /// Shared cell-mechanics substrate containing the authoritative hierarchical
+    /// geometry, columns, rows and expansion state.
     pub cms: CellMechanicsSubstrate,
 
-    /// Data adapter (SPEC-HAL-188 integration seam).
+    /// The data-contract adapter for the supplied provider.
+    ///
+    /// Provider order, values and capabilities remain with this owner; writable
+    /// access does not grant framework event or layout authority.
     pub adapter: DataAdapter<S>,
 
-    /// Column titles (presentation layer, keyed by ColumnId).
+    /// Owned display titles keyed by column identity.
     pub column_titles: HashMap<ColumnId, String>,
 
-    /// Item height (uniform collapsed strip height).
+    /// Raw uniform collapsed-strip height used by navigation and geometry.
+    ///
+    /// Initialized to 24 units; writing this field alone does not update the stored
+    /// row-height oracle or invalidate layout.
     pub item_height: f32,
 
-    /// Row IDs for index-to-RowId mapping.
-    /// Empty for canonical windowed providers.
-    row_ids: Vec<RowId>,
-
-    /// Provider extent projected as the current scrollable row count.
-    row_count: usize,
-
-    /// ListView-owned row-height oracle mirrored into HTS.
+    // Legacy IDs are empty for windowed providers; count is an extent projection.
+    // The local height oracle is mirrored into HTS after updates.
+    row_ids:                           Vec<RowId>,
+    row_count:                         usize,
     row_heights:                       RowHeights,
     pub(crate) choice_source_revision: u64,
 
-    /// ListView-owned selection/focus state.
+    /// The existing reducer-owned row selection, anchor and row-axis focus.
+    ///
+    /// Direct access does not deliver facade callbacks or grant framework focus.
     pub selection: OrderedSelectionState<RowId>,
 
-    /// Origin for relative navigation after Escape clears live row focus.
+    // Continue relative navigation after Escape without restoring live focus.
     navigation_continuation: Option<RowId>,
+    focused_column:          Option<ColumnId>,
 
-    /// Focused column used when emitting cell-focus shaped intents.
-    focused_column: Option<ColumnId>,
-
-    /// Widget has keyboard focus.
+    /// Stored widget-focus presentation set by the facade's focus lifecycle.
+    ///
+    /// Writing it does not request or grant framework focus.
     pub focused: bool,
 
-    /// Requested scroll Y for focus reveal.
+    /// Pending logical scroll offset requested for row-focus reveal.
+    ///
+    /// The body/scroll owner consumes it through [`Self::take_requested_scroll_y`].
     pub requested_scroll_y: Option<f32>,
 
-    /// Selection mode.
+    // Mode used by direct navigation, distinct from raw intent_policy writes.
     selection_mode: SelectionMode,
 
-    /// Viewport height (cached for page size calculation).
+    /// Last body viewport height used for page navigation and reveal calculations.
     pub viewport_height: f32,
 
-    /// Currently hovered column separator.
+    /// Column whose separator currently carries the hover cue.
     pub hovered_separator: Option<ColumnId>,
 
-    /// Currently resizing column separator.
+    /// Column whose separator currently carries the active resize cue.
     pub active_resize_separator: Option<ColumnId>,
 
-    /// Body widget's TreeWidgetId for layout invalidation.
-    pub body_widget_id:                   Option<TreeWidgetId>,
+    /// Retained body identity used for precise existing layout/paint invalidation.
+    ///
+    /// This is not a mounted-node or lifetime validation result.
+    pub body_widget_id: Option<TreeWidgetId>,
+
+    // Facade Layout supplies concrete cell-edge membership and configured cues.
     pub(crate) cell_edge_declaration:     Option<crate::core::appearance::ListViewCellEdgeDeclaration>,
     pub(crate) leading_cell_edge_at_rest: bool,
     pub(crate) exterior_edges:            bool,
 
-    /// Horizontal scroll link for header/footer alignment with body scroll.
+    /// Shared horizontal offset used to align the header and footer with the body.
     pub horizontal_scroll_link: Option<HorizontalScrollLink>,
 
-    /// Horizontal scroll freeze flag for column resize.
+    /// Shared horizontal-freeze flag used during facade resize and reorder.
     pub horizontal_scroll_freeze: Option<Rc<StdCell<bool>>>,
 
-    /// Declarative intent policy for interaction interpretation.
+    /// Current declarative interpretation policy for row input.
+    ///
+    /// Use [`Self::set_intent_policy`] to synchronize its selection settings.
+    /// Writing this field directly performs no reducer synchronization.
     pub intent_policy: TabularIntentPolicy,
 
-    /// View ID for persistence. None = persistence disabled.
+    /// Optional view identifier used for preference scoping.
+    ///
+    /// A missing or empty value disables [`Self::view_config_key`].
     pub view_id: Option<String>,
 
-    /// App namespace for persistence scoping.
+    /// Optional namespace for preference scoping; absence uses `"default"`.
     pub app_namespace: Option<String>,
 
-    /// Persistence backend. None = persistence disabled.
+    /// Optional backend for view preferences.
+    ///
+    /// The backend defines persistence semantics, including durability. A store is
+    /// used only when the current preference key is available.
     pub config_store: Option<Box<dyn ViewConfigStore>>,
 
-    /// Baseline column configuration.
+    /// Column baseline captured for the configuration panel's reset operation.
     pub default_column_config: Option<ColumnConfigurationState>,
 
-    /// Whether the column config overlay is open.
+    /// Whether the facade's column-configuration panel is logically open.
     pub config_overlay_open: bool,
 
-    /// Column currently being drag-reordered.
+    /// Column currently lifted by the facade's active reorder gesture.
     pub dragged_column_id: Option<ColumnId>,
 
-    /// Visual X offsets for live column sliding during drag-reorder.
+    /// Current per-column slot positions used to paint sliding columns.
     pub drag_visual_offsets: Option<HashMap<ColumnId, f32>>,
 
-    /// Ghost column occlusion range in slot/content-space X coordinates.
+    /// Lifted column's occlusion interval in slot/content-space X coordinates.
     pub ghost_occlude_range: Option<(f32, f32)>,
 
-    /// Custom cell painter. Default = text rendering.
+    /// Painter for realized cell contents; initialized to [`DefaultCellPainter`].
+    ///
+    /// A custom painter must handle all columns or delegate ordinary cases.
     pub cell_painter: Box<dyn CellPainter>,
 
-    /// True after a consumer installs a custom cell painter.
+    /// Whether the owning configuration path installed a custom cell painter.
     pub custom_cell_painter: bool,
 
-    /// SPEC-HAL-167: Cached SPEC-HAL-188 cell values for custom painters.
+    // Inert projections refreshed together at the existing realization boundary.
     realized_cell_values:        HashMap<(u64, ColumnId), ValueState<CellValue>>,
     realized_date_presentations: HashMap<(u64, ColumnId), crate::engines::cell_source::DateTimeCellPresentation>,
     realized_readonly_dates:     HashSet<(u64, ColumnId)>,
     realized_row_presentations:  HashMap<u64, ListViewRowPresentation>,
 
-    /// Columns configured to mount inline ComboBox editors for string values.
+    /// Per-column `(label, value)` options for inline string ComboBox editors.
+    ///
+    /// The label is first; values are forwarded unchanged to resident construction.
     pub combo_box_options: HashMap<ColumnId, Vec<(String, String)>>,
 
-    /// Activation callback.
+    /// Optional callback receiving explicit policy-produced row activation.
+    ///
+    /// The facade's deferred callback bundle invokes it after core borrows end.
+    /// It is separate from selection/focus observation and grants no domain-action
+    /// permission; queue application work for a lawful deferred boundary.
     pub activation_callback: Option<Rc<dyn Fn(RowId)>>,
 
-    /// Row-axis focus callback.
+    /// Optional observer of committed row-axis focus changes.
+    ///
+    /// Receives `Option<RowId>` after dispatch releases internal borrows.
+    /// Installation or direct field mutation does not emit a notification.
     pub focused_row_callback: Option<Rc<dyn Fn(Option<RowId>)>>,
-    pub row_context_callback: Option<Rc<dyn Fn(RowId, crate::core::math::Point, &[RowId])>>,
-    pub context_row:          Option<RowId>,
 
-    /// Cached scale factor for physical pixel snapping.
+    /// Optional secondary-invocation callback with row, global logical point and target snapshot.
+    ///
+    /// The target slice is borrowed for the callback. Copy needed identities when
+    /// queuing deferred work; the decorative context row is not command scope.
+    pub row_context_callback: Option<Rc<dyn Fn(RowId, crate::core::math::Point, &[RowId])>>,
+
+    /// Decorative row marking the open context menu's invocation anchor.
+    ///
+    /// This value does not define selection, focus or the contextual command set.
+    pub context_row: Option<RowId>,
+
+    /// Stored scale used for physical-pixel snapping.
     pub scale_factor: f32,
 
-    /// Whether pointer position is within a row expansion region.
+    /// Whether the current pointer hit belongs to an expanded-row region.
     pub pointer_in_expansion_region: bool,
 
-    /// Pending row widget factory.
+    /// Pending expanded-row factory transferred into the body host during Layout.
+    ///
+    /// Storing it does not mount a widget. A later re-expansion can construct a new
+    /// widget after the earlier expansion host was retired.
     pub row_widget_factory: Option<Box<dyn Fn(RowId) -> Box<dyn Widget>>>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
+    /// Creates the core, adapter and shared cell/hierarchical substrates for `source`.
+    ///
+    /// Windowed order starts without a full row-ID vector; legacy order copies the
+    /// adapter's IDs. The stored count projects the provider extent. Collapsed rows
+    /// start at 24 units with `Multi` selection, the multi intent preset and the
+    /// default cell painter. No widgets are mounted or tree work scheduled.
     pub fn new(source: S) -> Self {
         let mut adapter = DataAdapter::new(source);
         let row_ids = if adapter.uses_windowed_order() { Vec::new() } else { adapter.fetch_row_ids().to_vec() };
@@ -321,6 +399,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    // Extent testimony supplies geometry count without implying exact cardinality.
     fn row_count_from_extent(extent: Extent, legacy_len: usize) -> usize {
         match extent {
             Extent::Exact(count) | Extent::LowerBound(count) | Extent::UpperBound(count) => count,
@@ -342,49 +421,76 @@ impl<S: DataSource> ListViewCore<S> {
             .collect()
     }
 
+    // Retain the existing legacy topology replacement sequence and height mirror.
     fn rebuild_flat_topology(&mut self) {
         self.cms.hts_mut().set_tree_data(Vec::new());
         self.cms.hts_mut().set_row_heights(self.row_heights.clone());
         self.cms.hts_mut().set_tree_data(Self::flat_nodes_from_row_ids(&self.row_ids));
     }
 
-    /// Add a column and return its ID.
+    /// Adds a titled column with the supplied preferred width.
+    ///
+    /// Constructs a new column, delegates its insertion to [`Self::add_column_raw`]
+    /// and returns the generated [`ColumnId`].
     pub fn add_column(&mut self, title: &str, width: f32) -> ColumnId {
         let column = Column::new(width);
         self.add_column_raw(title, column)
     }
 
-    /// Add a pre-built Column and return its ID.
+    /// Appends the supplied column and records its title under the existing ID.
+    ///
+    /// Initializes the focused column only when absent. This path does not validate
+    /// ID uniqueness or invalidate a widget tree.
     pub fn add_column_raw(&mut self, title: &str, column: Column) -> ColumnId {
         let column_id = column.id;
         self.cms.hts_mut().add_column(column);
+
         if self.focused_column.is_none() {
             self.focused_column = Some(column_id);
         }
+
         self.column_titles.insert(column_id, title.to_string());
+
         column_id
     }
 
+    /// Stores `(label, value)` options, label first, for the given column.
+    ///
+    /// Replaces prior options without modifying their order or contents. The body
+    /// owns editor realization; this method mounts nothing and schedules no refresh.
     pub fn set_column_combo_options(&mut self, id: ColumnId, options: Vec<(String, String)>) {
         self.combo_box_options.insert(id, options);
     }
 
-    /// Get total row count.
+    /// Returns the stored extent projection used for row geometry.
+    ///
+    /// Exact, lower-bound and upper-bound extents use their reported count; bounded
+    /// extents use the lower bound. Unknown or streaming extents use the legacy
+    /// row-ID length. This need not be exact provider cardinality.
     pub fn row_count(&self) -> usize {
         self.row_count
     }
 
-    /// Get selection mode.
+    /// Copies the mode used by the direct selection/navigation helpers.
     pub fn selection_mode(&self) -> SelectionMode {
         self.selection_mode
     }
 
-    /// Set selection mode.
+    /// Writes the core's selection mode and the reducer's selection mode.
+    ///
+    /// This direct setter does not check the interaction-model lock or update
+    /// `intent_policy`. Use [`Self::set_intent_policy`] for synchronized policy
+    /// configuration; neither method schedules tree work.
     pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         self.selection_mode = mode;
         self.selection.selection_mode = mode;
     }
 
+    /// Configures the intent policy, selection mode and interaction model together.
+    ///
+    /// Before the reducer locks interaction configuration, applies all three.
+    /// After locking, an equal policy returns `true`; a different policy returns
+    /// `false` without partially applying the request.
     pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy) -> bool {
         if self.selection.is_interaction_model_locked() {
             return self.intent_policy == policy;
@@ -396,6 +502,11 @@ impl<S: DataSource> ListViewCore<S> {
         true
     }
 
+    /// Resolves an ephemeral index in the current order to a [`RowId`].
+    ///
+    /// Uses the legacy vector when present, otherwise the adapter's current
+    /// `Ready` lookup. Returns `None` for an unavailable result; an index is not
+    /// stable identity across order changes.
     pub fn index_to_row_id(&self, index: usize) -> Option<RowId> {
         if !self.row_ids.is_empty() {
             return self.row_ids.get(index).copied();
@@ -406,6 +517,10 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Locates a [`RowId`] in the current legacy projection or ready provider order.
+    ///
+    /// Returns `None` for a missing or unavailable lookup. The resulting ordinal is
+    /// a current observation, not a persistent row identity.
     pub fn row_id_to_index(&self, row_id: RowId) -> Option<usize> {
         if !self.row_ids.is_empty() {
             return self.row_ids.iter().position(|&id| id == row_id);
@@ -416,22 +531,31 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Returns the first model column's ID, regardless of its visibility.
     pub fn first_column_id(&self) -> Option<ColumnId> {
         self.cms.hts().column_model().columns().first().map(|c| c.id)
     }
 
+    /// Returns the reducer's current row-axis focus, if present.
+    ///
+    /// This is distinct from widget focus, selection membership and activation.
     pub fn focused_row(&self) -> Option<RowId> {
         self.selection.focus_key
     }
 
+    /// Locates the focused row in the current order.
+    ///
+    /// Returns `None` without row focus or an available identity lookup.
     pub fn focused_index(&self) -> Option<usize> {
         self.selection.focus_key.and_then(|row_id| self.row_id_to_index(row_id))
     }
 
+    // Live reducer focus takes precedence over the post-Escape continuation.
     fn relative_navigation_index(&self) -> Option<usize> {
         if self.focused_row().is_some() {
             return self.focused_index();
         }
+
         self.navigation_continuation
             .and_then(|row| self.row_id_to_index(row))
             .filter(|&index| index < self.row_count)
@@ -441,71 +565,128 @@ impl<S: DataSource> ListViewCore<S> {
         self.navigation_continuation = None;
     }
 
+    /// Tests whether `row_id` is the reducer's current row-axis focus.
     pub fn is_row_focused(&self, row_id: RowId) -> bool {
         self.selection.focus_key == Some(row_id)
     }
 
+    /// Queries current reducer-owned selection membership for `row_id`.
     pub fn is_selected(&self, row_id: RowId) -> bool {
         self.selection.is_selected(row_id)
     }
 
+    /// Resolves `index` and dispatches row-focus movement through the reducer.
+    ///
+    /// An unavailable identity lookup is a no-op. A reported focus queues reveal
+    /// and retires the navigation continuation; this does not assign framework
+    /// widget focus or invoke consumer callbacks.
     pub fn set_focus(&mut self, index: usize) {
         if let Some(row_id) = self.index_to_row_id(index) {
             self.dispatch_selection_action(OrderedSelectionAction::FocusTo { key: row_id });
         }
     }
 
+    /// Dispatches row-focus movement for the supplied identity through the reducer.
+    ///
+    /// A reported focus retires continuation and requests scroll reveal. This
+    /// method neither grants framework focus nor invokes consumer callbacks.
     pub fn set_focus_by_row_id(&mut self, row_id: RowId) {
         self.dispatch_selection_action(OrderedSelectionAction::FocusTo { key: row_id });
     }
 
+    /// Resolves the current index and applies the ordinary row-select action.
+    ///
+    /// An unavailable lookup is a no-op. Selection remains reducer-owned; no input
+    /// event, activation callback or tree invalidation is synthesized.
     pub fn action_click(&mut self, index: usize) {
         if let Some(row_id) = self.index_to_row_id(index) {
             self.action_select_row(row_id);
         }
     }
 
+    /// Resolves the current index and dispatches the row-toggle selection action.
+    ///
+    /// An unavailable lookup is a no-op. This helper does not inspect a live
+    /// modifier state or invoke callbacks.
     pub fn action_ctrl_click(&mut self, index: usize) {
         if let Some(row_id) = self.index_to_row_id(index) {
             self.action_toggle_row(row_id);
         }
     }
 
+    /// Selects in `Single` mode, otherwise extends selection to the resolved row.
+    ///
+    /// An unavailable index lookup is a no-op. The reducer owns anchor and focus.
+    ///
+    /// # Panics
+    ///
+    /// A range accepted by the reducer can panic if a required provider order
+    /// member is unavailable.
     pub fn action_shift_click(&mut self, index: usize) {
         if self.selection_mode == SelectionMode::Single {
             self.action_click(index);
             return;
         }
+
         if let Some(row_id) = self.index_to_row_id(index) {
             self.action_extend_to_row(row_id);
         }
     }
 
+    /// Extends selection to the resolved row only in `Multi` mode.
+    ///
+    /// Other modes and unavailable index lookups are no-ops. This helper does not
+    /// acquire pointer capture or route a drag event.
+    ///
+    /// # Panics
+    ///
+    /// An accepted range can panic if a required provider order member is unavailable.
     pub fn action_drag_select(&mut self, index: usize) {
         if self.selection_mode != SelectionMode::Multi {
             return;
         }
+
         if let Some(row_id) = self.index_to_row_id(index) {
             self.action_extend_to_row(row_id);
         }
     }
 
+    /// Dispatches the reducer's select action for `row_id`.
+    ///
+    /// Any reported focus change requests reveal. No activation or callback is
+    /// delivered by this direct helper.
     pub fn action_select_row(&mut self, row_id: RowId) {
         self.dispatch_selection_action(OrderedSelectionAction::Select { key: row_id });
     }
 
+    /// Extends selection to `row_id`, using ordinary selection in `Single` mode.
+    ///
+    /// The reducer owns anchor, membership and focus; no callback is delivered here.
+    ///
+    /// # Panics
+    ///
+    /// An accepted range can panic if a required provider order member is unavailable.
     pub fn action_extend_to_row(&mut self, row_id: RowId) {
         if self.selection_mode == SelectionMode::Single {
             self.action_select_row(row_id);
             return;
         }
+
         self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: row_id });
     }
 
+    /// Dispatches the reducer's toggle action for `row_id`.
+    ///
+    /// Any reported focus change requests reveal; this does not emit activation or
+    /// invoke callbacks.
     pub fn action_toggle_row(&mut self, row_id: RowId) {
         self.dispatch_selection_action(OrderedSelectionAction::Toggle { key: row_id });
     }
 
+    /// Returns the current navigation step in rows, always at least one.
+    ///
+    /// Uses `floor(viewport_height / item_height)` when both stored values are
+    /// positive, otherwise ten. These raw values are not normalized here.
     pub fn page_size(&self) -> usize {
         if self.item_height > 0.0 && self.viewport_height > 0.0 {
             (self.viewport_height / self.item_height).floor() as usize
@@ -515,6 +696,12 @@ impl<S: DataSource> ListViewCore<S> {
         .max(1)
     }
 
+    /// Computes a relative target index without mutating focus.
+    ///
+    /// Uses the live row focus or the retained post-Escape navigation origin.
+    /// Without either, a negative delta targets the last projected index and a
+    /// nonnegative delta targets zero. Existing arithmetic bounds the normal target
+    /// against the stored row count; the identity must still be resolved separately.
     pub fn compute_new_focus(&self, delta: isize) -> usize {
         let last = self.row_count().saturating_sub(1);
         match self.relative_navigation_index() {
@@ -535,6 +722,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    // Page navigation uses the same retained origin with its existing edge fallback.
     pub(super) fn page_navigation_target(&self, up: bool) -> usize {
         let last = self.row_count().saturating_sub(1);
         let page = self.page_size();
@@ -545,6 +733,15 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Applies navigation one row upward from the current or retained origin.
+    ///
+    /// Shift in `Multi` mode extends selection before Ctrl is considered. Otherwise
+    /// Ctrl moves only row focus; ordinary navigation selects, except that `None`
+    /// selection mode moves focus only. Does not invoke consumer callbacks.
+    ///
+    /// # Panics
+    ///
+    /// Shift-range reduction can panic if a required provider order member is unavailable.
     pub fn handle_nav_up(&mut self, shift: bool, ctrl: bool) {
         if shift && self.selection_mode == SelectionMode::Multi {
             self.handle_extend_direction(-1);
@@ -555,6 +752,15 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Applies navigation one row downward from the current or retained origin.
+    ///
+    /// Shift in `Multi` mode extends selection before Ctrl is considered. Otherwise
+    /// Ctrl moves only row focus; ordinary navigation selects, except that `None`
+    /// selection mode moves focus only. Does not invoke consumer callbacks.
+    ///
+    /// # Panics
+    ///
+    /// Shift-range reduction can panic if a required provider order member is unavailable.
     pub fn handle_nav_down(&mut self, shift: bool, ctrl: bool) {
         if shift && self.selection_mode == SelectionMode::Multi {
             self.handle_extend_direction(1);
@@ -565,6 +771,15 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Navigates toward index zero using the current selection mode.
+    ///
+    /// Shift in `Multi` mode extends selection and takes precedence over Ctrl.
+    /// Otherwise Ctrl moves focus only; ordinary navigation selects unless the mode
+    /// is `None`. The target still requires an available row identity.
+    ///
+    /// # Panics
+    ///
+    /// Shift-range reduction can panic if a required provider order member is unavailable.
     pub fn handle_nav_home(&mut self, shift: bool, ctrl: bool) {
         if shift && self.selection_mode == SelectionMode::Multi {
             self.handle_extend_to(0);
@@ -575,6 +790,15 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Navigates toward the last projected row index.
+    ///
+    /// Shift in `Multi` mode extends selection and takes precedence over Ctrl.
+    /// Otherwise Ctrl moves focus only; ordinary navigation selects unless the mode
+    /// is `None`. The target still requires an available row identity.
+    ///
+    /// # Panics
+    ///
+    /// Shift-range reduction can panic if a required provider order member is unavailable.
     pub fn handle_nav_end(&mut self, shift: bool, ctrl: bool) {
         let last = self.row_count().saturating_sub(1);
         if shift && self.selection_mode == SelectionMode::Multi {
@@ -586,6 +810,16 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Navigates upward by [`Self::page_size`] from the current or retained origin.
+    ///
+    /// Without an origin, starts from the last projected index before subtracting
+    /// the page step. Shift in `Multi` mode extends before Ctrl is considered;
+    /// otherwise Ctrl moves focus only, and ordinary navigation selects unless
+    /// selection mode is `None`.
+    ///
+    /// # Panics
+    ///
+    /// Shift-range reduction can panic if a required provider order member is unavailable.
     pub fn handle_nav_page_up(&mut self, shift: bool, ctrl: bool) {
         let target = self.page_navigation_target(true);
         if shift && self.selection_mode == SelectionMode::Multi {
@@ -597,6 +831,15 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Navigates downward by [`Self::page_size`] from the current or retained origin.
+    ///
+    /// Without an origin, starts from zero before adding the page step. Shift in
+    /// `Multi` mode extends before Ctrl is considered; otherwise Ctrl moves focus
+    /// only, and ordinary navigation selects unless selection mode is `None`.
+    ///
+    /// # Panics
+    ///
+    /// Shift-range reduction can panic if a required provider order member is unavailable.
     pub fn handle_nav_page_down(&mut self, shift: bool, ctrl: bool) {
         let target = self.page_navigation_target(false);
         if shift && self.selection_mode == SelectionMode::Multi {
@@ -640,10 +883,12 @@ impl<S: DataSource> ListViewCore<S> {
         self.set_focus(target);
     }
 
+    // Range helpers reject an empty extent before consulting the order oracle.
     fn handle_extend_direction(&mut self, delta: isize) {
         if self.row_count() == 0 {
             return;
         }
+
         let new_focus = self.compute_new_focus(delta);
         if let Some(row_id) = self.index_to_row_id(new_focus) {
             self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: row_id });
@@ -654,16 +899,25 @@ impl<S: DataSource> ListViewCore<S> {
         if self.row_count() == 0 {
             return;
         }
+
         let target = target.min(self.row_count().saturating_sub(1));
         if let Some(row_id) = self.index_to_row_id(target) {
             self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: row_id });
         }
     }
 
+    /// Takes and clears the pending focus-reveal offset.
+    ///
+    /// This transfers the request to the scroll owner; it neither changes the
+    /// actual scroll position nor clears row focus.
     pub fn take_requested_scroll_y(&mut self) -> Option<f32> {
         self.requested_scroll_y.take()
     }
 
+    /// Copies current model columns and titles into panel metadata.
+    ///
+    /// Includes hidden columns in model order with visibility, scroll domain and
+    /// order index. A missing title becomes an empty string.
     pub fn build_column_snapshot(&self) -> Vec<ColumnMetaSnapshot> {
         self.cms
             .hts()
@@ -681,11 +935,17 @@ impl<S: DataSource> ListViewCore<S> {
             .collect()
     }
 
+    /// Builds the current preference key when a nonempty `view_id` exists.
+    ///
+    /// Returns `None` for a missing or empty view ID. An absent application
+    /// namespace uses `"default"`; the widget-type component is `"list_view"`.
+    /// This query performs no storage access.
     pub fn view_config_key(&self) -> Option<ViewConfigKey> {
         let view_id = self.view_id.as_ref()?;
         if view_id.is_empty() {
             return None;
         }
+
         Some(ViewConfigKey {
             app_namespace: self.app_namespace.clone().unwrap_or_else(|| "default".to_string()),
             widget_type:   "list_view".to_string(),
@@ -693,41 +953,83 @@ impl<S: DataSource> ListViewCore<S> {
         })
     }
 
-    /// Mapped guard over the column model (SPEC-HAL-337 INV-337-A1:
-    /// frame-ephemeral; derive and drop within the call site's statement
-    /// or scope).
+    /// Borrows the authoritative column model through the shared substrate.
+    ///
+    /// Release this mapped guard before any incompatible substrate borrow or
+    /// framework work. This query does not copy or independently own the model.
+    ///
+    /// # Panics
+    ///
+    /// Panics while the shared substrate has an outstanding incompatible borrow.
     pub fn column_model(&self) -> Ref<'_, ColumnModel> {
         Ref::map(self.cms.hts(), |h| h.column_model())
     }
 
+    /// Sets model visibility and returns whether it changed.
+    ///
+    /// Missing columns and equal values return `false`. A change invalidates shared
+    /// column geometry and advances its revision, without tree invalidation.
+    /// This direct path does not guard the last visible column.
     pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
         self.cms.hts_mut().set_column_visible(id, visible)
     }
 
+    /// Toggles model visibility, returning `false` for a missing column.
+    ///
+    /// Delegates geometry/revision changes to the substrate. There is no
+    /// last-visible-column guard or automatic tree invalidation.
     pub fn toggle_column_visible(&mut self, id: ColumnId) -> bool {
         self.cms.hts_mut().toggle_column_visible(id)
     }
 
+    /// Returns whether the column exists and is visible in the model.
     pub fn is_column_visible(&self, id: ColumnId) -> bool {
         self.cms.hts().is_column_visible(id)
     }
 
+    /// Sets the column's pinned or scrollable domain through the substrate.
+    ///
+    /// Returns its changed flag and preserves the existing model checks and
+    /// geometry invalidation. It does not schedule widget-tree work.
     pub fn set_column_scroll_domain(&mut self, id: ColumnId, domain: ColumnScrollDomain) -> bool {
         self.cms.hts_mut().set_column_scroll_domain(id, domain)
     }
 
+    /// Attempts the supplied column-ID order through the substrate.
+    ///
+    /// Returns the model's changed flag under its existing ordering constraints.
+    /// This reorders column presentation, not provider rows, and schedules no
+    /// widget-tree invalidation.
     pub fn reorder_columns(&mut self, new_order: &[ColumnId]) -> bool {
         self.cms.hts_mut().reorder_columns(new_order)
     }
 
+    /// Passes a preferred column width to the authoritative substrate.
+    ///
+    /// Retains its existing width/geometry behavior without an additional core
+    /// validator or widget-tree invalidation.
     pub fn set_column_width(&mut self, id: ColumnId, width: f32) {
         self.cms.hts_mut().set_column_width(id, width);
     }
 
+    /// Submits a user-resize proposal to the substrate's width authority.
+    ///
+    /// Returns the optional accepted width, including any owner-applied constraint.
+    /// This method does not persist preferences, own pointer capture or invalidate
+    /// a widget tree.
     pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) -> Option<f32> {
         self.cms.hts_mut().commit_user_resize(id, proposed_width)
     }
 
+    /// Applies the independently usable parts of a column configuration.
+    ///
+    /// Attempts order replacement only when length and membership match the current
+    /// columns. Then, for each live ID, applies finite positive preferred widths
+    /// through the existing min/max constraints, visibility and scroll domain.
+    /// Returns whether any delegated change occurred.
+    ///
+    /// This is a partial application path, not an atomic whole-configuration
+    /// transaction. It does not schedule widget-tree invalidation.
     pub fn apply_column_configuration(&mut self, config: &ColumnConfigurationState) -> bool {
         let live_ids: Vec<ColumnId> = self.cms.hts().column_model().columns().iter().map(|c| c.id).collect();
         let live_set: HashSet<ColumnId> = live_ids.iter().copied().collect();
@@ -738,6 +1040,7 @@ impl<S: DataSource> ListViewCore<S> {
             changed |= self.reorder_columns(&config.column_order);
         }
 
+        // Width, visibility and domain remain independent even if order was rejected.
         for id in live_ids {
             if let Some(width) = config.preferred_width_for(id)
                 && width.is_finite()
@@ -756,6 +1059,7 @@ impl<S: DataSource> ListViewCore<S> {
                     }
                 }
             }
+
             changed |= self.set_column_visible(id, config.is_visible(id));
             changed |= self.set_column_scroll_domain(id, config.domain_for(id));
         }
@@ -763,10 +1067,18 @@ impl<S: DataSource> ListViewCore<S> {
         changed
     }
 
+    /// Returns total width from the current column layout.
+    ///
+    /// Requires resolved column layout; this query does not resolve it.
     pub fn content_width(&self) -> f32 {
         self.cms.hts().column_layout().total_width()
     }
 
+    /// Returns current row geometry height over the stored extent projection.
+    ///
+    /// Fixed height uses `height * row_count`; variable height sums every projected
+    /// row. The result is not an exact provider-cardinality or viewport-bounded
+    /// work guarantee.
     pub fn content_height(&self) -> f32 {
         if let Some(h) = self.row_heights.fixed_height() {
             h * self.row_count as f32
@@ -775,10 +1087,19 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Reads the current row-height oracle at `index`.
+    ///
+    /// Fixed-height mode returns its height without checking index bounds.
+    /// Variable-height mode returns zero for a missing index.
     pub fn row_height_at_index(&self, index: usize) -> f32 {
         self.row_heights.height_at(index)
     }
 
+    /// Computes the top coordinate of an index from the row-height oracle.
+    ///
+    /// Fixed height multiplies the index by the height; variable height sums the
+    /// preceding heights. This query neither validates row identity nor bounds
+    /// work to the visible window.
     pub fn row_top_at_index(&self, index: usize) -> f32 {
         if let Some(h) = self.row_heights.fixed_height() {
             index as f32 * h
@@ -787,17 +1108,30 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Stores a raw height for the row's currently resolved index.
+    ///
+    /// An unavailable identity lookup is a no-op. Fixed-height storage is promoted
+    /// to a full-count variable vector before writing, then cloned into the
+    /// substrate. No finite-value validation or tree invalidation is added here.
     pub fn set_row_height_at(&mut self, row_id: RowId, height: f32) {
         let Some(index) = self.row_id_to_index(row_id) else {
             return;
         };
+
+        // Promotion allocates the existing full-count height vector.
         if self.row_heights.fixed_height().is_some() {
             self.row_heights.promote_to_variable();
         }
+
         self.row_heights.set_height(index, height);
         self.cms.hts_mut().set_row_heights(self.row_heights.clone());
     }
 
+    /// Copies visible identities and indices into current row geometry projections.
+    ///
+    /// Uses each supplied node ID and row index with the core's height oracle.
+    /// The caller supplies the visible window; this method does not fetch order,
+    /// validate its revision or change scroll state.
     pub fn project_visible_rows(&self, visible_rows: &[VisibleRow]) -> Vec<RowProjection> {
         visible_rows
             .iter()
@@ -808,11 +1142,19 @@ impl<S: DataSource> ListViewCore<S> {
             .collect()
     }
 
+    /// Projects candidates intersecting the current stored viewport.
+    ///
+    /// Legacy mode first collects the full row-ID sequence; windowed mode uses the
+    /// adapter's cached order window. Filters with the current scroll/height
+    /// arithmetic and returns row identities, indices, tops and heights. This query
+    /// does not fetch an unavailable window or promise viewport-bounded total work.
     pub fn visible_row_projections(&self) -> Vec<RowProjection> {
         // SPEC-PM-017: f32 shim — rung 2.
         let scroll_y = self.cms.hts().scroll_offset() as f32;
         let viewport_bottom = scroll_y + self.viewport_height;
         let mut projections = Vec::new();
+
+        // Legacy order collects all candidates; windowed order uses its cached window.
         let candidates: Vec<(usize, RowId)> = if !self.row_ids.is_empty() {
             self.row_ids.iter().copied().enumerate().collect()
         } else {
@@ -829,26 +1171,35 @@ impl<S: DataSource> ListViewCore<S> {
                 })
                 .unwrap_or_default()
         };
+
         for (index, row_id) in candidates {
             let y_offset = self.row_top_at_index(index);
             let height = self.row_height_at_index(index);
             if y_offset + height < scroll_y {
                 continue;
             }
+
             if y_offset > viewport_bottom {
                 break;
             }
+
             projections.push(RowProjection::new(row_id, index, y_offset, height));
         }
+
         projections
     }
 
-    /// Resolve the current viewport to provider identities without acquiring
-    /// row-order authority or materializing the complete universe.
+    /// Resolves a visible identity window using the existing order path.
+    ///
+    /// Legacy mode delegates to the substrate's current viewport and ignores the
+    /// supplied height. Windowed mode uses that height, row geometry and current
+    /// overscan to request a provider window. A non-ready window becomes an empty
+    /// vector; this method does not schedule an automatic retry.
     pub fn visible_rows_for_viewport(&mut self, viewport_height: f32) -> Vec<VisibleRow> {
         self.try_visible_rows_for_viewport(viewport_height).unwrap_or_default()
     }
 
+    // None represents a non-ready provider window; the public wrapper returns empty.
     pub(crate) fn try_visible_rows_for_viewport(&mut self, viewport_height: f32) -> Option<Vec<VisibleRow>> {
         if !self.adapter.uses_windowed_order() {
             let (visible, _, _) = self.cms.hts_mut().visible_rows_with_total();
@@ -860,6 +1211,8 @@ impl<S: DataSource> ListViewCore<S> {
         }
 
         let scroll_y = self.cms.hts().scroll_offset().max(0.0);
+
+        // Fixed-height lookup uses arithmetic overscan; variable height scans from zero.
         let (start, end) = if let Some(height) = self.row_heights.fixed_height() {
             let first = (scroll_y / height as f64).floor() as usize;
             let visible_count = (viewport_height / height).ceil() as usize;
@@ -873,12 +1226,14 @@ impl<S: DataSource> ListViewCore<S> {
                 y += self.row_heights.height_at(start) as f64;
                 start += 1;
             }
+
             let mut end = start;
             let viewport_bottom = scroll_y + viewport_height as f64;
             while end < self.row_count && y < viewport_bottom {
                 y += self.row_heights.height_at(end) as f64;
                 end += 1;
             }
+
             (start.saturating_sub(2), end.saturating_add(2).min(self.row_count))
         };
 
@@ -906,6 +1261,8 @@ impl<S: DataSource> ListViewCore<S> {
         )
     }
 
+    // Reuse is unavailable while reveal, resize/reorder, expansion or geometry
+    // changes prevent an unchanged current window basis.
     pub(crate) fn choice_window_basis(&self) -> Option<ChoiceWindowBasis> {
         let hts = self.cms.hts();
         if self.requested_scroll_y.is_some()
@@ -917,6 +1274,7 @@ impl<S: DataSource> ListViewCore<S> {
         {
             return None;
         }
+
         Some(ChoiceWindowBasis {
             order:       self.adapter.order_revision(),
             base_order:  hts.base_row_order_epoch(),
@@ -929,60 +1287,103 @@ impl<S: DataSource> ListViewCore<S> {
         })
     }
 
+    /// Copies the provider-confirmed applied sort snapshot, if available.
+    ///
+    /// A requested operation is not confirmation of the resulting sort.
     pub fn applied_sort(&self) -> Option<AppliedSortSnapshot> {
         self.adapter.applied_sort()
     }
 
+    /// Asks the adapter for the provider's sort key for `column_id`.
     pub fn sort_key_for_column(&self, column_id: ColumnId) -> Option<SortKey> {
         self.adapter.sort_key_for_column(column_id)
     }
 
+    /// Returns the intersection of column exposure and provider sort capability.
+    ///
+    /// A missing or non-sortable column returns `Unsupported`. Otherwise the
+    /// adapter resolves the provider key and current capability.
     pub fn sort_capability_for_column(&self, column_id: ColumnId) -> SortCapability {
         let exposed = self.column_model().get(column_id).map(|column| column.sortable).unwrap_or(false);
         if !exposed {
             return SortCapability::Unsupported;
         }
+
         self.adapter
             .sort_key_for_column(column_id)
             .map(|key| self.adapter.sort_capability(&key))
             .unwrap_or(SortCapability::Unsupported)
     }
 
+    /// Submits a replace or additive cycle when the column's sort capability allows it.
+    ///
+    /// Returns `None` when capability is unavailable or no provider key exists.
+    /// Uses [`Self::request_sort`] for the actual submission and current sync/save
+    /// effects; it does not calculate a local row permutation.
     pub fn request_sort_for_column(&mut self, column_id: ColumnId, additive: bool) -> Option<SortRequestOutcome> {
         if !self.sort_capability_for_column(column_id).is_allowed() {
             return None;
         }
+
         let key = self.adapter.sort_key_for_column(column_id)?;
         let operation = if additive { SortOperation::CycleAdditive(key) } else { SortOperation::CycleReplace(key) };
+
         Some(self.request_sort(operation))
     }
 
+    /// Submits an operation to the adapter, then processes source invalidation.
+    ///
+    /// Returns the provider's actual outcome. An immediate `Applied` result saves
+    /// its sort specification when both a preference key and store exist.
+    /// Other outcomes do not take that immediate save path. No tree invalidation
+    /// or consumer callback is scheduled here.
     pub fn request_sort(&mut self, operation: SortOperation) -> SortRequestOutcome {
         let outcome = self.adapter.request_sort(operation);
         self.sync_data_source();
+
+        // Only this immediate Applied path writes a requested preference here.
         if let SortRequestOutcome::Applied { snapshot, .. } = &outcome
             && let Some(key) = self.view_config_key()
             && let Some(store) = self.config_store.as_ref()
         {
             view_config::save_sort_preference(&self.column_model(), &snapshot.spec, &key, store.as_ref());
         }
+
         outcome
     }
 
-    /// Delete the durable preference and request the provider baseline without
-    /// converting that reset into a newly persisted empty preference.
+    /// Clears the optional stored preference and requests the provider baseline.
+    ///
+    /// Returns `None` without a confirmed snapshot. Submits directly to the adapter,
+    /// then synchronizes source invalidation, avoiding the ordinary immediate save
+    /// path for this reset. No cached startup row order is restored.
     pub fn reset_sort_preference(&mut self) -> Option<SortRequestOutcome> {
         let baseline = self.applied_sort()?.spec.baseline;
+
         if let Some(key) = self.view_config_key()
             && let Some(store) = self.config_store.as_ref()
         {
             view_config::clear_sort_preference(&self.column_model(), &key, store.as_ref());
         }
+
         let outcome = self.adapter.request_sort(SortOperation::ClearToBaseline(baseline));
         self.sync_data_source();
+
         Some(outcome)
     }
 
+    /// Refreshes the core's inert projections and CMS cells for the supplied rows.
+    ///
+    /// Clears the previous value, date-presentation, read-only-date and row-style
+    /// maps, then reads current columns and visible rows. DateTime values receive
+    /// the existing visible/readable/redacted gate before lowering; admitted dates
+    /// may carry prepared presentation and a read-only marker. Other value families
+    /// retain their existing lowering.
+    ///
+    /// Stores the actual value state separately from CMS placeholder text. The
+    /// caller owns the realization boundary and tree scheduling.
+    ///
+    /// Requires the current column layout to be resolved.
     pub fn realize_visible_cells(&mut self, visible_rows: &[VisibleRow]) {
         self.realized_cell_values.clear();
         self.realized_date_presentations.clear();
@@ -996,11 +1397,11 @@ impl<S: DataSource> ListViewCore<S> {
             if let Some(presentation) = self.adapter.prepare_row_presentation(row_id) {
                 self.realized_row_presentations.insert(row.node_id, presentation);
             }
+
             for column_id in &column_ids {
                 let value = self.adapter.read_cell(row_id, *column_id);
-                // The newly admitted typed date family must not lower a denied
-                // value into either CMS text or custom-painter content. Editor
-                // refusal alone does not qualify a readable presentation.
+                // DateTime presentation applies its current visibility/readability
+                // gate before CMS lowering; editor refusal alone is insufficient.
                 let date_policy = matches!(&value, ValueState::Ready(CellValue::DateTime(_))).then(|| self.adapter.capabilities(row_id, *column_id));
                 let value = if let Some(policy) = &date_policy {
                     if !policy.visible {
@@ -1013,6 +1414,7 @@ impl<S: DataSource> ListViewCore<S> {
                 } else {
                     value
                 };
+
                 if let ValueState::Ready(CellValue::DateTime(date)) = &value
                     && let Some(presentation) = self
                         .adapter
@@ -1024,16 +1426,18 @@ impl<S: DataSource> ListViewCore<S> {
                         self.realized_readonly_dates.insert((row.node_id, *column_id));
                     }
                 }
+
                 self.realized_cell_values.insert((row.node_id, *column_id), value.clone());
                 cells.insert((row.node_id, *column_id), self.cell_from_value_state(value));
             }
         }
+
         self.cms
             .realize_cell_values_with(visible_rows, |row_id, column_id| cells.remove(&(row_id, column_id)).unwrap_or(None));
     }
 
-    /// Collect owned choice work at the engine's deferred boundary, before Layout.
-    /// Reads the provider directly: display placeholders are never editor values.
+    // Prepare owned resident work at the existing deferred boundary before Layout.
+    // Read provider values directly; display placeholders are not editor values.
     pub(crate) fn collect_composite_choice_work_for_rows(
         &mut self,
         manifest: Option<CompositeChoiceManifest>,
@@ -1046,6 +1450,7 @@ impl<S: DataSource> ListViewCore<S> {
                 return Vec::new();
             }
         }
+
         let revision = self.adapter.order_revision();
         let columns: HashMap<_, _> = self
             .cms
@@ -1059,9 +1464,12 @@ impl<S: DataSource> ListViewCore<S> {
         let options = &self.combo_box_options;
         let read_current = |role: CompositeChoiceRoleKey, realized: bool| {
             use CompositeChoiceAdmission::{NonReady, Ready, Retired};
+
+            // Unknown columns retire; off-window identities need a current lookup.
             let Some(&visible_column) = columns.get(&role.column_id) else {
                 return Retired;
             };
+
             let row = RowId::from_raw(role.row_id);
             if !realized {
                 match adapter.locate_row(row) {
@@ -1073,10 +1481,13 @@ impl<S: DataSource> ListViewCore<S> {
                     ValueState::Missing => return NonReady(CompositeChoiceReadiness::Missing),
                 }
             }
+
+            // Current visibility/readability and editable/committable facts qualify a family.
             let capabilities = adapter.capabilities(row, role.column_id);
             if !(visible_column && capabilities.visible && capabilities.readable) {
                 return NonReady(CompositeChoiceReadiness::PolicyDenied);
             }
+
             match adapter.read_cell(row, role.column_id) {
                 _ if !(capabilities.editable && capabilities.committable) => NonReady(CompositeChoiceReadiness::PolicyDenied),
                 ValueState::Ready(CellValue::String(current_value)) => {
@@ -1104,6 +1515,7 @@ impl<S: DataSource> ListViewCore<S> {
                 ValueState::Missing => NonReady(CompositeChoiceReadiness::Missing),
             }
         };
+
         let mut prepared = HashMap::new();
         let identities = if let Some(rows) = current_rows {
             // Cover configured Choice columns and every already known resident
@@ -1113,6 +1525,7 @@ impl<S: DataSource> ListViewCore<S> {
             if let Some(manifest) = &manifest {
                 covered.extend(manifest.roles.iter().map(|role| role.key.column_id));
             }
+
             let slots: Vec<_> = self
                 .cms
                 .hts()
@@ -1121,6 +1534,7 @@ impl<S: DataSource> ListViewCore<S> {
                 .enumerate()
                 .filter_map(|(i, slot)| covered.contains(&slot.column_id).then_some((i, slot.column_id)))
                 .collect();
+
             // This complete current-window set becomes CMS's desired map in
             // the same operation. Do not materialize an intermediate role Vec.
             let capacity = rows.len().saturating_mul(slots.len());
@@ -1137,6 +1551,7 @@ impl<S: DataSource> ListViewCore<S> {
                             roles.reserve(capacity);
                             prepared.reserve(capacity);
                         }
+
                         roles.insert(
                             key,
                             CompositeChoiceIdentity {
@@ -1150,6 +1565,7 @@ impl<S: DataSource> ListViewCore<S> {
                     }
                 }
             }
+
             Some((revision, roles))
         } else {
             manifest.map(|manifest| {
@@ -1171,6 +1587,7 @@ impl<S: DataSource> ListViewCore<S> {
                 )
             })
         };
+
         self.cms.collect_composite_choice_identities(
             identities,
             revision,
@@ -1180,6 +1597,8 @@ impl<S: DataSource> ListViewCore<S> {
         )
     }
 
+    // Revalidate the exact resident date role against current source/column/value
+    // facts before attempting its existing provider commit.
     pub(crate) fn commit_resident_date(&mut self, role: CompositeChoiceRoleKey, value: crate::model::date_time::DateTimeSelection) {
         self.sync_data_source();
         let row = RowId::from_raw(role.row_id);
@@ -1191,6 +1610,8 @@ impl<S: DataSource> ListViewCore<S> {
             .columns()
             .iter()
             .any(|column| column.id == role.column_id && column.visible);
+
+        // First qualify column, selection validity, resident identity and live row.
         if !visible
             || value.validate().is_err()
             || !self.cms.resident_commit_is_current(role, ResidentCellFamily::DateTime, revision)
@@ -1198,21 +1619,32 @@ impl<S: DataSource> ListViewCore<S> {
         {
             return;
         }
+
+        // Permission and typed current-value checks precede the commit.
         let caps = self.adapter.capabilities(row, role.column_id);
         if !(caps.visible && caps.readable && caps.editable && caps.committable && !caps.redacted) {
             return;
         }
+
         let ValueState::Ready(CellValue::DateTime(current)) = self.adapter.read_cell(row, role.column_id) else {
             return;
         };
+
+        // A matching typed mode and unchanged revision are still required.
         if current.validate().is_err() || current.mode() != value.mode() || self.adapter.order_revision() != revision {
             return;
         }
+
         if self.adapter.commit_cell(row, role.column_id, CellValue::DateTime(value)) {
             self.sync_data_source();
         }
     }
 
+    /// Clones the realized value state for the raw row ID and column.
+    ///
+    /// Returns `ValueState::Missing` when the current realized map has no entry.
+    /// Does not read the provider; placeholders and permission states remain
+    /// distinguishable from ready values.
     pub fn realized_cell_value_state(&self, node_id: u64, column_id: ColumnId) -> ValueState<CellValue> {
         self.realized_cell_values.get(&(node_id, column_id)).cloned().unwrap_or(ValueState::Missing)
     }
@@ -1229,15 +1661,27 @@ impl<S: DataSource> ListViewCore<S> {
         self.realized_row_presentations.get(&row.raw()).copied()
     }
 
+    /// Dispatches supported primitive intents without delivering consumer callbacks.
+    ///
+    /// Handles selection, focus, expansion, committed resize, visibility, width and
+    /// column reorder. Ignores activation, sort, edit, tree and non-commit resize
+    /// intents. No widget-tree invalidation or business action is performed.
+    ///
+    /// # Panics
+    ///
+    /// Selection-range reduction can panic if a required provider order member is
+    /// unavailable; substrate borrow and layout preconditions still apply.
     pub fn dispatch_intent(&mut self, intent: &TabularIntent) {
         let _ = self.dispatch_intent_with_selection_change(intent);
     }
 
+    // Keep only a current navigation origin while dismissing live row selection/focus.
     pub(super) fn dismiss_rows_on_escape(&mut self) -> Option<ListViewDispatchCallbacks> {
         let focused = self.focused_row();
         if focused.is_none() && self.selection.is_selection_empty() {
             return None;
         }
+
         let origin = focused.filter(|&row| self.row_id_to_index(row).is_some_and(|index| index < self.row_count));
         let callbacks = self.dispatch_intents_and_focus(
             &[
@@ -1250,6 +1694,8 @@ impl<S: DataSource> ListViewCore<S> {
         Some(callbacks)
     }
 
+    // Capture callback facts under the core borrow; the caller invokes the bundle
+    // only after releasing that borrow. Focus notification precedes activation.
     pub(crate) fn dispatch_intents_and_focus(&mut self, intents: &[TabularIntent], focus_row: Option<RowId>) -> ListViewDispatchCallbacks {
         if !intents.is_empty() || focus_row.is_some() {
             self.selection.lock_interaction_model();
@@ -1272,6 +1718,7 @@ impl<S: DataSource> ListViewCore<S> {
         for intent in intents {
             selection_changed |= self.dispatch_intent_with_selection_change(intent);
         }
+
         if let Some(row_id) = focus_row
             && !selection_sets_focus
         {
@@ -1288,6 +1735,7 @@ impl<S: DataSource> ListViewCore<S> {
             })
             .collect();
 
+        // Return effects/observers without executing them inside dispatch.
         ListViewDispatchCallbacks {
             presentation_changed: selection_changed || previous_focused_row != focused_row,
             focused_row_callback: focused_row_change.and(self.focused_row_callback.clone()),
@@ -1297,6 +1745,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    // Primitive dispatch mutates existing owners; unsupported intent families stay inert.
     fn dispatch_intent_with_selection_change(&mut self, intent: &TabularIntent) -> bool {
         match intent {
             TabularIntent::Selection(selection) => self.dispatch_selection_intent(selection),
@@ -1331,13 +1780,27 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Processes adapter invalidation into the core's current projections.
+    ///
+    /// On changes, advances the checked source revision, retires confirmed removed
+    /// selection identities and uses the provider's removal neighbor for focus.
+    /// Replaces order/extent geometry through the existing legacy or windowed path,
+    /// retires invalid navigation continuation and applies specific height changes.
+    /// It does not invoke consumer callbacks or invalidate a widget tree.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the checked source-change revision is exhausted.
     pub fn sync_data_source(&mut self) {
         let result = self.adapter.process_invalidation();
         if !result.has_changes() {
             return;
         }
+
+        // Source changes qualify resident revisions before updating projections.
         self.choice_source_revision = self.choice_source_revision.checked_add(1).expect("ListView source revision overflow");
 
+        // Retire confirmed identities and use only a provider-supplied focus neighbor.
         let dead: HashSet<_> = result.removed_rows.iter().copied().collect();
         let removed_focus = self.selection.focus_key.filter(|row| dead.contains(row));
         self.selection.retire_confirmed(&dead);
@@ -1347,6 +1810,7 @@ impl<S: DataSource> ListViewCore<S> {
             self.selection.restore_focus_after_retirement(neighbor);
         }
 
+        // Order replacement rebuilds current geometry using the existing extent path.
         if result.base_order_replaced {
             if self.adapter.uses_windowed_order() {
                 self.row_ids.clear();
@@ -1383,6 +1847,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    // Pending lookup cannot prove retirement of a retained navigation origin.
     fn origin_absent_from_current_order(&self, row: RowId) -> bool {
         if self.adapter.uses_windowed_order() {
             // An unavailable lookup does not establish removal.
@@ -1402,13 +1867,16 @@ impl<S: DataSource> ListViewCore<S> {
                 self.clear_navigation_continuation();
                 let selection_changed =
                     self.selection.selected_keys.len() != rows.len() || rows.iter().any(|row_id| !self.selection.selected_keys.contains(row_id));
+
                 self.selection.selected_keys.clear();
                 self.selection.selected_keys.extend(rows.iter().copied());
                 self.selection.anchor_key = *anchor;
                 self.selection.focus_key = *anchor;
+
                 if let Some(row_id) = anchor {
                     self.request_scroll_to_reveal_row(*row_id);
                 }
+
                 selection_changed
             }
         }
@@ -1444,6 +1912,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    // One reducer owns selection/focus; consume its result into reveal bookkeeping.
     fn dispatch_selection_action(&mut self, action: OrderedSelectionAction<RowId>) -> bool {
         let index = ListViewSelectionIndex {
             row_ids:   &self.row_ids,
@@ -1451,6 +1920,7 @@ impl<S: DataSource> ListViewCore<S> {
             row_count: self.row_count,
         };
         let result = reduce_ordered_selection(&mut self.selection, action, &index);
+
         if let Some(row_id) = result.new_focus {
             self.clear_navigation_continuation();
             if self.focused_column.is_none() {
@@ -1458,13 +1928,16 @@ impl<S: DataSource> ListViewCore<S> {
             }
             self.request_scroll_to_reveal_row(row_id);
         }
+
         result.selection_changed
     }
 
+    // Queue a reveal request; the existing scroll owner applies it later.
     fn request_scroll_to_reveal_row(&mut self, row_id: RowId) {
         let Some(index) = self.row_id_to_index(row_id) else {
             return;
         };
+
         if let Some(scroll_y) = self.compute_scroll_to_reveal_index(index) {
             self.requested_scroll_y = Some(scroll_y);
         }
@@ -1487,6 +1960,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    // Lower inert CMS values while retaining actual ValueState separately for paint.
     fn cell_from_value_state(&self, value: ValueState<CellValue>) -> Option<DataCell> {
         match value {
             ValueState::Ready(CellValue::String(s)) => Some(DataCell::new(PropertyValue::String(s), true)),
@@ -1506,6 +1980,7 @@ impl<S: DataSource> ListViewCore<S> {
     }
 }
 
+// Owned dispatch facts cross the core borrow boundary before callback invocation.
 pub(crate) struct ListViewDispatchCallbacks {
     presentation_changed: bool,
     focused_row_callback: Option<Rc<dyn Fn(Option<RowId>)>>,
