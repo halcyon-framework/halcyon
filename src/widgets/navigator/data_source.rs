@@ -1,31 +1,31 @@
-// SPEC-HAL-310 §7: NavigatorDataSource — hierarchical extension
-// of the FROZEN DataSource trait.
+//! Optional hierarchical row mapping layered on the existing [`DataSource`] (HAL310).
+//!
+//! Default methods preserve a flat collection. The Navigator explicitly queries these
+//! methods; they install no observer, navigation host or location resolver.
 
 use crate::{
     model::navigation_host::NavigationNodeId,
     widgets::tabular_view::{data_adapter::DataSource, row::RowId},
 };
 
-/// Extension of DataSource for hierarchical navigation.
+/// Optional hierarchy extension of the existing [`DataSource`] row interface.
 ///
-/// Two methods with flat defaults — existing DataSource impls
-/// work unchanged by adding an empty impl block.
-///
-/// INV-310-0: DataSource is FROZEN. This trait extends it
-/// without modification.
+/// An empty implementation supplies flat defaults. The source remains authoritative
+/// for row identities/order/content. Methods return data only; they do not navigate,
+/// mount widgets, publish dirty state or subscribe the Navigator to application changes.
 pub trait NavigatorDataSource: DataSource {
-    /// If this item is a navigable container, return its
-    /// NavigationNodeId. Double-click or Enter drills into it.
+    /// Maps the supplied `_row` to an optional navigable node; the default is `None`.
     ///
-    /// Default: None (flat collection, no hierarchy).
+    /// Enter/text i or a detected double Down can apply that node to the caller's bound
+    /// host when navigation is enabled. Returning a node is not navigation acceptance.
     fn navigation_node(&self, _row: RowId) -> Option<NavigationNodeId> {
         None
     }
 
-    /// Return items at the given navigation location.
-    /// Called when NavigationHost's current node changes.
+    /// Returns IDs for `_location` when the bound host's observed location changes.
     ///
-    /// Default: delegates to row_ids() (flat, ignores location).
+    /// The default ignores location and copies the full `row_ids` slice. Binding alone
+    /// performs no initial query; ordinary Layout/invalidation still use full `row_ids`.
     fn items_at(&self, _location: NavigationNodeId) -> Vec<RowId> {
         self.row_ids().to_vec()
     }

@@ -1,7 +1,7 @@
-// SPEC-HAL-310: NavigatorBody — Item painter for the grid.
-//
-// Phases 1-6: Static grid, selection, keyboard nav, hover, drag-to-reorder,
-// multi-item drag.
+//! Retained Navigator grid geometry, item painting, pointer selection and scroll synchronization.
+//!
+//! Shares state/source handles with its container. The existing ScrollArea owns scrolling;
+//! item contents are delegate-painted rather than mounted as item widget children.
 
 use crate::{
     core::{
@@ -25,28 +25,27 @@ use super::{
 
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
-/// Snapshot of config values needed during paint, extracted from NavigatorState
-/// to avoid holding the RefCell borrow during painter callbacks.
+// Copies shared state before painter callbacks, releasing that RefCell borrow.
+// The source's immutable borrow remains held for all callbacks in this paint.
 struct PaintSnapshot {
-    cols:                usize,
-    item_count:          usize,
-    col_stride:          f32,
-    row_stride:          f32,
-    left_pad:            f32,
-    item_width:          f32,
-    item_height:         f32,
-    row_ids:             Vec<RowId>,
-    selected_keys:       HashSet<RowId>,
-    focus_key:           Option<RowId>,
-    focused:             bool,
-    hovered_index:       Option<usize>,
-    viewport_height:     f32,
-    scroll_y:            f32,
-    /// Indices of all dragged cards (empty if no drag).
+    cols:            usize,
+    item_count:      usize,
+    col_stride:      f32,
+    row_stride:      f32,
+    left_pad:        f32,
+    item_width:      f32,
+    item_height:     f32,
+    row_ids:         Vec<RowId>,
+    selected_keys:   HashSet<RowId>,
+    focus_key:       Option<RowId>,
+    focused:         bool,
+    hovered_index:   Option<usize>,
+    viewport_height: f32,
+    scroll_y:        f32,
+
+    // Retained drag/shift data is copied with the ordinary row and selection snapshot.
     drag_source_indices: Vec<usize>,
-    /// Primary dragged RowId (first in dragged_items).
     drag_primary_row_id: Option<RowId>,
-    /// All dragged RowIds.
     drag_items:          Vec<RowId>,
     drag_pointer:        Option<(f32, f32)>,
     drag_grab_offset:    Option<(f32, f32)>,
@@ -54,6 +53,12 @@ struct PaintSnapshot {
     painter:             Rc<dyn super::item_painter::ItemPainter>,
 }
 
+/// Retained grid body sharing one [`super::Navigator`] container's local state and source.
+///
+/// Created by [`super::Navigator::create_body`] and mounted by ordinary composition
+/// under ScrollArea. It owns a fresh widget identity, derived item geometry, painter
+/// calls, pointer selection and scroll observations; it owns no independent source,
+/// selection binding or scroll engine.
 pub struct NavigatorBody<S: NavigatorDataSource> {
     id:               WidgetInternalId,
     pub(crate) state: Rc<RefCell<NavigatorState>>,
@@ -69,7 +74,7 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
         }
     }
 
-    /// Hit test: given a local position, return the item index if hit.
+    // Returns a configured-width/alignment hit; this path does not use filled paint widths.
     fn hit_test_item(&self, px: f32, py: f32, state: &NavigatorState) -> Option<usize> {
         let cfg = &state.config;
         let cols = state.columns.max(1);
@@ -91,9 +96,13 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
 
         let item_x = left_pad + col as f32 * col_stride;
         let item_y = row as f32 * row_stride;
+
+        // Reject horizontal inter-item gaps using the raw configured width.
         if px < item_x || px > item_x + cfg.item_width {
             return None;
         }
+
+        // Reject vertical inter-row gaps using the raw configured height.
         if py < item_y || py > item_y + cfg.item_height {
             return None;
         }
@@ -102,20 +111,19 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
         if idx < state.row_ids.len() { Some(idx) } else { None }
     }
 
-    /// Compute item rect for an index (in body-local coordinates).
-    /// Single source of horizontal item geometry. `avail` is the width to lay
-    /// items into — paint passes the true painted `rect.width`; hit-test and
-    /// keyboard nav pass `state.available_width`. Returns (item_width, left_pad).
-    /// SPEC-HAL-310 INV-310-13: fluid fill stretches each item uniformly across
-    /// `cols`, never below the configured `item_width`. `fill_width == false`
-    /// preserves fixed width + GridAlignment. Removes SPEC-PM-009 dual-source
-    /// geometry drift between paint and hit-test.
+    /// Resolves horizontal geometry for paint, item rectangles and insertion mapping.
+    ///
+    /// Nonpositive width spans the row; fill stretches positive width without shrinking
+    /// below its configured value. Fixed widths use alignment slack. Hit testing keeps
+    /// its separate configured-width/alignment calculation.
     fn resolve_item_x(state: &NavigatorState, cols: usize, avail: f32) -> (f32, f32) {
         let cfg = &state.config;
         if cfg.item_width <= 0.0 {
             // Full-width modes: single column spans the row.
             return (avail, 0.0);
         }
+
+        // Filled geometry supersedes fixed-width alignment.
         if cfg.fill_width {
             let gaps = (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
             (((avail - gaps) / cols as f32).max(cfg.item_width), 0.0)
@@ -134,7 +142,7 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
         let cols = state.columns.max(1);
         let row_stride = cfg.item_height + cfg.gap_y;
 
-        // SPEC-HAL-310 INV-310-13: shared geometry source (see resolve_item_x).
+        // Item rectangles use resolved widths; hit_test_item retains its configured geometry.
         let (item_w, left_pad) = Self::resolve_item_x(state, cols, state.available_width);
         let col_stride = item_w + cfg.gap_x;
 
@@ -149,8 +157,7 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
         let cols = state.columns.max(1);
         let row_stride = cfg.item_height + cfg.gap_y;
 
-        // SPEC-HAL-310 INV-310-13: shared geometry source (see resolve_item_x),
-        // so drag-insert mapping matches the painted tiles under fill.
+        // Insertion mapping shares resolved item width with the painted tiles.
         let (item_w, left_pad) = Self::resolve_item_x(state, cols, state.available_width);
         let col_stride = item_w + cfg.gap_x;
 
@@ -162,37 +169,50 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
 }
 
 impl<S: NavigatorDataSource + 'static> WidgetDowncast for NavigatorBody<S> {
+    /// Borrows the concrete body for checked immutable widget downcasting.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Borrows the concrete body for checked mutable widget downcasting.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
+    /// Computes full-width content extent from cached IDs/columns and configured row gaps.
+    ///
+    /// Uses a 24-unit item-height fallback when configured height is nonpositive. Returns
+    /// the same allocation/content extent; scrolling remains with the parent ScrollArea.
     fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let state = self.state.borrow();
         let cfg = &state.config;
         let item_count = state.row_ids.len();
         let width = constraints.max_width;
-        // SPEC-HAL-086: content is laid out at the FULL viewport width — the
-        // vertical scrollbar overlays the right edge, it does NOT reserve width.
-        // cols comes from Navigator's full-width computation (== content width);
-        // content_h reuses that cols so rows/content_h stay consistent with paint.
+
+        // The full viewport width remains available; this path reserves no scrollbar gutter.
+        // Reuse the container's column count when deriving row extent.
         let cols = state.columns.max(1);
         let rows = (item_count + cols - 1) / cols;
         let item_h = if cfg.item_height > 0.0 {
             cfg.item_height
         } else {
-            24.0 // Fallback row height for modes not yet wired
+            24.0 // Local nonpositive-height fallback; the stored configuration is unchanged.
         };
         let content_h = if rows == 0 { 0.0 } else { rows as f32 * (item_h + cfg.gap_y) - cfg.gap_y };
+
         LayoutResult::new(Size::new(width, content_h), Size::new(width, content_h))
     }
 
+    /// Snapshots row IDs, selection and geometry before releasing the shared state borrow.
+    ///
+    /// Keeps an immutable source borrow during painter callbacks. Ordinary paint visits
+    /// visible rows plus overscan; retained drag rendering visits all rows and adds its
+    /// existing placeholders/ghost/badge. Uses current scene-scale snapping and local
+    /// row-origin translation without a bounded-total-memory or physical-output guarantee.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Snap to physical pixel boundary for crisp borders at any DPR
+        // Use the current scene scale for the existing coordinate snapping.
         let dpr = cx.scene.scale_factor();
         let snap_px = |v: f32| -> f32 { (v * dpr).round() / dpr };
 
@@ -201,8 +221,8 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
             let cfg = &state.config;
             let cols = state.columns.max(1);
             let item_count = state.row_ids.len();
-            // SPEC-HAL-310 INV-310-13: shared geometry source (see resolve_item_x).
-            // Paint stretches to the true painted width (rect.width).
+
+            // Resolve filled geometry from the current painted width.
             let (resolved_item_w, resolved_left_pad) = Self::resolve_item_x(&state, cols, rect.width);
             let col_stride = snap_px(resolved_item_w + cfg.gap_x);
             let row_stride = snap_px(cfg.item_height + cfg.gap_y);
@@ -240,10 +260,9 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
 
         let source = self.source.borrow();
 
-        // Fix 7: Virtualization — only paint rows overlapping the viewport.
-        // Scroll offset is applied at scene-graph level (ScrollNode), so rect.y
-        // does NOT reflect scroll position. Use state.scroll_y instead.
-        // During drag, paint all rows (shift offsets may move cards across rows).
+        // Ordinary painting visits visible rows plus overscan, using observed scroll Y.
+        // The scene's ScrollNode owns translation; rect.y is not the scroll observation.
+        // The retained drag path paints all rows because shifts can cross row boundaries.
         let is_dragging = !snap.drag_source_indices.is_empty();
         let scroll_top = snap.scroll_y.max(0.0);
         let scroll_bottom = scroll_top + snap.viewport_height;
@@ -260,10 +279,8 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         let origin_x = snap_px(rect.x);
         let origin_y = snap_px(rect.y);
 
-        // GPU precision fix: at large scroll positions (row 185000 → Y ≈ 24M),
-        // f32 can't represent sub-pixel positions accurately. Tessellation of
-        // rounded corners produces blocky artifacts. Fix: paint cards at small
-        // offsets relative to first_row, and use a ScrollNode to position them.
+        // Keep item coordinates near the first visible row and let the existing ScrollNode
+        // carry the large row translation, limiting large-f32 geometry in item primitives.
         let base_y_offset = first_row as f32 * snap.row_stride;
         cx.scene.begin_scroll((0.0, -base_y_offset));
 
@@ -306,7 +323,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
 
         cx.scene.end_scroll();
 
-        // Paint ghost item(s) during drag (Phase 5/6)
+        // Paint the retained primary ghost, optional stacked cards and count badge.
         if let (Some(ptr), Some(grab), Some(primary_rid)) = (snap.drag_pointer, snap.drag_grab_offset, snap.drag_primary_row_id) {
             let ghost_x = (origin_x + ptr.0 - grab.0).round();
             let ghost_y = (origin_y + ptr.1 - grab.1).round();
@@ -351,6 +368,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                     LAYER_CONTENT + 12,
                     None,
                 );
+
                 let run = cx.text_engine.shape(&badge_text, 11.0);
                 cx.text_engine
                     .draw(&run, badge_x + 5.0, badge_y + 2.0, cx.theme.colors.typography.inverse, LAYER_CONTENT + 13, cx.scene);
@@ -358,6 +376,15 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         }
     }
 
+    /// Handles Target pointer input using configured-width grid hit testing.
+    ///
+    /// Primary Down applies modifier selection or empty-space clear. A second Down on the
+    /// same cached ordinal within 400 ms queues ItemDoubleClicked, may call a mapped host
+    /// and clears its click record; it does not generically emit ItemActivated. Selection
+    /// observations follow the actual reducer/empty-space paths.
+    ///
+    /// Move can update hover while returning false, including when selection is disabled.
+    /// Existing routing owns pointer delivery/capture; this path does not enable reordering.
     fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
@@ -366,6 +393,8 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         match event {
             Event::Pointer(pe) => {
                 let state = self.state.borrow();
+
+                // Disabled selection still permits hover observation, without consuming the pointer event.
                 if state.policy.selection_mode == crate::core::ordered_selection::SelectionMode::None {
                     drop(state);
                     if let PointerEventKind::Move = pe.kind {
@@ -375,8 +404,10 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                         let mut state = self.state.borrow_mut();
                         state.hovered_index = new_hover;
                     }
+
                     return false;
                 }
+
                 let hit_index = self.hit_test_item(pe.local_pos.0, pe.local_pos.1, &state);
                 let is_dragging = state.drag.is_some();
                 let is_reorderable = false; // Reorder deferred (SPEC-HAL-310 §14)
@@ -390,10 +421,12 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                             let new_insert = self.compute_insert_index(pe.local_pos.0, pe.local_pos.1, &state_ref);
                             drop(state_ref);
                             let mut state = self.state.borrow_mut();
+
                             if let Some(ref mut drag) = state.drag {
                                 drag.pointer = pe.local_pos;
                                 drag.insert_index = new_insert;
                             }
+
                             return true;
                         }
 
@@ -403,6 +436,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                             if let Some((armed_idx, down_pos)) = state_r.drag_arm {
                                 let dx = pe.local_pos.0 - down_pos.0;
                                 let dy = pe.local_pos.1 - down_pos.1;
+
                                 if dx * dx + dy * dy > 25.0 {
                                     let row_id = state_r.row_ids[armed_idx];
                                     let item_rect = self.item_rect_for_index(armed_idx, &state_r);
@@ -418,11 +452,13 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                                     drop(state_r);
 
                                     let mut state = self.state.borrow_mut();
+
                                     if dragged_items.len() == 1 && !state.selection.is_selected(row_id) {
                                         let row_ids_snapshot = state.row_ids.clone();
                                         let oracle = RowIdOracle { row_ids: &row_ids_snapshot };
                                         reduce_ordered_selection(&mut state.selection, OrderedSelectionAction::Select { key: row_id }, &oracle);
                                     }
+
                                     state.drag = Some(DragState {
                                         dragged_items,
                                         source_indices,
@@ -432,7 +468,9 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                                     });
                                     state.drag_arm = None;
                                     state.shift_offsets = vec![0.0; len];
+
                                     drop(state);
+
                                     _cx.capture_pointer(PointerButton::Primary);
                                     return true;
                                 }
@@ -446,17 +484,20 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                         drop(state);
                         let mut state = self.state.borrow_mut();
                         state.hovered_index = new_hover;
+
                         false
                     }
                     PointerEventKind::Up => {
                         // Drop during drag
                         if is_dragging {
                             let mut state = self.state.borrow_mut();
+
                             if let Some(_drag) = state.drag.take() {
                                 // Reorder events deferred (SPEC-HAL-310 §14)
                                 state.shift_offsets.clear();
                                 state.drag_arm = None;
                             }
+
                             drop(state);
                             _cx.release_pointer();
                             return true;
@@ -471,6 +512,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
                         if let Some(idx) = hit_index {
                             let mut state = self.state.borrow_mut();
                             let row_id = state.row_ids[idx];
@@ -498,7 +540,10 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                                         if let Some(node_id) = source.navigation_node(row_id) {
                                             drop(source);
                                             drop(state);
+
                                             host_rc.borrow_mut().apply(NavigationIntent::NavigateTo(node_id.into()));
+
+                                            // Record the requested node after direct host application; acceptance is not inferred.
                                             let mut state = self.state.borrow_mut();
                                             state.pending_events.push(NavigatorEvent::Navigated(node_id));
                                             state.last_click = None;
@@ -510,6 +555,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                                 state.last_click = None;
                                 return true;
                             }
+
                             state.last_click = Some((idx, now));
 
                             // Normal click selection logic
@@ -529,11 +575,12 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                             if result.selection_changed {
                                 state.pending_events.push(NavigatorEvent::SelectionChanged);
                             }
+
                             state.pending_events.push(NavigatorEvent::ItemClicked(row_id));
 
                             true
                         } else {
-                            // Empty space: clear hover, selection, and focus
+                            // Empty-space Down clears these fields, leaving the anchor and other reducer state intact.
                             let mut state = self.state.borrow_mut();
                             state.hovered_index = None;
                             state.selection.selected_keys.clear();
@@ -549,39 +596,53 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         }
     }
 
+    /// Offers body hit testing without granting focus or pointer capture.
     fn hit_testable(&self) -> bool {
         true
     }
 
+    /// Clears the shared hovered ordinal without changing selection or row focus.
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
         self.state.borrow_mut().hovered_index = None;
     }
 
+    /// Takes the pending vertical request once, or returns `None`.
+    ///
+    /// The committed reveal target survives this read until scroll convergence.
     fn take_requested_scroll_y(&mut self) -> Option<f32> {
         self.state.borrow_mut().pending_scroll_to.take()
     }
 
+    /// Stores the actual observed Y and reports whether it differs from the old Y by more than 0.5.
+    ///
+    /// Clears a committed reveal target only when its distance from the observation is
+    /// less than 1. This observation does not itself perform scrolling.
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let mut state = self.state.borrow_mut();
         let old = state.scroll_y;
+
         // Clear committed target when animation converges
         if let Some(target) = state.scroll_target {
             if (scroll_y - target).abs() < 1.0 {
                 state.scroll_target = None;
             }
         }
+
         state.scroll_y = scroll_y;
         (old - scroll_y).abs() > 0.5
     }
 
+    /// Requests Paint invalidation for scroll synchronization; adds no Layout ownership.
     fn scroll_sync_invalidation(&self) -> ScrollSyncInvalidation {
         ScrollSyncInvalidation::Paint
     }
 
+    /// Returns this body's stable internal widget identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Returns `NavigatorBody` for widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "NavigatorBody"
     }

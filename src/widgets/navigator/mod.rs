@@ -1,3 +1,10 @@
+//! Retained item browsing with an explicit data source, painter and interaction policy (HAL310).
+//!
+//! [`Navigator`] owns the container state; its [`body::NavigatorBody`] shares that
+//! state/source and is composed under the existing ScrollArea. [`NavigatorDataSource`]
+//! provides row identity/order and optional hierarchical mapping; [`ItemPainter`] owns
+//! item visuals. Geometry and policies are explicit values, not reactive bindings.
+
 pub mod body;
 pub mod data_source;
 pub mod item_painter;
