@@ -1,65 +1,55 @@
-// =============================================================================
-// SPEC-HAL-169, 171, 174, 175: TabularSubstrate Intent Directives
-// =============================================================================
-//
-// All interactions in TabularSubstrate are expressed as intent directives.
-// No geometry mutation occurs inside interaction handlers.
-// Upstream resolution decides actual mutations.
-// =============================================================================
+//! Passive requests for tabular resize, sort, editing, focus, selection and expansion.
+//!
+//! These values carry caller-supplied identities and proposals; constructing or converting
+//! one does not mutate a model, validate a target, grant input authority or execute a
+//! domain action. The receiving widget or substrate applies its own policy and guards.
+//! Column interaction requests follow HAL169/171/174/175; row-detail requests remain
+//! distinct from hierarchical expansion under HAL313.
 
 use super::{column::ColumnId, row::RowId};
 use serde::{Deserialize, Serialize};
 
-// =============================================================================
-// SPEC-HAL-169: Column Resize Intents
-// =============================================================================
+// Column resize proposals.
 
-/// Column resize intent lifecycle phase.
+/// A column-resize lifecycle proposal.
 ///
-/// SPEC-HAL-169: Resize is modeled as a three-phase intent lifecycle.
-/// All phases emit intent directives only. No geometry mutation occurs
-/// inside interaction handlers.
+/// Widths are raw snapshots/proposals. The receiver decides admission, clamping,
+/// geometry changes and invalidation; creating an intent performs none of them.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResizeIntent {
-    /// Begin resize operation.
-    ///
-    /// SPEC-HAL-169 INVARIANT-2: Must reference exactly one column_id.
+    /// Begins a resize using the caller's width snapshot.
     Begin {
+        /// Column whose resize is requested.
         column_id:     ColumnId,
-        /// Initial column width at drag start (snapshot).
+        /// Raw width captured when the resize began.
         initial_width: f32,
     },
 
-    /// Update resize with delta.
-    ///
-    /// SPEC-HAL-169 INVARIANT-4: Must not read or write column geometry.
-    /// May only reference initial_width (snapshot) and pointer delta.
+    /// Proposes an intermediate width for the same column.
     Update {
+        /// Column whose resize is in progress.
         column_id:      ColumnId,
-        /// Proposed new width (initial_width + delta).
+        /// Raw proposed width, typically derived from the initial width and pointer delta.
         proposed_width: f32,
     },
 
-    /// Commit resize operation.
-    ///
-    /// SPEC-HAL-169: On commit, a structural mutation request is emitted,
-    /// layout invalidation is triggered upstream.
-    /// SPEC-HAL-169 INVARIANT-5: Interaction code emits proposed_width only.
-    /// TabularSubstrate decides final clamped width.
+    /// Requests final application of a proposed width under the receiver's rules.
     Commit {
+        /// Column whose resize should be committed.
         column_id:      ColumnId,
-        /// Proposed width — substrate applies clamping and two-column logic.
+        /// Raw final proposal; this value does not itself clamp or update geometry.
         proposed_width: f32,
     },
 
-    /// Cancel resize operation.
-    ///
-    /// SPEC-HAL-169: On cancel, no mutation occurs.
-    Cancel { column_id: ColumnId },
+    /// Requests cancellation of the column's resize.
+    Cancel {
+        /// Column whose pending resize should be cancelled.
+        column_id: ColumnId,
+    },
 }
 
 impl ResizeIntent {
-    /// Get the column ID this intent targets.
+    /// Copies the targeted column identity from any resize phase.
     pub fn column_id(&self) -> ColumnId {
         match self {
             ResizeIntent::Begin { column_id, .. } => *column_id,
@@ -70,48 +60,47 @@ impl ResizeIntent {
     }
 }
 
-// =============================================================================
-// SPEC-HAL-164 INVARIANT-A1: Visibility Intent
-// =============================================================================
+// Column visibility requests.
 
-/// Column visibility intent directive.
-///
-/// SPEC-HAL-164 INVARIANT-A1: All semantic mutations must flow through handle_intent.
-/// Visibility changes are no exception — they route through the intent pipeline
-/// so that edit-session destabilization and guard checks are centralized.
+/// A request to change column visibility; the receiver owns admission and model mutation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum VisibilityIntent {
-    /// Set column visibility.
-    SetVisible { column_id: ColumnId, visible: bool },
+    /// Requests an explicit visibility value.
+    SetVisible {
+        /// Column to address.
+        column_id: ColumnId,
+        /// Requested visibility, without immediate model mutation.
+        visible:   bool,
+    },
 }
 
-// =============================================================================
-// SPEC-HAL-164 INVARIANT-A1: Width Intent
-// =============================================================================
+// Programmatic preferred-width requests.
 
-/// Column width intent directive.
-///
-/// SPEC-HAL-164 INVARIANT-A1: Programmatic width changes route through handle_intent
-/// so that guard checks are centralized.
+/// A preferred-width request with no built-in validation or geometry effect.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WidthIntent {
-    /// Set column preferred width.
-    SetWidth { column_id: ColumnId, width: f32 },
+    /// Requests storage/application of a raw preferred width.
+    SetWidth {
+        /// Column to address.
+        column_id: ColumnId,
+        /// Raw requested preferred width; receiver-side rules determine its use.
+        width:     f32,
+    },
 }
 
-// =============================================================================
-// SPEC-HAL-171: Sort Intents
-// =============================================================================
+// Column sort requests.
 
-/// Sort direction.
+/// A requested or applied ordering direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortDirection {
+    /// Orders values in the provider's ascending direction.
     Ascending,
+    /// Orders values in the provider's descending direction.
     Descending,
 }
 
 impl SortDirection {
-    /// Toggle to the opposite direction.
+    /// Returns the opposite direction.
     pub fn toggle(self) -> Self {
         match self {
             SortDirection::Ascending => SortDirection::Descending,
@@ -120,28 +109,28 @@ impl SortDirection {
     }
 }
 
-/// Sort intent directive.
+/// A column sort request, not an applied data-order result.
 ///
-/// SPEC-HAL-171: Sort is expressed via intent directives only.
-/// No mutation occurs in the Header Domain. Upstream resolution decides
-/// final direction, multi-column behavior, data reordering, persistence.
+/// The receiver/provider resolves direction, multiple terms, ordering and persistence.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SortIntent {
-    /// Request sort on a column.
-    ///
-    /// SPEC-HAL-171 INVARIANT-1: Must reference exactly one column_id.
+    /// Requests a direction or the receiver's existing sort cycle for one column.
     RequestSort {
+        /// Column whose sort mapping is requested.
         column_id: ColumnId,
-        /// Explicit direction or None for toggle.
+        /// Explicit direction, or `None` to request the receiver's cycle/toggle behavior.
         direction: Option<SortDirection>,
     },
 
-    /// Request to clear sort on a column.
-    RequestClearSort { column_id: ColumnId },
+    /// Requests removal of this column's sort term.
+    RequestClearSort {
+        /// Column whose sort term should be cleared.
+        column_id: ColumnId,
+    },
 }
 
 impl SortIntent {
-    /// Get the column ID this intent targets.
+    /// Copies the column identity carried by either request.
     pub fn column_id(&self) -> ColumnId {
         match self {
             SortIntent::RequestSort { column_id, .. } => *column_id,
@@ -150,59 +139,43 @@ impl SortIntent {
     }
 }
 
-// =============================================================================
-// SPEC-HAL-174: Inline Edit Intents
-// =============================================================================
-//
-// INTENDED EXCLUSIVE AUTHORITY RULES (not yet mechanically enforced):
-//
-// These rules describe the intended behavior when edit-session state is
-// implemented. Currently they are design constraints, not runtime invariants.
-//
-// RULE-1: Inline editor should capture focus and pointer until commit/cancel.
-//         No other cell should receive focus while editing is active.
-//         Pointer events outside the editor should trigger cancel.
-//
-// RULE-2: Column resize during active edit should be forbidden or deferred.
-//         When EditSession state exists, resize should be blocked until
-//         editor teardown.
-//
-// RULE-3: Scroll during active edit should not invalidate the cell being
-//         edited. When EditSession state exists, scroll should either
-//         preserve visibility or cancel editing.
-//
-// These rules exist to prevent the "text field inside list" bug class.
-// Enforcement requires EditSession state, which is not yet implemented.
-// =============================================================================
+// Edit payloads are interpreted by the receiving editor/data owner; these values own no session.
 
-/// Edit intent directive.
+/// A request to begin, commit or cancel cell editing.
 ///
-/// SPEC-HAL-174: All edit actions are expressed as intent directives.
-/// TabularSubstrate does not own edit state. Editing is a mode, not a structure.
+/// It carries cell identity and an optional opaque payload, without owning an edit
+/// session, focus, capture, validation or persistence.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditIntent {
-    /// Request to begin editing a cell.
-    ///
-    /// SPEC-HAL-174 INVARIANT-4: Must not mutate data, selection, geometry, or focus.
-    RequestBeginEdit { row_id: RowId, column_id: ColumnId },
-
-    /// Request to commit edit with payload.
-    ///
-    /// SPEC-HAL-174: TabularSubstrate does not interpret payloads.
-    /// Upstream state decides validation, data mutation, persistence.
-    RequestCommitEdit {
+    /// Requests entry into editing for a cell.
+    RequestBeginEdit {
+        /// Row identity to edit.
         row_id:    RowId,
+        /// Column identity to edit.
         column_id: ColumnId,
-        /// Opaque payload - interpretation is upstream.
+    },
+
+    /// Requests commit of a payload interpreted by the receiving edit/data owner.
+    RequestCommitEdit {
+        /// Row identity associated with the edit.
+        row_id:    RowId,
+        /// Column identity associated with the edit.
+        column_id: ColumnId,
+        /// Opaque proposed value; this enum neither validates nor persists it.
         payload:   EditPayload,
     },
 
-    /// Request to cancel edit.
-    RequestCancelEdit { row_id: RowId, column_id: ColumnId },
+    /// Requests cancellation of editing for the addressed cell.
+    RequestCancelEdit {
+        /// Row identity whose edit is addressed.
+        row_id:    RowId,
+        /// Column identity whose edit is addressed.
+        column_id: ColumnId,
+    },
 }
 
 impl EditIntent {
-    /// Get the row ID this intent targets.
+    /// Copies the row identity carried by any edit request.
     pub fn row_id(&self) -> RowId {
         match self {
             EditIntent::RequestBeginEdit { row_id, .. } => *row_id,
@@ -211,7 +184,7 @@ impl EditIntent {
         }
     }
 
-    /// Get the column ID this intent targets.
+    /// Copies the column identity carried by any edit request.
     pub fn column_id(&self) -> ColumnId {
         match self {
             EditIntent::RequestBeginEdit { column_id, .. } => *column_id,
@@ -221,97 +194,99 @@ impl EditIntent {
     }
 }
 
-/// Edit payload - opaque value container.
-///
-/// SPEC-HAL-174: TabularSubstrate does not interpret payloads.
+/// An opaque edit value; interpretation and validation belong to its receiver.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditPayload {
-    /// String value.
+    /// An owned text value.
     String(String),
-    /// Numeric value.
+    /// A raw floating-point value, without finite/range validation.
     Number(f64),
-    /// Boolean value.
+    /// A Boolean value.
     Bool(bool),
-    /// No value (for custom handling).
+    /// No supplied value, also used by the default payload.
     None,
 }
 
 impl Default for EditPayload {
+    /// Returns [`Self::None`].
     fn default() -> Self {
         EditPayload::None
     }
 }
 
-// =============================================================================
-// SPEC-HAL-175: Focus and Navigation Intents
-// =============================================================================
+// Focus targets and unresolved navigation directions.
 
-/// Navigation direction.
+/// An unresolved navigation direction interpreted by the receiving widget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationDirection {
-    /// Move left (previous column).
+    /// Requests the preceding column.
     Left,
-    /// Move right (next column).
+    /// Requests the following column.
     Right,
-    /// Move up (previous row).
+    /// Requests the preceding row.
     Up,
-    /// Move down (next row).
+    /// Requests the following row.
     Down,
-    /// Move to first cell in row.
+    /// Requests the first cell of the row.
     Home,
-    /// Move to last cell in row.
+    /// Requests the last cell of the row.
     End,
-    /// Move up by viewport height.
+    /// Requests an upward page move using the receiver's viewport rules.
     PageUp,
-    /// Move down by viewport height.
+    /// Requests a downward page move using the receiver's viewport rules.
     PageDown,
 }
 
-/// Focus/navigation intent directive.
-///
-/// SPEC-HAL-175: Navigation is expressed via intent directives only.
-/// Upstream logic decides wrapping behavior, column skipping rules,
-/// tree-aware movement, interaction with selection policies.
+/// A focus/navigation request; the receiver resolves eligibility, wrapping and selection effects.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FocusIntent {
-    /// Request to focus a specific cell.
-    RequestFocus { row_id: RowId, column_id: ColumnId },
+    /// Requests focus at a specific cell identity.
+    RequestFocus {
+        /// Target row identity.
+        row_id:    RowId,
+        /// Target column identity.
+        column_id: ColumnId,
+    },
 
-    /// Request to navigate in a direction.
-    ///
-    /// SPEC-HAL-175: Emitted intents reference target cell coordinates, not widgets.
+    /// Requests navigation from an optional current cell.
     RequestNavigate {
-        /// Current focused cell (if any).
+        /// Current cell identity, or `None` when no starting cell is supplied.
         from:      Option<(RowId, ColumnId)>,
-        /// Direction to navigate.
+        /// Direction to resolve; no target or geometry is computed here.
         direction: NavigationDirection,
     },
 
-    /// Request to clear focus.
+    /// Requests removal of the receiver's current cell focus.
     RequestClearFocus,
 }
 
-// =============================================================================
-// SPEC-HAL-172: Tree Intents
-// =============================================================================
+// Hierarchical expansion uses physical row-model indices.
 
-/// Tree intent directive.
+/// A hierarchical expansion request using a physical row-model index.
 ///
-/// SPEC-HAL-172: Tree expansion/collapse is expressed via intent directives only.
-/// Hit-test paths must NOT directly mutate tree state.
-/// Intent carries `row_index` (RowModel index), not RowId.
+/// The index is neither a stable [`RowId`] nor a visible-row index. Constructing a
+/// request does not mutate topology or ensure the indexed node exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeIntent {
-    /// Toggle expansion state of a node.
-    Toggle { row_index: usize },
-    /// Expand a node (make children visible).
-    Expand { row_index: usize },
-    /// Collapse a node (hide children).
-    Collapse { row_index: usize },
+    /// Requests inversion of the indexed node's child visibility.
+    Toggle {
+        /// Physical source row-model index to address.
+        row_index: usize,
+    },
+    /// Requests expansion of the indexed node.
+    Expand {
+        /// Physical source row-model index to address.
+        row_index: usize,
+    },
+    /// Requests collapse of the indexed node.
+    Collapse {
+        /// Physical source row-model index to address.
+        row_index: usize,
+    },
 }
 
 impl TreeIntent {
-    /// Get the row index this intent targets.
+    /// Copies the physical row-model index carried by this request.
     pub fn row_index(&self) -> usize {
         match self {
             TreeIntent::Toggle { row_index } => *row_index,
@@ -321,179 +296,205 @@ impl TreeIntent {
     }
 }
 
-// =============================================================================
-// SPEC-HAL-178: Selection Intents
-// =============================================================================
+// Selection requests carry row identities, independently of focus.
 
-/// Selection intent directive.
+/// Row-identity selection requests, separate from focus and activation.
 ///
-/// SPEC-HAL-178: Selection is expressed via intent directives only.
-/// Selection operates on RowId identity (INV-178-1).
-/// Selection never mutates FocusState (INV-178-2).
+/// The receiving selection owner resolves current order, policy and revision effects;
+/// this passive value does not validate membership or mutate selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectionIntent {
-    /// Select a single row. Clears previous selection, sets anchor.
-    SelectRow { row_id: RowId },
-    /// Extend range from anchor to target row (Shift+click / Shift+Nav).
-    /// If no anchor, sets anchor = row_id and selects that row.
-    ExtendToRow { row_id: RowId },
-    /// Toggle a single row in selection (Ctrl+click semantics).
-    /// Adds if absent, removes if present. Sets anchor if none.
-    ToggleRow { row_id: RowId },
-    /// Clear all selection and anchor.
+    /// Requests replacement by one row and its corresponding anchor.
+    SelectRow {
+        /// Row identity to select.
+        row_id: RowId,
+    },
+    /// Requests extension from the current anchor, using the target as anchor when absent.
+    ExtendToRow {
+        /// Range target in the receiver's current order.
+        row_id: RowId,
+    },
+    /// Requests toggling one row, establishing an anchor when absent.
+    ToggleRow {
+        /// Row identity whose selection should be toggled.
+        row_id: RowId,
+    },
+    /// Requests clearing selection and its anchor.
     ClearSelection,
-    /// Set selection to an exact set of rows with specified anchor.
+    /// Supplies a replacement selection and explicit anchor.
     ///
-    /// Generic batch-set capability for widgets that need to compute
-    /// selection externally (e.g., base ∪ range unions, multi-select patterns).
-    ///
-    /// Semantics:
-    /// - Replaces `selected_rows` with `rows` (deterministic, order preserved).
-    /// - Sets `anchor` to provided value (or None to clear anchor).
-    /// - Updates `version` exactly once.
-    /// - No List-specific or policy-specific behavior.
-    SetSelection { rows: Vec<RowId>, anchor: Option<RowId> },
+    /// Membership, ordering, deduplication and revision effects are determined by the
+    /// receiving selection implementation; this variant supplies no universal guarantee.
+    SetSelection {
+        /// Caller-supplied replacement row identities.
+        rows:   Vec<RowId>,
+        /// Requested anchor, or `None` to clear it.
+        anchor: Option<RowId>,
+    },
 }
 
-// =============================================================================
-// SPEC-HAL-200: Activation Intents
-// =============================================================================
+// Activation requests remain distinct from selection.
 
-/// Activation intent directive.
+/// A request to activate a row, distinct from marking it selected.
 ///
-/// SPEC-HAL-200: Activation is semantically distinct from selection.
-/// Selection marks; activation opens, runs, or invokes.
+/// It is not a domain-action permission or proof of completed work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActivationIntent {
-    /// Activate the target row (open, run, invoke).
-    Activate { row_id: RowId },
+    /// Requests the receiver's activation behavior for a row.
+    Activate {
+        /// Row identity to qualify and activate.
+        row_id: RowId,
+    },
 }
 
-// =============================================================================
-// SPEC-HAL-313: Row Expansion Intents
-// =============================================================================
+// Detail-row expansion is independent of tree-node expansion.
 
-/// Row expansion intent directive.
+/// Requests visibility of a row's detail subtree under HAL313.
 ///
-/// SPEC-HAL-313 §3.3: Row expansion is distinct from tree expansion (TreeIntent).
-/// TreeIntent controls node child visibility in a hierarchy.
-/// ExpansionIntent controls whether a detail widget subtree is shown for a row.
-/// A TreeView node can be both tree-expanded and row-expanded independently.
+/// Detail expansion is independent of [`TreeIntent`] hierarchy expansion; one row
+/// can have both states. The receiver owns mutation and any focus/capture effects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpansionIntent {
-    /// Expand the target row (show detail subtree).
-    Expand { row_id: RowId },
-    /// Collapse the target row (hide detail subtree).
-    Collapse { row_id: RowId },
-    /// Toggle expansion state of the target row.
-    Toggle { row_id: RowId },
-    /// Toggle expansion and enter focus capture into the detail subtree.
-    /// Phase A stub: behaves as Toggle until SPEC-HAL-176 Phase 3 focus scopes land.
-    ToggleWithCapture { row_id: RowId },
+    /// Requests showing the row's detail subtree.
+    Expand {
+        /// Row identity whose detail expansion is addressed.
+        row_id: RowId,
+    },
+    /// Requests hiding the row's detail subtree.
+    Collapse {
+        /// Row identity whose detail expansion is addressed.
+        row_id: RowId,
+    },
+    /// Requests toggling the row's detail subtree.
+    Toggle {
+        /// Row identity whose detail expansion is addressed.
+        row_id: RowId,
+    },
+    /// Carries a toggle-with-capture request.
+    ///
+    /// Current consumers handle the toggle without granting Capture merely from this
+    /// variant; actual input-domain ownership remains external.
+    ToggleWithCapture {
+        /// Row identity whose detail expansion is addressed.
+        row_id: RowId,
+    },
 }
 
-// =============================================================================
-// SPEC-HAL-182: Column Reorder Intents
-// =============================================================================
+// Column-order proposals.
 
-/// Column reorder intent directive.
-///
-/// SPEC-HAL-182: Reorder operations are expressed via intent directives.
-/// Upstream resolution applies the new column order via ColumnModel::reorder().
+/// A column-order proposal applied only by a receiving owner.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReorderIntent {
-    /// Apply a new column order.
-    Apply { new_order: Vec<ColumnId> },
+    /// Supplies a proposed column identity sequence.
+    Apply {
+        /// Raw proposed order; this value neither validates nor reorders a model.
+        new_order: Vec<ColumnId>,
+    },
 }
 
-// =============================================================================
-// Unified Intent Enum
-// =============================================================================
+// A single routing envelope preserves each concrete request.
 
-/// All TabularSubstrate intent types.
+/// A routing envelope for concrete tabular requests.
 ///
-/// This unified enum allows routing all intents through a single channel.
+/// Wrapping a request preserves its payload without applying it or adding authority.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabularIntent {
+    /// A column resize lifecycle proposal.
     Resize(ResizeIntent),
+    /// A column sort request.
     Sort(SortIntent),
+    /// A cell edit request.
     Edit(EditIntent),
+    /// A focus or navigation request.
     Focus(FocusIntent),
+    /// A physical-index hierarchical expansion request.
     Tree(TreeIntent),
+    /// A row-identity selection request.
     Selection(SelectionIntent),
-    /// SPEC-HAL-200: Activation intent (open, run, invoke).
+    /// A row activation request.
     Activation(ActivationIntent),
-    /// SPEC-HAL-164 INVARIANT-A1: Column visibility mutation via intent pipeline.
+    /// A column visibility request.
     Visibility(VisibilityIntent),
-    /// SPEC-HAL-164 INVARIANT-A1: Column width mutation via intent pipeline.
+    /// A raw preferred-width request.
     Width(WidthIntent),
-    /// SPEC-HAL-182: Column reorder via intent pipeline.
+    /// A column-order proposal.
     Reorder(ReorderIntent),
-    /// SPEC-HAL-313: Row expansion intent (detail subtree show/hide).
+    /// A row-detail expansion request.
     Expansion(ExpansionIntent),
 }
 
 impl From<ResizeIntent> for TabularIntent {
+    /// Wraps a [`ResizeIntent`] without inspecting or applying its payload.
     fn from(intent: ResizeIntent) -> Self {
         TabularIntent::Resize(intent)
     }
 }
 
 impl From<SortIntent> for TabularIntent {
+    /// Wraps a [`SortIntent`] without inspecting or applying its payload.
     fn from(intent: SortIntent) -> Self {
         TabularIntent::Sort(intent)
     }
 }
 
 impl From<EditIntent> for TabularIntent {
+    /// Wraps an [`EditIntent`] without inspecting or applying its payload.
     fn from(intent: EditIntent) -> Self {
         TabularIntent::Edit(intent)
     }
 }
 
 impl From<FocusIntent> for TabularIntent {
+    /// Wraps a [`FocusIntent`] without inspecting or applying its payload.
     fn from(intent: FocusIntent) -> Self {
         TabularIntent::Focus(intent)
     }
 }
 
 impl From<TreeIntent> for TabularIntent {
+    /// Wraps a [`TreeIntent`] without inspecting or applying its payload.
     fn from(intent: TreeIntent) -> Self {
         TabularIntent::Tree(intent)
     }
 }
 
 impl From<SelectionIntent> for TabularIntent {
+    /// Wraps a [`SelectionIntent`] without inspecting or applying its payload.
     fn from(intent: SelectionIntent) -> Self {
         TabularIntent::Selection(intent)
     }
 }
 
 impl From<ActivationIntent> for TabularIntent {
+    /// Wraps an [`ActivationIntent`] without inspecting or applying its payload.
     fn from(intent: ActivationIntent) -> Self {
         TabularIntent::Activation(intent)
     }
 }
 
 impl From<VisibilityIntent> for TabularIntent {
+    /// Wraps a [`VisibilityIntent`] without inspecting or applying its payload.
     fn from(intent: VisibilityIntent) -> Self {
         TabularIntent::Visibility(intent)
     }
 }
 
 impl From<WidthIntent> for TabularIntent {
+    /// Wraps a [`WidthIntent`] without inspecting or applying its payload.
     fn from(intent: WidthIntent) -> Self {
         TabularIntent::Width(intent)
     }
 }
 
 impl From<ReorderIntent> for TabularIntent {
+    /// Wraps a [`ReorderIntent`] without inspecting or applying its payload.
     fn from(intent: ReorderIntent) -> Self {
         TabularIntent::Reorder(intent)
     }
 }
 
 impl From<ExpansionIntent> for TabularIntent {
+    /// Wraps a [`ExpansionIntent`] without inspecting or applying its payload.
     fn from(intent: ExpansionIntent) -> Self {
         TabularIntent::Expansion(intent)
     }

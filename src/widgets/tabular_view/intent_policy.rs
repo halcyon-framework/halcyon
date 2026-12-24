@@ -1,35 +1,10 @@
-// =============================================================================
-// SPEC-HAL-200: Tabular Intent Policy
-// =============================================================================
-//
-// Substrate-level, declarative intent policy that governs interaction
-// semantics for all tabular widgets. The policy interprets raw input events
-// (pointer, keyboard, modifiers) into semantic intents. It does not own
-// state, mutate data, or depend on geometry.
-//
-// =============================================================================
-// BINDING INVARIANTS
-// =============================================================================
-//
-// INV-INTENT-STATELESS-1: Policy contains configuration fields only.
-//   No runtime state: no selection, no focus, no anchor, no hover, no drag.
-//
-// INV-INTENT-PURE-1: Policy methods are pure functions.
-//   Read input and context, return intents, mutate nothing.
-//
-// INV-INTENT-SEMANTIC-1: Policy operates on semantic context only.
-//   Never receives or inspects geometry, pixel coordinates, widget rects,
-//   or scroll offsets.
-//
-// INV-INTENT-OWNERSHIP-1: All interaction state is owned externally.
-//   Selection, focus, anchor, hover, drag are owned by substrate or widget.
-//
-// INV-INTENT-IDENTITY-1: Policy reasons about RowId, never about indices.
-//
-// INV-INTENT-SINGLE-1: Exactly one TabularIntentPolicy per tabular consumer.
-//   No per-layer shadow policy. No per-event overrides.
-//
-// =============================================================================
+//! Pure translation of semantic tabular input into passive intents.
+//!
+//! [`TabularIntentPolicy`] reads configuration and a caller-supplied context, without
+//! owning selection, focus, drag state, geometry, event phases or input capture. The
+//! widget supplies hit identities and pre-resolved navigation targets and decides how
+//! to apply returned requests. HAL347 consumers retain their own interaction-model
+//! configuration lock; the raw policy value does not implement that lock.
 
 use super::{
     intents::{ActivationIntent, ExpansionIntent, SelectionIntent, TabularIntent},
@@ -40,113 +15,115 @@ use crate::core::{
     ordered_selection::{SelectionInteractionModel, SelectionMode},
 };
 
-// =============================================================================
-// Policy Configuration Enums
-// =============================================================================
+// Raw interpretation choices.
 
-/// When activation callbacks fire.
+/// Selects pointer activation requests; it does not install or invoke a callback.
 ///
-/// SPEC-HAL-200 §7.2: Activation is distinct from selection.
-/// Activation opens, runs, or invokes. Selection marks for batch operations.
+/// Enter handling is independent of this choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivationMode {
-    /// Activate on single click (typical for single-selection lists).
+    /// Plain permitted clicks may emit activation after selection.
     OnClick,
-    /// Activate on double-click (typical for multi-selection lists).
+    /// Double-click may emit activation unless detail expansion takes priority.
     OnDoubleClick,
-    /// Activation only via explicit keyboard (Enter) or programmatic call.
+    /// Suppresses click/double-click activation; explicit keyboard requests remain possible.
     ExplicitOnly,
 }
 
-/// Whether Shift+click/Shift+nav performs range selection.
-///
-/// SPEC-HAL-200 §7.3.
+/// Controls Shift range interpretation for click/navigation selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangePolicy {
-    /// Shift has no special behavior.
+    /// Shift follows the ordinary single-row path.
     Disabled,
-    /// Shift+click/Shift+nav selects all rows from anchor to target.
+    /// Shift may extend a range when the selection mode is Multi.
     ShiftRange,
 }
 
-/// Whether pointer drag performs range selection.
-///
-/// SPEC-HAL-200 §7.4.
+/// Controls the request returned for a semantic drag move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DragPolicy {
-    /// Drag has no selection effect.
+    /// DragMove emits no selection request.
     Disabled,
-    /// Drag from press point selects range continuously.
+    /// DragMove emits `ExtendToRow`, independently of selection mode or context.
     RangeOnDrag,
 }
 
-/// Whether clicking a subcontrol selects the parent row.
-///
-/// SPEC-HAL-200 §7.5.
+/// Controls whether a semantic subcontrol click reaches row selection interpretation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubcontrolBehavior {
-    /// Clicking anywhere in the row (including subcontrols) selects it.
+    /// Allows subcontrol clicks through the ordinary row-click rules.
     ClickSelectsRow,
-    /// Clicking subcontrols does not select the row.
+    /// Returns no click intents for subcontrol hits before checking selection or modifiers.
     ClickDoesNotSelectRow,
 }
 
-// =============================================================================
-// Intent Input and Context
-// =============================================================================
+// Widgets supply semantic inputs and a read-only context.
 
-/// Semantic input abstraction.
+/// Semantic input supplied by the widget after routing and hit classification.
 ///
-/// SPEC-HAL-200 §8.1: Widgets translate raw PointerEvent/KeyEvent into this
-/// before consulting the policy. Widgets are responsible for hit-testing
-/// coordinates to RowId, detecting click vs double-click vs drag, and
-/// classifying subcontrol hits. Widgets are NOT responsible for interpreting
-/// what these inputs mean.
+/// It carries no event phase, repeat/capture admission or geometry. The caller retains
+/// those checks and the lifetime of pointer/drag state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IntentInput {
+    /// A classified row click.
     Click {
+        /// Hit row identity.
         target:        RowId,
+        /// Modifier snapshot used for Ctrl/Meta-before-Shift precedence.
         modifiers:     Modifiers,
+        /// Whether the hit is classified as a row subcontrol.
         is_subcontrol: bool,
     },
+    /// A classified double-click; detail expansion can take priority.
     DoubleClick {
+        /// Hit row identity.
         target: RowId,
     },
+    /// Beginning of caller-owned drag state; the policy returns no intent.
     DragStart {
+        /// Initial drag row identity, currently unused by interpretation.
         target:    RowId,
+        /// Initial modifier snapshot, currently unused by interpretation.
         modifiers: Modifiers,
     },
+    /// A drag target used by the configured range-drag policy.
     DragMove {
+        /// Current range-extension target.
         target: RowId,
     },
+    /// End of caller-owned drag state; the policy returns no intent.
     DragEnd,
+    /// A key supplied for semantic interpretation, without routing/phase admission.
     KeyPress {
+        /// Key to interpret; unhandled values produce no requests.
         key:       KeyCode,
+        /// Modifier snapshot used by navigation selection.
         modifiers: Modifiers,
     },
 }
 
-/// State snapshot provided at interpretation time.
+/// A read-only interpretation snapshot supplied by the consumer.
 ///
-/// SPEC-HAL-200 §8.2: Read-only context. The policy never writes to it.
-/// Widgets/substrate populate this before calling interpret().
+/// It does not grant framework focus or capture. Navigation expects `focused_row`
+/// to contain the target already resolved by the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntentContext {
-    /// Whether the widget is focused.
+    /// Caller-reported focus state; current interpretation does not consult this field.
     pub focused:              bool,
-    /// Whether a selection anchor exists.
+    /// Caller-reported anchor presence; current interpretation does not consult it.
     pub has_anchor:           bool,
-    /// Whether inline editing is active.
+    /// Editing state consulted only by the Escape branch.
     pub is_editing:           bool,
-    /// Current focused row, if any.
+    /// Focused row or pre-resolved navigation target, depending on the input.
     pub focused_row:          Option<RowId>,
-    /// SPEC-HAL-313: Whether the currently focused row is expanded.
-    /// Used by h/l key interpretation to decide fall-through behavior.
+    /// Current detail-expansion state used by `h`/`l` fall-through decisions.
     pub focused_row_expanded: bool,
 }
 
 impl IntentContext {
-    /// Default context for testing: unfocused, no anchor, not editing, no focused row.
+    /// Constructs an ordinary public context with false flags and no focused row.
+    ///
+    /// The name is a convenience; the method is not test-only and grants no input authority.
     pub fn default_test() -> Self {
         Self {
             focused:              false,
@@ -158,40 +135,35 @@ impl IntentContext {
     }
 }
 
-// =============================================================================
-// TabularIntentPolicy
-// =============================================================================
+// Presets and pure interpretation; consumers own state and admission.
 
-/// Declarative intent policy for all tabular consumers.
+/// Raw configuration for stateless semantic input interpretation.
 ///
-/// SPEC-HAL-200 §7 / SPEC-HAL-347: All fields are configuration values set
-/// before the first routed row interaction. None are mutated after the
-/// interaction-model lock is active.
-///
-/// FORBID-INTENT-3: This struct MUST NOT contain Cell, RefCell, Rc, Arc,
-/// or any interior mutability.
+/// HAL347 consumers configure it before their interaction-model lock and own lock
+/// enforcement. The fields remain ordinary public values; this type has no runtime
+/// selection, focus, anchor, hover or drag state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TabularIntentPolicy {
-    /// How many items may be selected simultaneously.
+    /// Selection-mode guard for clicks, navigation and ordinary Space handling.
     pub selection_mode:      SelectionMode,
-    /// When activation callbacks fire.
+    /// Pointer activation choice; Enter activation is not gated by this field.
     pub activation_mode:     ActivationMode,
-    /// Whether Shift+click/Shift+nav performs range selection.
+    /// Shift range behavior when Multi selection is active.
     pub range_selection:     RangePolicy,
-    /// Whether pointer drag performs range selection.
+    /// DragMove behavior, independent of selection-mode checks.
     pub drag_selection:      DragPolicy,
-    /// Whether clicking a subcontrol selects the parent row.
+    /// Subcontrol-click admission before the other click rules.
     pub subcontrol_behavior: SubcontrolBehavior,
-    /// Immediate vs transactional selection model.
+    /// Immediate/transactional declaration used by consumers; `interpret` does not branch on it.
     pub interaction_model:   SelectionInteractionModel,
-    /// SPEC-HAL-313: Whether row expansion is enabled.
-    /// When true, Enter/Space/h/l/i/double-click emit ExpansionIntent
-    /// instead of their default semantics.
+    /// Enables detail expansion on double-click/Enter/Space and `h`/`l`, with `i` activation.
     pub expansion_enabled:   bool,
 }
 
 impl TabularIntentPolicy {
-    /// Single selection, click-to-activate, no range, no drag.
+    /// Returns Single selection, click activation, no range/drag and immediate interaction.
+    ///
+    /// Subcontrol clicks select rows; detail expansion is disabled.
     pub fn single() -> Self {
         Self {
             selection_mode:      SelectionMode::Single,
@@ -204,7 +176,9 @@ impl TabularIntentPolicy {
         }
     }
 
-    /// Multi selection, double-click-to-activate, Shift range, range drag.
+    /// Returns Multi selection, double-click activation, Shift range and range drag.
+    ///
+    /// Subcontrol clicks are excluded, interaction is immediate and detail expansion is disabled.
     pub fn multi() -> Self {
         Self {
             selection_mode:      SelectionMode::Multi,
@@ -217,7 +191,10 @@ impl TabularIntentPolicy {
         }
     }
 
-    /// No selection allowed (focus-only navigation).
+    /// Returns no selection, explicit-only activation, no range/drag and immediate interaction.
+    ///
+    /// Subcontrol clicks are allowed but the click selection guard still returns no intents;
+    /// explicit Enter may activate the supplied focused row. Detail expansion is disabled.
     pub fn focus_only() -> Self {
         Self {
             selection_mode:      SelectionMode::None,
@@ -230,13 +207,18 @@ impl TabularIntentPolicy {
         }
     }
 
-    /// Interpret a semantic input event into zero or more tabular intents.
+    /// Translates one semantic input into ordered passive requests without mutating state.
     ///
-    /// SPEC-HAL-200 §8: Single interpretation entry point.
-    /// Returns a `Vec<TabularIntent>`; a single input may produce multiple intents.
+    /// Clicks check subcontrols and selection mode, then Ctrl/Meta before Shift; an ordinary
+    /// click selects before optional activation. Double-click prefers detail expansion.
+    /// DragStart/DragEnd are empty; configured range DragMove ignores mode/context guards.
+    /// Navigation uses the caller's pre-resolved row, with Ctrl/Meta suppressing selection
+    /// before Shift range handling. Enter requests expansion or activation. Escape is empty
+    /// while editing and otherwise requests clear; Space follows expansion/selection rules.
+    /// Expansion-enabled `h`/`l` request only a state change, and `i` requests activation.
     ///
-    /// INV-INTENT-PURE-1: This method is a pure function. It reads input and
-    /// context, returns intents, and mutates nothing.
+    /// The `focused` and `has_anchor` context flags are not consulted. This method neither
+    /// admits framework input nor executes requests; callers own routing and application.
     pub fn interpret(&self, event: &IntentInput, context: &IntentContext) -> Vec<TabularIntent> {
         match event {
             IntentInput::Click {
@@ -256,9 +238,7 @@ impl TabularIntentPolicy {
         }
     }
 
-    // =========================================================================
-    // Pointer interpretation — SPEC-HAL-200 §8.3
-    // =========================================================================
+    // Pointer selection checks subcontrols, selection mode, then modifiers.
 
     fn interpret_click(&self, target: RowId, modifiers: Modifiers, is_subcontrol: bool) -> Vec<TabularIntent> {
         // §8.3 Subcontrol Click
@@ -321,9 +301,7 @@ impl TabularIntentPolicy {
         }
     }
 
-    // =========================================================================
-    // Drag interpretation — SPEC-HAL-200 §8.5
-    // =========================================================================
+    // Drag lifecycle state is external; only DragMove produces a range request.
 
     fn interpret_drag_move(&self, target: RowId) -> Vec<TabularIntent> {
         match self.drag_selection {
@@ -334,22 +312,11 @@ impl TabularIntentPolicy {
         }
     }
 
-    // =========================================================================
-    // Keyboard interpretation — SPEC-HAL-200 §8.4
-    // =========================================================================
+    // Keyboard requests use the caller's current/pre-resolved focused row.
 
     fn interpret_key_press(&self, key: KeyCode, modifiers: Modifiers, context: &IntentContext) -> Vec<TabularIntent> {
         match key {
-            // Navigation keys: Up/Down/Home/End/PageUp/PageDown, plus vim-style j/k.
-            //
-            // SPEC-HAL-313 §3.3: j/k are intra-list row navigation. They reach this
-            // policy only in Capture mode — in Navigation mode the framework
-            // (route_input_event hjkl→Arrow translation) rewrites them to Down/Up
-            // before they reach the widget. Without these arms, Capture-mode j/k
-            // would fall to the wildcard `_ => Vec::new()` below: handle_keyboard's
-            // j/k arms would still compute target_index and call set_focus, but no
-            // SelectionIntent would fire, leaving selection on the previous row
-            // while focus advances.
+            // Navigation targets have already been resolved by the caller; j/k use the same path.
             KeyCode::Up
             | KeyCode::Down
             | KeyCode::Home
@@ -372,7 +339,7 @@ impl TabularIntentPolicy {
                 }
             }
 
-            // Escape: unchanged
+            // The edit owner handles Escape while editing; otherwise request selection clear.
             KeyCode::Escape => {
                 if context.is_editing {
                     Vec::new()
@@ -394,8 +361,7 @@ impl TabularIntentPolicy {
                 }
             }
 
-            // SPEC-HAL-313 §3.3: h = collapse (if expanded), else fall through
-            // INV-313-FALLTHROUGH-1: Empty vec → widget returns false → Action System
+            // An already-collapsed row leaves h without a policy request.
             KeyCode::Character('h') if self.expansion_enabled => {
                 if let Some(row_id) = context.focused_row {
                     if context.focused_row_expanded {
@@ -408,7 +374,7 @@ impl TabularIntentPolicy {
                 }
             }
 
-            // SPEC-HAL-313 §3.3: l = expand (if collapsed), else fall through
+            // An already-expanded row leaves l without a policy request.
             KeyCode::Character('l') if self.expansion_enabled => {
                 if let Some(row_id) = context.focused_row {
                     if !context.focused_row_expanded {
@@ -421,10 +387,7 @@ impl TabularIntentPolicy {
                 }
             }
 
-            // SPEC-HAL-313 §3.3: i = activate focused row.
-            // In Navigation mode, `i` is consumed by ENTER_WIDGET (capture entry)
-            // before reaching IntentPolicy. This arm fires only in Capture mode
-            // (via synthetic KeyEvent from Event::Text handler).
+            // If delivered here with expansion enabled, i requests activation.
             KeyCode::Character('i') if self.expansion_enabled => {
                 if let Some(row_id) = context.focused_row {
                     vec![TabularIntent::Activation(ActivationIntent::Activate { row_id })]
@@ -438,11 +401,7 @@ impl TabularIntentPolicy {
         }
     }
 
-    /// Navigation keys (Up/Down/Home/End/PageUp/PageDown).
-    ///
-    /// Convention: The widget resolves the navigation target row before calling
-    /// interpret(), and provides it as context.focused_row. The policy uses
-    /// this pre-resolved row for selection intents.
+    // Use the pre-resolved target; Ctrl/Meta takes precedence over Shift in this policy.
     fn interpret_navigation(&self, modifiers: Modifiers, context: &IntentContext) -> Vec<TabularIntent> {
         if self.selection_mode == SelectionMode::None {
             return Vec::new();

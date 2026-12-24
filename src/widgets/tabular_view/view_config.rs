@@ -1,97 +1,104 @@
-// =============================================================================
-// View Configuration Persistence Infrastructure
-// =============================================================================
-//
-// Instance-scoped, topology-aware, migration-tolerant persistence for column
-// configuration. Widget-agnostic: ListView, TreeView, Grid all use the same
-// free functions and store trait.
-//
-// No version structs (no V1/V2/schema_version). Evolution via normalization
-// + reconciliation + tolerant deserialization.
-// =============================================================================
+//! Explicit column-configuration and requested-sort persistence helpers.
+//!
+//! [`ViewConfigKey`] selects a caller-owned view identity and [`ViewConfigStore`]
+//! supplies the backend. Free functions use the exact `halcyon.view.config`
+//! envelope tag, normalize known keys and conditionally reconcile structure.
+//! They do not automatically dispatch [`ViewConfigSchema`] implementations.
+//!
+//! Existing HAL-185 configuration scope and HAL-353 requested-sort ownership
+//! remain separate from resolved geometry, provider-applied order and input state.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{column::ColumnModel, column_config::ColumnConfigurationState, data_adapter::SortSpec};
 
-// =============================================================================
-// ViewConfigKey — Instance-scoped identity
-// =============================================================================
+// Raw storage identity and its enablement test.
 
-/// Instance-scoped configuration identity.
+/// Raw three-string persistence identity.
 ///
-/// Storage key format: `"{app_namespace}:{widget_type}:{view_id}"`.
-/// If `view_id` is empty or not provided, persistence is disabled.
+/// Storage uses unescaped colon concatenation. Only a nonempty `view_id` enables
+/// the helpers' persistence path; no namespace/type validation is implied.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ViewConfigKey {
+    /// Application namespace string supplied to storage-key construction.
     pub app_namespace: String,
+    /// Widget discriminator used by envelope matching.
     pub widget_type:   String,
+    /// View-instance string; only emptiness controls persistence enablement.
     pub view_id:       String,
 }
 
 impl ViewConfigKey {
-    /// Build the storage key string.
+    /// Joins the three raw strings as `app_namespace:widget_type:view_id`, without escaping or validation.
     pub fn storage_key(&self) -> String {
         format!("{}:{}:{}", self.app_namespace, self.widget_type, self.view_id)
     }
 
-    /// Check if this key enables persistence (view_id must be non-empty).
+    /// Returns `true` exactly when `view_id` is nonempty.
     pub fn is_persistence_enabled(&self) -> bool {
         !self.view_id.is_empty()
     }
 }
 
-// =============================================================================
-// ViewConfigEnvelope — Structural, not versioned
-// =============================================================================
+// Stored envelope fields; free functions admit their metadata explicitly.
 
-/// Structural envelope wrapping persisted configuration data.
+/// Raw serialized envelope around configuration JSON.
 ///
-/// `data` is `serde_json::Value` — typed deserialization happens AFTER normalization.
+/// The existing free functions use schema tag `halcyon.view.config` and apply their
+/// own metadata checks. Constructing or deserializing this struct does not itself
+/// admit a view identity, structure match or normalized payload.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ViewConfigEnvelope {
+    /// Raw schema tag; current free functions compare `halcyon.view.config`.
     pub schema:         String,
+    /// Stored widget discriminator.
     pub widget_type:    String,
+    /// Stored view-instance identity; not every decoder compares it.
     pub view_id:        String,
+    /// Stored model fingerprint used by column decoders to choose reconciliation.
     pub structure_hash: String,
+    /// Owned raw payload; existing values can remain malformed or `Null` after normalization.
     pub data:           serde_json::Value,
 }
 
-// =============================================================================
-// ViewConfigSchema trait — Widget-specific normalization
-// =============================================================================
+// Optional extension contract, not automatically dispatched by the free functions.
 
-/// Widget-specific normalization trait.
+/// Widget-specific schema extension point.
 ///
-/// Each widget type implements its own normalization logic.
+/// The existing free functions do not invoke this trait automatically; consumers
+/// must choose any implementation-specific hashing or normalization explicitly.
 pub trait ViewConfigSchema {
+    /// Widget discriminator supplied by this schema implementation.
     const WIDGET_TYPE: &'static str;
+    /// Returns this implementation's structure fingerprint for its current model.
     fn structure_hash(&self) -> String;
+    /// Transforms raw data using the supplied live model under the implementation's own normalization rules.
     fn normalize(raw: serde_json::Value, live_model: &Self) -> serde_json::Value;
 }
 
-// =============================================================================
-// ViewConfigStore trait — Abstract backend
-// =============================================================================
+// The backend owns persistence and error/durability behavior.
 
-/// Abstract persistence backend.
+/// Backend contract for loading, saving and clearing raw configuration values.
 ///
-/// Implementations may use filesystem, database, in-memory, etc.
+/// The backend defines persistence, failure and durability semantics. Unit-returning
+/// writes provide no framework-level atomicity or durable-write receipt.
 pub trait ViewConfigStore {
+    /// Returns the backend's raw stored value, or `None`; the signature does not distinguish absence from backend failure.
     fn load(&self, key: &ViewConfigKey) -> Option<serde_json::Value>;
+    /// Saves a raw value under the backend's own persistence/error contract.
     fn save(&self, key: &ViewConfigKey, value: &serde_json::Value);
+    /// Clears the key under the backend's own persistence/error contract.
     fn clear(&self, key: &ViewConfigKey);
 }
 
-// =============================================================================
-// compute_structure_hash — Topology fingerprint
-// =============================================================================
+// Existing ordered configuration fingerprint.
 
-/// Compute a SHA-256 structure hash from a column model.
+/// Computes the existing `sha256:`-prefixed lowercase fingerprint of the ordered model.
 ///
-/// Hash covers: per-column (ColumnId raw, scroll_domain, preferred_width).
-/// Used to detect structural changes between save and load.
+/// Each column contributes raw-ID little-endian bytes, its scroll-domain Debug
+/// text and preferred-width little-endian bytes, in model order. Other configuration
+/// fields are not inputs; this function does not normalize or mutate the model.
 pub fn compute_structure_hash(model: &ColumnModel) -> String {
     let mut hasher = Sha256::new();
     for col in model.columns() {
@@ -99,23 +106,22 @@ pub fn compute_structure_hash(model: &ColumnModel) -> String {
         hasher.update(format!("{:?}", col.scroll_domain).as_bytes());
         hasher.update(col.preferred_width.to_le_bytes());
     }
+
     let result = hasher.finalize();
     format!("sha256:{:x}", result)
 }
 
-// =============================================================================
-// reconcile_json — Structural reconciliation on raw JSON
-// =============================================================================
+// Structural reconciliation against the supplied live model.
 
-/// Reconcile saved JSON data against the live column model.
+/// Reconciles raw column data against live identities.
 ///
-/// Operates on JSON shape FIRST, not typed state:
-/// 1. Extract column_order array from JSON
-/// 2. Drop unknown column IDs (not in live model)
-/// 3. Preserve known ones in their saved order
-/// 4. Append new live columns (in live model but not saved) at end
-/// 5. Filter preferred widths and hidden/pinned sets to valid IDs only
-/// 6. Ensure at least one visible column
+/// Filters unknown saved IDs while retaining duplicates and saved order, then
+/// appends live IDs absent from that order. Pin/hidden collections are filtered
+/// independently. Width entries require a known numeric ID and finite positive
+/// numeric value. Raw `sort` data passes through.
+///
+/// If no reconciled entry is visible, the hidden list is cleared; an empty live
+/// model still remains empty. This is not a uniqueness or full-schema validator.
 pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) -> serde_json::Value {
     let live_ids: std::collections::HashSet<u64> = live_model.columns().iter().map(|c| c.id.raw()).collect();
 
@@ -151,22 +157,27 @@ pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) ->
     let pinned_left: Vec<u64> = filter_set("pinned_left");
     let pinned_right: Vec<u64> = filter_set("pinned_right");
     let mut preferred_widths = serde_json::Map::new();
+
+    // Parse numeric IDs and widths before checking live membership and finite positive values.
     if let Some(saved_widths) = raw_data.get("preferred_widths").and_then(|value| value.as_object()) {
         for (raw_id, value) in saved_widths {
             let Some(id) = raw_id.parse::<u64>().ok() else {
                 continue;
             };
+
             let Some(width) = value.as_f64() else {
                 continue;
             };
+
             if live_ids.contains(&id) && width.is_finite() && width > 0.0 {
                 preferred_widths.insert(raw_id.clone(), value.clone());
             }
         }
     }
+
     let sort = raw_data.get("sort").cloned().unwrap_or(serde_json::Value::Null);
 
-    // Ensure at least one visible column.
+    // Clear hidden when no reconciled entry is visible; an empty model stays empty.
     let hidden_set: std::collections::HashSet<u64> = hidden.iter().copied().collect();
     let visible_count = reconciled_order.iter().filter(|id| !hidden_set.contains(id)).count();
     let final_hidden = if visible_count == 0 {
@@ -186,13 +197,13 @@ pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) ->
     })
 }
 
-// =============================================================================
-// normalize_json — Canonical form enforcement
-// =============================================================================
+// Known-key/default projection without validation of existing shapes.
 
-/// Normalize raw JSON into canonical ColumnConfigurationState shape.
+/// Projects known configuration keys and supplies defaults only for absent keys.
 ///
-/// Tolerates extra unknown fields. Injects missing fields with defaults.
+/// Keeps existing values, including malformed shapes or `Null`, drops unknown
+/// keys and supplies empty collections plus a null sort where absent. Does not
+/// validate, reconcile against a model or call `ViewConfigSchema`.
 pub fn normalize_json(raw: &serde_json::Value) -> serde_json::Value {
     let column_order = raw.get("column_order").cloned().unwrap_or(serde_json::json!([]));
     let preferred_widths = raw.get("preferred_widths").cloned().unwrap_or(serde_json::json!({}));
@@ -211,11 +222,14 @@ pub fn normalize_json(raw: &serde_json::Value) -> serde_json::Value {
     })
 }
 
-// =============================================================================
-// Substrate-level persistence free functions
-// =============================================================================
+// Explicit save/load/apply/reset operations.
 
-/// Save current column configuration to the store.
+/// Saves current model columns when the key is enabled.
+///
+/// If a prior envelope decodes, preserves its raw `sort` field without complete
+/// schema/widget/view/hash admission. Normalizes the resulting payload, creates
+/// current envelope metadata and delegates storage. It does not preserve old
+/// saved column bytes or certify backend durability.
 pub fn save_column_config(model: &ColumnModel, key: &ViewConfigKey, store: &dyn ViewConfigStore) {
     if !key.is_persistence_enabled() {
         return;
@@ -223,12 +237,14 @@ pub fn save_column_config(model: &ColumnModel, key: &ViewConfigKey, store: &dyn 
 
     let state = ColumnConfigurationState::from_model(model);
     let mut data_json = serde_json::to_value(&state).unwrap_or(serde_json::json!({}));
+
     if let Some(existing) = store.load(key)
         && let Ok(existing) = serde_json::from_value::<ViewConfigEnvelope>(existing)
         && let Some(sort) = existing.data.get("sort")
     {
         data_json["sort"] = sort.clone();
     }
+
     let canonical = normalize_json(&data_json);
 
     let envelope = ViewConfigEnvelope {
@@ -243,7 +259,11 @@ pub fn save_column_config(model: &ColumnModel, key: &ViewConfigKey, store: &dyn 
     store.save(key, &envelope_json);
 }
 
-/// Save a requested sort preference without treating it as applied provider truth.
+/// Saves current model columns with the supplied requested sort when enabled.
+///
+/// The specification is a preference for provider revalidation, not applied-order
+/// truth. Serialization retains the existing fallback/conditional-save behavior;
+/// no provider query or sort execution occurs here.
 pub fn save_sort_preference(model: &ColumnModel, spec: &SortSpec, key: &ViewConfigKey, store: &dyn ViewConfigStore) {
     if !key.is_persistence_enabled() {
         return;
@@ -252,6 +272,7 @@ pub fn save_sort_preference(model: &ColumnModel, spec: &SortSpec, key: &ViewConf
     let state = ColumnConfigurationState::from_model(model);
     let mut data = serde_json::to_value(&state).unwrap_or(serde_json::json!({}));
     data["sort"] = serde_json::to_value(spec).unwrap_or(serde_json::Value::Null);
+
     let envelope = ViewConfigEnvelope {
         schema:         "halcyon.view.config".to_string(),
         widget_type:    key.widget_type.clone(),
@@ -259,28 +280,39 @@ pub fn save_sort_preference(model: &ColumnModel, spec: &SortSpec, key: &ViewConf
         structure_hash: compute_structure_hash(model),
         data:           normalize_json(&data),
     };
+
     if let Ok(value) = serde_json::to_value(envelope) {
         store.save(key, &value);
     }
 }
 
-/// Decode a persisted requested sort preference for provider revalidation.
+/// Decodes a requested sort after matching schema, widget type and view ID.
+///
+/// Returns `None` on decode/matching failure. Does not test key enablement,
+/// structure hash, provider support or the currently applied order.
 pub fn sort_preference_from_raw_json(key: &ViewConfigKey, raw: &serde_json::Value) -> Option<SortSpec> {
     let envelope = serde_json::from_value::<ViewConfigEnvelope>(raw.clone()).ok()?;
+
     if envelope.schema != "halcyon.view.config" || envelope.widget_type != key.widget_type || envelope.view_id != key.view_id {
         return None;
     }
+
     serde_json::from_value(envelope.data.get("sort")?.clone()).ok()
 }
 
-/// Remove only the saved sort preference while preserving column presentation.
+/// Saves current model columns with a null sort when enabled.
+///
+/// Does not load prior saved columns or call `ViewConfigStore::clear`; existing
+/// saved column bytes are replaced by the current model snapshot.
 pub fn clear_sort_preference(model: &ColumnModel, key: &ViewConfigKey, store: &dyn ViewConfigStore) {
     if !key.is_persistence_enabled() {
         return;
     }
+
     let state = ColumnConfigurationState::from_model(model);
     let mut data = serde_json::to_value(&state).unwrap_or(serde_json::json!({}));
     data["sort"] = serde_json::Value::Null;
+
     let envelope = ViewConfigEnvelope {
         schema:         "halcyon.view.config".to_string(),
         widget_type:    key.widget_type.clone(),
@@ -288,14 +320,18 @@ pub fn clear_sort_preference(model: &ColumnModel, key: &ViewConfigKey, store: &d
         structure_hash: compute_structure_hash(model),
         data:           normalize_json(&data),
     };
+
     if let Ok(value) = serde_json::to_value(envelope) {
         store.save(key, &value);
     }
 }
 
-/// Load and apply persisted column configuration.
+/// Loads and applies column preferences, returning the model's actual changed flag.
 ///
-/// Returns true if configuration was loaded and applied.
+/// An enabled key and stored decodable envelope are required. Admission checks
+/// schema and widget type, not the envelope's view ID. Reconciliation occurs only
+/// on structure-hash mismatch, followed by normalization and typed decoding.
+/// `false` can mean refusal/decode failure or an unchanged model.
 pub fn load_and_apply_column_config(substrate: &mut super::TabularSubstrate, key: &ViewConfigKey, store: &dyn ViewConfigStore) -> bool {
     if !key.is_persistence_enabled() {
         return false;
@@ -340,26 +376,34 @@ pub fn load_and_apply_column_config(substrate: &mut super::TabularSubstrate, key
     substrate.apply_column_configuration(&config)
 }
 
-/// Apply raw config JSON (already loaded from store) to substrate.
+/// Decodes already-loaded column JSON and returns the substrate's actual changed flag.
 ///
-/// Useful when the store has been read separately to avoid borrow conflicts.
-/// Returns true if configuration was applied.
+/// Uses [`column_config_from_raw_json`] without a store read or enablement test.
+/// A `false` result is not a distinct decode-versus-unchanged outcome.
 pub fn apply_raw_config_json(substrate: &mut super::TabularSubstrate, key: &ViewConfigKey, raw: serde_json::Value) -> bool {
     let Some(config) = column_config_from_raw_json(key, raw, substrate.column_model()) else {
         return false;
     };
+
     substrate.apply_column_configuration(&config)
 }
 
-/// Decode raw config JSON against the live column model.
+/// Decodes column preferences against the supplied model.
+///
+/// Checks schema and widget type but not view ID or key enablement. Reconciles only
+/// when structure hashes differ, then normalizes and attempts typed decoding.
+/// Returns `None` on an existing decode/admission failure; matching hashes do not
+/// trigger an additional live-ID reconciliation.
 pub fn column_config_from_raw_json(key: &ViewConfigKey, raw: serde_json::Value, model: &ColumnModel) -> Option<ColumnConfigurationState> {
     let Ok(envelope) = serde_json::from_value::<ViewConfigEnvelope>(raw) else {
         return None;
     };
 
+    // Admit schema and widget type only; this decoder does not test view ID or enablement.
     if envelope.schema != "halcyon.view.config" {
         return None;
     }
+
     if envelope.widget_type != key.widget_type {
         return None;
     }
@@ -375,10 +419,16 @@ pub fn column_config_from_raw_json(key: &ViewConfigKey, raw: serde_json::Value, 
     let Ok(config) = serde_json::from_value::<ColumnConfigurationState>(canonical) else {
         return None;
     };
+
     Some(config)
 }
 
-/// Reset column configuration to default and clear persisted state.
+/// Applies the caller's reset snapshot if current reorder locks permit it.
+///
+/// A lock refusal returns before any reset or store clear. Otherwise applies the
+/// snapshot while ignoring its changed flag and clears storage only for an enabled
+/// key. A disabled key still permits model reset. No return value certifies backend
+/// persistence or an actual model change.
 pub fn reset_column_config(
     substrate: &mut super::TabularSubstrate,
     default_config: &ColumnConfigurationState,
@@ -388,7 +438,9 @@ pub fn reset_column_config(
     if !substrate.column_model().preserves_reorder_locks(&default_config.column_order) {
         return;
     }
+
     substrate.apply_column_configuration(default_config);
+
     if key.is_persistence_enabled() {
         store.clear(key);
     }

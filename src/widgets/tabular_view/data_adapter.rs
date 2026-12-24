@@ -1,93 +1,53 @@
-//! SPEC-HAL-188 Data Adapter — Integration Seam
+//! Provider-declared tabular values, order transport, sorting and explicit invalidation.
 //!
-//! This module defines the ONLY boundary where TabularSubstrate interacts with
-//! SPEC-HAL-188 data contracts. ListView (and future TreeView/Grid/PropertyEditor)
-//! MUST NOT call data contracts directly.
-//!
-//! ## Authority Boundary (SPEC-HAL-188 §10)
-//!
-//! **TabularSubstrate authority:**
-//! - Owns effective order for navigation and selection.
-//! - Owns visible projection (which rows are rendered, in what order).
-//! - Owns focus and anchor management.
-//!
-//! **Data layer authority (via this adapter):**
-//! - Owns base universe: what rows exist.
-//! - Owns base order: provider-defined RowId sequence.
-//! - Owns query semantics: how sort/filter requests are interpreted.
-//!
-//! ## Rules (Binding)
-//!
-//! - Adapter MUST NOT compute ordering or apply sorting itself.
-//! - Adapter MUST NOT interpret geometry/viewport.
-//! - Adapter MUST NOT expose row indices to callers.
-//! - Adapter MUST NOT store any "current visible indices" cache.
-//! - Adapter may store RowId collections only as replace-only snapshots aligned to epochs.
-//!
-//! ## Forbidden Patterns (SPEC-HAL-188 §14)
-//!
-//! - `get_row(i)` — index-based access
-//! - `read_cell_at_index(i, j)` — index-based cell access
-//! - storing row indices in adapters
-//! - caching visible index lists across epochs
-//!
-//! ## Reusability (TabularSubstrate Consumers)
-//!
-//! The following are **consumer-agnostic** and reusable by TreeView, Grid, etc:
-//! - `DataSource` trait (row identity, cell reads, invalidation events)
-//! - `DataAdapter<S>` (integration seam, epoch management, invalidation→dirty mapping)
-//! - `DataInvalidationEvent` enum (BaseOrderReplaced, CellsInvalidated, PolicyInvalidated)
-//! - `ValueState`, `Extent`, `UniverseMode`, `CellCapabilities` (contract types)
-//! - Dirty flag enforcement (SPEC-HAL-189 UpdatePhase/DirtyFlags/DirtyOutcome)
-//!
-//! The following are **ListView-specific**:
-//! - Single-column projection (ListView has no column model exposure)
-//! - RowHost widget lifecycle (specific to ListView's rendering approach)
+//! [`DataSource`] owns row identities, values and current provider order; [`DataAdapter`]
+//! forwards reads/requests and maintains its explicit snapshots. Capabilities and revision
+//! values describe provider facts rather than installing observers or enforcing every
+//! consumer's access policy. Legacy full-order slices and revision-scoped windows are
+//! separate transport choices. HAL178A removal-neighbor qualification and HAL353 sort
+//! requests retain their existing provider/consumer boundaries.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 use super::{column::ColumnId, intents::SortDirection, row::RowId};
 
-// =============================================================================
-// SPEC-HAL-188 Contract Types (Re-exported for adapter consumers)
-// =============================================================================
-//
-// FROZEN — These types are the stable contract between data layer and UI.
-//
-// Adding variants to these enums is permitted (non-breaking).
-// Removing or changing existing variants is FORBIDDEN.
-// Changing trait method signatures is FORBIDDEN.
-//
-// New consumers (TreeView, Grid, etc.) MUST use these exact types.
-// =============================================================================
+// Values, extents and order requests are declarations supplied by the data owner.
 
-/// Cell read result (SPEC-HAL-188 §4).
+/// A provider result that distinguishes a ready value from unresolved or unavailable data.
 ///
-/// FROZEN: Variants may be added; existing variants must not change.
-///
-/// All cell reads through the adapter return this type.
+/// Variants do not schedule retries or validate provider policy; consumers interpret them
+/// for the operation being performed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ValueState<T> {
-    /// Value is resolved and available.
+    /// A resolved value is available.
     Ready(T),
-    /// Value is not yet available; may arrive later.
+    /// The operation has not resolved; this value installs no wakeup or retry.
     Pending,
-    /// Value exists but access is forbidden.
-    Denied { reason: Option<String> },
-    /// Read failed.
-    Error { error: Option<String> },
-    /// Row exists but cell has no value (sparse data).
+    /// The provider refuses access.
+    Denied {
+        /// Optional provider explanation for the refusal.
+        reason: Option<String>,
+    },
+    /// The operation failed.
+    Error {
+        /// Optional provider error description.
+        error: Option<String>,
+    },
+    /// No value/result is supplied for this operation; it does not generally imply an empty universe.
     Missing,
 }
 
 impl<T> ValueState<T> {
-    /// Returns true if this is a Ready variant.
+    /// Returns whether this value is the `Ready` variant.
     pub fn is_ready(&self) -> bool {
         matches!(self, ValueState::Ready(_))
     }
 
-    /// Unwraps the Ready value, panics otherwise.
+    /// Consumes and returns the ready payload.
+    ///
+    /// # Panics
+    /// Panics for every variant other than `Ready`.
     pub fn unwrap(self) -> T {
         match self {
             ValueState::Ready(v) => v,
@@ -96,90 +56,109 @@ impl<T> ValueState<T> {
     }
 }
 
-/// Row count extent (SPEC-HAL-188 §5.2).
+/// A provider-declared row-count extent, not necessarily an exact cardinality.
 ///
-/// FROZEN: Variants may be added; existing variants must not change.
+/// These raw values are not validated against order windows or each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extent {
-    /// Exactly n rows exist.
+    /// Declares an exact row count.
     Exact(usize),
-    /// At least n rows exist; may be more.
+    /// Declares at least the supplied number of rows.
     LowerBound(usize),
-    /// At most n rows exist; may be fewer.
+    /// Declares at most the supplied number of rows.
     UpperBound(usize),
-    /// Row count is within range.
-    Bounded { lower: usize, upper: usize },
-    /// Row count cannot be determined.
+    /// Declares lower and upper row-count bounds without checking their relationship.
+    Bounded {
+        /// Declared inclusive lower bound.
+        lower: usize,
+        /// Declared inclusive upper bound.
+        upper: usize,
+    },
+    /// Supplies no row-count bound.
     Unknown,
-    /// Rows arrive continuously; no finite count.
+    /// Declares an ongoing stream without a finite total.
     Streaming,
 }
 
-/// Universe mode (SPEC-HAL-188 §5.3).
+/// The provider's declaration of whether its row universe can change.
 ///
-/// FROZEN: Variants may be added; existing variants must not change.
+/// This enum does not enforce immutability or install invalidation delivery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UniverseMode {
-    /// Universe may change; emits invalidations.
+    /// Declares a changing universe whose provider reports changes explicitly.
     Live,
-    /// Universe is frozen; no invalidations will be emitted.
+    /// Declares a fixed universe with no further invalidations promised by the provider.
     Snapshot,
 }
 
-/// Row-order transport used by a data source.
+/// Selects the provider's legacy full-order or explicit window transport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrderAccess {
-    /// Compatibility path backed by the complete `row_ids()` slice.
+    /// Uses the complete [`DataSource::row_ids`] compatibility slice.
     LegacySnapshot,
-    /// Canonical revision-scoped bounded-window path.
+    /// Selects revision-scoped windows; providers must override the relevant order methods.
     Windowed,
 }
 
-/// Stable provider baseline identity.
+/// An opaque string identity for a provider-owned baseline order.
+///
+/// Identity scope and stability belong to the provider; construction validates nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BaselineOrderId(String);
 
 impl BaselineOrderId {
+    /// Owns the supplied string without validating it or resolving an order/strategy.
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
 
+    /// Borrows the stored identity string.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// Stable provider-owned custom sort strategy identity.
+/// An opaque string identity for a provider-owned custom sort strategy.
+///
+/// Identity scope and stability belong to the provider; construction validates nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SortKeyId(String);
 
 impl SortKeyId {
+    /// Owns the supplied string without validating it or resolving an order/strategy.
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
 
+    /// Borrows the stored identity string.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// Provider-recognized sort key.
+/// A provider-recognized sort key, without an implied capability or execution result.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SortKey {
+    /// Addresses a column's provider sort key.
     Column(ColumnId),
+    /// Addresses a provider-defined strategy identity.
     Custom(SortKeyId),
 }
 
-/// One ordered term in a provider sort specification.
+/// One ordered sort term with raw provider-defined parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SortTerm {
+    /// Key whose values/strategy should participate in sorting.
     pub key:        SortKey,
+    /// Requested ordering direction.
     pub direction:  SortDirection,
+    /// Opaque provider parameters; absent serialized parameters default to JSON `null`.
     #[serde(default)]
     pub parameters: serde_json::Value,
 }
 
 impl SortTerm {
+    /// Constructs a term with JSON `null` parameters.
     pub fn new(key: SortKey, direction: SortDirection) -> Self {
         Self {
             key,
@@ -189,88 +168,144 @@ impl SortTerm {
     }
 }
 
-/// Complete requested or confirmed provider order specification.
+/// A complete requested or reported order: provider baseline plus ordered terms.
+///
+/// Storage does not validate keys, duplicate terms or provider support.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SortSpec {
+    /// Provider baseline on which the ordered terms operate.
     pub baseline: BaselineOrderId,
+    /// Terms in caller/provider priority order.
     pub terms:    Vec<SortTerm>,
 }
 
 impl SortSpec {
+    /// Constructs the supplied baseline with no sort terms.
     pub fn baseline(baseline: BaselineOrderId) -> Self {
         Self { baseline, terms: Vec::new() }
     }
 }
 
-/// Provider execution guarantee for the confirmed order.
+/// The provider's declared execution guarantee for an order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortExactness {
+    /// Declares exact execution of the reported specification.
     Exact,
-    Approximate { guarantee: String },
+    /// Declares an approximate result with provider-defined limits.
+    Approximate {
+        /// Provider description of the approximation guarantee.
+        guarantee: String,
+    },
 }
 
-/// Monotonic identity of one confirmed provider order.
+/// Provider-owned monotonically increasing identity of confirmed order changes.
+///
+/// The provider must maintain this obligation within its order domain; the raw integer
+/// wrapper neither increments itself nor establishes a global epoch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct OrderRevision(pub u64);
+pub struct OrderRevision(
+    /// Raw provider revision value; construction performs no validation.
+    pub u64,
+);
 
-/// Provider-confirmed applied sorting testimony.
+/// A provider report of the specification and guarantee associated with a confirmed order.
+///
+/// Possessing this value does not update an adapter or independently validate the provider.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppliedSortSnapshot {
+    /// Specification the provider reports as applied.
     pub spec:           SortSpec,
+    /// Provider-declared execution guarantee.
     pub exactness:      SortExactness,
+    /// Confirmed order revision associated with this report.
     pub order_revision: OrderRevision,
 }
 
-/// Stable identity of a sort request.
+/// A sort-request correlation tag scoped by its assigning owner.
+///
+/// The adapter assigns tags with saturating arithmetic, so this raw value is not a
+/// global uniqueness guarantee.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct SortRequestId(pub u64);
+pub struct SortRequestId(
+    /// Raw request tag, without validation or automatic correlation checks.
+    pub u64,
+);
 
-/// Semantic sort operation sent through the adapter.
+/// A passive semantic request for provider-owned sorting under HAL353.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SortOperation {
+    /// Requests the key's next cycle while replacing other terms.
     CycleReplace(SortKey),
+    /// Requests the key's next cycle while retaining additive terms.
     CycleAdditive(SortKey),
+    /// Requests an explicit direction, either replacing or adding to existing terms.
     SetDirection {
+        /// Key to address.
         key:       SortKey,
+        /// Requested direction.
         direction: SortDirection,
+        /// Whether to retain other terms rather than replace them.
         additive:  bool,
     },
+    /// Requests removal of the supplied key's term.
     RemoveTerm(SortKey),
+    /// Requests the provider baseline without sort terms.
     ClearToBaseline(BaselineOrderId),
+    /// Requests the supplied complete specification.
     ApplySpec(SortSpec),
+    /// Requests cancellation of a pending request by tag; success remains provider-owned.
     CancelPending(SortRequestId),
 }
 
-/// One adapter-assigned request delivered to the provider.
+/// A tagged sort operation; submission does not imply application.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SortRequest {
+    /// Caller-assigned correlation tag.
     pub request_id: SortRequestId,
+    /// Semantic provider operation to request.
     pub operation:  SortOperation,
 }
 
-/// Provider outcome for a semantic sort request.
+/// A raw provider response to a sort request.
+///
+/// Any included snapshot remains a provider report; forwarding the outcome alone does
+/// not adopt its revision or replace the adapter's cached order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SortRequestOutcome {
+    /// Reports an applied order snapshot.
     Applied {
+        /// Response correlation tag.
         request_id: SortRequestId,
+        /// Provider-confirmed applied specification and revision.
         snapshot:   AppliedSortSnapshot,
     },
+    /// Reports that execution has not completed.
     Pending {
+        /// Response correlation tag.
         request_id:       SortRequestId,
+        /// Optional currently applied order, independent of pending completion.
         current_snapshot: Option<AppliedSortSnapshot>,
     },
+    /// Reports a refusal with a provider reason.
     Rejected {
+        /// Response correlation tag.
         request_id:       SortRequestId,
+        /// Provider explanation for rejection.
         reason:           String,
+        /// Optional currently applied order after refusal.
         current_snapshot: Option<AppliedSortSnapshot>,
     },
+    /// Reports that the operation is unsupported.
     Unsupported {
+        /// Response correlation tag.
         request_id:       SortRequestId,
+        /// Optional provider report of the current order.
         current_snapshot: Option<AppliedSortSnapshot>,
     },
 }
 
 impl SortRequestOutcome {
+    /// Copies the outcome's tag without validating correlation or completion.
     pub fn request_id(&self) -> SortRequestId {
         match self {
             Self::Applied { request_id, .. } | Self::Pending { request_id, .. } | Self::Rejected { request_id, .. } | Self::Unsupported { request_id, .. } => {
@@ -280,20 +315,27 @@ impl SortRequestOutcome {
     }
 }
 
-/// Provider capability testimony for one sort key.
+/// Provider-declared support and execution limits for one sort key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SortCapability {
+    /// The provider does not support sorting by this key.
     Unsupported,
+    /// The provider refuses sorting by this key.
     Denied {
+        /// Optional provider refusal explanation.
         reason: Option<String>,
     },
+    /// The provider declares allowed directions and an execution guarantee.
     Allowed {
+        /// Explicit permitted directions; the vector may be empty.
         directions: Vec<SortDirection>,
+        /// Provider-declared guarantee for allowed execution.
         exactness:  SortExactness,
     },
 }
 
 impl SortCapability {
+    /// Constructs an exact capability permitting both ascending and descending directions.
     pub fn exact() -> Self {
         Self::Allowed {
             directions: vec![SortDirection::Ascending, SortDirection::Descending],
@@ -301,61 +343,77 @@ impl SortCapability {
         }
     }
 
+    /// Returns whether an `Allowed` declaration contains the supplied direction.
     pub fn permits(&self, direction: SortDirection) -> bool {
         matches!(self, Self::Allowed { directions, .. } if directions.contains(&direction))
     }
 
+    /// Tests only for `Allowed`, even when its direction vector is empty.
     pub fn is_allowed(&self) -> bool {
         matches!(self, Self::Allowed { .. })
     }
 }
 
-/// Bounded order request against one explicit revision.
+/// A bounded ordinal request against one explicit provider order revision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrderWindowRequest {
+    /// Order revision against which the request is made.
     pub revision: OrderRevision,
+    /// First requested ordinal.
     pub start:    usize,
+    /// Maximum requested number of row identities.
     pub length:   usize,
 }
 
-/// Bounded RowId projection returned by the provider.
+/// A provider-returned row-identity window with explicit revision and start.
+///
+/// Construction alone does not validate these fields or their relationship to a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderWindow {
+    /// Provider order revision associated with this window.
     pub revision: OrderRevision,
+    /// Ordinal represented by the first stored row identity.
     pub start:    usize,
+    /// Contiguous identities supplied for the represented order window.
     pub row_ids:  Vec<RowId>,
 }
 
 impl OrderWindow {
+    /// Returns `start + row_ids.len()` using ordinary `usize` addition.
+    ///
+    /// The arithmetic is not saturating; normal integer-overflow behavior applies.
     pub fn end(&self) -> usize {
         self.start + self.row_ids.len()
     }
 
+    /// Copies the cached identity at an ordinal, or `None` outside this window.
+    ///
+    /// This performs no provider query or revision validation.
     pub fn row_at(&self, ordinal: usize) -> Option<RowId> {
         ordinal.checked_sub(self.start).and_then(|offset| self.row_ids.get(offset).copied())
     }
 }
 
-/// Cell capabilities (SPEC-HAL-188 §8).
+/// Raw provider policy declarations for one cell.
 ///
-/// FROZEN: Fields may be added; existing fields must not change or be removed.
+/// Consumers own the relevant admission checks; ordinary adapter reads and commits
+/// forward directly rather than automatically enforcing every flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellCapabilities {
-    /// Cell may be rendered at all.
+    /// Whether the provider permits displaying the cell.
     pub visible:     bool,
-    /// Cell value may be read.
+    /// Whether the provider permits reading its value.
     pub readable:    bool,
-    /// Cell may enter edit mode.
+    /// Whether the provider permits entering editing.
     pub editable:    bool,
-    /// Cell edit may be committed now.
+    /// Whether the provider permits committing an edit now.
     pub committable: bool,
-    /// Cell is visible but content is masked.
+    /// Whether visible content should be masked under consumer policy.
     pub redacted:    bool,
 }
 
 impl Default for CellCapabilities {
-    /// Default capabilities (SPEC-HAL-188 §8 default behavior):
-    /// visible: true, readable: true, editable: false, committable: false, redacted: false
+    /// Returns visible/readable true and editable/committable/redacted false.
     fn default() -> Self {
         Self {
             visible:     true,
@@ -367,25 +425,41 @@ impl Default for CellCapabilities {
     }
 }
 
-/// Simple cell value representation.
+/// An owned cell value forwarded between provider and consumer.
+///
+/// This enum does not validate numeric ranges, format text or grant edit permission.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellValue {
+    /// No concrete cell value.
     Null,
+    /// A Boolean value.
     Bool(bool),
+    /// A signed integer value.
     Int(i64),
+    /// A raw floating-point value, including any non-finite value.
     Float(f64),
+    /// Owned text without implicit parsing or normalization.
     String(String),
+    /// A typed civil date/time selection, separate from optional presentation facts.
     DateTime(crate::model::date_time::DateTimeSelection),
 }
 
-/// Display-only base-row treatment. Selection and hover retain their own policy.
+/// Optional display-only base-row treatment, independent of selection and hover policy.
+///
+/// The adapter's prepared-row path accepts only finite strengths in `0.0..=1.0`;
+/// constructing this raw value does not perform that check.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ListViewRowPresentation {
+    /// Requests a subdued base-row treatment.
     Subdued {
+        /// Requested finite treatment strength from zero through one.
         strength: f32,
     },
+    /// Requests severity-associated base-row tinting.
     Tint {
+        /// Severity used to choose the treatment.
         severity: crate::engines::cell_source::Severity,
+        /// Requested finite tint strength from zero through one.
         strength: f32,
     },
 }
@@ -422,96 +496,108 @@ pub(crate) fn date_time_cell_text(value: crate::model::date_time::DateTimeSelect
     }
 }
 
-/// Invalidation event from the data layer (SPEC-HAL-188 §9.1).
+/// Explicit provider changes drained in order by the adapter.
 ///
-/// FROZEN: Variants may be added; existing variants must not change.
+/// These are notifications to be applied by a consumer, not automatic tree invalidation
+/// or a subscription mechanism. Row/column identities and raw heights remain provider data.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DataInvalidationEvent {
-    /// The RowId sequence has been replaced.
-    /// MUST trigger epoch bump (SPEC-HAL-187 INV-ROW-BASE-REPLACE).
+    /// The provider's base order changed and its current revision must be adopted.
     BaseOrderReplaced,
-    /// New rows exist.
-    RowsAdded { rows: Vec<RowId> },
-    /// Rows no longer exist.
-    RowsRemoved { rows: Vec<RowId> },
-    /// Specific cell values have changed.
-    CellsInvalidated { rows: Vec<RowId>, columns: ColumnInvalidationScope },
-    /// Capabilities have changed.
-    PolicyInvalidated { scope: PolicyInvalidationScope },
-    /// Row count has changed without base-order replacement.
+    /// Reports added row identities; adapter processing also treats the order as replaced.
+    RowsAdded {
+        /// Added identities, retained in event order without deduplication.
+        rows: Vec<RowId>,
+    },
+    /// Reports removed identities; adapter processing also treats the order as replaced.
+    RowsRemoved {
+        /// Removed identities, retained in event order without deduplication.
+        rows: Vec<RowId>,
+    },
+    /// Reports cells whose values should be read again.
+    CellsInvalidated {
+        /// Affected row identities.
+        rows:    Vec<RowId>,
+        /// Affected column scope; repeated events retain the last scope in the adapter result.
+        columns: ColumnInvalidationScope,
+    },
+    /// Reports provider policy/capability changes.
+    PolicyInvalidated {
+        /// Affected scope; repeated events retain the last scope in the adapter result.
+        scope: PolicyInvalidationScope,
+    },
+    /// Reports a changed provider extent declaration.
     ExtentChanged,
-    /// Row heights have changed. Substrate must update RowModel heights
-    /// for the specified rows.
-    ///
-    /// Heights are exact and final — no measurement or approximation required.
-    /// SPEC-HAL-312A INV-312A-EXACT-HEIGHT.
-    RowHeightsChanged { changes: Vec<(RowId, f32)> },
+    /// Reports provider-supplied row-height changes for consumer-side geometry handling.
+    RowHeightsChanged {
+        /// Row identity and raw new-height pairs; adapter processing does not validate them.
+        changes: Vec<(RowId, f32)>,
+    },
 }
 
-/// Column scope for invalidation.
+/// Column scope of a cell-value invalidation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColumnInvalidationScope {
-    /// All columns.
+    /// All columns of the affected rows.
     All,
-    /// Specific columns.
+    /// Only the supplied column identities, without validation or deduplication.
     Specific(Vec<ColumnId>),
 }
 
-/// Policy scope for invalidation.
+/// Provider policy invalidation scope, applied explicitly by consumers.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PolicyInvalidationScope {
-    /// All cells.
+    /// All cell policies.
     All,
-    /// Specific rows.
+    /// Policies associated with the supplied row identities.
     Rows(Vec<RowId>),
-    /// Specific columns.
+    /// Policies associated with the supplied column identities.
     Columns(Vec<ColumnId>),
-    /// Specific cells.
+    /// Policies for the supplied row/column identity pairs.
     Cells(Vec<(RowId, ColumnId)>),
 }
 
-// =============================================================================
-// Data Source Trait (SPEC-HAL-188 Contract Interface)
-// =============================================================================
-//
-// FROZEN — This trait signature is the stable contract.
-//
-// New methods may be added with default implementations (non-breaking).
-// Existing method signatures MUST NOT change.
-// =============================================================================
+// Providers own values/order and explicitly drain changes; defaults retain legacy compatibility.
 
-/// SPEC-HAL-188 data source contract.
+/// Provider interface for identity-based cell access and explicit order/sort transport.
 ///
-/// FROZEN: Method signatures must not change. New methods require defaults.
+/// Implementors supply extent, universe mode, cell reads, capabilities and ordered
+/// invalidation draining. Optional order/sort/presentation methods retain compatibility
+/// defaults. Provider declarations must remain coherent within their domain; the trait
+/// adds no observer, scheduler, global revision allocator or generic capability guard.
 ///
-/// This trait defines the interface that data providers must implement.
-/// The adapter wraps implementations of this trait.
-///
-/// ## Rules
-///
-/// - All access is RowId-based (no index parameters).
-/// - No method may require full materialization.
-/// - No synchronous guarantees (Pending is a valid return).
+/// Windowed providers explicitly select `Windowed` and implement revision/window/location
+/// access instead of relying on the legacy full-slice defaults. Pending/refused/error
+/// results remain meaningful and are not automatically retried.
 pub trait DataSource {
-    /// Compatibility access to the complete RowId sequence.
+    /// Borrows the complete legacy row-identity sequence; the default is empty.
     ///
-    /// Windowed providers leave this default untouched and implement
-    /// `order_revision`, `order_window`, and `locate_row` instead.
+    /// Windowed providers may retain this default and implement their explicit order
+    /// methods. Calling this method does not itself produce a bounded window.
     fn row_ids(&self) -> &[RowId] {
         &[]
     }
 
-    /// Select the provider's row-order transport.
+    /// Declares order transport; the default is [`OrderAccess::LegacySnapshot`].
+    ///
+    /// Overriding window methods alone does not select `Windowed`.
     fn order_access(&self) -> OrderAccess {
         OrderAccess::LegacySnapshot
     }
 
-    /// Current confirmed provider order revision.
+    /// Returns the provider's current confirmed order revision; the default is `OrderRevision(1)`.
+    ///
+    /// Providers with changing order must maintain their own monotonic revision identity;
+    /// this default neither tracks mutations nor allocates a global epoch.
     fn order_revision(&self) -> OrderRevision {
         OrderRevision(1)
     }
 
-    /// Read a bounded RowId window for one explicit order revision.
+    /// Reads at most the requested length for an explicit revision.
+    ///
+    /// The default rejects a revision mismatch, clips `start` to the legacy slice length
+    /// and uses a saturating/clipped end. Its returned start may therefore differ from an
+    /// out-of-range request. It copies from the full [`Self::row_ids`] slice.
     fn order_window(&self, request: OrderWindowRequest) -> ValueState<OrderWindow> {
         if request.revision != self.order_revision() {
             return ValueState::Error {
@@ -522,6 +608,7 @@ pub trait DataSource {
         let rows = self.row_ids();
         let start = request.start.min(rows.len());
         let end = start.saturating_add(request.length).min(rows.len());
+
         ValueState::Ready(OrderWindow {
             revision: request.revision,
             start,
@@ -529,42 +616,51 @@ pub trait DataSource {
         })
     }
 
-    /// Locate one RowId within an explicit order revision.
+    /// Locates an identity within an explicit revision.
+    ///
+    /// The default rejects stale revisions, then linearly scans the complete legacy slice;
+    /// `Ready(None)` means the identity was not found there.
     fn locate_row(&self, revision: OrderRevision, row_id: RowId) -> ValueState<Option<usize>> {
         if revision != self.order_revision() {
             return ValueState::Error {
                 error: Some("stale order revision".to_string()),
             };
         }
+
         ValueState::Ready(self.row_ids().iter().position(|candidate| *candidate == row_id))
     }
 
-    /// Testify to a former-position neighbor after confirmed row removal (HAL-178A).
+    /// Proposes a current survivor near a removed row's former position under HAL178A.
     ///
-    /// `revision` is the current adopted order, not the removed row's old ordinal.
-    /// `Ready(Some(row))` proposes a current survivor; the adapter revalidates it.
-    /// `Ready(None)` confirms no neighbor. `Missing` (the compatibility default)
-    /// supplies no former-position testimony and does not imply an empty universe.
+    /// `revision` is the current adopted order, not an old ordinal. `Ready(Some(row))`
+    /// proposes a survivor for adapter revalidation; `Ready(None)` supplies no neighbor.
+    /// The default `Missing` supplies no former-position result and does not establish an
+    /// empty universe. No fallback scan or automatic retry is provided here.
     fn removal_neighbor(&self, _revision: OrderRevision, _removed_row: RowId) -> ValueState<Option<RowId>> {
         ValueState::Missing
     }
 
-    /// Map one visible column to its provider-owned sort key.
+    /// Maps a column to a provider sort key; the default wraps it in [`SortKey::Column`].
+    ///
+    /// A mapping alone is not a capability or proof that the column exists.
     fn sort_key_for_column(&self, column: ColumnId) -> Option<SortKey> {
         Some(SortKey::Column(column))
     }
 
-    /// Query provider capability for one sort key.
+    /// Declares support for a sort key; the default is [`SortCapability::Unsupported`].
     fn sort_capability(&self, _key: &SortKey) -> SortCapability {
         SortCapability::Unsupported
     }
 
-    /// Read the provider-confirmed applied sorting snapshot.
+    /// Returns an optional provider-confirmed applied-order report; the default is `None`.
     fn applied_sort(&self) -> Option<AppliedSortSnapshot> {
         None
     }
 
-    /// Submit one semantic sort request.
+    /// Accepts a tagged semantic request and returns the provider's raw outcome.
+    ///
+    /// The default reports `Unsupported`, preserving the tag and including the current
+    /// optional applied snapshot. Submission does not itself establish a changed order.
     fn request_sort(&mut self, request: SortRequest) -> SortRequestOutcome {
         SortRequestOutcome::Unsupported {
             request_id:       request.request_id,
@@ -572,92 +668,76 @@ pub trait DataSource {
         }
     }
 
-    /// Get the extent (row count semantics).
+    /// Declares current row-count extent, which need not be an exact cardinality.
     fn extent(&self) -> Extent;
 
-    /// Get the universe mode.
+    /// Declares whether the provider's universe is live or fixed.
     fn mode(&self) -> UniverseMode;
 
-    /// Read a cell value.
+    /// Reads a cell by identities and returns its current resolution/access state.
+    ///
+    /// The provider implements policy; the adapter's ordinary forwarding path does not
+    /// first query capabilities or schedule retries.
     fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue>;
 
-    /// Display-only facts read by the adapter with the current typed value.
+    /// Supplies optional display-only facts for a typed date/time cell; the default is `None`.
+    ///
+    /// The adapter's dedicated preparation path qualifies these with capabilities, the
+    /// current typed value and revision checks.
     fn date_time_cell_presentation(&self, _row: RowId, _column: ColumnId) -> Option<crate::engines::cell_source::DateTimeCellPresentation> {
         None
     }
 
-    /// Optional provider-prepared row appearance; never queried by Paint.
+    /// Supplies optional prepared base-row appearance; the default is `None`.
+    ///
+    /// The adapter validates the strength in its preparation path, outside Paint.
     fn row_presentation(&self, _row: RowId) -> Option<ListViewRowPresentation> {
         None
     }
 
-    /// Get capabilities for a cell.
+    /// Returns current policy declarations for a cell; callers enforce the relevant rules.
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities;
 
-    /// Commit a new value to a cell.
+    /// Attempts to commit a cell value; the default rejects it with `false`.
     ///
-    /// Default rejects commits so existing read-only data sources remain valid.
+    /// The receiver defines acceptance and mutation. This method does not automatically
+    /// invoke [`Self::capabilities`] or schedule a widget update.
     fn commit_cell(&mut self, _row: RowId, _column: ColumnId, _value: CellValue) -> bool {
         false
     }
 
-    /// Drain pending invalidation events.
+    /// Returns pending changes in order and clears the provider's event queue.
     ///
-    /// Called by the adapter to retrieve events since last poll.
-    /// Implementation must return events in order and clear the queue.
+    /// Consumers call this explicitly; the trait installs no watcher or wakeup mechanism.
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent>;
 }
 
-// =============================================================================
-// Data Adapter
-// =============================================================================
+// Adapter snapshots are refreshed only by the explicit operations below.
 
-/// SPEC-HAL-188 Data Adapter.
+/// Owns a provider and explicit full-order/window snapshots for tabular consumers.
 ///
-/// This is the ONLY integration seam between SPEC-HAL-188 data contracts and
-/// TabularSubstrate. All data access flows through this adapter.
-///
-/// ## Responsibilities
-///
-/// 1. Own reference to the data source (implements DataSource trait).
-/// 2. Translate data-layer invalidation into substrate-facing events.
-/// 3. Provide minimal API surface for TabularSubstrate.
-/// 4. Apply BaseOrderReplaced via replace-only semantics.
-///
-/// ## Non-Responsibilities (explicitly forbidden)
-///
-/// - Computing ordering or applying sorting.
-/// - Interpreting geometry/viewport.
-/// - Exposing row indices.
-/// - Caching "current visible indices".
+/// Construction captures the provider revision without fetching rows. Reads, commits
+/// and sort requests generally forward to the provider; invalidation processing adopts
+/// order revisions and replaces the relevant caches. Mutable source access performs no
+/// implicit synchronization, observer registration or tree invalidation.
 pub struct DataAdapter<S: DataSource> {
-    /// The data source providing SPEC-HAL-188 contract implementations.
-    source: S,
-
-    /// Epoch at which we last fetched the RowId sequence.
-    /// Reserved for future use: tracking staleness relative to substrate's base_row_order_epoch.
+    // Provider plus explicit snapshots; the reserved epoch is not an active freshness check.
+    source:                 S,
     #[allow(dead_code)]
-    last_fetch_epoch: u64,
-
-    /// Cached RowId sequence from last fetch.
-    /// This is a replace-only snapshot aligned to epochs.
-    /// INV-ADAPTER-ROWID-SNAPSHOT: Only updated via fetch_row_ids().
-    cached_row_ids: Vec<RowId>,
-
-    /// Current provider-confirmed order revision.
+    last_fetch_epoch:       u64,
+    cached_row_ids:         Vec<RowId>,
     current_order_revision: OrderRevision,
-
-    /// Single bounded projection cache. Replaced, never accumulated.
-    cached_order_window: Option<OrderWindow>,
-
-    /// Next adapter-owned sort request identity.
-    next_sort_request_id: u64,
+    cached_order_window:    Option<OrderWindow>,
+    next_sort_request_id:   u64,
 }
 
 impl<S: DataSource> DataAdapter<S> {
-    /// Create a new adapter wrapping a data source.
+    /// Owns the provider, captures its current revision and initializes empty caches.
+    ///
+    /// No row fetch occurs. Adapter-assigned sort tags begin at one.
     pub fn new(source: S) -> Self {
         let current_order_revision = source.order_revision();
+
         Self {
             source,
             last_fetch_epoch: 0,
@@ -668,58 +748,56 @@ impl<S: DataSource> DataAdapter<S> {
         }
     }
 
-    /// Get immutable access to the underlying data source.
+    /// Borrows the underlying provider without refreshing either cache.
     pub fn source(&self) -> &S {
         &self.source
     }
 
-    /// Get mutable access to the underlying data source.
+    /// Mutably borrows the provider without synchronizing caches or adopting a new revision.
+    ///
+    /// The caller remains responsible for the provider's change/invalidation contract.
     pub fn source_mut(&mut self) -> &mut S {
         &mut self.source
     }
 
-    /// Whether this provider uses canonical bounded order windows.
+    /// Tests whether the provider explicitly declares [`OrderAccess::Windowed`].
     pub fn uses_windowed_order(&self) -> bool {
         self.source.order_access() == OrderAccess::Windowed
     }
 
-    // =========================================================================
-    // RowUniverse Access (SPEC-HAL-188 §5)
-    // =========================================================================
+    // Explicit full-order compatibility access.
 
-    /// Fetch the current RowId sequence from the data source.
+    /// Copies the provider's complete legacy row slice into the full-order cache.
     ///
-    /// This is the entry point for base row order. On BaseOrderReplaced,
-    /// the caller (TabularSubstrate) must call this to get the new sequence.
-    ///
-    /// ## Returns
-    ///
-    /// A slice of RowIds representing the current base row order.
-    /// This is NOT an index array — it's the identity sequence.
+    /// This always materializes that entire slice, even if the provider declares windowed
+    /// transport. It neither adopts a revision nor changes the cached bounded window.
     pub fn fetch_row_ids(&mut self) -> &[RowId] {
         self.cached_row_ids = self.source.row_ids().to_vec();
         &self.cached_row_ids
     }
 
-    /// Get the cached RowId sequence.
-    ///
-    /// Use fetch_row_ids() to update after BaseOrderReplaced.
+    /// Borrows the last explicitly fetched full-order snapshot, initially empty.
     pub fn cached_row_ids(&self) -> &[RowId] {
         &self.cached_row_ids
     }
 
-    /// Current confirmed provider order revision.
+    /// Returns the adapter's stored order revision, not a fresh provider query.
     pub fn order_revision(&self) -> OrderRevision {
         self.current_order_revision
     }
 
-    /// Fetch and replace the single bounded order cache.
+    /// Requests a window using the adapter's stored revision and the supplied start/length.
+    ///
+    /// A ready result is cached only when revision and start match exactly and its length
+    /// does not exceed the request. Invalid ready results become `Error`; other states are
+    /// forwarded. Every unsuccessful result preserves the previous window cache.
     pub fn fetch_order_window(&mut self, start: usize, length: usize) -> ValueState<OrderWindow> {
         let request = OrderWindowRequest {
             revision: self.current_order_revision,
             start,
             length,
         };
+
         match self.source.order_window(request) {
             ValueState::Ready(window) if window.revision == self.current_order_revision && window.start == start && window.row_ids.len() <= length => {
                 self.cached_order_window = Some(window.clone());
@@ -735,12 +813,16 @@ impl<S: DataSource> DataAdapter<S> {
         }
     }
 
-    /// Read the currently cached bounded order window.
+    /// Borrows the last accepted bounded window, or `None` before acceptance/after invalidation.
     pub fn cached_order_window(&self) -> Option<&OrderWindow> {
         self.cached_order_window.as_ref()
     }
 
-    /// Resolve one ordinal without materializing the full provider order.
+    /// Returns an identity from the cached window or a one-item provider fallback.
+    ///
+    /// The fallback accepts a matching returned revision and copies the first returned
+    /// identity; it does not perform the full window validator's start/length checks,
+    /// update the cache or adopt a new provider revision.
     pub fn row_id_at(&self, ordinal: usize) -> ValueState<Option<RowId>> {
         if let Some(window) = &self.cached_order_window
             && let Some(row_id) = window.row_at(ordinal)
@@ -764,29 +846,40 @@ impl<S: DataSource> DataAdapter<S> {
         }
     }
 
-    /// Resolve a RowId to an ephemeral ordinal in the current revision.
+    /// Forwards an identity lookup using the adapter's stored revision.
     pub fn locate_row(&self, row_id: RowId) -> ValueState<Option<usize>> {
         self.source.locate_row(self.current_order_revision, row_id)
     }
 
-    /// Accept only coherent current provider testimony, never a cached/local neighbor.
+    // Revalidate a provider neighbor against the same current revision and an exact one-row window.
     pub(crate) fn removal_neighbor(&self, removed: RowId, dead: &HashSet<RowId>) -> Option<RowId> {
         let revision = self.current_order_revision;
+
+        // Reject a provider revision that no longer matches the adapter's adopted order.
         if self.source.order_revision() != revision {
             return None;
         }
+
+        // A missing/unresolved proposal supplies no neighbor and triggers no local scan.
         let ValueState::Ready(Some(candidate)) = self.source.removal_neighbor(revision, removed) else {
             return None;
         };
+
+        // The proposed survivor must remain live in the same provider revision.
         if dead.contains(&candidate) || self.source.order_revision() != revision {
             return None;
         }
+
+        // Resolve its current ordinal before requesting an exact one-row projection.
         let ValueState::Ready(Some(ordinal)) = self.source.locate_row(revision, candidate) else {
             return None;
         };
+
+        // Location and order-window qualification must remain in the same revision.
         if self.source.order_revision() != revision {
             return None;
         }
+
         let ValueState::Ready(window) = self.source.order_window(OrderWindowRequest {
             revision,
             start: ordinal,
@@ -794,35 +887,44 @@ impl<S: DataSource> DataAdapter<S> {
         }) else {
             return None;
         };
+
+        // Require an exact one-row match and a final unchanged provider revision.
         (self.source.order_revision() == revision && window.revision == revision && window.start == ordinal && window.row_ids.as_slice() == [candidate])
             .then_some(candidate)
     }
 
+    /// Forwards the provider's column-to-sort-key mapping without capability validation.
     pub fn sort_key_for_column(&self, column: ColumnId) -> Option<SortKey> {
         self.source.sort_key_for_column(column)
     }
 
+    /// Forwards the provider's raw capability declaration for a sort key.
     pub fn sort_capability(&self, key: &SortKey) -> SortCapability {
         self.source.sort_capability(key)
     }
 
+    /// Forwards the provider's optional applied-sort report without adopting its revision.
     pub fn applied_sort(&self) -> Option<AppliedSortSnapshot> {
         self.source.applied_sort()
     }
 
-    /// Submit one semantic operation with an adapter-owned request identity.
+    /// Assigns the next saturating adapter tag and forwards a sort operation.
+    ///
+    /// The raw outcome is returned without validating its tag or adopting any included
+    /// snapshot/revision. At `u64::MAX`, later requests reuse that saturated tag.
     pub fn request_sort(&mut self, operation: SortOperation) -> SortRequestOutcome {
         let request_id = SortRequestId(self.next_sort_request_id);
         self.next_sort_request_id = self.next_sort_request_id.saturating_add(1);
+
         self.source.request_sort(SortRequest { request_id, operation })
     }
 
-    /// Get the extent from the data source.
+    /// Forwards the provider's current extent declaration.
     pub fn extent(&self) -> Extent {
         self.source.extent()
     }
 
-    /// Get the universe mode from the data source.
+    /// Forwards the provider's current universe-mode declaration.
     pub fn mode(&self) -> UniverseMode {
         self.source.mode()
     }
@@ -831,10 +933,7 @@ impl<S: DataSource> DataAdapter<S> {
     // CellReader Access (SPEC-HAL-188 §6)
     // =========================================================================
 
-    /// Read a cell value.
-    ///
-    /// SPEC-HAL-188 §6: Returns ValueState, not raw value.
-    /// Caller must handle all variants (Ready, Pending, Denied, Error, Missing).
+    /// Forwards a cell read directly, without a generic capability precheck or cache.
     pub fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         self.source.read_cell(row, column)
     }
@@ -847,10 +946,15 @@ impl<S: DataSource> DataAdapter<S> {
     ) -> Option<crate::engines::cell_source::DateTimeCellEditorSpec> {
         let revision = self.current_order_revision;
         let capabilities = self.capabilities(row, column);
+
+        // Admit the typed value only with current readable, visible and unredacted policy.
         if !(capabilities.visible && capabilities.readable && !capabilities.redacted) || value.validate().is_err() || self.source.order_revision() != revision {
             return None;
         }
+
         let presentation = self.source.date_time_cell_presentation(row, column);
+
+        // Presentation facts are accepted only while the same provider revision remains current.
         (self.source.order_revision() == revision).then_some(crate::engines::cell_source::DateTimeCellEditorSpec {
             current_value: value,
             presentation,
@@ -859,49 +963,43 @@ impl<S: DataSource> DataAdapter<S> {
 
     pub(crate) fn prepare_row_presentation(&self, row: RowId) -> Option<ListViewRowPresentation> {
         let revision = self.current_order_revision;
+
         if self.source.order_revision() != revision {
             return None;
         }
+
         let presentation = self.source.row_presentation(row)?;
+
         (presentation.valid() && self.source.order_revision() == revision).then_some(presentation)
     }
 
-    // =========================================================================
-    // CellCapabilities Access (SPEC-HAL-188 §8)
-    // =========================================================================
-
-    /// Get capabilities for a cell.
-    ///
-    /// SPEC-HAL-188 §8: Capabilities are advisory to UI behavior.
+    // Generic capability reads and commits do not share the typed preparation validator.
+    /// Forwards current provider capability declarations for a cell.
     pub fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
         self.source.capabilities(row, column)
     }
 
-    /// Commit a cell value through the data source.
+    /// Forwards a commit attempt and returns the provider's Boolean result.
+    ///
+    /// It does not itself check capabilities, refresh caches or invalidate a widget tree.
     pub fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
         self.source.commit_cell(row, column, value)
     }
 
-    // =========================================================================
-    // Invalidation Handling (SPEC-HAL-188 §9)
-    // =========================================================================
+    // Explicit draining and aggregation remain separate from consumer-side tree work.
 
-    /// Poll for invalidation events.
-    ///
-    /// Returns all pending events from the data source.
-    /// Caller (TabularSubstrate) must process these:
-    ///
-    /// - BaseOrderReplaced: bump epoch, call fetch_row_ids(), re-apply base order
-    /// - CellsInvalidated: re-read affected cells
-    /// - PolicyInvalidated: re-query capabilities
-    /// - ExtentChanged: update extent display
+    /// Drains provider events in their supplied order without applying adapter cache changes.
     pub fn poll_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
         self.source.drain_invalidation_events()
     }
 
-    /// Process invalidation events and return substrate-facing actions.
+    /// Drains and aggregates provider events while updating explicit order caches.
     ///
-    /// This is the translation layer from SPEC-HAL-188 events to substrate actions.
+    /// Base-order replacement/addition/removal adopts the current provider revision and
+    /// clears the bounded window; legacy transport also refetches the full row slice.
+    /// Row vectors and height changes accumulate without deduplication. Repeated cell
+    /// column scopes and policy scopes keep only the last supplied scope, not their union.
+    /// The result requests consumer work; it does not invalidate a widget tree.
     pub fn process_invalidation(&mut self) -> AdapterInvalidationResult {
         let events = self.poll_invalidation_events();
 
@@ -910,31 +1008,33 @@ impl<S: DataSource> DataAdapter<S> {
         for event in events {
             match event {
                 DataInvalidationEvent::BaseOrderReplaced => {
-                    // SPEC-HAL-187 INV-ROW-BASE-REPLACE: Must trigger epoch bump
+                    // Adopt the provider's current order; consumer-side epochs remain external.
                     result.base_order_replaced = true;
                     self.current_order_revision = self.source.order_revision();
                     self.cached_order_window = None;
+
                     if !self.uses_windowed_order() {
                         self.fetch_row_ids();
                     }
                 }
                 DataInvalidationEvent::RowsAdded { rows } => {
-                    // Can be treated as BaseOrderReplaced for simplicity
-                    // (SPEC-HAL-188 §9.1: RowsAdded is an optimization)
+                    // Additions also replace the adapter's order snapshot.
                     result.base_order_replaced = true;
                     result.added_rows.extend(rows);
                     self.current_order_revision = self.source.order_revision();
                     self.cached_order_window = None;
+
                     if !self.uses_windowed_order() {
                         self.fetch_row_ids();
                     }
                 }
                 DataInvalidationEvent::RowsRemoved { rows } => {
-                    // Can be treated as BaseOrderReplaced for simplicity
+                    // Removals use the same order-replacement path.
                     result.base_order_replaced = true;
                     result.removed_rows.extend(rows);
                     self.current_order_revision = self.source.order_revision();
                     self.cached_order_window = None;
+
                     if !self.uses_windowed_order() {
                         self.fetch_row_ids();
                     }
@@ -962,37 +1062,41 @@ impl<S: DataSource> DataAdapter<S> {
     }
 }
 
-/// Result of processing invalidation events.
+/// Aggregated changes from one explicit provider-event drain.
 ///
-/// TabularSubstrate uses this to determine what actions to take.
+/// Flags indicate requested consumer work. Vectors preserve appended event data, while
+/// column/policy scopes hold the last corresponding event scope. Constructing or reading
+/// this result schedules no tree work.
 #[derive(Debug, Default)]
 pub struct AdapterInvalidationResult {
-    /// Base order was replaced (triggers epoch bump).
+    /// Base order changed directly or through added/removed rows.
     pub base_order_replaced: bool,
-    /// Rows that were added.
+    /// Added identities accumulated in event order.
     pub added_rows:          Vec<RowId>,
-    /// Rows that were removed.
+    /// Removed identities accumulated in event order.
     pub removed_rows:        Vec<RowId>,
-    /// Cells were invalidated (need re-read).
+    /// At least one cell invalidation event was received.
     pub cells_invalidated:   bool,
-    /// Rows with invalidated cells.
+    /// Cell-invalidated identities accumulated without deduplication.
     pub invalidated_rows:    Vec<RowId>,
-    /// Columns with invalidated cells.
+    /// Last cell invalidation's column scope, not a union of all scopes.
     pub invalidated_columns: Option<ColumnInvalidationScope>,
-    /// Policy was invalidated (need re-query capabilities).
+    /// At least one policy invalidation event was received.
     pub policy_invalidated:  bool,
-    /// Scope of policy invalidation.
+    /// Last policy scope received, not a union of prior scopes.
     pub policy_scope:        Option<PolicyInvalidationScope>,
-    /// Extent changed.
+    /// At least one extent-change event was received.
     pub extent_changed:      bool,
-    /// Row heights changed (SPEC-HAL-312A).
+    /// At least one raw row-height change event was received.
     pub row_heights_changed: bool,
-    /// Height changes: (RowId, new_height).
+    /// Raw row/height pairs accumulated without validation or deduplication.
     pub height_changes:      Vec<(RowId, f32)>,
 }
 
 impl AdapterInvalidationResult {
-    /// Check if any invalidation occurred.
+    /// Tests the five change flags only.
+    ///
+    /// Nonempty vectors/scopes alone do not make this return true if the flags were not set.
     pub fn has_changes(&self) -> bool {
         self.base_order_replaced || self.cells_invalidated || self.policy_invalidated || self.extent_changed || self.row_heights_changed
     }
