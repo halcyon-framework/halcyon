@@ -1,17 +1,6 @@
-// =============================================================================
-// SPEC-HAL-259: TreeView — Composite Widget (ListView-Style Composition)
-// =============================================================================
-//
-// Thin composite wrapper. Delegates body rendering to TreeViewBody
-// inside ScrollArea. Mirrors ListView's composition pattern exactly.
-//
-// TreeView (composite)
-//   └── ScrollArea (scroll state, scrollbars, clipping, smooth scroll)
-//         └── TreeViewBody (layout, paint, expand/collapse)
-//
-// INV-TV-1: HTS is sole topology authority (via TreeViewCore).
-// INV-TV-2: Widget does not store expansion state.
-// =============================================================================
+// TreeView facade: shared CMS/HTS configuration, header layout/paint,
+// deferred topology input and column resize. Rows belong to TreeViewBody.
+// INV-TV-1 / INV-TV-2: topology and expansion remain in the shared HTS.
 
 use std::{
     any::Any,
@@ -55,26 +44,23 @@ use super::{
 
 const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
 
-/// Ensure the focused node is visible after an expand/collapse/toggle.
-///
-/// If focus_key is absent or already in visible_rows, no-op.
-/// Otherwise walks the parent chain (via topology) until a visible ancestor
-/// is found and moves focus there. Falls back to the first visible row.
-///
-/// INV-NO-SELECTION-MUTATION: Only dispatches FocusTo (no selection change).
-/// Compute scroll target to reveal the currently focused row.
-/// Sets `core.requested_scroll_y` if the focused row is outside the viewport.
+// Compute the current focused row's fixed-height reveal request.
+// Stop for absent focus, nonpositive height or an unresolved visible index;
+// requested_scroll_y is applied by the existing scroll owner.
 pub(crate) fn request_scroll_to_focus(core: &mut TreeViewCore) {
     let Some(focus_id) = core.selection.focus_key else {
         return;
     };
+
     let rh = core.cms.hts().row_height();
     if rh <= 0.0 {
         return;
     }
+
     let Some(sorted_index) = core.cms.hts().index_of(focus_id) else {
         return;
     };
+
     let row_top = sorted_index as f32 * rh;
     let row_bottom = row_top + rh;
     // SPEC-PM-017: f32 shim — reveal math converts with the rung-3
@@ -89,38 +75,44 @@ pub(crate) fn request_scroll_to_focus(core: &mut TreeViewCore) {
     }
 }
 
+// Keep row-axis focus on a visible identity after topology changes.
+// Choose a visible ancestor or the first row. FocusTo adjusts focus/anchors,
+// not selected keys (INV-NO-SELECTION-MUTATION).
 pub(crate) fn ensure_focus_visible(core: &mut TreeViewCore, visible_rows: &[VisibleRow]) {
     let focus_id = match core.selection.focus_key {
         Some(id) => id,
         None => return,
     };
 
-    // Already visible — nothing to do.
+    // Retain a focus identity that is already in the current visible projection.
     if visible_rows.iter().any(|vr| vr.node_id == focus_id) {
         return;
     }
 
-    // Walk parent chain via topology.
+    // Resolve each node and parent association before checking the ancestor.
     let mut current_id = focus_id;
     loop {
         let phys = match core.cms.hts().topology().index_for_id(current_id) {
             Some(p) => p,
             None => break,
         };
+
         let parent_phys = match core.cms.hts().topology().node_meta(phys).and_then(|m| m.parent_index) {
             Some(p) => p,
             None => break,
         };
+
         let parent_id = core.cms.hts().topology().node_id(parent_phys);
         if visible_rows.iter().any(|vr| vr.node_id == parent_id) {
             let core_ref = &mut *core;
             reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::FocusTo { key: parent_id }, &*core_ref.cms.hts());
             return;
         }
+
         current_id = parent_id;
     }
 
-    // No visible ancestor — focus first visible row.
+    // No visible ancestor remains; use the first currently visible identity.
     if let Some(first) = visible_rows.first() {
         let first_id = first.node_id;
         let core_ref = &mut *core;
@@ -128,7 +120,7 @@ pub(crate) fn ensure_focus_visible(core: &mut TreeViewCore, visible_rows: &[Visi
     }
 }
 
-/// Hit-test slop for column separator detection (pixels, each side).
+// Half-width for the existing column-separator x-distance check.
 pub(super) const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,9 +128,7 @@ struct ResizeSeparatorHit {
     column_id: ColumnId,
 }
 
-/// Column resize state machine (mirrors ListView's ResizeState).
-///
-/// States: Idle → Armed → Dragging → Idle
+// Resize lineage is Idle -> Armed -> Dragging; finish/cancel returns to Idle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ResizeState {
     Idle,
@@ -197,63 +187,70 @@ pub(crate) struct TreeViewStructuralProbeEntry {
     pub expanded_node_ids:           Vec<u64>,
 }
 
-/// TreeView — composite hierarchical widget driven by SPEC-HAL-259 engines.
+/// Composite hierarchical view with one shared core, CMS/HTS and ordered selection.
 ///
-/// Owns shared state via `Rc<RefCell<TreeViewCore>>` (mirrors ListView's
-/// `Rc<RefCell<ListViewCore>>` pattern). Creates TreeViewBody for tree
-/// construction; caller wraps it in ScrollArea.
+/// [`Self::new`] creates an internal substrate; [`Self::with_hts`] uses the
+/// supplied shared identity. The facade and body share the same core, while HTS
+/// retains topology, expansion, column geometry and visible ordering. Selection
+/// starts in Multi mode and uses stable `NodeMeta::node_id` keys.
 ///
-/// INV-TV-1: HTS is sole topology authority.
-/// INV-TV-2: Widget does not store expansion state.
+/// Use [`crate::core::composition::tree_view`] for ordinary closed mounting.
+/// Low-level body/footer constructors create parts without mounting them; they
+/// do not replace that recipe. Header painting and column resize belong to this
+/// facade; row painting and pointer selection belong to the body.
+///
+/// Direct setters and raw guards do not invalidate a WidgetTree. Callers retain
+/// lawful scheduling and semantic consistency, and must release shared RefCell
+/// guards before incompatible borrows or framework work. HAL371 activation emits
+/// a qualified live-leaf identity for deferred consumer revalidation, separately
+/// from selection and application domain execution.
 pub struct TreeView {
     id:                 WidgetInternalId,
     core:               Rc<RefCell<TreeViewCore>>,
-    /// Clone of the topology handle inside `core.cms` (INV-337-O1: same
-    /// instance). Lets `hts()`/`hts_mut()` return guards tied to &self.
+    // Same SharedHts as core.cms; accessors borrow this identity directly.
+    // ownership records constructor choice, not a second topology owner.
     hts:                SharedHts,
-    /// SPEC-HAL-337 §2: who constructed the topology this widget projects.
     ownership:          HtsOwnership,
     header_height:      f32,
     footer_height:      f32,
     footer_taken:       bool,
     resize_state:       ResizeState,
-    /// Cached font_size from theme (for auto-size text measurement).
+    // Layout caches for header paint, auto-size and page navigation.
     font_size:          f32,
-    /// Header shaping style published by the same layout pass as its metrics.
     header_title_style: Option<TextStyle>,
-    /// Leading insets resolved from the theme for title paint and auto-size.
     tree_title_padding: f32,
     data_title_padding: f32,
-    /// Cached body height from last layout (for page size calculation).
     body_height:        f32,
-    /// Cached body width from last layout (for probe geometry).
     body_width:         f32,
 }
 
 impl TreeView {
-    /// Create a new TreeView with an internally minted topology substrate
-    /// (SPEC-HAL-337 §2: `HtsOwnership::Internal`). The handle is exposed
-    /// via `hts_handle()`.
+    /// Creates a fresh TreeView with an internally constructed shared HTS.
+    ///
+    /// Initial state uses Multi selection, a `24.0` header, `0.0` footer and `14.0`
+    /// font-size cache, with no activation callback. Layout replaces theme-derived
+    /// caches. [`Self::hts_handle`] exposes the same internal substrate identity.
     pub fn new() -> Self {
         let hts: SharedHts = Rc::new(RefCell::new(HierarchicalTabularSubstrate::new()));
         Self::with_handle(hts, HtsOwnership::Internal)
     }
 
-    /// Create a TreeView projecting an injected shared topology substrate
-    /// (SPEC-HAL-337 §2: `HtsOwnership::External`). Exactly one substrate
-    /// instance exists per topology (INV-337-O1): the given handle is
-    /// threaded into the CMS and the widget unchanged.
+    /// Creates a TreeView over the supplied `hts`, recording external construction.
+    ///
+    /// The given handle is shared unchanged with CMS and the facade's accessors;
+    /// this constructor does not clone the topology into another substrate.
+    /// Other facade defaults match [`Self::new`].
     pub fn with_hts(hts: SharedHts) -> Self {
         Self::with_handle(hts, HtsOwnership::External)
     }
 
-    /// Shared constructor body — one code shape, no dual paths
-    /// (SPEC-HAL-337 §2).
+    // Build both constructor paths around the same handle, mechanics and shared core.
     fn with_handle(hts: SharedHts, ownership: HtsOwnership) -> Self {
         let link = HorizontalScrollLink::new();
         let freeze = Rc::new(Cell::new(false));
         let mut cms = CellMechanicsSubstrate::new(Rc::clone(&hts));
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
+
         Self {
             id: WidgetInternalId::new(),
             core: Rc::new(RefCell::new(TreeViewCore {
@@ -295,207 +292,271 @@ impl TreeView {
         }
     }
 
-    /// Create the body content widget (TreeViewBody).
+    /// Creates a body part sharing this TreeView's core, without mounting it.
     ///
-    /// Call this before adding TreeView to the widget tree.
-    /// Add the returned TreeViewBody as content of a ScrollArea,
-    /// then add that ScrollArea as a child of TreeView.
-    ///
-    /// Mirrors ListView::create_body_widget().
+    /// Ordinary closed composition creates and wires this part automatically. This
+    /// low-level constructor has no one-shot guard; creating a part is not tree
+    /// assembly or a grant of independent scrolling/input ownership.
     pub fn create_body_widget(&self) -> TreeViewBody {
         TreeViewBody::new(self.core.clone())
     }
 
-    /// Set footer height (0 = no footer).
+    /// Stores raw footer height `h` and advances the layout-configuration counter.
+    ///
+    /// `0.0` gives the footer zero allocated height; it does not remove its widget.
+    /// No range validation or WidgetTree invalidation is performed here.
     pub fn set_footer_height(&mut self, h: f32) {
         self.footer_height = h;
         let mut core = self.core.borrow_mut();
         core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
-    /// Show or omit the owner-rendered header band.
+    /// Selects a `24.0` header height when `visible`, otherwise `0.0`.
     ///
-    /// Configure this before mounting the TreeView. A hidden header resolves to
-    /// zero height; the body remains inside the owning composite and begins at
-    /// the TreeView's top edge.
+    /// Advances the layout-configuration counter without removing the owning
+    /// composite or its body. A hidden header leaves the body at the top edge.
+    /// This setter requests no tree invalidation.
     pub fn set_header_visible(&mut self, visible: bool) {
         self.header_height = if visible { DEFAULT_HEADER_HEIGHT } else { 0.0 };
         let mut core = self.core.borrow_mut();
         core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
-    /// Read whether the owner-rendered header band is present.
+    /// Reports whether the stored header height is greater than zero.
     pub fn header_visible(&self) -> bool {
         self.header_height > 0.0
     }
 
-    /// Activate a live leaf after a qualified click or focused routed Enter.
-    /// The callback receives a stable node ID after core borrows end. Enqueue
-    /// that ID for the consumer's deferred action; do not mutate the tree here.
+    /// Replaces the single HAL371 live-leaf activation callback without invoking it.
+    ///
+    /// Receives stable `NodeMeta::node_id` after event/core/HTS qualification borrows
+    /// end: either a focused visible leaf's fresh routed Target Enter Down, or the
+    /// body's matching qualified primary leaf release. Selection/range operations,
+    /// parents, disclosure and canceled or invalid presses do not emit this output.
+    /// Without a callback, ordinary selection-click behavior is preserved.
+    ///
+    /// The callback may enqueue the ID for deferred consumer handling. Revalidate its
+    /// domain association at that legal boundary; do not reenter tree mutation or
+    /// execute application effects during dispatch. Framework focus, input policy
+    /// and Capture still qualify delivery; registration grants none of them.
     pub fn set_activation_callback<F>(&mut self, callback: F)
     where
         F: FnMut(u64) + 'static,
     {
+        // End the replacement borrow before dropping the previous captured user state.
         let previous = self.core.borrow_mut().activation_callback.replace(Box::new(callback));
         drop(previous);
     }
 
-    /// Create the footer widget (TreeViewFooter).
+    /// Creates the single footer part sharing this core, without mounting it.
     ///
-    /// Call this before adding TreeView to the widget tree.
-    /// Add the returned TreeViewFooter as a second child of TreeView
-    /// (after the ScrollArea child).
+    /// Ordinary closed composition obtains this part automatically as the facade's
+    /// second child after ScrollArea. Supply an unassembled TreeView to that recipe.
     ///
-    /// Panics if called more than once.
+    /// # Panics
+    /// Panics if a footer has already been created for this TreeView.
     pub fn create_footer_widget(&mut self) -> TreeViewFooter {
         assert!(!self.footer_taken, "create_footer_widget() called more than once");
         self.footer_taken = true;
         TreeViewFooter::new(self.core.clone())
     }
 
-    /// Get the horizontal scroll link for wiring to ScrollArea.
+    /// Clones the current horizontal scroll link used to align header and body.
     ///
-    /// Caller should pass `link.clone()` to `ScrollArea::with_horizontal_scroll_link()`.
-    /// ScrollArea writes scroll_x; TreeView header reads it.
+    /// Ordinary composition wires this same link into ScrollArea. If the stored
+    /// link is absent, returns a default link; this accessor mounts or wires nothing.
     pub fn horizontal_scroll_link(&self) -> HorizontalScrollLink {
         self.core.borrow().horizontal_scroll_link.clone().unwrap_or_default()
     }
 
-    /// Get the horizontal scroll freeze flag for wiring to ScrollArea.
+    /// Clones the horizontal-freeze flag used during column resize.
     ///
-    /// Caller should pass `flag.clone()` to `ScrollArea::with_horizontal_freeze()`.
-    /// TreeView sets the flag while a column resize is active.
+    /// Ordinary composition supplies it to ScrollArea. If absent, returns a fresh
+    /// `false` flag. Reading the flag does not acquire capture or freeze another owner.
     pub fn horizontal_scroll_freeze(&self) -> Rc<Cell<bool>> {
         self.core.borrow().horizontal_scroll_freeze.clone().unwrap_or_else(|| Rc::new(Cell::new(false)))
     }
 
-    /// Set tree data (nodes with parent/child relationships).
+    /// Replaces source topology with `nodes`, resetting parent nodes to expanded.
+    ///
+    /// The shared HTS updates its existing topology/revision state. Nodes must have
+    /// unique stable IDs and satisfy the topology's preorder requirements. The facade
+    /// adds no validation or WidgetTree invalidation.
+    ///
+    /// # Panics
+    /// In debug builds, existing topology checks panic on duplicate IDs or an
+    /// invalid preorder.
     pub fn set_tree_data(&mut self, nodes: Vec<NodeMeta>) {
         self.core.borrow_mut().cms.hts_mut().set_tree_data(nodes);
     }
 
-    /// Set columns.
+    /// Replaces the shared HTS column model with `model`.
+    ///
+    /// The substrate invalidates its column geometry and advances its broad
+    /// revision. This facade requests no WidgetTree invalidation.
     pub fn set_columns(&mut self, model: ColumnModel) {
         self.core.borrow_mut().cms.hts_mut().set_columns(model);
     }
 
-    /// Set which column is the tree column.
+    /// Stores `column_id` as the tree column and advances layout configuration.
     ///
-    /// This column receives indentation, disclosure triangles, guide lines,
-    /// and node labels. Other columns render as standard cells.
+    /// That role selects indentation, disclosure, guides and node labels; other
+    /// columns use their ordinary cells. The ID is stored without checking that it
+    /// exists in the column model, and no tree invalidation is requested.
     pub fn set_tree_column(&mut self, column_id: ColumnId) {
         let mut core = self.core.borrow_mut();
         core.tree_column_id = Some(column_id);
         core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
-    /// Set a column title (rendered in the header).
+    /// Stores or replaces the header title for `column_id` and advances layout
+    /// configuration.
+    ///
+    /// The supplied ID/text are retained without validating column membership.
+    /// Callers own any required tree invalidation.
     pub fn set_column_title(&mut self, column_id: ColumnId, title: impl Into<String>) {
         let mut core = self.core.borrow_mut();
         core.column_titles.insert(column_id, title.into());
         core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
-    /// Set row height.
+    /// Requests a uniform row height through the shared HTS and advances its broad
+    /// revision.
+    ///
+    /// The existing substrate row-height operation handles `height`; this delegate
+    /// adds no validation or WidgetTree invalidation.
     pub fn set_row_height(&mut self, height: f32) {
         self.core.borrow_mut().cms.hts_mut().set_row_height(height);
     }
 
-    /// Expand a node.
+    /// Expands a parent at physical source `row_index`.
+    ///
+    /// This index is neither a stable node ID nor a visible-row index. An invalid
+    /// index or leaf leaves topology unchanged, while HTS still increments its broad
+    /// revision. This direct operation requests no tree invalidation.
     pub fn expand(&mut self, row_index: usize) {
         self.core.borrow_mut().cms.hts_mut().expand(row_index);
     }
 
-    /// Collapse a node.
+    /// Collapses a parent at physical source `row_index`.
+    ///
+    /// Uses the same physical-index boundary as [`Self::expand`]. An invalid index or
+    /// leaf is a topology no-op, but the outer HTS revision still advances.
+    /// No WidgetTree invalidation is requested.
     pub fn collapse(&mut self, row_index: usize) {
         self.core.borrow_mut().cms.hts_mut().collapse(row_index);
     }
 
-    /// Toggle a node's expansion state.
+    /// Toggles a parent's expansion at physical source `row_index`.
+    ///
+    /// Uses the same physical-index boundary as [`Self::expand`]. An invalid index or
+    /// leaf is a topology no-op, but the outer HTS revision still advances.
+    /// No WidgetTree invalidation is requested.
     pub fn toggle(&mut self, row_index: usize) {
         self.core.borrow_mut().cms.hts_mut().toggle(row_index);
     }
 
-    /// Get revision counter.
+    /// Copies the shared HTS's broad mutation/geometry revision.
+    ///
+    /// Viewport/layout and other substrate mutations can advance it. It is not a
+    /// content-only identity, topology-version witness or atomic change notification;
+    /// reading it schedules no refresh.
     pub fn revision(&self) -> u64 {
         self.core.borrow().cms.hts().revision()
     }
 
-    /// Access HTS (immutable). Frame-ephemeral guard (INV-337-A1).
+    /// Borrows the same HTS used by this facade's CMS.
+    ///
+    /// Release the guard before an incompatible mutable borrow or framework/phase
+    /// work; the accessor installs no observation or scheduling mechanism.
+    ///
+    /// # Panics
+    /// Panics if that HTS is already mutably borrowed.
     pub fn hts(&self) -> std::cell::Ref<'_, HierarchicalTabularSubstrate> {
         self.hts.borrow()
     }
 
-    /// Access HTS (mutable). Frame-ephemeral guard (INV-337-A1).
+    /// Mutably borrows the same HTS used by this facade's CMS.
+    ///
+    /// Release the guard before any incompatible borrow or framework/phase work.
+    /// Raw mutation keeps semantic consistency and lawful invalidation with the caller.
+    ///
+    /// # Panics
+    /// Panics if that HTS already has an outstanding shared or mutable borrow.
     pub fn hts_mut(&self) -> std::cell::RefMut<'_, HierarchicalTabularSubstrate> {
         self.hts.borrow_mut()
     }
 
-    /// Clone of the shared topology handle (SPEC-HAL-337 §2).
+    /// Clones the current shared substrate handle without copying topology.
+    ///
+    /// The returned handle denotes the same HTS identity as CMS and both guarded
+    /// accessors; it carries no automatic refresh, frame or input authority.
     pub fn hts_handle(&self) -> SharedHts {
         Rc::clone(&self.hts)
     }
 
-    /// Who constructed the topology this widget projects (SPEC-HAL-337 §2).
+    /// Reports whether the substrate was internally constructed or externally supplied.
+    ///
+    /// This records constructor choice only; both cases use the same shared-handle
+    /// representation and borrow rules.
     pub fn ownership(&self) -> HtsOwnership {
         self.ownership
     }
 
-    /// SPEC-HAL-337 §4.1: enqueue a topology intent for application by the
-    /// per-frame hook (`Widget::update`) before the next layout. The funnel
-    /// entry for event handlers and tests. Programmatic consumer mutation
-    /// outside event routing may keep using the direct substrate API.
+    // Existing deferred topology funnel: event routing queues stable-ID intents;
+    // Update applies the batch before ordinary layout (INV-337-M1).
     #[allow(dead_code, reason = "Retained typed entry to the existing deferred topology queue")]
     pub(crate) fn enqueue_topology_intent(&self, intent: TreeTopologyIntent) {
         self.core.borrow_mut().topology_intents.push(intent);
     }
 
-    /// SPEC-HAL-313 §3.5: Set expansion policy.
+    /// Forwards `policy` to the shared substrate's existing row-expansion state.
+    ///
+    /// This setter does not connect the stored row-widget factory or request tree
+    /// invalidation.
     pub fn set_expansion_policy(&mut self, policy: ExpansionPolicy) {
         self.core.borrow_mut().cms.hts_mut().set_expansion_policy(policy);
     }
 
-    /// SPEC-HAL-313 §3.5: Set expanded height policy.
+    /// Forwards `policy` to the shared substrate's expanded-height configuration.
+    ///
+    /// Uses the existing height-policy operation without integrating the stored
+    /// row-widget factory or requesting tree invalidation.
     pub fn set_expanded_height_policy(&mut self, policy: ExpandedHeightPolicy) {
         self.core.borrow_mut().cms.hts_mut().set_expanded_height_policy(policy);
     }
 
-    /// SPEC-HAL-313 §3.5: Set the widget factory for expanded rows.
+    /// Stores or replaces the shared core's `Fn(RowId) -> Box<dyn Widget>` factory.
     ///
-    /// The factory is called once per row when expanded. The produced widget
-    /// lives until the row is collapsed.
-    ///
-    /// NOTE: Body integration is deferred until HTS supports variable row heights.
-    /// The factory is stored but not consumed until that prerequisite is met.
-    ///
-    /// INV-313-FACTORY-FN-1: Factory must be Fn (not FnMut).
+    /// Current TreeView production stores this value but never consumes it. Installing
+    /// it creates no row widgets and does not integrate it with expansion or rendering.
     pub fn set_row_widget_factory(&mut self, f: impl Fn(RowId) -> Box<dyn Widget> + 'static) {
         self.core.borrow_mut().row_widget_factory = Some(Box::new(f));
     }
 
-    /// Set the cell source for non-tree column content.
+    /// Installs or clears the optional source for non-tree cell content in CMS and core.
     ///
-    /// Cells are resolved into the shared substrate cache and read at paint.
-    /// `TreeViewBody::layout` realizes cells for structural passes; callers may
-    /// use `refresh_visible_cells()` for value-only refreshes.
-    ///
-    /// SPEC-HAL-188 (CellReader contract). Pass `None` to clear (data columns
-    /// paint empty).
+    /// Body Layout realizes cell values through the current cache. For an explicit
+    /// value-only refresh, use [`Self::refresh_visible_cells`]. This setter supplies
+    /// no mounting, automatic refresh or tree invalidation.
     pub fn set_cell_source(&mut self, source: Option<Rc<RefCell<dyn CellSource>>>) {
         let mut core = self.core.borrow_mut();
         core.cms.set_cell_source(source.clone());
         core.cell_source = source;
     }
 
-    /// Refresh realized cell values after the cell source changes.
+    /// Realizes current visible cell values when column layout has resolved.
     ///
-    /// This keeps high-frequency value changes on the paint path when topology,
-    /// column geometry, and row heights are unchanged.
+    /// Returns immediately while that layout is unresolved. Otherwise refreshes the
+    /// existing visible-value cache without rebuilding topology/column geometry or
+    /// invalidating a WidgetTree; the caller owns lawful scheduling.
     pub fn refresh_visible_cells(&mut self) {
         let mut core = self.core.borrow_mut();
+
         if core.cms.hts().try_column_layout().is_none() {
             return;
         }
+
         let (visible, _total_count, _engine_first) = core.cms.hts_mut().visible_rows_with_total();
         core.cms.realize_cell_values(&visible);
     }
@@ -627,53 +688,44 @@ impl TreeView {
         model.get(hit.column_id).map_or(true, |c| c.resizable)
     }
 
-    /// Get resolved width for a column.
+    // Read the current resolved width; absence leaves resize unarmed.
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
         let core = self.core.borrow();
         core.cms.hts().try_column_layout()?.get(column_id).map(|s| s.width)
     }
 
-    /// Apply a user-initiated column resize via HTS.
-    ///
-    /// Routes through `HierarchicalTabularSubstrate::commit_user_resize`, the
-    /// substrate authority for user-initiated resize gestures. The substrate
-    /// applies SPEC-HAL-165 / SPEC-HAL-169 INVARIANT-5 (clamp, INV-RESIZE-
-    /// CLEARS-ELASTIC, set preferred_width); TreeView proposes the width only.
+    // Propose width through HTS's existing user-resize operation.
+    // Clamp, preferred-width and INV-RESIZE-CLEARS-ELASTIC behavior stay there.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
         self.core.borrow_mut().cms.hts_mut().commit_user_resize(column_id, width);
     }
 
-    /// Finalize resize: clear all resize state (commit path — width stays).
+    // Commit path keeps the last width while clearing resize state and freeze.
     fn finalize_resize(&mut self) {
         self.resize_state = ResizeState::Idle;
         let mut core = self.core.borrow_mut();
         core.active_resize_separator = None;
         core.hovered_separator = None;
+
         // INV-RESIZE-HSCROLL-2: Unfreeze horizontal scroll when resize ends.
         if let Some(ref freeze) = core.horizontal_scroll_freeze {
             freeze.set(false);
         }
     }
 
-    /// Cancel resize and rollback to original width (mirrors ListView::cancel_resize).
-    ///
-    /// INV-RESIZE-CLEAN-EXIT: On cancel, state is fully reset.
-    /// INV-RESIZE-DETERMINISTIC: Rollback restores initial width exactly.
+    // INV-RESIZE-CLEAN-EXIT / INV-RESIZE-DETERMINISTIC: reapply the armed width
+    // for Dragging through HTS, then retire the same state and freeze.
     fn cancel_resize(&mut self) {
         if let ResizeState::Dragging { column_id, initial_width, .. } = self.resize_state {
             self.apply_column_width(column_id, initial_width);
         }
+
         self.finalize_resize();
     }
 
-    /// Compute auto-size width for a column based on visible content.
-    ///
-    /// INV-AUTOSIZE-VISIBLE: Only measures visible rows (no full scan).
-    /// INV-AUTOSIZE-HEADER: Includes header text width.
-    /// INV-AUTOSIZE-SAME-PATH: Uses same apply_column_width path as drag.
-    ///
-    /// For the tree column: measures indentation + icon + label text.
-    /// For non-tree columns: header text only (no cell data in current model).
+    // INV-AUTOSIZE-VISIBLE / INV-AUTOSIZE-HEADER: measure the cached header
+    // style and visible tree labels only; data columns contribute their header.
+    // INV-AUTOSIZE-SAME-PATH: the caller commits through the existing resize operation.
     fn compute_auto_size_width(&self, column_id: ColumnId, visible_rows: &[VisibleRow], text_engine: &mut dyn crate::core::text_engine::TextEngine) -> f32 {
         let core = self.core.borrow();
 
@@ -681,6 +733,7 @@ impl TreeView {
         let padding = if is_tree_col { self.tree_title_padding } else { self.data_title_padding };
         // Header and body values already include their own leading lane.
         let mut max_width: f32 = 0.0;
+
         if let Some(title) = core.column_titles.get(&column_id) {
             let run =
                 shape_stock_data_caption(text_engine, title, self.header_title_style.as_ref()).unwrap_or_else(|| text_engine.shape(title, self.font_size));
@@ -696,6 +749,7 @@ impl TreeView {
                 if vr.label.is_empty() {
                     continue;
                 }
+
                 let indent = vr.depth as f32 * TREE_INDENT_STEP;
                 let prefix = indent + tree_label_inset(row_height);
                 let run = text_engine.shape(&vr.label, self.font_size);
@@ -706,38 +760,49 @@ impl TreeView {
         max_width + self.data_title_padding
     }
 
-    // =========================================================================
-    // Public Selection API
-    // =========================================================================
-
-    /// Access selection state (immutable).
+    /// Borrows the shared ordered-selection state, whose keys are stable node IDs.
+    ///
+    /// Release the guard before operations needing a mutable core borrow or framework
+    /// work. This is an observation, not activation or input authority.
+    ///
+    /// # Panics
+    /// Panics if the shared core is already mutably borrowed.
     pub fn selection_state(&self) -> std::cell::Ref<'_, OrderedSelectionState<u64>> {
         std::cell::Ref::map(self.core.borrow(), |c| &c.selection)
     }
 
-    /// Access selection state (mutable).
+    /// Mutably borrows the shared ordered-selection state.
+    ///
+    /// The caller retains reducer/topology consistency and lawful scheduling. Release
+    /// the guard before incompatible core access or framework/phase work.
+    ///
+    /// # Panics
+    /// Panics if the shared core already has a shared or mutable borrow.
     pub fn selection_state_mut(&self) -> std::cell::RefMut<'_, OrderedSelectionState<u64>> {
         std::cell::RefMut::map(self.core.borrow_mut(), |c| &mut c.selection)
     }
 
-    /// Clear all selection.
+    /// Applies the existing `ClearSelection` reducer action against current HTS order.
+    ///
+    /// Requests no tree invalidation and emits no activation callback; focus/anchor
+    /// changes remain the reducer's existing semantics.
     pub fn clear_selection(&self) {
         let mut core = self.core.borrow_mut();
         let core_ref = &mut *core;
         reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::ClearSelection, &*core_ref.cms.hts());
     }
 
-    /// Select all visible rows.
+    /// Applies the existing `SelectAll` reducer action over current visible HTS order.
+    ///
+    /// Respects the stored selection state/mode. Requests no tree invalidation and
+    /// emits no activation callback.
     pub fn select_all(&self) {
         let mut core = self.core.borrow_mut();
         let core_ref = &mut *core;
         reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::SelectAll, &*core_ref.cms.hts());
     }
 
-    // =========================================================================
-    // Keyboard Handling
-    // =========================================================================
-
+    // Dispatch delivered KeyDown branches; paired Text is not reconstructed here.
     fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
         if !event.is_down {
             return false;
@@ -747,11 +812,13 @@ impl TreeView {
             if event.is_repeat {
                 return false;
             }
+            // Resolve the current focused visible leaf; emit only after this borrow scope ends.
             let node_id = {
                 let core = self.core.borrow();
                 if !core.focused || core.activation_callback.is_none() {
                     return false;
                 }
+
                 let focus = core.selection.focus_key;
                 let visible = core.cms.hts_mut().visible_rows();
                 visible
@@ -759,6 +826,7 @@ impl TreeView {
                     .find(|row| Some(row.node_id) == focus && !row.has_children)
                     .map(|row| row.node_id)
             };
+
             return node_id.is_some_and(|id| emit_activation(&self.core, id));
         }
 
@@ -772,29 +840,32 @@ impl TreeView {
                 cx.invalidate_layout();
                 return true;
             }
+
             let mut core = self.core.borrow_mut();
             let core_ref = &mut *core;
             reduce_ordered_selection(&mut core_ref.selection, OrderedSelectionAction::ClearSelection, &*core_ref.cms.hts());
             drop(core);
+
             cx.invalidate_layout();
             return true;
         }
 
-        // Cmd/Ctrl + Right: recursively expand subtree (deferred, INV-337-M1).
-        // Consumes whenever a focused row exists; the substrate decides
-        // whether anything changes (documented delta, this task).
+        // Deferred subtree expansion (INV-337-M1): a focused identity consumes
+        // the key even when later application makes no structural change.
         if (event.key_code == KeyCode::Right || event.key_code == KeyCode::Character('l')) && (event.modifiers.ctrl || event.modifiers.meta) {
             let mut core = self.core.borrow_mut();
             if let Some(focus_id) = core.selection.focus_key {
                 core.topology_intents.push(TreeTopologyIntent::ExpandSubtree { node_id: focus_id });
                 let body_id = core.body_widget_id;
                 drop(core);
+
                 cx.invalidate_layout();
                 if let Some(bid) = body_id {
                     cx.invalidate_layout_by_id(bid);
                 }
                 return true;
             }
+
             drop(core);
             return false;
         }
@@ -804,14 +875,17 @@ impl TreeView {
             let mut core = self.core.borrow_mut();
             let visible = core.cms.hts_mut().visible_rows();
             let vi = visible.iter().position(|vr| Some(vr.node_id) == core.selection.focus_key);
+
             if let Some(vi) = vi {
                 let vr = &visible[vi];
                 let node_id = vr.node_id;
+
                 if vr.has_children && !vr.expanded {
                     // Expand collapsed parent (deferred, INV-337-M1).
                     core.topology_intents.push(TreeTopologyIntent::Expand { node_id });
                     let body_id = core.body_widget_id;
                     drop(core);
+
                     cx.invalidate_layout();
                     if let Some(bid) = body_id {
                         cx.invalidate_layout_by_id(bid);
@@ -825,33 +899,37 @@ impl TreeView {
                     } else {
                         OrderedSelectionAction::FocusTo { key: child_id }
                     };
+
                     let core_ref = &mut *core;
                     reduce_ordered_selection(&mut core_ref.selection, action, &*core_ref.cms.hts());
                     request_scroll_to_focus(core_ref);
                     drop(core);
+
                     cx.invalidate_layout();
                     return true;
                 }
             }
+
             drop(core);
             return false;
         }
 
-        // Cmd/Ctrl + Left: recursively collapse subtree (deferred, INV-337-M1).
-        // Consumes whenever a focused row exists; the substrate decides
-        // whether anything changes (documented delta, this task).
+        // Deferred subtree collapse (INV-337-M1): a focused identity consumes
+        // the key even when later application makes no structural change.
         if (event.key_code == KeyCode::Left || event.key_code == KeyCode::Character('h')) && (event.modifiers.ctrl || event.modifiers.meta) {
             let mut core = self.core.borrow_mut();
             if let Some(focus_id) = core.selection.focus_key {
                 core.topology_intents.push(TreeTopologyIntent::CollapseSubtree { node_id: focus_id });
                 let body_id = core.body_widget_id;
                 drop(core);
+
                 cx.invalidate_layout();
                 if let Some(bid) = body_id {
                     cx.invalidate_layout_by_id(bid);
                 }
                 return true;
             }
+
             drop(core);
             return false;
         }
@@ -861,14 +939,17 @@ impl TreeView {
             let mut core = self.core.borrow_mut();
             let visible = core.cms.hts_mut().visible_rows();
             let vi = visible.iter().position(|vr| Some(vr.node_id) == core.selection.focus_key);
+
             if let Some(vi) = vi {
                 let vr = &visible[vi];
                 let node_id = vr.node_id;
+
                 if vr.expanded {
                     // Collapse expanded node (deferred, INV-337-M1).
                     core.topology_intents.push(TreeTopologyIntent::Collapse { node_id });
                     let body_id = core.body_widget_id;
                     drop(core);
+
                     cx.invalidate_layout();
                     if let Some(bid) = body_id {
                         cx.invalidate_layout_by_id(bid);
@@ -884,15 +965,18 @@ impl TreeView {
                         } else {
                             OrderedSelectionAction::FocusTo { key: parent_id }
                         };
+
                         let core_ref = &mut *core;
                         reduce_ordered_selection(&mut core_ref.selection, action, &*core_ref.cms.hts());
                         request_scroll_to_focus(core_ref);
                         drop(core);
+
                         cx.invalidate_layout();
                         return true;
                     }
                 }
             }
+
             drop(core);
             return false;
         }
@@ -952,6 +1036,7 @@ impl TreeView {
         reduce_ordered_selection(&mut core_ref.selection, action, &*core_ref.cms.hts());
         request_scroll_to_focus(core_ref);
         drop(core);
+
         cx.invalidate_layout();
         true
     }
@@ -1117,22 +1202,30 @@ mod tests {
 }
 
 impl Default for TreeView {
+    /// Creates the same internally constructed TreeView as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Widget for TreeView {
+    /// Drains the current deferred topology-intent batch before ordinary Layout.
+    ///
+    /// Compares the broad HTS revision before/after application. Only a changed
+    /// revision triggers one visible-focus repair and focus-reveal request for that
+    /// batch. Existing input paths own dirty requests; this callback adds no
+    /// independent invalidation or observer.
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
-        // SPEC-HAL-337 §4.1 / INV-337-M1: the per-frame application hook.
-        // Event handlers enqueued topology intents and invalidated layout;
-        // apply them here so this frame's layout sees the new topology.
+        // Take and apply one queued batch; no queue means no topology work here.
         let mut core = self.core.borrow_mut();
+
         if core.topology_intents.is_empty() {
             return;
         }
+
         let intents = std::mem::take(&mut core.topology_intents);
         let rev_before = core.cms.hts().revision();
+
         for intent in intents {
             match intent {
                 TreeTopologyIntent::Toggle { node_id } => {
@@ -1152,9 +1245,8 @@ impl Widget for TreeView {
                 }
             }
         }
-        // Choreography once per batch, only when the topology actually
-        // changed — revision() bumps on any state mutation, so the gate
-        // preserves the pre-funnel no-change-no-scroll behavior exactly.
+
+        // Use the broad revision to gate one focus/reveal pass for the whole batch.
         if core.cms.hts().revision() != rev_before {
             let fresh = core.cms.hts_mut().visible_rows();
             ensure_focus_visible(&mut core, &fresh);
@@ -1162,11 +1254,19 @@ impl Widget for TreeView {
         }
     }
 
+    /// Resolves facade column geometry and lays out the ordinary ScrollArea/footer roles.
+    ///
+    /// Uses supplied maximum width/height directly, caching body and theme metrics.
+    /// Resolves columns with the stored scene scale before child layout. The first
+    /// child receives a tight body allocation below the header; the optional second
+    /// child receives the raw footer-height allocation. Returns the supplied full
+    /// size, without a finite-value fallback.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[crate::core::widget_tree::NodeId]) -> LayoutResult {
         let w = constraints.max_width;
         let h = constraints.max_height;
         let header_h = self.header_height;
         let body_h = (h - header_h - self.footer_height).max(0.0);
+
         self.body_width = w;
         self.body_height = body_h;
 
@@ -1182,14 +1282,14 @@ impl Widget for TreeView {
         let sf = self.core.borrow().scale_factor;
         self.core.borrow_mut().cms.hts_mut().resolve_geometry(w, sf);
 
-        // Delegate to ScrollArea child (children[0]), positioned below header.
+        // The ordinary first child is ScrollArea, below the stored header band.
         if !children.is_empty() {
             let c = Constraints::new(w, w, body_h, body_h);
             cx.layout_child(children[0], c);
             cx.set_child_rect(children[0], RectF::new(0.0, header_h, w, body_h));
         }
 
-        // Layout footer (children[1]) below body.
+        // The ordinary second child is the footer, below that body allocation.
         if children.len() > 1 {
             let fc = Constraints::new(w, w, self.footer_height, self.footer_height);
             cx.layout_child(children[1], fc);
@@ -1200,20 +1300,28 @@ impl Widget for TreeView {
         LayoutResult::new(size, size)
     }
 
+    /// Paints the header face, clipped titles, scroll-domain separators and border.
+    ///
+    /// First publishes the current scene scale into the shared core, even when the
+    /// header is hidden and painting then returns. Rows/footer retain ordinary child
+    /// painting; this method is not a mutation-free read of core state.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[crate::core::widget_tree::NodeId]) {
         let theme = cx.theme;
         let header_h = self.header_height;
+
+        // Publish scene scale before the hidden-header early return.
         self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
 
         if !self.header_visible() {
             return;
         }
 
-        // --- Header ---
+        // Header face and optional recipe highlight.
         let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
         let bands = theme.data_view_band_recipe();
         if let Some(recipe) = &bands {
             cx.scene.push_gradient_rect(header_rect, 0.0, &recipe.header, LAYER_CONTENT, None);
+
             let px = cx.one_px();
             if header_h > px {
                 cx.scene
@@ -1278,6 +1386,7 @@ impl Widget for TreeView {
                 } else {
                     run
                 };
+
                 let padding = if tree_col_id == Some(slot.column_id) { self.tree_title_padding } else { self.data_title_padding };
                 let text_x = visual_x + padding;
                 cx.text_engine.draw(&run, text_x, text_y, header_text_color, LAYER_CONTENT + 2, cx.scene);
@@ -1296,6 +1405,7 @@ impl Widget for TreeView {
                 } else {
                     (1.0, separator_color)
                 };
+
                 cx.scene
                     .push_rect(RectF::new(sep_x, rect.y, sep_width, header_h), sep_color, LAYER_CONTENT + 1, None);
             }
@@ -1310,32 +1420,29 @@ impl Widget for TreeView {
             .push_rect(RectF::new(rect.x, border_y, rect.width, 1.0), separator_color, LAYER_CONTENT + 1, None);
     }
 
+    /// Handles delivered Target keys and the existing branch-specific resize gestures.
+    ///
+    /// Text payloads are ignored rather than converted into a second navigation key.
+    /// Idle hover/arming use Target or Bubble without current pointer capture. Armed
+    /// Move begins Dragging without an additional phase gate; Dragging Move accepts
+    /// Capture or Target. Primary Up finalizes under the matching state's phase checks.
+    ///
+    /// Primary DoubleClick in Target/Bubble auto-sizes visible tree labels/header
+    /// without consulting the resizable flag in that branch. Key navigation,
+    /// selection, deferred topology and fresh focused-leaf Enter retain their own
+    /// checks and consumption; framework routing/input authority remains external.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if let Event::Key(ke) = event {
-            // Key events dispatched to focused widget in Target phase only (no Bubble).
+            // This branch delegates only Target delivery; other phases remain unhandled.
             if phase == EventPhase::Target {
                 return self.handle_keyboard(cx, ke);
             }
             return false;
         }
 
-        // SPEC-HAL-176: TextInput is reserved for composed text destined for
-        // focused input controls (TextField, TextArea). TreeView is not an
-        // input control. Every character keypress (in both Navigation and
-        // Capture modes) is delivered via the paired Event::Key dispatched
-        // from route_input_event's KeyDown branch — see platform/window.rs
-        // Step 3 (lines 423-437) which emits the Key event for any
-        // non-clipboard character keypress regardless of mode, and
-        // core/app.rs:2606-2614 which restates SPEC-HAL-176.
-        //
-        // The previous synthesize-KeyEvent-from-Text path in this block
-        // caused double-dispatch: each printable keypress reached
-        // handle_keyboard once via the real Key event AND once via the
-        // synthetic Key reconstructed from the paired TextInput. handle_keyboard
-        // already dispatches Character('j')/('k')/('h')/('l') and Cmd/Shift
-        // variants on the Key path (lines 586-625, 652-697, 747-760), so the
-        // synthetic path was pure duplication. Ignoring Event::Text here closes
-        // the duplicate path.
+        // Text payloads are not another navigation path. Character shortcuts use
+        // the delivered Key branch above; this branch neither reconstructs keys
+        // nor suppresses paired delivery elsewhere.
         if let Event::Text(_) = event {
             return false;
         }
@@ -1345,20 +1452,19 @@ impl Widget for TreeView {
         };
 
         match pe.kind {
-            // =================================================================
-            // PointerMove: hover detection (Idle) or resize tracking (Armed/Dragging)
-            // =================================================================
+            // Hover, arm and active-drag admission remain distinct branches.
             PointerEventKind::Move => match self.resize_state {
                 ResizeState::Idle => {
-                    // INV-SEPARATOR-HITTEST-EXCLUDES-SCROLLBAR: Only process hover in
-                    // Target/Bubble phases. Capture-phase events may be destined for
-                    // ScrollArea's horizontal scrollbar (overlay hit region).
+                    // INV-SEPARATOR-HITTEST-EXCLUDES-SCROLLBAR: Idle hover uses
+                    // Target/Bubble and excludes an already captured pointer.
                     if phase != EventPhase::Target && phase != EventPhase::Bubble {
                         return false;
                     }
+
                     if cx.has_pointer_capture() {
                         return false;
                     }
+
                     let Some(rect) = cx.widget_global_rect() else {
                         return false;
                     };
@@ -1378,7 +1484,7 @@ impl Widget for TreeView {
                     start_x,
                     initial_width,
                 } => {
-                    // First move after arm → transition to Dragging + capture.
+                    // The armed Move has no additional phase gate; request capture as it starts Dragging.
                     self.resize_state = ResizeState::Dragging {
                         column_id,
                         start_x,
@@ -1404,6 +1510,7 @@ impl Widget for TreeView {
                     if phase != EventPhase::Capture && phase != EventPhase::Target {
                         return false;
                     }
+
                     let delta_x = pe.global_pos.0 - start_x;
                     self.apply_column_width(column_id, initial_width + delta_x);
                     cx.invalidate_layout();
@@ -1416,13 +1523,12 @@ impl Widget for TreeView {
                 }
             },
 
-            // =================================================================
-            // PointerDown: arm resize if on separator
-            // =================================================================
+            // Arm only a primary, resizable separator through this branch's existing guards.
             PointerEventKind::Down => {
                 if pe.button != Some(PointerButton::Primary) {
                     return false;
                 }
+
                 if !matches!(self.resize_state, ResizeState::Idle) {
                     return false;
                 }
@@ -1437,15 +1543,18 @@ impl Widget for TreeView {
                 if cx.has_pointer_capture() {
                     return false;
                 }
+
                 let Some(rect) = cx.widget_global_rect() else {
                     return false;
                 };
 
                 let local_x = pe.global_pos.0 - rect.x;
 
+                // Hit and resizable checks apply to arming; auto-size has its own branch below.
                 let Some(hit) = self.hit_test_separator(local_x) else {
                     return false;
                 };
+
                 if !self.separator_target_resizable(hit) {
                     return false;
                 }
@@ -1453,11 +1562,13 @@ impl Widget for TreeView {
                 let Some(initial_width) = self.get_column_width(hit.column_id) else {
                     return false;
                 };
+
                 self.resize_state = ResizeState::Armed {
                     column_id: hit.column_id,
                     start_x: pe.global_pos.0,
                     initial_width,
                 };
+
                 {
                     let mut core = self.core.borrow_mut();
                     core.active_resize_separator = Some(hit.column_id);
@@ -1465,17 +1576,17 @@ impl Widget for TreeView {
                         freeze.set(true);
                     }
                 }
+
                 cx.request_cursor(CursorIcon::ColResize);
                 true
             }
 
-            // =================================================================
-            // PointerUp: finalize resize
-            // =================================================================
+            // Primary Up retires the matching Armed/Dragging state with its own phase checks.
             PointerEventKind::Up => {
                 if pe.button != Some(PointerButton::Primary) {
                     return false;
                 }
+
                 match self.resize_state {
                     ResizeState::Dragging { .. } => {
                         if phase == EventPhase::Capture || phase == EventPhase::Target {
@@ -1496,12 +1607,8 @@ impl Widget for TreeView {
                 }
             }
 
-            // =================================================================
-            // DoubleClick: Auto-size column to content
-            //
-            // INV-AUTOSIZE-VISIBLE: Only measures visible rows.
-            // INV-AUTOSIZE-SAME-PATH: Uses same apply_column_width path as drag.
-            // =================================================================
+            // INV-AUTOSIZE-VISIBLE / INV-AUTOSIZE-SAME-PATH: auto-size uses
+            // visible content and the same HTS user-resize operation.
             PointerEventKind::DoubleClick if pe.button == Some(PointerButton::Primary) => {
                 // Only auto-size from Idle or Armed state (not during drag).
                 if matches!(self.resize_state, ResizeState::Dragging { .. }) {
@@ -1523,19 +1630,18 @@ impl Widget for TreeView {
 
                 if let Some(hit) = hit_sep {
                     let column_id = hit.column_id;
-                    // Get visible rows for measurement.
+
+                    // Collect visible rows; the shared borrow ends before resize/framework effects.
                     let visible_rows = {
                         let core = self.core.borrow_mut();
                         core.cms.hts_mut().visible_rows()
                     };
 
-                    // Compute auto-size width from visible content.
+                    // Commit auto-size through HTS, then retire any arm from the prior click.
                     let auto_width = self.compute_auto_size_width(column_id, &visible_rows, cx.text_engine());
 
-                    // Apply via same path as drag resize.
                     self.apply_column_width(column_id, auto_width);
 
-                    // Clear any armed state (double-click may arrive after single-click armed).
                     self.finalize_resize();
 
                     cx.invalidate_layout();
@@ -1552,29 +1658,46 @@ impl Widget for TreeView {
         }
     }
 
+    /// Returns the stable widget identity created with this facade.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Returns the concrete `TreeView` name for widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "TreeView"
     }
 
+    /// Reports that the facade can participate in ordinary framework focus.
+    ///
+    /// This does not itself assign focus, Capture or keyboard delivery.
     fn focusable(&self) -> bool {
         true
     }
 
+    /// Marks the shared facade focus projection active and requests Layout invalidation.
+    ///
+    /// Actual focus ownership remains with the framework lifecycle that invokes this callback.
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.core.borrow_mut().focused = true;
         cx.invalidate_layout();
     }
 
+    /// Clears facade focus and removes a pending leaf press before requesting checked
+    /// descendant-capture retirement.
+    ///
+    /// Dragging resize reapplies its armed width through the existing HTS path;
+    /// Armed/Dragging state and freeze are retired, then Layout is invalidated.
+    /// EventRouter validates and settles the exact descendant retirement after
+    /// lifecycle borrows end.
     fn on_blur(&mut self, cx: &mut EventContext) {
         let press = {
             let mut core = self.core.borrow_mut();
             core.focused = false;
             core.activation_press.take()
         };
+
+        // Request the checked lifecycle effect only after the core borrow has ended.
         if let Some(press) = press {
             cx.retire_descendant_pointer_capture(press.pointer, press.body);
         }
@@ -1584,23 +1707,29 @@ impl Widget for TreeView {
             if matches!(self.resize_state, ResizeState::Dragging { .. }) {
                 cx.release_pointer();
             }
+
             self.cancel_resize();
         }
 
         cx.invalidate_layout();
     }
 
+    /// Clears the pending leaf-activation press when this facade unmounts.
+    ///
+    /// Actual tree teardown and Capture cleanup remain with their framework owners.
     fn on_unmount(&mut self) {
         self.core.borrow_mut().activation_press = None;
     }
 }
 
-// Sealed WidgetDowncast impl (required by Widget trait).
+// Concrete downcast access required by the existing Widget interface.
 impl crate::core::widget::WidgetDowncast for TreeView {
+    /// Borrows this concrete facade through the shared widget downcast interface.
     fn as_any(&self) -> &dyn Any {
         self
     }
 
+    /// Borrows this concrete facade mutably through the widget downcast interface.
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }

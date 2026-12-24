@@ -1,20 +1,15 @@
-// =============================================================================
-// SPEC-HAL-259: TreeView — Hierarchical Widget on Engine Composition
-// =============================================================================
-//
-// TreeView renders hierarchical data using HierarchicalTabularSubstrate
-// (SPEC-HAL-259) as the single source of truth for topology, geometry, and
-// virtualization.
-//
-// Composition (mirrors ListView):
-//   TreeView (composite) → ScrollArea → TreeViewBody (content widget)
-//
-// INV-TREE-1: Single Topology Authority — only engines/hierarchical for UI.
-// INV-TREE-2: No TreeProjection in TabularSubstrate.
-// INV-TREE-4: Rendering reads projection metadata only from SPEC-HAL-259 outputs.
-// INV-TREE-5: Tree input events route to hierarchical engine.
-//
-// =============================================================================
+//! Retained hierarchical data views with a shared topology and ordered selection.
+//!
+//! Compose a configured [`TreeView`] through
+//! [`crate::core::composition::tree_view`]. The ordinary closed recipe mounts the
+//! original facade, ScrollArea, [`TreeViewBody`] and [`TreeViewFooter`], sharing
+//! the existing horizontal link/freeze and wiring the body once.
+//!
+//! The facade configures the shared substrate, owns header/resize orchestration
+//! and exposes selection and HAL371 live-leaf activation. Row geometry, body
+//! interaction, framework focus/Capture and deferred application actions retain
+//! their existing owners. Stable node IDs and physical source indices are
+//! distinct API inputs.
 
 mod body;
 mod footer;
