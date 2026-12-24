@@ -8800,14 +8800,7 @@ mod ui_wake_tests;
 #[path = "../tests/app/local_commands_tests.rs"]
 mod local_commands_tests;
 
-/// SPEC-HAL-018: Per-screen context.
-///
-/// Stage 1: gives access to app context, screen stack, and modal stack.
-/// Global shortcuts are *not* exposed through `ScreenContext` yet to avoid
-/// the self-borrow pattern that made the first attempt unworkable.
-/// Shortcuts are accessed through `AppRoot` directly.
-///
-/// Stage 44: Now includes optional tree access for directive polling in handle_input.
+// Engine-owned resources lent only to the synchronous post-route editor operation.
 struct CompositeEditorScreenResources<'a> {
     router:        &'a mut EventRouter,
     domain:        &'a mut crate::core::event::InteractionDomainState,
@@ -8826,27 +8819,51 @@ impl CompositeEditorScreenResources<'_> {
     }
 }
 
+/// Borrowed application, stack and optional tree access for screen callbacks.
+///
+/// AppRoot supplies this context for lifecycle, input and post-route settlement.
+/// The widget tree owns mounted widgets; screen state stays with the screen.
+/// Use navigation helpers to queue lifecycle work instead of directly editing the
+/// public raw stacks.
+///
+/// A context can carry a current window binding and, only at qualified settlement,
+/// composite-editor resources. [`new`](Self::new) supplies neither capability.
+/// Tree presence alone does not grant those capabilities or bypass ordinary
+/// widget access and phase checks.
 pub struct ScreenContext<'a> {
+    /// Application services borrowed for this callback.
     pub app:           &'a mut AppContext,
+    /// Raw navigation-stack storage; ordinary lifecycle work uses the navigation helpers.
     pub screens:       &'a mut ScreenStack,
+    /// Raw modal-stack storage; ordinary overlay work uses the navigation helpers.
     pub modals:        &'a mut ModalStack,
-    /// Live widget tree during input handling and post-route action settlement.
-    /// Lifecycle callbacks may receive `None`.
+    /// Live tree access when supplied for input handling or post-route settlement.
+    ///
+    /// Lifecycle callbacks can receive `None`. Presence does not change legal
+    /// mutation phases or grant the composite-editor capability.
     pub tree:          Option<&'a mut WidgetTree>,
     composite_editors: Option<CompositeEditorScreenResources<'a>>,
     window_binding:    Option<window_views::WindowContextBinding>,
 }
 
 impl ScreenContext<'_> {
-    /// Synchronous qualified operations during the engine's post-route flush.
-    /// Other callbacks return WrongPhase; tree access is suspended in the closure.
+    /// Runs a synchronous composite-editor operation at the qualified post-route cut.
+    ///
+    /// Returns `WrongPhase` without invoking `apply` when engine resources are absent,
+    /// or `Unavailable` when the tree is absent. During `apply`, this context's tree
+    /// access is suspended and the editor owner borrows the tree, router, domain and
+    /// text engine. Normal return restores tree access and wraps the closure result
+    /// in `Ok`; the closure's own result remains unchanged.
     pub fn with_composite_editors<R>(
         &mut self,
         apply: impl FnOnce(&mut crate::core::composite_text_edit::CompositeEditorOwnerContext<'_>) -> R,
     ) -> Result<R, crate::core::composite_text_edit::CompositeEditOutcome> {
         use crate::core::composite_text_edit::{CompositeEditOutcome, CompositeEditorOwnerContext};
+
+        // Require the engine's settlement resources before lending the tree.
         let resources = self.composite_editors.as_mut().ok_or(CompositeEditOutcome::WrongPhase)?;
         let tree = self.tree.take().ok_or(CompositeEditOutcome::Unavailable)?;
+
         let mut owner = CompositeEditorOwnerContext {
             tree:          &mut *tree,
             router:        &mut *resources.router,
@@ -8854,12 +8871,20 @@ impl ScreenContext<'_> {
             text_engine:   &mut *resources.text_engine,
             frame_time_ms: resources.frame_time_ms,
         };
+
         let result = apply(&mut owner);
+
         drop(owner);
         self.tree = Some(tree);
+
         Ok(result)
     }
 
+    /// Queues an enabled-state request for the current mounted target in the supplied tree.
+    ///
+    /// Returns `TreeUnavailable` when no tree is present; otherwise forwards the
+    /// tree's availability result. Effective policy changes at the engine cutoff,
+    /// with existing mount and participation checks.
     pub fn request_widget_enabled(&mut self, node: NodeId, enabled: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         self.tree
             .as_deref_mut()
@@ -8867,6 +8892,11 @@ impl ScreenContext<'_> {
             .request_widget_enabled(node, enabled)
     }
 
+    /// Queues a read-only request for the current mounted target in the supplied tree.
+    ///
+    /// Returns `TreeUnavailable` when no tree is present; otherwise forwards the
+    /// tree's availability result. Existing target participation and engine-cutoff
+    /// rules determine settlement.
     pub fn request_widget_read_only(&mut self, node: NodeId, read_only: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         self.tree
             .as_deref_mut()
@@ -8875,10 +8905,12 @@ impl ScreenContext<'_> {
     }
 }
 
-// SPEC-HAL-018 Stage 9: Navigation helper methods for ScreenContext
+// Deferred navigation and application-service forwarding for screen callbacks.
 impl<'a> ScreenContext<'a> {
-    /// Construct the ordinary screen context from its application-owned borrows.
-    /// This does not grant the engine's post-route composite editor capability.
+    /// Borrows the supplied application, stacks and optional tree as an ordinary context.
+    ///
+    /// No window binding or post-route composite-editor resources are installed.
+    /// The constructor does not mount screens, run lifecycle hooks or grant a phase.
     pub fn new(app: &'a mut AppContext, screens: &'a mut ScreenStack, modals: &'a mut ModalStack, tree: Option<&'a mut WidgetTree>) -> Self {
         Self {
             app,
@@ -8889,61 +8921,68 @@ impl<'a> ScreenContext<'a> {
             window_binding: None,
         }
     }
-    /// Queue a push_screen navigation command.
+
+    /// Queues a new screen on this context's navigation route.
     ///
-    /// The screen will be pushed onto the stack by AppRoot::process_nav_queue()
-    /// after input handling completes. Lifecycle (on_leave/on_enter) is handled
-    /// by AppRoot, not by the caller.
+    /// A bound context uses its existing window-qualified command route; an unbound
+    /// context uses the application's navigation queue. Ordinary settlement owns
+    /// lifecycle and mounting. This call does not push the raw stack immediately.
     pub fn nav_push_screen(&mut self, screen: Box<dyn Screen>) {
         self.queue_local_navigation(NavCommand::PushScreen(screen));
     }
 
-    /// Queue a pop_screen navigation command.
+    /// Queues removal of the top screen on this context's navigation route.
     ///
-    /// The top screen will be popped by AppRoot::process_nav_queue().
+    /// Window-bound commands retain their existing qualification; AppRoot performs
+    /// the actual stack, lifecycle and widget cleanup during settlement.
     pub fn nav_pop_screen(&mut self) {
         self.queue_local_navigation(NavCommand::PopScreen);
     }
 
-    /// Queue a replace_screen navigation command.
+    /// Queues replacement of the top screen on this context's navigation route.
     ///
-    /// The top screen will be replaced by AppRoot::process_nav_queue().
+    /// The supplied screen moves into the command. Ordinary settlement retains
+    /// window qualification, lifecycle and widget construction.
     pub fn nav_replace_screen(&mut self, screen: Box<dyn Screen>) {
         self.queue_local_navigation(NavCommand::ReplaceScreen(screen));
     }
 
-    /// Queue a clear_screens navigation command.
+    /// Queues clearing of the screen stack on this context's navigation route.
     ///
-    /// All screens will be cleared by AppRoot::process_nav_queue().
+    /// The call does not drain the public stack directly; lifecycle and widget
+    /// cleanup remain with ordinary navigation settlement.
     pub fn nav_clear_screens(&mut self) {
         self.queue_local_navigation(NavCommand::ClearScreens);
     }
 
-    /// Queue an open_modal navigation command.
+    /// Queues a modal on this context's navigation route.
     ///
-    /// The modal will be opened by AppRoot::process_nav_queue().
+    /// AppRoot and OverlayRoot retain qualified installation, lifecycle and focus
+    /// settlement; this call does not open or mount the modal immediately.
     pub fn nav_open_modal(&mut self, modal: Box<dyn Screen>) {
         self.queue_local_navigation(NavCommand::OpenModal(modal));
     }
 
-    /// Queue a close_modal navigation command.
+    /// Queues closure of the top modal on this context's navigation route.
     ///
-    /// The top modal will be closed by AppRoot::process_nav_queue().
+    /// Ordinary settlement performs the actual removal, lifecycle and overlay cleanup.
     pub fn nav_close_modal(&mut self) {
         self.queue_local_navigation(NavCommand::CloseModal);
     }
 
-    /// Queue a close_all_modals navigation command.
+    /// Queues closure of all modals on this context's navigation route.
     ///
-    /// All modals will be closed by AppRoot::process_nav_queue().
+    /// Ordinary settlement performs top-to-bottom lifecycle and widget cleanup;
+    /// this helper does not drain the raw stack immediately.
     pub fn nav_close_all_modals(&mut self) {
         self.queue_local_navigation(NavCommand::CloseAllModals);
     }
 
-    /// SPEC-HAL-018 Stage 12: Request a rebuild of the current screen.
+    /// Requests structural reconstruction of the current base screen.
     ///
-    /// Call this from handle_input when screen state changes require a rebuild.
-    /// The rebuild will happen on the next frame in rebuild_active_view.
+    /// A window-bound context queues the qualified base-entry rebuild, if a target
+    /// exists. An unbound context requests application invalidation and marks the
+    /// top screen entry. Construction occurs at the existing rebuild boundary.
     pub fn request_screen_rebuild(&mut self) {
         if let Some(binding) = self.window_binding.clone() {
             let target = if binding.is_modal() {
@@ -8951,27 +8990,28 @@ impl<'a> ScreenContext<'a> {
             } else {
                 Some(binding)
             };
+
             if let Some(target) = target {
                 self.queue_window_command(window_views::WindowLocalCommand::Rebuild(target, false));
             }
+
             return;
         }
+
         self.app.request_invalidate();
         self.screens.mark_top_rebuild();
     }
 
-    /// SPEC-HAL-018 Stage 12B: Alias for request_screen_rebuild().
-    ///
-    /// Shorthand for requesting a rebuild of the current screen.
-    /// Equivalent to `request_screen_rebuild()`.
+    /// Delegates to [`request_screen_rebuild`](Self::request_screen_rebuild).
     pub fn invalidate(&mut self) {
         self.request_screen_rebuild();
     }
 
-    /// SPEC-HAL-018 Stage 12: Request a rebuild of the top modal.
+    /// Requests structural reconstruction of the top modal.
     ///
-    /// Call this from handle_input when modal state changes require a rebuild.
-    /// The rebuild will happen on the next frame in rebuild_active_view.
+    /// A window-bound context queues the qualified modal-entry rebuild, if a target
+    /// exists. An unbound context only marks the raw top modal entry; this method
+    /// does not independently request application invalidation in that branch.
     pub fn request_modal_rebuild(&mut self) {
         if let Some(binding) = self.window_binding.clone() {
             let target = if binding.is_modal() {
@@ -8979,45 +9019,70 @@ impl<'a> ScreenContext<'a> {
             } else {
                 self.modals.stack.last().map(|entry| binding.for_entry(&entry.action_lifetime, true))
             };
+
             if let Some(target) = target {
                 self.queue_window_command(window_views::WindowLocalCommand::Rebuild(target, true));
             }
+
             return;
         }
+
         self.modals.mark_top_rebuild();
     }
 
-    /// Request application exit.
-    ///
-    /// Call this from handle_input to exit the application (e.g., on Escape key).
-    /// The exit will happen at the end of the current frame.
+    /// Sets the application's exit request for ordinary runtime handling.
     pub fn request_exit(&mut self) {
         self.app.request_exit();
     }
 
+    /// Queues a legacy scene-only child window and returns its request ID.
+    ///
+    /// Uses the bound window as parent, or `WindowId::PRIMARY` when unbound.
+    /// The ID does not certify native creation; retained screen windows use
+    /// [`open_window`](Self::open_window).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the application's runtime window-ID counter is exhausted.
     pub fn request_child_window(&mut self, title: impl Into<String>, width: u32, height: u32, initial_value: impl Into<String>) -> WindowId {
         let parent = self.window().map_or(WindowId::PRIMARY, |window| window.window_id());
         self.app.request_child_window(parent, title, width, height, initial_value)
     }
 
-    /// Switch to a different theme at runtime.
+    /// Delegates application-theme replacement to the application context.
     pub fn set_theme(&mut self, theme: Theme) {
         self.app.set_theme(theme);
     }
 
-    /// Toggle between light and dark themes, preserving density and Button material policy.
+    /// Toggles a clone of the current theme and submits it to the application.
+    ///
+    /// The existing density and Button material policy are preserved.
     pub fn toggle_theme(&mut self) {
         let mut theme = self.app.theme.clone();
         theme.toggle();
         self.app.set_theme(theme);
     }
 
-    /// SPEC-HAL-269: Push a toast notification.
+    /// Pushes a transient toast through the application's shared manager.
+    ///
+    /// Returns its existing manager-local handle; duration, action and retained
+    /// paint lifecycle keep the toast manager's semantics.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the toast manager is already incompatibly borrowed.
     pub fn push_toast(&mut self, message: impl Into<String>, duration_ms: u64, action: Option<ToastAction>) -> ToastHandle {
         self.app.push_toast(message, duration_ms, action)
     }
 
-    /// SPEC-HAL-270: Push a persistent notification to the log.
+    /// Pushes an entry into the application's persistent notification log.
+    ///
+    /// The message, optional title/action and caller-supplied timestamp are passed
+    /// to the existing manager. The returned handle does not mount a log widget.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the notification manager is already borrowed.
     pub fn push_notification(
         &mut self,
         level: NotificationLevel,
@@ -9029,42 +9094,54 @@ impl<'a> ScreenContext<'a> {
         self.app.push_notification(level, message, title, action, timestamp_ms)
     }
 
-    /// SPEC-HAL-270: Read access to the notification log.
+    /// Borrows the application's notification manager for reading.
+    ///
+    /// Release the guard before operations requiring a mutable manager borrow.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the manager is already mutably borrowed.
     pub fn notification_manager(&self) -> std::cell::Ref<'_, NotificationManager> {
         self.app.notification_manager.borrow()
     }
 }
 
-/// SPEC-HAL-018 Stage 4: Build-time context for Screen::build().
+/// Construction-time access for [`Screen::mount`] and the legacy build bridge.
 ///
-/// This context is used ONLY during the build phase (constructing widget trees).
-/// It deliberately excludes screens/modals to avoid borrow conflicts.
-/// Navigation must happen in event handlers, not during build.
-///
-/// Stage 10: Extended with tree access for widget mounting.
+/// Recipes and raw children install under `parent_node` in the existing tree.
+/// The tree owns the resulting widgets. This context omits screen/modal stacks;
+/// navigation belongs in lifecycle or input callbacks, not construction.
 pub struct ScreenFrameContext<'a> {
+    /// Application services borrowed during screen construction.
     pub app:         &'a mut AppContext,
-    /// SPEC-HAL-018 Stage 10: Tree access for mounting widgets.
+    /// The existing widget tree receiving the screen's constructed widgets.
     pub tree:        &'a mut WidgetTree,
-    /// SPEC-HAL-018 Stage 10: Parent node to mount screen widgets under.
+    /// Current construction parent for the screen's root widget or recipe.
     pub parent_node: NodeId,
 }
 
 impl<'a> ScreenFrameContext<'a> {
+    /// Queues an enabled-state request through the construction tree.
+    ///
+    /// Forwards existing mount/participation errors. Effective policy changes at the
+    /// engine cutoff; the helper does not apply the requested state immediately.
     pub fn request_widget_enabled(&mut self, node: NodeId, enabled: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         self.tree.request_widget_enabled(node, enabled)
     }
 
+    /// Queues a read-only request through the construction tree.
+    ///
+    /// Forwards existing target-participation errors and retains ordinary cutoff
+    /// settlement; this is not a new availability capability.
     pub fn request_widget_read_only(&mut self, node: NodeId, read_only: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         self.tree.request_widget_read_only(node, read_only)
     }
 
-    /// SPEC-HAL-018 Stage 10: Mount a widget as a child of the current parent node.
+    /// Adds a raw widget under the construction parent and returns its node ID.
     ///
-    /// Called by Screen::mount() or legacy Screen::build() to add their root widget
-    /// (and its subtree) to the tree under ScreenHost.
-    ///
-    /// Returns the NodeId of the newly mounted widget.
+    /// Marks local-command state as reconstructed after insertion. The caller retains
+    /// the screen construction contract of installing one root; ordinary component
+    /// recipes use [`mount`](Self::mount) for their composition and checked captures.
     pub fn mount_child(&mut self, widget: Box<dyn crate::core::widget::Widget>) -> NodeId {
         let node = self.tree.add_child(self.parent_node, widget, None, 0);
         self.app.local_commands.reconstructed();
@@ -9072,8 +9149,11 @@ impl<'a> ScreenFrameContext<'a> {
         node
     }
 
-    /// Consume an ordinary Widget/Flex recipe under this construction parent.
-    /// Uses the same tree installation and checked capture as composition::mount.
+    /// Consumes an ordinary composition recipe under the construction parent.
+    ///
+    /// Returns its typed output or the composition owner's `MountError`. After
+    /// success, marks local-command state as reconstructed. Installation, checked
+    /// captures and any refusal effects remain with the existing composition owner.
     pub fn mount<R: crate::core::composition::Mount>(&mut self, recipe: R) -> Result<R::Output, crate::core::composition::MountError> {
         let output = crate::core::composition::mount(self.tree, self.parent_node, recipe)?;
         self.app.local_commands.reconstructed();

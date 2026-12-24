@@ -1,60 +1,77 @@
-//! The Screen contract and raw screen/modal stack bookkeeping.
+//! Retained screen callbacks and raw screen/modal stack bookkeeping.
 //!
-//! AppRoot executes lifecycle and mounting; these stacks retain entry state.
+//! AppRoot coordinates lifecycle, mounting and window-qualified dispatch;
+//! the widget tree retains mounted widgets. Stack methods only manage entries.
 
 use super::{AppEvent, ChildWindowPaintContext, ChildWindowSceneState, ScreenContext, ScreenFrameContext, WindowCloseDecision};
 use crate::core::{math::Point, overlay_root::DismissPolicy, widget_tree::NodeId};
 
-/// SPEC-HAL-018: A full-screen UI state.
+/// Application-owned state and callbacks for one retained screen or modal.
 ///
-/// A Screen installs one root in the App's existing WidgetTree through
-/// [`Screen::mount`], or the compatible legacy [`Screen::build`] bridge.
-/// The tree owns its widgets; the Screen owns application state and retained
-/// identities. Navigation and app-level logic go through `ScreenContext`.
+/// Implement [`mount`](Self::mount), or the compatible legacy [`build`](Self::build),
+/// to install one root in the existing widget tree. The tree owns widgets; the
+/// screen retains application state and checked widget identities. Construction
+/// uses [`ScreenFrameContext`]; lifecycle and input callbacks use [`ScreenContext`].
 ///
-/// Construction uses `ScreenFrameContext` (no navigation).
-/// Lifecycle methods (`on_enter`, `on_leave`, `handle_app_event`) use full `ScreenContext`.
+/// An entry rebuilds when its stack flag is set or [`take_rebuild_flag`](Self::take_rebuild_flag)
+/// returns `true`. That method defaults to always rebuilding. For incremental
+/// construction, keep a Boolean flag, set it in [`mark_rebuild`](Self::mark_rebuild)
+/// and consume it in `take_rebuild_flag`. Use [`update`](Self::update) for
+/// nonstructural projection into retained widgets; structural changes use the
+/// existing construction/deferred boundary.
 ///
-/// # Incremental Rebuild Pattern (Stage 12B/15)
-///
-/// The engine rebuilds a screen when **either**:
-/// - The stack entry's `needs_rebuild` flag is set (via `ScreenContext::invalidate()`), **or**
-/// - `screen.take_rebuild_flag()` returns true.
-///
-/// By default, `take_rebuild_flag()` returns true (always rebuild).
-/// For screens that want incremental rebuild behavior, implement the pattern:
-///
-/// Keep a Boolean rebuild flag, set it from `mark_rebuild`, and return
-/// `std::mem::take(&mut self.needs_rebuild)` from `take_rebuild_flag`.
-/// Use [`Screen::update`] for nonstructural projection into retained widgets;
-/// structural changes require the existing construction/deferred boundary.
-/// The repository's `hello_world` example shows the complete counter pattern.
+/// Action callbacks supply screen-owned claims and work to the ordinary action
+/// resolver. They do not replace contextual qualification, input authority or
+/// AppRoot's execution and continuation checks.
 pub trait Screen {
-    /// HAL-411: secondary-window close policy after ordinary form/action
-    /// settlement. Primary App exit retains its existing policy.
+    /// Returns the secondary-window close decision after ordinary form/action settlement.
+    ///
+    /// The default is `WindowCloseDecision::Close`. Primary application exit follows
+    /// its separate policy; this callback does not close a native window itself.
     fn window_close_requested(&mut self, _cx: &mut ScreenContext<'_>) -> WindowCloseDecision {
         WindowCloseDecision::Close
     }
-    /// Definitions implemented by this screen's ordinary operation owner.
+
+    /// Borrows the action definitions implemented by this screen.
+    ///
+    /// The default slice is empty. Definitions describe operations; contextual
+    /// availability and execution still use the ordinary action callbacks.
     fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] {
         &[]
     }
 
+    /// Identifies the internal action-palette screen for existing dispatch; defaults to `false`.
     #[doc(hidden)]
     fn is_action_palette(&self) -> bool {
         false
     }
 
+    /// Copies menu-item bindings whose action exposures need chooser projections.
+    ///
+    /// The default list is empty. A binding requests projection of current action
+    /// state; it is not an activation or execution credential.
     fn action_chooser_bindings(&self) -> Vec<(crate::model::menu_item::MenuItemId, crate::runtime::actions::ActionExposure)> {
         Vec::new()
     }
 
+    /// Receives current optional action projections for the declared chooser bindings.
+    ///
+    /// Implementations can project these values into their chooser state. The default
+    /// discards them; publication does not execute an action.
     fn publish_action_chooser(&mut self, _projections: Vec<(crate::model::menu_item::MenuItemId, Option<crate::runtime::actions::ActionProjection>)>) {}
 
+    /// Builds the matching definition's unit request, if available.
+    ///
+    /// Returns `None` when no definition matches or its `unit_request` cannot be
+    /// formed. This lookup does not evaluate current eligibility or execute work.
     fn default_action_request(&self, id: crate::runtime::actions::ActionId) -> Option<crate::runtime::actions::ActionRequest> {
         self.action_definitions().iter().find(|definition| definition.id == id)?.unit_request()
     }
 
+    /// Evaluates this screen's current claim for a request and optional subject.
+    ///
+    /// The default is `ActionClaim::Absent`. The resolver retains contextual
+    /// qualification and provider selection; a claim alone does not execute work.
     fn evaluate_action(
         &self,
         _request: &crate::runtime::actions::ActionRequest,
@@ -63,6 +80,11 @@ pub trait Screen {
         crate::runtime::actions::ActionClaim::Absent
     }
 
+    /// Executes screen-owned work for the request and subject admitted by action dispatch.
+    ///
+    /// The default rejects with `ActionRefusal::Absent`. AppRoot retains contextual
+    /// revalidation and result handling; the callback's context provides ordinary
+    /// deferred navigation rather than a second dispatch authority.
     fn execute_action(
         &mut self,
         _cx: &mut ScreenContext<'_>,
@@ -73,6 +95,10 @@ pub trait Screen {
         ActionOutcome::Rejected(ActionRefusal::Absent)
     }
 
+    /// Completes screen-owned continuation work for the revalidated request and subject.
+    ///
+    /// The default rejects with `ActionRefusal::Absent`. Continuation admission and
+    /// lifetime checks remain with the ordinary action owner.
     fn complete_action(
         &mut self,
         _cx: &mut ScreenContext<'_>,
@@ -83,6 +109,10 @@ pub trait Screen {
         ActionOutcome::Rejected(ActionRefusal::Absent)
     }
 
+    /// Reevaluates a request against its supplied confirmation subject.
+    ///
+    /// The default delegates to [`evaluate_action`](Self::evaluate_action) with
+    /// `Some(subject)`; it does not execute or complete the action.
     fn evaluate_action_confirmation(
         &self,
         request: &crate::runtime::actions::ActionRequest,
@@ -121,151 +151,137 @@ pub trait Screen {
         let _ = self.build(&mut legacy_cx);
     }
 
-    /// Legacy construction hook; its historical return value is ignored by App.
+    /// Legacy construction hook whose returned widget reference is ignored by AppRoot.
     ///
-    /// Existing build-only implementations and direct calls remain supported.
-    /// New implementations can override [`Screen::mount`] instead. Overriding
-    /// neither method is a construction invariant failure in every build.
+    /// Build-only implementations and direct calls remain supported. New screens can
+    /// override [`mount`](Self::mount) instead; the default `mount` calls this bridge.
+    ///
+    /// # Panics
+    ///
+    /// The default implementation panics in every build. A screen must override
+    /// `mount` or `build`.
     fn build<'a>(&'a mut self, _cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn crate::core::widget::Widget {
         panic!("INV-SCREEN-CONSTRUCTION: implement Screen::mount or Screen::build")
     }
 
-    /// Called when this screen becomes the active (top) screen.
+    /// Receives AppRoot's screen-entry lifecycle callback.
+    ///
+    /// The default does nothing. Raw stack insertion does not invoke this hook.
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
 
-    /// Called when this screen is no longer the active screen.
+    /// Receives AppRoot's screen-leave lifecycle callback.
+    ///
+    /// The default does nothing. Raw stack removal does not invoke this hook.
     fn on_leave(&mut self, _cx: &mut ScreenContext<'_>) {}
 
-    /// Whether this screen's required initial content is ready for presentation.
+    /// Reports whether this screen's required initial content is ready for presentation.
     ///
-    /// Called read-only after ordinary action settlement, before scene preparation.
-    /// Pending producers must use their existing wake ingress. An error aborts
-    /// startup; readiness alone does not certify rendering or presentation.
+    /// Called read-only after ordinary action settlement and before scene preparation.
+    /// The default returns `Ok(true)`; an error aborts startup. Pending producers use
+    /// their existing wake ingress. Readiness does not certify rendered presentation.
     fn startup_ready(&self) -> Result<bool, String> {
         Ok(true)
     }
 
-    /// Handle application-level events not routed through the widget tree.
+    /// Receives application-level events outside ordinary widget-tree routing.
+    ///
+    /// The default does nothing; this hook does not acquire widget input authority.
     fn handle_app_event(&mut self, _event: &AppEvent, _cx: &mut ScreenContext<'_>) {}
 
-    /// Handle a lifecycle-approved cross-window/domain signal.
+    /// Receives a lifecycle-approved cross-window or domain signal.
     ///
-    /// Called in the Signal Delivery Phase after input routing and before
-    /// layout/scene/paint. Return true if the signal mutated screen state or was
-    /// otherwise consumed.
+    /// Delivery occurs after input routing and before layout/scene/paint. Return
+    /// `true` when the signal is consumed or mutates screen state. The default
+    /// returns `false`.
     fn handle_signal(&mut self, _signal: &crate::core::signal_bus::SignalEnvelope, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 
-    /// Paint a runtime child OS window scene without creating a second widget tree.
+    /// Paints a legacy scene-only child window without creating another widget tree.
     ///
-    /// This legacy hook paints a bounded scene-only child surface without
-    /// retained controls. For a retained Screen in a native window, use
-    /// [`ScreenContext::open_window`] instead.
+    /// For a retained screen in a native window, use [`ScreenContext::open_window`].
+    /// Return `true` to accept this invocation's scene and action regions together
+    /// and stop modal-first dispatch; an accepted empty scene is valid. Return
+    /// `false` to discard both outputs before trying the next callback.
     ///
-    /// Return `true` to accept this invocation's scene output and action regions
-    /// together and stop modal-first dispatch; an accepted empty scene is valid.
-    /// Return `false` to discard both outputs before the next callback is tried.
-    /// This publication boundary does not roll back text-engine caches or other
-    /// callback effects. See [HAL-410 §5.1.1](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md#511-legacy-child-scene-callback-result).
+    /// This boundary does not roll back text-engine caches or other callback effects.
+    /// The default returns `false`.
     fn paint_child_window_scene(&self, _window: &ChildWindowSceneState, _cx: &mut ChildWindowPaintContext<'_>) -> bool {
         false
     }
 
-    /// SPEC-HAL-018 Stage 7: Handle fused input events before widget tree routing.
+    /// Handles fused input before ordinary widget-tree routing and global shortcuts.
     ///
-    /// Called on modals (top-first) and base screen before global shortcuts.
-    /// Return true if the event was fully consumed and should not propagate.
-    ///
-    /// Navigation via cx is allowed here (unlike build()).
+    /// AppRoot offers input to modals top-first and then the base screen under the
+    /// existing routing rules. Return `true` to consume it; the default returns
+    /// `false`. Deferred navigation through the context is allowed here.
     fn handle_input(&mut self, _event: &crate::core::event::FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 
-    /// Flush pending actions after widget tree routing, before build_scene.
+    /// Settles pending screen work at the existing post-route action cut.
     ///
-    /// Called at the existing post-route settlement cut and, when needed, before
-    /// a later qualified input envelope. Several lawful checkpoints may occur in
-    /// one frame; this hook is not an extra `Screen::update` traversal.
-    /// Take owned values, settle local commands and complete required checked
-    /// projection here before later dependent input (HAL-425F).
+    /// A later qualified input envelope can require another settlement checkpoint in
+    /// the same frame. Take owned values, settle local commands and complete required
+    /// checked projection before dependent input; this is not another
+    /// [`update`](Self::update) traversal.
     ///
-    /// This runs after route_input_event but before build_scene, so any model
-    /// changes made here will be reflected in the same frame's render.
-    ///
-    /// Do NOT call request_redraw() from this method.
+    /// The default does nothing. Do not request redraw from this hook; ordinary
+    /// settlement and dirty propagation retain frame scheduling.
     fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {}
 
-    /// SPEC-HAL-018 Stage 8: Return true if this modal covers the given logical point.
+    /// Tests this modal's coverage at a supplied logical point for overlay shielding.
     ///
-    /// This is used for modal hit-test shielding. When a modal is open, pointer
-    /// events that fall outside the modal's coverage area are consumed (blocked)
-    /// rather than routed to widgets underneath.
-    ///
-    /// Default: full-screen coverage (all points covered).
-    ///
-    /// Override for:
-    /// - Dialog boxes: return true only inside the dialog rect
-    /// - Bottom sheets: return true only in the sheet area
-    /// - Transparent overlays that should pass through clicks
-    /// - Custom modal shapes
-    ///
-    /// Base screens should leave default behavior untouched.
+    /// The default covers every point. An override can use its current panel bounds;
+    /// the result is coverage information, not widget hit testing or input capture.
     fn covers_point(&self, _logical_pos: Point) -> bool {
         true
     }
 
-    /// SPEC-HAL-127 Stage 4: Return the dismiss policy for this modal.
+    /// Returns the dismissal policy evaluated by OverlayRoot for this modal.
     ///
-    /// S4.INV1: OverlayRoot uses this to decide when to dismiss the modal.
-    /// Modal code must not decide dismissal itself.
-    ///
-    /// Default: modal_default() - dismiss on Escape only, not outside click.
-    /// Override for palettes/popups that should dismiss on outside click.
+    /// The default `DismissPolicy::modal_default()` permits Escape dismissal and
+    /// does not dismiss on outside click. Returning a policy does not itself close
+    /// the modal; chooser-driven close requests use ordinary navigation.
     fn dismiss_policy(&self) -> DismissPolicy {
         DismissPolicy::modal_default()
     }
 
-    /// SPEC-HAL-018 Stage 12: Mark this screen for rebuild.
+    /// Marks an implementation-owned structural rebuild flag.
     ///
-    /// Called when screen state changes require a rebuild. Override to track
-    /// internal state for incremental rebuild behavior.
+    /// The default does nothing. Incremental screens override this alongside
+    /// [`take_rebuild_flag`](Self::take_rebuild_flag); AppRoot also keeps the
+    /// entry's rebuild flag.
     fn mark_rebuild(&mut self) {}
 
-    /// SPEC-HAL-018 Stage 12: Check and consume the rebuild flag.
+    /// Returns and, for an incremental implementation, consumes its rebuild request.
     ///
-    /// App calls this once per considered entry in a rebuild traversal,
-    /// even when the entry already requests a rebuild.
-    ///
-    /// Default returns true (always rebuild). Screens that want incremental
-    /// behavior should override to track and return their internal needs_rebuild state.
+    /// AppRoot calls this once per considered entry in a rebuild traversal, even
+    /// when the entry flag already requires rebuilding. The default returns `true`
+    /// on every call. Override it to consume the screen's own Boolean flag.
     fn take_rebuild_flag(&mut self) -> bool {
         true
     }
 
-    /// Per-frame update hook with tree access.
-    /// Runs once per retained traversal for the mounted active base and each
-    /// mounted modal, regardless of rebuild flag: base first, then modals
-    /// bottom to top, after each entry's construction decision (HAL-410).
+    /// Projects nonstructural values into the retained widget tree.
+    ///
+    /// Runs once per retained traversal for the mounted active base and each mounted
+    /// modal, base first then modals bottom-to-top, after each construction decision.
     /// A covered modal's update does not grant input or action eligibility.
-    /// Use for data-driven value updates on retained widgets.
-    /// Do NOT modify tree structure here. Value updates on existing widgets
-    /// and non-structural relative-pointer semantic-cancel intents are allowed.
+    ///
+    /// The default does nothing. Keep tree structure unchanged; value updates and
+    /// nonstructural relative-pointer semantic-cancel intents use their existing
+    /// owners.
     fn update(&mut self, _tree: &mut crate::core::widget_tree::WidgetTree) {}
 }
 
-/// SPEC-HAL-018 Stage 12: Wrapper for screens/modals with rebuild tracking.
-///
-/// Each entry tracks whether the screen needs to be rebuilt on the next frame.
-/// This enables incremental rebuilds: only screens that changed are rebuilt.
+// One retained screen entry with action/command lifetimes and construction state.
 pub(crate) struct ScreenEntry {
     pub(super) screen:          Box<dyn Screen>,
     pub(super) action_lifetime: crate::runtime::actions::ActionLifetime,
     pub(super) local_commands:  std::rc::Rc<super::local_commands::EntryIdentity>,
     pub(super) needs_rebuild:   bool,
-    /// The NodeId of this screen's mounted root widget (if any).
-    /// Used for per-screen conditional rebuild: we remove only this node
-    /// when rebuilding, not all children of ScreenHost.
+    // Only this root is removed when rebuilding the entry.
     pub(super) mounted_node:    Option<NodeId>,
     pub(super) entered:         bool,
 }
@@ -276,49 +292,56 @@ impl ScreenEntry {
             screen,
             action_lifetime: crate::runtime::actions::ActionLifetime::new(),
             local_commands: super::local_commands::EntryIdentity::new(),
-            // New screens always need initial build
+            // A new entry requires its initial construction.
             needs_rebuild: true,
-            // No mounted widget yet
             mounted_node: None,
             entered: false,
         }
     }
 
-    /// SPEC-HAL-127 Stage 3: Read-only covers_point check for shielding.
-    ///
-    /// S3.INV3: Delegates to Screen::covers_point without mutation.
+    // Query coverage without changing entry or screen state.
     pub(crate) fn covers_point(&self, pos: Point) -> bool {
         self.screen.covers_point(pos)
     }
 }
 
-/// SPEC-HAL-018: Stack of screens for navigation.
+/// Raw navigation-stack storage for screen entries.
 ///
-/// Represents the primary "where am I" navigation stack: dashboards,
-/// detail views, etc.
+/// The top entry is the current screen. These methods manage entries, rebuild
+/// flags and entry-local command activity only; AppRoot owns mounting, lifecycle,
+/// focus and navigation settlement. Applications ordinarily navigate through
+/// [`ScreenContext`] rather than mutating a stack directly.
 pub struct ScreenStack {
     pub(super) stack: Vec<ScreenEntry>,
 }
 
 impl ScreenStack {
+    /// Creates an empty stack without mounting a screen.
     pub fn new() -> Self {
         Self { stack: Vec::new() }
     }
 
+    /// Returns whether the stack contains no entries.
     pub fn is_empty(&self) -> bool {
         self.stack.is_empty()
     }
 
+    /// Returns the number of stored screen entries.
     pub fn len(&self) -> usize {
         self.stack.len()
     }
 
-    /// Get mutable reference to the current (top) screen.
+    /// Borrows the top screen, or returns `None` for an empty stack.
+    ///
+    /// The borrow does not enter, mount or activate the screen.
     pub fn current_mut(&mut self) -> Option<&mut Box<dyn Screen>> {
         self.stack.last_mut().map(|e| &mut e.screen)
     }
 
-    /// Push a new screen onto the stack.
+    /// Appends a fresh entry and deactivates the previous top entry's local commands.
+    ///
+    /// The new entry needs initial construction. This raw operation does not mount
+    /// widgets or invoke screen lifecycle callbacks.
     pub fn push(&mut self, screen: Box<dyn Screen>) {
         if let Some(entry) = self.stack.last() {
             entry.local_commands.set_active(false);
@@ -326,7 +349,10 @@ impl ScreenStack {
         self.stack.push(ScreenEntry::new(screen));
     }
 
-    /// Pop the top screen from the stack.
+    /// Removes and returns the top screen, reactivating local commands on the new top.
+    ///
+    /// Returns `None` for an empty stack. Widget cleanup and lifecycle callbacks are
+    /// not performed by this raw operation.
     pub fn pop(&mut self) -> Option<Box<dyn Screen>> {
         let screen = self.stack.pop().map(|e| e.screen);
         if let Some(entry) = self.stack.last() {
@@ -336,26 +362,32 @@ impl ScreenStack {
         screen
     }
 
-    /// Replace the top screen with a new one.
+    /// Replaces the top entry with a fresh one and returns the removed screen.
+    ///
+    /// An empty stack simply receives the new entry and returns `None`. This does
+    /// not mount widgets or invoke lifecycle callbacks.
     pub fn replace(&mut self, screen: Box<dyn Screen>) -> Option<Box<dyn Screen>> {
         let old = self.stack.pop().map(|e| e.screen);
         self.stack.push(ScreenEntry::new(screen));
+
         old
     }
 
-    /// Clear all screens, returning them in reverse order (top-to-bottom).
+    /// Removes all entries and returns their screens from top to bottom.
     ///
-    /// Stage 6: Returns screens so AppRoot can call on_leave on each.
+    /// AppRoot can then perform its lifecycle and widget cleanup. Draining the raw
+    /// stack does not perform those effects itself.
     pub fn drain_reverse(&mut self) -> Vec<Box<dyn Screen>> {
         let mut result: Vec<_> = self.stack.drain(..).map(|e| e.screen).collect();
         result.reverse();
+
         result
     }
 
-    /// SPEC-HAL-018 Stage 12/15: Mark the top screen for rebuild.
+    /// Sets the top entry's rebuild flag and calls its screen's rebuild hook.
     ///
-    /// Called when screen state changes require a rebuild.
-    /// Stage 15: Also calls screen.mark_rebuild() to sync internal flag.
+    /// An empty stack is unchanged. This method does not construct widgets or
+    /// independently schedule a frame.
     pub fn mark_top_rebuild(&mut self) {
         if let Some(entry) = self.stack.last_mut() {
             entry.needs_rebuild = true;
@@ -363,63 +395,65 @@ impl ScreenStack {
         }
     }
 
-    /// SPEC-HAL-018 Stage 12: Pop the top entry (screen + rebuild flag).
-    ///
-    /// Used by rebuild_active_view for conditional rebuild logic.
+    // Temporarily detach an entry while preserving its lifecycle and mounted root.
     pub(crate) fn pop_entry(&mut self) -> Option<ScreenEntry> {
         self.stack.pop()
     }
 
-    /// SPEC-HAL-018 Stage 12: Push an entry back (screen + rebuild flag).
-    ///
-    /// Used by rebuild_active_view after building.
+    // Restore an entry after AppRoot's construction work.
     pub(crate) fn push_entry(&mut self, entry: ScreenEntry) {
         self.stack.push(entry);
     }
 }
 
 impl Default for ScreenStack {
+    /// Creates an empty screen stack.
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// SPEC-HAL-018: Stack of modal overlays.
+/// Raw storage for modal screen entries ordered from bottom to top.
 ///
-/// Stage 1 models modals as screens layered above the active screen,
-/// which matches the conceptual SPEC design.
+/// AppRoot and OverlayRoot retain mounting, lifecycle, shielding, dismissal and
+/// focus ownership. These methods only manage stored entries and their local
+/// rebuild/command state; ordinary modal requests go through [`ScreenContext`].
 pub struct ModalStack {
     pub(super) stack: Vec<ScreenEntry>,
 }
 
 impl ModalStack {
+    /// Creates an empty modal stack without opening an overlay.
     pub fn new() -> Self {
         Self { stack: Vec::new() }
     }
 
+    /// Returns whether no modal entries are stored.
     pub fn is_empty(&self) -> bool {
         self.stack.is_empty()
     }
 
+    /// Returns the number of stored modal entries.
     pub fn len(&self) -> usize {
         self.stack.len()
     }
 
-    /// Get mutable reference to the top modal.
+    /// Borrows the top modal, or returns `None` when the stack is empty.
+    ///
+    /// The borrow does not change lifecycle, focus or mounting.
     pub fn top_mut(&mut self) -> Option<&mut Box<dyn Screen>> {
         self.stack.last_mut().map(|e| &mut e.screen)
     }
 
-    /// SPEC-HAL-127 Stage 3: Read-only access to top entry for shielding checks.
-    ///
-    /// S3.INV3: This method allows shielding checks without ModalStack mutation.
+    // Borrow the current entry for the existing shielding check.
     pub(crate) fn top_entry(&self) -> Option<&ScreenEntry> {
         self.stack.last()
     }
 
-    /// Open a new modal on top of the stack (raw, no lifecycle).
+    /// Appends a fresh modal entry and deactivates the previous modal's local commands.
     ///
-    /// Note: AppRoot::open_modal wraps this with lifecycle calls.
+    /// The new entry requires initial construction. This raw operation does not
+    /// invoke lifecycle hooks, mount widgets or establish an overlay focus scope.
     pub fn open(&mut self, modal: Box<dyn Screen>) {
         if let Some(entry) = self.stack.last() {
             entry.local_commands.set_active(false);
@@ -427,17 +461,15 @@ impl ModalStack {
         self.stack.push(ScreenEntry::new(modal));
     }
 
-    /// Stage 7: Re-add a modal entry without lifecycle (for pop-modify-push pattern).
-    ///
-    /// Used internally when temporarily removing a modal to call methods on it
-    /// without borrow conflicts, then putting it back.
+    // Restore a temporarily detached entry without lifecycle calls.
     pub(crate) fn open_entry(&mut self, entry: ScreenEntry) {
         self.stack.push(entry);
     }
 
-    /// Close the top modal. Returns the closed modal if any.
+    /// Removes and returns the top modal, reactivating the next modal's local commands.
     ///
-    /// Stage 6: Returns the modal so AppRoot can call on_leave.
+    /// Returns `None` when empty. AppRoot retains lifecycle, widget cleanup and focus
+    /// settlement; this method does not perform them.
     pub fn close_top(&mut self) -> Option<Box<dyn Screen>> {
         let screen = self.stack.pop().map(|e| e.screen);
         if let Some(entry) = self.stack.last() {
@@ -447,33 +479,30 @@ impl ModalStack {
         screen
     }
 
-    /// SPEC-HAL-018 Stage 12: Pop the top entry (modal + rebuild flag).
-    ///
-    /// Used by rebuild_active_view for conditional rebuild logic.
+    // Detach the complete entry for AppRoot's retained reconstruction.
     pub(crate) fn pop_entry(&mut self) -> Option<ScreenEntry> {
         self.stack.pop()
     }
 
-    /// Close all modals, returning them in reverse order (top-to-bottom).
+    /// Removes all entries and returns their modals from top to bottom.
     ///
-    /// Stage 6: Returns modals so AppRoot can call on_leave on each.
+    /// Lifecycle and widget cleanup remain with AppRoot.
     pub fn drain_reverse(&mut self) -> Vec<Box<dyn Screen>> {
         let mut result: Vec<_> = self.stack.drain(..).map(|e| e.screen).collect();
         result.reverse();
         result
     }
 
-    /// Iterate over all modals mutably (bottom-to-top order).
+    /// Borrows the stored modals mutably in bottom-to-top order.
     ///
-    /// Stage 4: Used by AppRoot::rebuild_active_view to call build() on each modal.
+    /// Iteration does not build, mount or invoke the modals.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Box<dyn Screen>> {
         self.stack.iter_mut().map(|e| &mut e.screen)
     }
 
-    /// SPEC-HAL-018 Stage 12/15: Mark the top modal for rebuild.
+    /// Sets the top modal entry's rebuild flag and calls its screen's rebuild hook.
     ///
-    /// Called when modal state changes require a rebuild.
-    /// Stage 15: Also calls screen.mark_rebuild() to sync internal flag.
+    /// An empty stack is unchanged; construction and frame scheduling remain external.
     pub fn mark_top_rebuild(&mut self) {
         if let Some(entry) = self.stack.last_mut() {
             entry.needs_rebuild = true;
@@ -481,25 +510,25 @@ impl ModalStack {
         }
     }
 
-    /// SPEC-HAL-018 Stage 12: Drain all entries, returning them in reverse order.
-    ///
-    /// Used by close_all_modals to get mounted_nodes for cleanup.
+    // Keep mounted roots and lifetimes available during AppRoot's close cleanup.
     pub(crate) fn drain_entries_reverse(&mut self) -> Vec<ScreenEntry> {
         let mut result: Vec<_> = self.stack.drain(..).collect();
         result.reverse();
+
         result
     }
 
-    /// SPEC-HAL-038 Stage 3: Get mounted nodes of all modals in stack order.
+    /// Copies the mounted root IDs in bottom-to-top order.
     ///
-    /// Returns NodeIds in bottom-to-top order, suitable for focus scope sync.
-    /// Only includes modals that have been mounted (have mounted_node set).
+    /// Entries without a recorded mounted root are omitted. This is bookkeeping,
+    /// not a fresh widget-tree or focus-eligibility validation.
     pub fn mounted_nodes(&self) -> Vec<NodeId> {
         self.stack.iter().filter_map(|entry| entry.mounted_node).collect()
     }
 }
 
 impl Default for ModalStack {
+    /// Creates an empty modal stack.
     fn default() -> Self {
         Self::new()
     }
