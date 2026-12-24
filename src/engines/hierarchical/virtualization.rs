@@ -1,47 +1,21 @@
-// =============================================================================
-// SPEC-HAL-259: HierarchicalBlockVirtualization — Hierarchical Virtualization Strategy
-// =============================================================================
-//
-// Implements VirtualizationStrategy for hierarchical row topology.
-// Initially behaves as flat virtualization over projected (visible) rows.
-//
-// Contract:
-//   - Depends only on projected row count, row heights, scroll position.
-//   - Must not mutate topology.
-//   - Must not access column geometry.
-//
-// INV-HTS-003: Collapsed subtrees occupy exactly one visible block in
-//   virtualization. This is achieved by the topology engine producing
-//   projected indices that exclude collapsed descendants — virtualization
-//   sees only visible rows.
-//
-// INVARIANT-VZ-1: No linear scan from row 0 for fixed-height.
-// INVARIANT-VZ-2: Variable-height mapping must be sublinear after index build.
-// =============================================================================
+// Numeric windowing over an already projected physical-index sequence.
+// Topology determines descendant visibility; this module does not mutate topology
+// or resolve columns. Fixed-height queries use direct arithmetic; variable-height
+// queries reuse f64 prefix sums keyed by count, height version and topology stamp.
 
 use crate::{engines::virtualization::VirtualizationStrategy, model::tabular::row_heights::RowHeights};
 
-/// Hierarchical block virtualization strategy.
-///
-/// SPEC-HAL-259 §5.3: Windowing visible rows with awareness of collapsed subtrees
-/// as single virtual blocks. Initially operates as flat virtualization over
-/// projected (post-tree-filtering) rows.
-///
-/// INV-HTS-005: Invalidation follows SPEC-HAL-258. Scroll → Virtualization only.
-/// No backward dependency to topology or geometry.
+// Numeric-window caches over projected rows; no row identities are cached here.
 #[derive(Debug)]
 pub(crate) struct HierarchicalBlockVirtualization {
-    /// Prefix sum of row heights in sorted order (variable-height only).
-    /// f64 per SPEC-PM-017 FORBID-PM-017-2 (no f32 accumulation of
-    /// content extents).
+    // Variable heights accumulate in f64; metadata gates rebuilding the complete prefix vector.
     prefix_sums:         Vec<f64>,
-    /// Last seen row count for staleness detection.
     last_row_count:      usize,
-    /// Last seen RowHeights height version for staleness detection.
     last_height_version: u64,
-    /// Last seen topology stamp for staleness detection.
     last_topology_stamp: u64,
-    last_fixed_window:   Option<FixedWindow>,
+
+    // The fixed cache stores only numeric inputs/range, never row identity.
+    last_fixed_window: Option<FixedWindow>,
 }
 
 #[derive(Debug)]
@@ -63,11 +37,12 @@ impl HierarchicalBlockVirtualization {
         }
     }
 
-    /// O(1) visible range for uniform row height.
+    // Compute the existing fixed-height floor/clamp range, including the bottom boundary row.
     fn compute_fixed_height(&self, viewport_top: f64, viewport_bottom: f64, h: f32, row_count: usize) -> (usize, usize, f64) {
         if h <= 0.0 {
             return (0, 0, 0.0);
         }
+
         // SPEC-PM-017 INV-PM-017-2: content-space products in f64.
         let h = h as f64;
         let first = (viewport_top / h).floor().max(0.0) as usize;
@@ -77,9 +52,10 @@ impl HierarchicalBlockVirtualization {
         (first, last, y_offset)
     }
 
-    /// O(log N) visible range for variable row heights using prefix-sum binary search.
+    // Search previously built raw-height prefix sums with the existing partition-point bounds.
     fn compute_variable_height(&self, viewport_top: f64, viewport_bottom: f64, row_count: usize) -> (usize, usize, f64) {
         debug_assert_eq!(self.prefix_sums.len(), row_count + 1, "prefix_sums not built");
+
         let first = self.prefix_sums[1..].partition_point(|&p| p <= viewport_top);
         let first = first.min(row_count);
         let last = self.prefix_sums.partition_point(|&p| p <= viewport_bottom).min(row_count);
@@ -87,7 +63,7 @@ impl HierarchicalBlockVirtualization {
         (first, last, y_offset)
     }
 
-    /// Rebuild prefix sums if topology or heights have changed.
+    // Rebuild all prefix sums only when count, height version or topology stamp differs.
     fn ensure_prefix_sums(&mut self, row_heights: &RowHeights, sorted_indices: &[usize], topology_stamp: u64) {
         let row_count = sorted_indices.len();
         let height_version = row_heights.height_version();
@@ -141,13 +117,16 @@ impl VirtualizationStrategy for HierarchicalBlockVirtualization {
             {
                 return window.range;
             }
+
             let range = self.compute_fixed_height(viewport_top, viewport_bottom, h, row_count);
+
             self.last_fixed_window = Some(FixedWindow {
                 viewport,
                 height: h,
                 row_count,
                 range,
             });
+
             range
         } else {
             self.ensure_prefix_sums(row_heights, sorted_indices, topology_stamp);

@@ -1,20 +1,14 @@
-// =============================================================================
-// SPEC-HAL-259: HierarchicalTabularSubstrate — Structural Engine Composition
-// =============================================================================
-//
-// Substrate-level engine composing extracted engines for hierarchical tabular
-// views. Owns orchestration only. Each engine owns its own invariants.
-//
-// Phase order: Topology → Geometry → Virtualization → Realization
-//
-// This is NOT a widget. No rendering, no UI events, no gesture handling.
-//
-// INV-HTS-001: No engine may mutate another engine's state.
-// INV-HTS-002: Projection is deterministic given topology + geometry + scroll.
-// INV-HTS-003: Collapsed subtrees occupy exactly one visible block.
-// INV-HTS-004: Topology changes do not force column geometry recompute.
-// INV-HTS-005: Invalidation follows SPEC-HAL-258 allowed flow.
-// =============================================================================
+//! Hierarchical row projection with shared column geometry and viewport windowing.
+//!
+//! [`HierarchicalTabularSubstrate`] coordinates stored tree metadata, expansion,
+//! row-height queries, column resolution and numeric scroll/window state.
+//! Consumers supply coherent [`NodeMeta`] input and coordinate lawful layout,
+//! selection and retained-widget work. The substrate owns no widgets or input.
+//!
+//! [`SharedHts`] is an existing shared handle, while standalone construction is
+//! also available. Queries that publish visible rows update projection/window
+//! caches and return owned rows; cached selection-index queries do not refresh
+//! that projection implicitly.
 
 pub(crate) mod topology;
 pub(crate) mod virtualization;
@@ -38,110 +32,85 @@ pub use topology::NodeMeta;
 use topology::HierarchicalRowTopology;
 use virtualization::HierarchicalBlockVirtualization;
 
-/// Visible row in the hierarchical projection.
+/// Owned row metadata copied from the current hierarchical projection.
 ///
-/// Returned by `visible_rows()`. Contains the physical row index plus
-/// tree metadata for rendering tree guides, indentation, and toggles.
+/// Stable identity differs from `row_index`, the physical source index used for
+/// height and topology lookup. Labels are cloned into the result; raw construction
+/// does not validate the supplied metadata.
 #[derive(Debug, Clone)]
 pub struct VisibleRow {
-    /// Caller-assigned stable node identifier.
-    /// INV-NODE-ID-STABLE: Stable across scroll and expand/collapse.
+    /// Caller-assigned identity of the projected node.
     pub node_id:      u64,
-    /// Physical row index in the dataset.
+    /// Physical source-row index, not its position in projected or viewport order.
     pub row_index:    usize,
-    /// Tree depth (0 for root nodes).
+    /// Stored tree depth copied from the caller's metadata.
     pub depth:        u32,
-    /// Whether this node is expanded (children visible).
+    /// Copied tree-expansion flag; children can still lie outside the viewport.
     pub expanded:     bool,
-    /// Whether this node has children.
+    /// Stored child-presence flag supplied by the caller.
     pub has_children: bool,
-    /// Guide mask: bit `d` set means "draw vertical continuation line at depth d".
+    /// Cached continuation-lane mask; parent depths above `63` share bit `63`.
     pub guide_mask:   u64,
-    /// Stem-down flag: true when this node is expanded and has children
-    /// (draw vertical stem down from this node at its depth level).
+    /// Cached flag set when the node has children and is expanded.
     pub stem_down:    bool,
-    /// Display label for this node.
+    /// Owned copy of the node's display label.
     pub label:        String,
 }
 
-/// Visible viewport window: the rows plus the content-space y of the
-/// first one (SPEC-HAL-337 §5).
+/// Owned viewport rows and the virtualization engine's first-row coordinates.
 ///
-/// INV-337-R1: consumers derive per-row geometry exclusively from
-/// substrate-published values; `first_y` is the virtualization's
-/// y-offset, published instead of discarded.
+/// Use the published `first_y` and `first_sorted` together with the rows instead
+/// of reconstructing them through narrower scroll arithmetic. An empty row vector
+/// does not imply zero coordinates: scrolling beyond a nonempty projection can
+/// return its end index and total-height offset.
 #[derive(Debug, Clone)]
 pub struct VisibleWindow {
+    /// Owned rows selected from the current projected order for this numeric window.
     pub rows:         Vec<VisibleRow>,
-    /// Content-space y of `rows[0]` (the value `compute_visible_range`
-    /// already produces), in f64 per SPEC-PM-017 INV-PM-017-2. `0.0`
-    /// when `rows` is empty.
+    /// Engine-computed first content-space Y in `f64`; can be nonzero even when `rows` is empty.
     pub first_y:      f64,
-    /// Engine-computed sorted index of `rows[0]` — the single source
-    /// for consumers (SPEC-PM-017 / SPEC-PM-009: consumers must not
-    /// re-derive this from an f32 scroll division). `0` when `rows`
-    /// is empty.
+    /// Engine-computed first projected index; can equal the full projected count for an empty end window.
     pub first_sorted: usize,
 }
 
-/// HierarchicalTabularSubstrate — structural engine composition.
+/// Composition of hierarchical topology, row heights, column geometry and windowing.
 ///
-/// SPEC-HAL-259: Composes extracted engines for hierarchical tabular views.
-/// Owns orchestration only. Each engine owns its own invariants.
+/// Owns the configured models, cached projected order, numeric scroll/viewport
+/// values, evaluation epoch and a broad mutation counter. Tree expansion controls
+/// descendant visibility; detail-expansion membership is a separate model.
 ///
-/// ## Composition (SPEC-HAL-259 §4)
-///
-/// - ColumnGeometryEngine (shared, SPEC-HAL-255)
-/// - HierarchicalRowTopology (SPEC-HAL-259 §5.2, implements TopologyEngine)
-/// - HierarchicalBlockVirtualization (SPEC-HAL-259 §5.3, implements VirtualizationStrategy)
-/// - ScrollState (local)
-/// - RowHeights (local, engine-grade height oracle)
-///
-/// ## Phase Order
-///
-/// Topology → Geometry → Virtualization → Realization
-///
-/// ## Non-Goals
-///
-/// No rendering API. No UI events. No gesture handling.
-/// These belong to higher layers (SPEC-HAL-259 §13).
+/// Callers supply coherent metadata, raw dimensions and legal mutation timing.
+/// Visible-row queries explicitly refresh projection/window caches. Column
+/// resolution is separate; no method mounts widgets, grants input or schedules
+/// tree invalidation automatically.
 pub struct HierarchicalTabularSubstrate {
-    // --- Engines ---
+    // Composed resolution, tree-projection and numeric-window caches.
     geometry:       ColumnGeometryEngine,
     topology:       HierarchicalRowTopology,
     virtualization: HierarchicalBlockVirtualization,
 
-    // --- Column model ---
+    // Configuration is stored here; explicit mutators invalidate column geometry.
     column_model: ColumnModel,
 
-    // --- Row model (height queries for virtualization) ---
-    // RowHeights is externally injected, not recreated by tree mutations.
-    // For fixed-height mode (default), only the height value matters;
-    // row count is derived from topology's sorted indices.
+    // Height data survives tree replacement; count agreement is checked explicitly.
     row_heights: RowHeights,
 
-    // --- Scroll state (SPEC-HAL-259 §5.5, amended by SPEC-PM-017
-    // INV-PM-017-1: scroll authorities store f64) ---
+    // Raw scroll remains f64; the caller supplies the f32 viewport height.
     scroll_y:        f64,
     viewport_height: f32,
 
-    // --- Evaluation epoch (geometry epoch tracking) ---
+    // Geometry epochs and the broad mutation revision advance through different paths.
     evaluation_epoch: u64,
+    revision_counter: u64,
 
-    // --- Revision counter (combined change detection) ---
-    revision_counter:    u64,
+    // A lazy instance marker distinguishes replacement substrates in fixed-window reuse.
     fixed_window_source: Option<std::sync::Arc<()>>,
 
-    /// SPEC-HAL-313 §3.2: Row expansion state.
-    ///
-    /// INV-313-SUBSTRATE-OWNS-1: Expansion state is owned exclusively here.
-    /// Distinct from tree expansion (expand/collapse of node children).
-    /// Row expansion shows/hides a detail widget subtree for a row.
+    // Detail-expansion membership/policies are distinct from tree-child expansion.
     row_expansion: RowExpansion,
 }
 
-/// Evidence from a completed fixed-height layout. The source marker distinguishes
-/// replacement substrates even when a public shared handle and revision match.
+// Instance-bound fixed-window reuse stamp; this is not a presentation or frame-eligibility certificate.
 pub(crate) struct FixedWindowStamp {
     source:           std::sync::Arc<()>,
     revision:         u64,
@@ -149,23 +118,32 @@ pub(crate) struct FixedWindowStamp {
     topology_version: u64,
 }
 
-/// SPEC-HAL-337 §2: the only ownership form for the topology substrate.
-/// Handle clones share one instance (INV-337-O1).
+/// Shared `Rc<RefCell<HierarchicalTabularSubstrate>>` identity used by existing consumers.
+///
+/// Clones refer to the same substrate. Callers obey ordinary `RefCell` borrow
+/// lifetimes and their owning phase rules; the handle adds no observation or
+/// automatic freshness. [`HierarchicalTabularSubstrate::new`] also returns a
+/// standalone value.
 pub type SharedHts = std::rc::Rc<std::cell::RefCell<HierarchicalTabularSubstrate>>;
 
-/// SPEC-HAL-337 §2 policy type: who constructed the topology this widget
-/// projects.
+/// Records which constructor supplied a consumer's substrate.
+///
+/// This tag describes construction choice; it does not restrict handle cloning,
+/// prove exclusive ownership or install lifecycle/observation checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HtsOwnership {
-    /// Widget minted its own substrate at construction and exposes the handle.
+    /// The consuming widget created its substrate during construction.
     Internal,
-    /// Substrate was injected; the application (or another composer) owns
-    /// construction.
+    /// A caller or composer supplied the substrate.
     External,
 }
 
 impl HierarchicalTabularSubstrate {
-    /// Create a new HierarchicalTabularSubstrate with default configuration.
+    /// Creates standalone empty topology and columns with uniform row height `24.0`.
+    ///
+    /// Scroll and viewport start at zero, as do the evaluation and broad revision
+    /// counters. The topology base-order epoch starts at one. Detail expansion uses
+    /// its disabled/default-height configuration; the fixed-window marker is absent.
     pub fn new() -> Self {
         Self {
             geometry:            ColumnGeometryEngine::new(),
@@ -182,93 +160,71 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    // =========================================================================
-    // SPEC-HAL-259 §8: Public API Surface
-    // =========================================================================
-
-    /// Set tree data (topology adapter).
+    /// Replaces physical tree metadata and initially expands nodes marked as parents.
     ///
-    /// SPEC-HAL-259 §8: `set_topology_adapter(...)`.
-    /// Replaces the entire tree structure. Each row gets a NodeMeta
-    /// describing its position in the hierarchy.
+    /// Callers supply unique IDs, strict preorder with contiguous subtrees, and
+    /// consistent parent/depth/child facts. Row heights remain separately stored.
+    /// After replacement, checks row-count agreement and increments the broad revision.
     ///
-    /// Does NOT recreate or mutate the RowHeights. Tree metadata describes
-    /// structure over a pre-existing dataset; the row model is injected
-    /// separately via `set_row_heights()` or `set_row_height()`.
+    /// # Panics
     ///
-    /// Invalidation flows through engine-owned gating in
-    /// HierarchicalRowTopology (topology_dirty + tree_dirty).
+    /// Debug checks reject duplicate IDs and invalid parent/depth/root relationships;
+    /// they are not a complete contiguity validator. In every build, a nonempty tree
+    /// requires matching row-height count unless fixed-height mode has count zero.
+    /// Some replacement effects precede failure; no rollback is promised.
     pub fn set_tree_data(&mut self, nodes: Vec<NodeMeta>) {
         self.topology.set_tree_data(nodes);
         self.enforce_row_count_invariant();
         self.revision_counter += 1;
     }
 
-    /// Set the row heights (external dataset injection).
+    /// Replaces the raw height oracle, checks count agreement and increments the broad revision.
     ///
-    /// SPEC-HAL-259: Tree metadata describes structure over a pre-existing
-    /// dataset. Row heights provide height queries for virtualization.
-    /// Caller is responsible for ensuring row count alignment with tree
-    /// data when using variable-height mode.
+    /// # Panics
     ///
-    /// For fixed-height mode (default), only the height value matters;
-    /// row count is derived from topology's sorted indices.
+    /// For a nonempty tree, requires matching row-height count except that fixed-height
+    /// mode may have count zero. An empty topology imposes no count restriction.
+    /// The oracle is replaced before this check; failure does not roll it back.
     pub fn set_row_heights(&mut self, row_heights: RowHeights) {
         self.row_heights = row_heights;
         self.enforce_row_count_invariant();
         self.revision_counter += 1;
     }
 
-    /// Set column model.
+    /// Replaces the column model, invalidates geometry and increments the broad revision.
     ///
-    /// SPEC-HAL-259 §8: `set_columns(...)`.
-    /// Replaces the column configuration used by ColumnGeometryEngine.
+    /// Configuration is stored without immediate geometry validation or tree scheduling.
     pub fn set_columns(&mut self, model: ColumnModel) {
         self.column_model = model;
         self.geometry.invalidate();
         self.revision_counter += 1;
     }
 
-    /// Set a single column's preferred width.
+    /// Updates an existing column's preferred width using its current bounds.
     ///
-    /// Mutates the column model in-place (no full model replacement).
-    /// Invalidates geometry so next `resolve_geometry()` recomputes slots.
-    ///
-    /// INV-MIN-WIDTH: Clamps to max(col.min_width, MIN_COL_WIDTH) floor and
-    /// col.max_width ceiling. Mirrors TabularSubstrate::handle_resize_intent.
+    /// Applies `width.max(min_width.max(MIN_COL_WIDTH)).min(max_width)`. A missing
+    /// ID is unchanged. For an existing ID, even an equal resulting width invalidates
+    /// geometry and increments the broad revision. This path does not check the
+    /// user-resize permission flag.
     pub fn set_column_width(&mut self, id: ColumnId, width: f32) {
         let Some(col) = self.column_model.get(id) else {
             return;
         };
+
         let floor = col.min_width.max(column::MIN_COL_WIDTH);
         let new_width = width.max(floor).min(col.max_width);
+
         if self.column_model.set_preferred_width(id, new_width) {
             self.geometry.invalidate();
             self.revision_counter += 1;
         }
     }
 
-    /// Set or clear a column's flex weight.
+    /// Stores a column's raw optional elastic weight through the model.
     ///
-    /// `flex = Some(weight)` marks the column as elastic with the given
-    /// flex weight; the resolved layout distributes remaining width to
-    /// flex columns proportionally. `flex = None` clears elasticity —
-    /// the column reverts to its `preferred_width`.
-    ///
-    /// SPEC-HAL-180 INV-COL-ELASTIC-1 (at most one elastic column per
-    /// layout) is NOT enforced here — this method sets a single
-    /// column's flex weight in isolation. Callers that need the
-    /// invariant (e.g. `PropertyEditor::set_column_elastic`) clear
-    /// flex on every other registered column before setting the
-    /// target.
-    ///
-    /// SPEC-HAL-165 INV-1: column-geometry mutation belongs to the
-    /// substrate. Widgets route flex changes through this method —
-    /// they do not reach into the column model directly.
-    ///
-    /// Invalidates cached geometry and bumps the revision counter so
-    /// observers (PE / TreeView body) re-resolve on the next layout
-    /// pass.
+    /// An unequal value invalidates geometry and increments the broad revision.
+    /// This setter does not enforce elastic/domain compatibility; resolution later
+    /// rejects visible pinned elastics and multiple visible scrollable elastics.
     pub fn set_column_flex(&mut self, id: ColumnId, flex: Option<f32>) {
         if self.column_model.set_flex(id, flex) {
             self.geometry.invalidate();
@@ -276,15 +232,11 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Set or clear the content-derived width floor for an elastic column.
+    /// Stores a column's optional measured elastic floor through the model.
     ///
-    /// Forwards to `ColumnModel::set_content_width`. Invalidates cached
-    /// geometry and bumps the revision counter so observers re-resolve
-    /// on the next layout pass — mirrors `set_column_flex` exactly.
-    ///
-    /// SPEC-HAL-165 INV-1: column-geometry mutation belongs to the
-    /// substrate. Widgets that derive content widths from their data
-    /// source (e.g. PropertyEditor) route through this method.
+    /// An unequal value invalidates geometry and increments the broad revision.
+    /// `None` clears the floor. Geometry resolution retains its actual preferred,
+    /// positive-flex and bound rules; this setter does not perform measurement.
     pub fn set_column_content_width(&mut self, id: ColumnId, width: Option<f32>) {
         if self.column_model.set_content_width(id, width) {
             self.geometry.invalidate();
@@ -292,21 +244,14 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Apply a user-initiated column resize via the model authority.
+    /// Commits a resizable target's width through the column model.
     ///
-    /// Wraps `ColumnModel::commit_user_resize` with HTS-side invalidation:
-    /// invalidates cached geometry and bumps the revision counter so dependent
-    /// observers (PE / TreeView body) re-resolve on the next layout pass.
+    /// Returns `None` for a missing or nonresizable target. When geometry is current,
+    /// first snapshots and freezes other elastic columns at their header-slot widths.
+    /// Then commits the target and returns its stored preferred width, even if unchanged.
     ///
-    /// SPEC-HAL-260A §0 (Data-Layer Sovereignty): column geometry is View
-    /// domain owned by HTS. Widgets route user-resize gestures through this
-    /// method — they do not reach into the column model.
-    ///
-    /// SPEC-HAL-165 INV-1: column-geometry mutation belongs to the substrate.
-    /// The contract (clamp, clear elastic, set preferred_width) is enforced
-    /// by `ColumnModel::commit_user_resize`; HTS snapshots frame-resolved
-    /// elastic siblings before the target mutation so the drag cannot reflow
-    /// unrelated columns through flex redistribution.
+    /// Any sibling freeze or target change invalidates geometry and increments the
+    /// broad revision once. Input admission, layout and frame scheduling remain external.
     pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) -> Option<f32> {
         if !self.column_model.get(id).is_some_and(|column| column.resizable) {
             return None;
@@ -324,6 +269,7 @@ impl HierarchicalTabularSubstrate {
         applied_width
     }
 
+    // Freeze other elastic widths only from geometry already resolved for this epoch.
     fn freeze_elastic_widths_for_resize(&mut self, target_column_id: ColumnId) -> bool {
         if !self.geometry.is_resolved_for_epoch(self.evaluation_epoch) {
             return false;
@@ -336,6 +282,7 @@ impl HierarchicalTabularSubstrate {
                 if slot.column_id == target_column_id {
                     return None;
                 }
+
                 self.column_model
                     .get(slot.column_id)
                     .and_then(|column| column.flex.is_some().then_some((slot.column_id, slot.width)))
@@ -345,40 +292,29 @@ impl HierarchicalTabularSubstrate {
         self.column_model.freeze_elastic_widths(widths)
     }
 
-    /// Append a column to the column model.
+    /// Appends the supplied column, invalidates geometry and increments the broad revision.
     ///
-    /// Mirrors `set_columns` (full replacement) and `set_column_width`
-    /// (single property mutation) — the column-model mutation pattern.
-    /// Pushes `column` at the end of the model, invalidates cached
-    /// geometry so the next `resolve_geometry()` recomputes slots, and
-    /// bumps the revision counter so observers re-read.
-    ///
-    /// Returns the appended column's `ColumnId` (taken from `column.id`)
-    /// for caller convenience. Consumers that store column IDs in
-    /// ordered metadata — e.g. PE Core's `value_column_ids: Vec<ColumnId>`
-    /// per SPEC-HAL-260A §8.1 — chain directly:
+    /// Returns the column's supplied ID; caller identity/configuration obligations remain.
+    /// Geometry is resolved later through the existing layout path.
     ///
     /// ```ignore
     /// let col_id = hts.add_column(Column::new(120.0).with_flex(1.0));
     /// self.value_column_ids.push(col_id);
     /// ```
-    ///
-    /// SPEC-HAL-165 INV-1 / INV-3: Column Model is owned exclusively by
-    /// the substrate; widgets do not create columns directly. This
-    /// method is the substrate-side seam for column append.
-    ///
-    /// SPEC-HAL-165 INV-4 / INV-5 / INV-6: Geometry is not resolved
-    /// here. Cached geometry is invalidated; the next layout pass
-    /// performs resolution.
     pub fn add_column(&mut self, column: Column) -> ColumnId {
         let id = column.id;
+
         self.column_model.push(column);
         self.geometry.invalidate();
         self.revision_counter += 1;
+
         id
     }
 
-    /// Set a column's visibility.
+    /// Changes a column's visibility through the model.
+    ///
+    /// Returns `true`, invalidates geometry and increments the broad revision on a
+    /// changed flag; missing/equal values return `false`.
     pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
         if self.column_model.set_visible(id, visible) {
             self.geometry.invalidate();
@@ -389,20 +325,26 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Toggle a column's visibility.
+    /// Toggles an existing column through [`set_column_visible`](Self::set_column_visible).
+    ///
+    /// A missing ID returns `false`; an existing column follows that mutator's effects.
     pub fn toggle_column_visible(&mut self, id: ColumnId) -> bool {
         let Some(current) = self.column_model.get(id).map(|c| c.visible) else {
             return false;
         };
+
         self.set_column_visible(id, !current)
     }
 
-    /// Query a column's visibility.
+    /// Returns the stored visibility of the first matching ID, or `false` when absent.
     pub fn is_column_visible(&self, id: ColumnId) -> bool {
         self.column_model.get(id).map(|c| c.visible).unwrap_or(false)
     }
 
-    /// Set a column's scroll domain.
+    /// Changes a column's domain through the model.
+    ///
+    /// On change, retains the model's flex-clearing rule, invalidates geometry and
+    /// increments the broad revision. Missing/equal values return `false`.
     pub fn set_column_scroll_domain(&mut self, id: ColumnId, domain: ColumnScrollDomain) -> bool {
         if self.column_model.set_scroll_domain(id, domain) {
             self.geometry.invalidate();
@@ -413,7 +355,15 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Reorder columns according to a complete column-id order.
+    /// Applies a complete column-ID permutation through the model.
+    ///
+    /// An accepted change invalidates geometry and increments the broad revision.
+    /// Locked displacement or an unchanged order returns `false`.
+    ///
+    /// # Panics
+    ///
+    /// Malformed length, duplicate IDs and unknown IDs retain the model's debug panic
+    /// checks; those refusal branches return `false` in release builds.
     pub fn reorder_columns(&mut self, new_order: &[ColumnId]) -> bool {
         if self.column_model.reorder(new_order) {
             self.geometry.invalidate();
@@ -424,40 +374,42 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Set uniform row height.
+    /// Stores a raw uniform height and unconditionally increments the broad revision.
     ///
-    /// SPEC-HAL-259 §8: `set_row_height(...)`.
+    /// The height oracle clears variable data while retaining its row count.
     pub fn set_row_height(&mut self, height: f32) {
         self.row_heights.set_fixed_height(height);
         self.revision_counter += 1;
     }
 
-    /// Expand a tree node (make its children visible).
+    /// Expands a parent at its physical source index and unconditionally increments the broad revision.
     ///
-    /// SPEC-HAL-259 §8: `expand(node_id)`.
-    /// Invalidation flows through engine-owned gating (topology_dirty).
+    /// An invalid index or leaf is a topology no-op; the outer revision still advances.
     pub fn expand(&mut self, row_index: usize) {
         self.topology.expand(row_index);
         self.revision_counter += 1;
     }
 
-    /// Collapse a tree node (hide its children).
+    /// Collapses a parent at its physical source index and unconditionally increments the broad revision.
     ///
-    /// SPEC-HAL-259 §8: `collapse(node_id)`.
+    /// An invalid index or leaf is a topology no-op; the outer revision still advances.
     pub fn collapse(&mut self, row_index: usize) {
         self.topology.collapse(row_index);
         self.revision_counter += 1;
     }
 
-    /// Toggle a tree node's expansion state.
+    /// Toggles a parent's expansion at its physical source index and increments the broad revision.
     ///
-    /// SPEC-HAL-259 §8: `toggle(node_id)`.
+    /// Invalid indices and leaves leave topology unchanged but still advance this counter.
     pub fn toggle(&mut self, row_index: usize) {
         self.topology.toggle(row_index);
         self.revision_counter += 1;
     }
 
-    /// Expand by stable node_id. No-op if id not found.
+    /// Resolves a stable ID to its physical index and requests expansion.
+    ///
+    /// A found ID increments the broad revision even for a leaf or unchanged state.
+    /// A missing ID is a no-op.
     pub fn expand_by_id(&mut self, node_id: u64) {
         if let Some(index) = self.topology.index_for_id(node_id) {
             self.topology.expand(index);
@@ -465,7 +417,10 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Collapse by stable node_id. No-op if id not found.
+    /// Resolves a stable ID to its physical index and requests collapse.
+    ///
+    /// A found ID increments the broad revision even for a leaf or unchanged state.
+    /// A missing ID is a no-op.
     pub fn collapse_by_id(&mut self, node_id: u64) {
         if let Some(index) = self.topology.index_for_id(node_id) {
             self.topology.collapse(index);
@@ -473,7 +428,9 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Toggle by stable node_id. No-op if id not found.
+    /// Resolves a stable ID to its physical index and requests a toggle.
+    ///
+    /// A found ID increments the broad revision even for a leaf; a missing ID is a no-op.
     pub fn toggle_by_id(&mut self, node_id: u64) {
         if let Some(index) = self.topology.index_for_id(node_id) {
             self.topology.toggle(index);
@@ -481,26 +438,28 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Recursively expand a node and all its descendants.
+    /// Expands a node and its contiguous descendants from a physical source index.
     ///
-    /// Revision only bumped when topology actually changed.
+    /// The broad revision advances only when the topology reports an actual change.
     pub fn expand_subtree(&mut self, row_index: usize) {
         if self.topology.expand_subtree(row_index) {
             self.revision_counter += 1;
         }
     }
 
-    /// Recursively collapse a node and all its descendants.
+    /// Collapses contiguous descendants and their root from a physical source index.
     ///
-    /// Revision only bumped when topology actually changed.
+    /// The broad revision advances only when the topology reports an actual change.
     pub fn collapse_subtree(&mut self, row_index: usize) {
         if self.topology.collapse_subtree(row_index) {
             self.revision_counter += 1;
         }
     }
 
-    /// Recursively expand by stable node_id. No-op if id not found.
-    /// Returns true if any node was expanded.
+    /// Expands a stable-ID subtree and returns whether topology changed.
+    ///
+    /// A missing ID or unchanged subtree returns `false`. The broad revision advances
+    /// only on a reported change.
     pub fn expand_subtree_by_id(&mut self, node_id: u64) -> bool {
         if let Some(index) = self.topology.index_for_id(node_id) {
             if self.topology.expand_subtree(index) {
@@ -508,11 +467,14 @@ impl HierarchicalTabularSubstrate {
                 return true;
             }
         }
+
         false
     }
 
-    /// Recursively collapse by stable node_id. No-op if id not found.
-    /// Returns true if any node was collapsed.
+    /// Collapses a stable-ID subtree and returns whether topology changed.
+    ///
+    /// A missing ID or unchanged subtree returns `false`. The broad revision advances
+    /// only on a reported change.
     pub fn collapse_subtree_by_id(&mut self, node_id: u64) -> bool {
         if let Some(index) = self.topology.index_for_id(node_id) {
             if self.topology.collapse_subtree(index) {
@@ -520,13 +482,13 @@ impl HierarchicalTabularSubstrate {
                 return true;
             }
         }
+
         false
     }
 
-    /// Set scroll offset.
+    /// Stores the raw `f64` scroll offset and increments the broad revision, even if equal.
     ///
-    /// SPEC-HAL-259 §8: `scroll_to(offset)`.
-    /// INV-HTS-005: Scroll → Virtualization only. No topology/geometry rebuild.
+    /// No finite-value validation, clamping, topology rebuild or geometry resolution runs here.
     pub fn scroll_to(&mut self, offset: f64) {
         self.scroll_y = offset;
         self.revision_counter += 1;
@@ -537,6 +499,7 @@ impl HierarchicalTabularSubstrate {
         if !height.is_finite() || height <= 0.0 || self.topology.is_topology_dirty() {
             return None;
         }
+
         Some(FixedWindowStamp {
             source:           self.fixed_window_source.get_or_insert_with(|| std::sync::Arc::new(())).clone(),
             revision:         self.revision_counter,
@@ -545,8 +508,7 @@ impl HierarchicalTabularSubstrate {
         })
     }
 
-    /// Reuse an existing realization only when this substrate's own window
-    /// calculation yields the same range with unchanged layout inputs.
+    // Reuse a realization only when instance, revision, epochs and the newly computed numeric range agree.
     pub(crate) fn scroll_within_fixed_window(&mut self, offset: f64, realized: std::ops::Range<usize>, stamp: &mut FixedWindowStamp) -> bool {
         if stamp.revision != self.revision_counter
             || stamp.geometry_epoch != self.evaluation_epoch
@@ -559,6 +521,7 @@ impl HierarchicalTabularSubstrate {
         {
             return false;
         }
+
         let (first, last, _) = self.virtualization.compute_visible_range(
             offset,
             offset + self.viewport_height as f64,
@@ -566,32 +529,41 @@ impl HierarchicalTabularSubstrate {
             self.topology.sorted_indices(),
             self.topology.topology_version(),
         );
+
         if (first..last) != realized {
             return false;
         }
+
         self.scroll_to(offset);
         stamp.revision = self.revision_counter;
+
         true
     }
 
-    /// Query viewport height.
+    /// Copies the stored raw viewport height.
     pub fn viewport_height(&self) -> f32 {
         self.viewport_height
     }
 
-    /// Set viewport height (required for virtualization).
+    /// Stores the raw viewport height and increments the broad revision, even if equal.
+    ///
+    /// The caller explicitly performs subsequent windowing/layout work.
     pub fn set_viewport_height(&mut self, height: f32) {
         self.viewport_height = height;
         self.revision_counter += 1;
     }
 
-    /// Query the visible viewport window: rows plus the content-space y
-    /// of the first row (SPEC-HAL-337 §5).
+    /// Refreshes tree projection, computes one numeric window and clones its visible rows.
     ///
-    /// Orchestration: ensures topology is current, then computes visible range
-    /// via virtualization strategy, then builds VisibleRow entries.
+    /// Uses current node count and the existing no-sort callback, then the stored
+    /// `f64` scroll and widened viewport height. Returned coordinates come directly
+    /// from virtualization and can remain nonzero for an empty end window.
+    /// Row labels and metadata are owned copies; this is not an allocation-free query.
     ///
-    /// Phase order: Topology → Virtualization (geometry not needed for row queries).
+    /// # Panics
+    ///
+    /// Retains the all-build row-count invariant and existing indexing/allocation
+    /// requirements for the caller's raw metadata and height/window values.
     pub fn visible_window(&mut self) -> VisibleWindow {
         self.enforce_row_count_invariant();
 
@@ -624,6 +596,7 @@ impl HierarchicalTabularSubstrate {
                 label: self.topology.label(row_index).to_owned(),
             });
         }
+
         VisibleWindow {
             rows,
             first_y: y_offset,
@@ -631,22 +604,23 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Query visible rows in the current viewport.
+    /// Returns the owned row vector from [`visible_window`](Self::visible_window).
     ///
-    /// SPEC-HAL-259 §8: `visible_rows() -> &[VisibleRow]`.
-    /// Thin projection over `visible_window()` (SPEC-HAL-337 §5) — one
-    /// windowing orchestration, no second copy.
+    /// It performs the same projection/window work and retains that method's preconditions.
     pub fn visible_rows(&mut self) -> Vec<VisibleRow> {
         self.visible_window().rows
     }
 
-    /// Query visible rows in the current viewport, plus total visible row count
-    /// and the engine-computed first sorted index.
+    /// Returns owned window rows, full projected count and first projected index.
     ///
-    /// Single topology evaluation — no second pass needed.
-    /// Returns `(viewport_visible_rows, total_sorted_count, first_sorted)`.
-    /// SPEC-PM-017 / SPEC-PM-009: `first_sorted` is the single source;
-    /// consumers must not re-derive it from scroll arithmetic.
+    /// Refreshes topology once and obtains the total before viewport windowing.
+    /// The total is the complete current projection, not the physical dataset count
+    /// or number of rows in this viewport. Labels and metadata are cloned.
+    ///
+    /// # Panics
+    ///
+    /// Retains the same row-count and raw-data preconditions as
+    /// [`visible_window`](Self::visible_window).
     pub fn visible_rows_with_total(&mut self) -> (Vec<VisibleRow>, usize, usize) {
         self.enforce_row_count_invariant();
 
@@ -681,17 +655,24 @@ impl HierarchicalTabularSubstrate {
                 label: self.topology.label(row_index).to_owned(),
             });
         }
+
         (result, total_sorted_count, first)
     }
 
-    /// Resolve column geometry for a given available width.
+    /// Advances the evaluation epoch and resolves or restamps column geometry.
     ///
-    /// Must be called before `column_layout()`. Advances evaluation epoch.
+    /// Recomputes when unresolved, the model version differs or raw available width
+    /// differs; otherwise stamps the existing geometry. The current geometry owner
+    /// does not include scale in that change gate. This call leaves the broad
+    /// mutation revision unchanged.
     ///
-    /// INV-HTS-004: Independent of topology. Column resize does not
-    /// trigger topology rebuild.
+    /// # Panics
+    ///
+    /// Retains geometry-owner configuration/evaluation checks, including visible
+    /// pinned elastic columns and multiple visible scrollable elastics.
     pub fn resolve_geometry(&mut self, available_width: f32, scale_factor: f32) {
         self.evaluation_epoch += 1;
+
         if self.geometry.needs_resolve(&self.column_model, available_width, scale_factor) {
             self.geometry.resolve(&self.column_model, available_width, self.evaluation_epoch, scale_factor);
         } else {
@@ -699,21 +680,20 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Query column layout.
+    /// Borrows current column geometry through its resolved/epoch guard.
     ///
-    /// SPEC-HAL-259 §8: `column_layout() -> &[ColumnLayout]`.
-    /// Returns an epoch-safe read-only view of resolved column geometry.
+    /// # Panics
     ///
-    /// Requires `resolve_geometry()` to have been called this evaluation.
+    /// Panics before resolution or after invalidation. The shared geometry guard
+    /// also checks epoch equality with debug assertions enabled.
     pub fn column_layout(&self) -> GeometryView<'_> {
         GeometryView::new(&self.geometry, self.evaluation_epoch)
     }
 
-    /// Non-panicking geometry read gate for event-path code.
+    /// Returns a geometry view only when the resolved flag and current epoch agree.
     ///
-    /// Returns geometry only if resolved for the current evaluation epoch.
-    /// Returns None if geometry was invalidated (e.g. by set_column_width)
-    /// and not yet re-resolved by the next layout pass.
+    /// Returns `None` after invalidation until resolution; this gate does not resolve,
+    /// stamp or refresh geometry.
     pub fn try_column_layout(&self) -> Option<GeometryView<'_>> {
         if self.geometry.is_resolved_for_epoch(self.evaluation_epoch) {
             Some(GeometryView::new(&self.geometry, self.evaluation_epoch))
@@ -722,83 +702,90 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
-    /// Query current scroll offset.
-    ///
-    /// INV-TV-5: HTS is the single scroll authority.
+    /// Copies the stored raw `f64` scroll offset.
     pub fn scroll_offset(&self) -> f64 {
         self.scroll_y
     }
 
-    /// Query row height.
+    /// Returns the fixed height, or `24.0` as the existing variable-mode fallback.
     ///
-    /// Returns the fixed row height used for layout and virtualization.
+    /// This is not a per-row variable-height lookup.
     pub fn row_height(&self) -> f32 {
         self.row_heights.fixed_height().unwrap_or(24.0)
     }
 
-    /// Query revision counter.
+    /// Copies the broad mutation counter.
     ///
-    /// SPEC-HAL-259 §8: `revision()`.
-    /// Monotonically increasing counter bumped on any state mutation.
+    /// Individual mutators define its increments; mutable detail-expansion access and
+    /// policy setters can change state without advancing it. It is not content
+    /// identity, a checked forever-monotonic token or an observer.
     pub fn revision(&self) -> u64 {
         self.revision_counter
     }
 
-    /// Publish one provider-confirmed replacement of the flat base order.
+    /// Publishes one explicit base-order replacement by advancing base and broad revisions.
+    ///
+    /// Resets the sorted-order epoch marker; later projection ensure performs the
+    /// required rebuild. It does not replace node metadata or reload provider rows.
     pub fn replace_base_order_revision(&mut self) {
         self.topology.increment_base_epoch();
         self.revision_counter += 1;
     }
 
-    /// Current base-order epoch for revision-coherence probes.
+    /// Copies the explicit base-order publication epoch.
+    ///
+    /// Tree metadata/expansion changes use their existing dirty paths instead of
+    /// implicitly advancing this epoch.
     pub fn base_row_order_epoch(&self) -> u64 {
         self.topology.base_row_order_epoch()
     }
 
-    // =========================================================================
-    // SPEC-HAL-313: Row Expansion Configuration
-    // =========================================================================
-
-    /// SPEC-HAL-313 §3.2: Read-only access to expansion state.
+    /// Borrows detail-expansion state, separately from tree child visibility.
     ///
-    /// Row expansion is distinct from tree expansion. Tree expansion
-    /// (expand/collapse/toggle methods above) controls child node visibility.
-    /// Row expansion controls whether a detail widget subtree is shown for a row.
+    /// The model stores membership and policies; this accessor mounts no detail widgets.
     pub fn expansion(&self) -> &RowExpansion {
         &self.row_expansion
     }
 
-    /// SPEC-HAL-313 §3.2: Mutable access to expansion state.
+    /// Borrows detail-expansion state mutably.
+    ///
+    /// The caller coordinates legal intents, child/layout work and invalidation.
+    /// Mutations through this borrow do not automatically advance the HTS broad revision.
     pub fn expansion_mut(&mut self) -> &mut RowExpansion {
         &mut self.row_expansion
     }
 
-    /// SPEC-HAL-313 §3.2: Set expansion policy.
+    /// Replaces the detail-expansion policy without reconciling membership.
+    ///
+    /// Neither this setter nor its model delegate advances the HTS broad revision.
     pub fn set_expansion_policy(&mut self, policy: ExpansionPolicy) {
         self.row_expansion.set_policy(policy);
     }
 
-    /// SPEC-HAL-313 §3.2: Set expanded height policy.
+    /// Stores the raw detail-height policy without measuring or mounting a child.
+    ///
+    /// This setter does not advance the HTS broad revision or reconcile membership.
     pub fn set_expanded_height_policy(&mut self, policy: ExpandedHeightPolicy) {
         self.row_expansion.set_height_policy(policy);
     }
 
-    // =========================================================================
-    // Invariant enforcement
-    // =========================================================================
-
-    /// INVARIANT-HTS-ROW-COUNT: row_heights.len() == topology.node_count()
-    /// whenever tree is active.
+    // INVARIANT-HTS-ROW-COUNT: an empty tree imposes no count restriction.
+    // A fixed-height oracle with count zero derives count from topology.
+    // Every other nonempty-tree case requires exact physical row-count agreement.
+    // These checks do not roll back an earlier model replacement.
     fn enforce_row_count_invariant(&self) {
         let node_count = self.topology.node_count();
         if node_count == 0 {
-            return; // Case A: tree inactive — no constraint.
+            return;
         }
+
         let row_len = self.row_heights.len();
         let has_fixed = self.row_heights.fixed_height().is_some();
+
         if row_len == 0 && has_fixed {
-            return; // Case B: zero-len fixed-height RowHeights — row count derived from topology.
+            return;
         }
+
         if row_len != node_count {
             Self::row_count_invariant_fail(node_count, row_len, has_fixed);
         }
@@ -810,63 +797,65 @@ impl HierarchicalTabularSubstrate {
         panic!("INVARIANT-HTS-ROW-COUNT: node_count={}, row_heights.len()={}, fixed_height={}", node_count, row_len, has_fixed_height);
     }
 
-    // =========================================================================
-    // Internal accessors (for engine queries, not public API)
-    // =========================================================================
-
-    /// Access topology engine (immutable).
+    // Borrow topology for the existing crate-private owner paths.
     pub(crate) fn topology(&self) -> &HierarchicalRowTopology {
         &self.topology
     }
 
-    /// Access topology engine (mutable).
+    // Mutate topology through the existing crate-private ownership boundary.
     #[allow(dead_code, reason = "Retained internal topology-owner access")]
     pub(crate) fn topology_mut(&mut self) -> &mut HierarchicalRowTopology {
         &mut self.topology
     }
 
-    /// Access geometry engine (immutable).
+    // Borrow geometry without introducing another resolver.
     #[allow(dead_code, reason = "Retained immutable geometry-owner query")]
     pub(crate) fn geometry(&self) -> &ColumnGeometryEngine {
         &self.geometry
     }
 
-    /// Read-only access to the underlying column model. Consumers iterate
-    /// column properties (flex, content_width, IDs) for measurement and
-    /// introspection. All mutation continues to flow through HTS
-    /// mutators (SPEC-HAL-165 INV-1).
+    /// Borrows configured column metadata for inspection or measurement planning.
+    ///
+    /// The borrow does not resolve geometry; explicit HTS mutators retain their own
+    /// version/invalidation rules.
     pub fn column_model(&self) -> &ColumnModel {
         &self.column_model
     }
 }
 
 impl Default for HierarchicalTabularSubstrate {
+    /// Creates the same standalone default configuration as [`new`](Self::new).
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// `OrderedIndex<u64>` impl for HTS — selection oracle using node_id as key.
-///
-/// Ordering source: `topology.sorted_indices()` — same ordering used by
-/// `visible_rows_with_total()` (full projection, not viewport-windowed).
-///
-/// All trait methods are allocation-free:
-/// - `len()`: slice len
-/// - `key_at()`: two array lookups (`sorted_indices[index]` → node_id)
-/// - `index_of()`: HashMap O(1) for physical index, then O(n) linear scan
-///   of sorted_indices for sorted position (no reverse map exists; same
-///   fallback pattern as ListView's RowHeights impl)
+// Selection queries read the cached full projected order without ensuring it.
 impl OrderedIndex<u64> for HierarchicalTabularSubstrate {
+    /// Returns the cached full projected-order length without refreshing topology.
+    ///
+    /// The selection owner must ensure the projection is current before using this oracle.
     fn len(&self) -> usize {
         self.topology.sorted_indices().len()
     }
 
+    /// Copies the stable ID at a cached full projected-order index.
+    ///
+    /// The caller must ensure projection is current before using this oracle.
+    /// This method does not refresh topology or allocate.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `index` is outside the cached order, or a stale cached physical
+    /// index is outside the current node data.
     fn key_at(&self, index: usize) -> u64 {
         let row_index = self.topology.sorted_indices()[index];
         self.topology.node_id(row_index)
     }
 
+    /// Finds a key's physical index through the reverse map, then linearly scans cached projected order.
+    ///
+    /// Returns `None` when absent from either. Does not refresh topology or allocate.
     fn index_of(&self, key: u64) -> Option<usize> {
         // O(1) HashMap lookup: node_id → physical row_index
         let physical = self.topology.index_for_id(key)?;
