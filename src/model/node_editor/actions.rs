@@ -14,6 +14,7 @@ const fn command(id: ActionId, name: &'static str, label: &'static str) -> Actio
 
 use ActionId as Id;
 
+// One scoped vocabulary is shared by publication and the ordinary intent reducer.
 pub(super) const DEFINITIONS: [ActionDefinition; 22] = [
     command(Id::NODE_FLOW_DELETE_SELECTED, "node-flow.delete-selected", "Delete selected graph items"),
     command(Id::NODE_FLOW_SELECT_ALL, "node-flow.select-all", "Select all graph items"),
@@ -68,6 +69,7 @@ pub(super) enum NodeFlowCancellation {
 
 pub(super) fn cancellation(session: &NodeEditorSession) -> Option<NodeFlowCancellation> {
     use NodeFlowCancellation as Cancel;
+    // Cancel identifies only the first live interaction in this priority chain.
     if let Some(search) = &session.search {
         Some(Cancel::Search(search.position, search.dangling_wire))
     } else if let Some(edit) = &session.inline_edit {
@@ -89,6 +91,7 @@ pub(super) fn cancellation(session: &NodeEditorSession) -> Option<NodeFlowCancel
 
 impl OperationFacts {
     fn from_owner(config: &NodeFlowConfig, document: &NodeGraphDocument, session: &NodeEditorSession) -> Self {
+        // Read owner facts now; later evaluation uses only their published copy.
         let selection = session.selection.graph_entities();
         let clipboard = session.clipboard.as_ref().map_or_else(Vec::new, |clipboard| clipboard.entities.clone());
         let exists = |entity: &GraphEntityId| match *entity {
@@ -97,6 +100,7 @@ impl OperationFacts {
             GraphEntityId::Connection(id) => document.connection(id).is_some(),
         };
         let can_move = |entity: &GraphEntityId| matches!(entity, GraphEntityId::Node(_) | GraphEntityId::Frame(_));
+
         Self {
             document: document.lifetime(),
             history_revision: document.revision(),
@@ -113,6 +117,7 @@ impl OperationFacts {
         }
     }
 
+    // Copy, like Cut/Delete, requires editable live selection in this publication.
     fn availability(&self, id: ActionId) -> bool {
         match id {
             Id::NODE_FLOW_DELETE_SELECTED | Id::NODE_FLOW_COPY_SELECTED | Id::NODE_FLOW_CUT_SELECTED => self.editable && self.selection_live,
@@ -137,9 +142,11 @@ impl OperationFacts {
     }
 
     fn same_subject(&self, next: &Self, id: ActionId) -> bool {
+        // Document identity and availability qualify every command's subject.
         if self.document != next.document || self.availability(id) != next.availability(id) {
             return false;
         }
+
         match id {
             Id::NODE_FLOW_DELETE_SELECTED
             | Id::NODE_FLOW_DUPLICATE_SELECTED
@@ -170,11 +177,16 @@ struct NodeFlowSubject {
     publication: u64,
 }
 
-/// Immutable, derived command facts published by the NodeFlow document/session owner.
+/// Mutable owner-held publication of command facts and command-specific subjects.
 ///
-/// The real reducers still use the owner snapshot or model. The subject changes
-/// when its target or eligibility changes, even if a later publication restores
-/// the same selection or availability.
+/// Publish beside the current document/session snapshot. Evaluation and
+/// authorization use these stored facts, not a new live document borrow; the
+/// owner must publish and revalidate at the lawful settlement boundary. Default
+/// state is unpublished, with document identity zero.
+///
+/// Subject identity changes for command-specific target or eligibility changes.
+/// Restoring an earlier value after an intervening change does not restore its
+/// old subject. Reducers still read the actual current owner model.
 #[derive(Clone, Debug, Default)]
 pub struct NodeFlowActionPublication {
     facts:    OperationFacts,
@@ -183,14 +195,27 @@ pub struct NodeFlowActionPublication {
 }
 
 impl NodeFlowActionPublication {
-    /// Publish at the same owner boundary as the document and session snapshot.
+    /// Publishes owner facts and updates subjects whose command-specific identity changed.
+    ///
+    /// Fully equal facts return `false`. Different facts are stored even when no
+    /// subject changes; in that case this also returns `false` and leaves revision
+    /// unchanged. Changed subjects receive the next publication revision. Target
+    /// commands compare ordered selection, Paste compares clipboard, history commands
+    /// compare history revision, and Cancel compares the relevant interaction identity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a changed-facts publication exhausts the checked revision counter.
     pub fn publish(&mut self, config: &NodeFlowConfig, document: &NodeGraphDocument, session: &NodeEditorSession) -> bool {
         let next = OperationFacts::from_owner(config, document, session);
+
         if self.facts == next {
             return false;
         }
+
         let revision = self.revision.checked_add(1).expect("node command revision exhausted");
         let mut changed = false;
+        // Compare subjects per command; changed facts need not revoke every subject.
         for (index, definition) in DEFINITIONS.iter().enumerate() {
             if !self.facts.same_subject(&next, definition.id) {
                 self.subjects[index] = ActionSubject::new(NodeFlowSubject {
@@ -201,35 +226,55 @@ impl NodeFlowActionPublication {
                 changed = true;
             }
         }
+
         self.facts = next;
         if changed {
             self.revision = revision;
         }
+
         changed
     }
 
+    /// Copies the publication revision, advanced only when at least one command subject changed.
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
+    /// Evaluates a request against published facts and an optional supplied subject.
+    ///
+    /// Unknown IDs are `Absent`. A known definition's invalid payload is rejected
+    /// before unpublished or obsolete-subject checks. Otherwise returns the current
+    /// subject with enabled/disabled facts from this publication, without reading a
+    /// new live document or applying the request.
     pub fn evaluate(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
+        // Resolve command vocabulary before checking this known request's payload.
         let Some(index) = DEFINITIONS.iter().position(|definition| definition.id == request.id()) else {
             return ActionClaim::Absent;
         };
+
+        // Invalid payload takes precedence over obsolete-subject rejection.
         if !DEFINITIONS[index].accepts(request) {
             return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
         }
+
+        // Unpublished or mismatched subjects are obsolete.
         if self.facts.document == 0 || subject.is_some_and(|subject| subject != &self.subjects[index]) {
             return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
         }
+
+        // Availability comes from published facts, without a new document borrow.
         let facts = if self.facts.availability(request.id()) {
             ActionFacts::enabled()
         } else {
             ActionFacts::disabled(None)
         };
+
         ActionClaim::present(self.subjects[index].clone(), facts)
     }
 
+    /// Maps published evaluation and the supplied subject to authorization or the existing refusal.
+    ///
+    /// This does not replace current owner publication/revalidation or execute the command.
     pub fn authorize(&self, request: &ActionRequest, subject: &ActionSubject) -> Result<(), ActionRefusal> {
         match self.evaluate(request, Some(subject)) {
             ActionClaim::Absent => Err(ActionRefusal::Absent),
