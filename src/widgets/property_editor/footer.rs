@@ -1,25 +1,6 @@
-// =============================================================================
-// PropertyEditorFooter: Footer widget for PropertyEditor (SPEC-HAL-260A §4.1)
-// =============================================================================
-//
-// Parallel to `tree_view/footer.rs`. Footer is outside the ScrollArea (same
-// scroll domain as the header): subtract `scroll_x` for scrollable columns
-// so the separators paint aligned with the body's columns.
-//
-// PE's footer differs from TreeView's in one respect: when one or more rows
-// are selected, the footer displays a right-aligned "N selected" label per
-// Step 4 §I1. When the selection is empty, the label is omitted and the
-// footer is structural-only (matches TreeView exactly).
-//
-// ## Invariants
-//
-// INV-PE-FOOTER-NO-SELECTION: Footer does not own or participate in row
-//   selection. It reads `core.selection` only.
-// INV-PE-FOOTER-NO-SCROLL: Footer is fixed; it does not scroll vertically.
-// INV-PE-FOOTER-READONLY-STATE: Footer reads `hovered_separator` and
-//   `active_resize_separator` but never mutates shared state.
-//
-// =============================================================================
+// PropertyEditor footer: fixed vertical band, scroll-domain-aware separators,
+// and an optional count of all selected keys. Shared selection and separator
+// state are read here; interaction remains with the facade.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -38,13 +19,11 @@ use crate::{
 
 use super::core::PropertyEditorCore;
 
-/// Footer widget for `PropertyEditor`. Structural completeness widget —
-/// renders column separators aligned with header and body, plus an
-/// optional "N selected" label on the right edge.
+/// Retained footer displaying aligned column separators and an optional selection count.
 ///
-/// Pure visual: `handle_event` returns `false`. PE Outer owns separator
-/// hit-test on the header band; the footer band is not currently part of
-/// the resize hit zone (mirrors TreeView's default behaviour).
+/// The count includes every member of `selected_keys`, including rows outside the
+/// current visible window. This footer is hit-testable but consumes no events;
+/// separator interaction remains with the facade.
 pub struct PropertyEditorFooter {
     id:   WidgetInternalId,
     core: Rc<RefCell<PropertyEditorCore>>,
@@ -60,24 +39,33 @@ impl PropertyEditorFooter {
 }
 
 impl WidgetDowncast for PropertyEditorFooter {
+    /// Exposes this footer for immutable concrete-type downcasting.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this footer for mutable concrete-type downcasting.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for PropertyEditorFooter {
+    /// Returns the footer's stable retained widget identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Fits the supplied maximum width and height directly, without laying out children.
     fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let size = Size::new(constraints.max_width, constraints.max_height);
         LayoutResult::new(size, size)
     }
 
+    /// Paints the footer surface, scroll-aligned separators and the selected-key count.
+    ///
+    /// A nonpositive height emits nothing. The optional right-aligned caption is
+    /// vertically placed using its actual shaped run height.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         if rect.height <= 0.0 {
             return;
@@ -119,6 +107,7 @@ impl Widget for PropertyEditorFooter {
             if is_active || is_hovered {
                 continue;
             }
+
             let visual_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
                 snapped_x + slot.x - scroll_x
             } else {
@@ -140,6 +129,7 @@ impl Widget for PropertyEditorFooter {
             if !is_active && !is_hovered {
                 continue;
             }
+
             let visual_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
                 snapped_x + slot.x - scroll_x
             } else {
@@ -151,10 +141,7 @@ impl Widget for PropertyEditorFooter {
             cx.scene.push_rect(sep_rect, sep_color, chrome_layer, None);
         }
 
-        // ---- Optional "N selected" label ----
-        // Right-aligned inside the footer band. Suppressed when nothing
-        // is selected (matches the TreeView footer's structural-only
-        // appearance in that case).
+        // Count all selected keys; omit the caption for an empty selection.
         if selected_count > 0 {
             let label = format!("{} selected", selected_count);
             let font_size = theme.typography.font_size;
@@ -169,16 +156,17 @@ impl Widget for PropertyEditorFooter {
         cx.scene.end_clip();
     }
 
+    /// Consumes no events; the facade retains separator and column-resize handling.
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        // Pure visual: PE Outer owns separator hit-test on the header
-        // band; footer-band resize-arming is not in I1's scope.
         false
     }
 
+    /// Returns `true`, retaining ordinary hit testing despite consuming no events.
     fn hit_testable(&self) -> bool {
         true
     }
 
+    /// Returns the diagnostic type name `PropertyEditorFooter`.
     fn debug_type_name(&self) -> &'static str {
         "PropertyEditorFooter"
     }

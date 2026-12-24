@@ -1,14 +1,17 @@
-// =============================================================================
-// SPEC-HAL-260A: PropertyEditor
-// =============================================================================
-//
-// Halcyon's composite widget for hierarchical property inspection and
-// editing, governed by SPEC-HAL-260A. Originally developed as
-// `property_editor_v2` alongside the SPEC-HAL-260 implementation; the
-// cutover is complete — v1 is deleted, SPEC-HAL-260 is superseded, and
-// this module is the sole PropertyEditor.
-//
-// Module location and policy: SPEC-HAL-260A §4.2.
+//! Hierarchical property inspection and editing under SPEC-HAL-260A.
+//!
+//! [`PropertyEditor`] owns the header, keyboard navigation and column resize;
+//! [`PropertyEditorBody`] retains row content and editor children, and
+//! [`PropertyEditorFooter`] displays separators and the selection count.
+//!
+//! Ordinary closed composition installs the configured editor with its body in
+//! a ScrollArea and an optional positive-height footer. Direct construction and
+//! part factories remain available; creating a part does not mount or wire it.
+//! Add the Name and value columns explicitly and supply a [`PropertyDataSource`].
+//!
+//! Values and permissions remain with [`CellSource`]; HTS and CMS retain their
+//! topology, geometry and cell-mechanics roles. Direct configuration changes
+//! require the caller's lawful scheduling and invalidation.
 
 pub(crate) mod body;
 pub(crate) mod core;
@@ -17,8 +20,7 @@ pub mod policy;
 pub(crate) mod property_editor;
 pub mod types;
 
-// Re-export the universal cell-access types under PE v2 for ergonomic
-// consumer imports. Sources of truth live in `src/engines/cell_source/`.
+// Reexport the shared cell-access vocabulary; its engine module remains the owner.
 pub use crate::engines::cell_source::{
     AdvanceDirection, Cell, CellSource, EditExitReason, PermissionAction, PermissionQuery, PermissionResult, PropertyValue, RowArchetype,
 };

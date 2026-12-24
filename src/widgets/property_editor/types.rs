@@ -1,99 +1,73 @@
-// =============================================================================
-// SPEC-HAL-260A §5: PropertyEditor Data Model
-// =============================================================================
-//
-// PropertyValue, Cell, the CellSource trait, and the permission gate
-// types (PermissionQuery / PermissionAction / PermissionResult) live in
-// `src/engines/cell_source/mod.rs` — universal cell-access foundation
-// shared across cell-bearing widgets (PropertyEditor, TreeView, future
-// flat data grids, future spreadsheets).
-//
-// This file holds the PE-specific types:
-//   - PropertyNode: tree-structural row metadata (node_id, label, parent
-//     linkage, section flag). NO value — values come from the CellSource
-//     via cell(row_id, column_id).
-//   - PropertyDataSource: extends CellSource with tree topology (nodes()).
-//   - ColumnKind.
+//! PropertyEditor topology metadata and its data-source extension.
+//!
+//! [`PropertyNode`] carries identity, label, parent linkage and kind;
+//! values, editing and permissions remain with [`CellSource`].
+//! [`PropertyDataSource::nodes`] supplies the full caller-owned topology.
+//! A node's kind does not automatically override `CellSource::row_archetype`.
 
 use crate::engines::cell_source::CellSource;
 
-// ----------------------------------------------------------------------------
-// §5.2 PropertyNode + §5.5.1 PropertyNodeKind
-// ----------------------------------------------------------------------------
+// Topology metadata, separate from the source's cell archetype.
 
-/// PE-specific row archetype (SPEC-HAL-260A §5.5.1). Finer-grained than
-/// the core binary `RowArchetype { Data, Band }` — PE distinguishes two
-/// visual band levels (Section and SubSection) that paint with distinct
-/// backgrounds. PE's `PropertyDataSource` impl projects this to the core
-/// `RowArchetype` at the trait boundary: `Section` and `SubSection` both
-/// map to `RowArchetype::Band`; `Data` maps to `RowArchetype::Data`.
+/// PropertyEditor row kind used for its topology-aware focus and presentation.
+///
+/// This metadata does not synthesize `CellSource::row_archetype`: the source must
+/// provide any required band archetype itself, since the trait default is Data.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PropertyNodeKind {
-    /// A property row hosting cells. `CellSource::cell()` returns `Some`
-    /// per Data column when the consumer populates. Cell-mode focus,
-    /// selection, and edit apply.
+    /// A property row whose registered value columns can display cells.
     Data,
-    /// A top-level grouping band. No cells. Paints with
-    /// `list_colors.header_background`. May host a disclosure toggle.
+    /// A grouping band displayed with the section surface and whole-row focus.
     Section,
-    /// A nested grouping band within a Section. No cells. Paints with
-    /// `list_colors.subheader_background`. INV-ARCHETYPE-HIERARCHY
-    /// (§5.5.1): `parent_id` must resolve to a `Section` node — no
-    /// SubSection at root, no SubSection under a Data row, no SubSection
-    /// nested under another SubSection.
+    /// A nested grouping band displayed with the subsection surface.
+    ///
+    /// Its parent must be a `Section`; callers must provide that relationship.
     SubSection,
 }
 
-/// A single property row in the PropertyEditor tree.
+/// Owned topology metadata for one property row, separate from its cell values.
 ///
-/// Tree-structural metadata ONLY — identity, label, parent linkage, row
-/// archetype. Cell values are NOT carried by PropertyNode; they come from
-/// the `CellSource` via `cell(row_id, column_id)` (see
-/// `src/engines/cell_source/mod.rs`).
+/// Supply unique IDs in preorder, with each parent preceding its descendants and
+/// a Section parent for every SubSection. Existing debug checks enforce parts of
+/// this contract; constructing this value performs no validation.
 pub struct PropertyNode {
-    /// Stable identifier. Maps 1:1 to HTS NodeMeta.node_id.
+    /// Stable row identity copied into HTS topology and used for source cell access.
     pub node_id:   u64,
-    /// Display name shown in the tree column.
+    /// Display label for the row's tree or band caption.
     pub label:     String,
-    /// Parent node_id (None for root-level properties).
+    /// Parent row identity, or `None` for a root; the parent must precede the child.
     pub parent_id: Option<u64>,
-    /// Row archetype (SPEC-HAL-260A §5.5.1). Governs paint, hit-test,
-    /// focus, navigation, selection, and edit behavior. PE's
-    /// `PropertyDataSource` impl projects this to the core `RowArchetype`
-    /// (`{Data, Band}`) at the `CellSource::row_archetype` trait boundary.
+    /// PropertyEditor row kind; does not automatically change the source's cell archetype.
     pub kind:      PropertyNodeKind,
 }
 
-// ----------------------------------------------------------------------------
-// §5.3 PropertyDataSource trait
-// ----------------------------------------------------------------------------
+// The property source supplies topology in addition to shared cell access.
 
-/// Data source for PropertyEditor.
+/// Cell access extended with the complete PropertyEditor topology.
 ///
-/// Extends `CellSource` (universal cell access — `cell()`, `commit_cell()`,
-/// `validate()`, `revision()`, `permission_check()`) with PE-specific
-/// tree topology (`nodes()`).
+/// Values, validation, commits, revisions and permissions use the inherited
+/// [`CellSource`] contract. The editor retains the supplied shared source;
+/// it does not install an automatic revision observer.
 pub trait PropertyDataSource: CellSource {
-    /// Return the full property tree (rows as PropertyNode topology). Cell
-    /// values come separately via `CellSource::cell()`.
+    /// Returns the full node list in preorder with stable unique identities and valid
+    /// parent/kind relationships.
+    ///
+    /// The editor reads it during explicit topology rebuilds, including
+    /// `PropertyEditor::set_data_source`; cell values are fetched separately through
+    /// `CellSource::cell`.
     fn nodes(&self) -> Vec<PropertyNode>;
 }
 
-// ----------------------------------------------------------------------------
-// §5.4 ColumnKind
-// ----------------------------------------------------------------------------
+// Registered column roles used by navigation and cell presentation.
 
-/// Column classification for cell-mode addressing and editability rules.
+/// Registered column role for PropertyEditor addressing, focus and presentation.
 ///
-/// `#[non_exhaustive]` per SPEC-HAL-260A §5.4: future widening (e.g.,
-/// `Indicator`, `Action`, `Name`) must not break trait users.
+/// This enum is non-exhaustive; downstream matches must retain a fallback arm.
 #[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ColumnKind {
-    /// Holds property values; subject to per-cell editability.
+    /// Value-bearing column addressed through cell access and per-cell editability.
     Data,
-    /// Structural or informational (tree label, future Indicator / Action
-    /// columns). Not editable. May render disclosure toggles. May be a
-    /// cursor target on Section rows.
+    /// Structural column, such as the tree label, without a value editor.
     NonData,
 }

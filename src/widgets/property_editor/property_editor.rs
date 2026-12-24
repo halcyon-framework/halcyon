@@ -1,18 +1,7 @@
-// =============================================================================
-// SPEC-HAL-260A §4.1 / §8.2: PropertyEditor (outer composite)
-// =============================================================================
-//
-// Outer widget for PE v2. Owns `PropertyEditorCore` via `Rc<RefCell<...>>`
-// (§8.3), composes the body inside a ScrollArea (typically wrapped by the
-// consumer or a future I-phase helper), and (in subsequent O-phase tasks)
-// will paint the header, route keyboard events, and handle column resize.
-// Mirrors `TreeView`'s structural pattern.
-//
-// O1 scope: skeleton — constructor with default Name + Value columns,
-// `create_body_widget`, minimal Widget impl that resolves column geometry
-// once at composite level and positions a single body child below a
-// reserved header strip. Header paint, keyboard handling, column resize,
-// and any filter/footer come in O2/O3/O4.
+// PropertyEditor facade under SPEC-HAL-260A: shared-core construction,
+// column registration, header paint, keyboard navigation and column resize.
+// Closed composition installs its ScrollArea/body and optional footer;
+// direct part construction remains available without automatic mounting.
 
 use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -48,31 +37,18 @@ use super::{
     types::{ColumnKind, PropertyDataSource},
 };
 
-/// Default row height for PE rows (pixels). Matches the old PE baseline.
+// Default row height in local layout units.
 const DEFAULT_ROW_HEIGHT: f32 = 24.0;
 
-/// Reserved height for the header strip (pixels). O2 paints the header
-/// background, column titles, and column separators into this region.
+// Height reserved for the facade-painted header strip.
 const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
 
-/// Hit-test slop for column separator detection (pixels, each side).
-/// Mirrors `tree_view::SEPARATOR_HIT_HALF_WIDTH` at tree_view.rs:127.
+// Separator hit tolerance on either side of the current column edge.
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
-/// Column resize state machine. Mirrors TreeView's `ResizeState`
-/// (tree_view.rs:133–145). States: `Idle → Armed → Dragging → Idle`.
-///
-/// - `Armed`: PointerDown landed on a separator. `start_x` and
-///   `initial_width` are captured; no drag has started yet.
-/// - `Dragging`: first PointerMove after Arm transitions here, the
-///   pointer is captured by PE Outer, and subsequent Moves stream
-///   width updates to HTS until PointerUp.
-///
-/// SPEC §10.5 forbids PE Escape handling; consequently there is no
-/// `cancel_resize` path that rolls back to `initial_width` — the
-/// `initial_width` field is kept for shape parity with TreeView but is
-/// unread today. (If a future SPEC amendment ever permits PE-side
-/// Escape, the rollback restores trivially.)
+// Pointer resize states retain their starting width. The first move from Armed
+// takes capture; Dragging streams widths through HTS. No rollback or blur cleanup
+// is implemented here.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ResizeState {
     Idle,
@@ -94,23 +70,22 @@ impl Default for ResizeState {
     }
 }
 
-/// Compute scroll target to reveal the currently focused row.
-///
-/// Sets `core.requested_scroll_y` if the focused row is outside the
-/// viewport. No-op if no row is focused, row height is zero, or the
-/// focused node is no longer in the sorted enumeration. Direct port of
-/// TreeView's `request_scroll_to_focus` at `tree_view.rs:51-72`.
+// Queue a vertical reveal for the focused row using current HTS geometry.
+// No focus, nonpositive row height or a missing current row leaves the request unchanged.
 fn request_scroll_to_focus(core: &mut PropertyEditorCore) {
     let Some(focus_id) = core.selection.focus_key else {
         return;
     };
+
     let rh = core.cms.hts().row_height();
     if rh <= 0.0 {
         return;
     }
+
     let Some(sorted_index) = core.cms.hts().index_of(focus_id) else {
         return;
     };
+
     let row_top = sorted_index as f32 * rh;
     let row_bottom = row_top + rh;
     // SPEC-PM-017: f32 shim — PE rung.
@@ -124,21 +99,14 @@ fn request_scroll_to_focus(core: &mut PropertyEditorCore) {
     }
 }
 
-/// O3b helper. Compute the next/previous column from `focused_column`
-/// in slot order. Direction is `+1` (Right / next) or `-1` (Left /
-/// previous). Returns `None` when there is no target — empty slot
-/// list, or already at the edge in the requested direction (no wrap
-/// per SPEC §10.2).
-///
-/// First press with `focused_column = None`: Right starts at the
-/// first slot, Left starts at the last slot. Slot order is the
-/// visual order from HTS column layout (pinned-left, then
-/// scrollable, then pinned-right).
+// Choose an adjacent display slot without wrapping. With no current column,
+// positive direction chooses the first slot and negative direction the last.
 fn next_column(core: &PropertyEditorCore, direction: i32) -> Option<ColumnId> {
     let slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
     if slots.is_empty() {
         return None;
     }
+
     let current_idx = core.cms.focus().col_id().and_then(|c| slots.iter().position(|s| s.column_id == c));
     let target_idx = match (current_idx, direction) {
         (None, d) if d > 0 => Some(0),
@@ -147,76 +115,58 @@ fn next_column(core: &PropertyEditorCore, direction: i32) -> Option<ColumnId> {
         (Some(i), d) if d < 0 && i > 0 => Some(i - 1),
         _ => None,
     };
+
     target_idx.map(|i| slots[i].column_id)
 }
 
-/// SPEC-HAL-260A §4.1: outer composite widget. Owns the shared
-/// `PropertyEditorCore` and composes the body below a reserved header
-/// strip.
+/// Composite hierarchical property editor with explicit columns and a shared data source.
 ///
-/// Mirrors `TreeView`'s structural pattern: the outer holds the core,
-/// `PropertyEditorBody` is a separate widget added as a child (typically
-/// inside a `ScrollArea` between this PE and the body, set up by the
-/// consumer).
+/// The facade owns configuration, header paint, keyboard navigation and column
+/// resize. HTS retains topology/geometry, CMS retains cell mechanics, and the
+/// source retains values and permission decisions.
+///
+/// Ordinary closed composition installs the original configured facade with one
+/// ScrollArea/body and an optional positive-height footer. Direct part factories
+/// remain available; they do not mount or wire returned widgets. Configuration
+/// methods do not themselves invalidate a WidgetTree.
 pub struct PropertyEditor {
-    id:            WidgetInternalId,
-    core:          Rc<RefCell<PropertyEditorCore>>,
-    /// SPEC-HAL-337 §2: who constructed the topology this widget projects.
-    ownership:     HtsOwnership,
-    /// Reserved height for the header strip. O2 paints into this region.
+    // Stable identity, shared state and the origin of the supplied HTS.
+    id:        WidgetInternalId,
+    core:      Rc<RefCell<PropertyEditorCore>>,
+    ownership: HtsOwnership,
+
+    // Allocation cache and current pointer-resize state.
     header_height: f32,
-    /// Cached body height from the last layout pass. Used by row-axis
-    /// keyboard handling (PageUp/PageDown page size).
     body_height:   f32,
-    /// O4: column resize state machine. `Idle` between drags; `Armed`
-    /// from PointerDown on a separator until first PointerMove;
-    /// `Dragging` while the pointer is captured streaming width
-    /// updates. See `ResizeState` doc above.
     resize_state:  ResizeState,
-    /// I1: reserved height for the optional footer strip. `0.0` (the
-    /// default) means no footer; the second child slot is ignored by
-    /// layout. Set via `set_footer_height` before `create_footer_widget`.
+
+    // Raw footer allocation and its one-shot part-creation guard.
     footer_height: f32,
-    /// I1: guard against double-creation of the footer child. Mirrors
-    /// `tree_view::TreeView::footer_taken`.
     footer_taken:  bool,
 }
 
 impl PropertyEditor {
-    /// Create a new, empty PropertyEditor (no columns, no data source).
+    /// Creates an empty editor with fresh HTS, 24-unit rows and Multi selection.
     ///
-    /// PE is configured via the builders per SPEC-HAL-260A §7.2:
-    /// - `add_name_column(title)` — register the Name / tree column
-    ///   (`ColumnKind::NonData`). Required exactly once before PE is
-    ///   mounted for meaningful rendering. Calling it more than once is
-    ///   a programming error (debug panic).
-    /// - `add_value_column(title)` — register zero or more value columns
-    ///   (`ColumnKind::Data`).
-    /// - `set_data_source(source)` — register a `PropertyDataSource`.
-    /// - `with_policy(policy)` — install a non-default interaction policy
-    ///   (consuming chained builder).
-    ///
-    /// Body's layout / paint degrade to empty rendering for the tree-column
-    /// slot when `name_column_id` is `None` (consumer hasn't called
-    /// `add_name_column` yet); no panic.
+    /// No Name or value column, data source, body or footer is created implicitly.
+    /// The header starts at 24 units, the footer at zero, and CMS receives the default
+    /// cell-editor factory. Register columns and a source before meaningful rendering.
     pub fn new() -> Self {
         let hts: SharedHts = Rc::new(RefCell::new(HierarchicalTabularSubstrate::new()));
         hts.borrow_mut().set_row_height(DEFAULT_ROW_HEIGHT);
         Self::with_handle(hts, HtsOwnership::Internal)
     }
 
-    /// Create a PropertyEditor projecting an injected shared topology
-    /// substrate (SPEC-HAL-337 §2: `HtsOwnership::External`). Exactly one
-    /// substrate instance exists per topology (INV-337-O1): the given
-    /// handle is threaded into the CMS unchanged. The injected substrate's
-    /// configuration (row height, columns, data) is not modified — only
-    /// the CMS attaches and PE's editor factory is installed.
+    /// Retains the supplied shared HTS and records external construction ownership.
+    ///
+    /// Existing substrate rows, columns and geometry remain supplied by that handle;
+    /// PropertyEditor-local registered-column metadata starts empty. Ownership records
+    /// the construction origin and does not make the handle read-only.
     pub fn with_hts(hts: SharedHts) -> Self {
         Self::with_handle(hts, HtsOwnership::External)
     }
 
-    /// Shared constructor body — one code shape, no dual paths
-    /// (SPEC-HAL-337 §2).
+    // Attach the shared HTS and editor factory, then initialize the facade's independent local state.
     fn with_handle(hts: SharedHts, ownership: HtsOwnership) -> Self {
         let mut cms = CellMechanicsSubstrate::new(hts);
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
@@ -278,36 +228,30 @@ impl PropertyEditor {
         }
     }
 
-    // =========================================================================
-    // O1: Builder API (SPEC-HAL-260A §7.2 / §8.2)
-    // =========================================================================
+    // Explicit configuration; callers retain lawful scheduling and invalidation.
 
-    /// Install a `PropertyEditorPolicy` at construction time (consuming
-    /// builder).
+    /// Replaces the stored interaction policy and returns this editor.
     ///
-    /// Chains with `PropertyEditor::new()`:
+    /// The current consumers read its two Tab-boundary fields; other preferences
+    /// remain stored values. This builder does not reconfigure an active session.
+    ///
     /// ```ignore
     /// let pe = PropertyEditor::new().with_policy(my_policy);
     /// ```
-    ///
-    /// Policy fields cover tab traversal, cursor behavior, wrap policy,
-    /// edit triggers, blur disposition, and other configuration knobs
-    /// per SPEC-HAL-260A §11. Default policy is installed by `new()`;
-    /// this builder replaces it.
-    ///
-    /// SPEC-HAL-260A §8.2 ownership: `policy` is written by Outer (builder
-    /// API). This is the builder entry point.
     pub fn with_policy(self, policy: PropertyEditorPolicy) -> Self {
         self.core.borrow_mut().policy = policy;
         self
     }
 
-    /// Clone of the shared topology handle (SPEC-HAL-337 §2).
+    /// Clones the current shared HTS handle without copying topology.
+    ///
+    /// Release any incompatible borrowed state before mutation or framework work;
+    /// direct substrate changes retain the caller's scheduling responsibilities.
     pub fn hts_handle(&self) -> SharedHts {
         self.core.borrow().cms.hts_handle()
     }
 
-    /// Who constructed the topology this widget projects (SPEC-HAL-337 §2).
+    /// Reports whether construction created HTS internally or retained a supplied handle.
     pub fn ownership(&self) -> HtsOwnership {
         self.ownership
     }
@@ -321,69 +265,37 @@ impl PropertyEditor {
         self.core.borrow_mut().dispatch_intent(intent)
     }
 
-    /// Register the Name column (also the tree column).
+    /// Registers the Name/tree column with preferred width 200 and minimum width 100.
     ///
-    /// Constructs a `ColumnKind::NonData` column with PE-default geometry
-    /// (preferred 200px, min 100px) and forwards to
-    /// `HierarchicalTabularSubstrate::add_column` (SPEC-HAL-165 INV-1 /
-    /// INV-3). Sets both `name_column_id` and `tree_column_id` to
-    /// `Some(id)`; registers PE-side metadata (`column_kinds`,
-    /// `column_titles`).
+    /// Stores its title, `NonData` kind and tree-column identity, returning the allocated
+    /// column ID. Call once during configuration; this method does not invalidate a tree.
     ///
-    /// Returns the allocated `ColumnId`.
+    /// # Panics
     ///
-    /// SPEC-HAL-260A §7.2: calling `add_name_column` more than once is a
-    /// programming error (debug panic). The Name column is the tree
-    /// column; PE supports exactly one tree column per §7.1.
+    /// Debug builds assert if a Name column was already registered.
     pub fn add_name_column(&mut self, title: impl Into<String>) -> ColumnId {
         let mut core = self.core.borrow_mut();
         debug_assert!(core.name_column_id.is_none(), "add_name_column called more than once (SPEC-HAL-260A §7.2)");
+
         let column = Column::new(200.0).with_min_width(100.0);
         let column_id = core.cms.hts_mut().add_column(column);
         core.column_kinds.insert(column_id, ColumnKind::NonData);
         core.column_titles.insert(column_id, title.into());
         core.name_column_id = Some(column_id);
         core.tree_column_id = Some(column_id);
+
         column_id
     }
 
-    /// Append a value column to PE.
+    /// Appends a value column with preferred width 200 and minimum width 80.
     ///
-    /// Appends a `ColumnKind::Data` column. The **first** value column
-    /// registered gets PE-default elastic geometry (preferred 200px, min
-    /// 80px, flex 1.0); **subsequent** value columns get fixed geometry
-    /// (preferred 200px, min 80px). This honors SPEC-HAL-180
-    /// INV-COL-ELASTIC-1 (at most one elastic column per layout, scoped
-    /// to scrollable). The first-elastic convention matches Unity
-    /// Inspector / VS Properties / typical desktop property panels: the
-    /// primary value column fills remaining horizontal space, auxiliary
-    /// value columns are fixed-width.
-    ///
-    /// Forwards to the substrate
-    /// `HierarchicalTabularSubstrate::add_column` mutator (SPEC-HAL-165
-    /// INV-1 / INV-3) which owns the column model. Updates PE-side
-    /// per-column metadata (`column_kinds`, `column_titles`,
-    /// `value_column_ids`) per SPEC-HAL-260A §8.1 / §8.2.
-    ///
-    /// Returns the `ColumnId` allocated for the new column. Consumers
-    /// store this to address cells in the column via
-    /// `CellSource::cell(row_id, column_id)` and to apply per-cell
-    /// editability via `Cell.editable`.
-    ///
-    /// Multiple calls append additional columns; columns appear in call
-    /// order after the default Name + default Value pair created by
-    /// `new()`.
-    ///
-    /// SPEC-HAL-260A §7.2: builder signature
-    /// `add_value_column(&mut self, title: impl Into<String>) -> ColumnId`.
+    /// The first value column registered by this editor receives flex 1; later values
+    /// start fixed. Stores its title and `Data` kind and returns the column ID used for
+    /// cell access. No default Name/Value pair precedes these explicit registrations.
     pub fn add_value_column(&mut self, title: impl Into<String>) -> ColumnId {
         let mut core = self.core.borrow_mut();
 
-        // SPEC-HAL-180 INV-COL-ELASTIC-1: at most one elastic column per
-        // layout. The first value column registered becomes the elastic
-        // one (matches the conventional PE shape: primary value column
-        // fills remaining horizontal space, auxiliary value columns are
-        // fixed-width). Subsequent value columns get fixed geometry.
+        // The first locally registered value column gets the existing elastic default.
         let is_first_value_column = core.value_column_ids.is_empty();
         let mut column = Column::new(200.0).with_min_width(80.0);
         if is_first_value_column {
@@ -394,30 +306,15 @@ impl PropertyEditor {
         core.column_kinds.insert(column_id, ColumnKind::Data);
         core.column_titles.insert(column_id, title.into());
         core.value_column_ids.push(column_id);
+
         column_id
     }
 
-    /// Override the default elastic-column convention, marking
-    /// `column_id` as the layout's elastic column.
+    /// Moves the elastic preference among columns registered through this editor.
     ///
-    /// `add_value_column` registers the first value column with
-    /// `flex = 1.0` and subsequent columns with no flex, per
-    /// SPEC-HAL-260A §7.2's default convention (primary value
-    /// column absorbs remaining width). For compositions where a
-    /// non-primary column should absorb the leftover instead — e.g.
-    /// a wide free-text Notes column following narrow Value /
-    /// Default columns — call this method after registration with
-    /// the desired column's ID.
-    ///
-    /// SPEC-HAL-180 INV-COL-ELASTIC-1 (at most one elastic column
-    /// per layout) is preserved: this method clears flex on every
-    /// PE-registered column (name column + every value column),
-    /// then sets `flex = 1.0` on the target. The end state has
-    /// exactly one elastic column — the target.
-    ///
-    /// `column_id` must be a column previously registered via
-    /// `add_name_column` or `add_value_column`. Returns `true` on
-    /// success, `false` if the ID is not registered to this PE.
+    /// Returns `false` for an ID outside its Name/value registrations. Otherwise clears
+    /// flex on those registered IDs, sets the target to flex 1 and returns `true`.
+    /// Unrelated columns in an externally supplied HTS are not normalized by this call.
     pub fn set_column_elastic(&mut self, column_id: ColumnId) -> bool {
         let core = self.core.borrow_mut();
 
@@ -437,28 +334,12 @@ impl PropertyEditor {
         true
     }
 
-    /// Register a `PropertyDataSource` and rebuild the HTS topology
-    /// from it.
+    /// Retains the exact shared source and immediately rebuilds topology from its nodes.
     ///
-    /// Stores the data source in `core.data_source`, then calls
-    /// `rebuild_hts_data` to convert `data_source.nodes()` into
-    /// `NodeMeta` topology and push to HTS via `hts.set_tree_data`.
-    /// Updates `core.property_nodes` (the keyed `PropertyNode` map
-    /// per SPEC-HAL-260A §8.1) and caches `core.data_revision`.
-    ///
-    /// Calling `set_data_source` while an edit session is active is a
-    /// programming pattern that may leave the edit session referencing
-    /// stale node / column IDs. PE does not clear `edit_session` here;
-    /// the reducer and mounting code (§6) observe stale IDs as transient
-    /// per INV-DLS-1's read-back-after-revision-bump pattern. Consumers
-    /// who swap data sources at runtime should commit or cancel any
-    /// active edit first.
-    ///
-    /// SPEC-HAL-260A §8.2 ownership: `data_source` written by Outer
-    /// (`set_data_source`); `property_nodes` and `data_revision` written
-    /// by Outer (`rebuild_hts_data` after `revision()` change). This is
-    /// the initial-load path; runtime revision-change detection in PE
-    /// Outer's layout pass is a separate concern (next task).
+    /// CMS receives the same underlying source through its `CellSource` interface.
+    /// The editor records the source revision during this explicit rebuild; it does not
+    /// install a revision watcher or reset an active edit session. End any edit before
+    /// replacing a source whose identities may differ.
     pub fn set_data_source(&mut self, source: Rc<RefCell<dyn PropertyDataSource>>) {
         let mut core = self.core.borrow_mut();
         // Trait upcast `dyn PropertyDataSource` → `dyn CellSource`. Same
@@ -470,33 +351,14 @@ impl PropertyEditor {
         core.rebuild_hts_data();
     }
 
-    // =========================================================================
-    // O4: column resize internals (SPEC-HAL-260A §8.2 / §11.2)
-    // =========================================================================
+    // Current separator hit testing and resize state transitions.
 
-    /// Hit-test header separators against a viewport-local X coordinate.
-    /// Returns the column whose right-edge separator is within
-    /// `SEPARATOR_HIT_HALF_WIDTH` of `local_x`. Skips the rightmost
-    /// column (no separator after it). Direct port of
-    /// `TreeView::hit_test_separator` (tree_view.rs:352–377).
-    ///
-    /// Uses `try_column_layout()` (non-panicking) because geometry may
-    /// not be resolved during event dispatch — same reason TreeView's
-    /// event-path code does (line 358).
-    ///
-    /// Scrollable-domain slots are tested in content-local space
-    /// (`local_x + scroll_x`) to keep hit-bands aligned with their
-    /// painted positions after horizontal scroll.
+    // Find a current separator near viewport-local X, excluding the final edge and
+    // body band rows. Unresolved geometry returns None; footer space is not excluded.
     fn hit_test_separator(&self, local_x: f32, local_y: f32) -> Option<ColumnId> {
         let core = self.core.borrow();
 
-        // SPEC §10.2 / §14.3 symmetry: hit-test skips separators over
-        // section rows so column-resize agrees with paint geometry.
-        // Header strip (local_y < header_height) is always allowed —
-        // sections live in the body only. The predicate derives on
-        // demand from `hts` + `is_section_row` via
-        // `core.is_section_at_body_y`; no stored intermediate, no
-        // paint/hit-test synchronization to drift.
+        // Body band rows suppress resize hits; the header strip remains eligible.
         if local_y >= self.header_height {
             // SPEC-PM-017: f32 shim — PE rung.
             let scroll_y = core.cms.hts().scroll_offset() as f32;
@@ -521,36 +383,22 @@ impl PropertyEditor {
                 return Some(slot.column_id);
             }
         }
+
         None
     }
 
-    /// Resolve a column's current width via the HTS geometry view.
-    /// Returns None if geometry is unresolved this evaluation (e.g.
-    /// pre-first-layout) or the column id is not registered. Mirrors
-    /// `TreeView::get_column_width` (tree_view.rs:408–414).
+    // Read the current resolved width, or None before resolution or for an absent column.
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
         let core = self.core.borrow();
         core.cms.hts().try_column_layout()?.get(column_id).map(|s| s.width)
     }
 
-    /// Apply a user-initiated column resize via HTS.
-    ///
-    /// Routes through `HierarchicalTabularSubstrate::commit_user_resize`, the
-    /// substrate authority for user-initiated resize gestures. The substrate
-    /// applies SPEC-HAL-165 / SPEC-HAL-169 INVARIANT-5 (clamp, INV-RESIZE-
-    /// CLEARS-ELASTIC, set preferred_width); PE proposes the width only.
-    ///
-    /// `set_column_width` (the raw programmatic setter) is NOT called here —
-    /// that path is for programmatic configuration that must not override
-    /// elastic behavior.
+    // Propose a user width through HTS's resize owner, retaining its clamp/flex/preference rules.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
         self.core.borrow_mut().cms.hts_mut().commit_user_resize(column_id, width);
     }
 
-    /// Commit current resize state: width sticks, all transient
-    /// affordance flags clear. Called from PointerUp (both Armed and
-    /// Dragging paths). Mirrors `TreeView::finalize_resize`
-    /// (tree_view.rs:425–430).
+    // Keep the current width and clear the facade's transient separator/resize state.
     fn finalize_resize(&mut self) {
         self.resize_state = ResizeState::Idle;
         let mut core = self.core.borrow_mut();
@@ -566,9 +414,11 @@ impl PropertyEditor {
         }
     }
 
-    /// I1: set the footer height. `0.0` (default) disables the footer
-    /// band; layout will not reserve space for it and any second child
-    /// is ignored. Mirrors `TreeView::set_footer_height`.
+    /// Stores the raw footer height without validation, clamping or invalidation.
+    ///
+    /// Only a positive value enables layout of a second child. The stored value still
+    /// participates in body-height subtraction, including negative or nonfinite values;
+    /// zero is the default.
     pub fn set_footer_height(&mut self, h: f32) {
         self.footer_height = h;
     }
@@ -577,54 +427,61 @@ impl PropertyEditor {
         self.footer_height > 0.0
     }
 
-    /// I1: create the footer widget (`PropertyEditorFooter`).
+    /// Creates a footer sharing this editor's core without mounting it.
     ///
-    /// Call this before adding PE to the widget tree. Add the returned
-    /// footer as the second child of `PropertyEditor` (after the
-    /// `ScrollArea` body child). Mirrors `TreeView::create_footer_widget`.
+    /// Ordinary composition already creates this part when the configured height is
+    /// positive. Direct assembly places it after the ScrollArea/body child.
     ///
-    /// Panics if called more than once.
+    /// # Panics
+    ///
+    /// Panics if a footer has already been created for this editor.
     pub fn create_footer_widget(&mut self) -> PropertyEditorFooter {
         assert!(!self.footer_taken, "create_footer_widget() called more than once");
         self.footer_taken = true;
         PropertyEditorFooter::new(self.core.clone())
     }
 
-    /// Create the body content widget (`PropertyEditorBody`).
+    /// Creates a row-content body sharing this editor's core without mounting or wiring it.
     ///
-    /// Call this before adding PE to the widget tree. Add the returned
-    /// body as the content of a `ScrollArea`, then add the `ScrollArea`
-    /// as a child of this PropertyEditor. Mirrors
-    /// `TreeView::create_body_widget`.
+    /// Ordinary composition already supplies the body and its ScrollArea. With direct
+    /// assembly, place the body in the editor's ScrollArea and retain the facade as the
+    /// header/keyboard/resize owner.
     pub fn create_body_widget(&self) -> PropertyEditorBody {
         PropertyEditorBody::new(self.core.clone())
     }
 }
 
 impl Default for PropertyEditor {
+    /// Creates the same empty, explicitly configured editor as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Widget for PropertyEditor {
+    /// Drains queued stable expansion targets into HTS before the next layout.
+    ///
+    /// An empty queue is a no-op. This hook does not observe source revisions or
+    /// automatically rebuild topology after a source write.
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
-        // SPEC-HAL-337 §4.1 / INV-337-M1: the per-frame application hook.
-        // Tree(ToggleExpand) dispatches enqueued identity-resolved node
-        // ids during event routing; apply them here so this frame's
-        // layout sees the new topology. No choreography — the synchronous
-        // arm this replaces performed none (focus reconciliation in PE is
-        // owned by the selection path).
+        // Event routing queued stable IDs; apply them before Layout observes topology.
         let mut core = self.core.borrow_mut();
         if core.pending_topology_toggles.is_empty() {
             return;
         }
+
         let ids = std::mem::take(&mut core.pending_topology_toggles);
         for node_id in ids {
             core.cms.hts_mut().toggle_by_id(node_id);
         }
     }
 
+    /// Prepares CMS column geometry and places the body and optional footer.
+    ///
+    /// The header uses 24 units; body height is the supplied maximum height minus the
+    /// header and raw footer height, clamped at zero. Child zero receives that body
+    /// allocation; a positive footer height enables child one. Returns the supplied
+    /// maximum size without adding a finite-value fallback.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[crate::core::widget_tree::NodeId]) -> LayoutResult {
         let w = constraints.max_width;
         let h = constraints.max_height;
@@ -633,28 +490,18 @@ impl Widget for PropertyEditor {
         let body_h = (h - header_h - footer_h).max(0.0);
         self.body_height = body_h;
 
-        // Resolve column geometry once at composite level — before any
-        // child layout. Body is a pure consumer of resolved geometry
-        // (mirrors TreeView at tree_view.rs:805). CMS owns the
-        // content-width measurement cache (SPEC-HAL-180) and the HTS
-        // resolve call; prepare_layout consolidates both into a single
-        // call gated on data-revision / scale changes.
+        // Prepare the shared width/column geometry before laying out any body children.
         let sf = self.core.borrow().scale_factor;
         self.core.borrow_mut().cms.prepare_layout(cx, w, sf);
 
-        // Child 0 — body (typically a consumer-wrapped ScrollArea + Body).
-        // Header is painted by PE Outer at the top strip.
+        // Child zero is the ordinary ScrollArea/body; the facade paints the header.
         if !children.is_empty() {
             let c = Constraints::new(w, w, body_h, body_h);
             cx.layout_child(children[0], c);
             cx.set_child_rect(children[0], RectF::new(0.0, header_h, w, body_h));
         }
 
-        // I1: child 1 — optional footer (`PropertyEditorFooter`). Laid
-        // out below the body band when both (a) `footer_height > 0` and
-        // (b) a second child is present. When `footer_height == 0` any
-        // second child is left un-laid-out, matching the "no footer"
-        // contract of `set_footer_height(0.0)`.
+        // Only a positive stored height enables the second child; retain raw allocation math.
         if self.has_footer_band() && children.len() >= 2 {
             let c = Constraints::new(w, w, footer_h, footer_h);
             cx.layout_child(children[1], c);
@@ -665,21 +512,16 @@ impl Widget for PropertyEditor {
         LayoutResult::new(size, size)
     }
 
+    /// Publishes the current scene scale for later layout and paints the header strip.
+    ///
+    /// Titles use per-slot clipping and baseline placement; separator cues reflect
+    /// current hover/resize state and horizontal scroll domain. Descendants paint
+    /// their own body, editors and footer through ordinary traversal.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[crate::core::widget_tree::NodeId]) {
-        // SPEC-HAL-260A §14.5: header paint — background fill, column
-        // titles (vertically centered, per-slot clipped), column
-        // separators (1px subtle / 2px hover / 2px focus-colored
-        // active), and a 1px header bottom border. Body and any other
-        // children paint themselves via framework tree traversal; this
-        // method owns only the header strip. Mirror of TreeView at
-        // `tree_view.rs:828-936`.
         let theme = cx.theme;
         let header_h = self.header_height;
 
-        // Sync `scale_factor` from paint context. The next layout pass
-        // uses it for column geometry resolution. RefCell interior
-        // mutability does not violate `&self` — state lives behind
-        // Rc<RefCell>, not as widget-owned mutable state.
+        // Store DPR for the next CMS geometry preparation.
         self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
 
         // Header background — full strip width.
@@ -707,11 +549,7 @@ impl Widget for PropertyEditor {
         drop(core);
 
         let font_size = theme.typography.font_size;
-        // SPEC-HAL-260A §14.5: header titles align with data column text
-        // inset so each column reads as a vertical strip with one
-        // consistent left edge. Body B3b uses `text_field.padding_x`
-        // (matches editor children); header mirrors. See body.rs:910
-        // comment for rationale.
+        // Match value-editor horizontal text insets.
         let text_padding = theme.geometry.text_field.padding_x;
         let title_style = theme.data_view_title_style();
         let header_text_color = if title_style.is_some() {
@@ -769,11 +607,7 @@ impl Widget for PropertyEditor {
 
             cx.scene.end_clip();
 
-            // Column separator (skip after last column). Width / color
-            // vary with hover/active state — O4 mutates
-            // `hovered_separator` / `active_resize_separator` from
-            // pointer events; for now both are None and all separators
-            // paint at 1px default.
+            // Current pointer state selects separator width and color; omit the final edge.
             if i < slot_count - 1 {
                 let is_active = active_sep == Some(slot.column_id);
                 let is_hovered = hovered_sep == Some(slot.column_id);
@@ -798,43 +632,36 @@ impl Widget for PropertyEditor {
             .push_rect(RectF::new(rect.x, border_y, rect.width, 1.0), separator_color, LAYER_CONTENT + 1, None);
     }
 
+    /// Routes the existing column-resize and Target KeyDown navigation paths.
+    ///
+    /// Resize phases depend on the current state; Armed Move has no phase filter,
+    /// while Dragging uses Target/Capture. Keyboard input handles row/column movement,
+    /// Tab, activation and selection with its existing modifier/repeat behavior.
+    /// Escape remains outside this handler.
+    ///
+    /// A handled result reports input consumption, not permission approval or a
+    /// successful domain mutation. Framework focus and capture remain externally owned.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // -----------------------------------------------------------------
-        // O4: column resize (SPEC-HAL-260A §8.2 / §11.2).
-        //
-        // Mirrors `TreeView::handle_event`'s pointer block
-        // (tree_view.rs:972–1043 Move; 1048–1109 Down; 1114–1136 Up).
-        //
-        // Phase discipline (INV-SEPARATOR-HITTEST-EXCLUDES-SCROLLBAR):
-        //   - Move(Idle), Down, Up(Armed) accept Target + Bubble only.
-        //     Capture-phase routing in those states is reserved for
-        //     ScrollArea horizontal-scrollbar overlay hits.
-        //   - Move(Dragging) and Up(Dragging) accept Target + Capture
-        //     because the captured pointer routes through Capture once
-        //     the drag transition has taken capture.
-        //
-        // SPEC §10.5 forbids PE-side Escape handling: no drag-cancel
-        // on Escape. If a drag is in flight when the framework releases
-        // the pointer (e.g. capture revoked), the next PointerUp from
-        // Idle just no-ops; state will reset on a subsequent
-        // PointerDown / Up cycle. Acceptable for the conformant path.
-        // -----------------------------------------------------------------
+        // Resize admission is branch-specific: Idle/Down/Armed Up use Target/Bubble,
+        // Dragging Move/Up use Target/Capture, and Armed Move has no phase gate.
+        // This handler does not roll back widths on Escape or clean resize state on blur.
         if let Event::Pointer(pe) = event {
             match pe.kind {
-                // ----------------------------------------------------
-                // Move
-                // ----------------------------------------------------
+                // Pointer motion: hover, first captured delta, or continued resize.
                 PointerEventKind::Move => match self.resize_state {
                     ResizeState::Idle => {
                         if phase != EventPhase::Target && phase != EventPhase::Bubble {
                             return false;
                         }
+
                         if cx.has_pointer_capture() {
                             return false;
                         }
+
                         let Some(rect) = cx.widget_global_rect() else {
                             return false;
                         };
+
                         let local_x = pe.global_pos.0 - rect.x;
                         let local_y = pe.global_pos.1 - rect.y;
                         let hit_sep = self.hit_test_separator(local_x, local_y);
@@ -844,6 +671,7 @@ impl Widget for PropertyEditor {
                             core.hovered_separator = hit_sep;
                             changed
                         };
+
                         if changed {
                             self.invalidate_separator_paint(cx);
                         }
@@ -857,15 +685,14 @@ impl Widget for PropertyEditor {
                         start_x,
                         initial_width,
                     } => {
-                        // First move after arm: transition Armed →
-                        // Dragging, take pointer capture, apply the
-                        // first width delta.
+                        // First motion requests capture, then applies the initial width delta.
                         self.resize_state = ResizeState::Dragging {
                             column_id,
                             start_x,
                             initial_width,
                         };
                         cx.capture_pointer(PointerButton::Primary);
+
                         let delta_x = pe.global_pos.0 - start_x;
                         let new_width = initial_width + delta_x;
                         self.apply_column_width(column_id, new_width);
@@ -885,6 +712,7 @@ impl Widget for PropertyEditor {
                         if phase != EventPhase::Capture && phase != EventPhase::Target {
                             return false;
                         }
+
                         let delta_x = pe.global_pos.0 - start_x;
                         let new_width = initial_width + delta_x;
                         self.apply_column_width(column_id, new_width);
@@ -897,30 +725,34 @@ impl Widget for PropertyEditor {
                         return true;
                     }
                 },
-                // ----------------------------------------------------
-                // Down — arm resize on separator hit
-                // ----------------------------------------------------
+                // Primary Down may arm a separator after the existing phase/capture guards.
                 PointerEventKind::Down => {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
+
                     if !matches!(self.resize_state, ResizeState::Idle) {
                         return false;
                     }
+
                     if phase != EventPhase::Target && phase != EventPhase::Bubble {
                         return false;
                     }
+
                     if cx.has_pointer_capture() {
                         return false;
                     }
+
                     let Some(rect) = cx.widget_global_rect() else {
                         return false;
                     };
+
                     let local_x = pe.global_pos.0 - rect.x;
                     let local_y = pe.global_pos.1 - rect.y;
                     let Some(column_id) = self.hit_test_separator(local_x, local_y) else {
                         return false;
                     };
+
                     let initial_width = self.get_column_width(column_id).unwrap_or(100.0);
                     self.resize_state = ResizeState::Armed {
                         column_id,
@@ -932,9 +764,7 @@ impl Widget for PropertyEditor {
                     cx.request_cursor(CursorIcon::ColResize);
                     return true;
                 }
-                // ----------------------------------------------------
-                // Up — finalize resize (commit current width)
-                // ----------------------------------------------------
+                // Primary Up commits the current width and retires matching resize state.
                 PointerEventKind::Up => {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
@@ -962,55 +792,26 @@ impl Widget for PropertyEditor {
                         }
                     }
                 }
-                // ----------------------------------------------------
-                // All other pointer kinds (Scroll, DoubleClick,
-                // TripleClick, DragStart): not handled by O4. Returning
-                // false lets the event continue its normal phase walk.
-                // ----------------------------------------------------
+                // Other pointer kinds continue through ordinary routing.
                 _ => return false,
             }
         }
 
-        // O3a: row-axis keyboard navigation only. Target-only —
-        // bubble / capture phases are not consumed here. O3b adds Left
-        // / Right (column nav); O3c adds Enter / Space / F2 / Escape;
-        // O3d adds Tab (CommitAndAdvance during edit).
+        // Keyboard navigation below accepts Target KeyDown only.
         if phase != EventPhase::Target {
             return false;
         }
+
         let Event::Key(key) = event else {
             return false;
         };
+
         if !key.is_down {
             return false;
         }
 
-        // SPEC-HAL-260A §5.5.1 / §10.5: band keyboard expand/collapse.
-        // Mirrors the TreeView convention at tree_view.rs:567-702.
-        // Active ONLY when focus is on a Section / SubSection row —
-        // for Data rows the `if let Some(focus_id) = band_focus` block
-        // does not match and control falls through to the column-nav
-        // handler immediately below.
-        //
-        //   Right / `l`              → expand collapsed band, OR
-        //                              descend to first child if
-        //                              already expanded.
-        //   Left  / `h`              → collapse expanded band, OR
-        //                              ascend to parent if already
-        //                              collapsed (no-op at depth 0).
-        //   Ctrl/Cmd + Right / `l`   → expand_subtree_by_id (recursive
-        //                              expand of all descendants).
-        //   Ctrl/Cmd + Left  / `h`   → collapse_subtree_by_id
-        //                              (recursive collapse).
-        //
-        // Shift modifier on the descend / ascend cases switches
-        // FocusTo → ExtendTo for selection-range extension, matching
-        // TreeView. Topology mutations call hts methods directly (Tree
-        // bypass of the intent funnel — pre-existing pattern, META
-        // cleanup tracked separately and matches B4 disclosure and
-        // T6 DoubleClick band-activation paths). Focus mutations
-        // route through `dispatch_intent(PEIntent::Selection(..))`
-        // per INV-PE-INTENT-FUNNEL.
+        // Bands handle recursive expand/collapse, child/parent focus and Shift ranges.
+        // Topology changes use the existing HTS paths; focus requests use the permission gate.
         let band_focus = {
             let core = self.core.borrow();
             core.selection.focus_key.filter(|&k| core.is_section_row(k))
@@ -1051,13 +852,7 @@ impl Widget for PropertyEditor {
             }
 
             if is_expand_key {
-                // Snapshot the band's topology state under a single
-                // mut borrow (HTS::visible_rows takes &mut self —
-                // orchestrates Topology → Virtualization phases); act
-                // after the borrow releases so the subsequent
-                // borrow_mut for `expand_by_id` / `dispatch_intent`
-                // is safe. Matches TreeView's pattern at
-                // tree_view.rs:592-595.
+                // Snapshot the visible topology, then release it before mutation.
                 let snap = {
                     let core = self.core.borrow_mut();
                     let visible = core.cms.hts_mut().visible_rows();
@@ -1098,8 +893,7 @@ impl Widget for PropertyEditor {
             }
 
             if is_collapse_key {
-                // HTS::visible_rows takes &mut self — see expand-path
-                // snap closure above for the rationale.
+                // Snapshot and release the current parent/expansion context before mutation.
                 let snap = {
                     let core = self.core.borrow_mut();
                     let visible = core.cms.hts_mut().visible_rows();
@@ -1143,14 +937,7 @@ impl Widget for PropertyEditor {
             // handlers below.
         }
 
-        // O3b: column-axis nav (Left / Right). Walks slot order; no
-        // wrap. Independent from the row-axis match below — Left /
-        // Right do not consume page_size or share OrderedSelection
-        // semantics. Emitted as `ColumnIntent::To { column_id }`
-        // through the intent funnel (INV-PE-INTENT-FUNNEL — the
-        // permission gate decides Permit / Deny). Horizontal
-        // scroll-to-reveal for the newly focused column is a separate
-        // concern (HorizontalScrollLink) deferred past O3b.
+        // Column arrows use current display slot order without wrapping.
         if matches!(key.key_code, KeyCode::Left | KeyCode::Right) {
             let direction: i32 = if key.key_code == KeyCode::Left { -1 } else { 1 };
             let target_col = {
@@ -1165,29 +952,25 @@ impl Widget for PropertyEditor {
             return false;
         }
 
-        // O3c: activation. SPEC-HAL-260A §10.5:
-        //   Enter / `i` → `PEIntent::Activate { row_id: focus_key }`.
-        //   Cell-aware effect routed inside `activate_row` (core.rs).
-        //   Space → `OrderedSelectionAction::ToggleFocused` (row
-        //   selection toggle, uniform across cell archetypes).
-        // No focus_key → no row to activate / toggle; return false so
-        // framework can route the key elsewhere. Escape is NOT handled
-        // here — SPEC §10.5 + FORBID-KBD-ESCAPE-SEMANTICS reserve it
-        // for the framework.
+        // Enter/i requests current-row activation; Space toggles focused selection.
+        // Escape is deliberately not interpreted here.
         let is_activate = matches!(key.key_code, KeyCode::Enter) || matches!(key.key_code, KeyCode::Character('i'));
         if is_activate {
             let Some(row_id) = self.core.borrow().selection.focus_key else {
                 return false;
             };
+
             self.core.borrow_mut().dispatch_intent(PEIntent::Activate { row_id });
             cx.invalidate_layout();
             return true;
         }
+
         if matches!(key.key_code, KeyCode::Space) {
             let has_focus = self.core.borrow().selection.focus_key.is_some();
             if !has_focus {
                 return false;
             }
+
             self.core
                 .borrow_mut()
                 .dispatch_intent(PEIntent::Selection(OrderedSelectionAction::ToggleFocused));
@@ -1195,28 +978,13 @@ impl Widget for PropertyEditor {
             return true;
         }
 
-        // O3d: Tab / Shift+Tab cell traversal (Navigation mode).
-        // SPEC-HAL-260A §10.4 + INV-PE-TAB-PE-DRIVEN: PE consumes Tab
-        // inside its focus scope; the framework's focus_next chain is
-        // reserved for boundary exits (suppressed here by
-        // tab_at_last_cell = NoOp default).
-        //
-        // Forward (direction = +1) / Shift+Tab (direction = -1):
-        // - Within row: step to next / previous navigable column.
-        // - At row-end column: per `tab_at_row_end` — StayInRow consumes
-        //   without movement; WrapToNextRow attempts a row-axis move via
-        //   FocusNext / FocusPrevious, then column-resets to the first /
-        //   last navigable column of the new row.
-        // - At PE's overall last (or first) cell: per `tab_at_last_cell`
-        //   — NoOp consumes without movement; WrapToFirstCell wraps to
-        //   the first / last row and first / last navigable column.
-        //
-        // Ctrl / Meta / Alt + Tab is NOT consumed — those modifier combos
-        // belong to app-level or OS-level handlers.
+        // Tab/Shift+Tab step within a row, then consult the two implemented boundary
+        // preferences. Ctrl/Meta/Alt combinations remain available to other owners.
         if matches!(key.key_code, KeyCode::Tab) {
             if key.modifiers.ctrl || key.modifiers.meta || key.modifiers.alt {
                 return false;
             }
+
             let direction: i32 = if key.modifiers.shift { -1 } else { 1 };
 
             // Snapshot navigation context under a single borrow.
@@ -1232,20 +1000,16 @@ impl Widget for PropertyEditor {
                 (focus_key, current_col, nav_cols, cur_row_idx, total_rows, p_row_end, p_last_cell)
             };
 
-            // No focus or no navigable columns: consume Tab (INV-F8
-            // trap) without movement.
+            // No current row or no cell columns: consume without movement.
             let Some(_focus_key) = focus_key else {
                 return true;
             };
+
             if nav_cols.is_empty() {
                 return true;
             }
 
-            // Locate the current column inside the navigable list.
-            // None = either no column focused yet (first Tab), or
-            // current column is stale (no longer registered / not
-            // navigable on this row kind). Both treated as "clamp to
-            // edge" — forward clamps to first, backward to last.
+            // Missing or stale column focus clamps to the direction's edge column.
             let col_pos = current_col.and_then(|c| nav_cols.iter().position(|x| *x == c));
 
             if col_pos.is_none() {
@@ -1254,6 +1018,7 @@ impl Widget for PropertyEditor {
                 cx.invalidate_layout();
                 return true;
             }
+
             let col_pos = col_pos.unwrap();
 
             // Within-row column step?
@@ -1287,6 +1052,7 @@ impl Widget for PropertyEditor {
                             OrderedSelectionAction::FocusPrevious
                         };
                         self.core.borrow_mut().dispatch_intent(PEIntent::Selection(action));
+
                         // Re-read focus_key to discover the new row,
                         // then column-reset.
                         let (new_row, new_col) = {
@@ -1306,6 +1072,7 @@ impl Widget for PropertyEditor {
                             request_scroll_to_focus(&mut core);
                             drop(core);
                         }
+
                         cx.invalidate_layout();
                         return true;
                     }
@@ -1318,27 +1085,20 @@ impl Widget for PropertyEditor {
                     return true;
                 }
                 TabBoundary::WrapToFirstCell => {
-                    // Guard against empty oracle: this branch is
-                    // reachable with `total_rows == 0` when focus_key
-                    // is stale (Some but not in the oracle —
-                    // cur_row_idx then None, can_step_row then false,
-                    // falls here). `key_at` panics on out-of-bounds
-                    // per its trait docstring
-                    // (ordered_selection/mod.rs:77-78).
+                    // A stale focus can reach this branch without any current rows.
                     if total_rows == 0 {
                         return true;
                     }
+
                     let target_row_idx = if direction > 0 { 0 } else { total_rows - 1 };
-                    // `key_at` returns `u64` directly, NOT Option<u64>
-                    // (HTS impl at hierarchical/mod.rs:579-582). With
-                    // the `total_rows == 0` guard above, the call is
-                    // panic-safe.
+                    // The preceding nonempty-row guard makes this index lookup bounded.
                     let target_row = self.core.borrow().cms.hts().key_at(target_row_idx);
                     let new_col = {
                         let core = self.core.borrow();
                         let nc = core.navigable_columns_for_row(target_row);
                         if direction > 0 { nc.first().copied() } else { nc.last().copied() }
                     };
+
                     self.core
                         .borrow_mut()
                         .dispatch_intent(PEIntent::Selection(OrderedSelectionAction::Select { key: target_row }));
@@ -1367,22 +1127,8 @@ impl Widget for PropertyEditor {
             }
         };
 
-        // Map row-axis keys to OrderedSelectionAction. Modifier
-        // semantics:
-        //   plain     → Focus*       (move focus). A follow-up
-        //                            `Select { key: new_focus }` runs
-        //                            after the dispatch when the new
-        //                            focus row is a Data row —
-        //                            select-follows-focus, mirrors the
-        //                            mouse-click pathway in body.rs
-        //                            (plain PointerDown → Select).
-        //                            Bands are non-selectable per
-        //                            §10.2, so the follow-up is
-        //                            suppressed for band rows; their
-        //                            `band_focused_overlay` carries
-        //                            the active-state signal.
-        //   Shift     → Extend*      (extend selection from anchor)
-        //   Ctrl/Meta → MoveFocus*   (move focus only, keep selection)
+        // Shift extends a range; Ctrl/Meta moves focus without replacing selection.
+        // Plain movement is followed by Select for the resulting row, including bands.
         let action: OrderedSelectionAction<u64> = match key.key_code {
             KeyCode::Up if key.modifiers.shift => OrderedSelectionAction::ExtendPrevious,
             KeyCode::Up if key.modifiers.ctrl || key.modifiers.meta => OrderedSelectionAction::MoveFocusPrevious,
@@ -1409,25 +1155,8 @@ impl Widget for PropertyEditor {
             _ => return false,
         };
 
-        // Route through the intent funnel (INV-PE-INTENT-FUNNEL — the
-        // permission gate runs first). After dispatch, request scroll
-        // reveal for the new focused row before invalidating layout.
-        //
-        // SPEC-HAL-260A select-follows-focus (mouse parity): when the
-        // primary action is a plain Focus* movement, dispatch a
-        // follow-up `Select { key: new_focus }` so the new focus row
-        // becomes the sole entry in `selected_keys`. This mirrors the
-        // mouse PointerDown plain branch in body.rs which dispatches
-        // `Select { key: node_id }` unconditionally (no archetype
-        // check). The follow-up applies on bands too — §10.2's
-        // "bands are non-selectable" governs the VISUAL treatment
-        // (pass 2's band arms don't consult `is_selected`), not
-        // `selected_keys` membership. Without this, stepping from a
-        // Data row onto a band would leave the previously-selected
-        // Data row in `selected_keys` and visually selected behind
-        // the band focus — selection would lag focus by one step.
-        // `was_plain_focus` is captured BEFORE the move so the
-        // predicate survives the dispatch.
+        // Dispatch the focus/selection request, retain plain select-follows-focus,
+        // then queue reveal before releasing the borrow and invalidating Layout.
         let was_plain_focus = matches!(
             action,
             OrderedSelectionAction::FocusPrevious
@@ -1444,63 +1173,56 @@ impl Widget for PropertyEditor {
                 core.dispatch_intent(PEIntent::Selection(OrderedSelectionAction::Select { key: new_focus }));
             }
         }
+
         request_scroll_to_focus(&mut core);
         drop(core);
+
         cx.invalidate_layout();
         true
     }
 
+    /// Returns the facade's stable retained widget identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Returns `true`, allowing ordinary framework focus admission.
     fn focusable(&self) -> bool {
-        // SPEC-HAL-260A §10: PE is a focus target.
         true
     }
 
+    /// Defines a focus scope for the existing cell-navigation and editor descendants.
     fn defines_focus_scope(&self) -> bool {
-        // SPEC-HAL-176 / SPEC-HAL-038 Stage 3: PE is a focus scope root
-        // — Tab navigation is confined to PE's focusable descendants
-        // (currently the active inline editor when one is mounted by
-        // B6). Mutually exclusive with `capture_eligible` (which stays
-        // default `false` for PE — PE itself does not consume raw
-        // keyboard input as text).
         true
     }
 
-    /// SPEC-HAL-260A §14.3 paint pass 2: `band_focused_overlay` and the
-    /// data-row active selection color (`row_selected` vs
-    /// `row_selected_inactive`) both gate on `core.focused`. This
-    /// override mirrors `TreeView::on_focus` at `tree_view.rs:1211-1214`
-    /// — the single seam through which the framework's focus state
-    /// reaches the paint gate. Without it, `core.focused` stays at its
-    /// init value (`false`) and band-focus / active-selection
-    /// affordances never paint, regardless of `selection.focus_key`.
+    /// Marks the shared presentation state focused and requests Layout.
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.core.borrow_mut().focused = true;
         cx.invalidate_layout();
     }
 
-    /// SPEC-HAL-260A §14.3: the symmetric blur seam. Mirrors
-    /// `TreeView::on_blur` at `tree_view.rs:1216-1228` (minus the
-    /// resize-state cleanup, which is a separate INV-RESIZE-CLEAN-EXIT
-    /// concern not yet wired on PE — tracked separately).
+    /// Marks the shared presentation state unfocused and requests Layout.
+    ///
+    /// It does not end an edit session, finalize resize or clear resize state.
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.core.borrow_mut().focused = false;
         cx.invalidate_layout();
     }
 
+    /// Returns the diagnostic type name `PropertyEditor`.
     fn debug_type_name(&self) -> &'static str {
         "PropertyEditor"
     }
 }
 
 impl WidgetDowncast for PropertyEditor {
+    /// Exposes this facade for immutable concrete-type downcasting.
     fn as_any(&self) -> &dyn Any {
         self
     }
 
+    /// Exposes this facade for mutable concrete-type downcasting.
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
