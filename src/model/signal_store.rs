@@ -1,8 +1,15 @@
-//! SPEC-HAL-031: Reactive signal store for targeted widget invalidation.
+//! Scoped synchronous values, subscriptions and deferred dirty-node collection.
 //!
-//! Signals are flat, synchronous cells. When application code sets a signal value,
-//! only widgets that subscribed (via `watch()`) are marked dirty. No propagation
-//! graphs, no async, no re-entrancy.
+//! HAL031 describes this source family. [`SignalStore`] owns boxed values and
+//! subscriber memberships; changed values append raw node IDs to a buffer.
+//! Existing frame/WidgetTree owners drain that buffer and apply layout dirty
+//! marks at their normal cuts. Store calls do not directly update a tree or
+//! wake the UI.
+//!
+//! Handles carry an ID and type marker, not creating-store or lifetime identity.
+//! Callers must use the original store, matching type and valid node/phase.
+//! User `Clone`, `PartialEq` and `Drop` behavior remains ordinary synchronous
+//! Rust behavior, without a general panic or reentrancy-containment guarantee.
 
 use std::{
     any::Any,
@@ -11,12 +18,18 @@ use std::{
 
 use crate::core::widget_tree::NodeId;
 
-/// Opaque signal identifier. Internal to SignalStore.
+/// Opaque store-local numeric identifier with no public raw constructor or accessor.
+///
+/// The value alone is not bound to a creating-store lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SignalId(u32);
 
-/// Lightweight, copyable handle to a signal. Stored by widgets.
-/// The type parameter ensures type-safe access.
+/// Copyable ID/type marker, without a stored value or creating-store reference.
+///
+/// The type parameter selects a downcast; it does not prevent wrong-store lookup.
+/// Use the original store: another store can panic for a missing/wrong-typed ID
+/// or silently address a same-ID, same-typed different value. Copying/cloning
+/// neither clones `T` nor keeps the store alive.
 #[derive(Debug)]
 pub struct SignalHandle<T> {
     id:      SignalId,
@@ -24,29 +37,34 @@ pub struct SignalHandle<T> {
 }
 
 impl<T> Clone for SignalHandle<T> {
+    /// Copies only the ID and marker via `Copy`, without invoking `T::clone` or retaining a store.
     fn clone(&self) -> Self {
         *self
     }
 }
 impl<T> Copy for SignalHandle<T> {}
 
-/// Type-erased signal slot.
+// Values and deduplicated subscriber membership share one store-owned slot.
 struct SignalSlot {
-    /// Current value (type-erased)
     value:       Box<dyn Any>,
-    /// Widget nodes subscribed to this signal
     subscribers: HashSet<NodeId>,
 }
 
-/// Reactive signal store. Owns all signals, tracks subscriptions, accumulates dirty nodes.
+/// Owns type-erased values, per-signal subscriber sets and a raw pending dirty-node buffer.
+///
+/// Subscriptions deduplicate node IDs within each signal; queued IDs can repeat
+/// across writes or signals and have unspecified order. Draining and applying
+/// marks remain external frame/WidgetTree work. Calls perform no node-liveness,
+/// creating-store or phase enforcement and add no automatic wakeup or cleanup.
 pub struct SignalStore {
     slots:         HashMap<SignalId, SignalSlot>,
     next_id:       u32,
-    /// Accumulated dirty node IDs from set() calls, to be applied to widget tree.
+    // Raw IDs can repeat; the frame owner drains and applies them.
     pending_dirty: Vec<NodeId>,
 }
 
 impl SignalStore {
+    /// Creates an empty value/subscriber map and dirty buffer with raw next ID zero.
     pub fn new() -> Self {
         Self {
             slots:         HashMap::new(),
@@ -55,10 +73,22 @@ impl SignalStore {
         }
     }
 
-    /// Create a new signal with an initial value. Returns a typed handle.
+    /// Moves the initial value into a new unsubscribed slot and returns its typed handle.
+    ///
+    /// The raw counter advances before insertion. Although the signature requires
+    /// `Clone + PartialEq`, this operation does not invoke those traits on the
+    /// initial value. There is no checked exhaustion, collision reservation or
+    /// cross-store uniqueness guarantee.
+    ///
+    /// # Panics
+    ///
+    /// The ordinary counter increment can panic when overflow checks are enabled;
+    /// allocation and user value-drop behavior retain ordinary Rust semantics.
     pub fn create<T: 'static + Clone + PartialEq>(&mut self, initial: T) -> SignalHandle<T> {
+        // Counter advancement precedes slot installation.
         let id = SignalId(self.next_id);
         self.next_id += 1;
+
         self.slots.insert(
             id,
             SignalSlot {
@@ -66,13 +96,20 @@ impl SignalStore {
                 subscribers: HashSet::new(),
             },
         );
+
         SignalHandle {
             id,
             _marker: std::marker::PhantomData,
         }
     }
 
-    /// Get the current value of a signal.
+    /// Clones the current typed value from the caller's original store.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the ID is missing or its stored type differs from `T`. User
+    /// `Clone` runs synchronously and its panic or other behavior is not contained.
+    /// A wrong store with a matching ID/type can silently return its own value.
     pub fn get<T: 'static + Clone>(&self, handle: SignalHandle<T>) -> T {
         self.slots
             .get(&handle.id)
@@ -81,46 +118,76 @@ impl SignalStore {
             .expect("Signal type mismatch or missing signal")
     }
 
-    /// Set a signal value. If changed (via PartialEq), marks all subscribers dirty.
+    /// Compares through user `PartialEq`, replacing the value only when unequal.
+    ///
+    /// An equal comparison skips stored-value replacement and new dirty IDs.
+    /// Replacement appends every current subscriber in hash-set order, retaining duplicates
+    /// already queued by other writes/signals. This does not directly mark a
+    /// WidgetTree, apply UI work or issue a wakeup.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a missing ID or stored-type mismatch. User comparison/value-drop
+    /// behavior remains synchronous and is not caught or rolled back.
     pub fn set<T: 'static + Clone + PartialEq>(&mut self, handle: SignalHandle<T>, value: T) {
         let slot = self.slots.get_mut(&handle.id).expect("Signal missing");
         let current = slot.value.downcast_ref::<T>().expect("Signal type mismatch");
+
         if *current == value {
-            return; // No change, no notifications
+            return; // No stored-value replacement or new dirty IDs.
         }
+
+        // Replace the value before collecting its current subscribers.
         slot.value = Box::new(value);
         for &node_id in &slot.subscribers {
             self.pending_dirty.push(node_id);
         }
     }
 
-    /// Subscribe a widget node to a signal and return the current value.
-    /// This is the primary widget-side API — combines subscribe + get.
+    /// Inserts the supplied node's membership, then clones the current typed value.
+    ///
+    /// Repeated subscription of that node to this signal is idempotent. Node
+    /// liveness, creating-store identity and the caller's legal phase are not checked;
+    /// the normal LayoutContext owner supplies its current node separately.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a missing ID or stored-type mismatch, and propagates user `Clone`
+    /// behavior. Membership is inserted before type checking/cloning, so a failed
+    /// read need not roll it back.
     pub fn watch<T: 'static + Clone>(&mut self, handle: SignalHandle<T>, node_id: NodeId) -> T {
         let slot = self.slots.get_mut(&handle.id).expect("Signal missing");
+        // Membership changes before the type check and user Clone.
         slot.subscribers.insert(node_id);
         slot.value.downcast_ref::<T>().cloned().expect("Signal type mismatch")
     }
 
-    /// Take all pending dirty node IDs (clears the list).
-    /// Called by the engine loop to apply dirty marks to the widget tree.
+    /// Moves out the whole pending buffer and leaves it empty, preserving raw duplicates and unspecified order.
+    ///
+    /// The existing frame owner applies returned IDs to WidgetTree layout dirtiness; this method applies no marks.
     pub fn take_pending_dirty(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.pending_dirty)
     }
 
-    /// Remove all subscriptions for a node (called on widget unmount).
+    /// Removes the node's membership from every signal.
+    ///
+    /// Stored values, handles and already queued dirty IDs remain unchanged; cleanup is explicit.
     pub fn remove_subscriber(&mut self, node_id: NodeId) {
         for slot in self.slots.values_mut() {
             slot.subscribers.remove(&node_id);
         }
     }
 
-    /// Remove all subscriptions for multiple nodes (batch unmount).
+    /// Returns immediately for an empty slice; otherwise deduplicates requested IDs and removes their memberships across all slots.
+    ///
+    /// It does not purge queued dirty IDs, remove values or invalidate handles.
     pub fn remove_subscribers(&mut self, node_ids: &[NodeId]) {
         if node_ids.is_empty() {
             return;
         }
+
         let set: HashSet<NodeId> = node_ids.iter().copied().collect();
+
         for slot in self.slots.values_mut() {
             slot.subscribers.retain(|id| !set.contains(id));
         }
