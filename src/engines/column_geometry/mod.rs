@@ -1,103 +1,83 @@
-// =============================================================================
-// SPEC-HAL-255: ColumnGeometryEngine — Extracted Column Geometry Resolution
-// =============================================================================
-//
-// Extracted from src/widgets/tabular_view/geometry.rs per SPEC-HAL-255.
-// This engine owns column geometry resolution, invariants, and epoch tracking.
-//
-// INVARIANT-1: Horizontal geometry resolution is owned exclusively by this engine.
-// INVARIANT-2: No domain (Header, Body, Footer) may resolve or adjust horizontal geometry.
-// INVARIANT-3: Scroll state must not influence geometry resolution.
-// INVARIANT-4: Horizontal geometry is resolved exactly once per layout pass.
-// INVARIANT-5: Any attempt to re-resolve geometry within the same evaluation is illegal.
-// INVARIANT-6: Any attempt to read geometry before resolution is illegal.
-// INVARIANT-7: Stale geometry reads are illegal.
-//              Geometry is versioned per-evaluation. Reading geometry from a previous
-//              evaluation epoch without re-resolution is a violation.
-//              In debug builds, this MUST panic.
-// =============================================================================
+//! Logical horizontal column geometry shared by tabular consumers.
+//!
+//! [`ColumnGeometryEngine`] resolves the owning model during its layout cycle
+//! and stores visible columns in left-pinned, scrollable and right-pinned order.
+//! [`GeometryView`] borrows that result after a construction-time guard.
+//! Consumers retain horizontal scroll transforms, clipping and painting; this
+//! engine preserves fractional logical coordinates.
 
 use crate::model::tabular::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 
-/// Resolved geometry for a single column.
+/// Copied resolved geometry for one visible column.
 ///
-/// SPEC-HAL-168: Resolution outputs are evaluation-local, immutable, and versioned.
+/// Public fields are raw values. Identity and domain link the result to its owning
+/// model; the value itself carries no epoch or independent freshness validation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedColumnGeometry {
-    /// Column identifier (for cross-referencing).
+    /// Identity of the source column.
     pub column_id:     ColumnId,
-    /// Horizontal offset from TabularSubstrate origin.
+    /// Logical horizontal origin in the resolved layout coordinate system.
     pub x_offset:      f32,
-    /// Resolved width after constraint application.
+    /// Resolved logical width after the applicable preferred/flex and bound operations.
     pub width:         f32,
-    /// Scroll domain this column belongs to.
+    /// Domain used by consumers for scrolling and pinned placement.
     pub scroll_domain: ColumnScrollDomain,
 }
 
-/// Read-only column slot projection.
+/// Copied geometry projection for header, body or editor consumers.
 ///
-/// SPEC-HAL-168: Decouples consumers (header, body, editors) from geometry internals.
-/// Header slots and body slots are identical today, but this abstraction allows
-/// future divergence for pinned columns, group headers, or tree indentation.
+/// Header and body projections currently contain the same positions and domains,
+/// including both pin sides. Public fields can be changed by the holder; a slot
+/// does not independently validate an epoch.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColumnSlot {
-    /// Column identifier.
+    /// Identity of the projected column.
     pub column_id:     ColumnId,
-    /// Horizontal position.
+    /// Logical horizontal position copied from the resolved entry.
     pub x:             f32,
-    /// Width.
+    /// Logical width copied from the resolved entry.
     pub width:         f32,
-    /// Scroll domain this column belongs to.
+    /// Scrollable, left-pinned or right-pinned placement domain.
     pub scroll_domain: ColumnScrollDomain,
 }
 
-/// Column Geometry Engine.
+/// Retained column-resolution storage with model/version and evaluation metadata.
 ///
-/// SPEC-HAL-255: Extracted from TabularSubstrate as a standalone structural engine.
-/// SPEC-HAL-168: Produced by the single resolution point during layout.
-/// This engine is:
-/// - evaluation-local
-/// - immutable (after resolution)
-/// - versioned (matches ColumnModel version)
-/// - shared read-only across domains
+/// The owning substrate chooses the crate-private full-resolution or epoch-stamp
+/// path. Public reads require resolved storage; epoch mismatch checks are enabled
+/// with debug assertions only. Callers must still supply the current epoch in
+/// release builds.
+///
+/// Coordinates remain logical floats. Invalidation clears the resolved flag while
+/// retaining cached entries and metadata; queries do not refresh them automatically.
 #[derive(Debug)]
 pub struct ColumnGeometryEngine {
-    /// Resolved geometry per visible column (in display order).
-    /// Layout: entries[0..pinned_count] are PinnedLeft,
-    ///         entries[pinned_count..len-pinned_right_count] are Scrollable,
-    ///         entries[len-pinned_right_count..] are PinnedRight.
-    entries:              Vec<ResolvedColumnGeometry>,
-    /// Total content width (sum of all column widths).
-    total_width:          f32,
-    /// Number of pinned-left columns (entries[0..pinned_count]).
-    pinned_count:         usize,
-    /// Total width of pinned-left columns.
-    pinned_width:         f32,
-    /// Number of pinned-right columns (entries[len-pinned_right_count..]).
-    pinned_right_count:   usize,
-    /// Total width of pinned-right columns.
-    pinned_right_width:   f32,
-    /// Version of the ColumnModel this was resolved from.
+    // Visible entries are partitioned left-pinned, scrollable, then right-pinned.
+    entries:            Vec<ResolvedColumnGeometry>,
+    total_width:        f32,
+    pinned_count:       usize,
+    pinned_width:       f32,
+    pinned_right_count: usize,
+    pinned_right_width: f32,
+
+    // Raw model/epoch/width metadata remains stored after invalidation.
     model_version:        u64,
-    /// Evaluation epoch when this was resolved (for staleness detection).
     evaluation_epoch:     u64,
-    /// Whether resolution has completed for this evaluation.
     resolved:             bool,
-    /// Pixel-snapped available width from last resolution (for deterministic change detection).
     last_available_width: f32,
-    /// Debug-only: count of full recompute executions (not short-circuits).
+
+    // Diagnostic counters exist only with debug assertions enabled.
     #[cfg(debug_assertions)]
-    full_resolve_count:   u64,
-    /// Debug-only: count of short-circuit hits (epoch stamp only, no recompute).
+    full_resolve_count:  u64,
     #[cfg(debug_assertions)]
-    short_circuit_count:  u64,
+    short_circuit_count: u64,
 }
 
-/// Snap width to integer pixel grid for deterministic comparison.
-///
-/// SPEC-HAL-255: Float drift in available_width must not defeat the short-circuit.
 impl ColumnGeometryEngine {
-    /// Create an unresolved geometry engine.
+    /// Creates empty unresolved storage with zero widths, counts, model version and epoch.
+    ///
+    /// The raw last-width marker starts at `-1.0`; debug counters start at zero.
+    /// Resolution remains with the owning substrate's crate-private layout path.
     pub fn new() -> Self {
         Self {
             entries:                                      Vec::new(),
@@ -117,71 +97,89 @@ impl ColumnGeometryEngine {
         }
     }
 
-    /// Check if geometry has been resolved for the current evaluation.
+    /// Returns the stored resolved flag without validating a caller epoch or model.
     pub fn is_resolved(&self) -> bool {
         self.resolved
     }
 
-    /// Get the evaluation epoch when this was resolved.
+    /// Copies the stored evaluation epoch, including prior metadata retained after invalidation.
     pub fn evaluation_epoch(&self) -> u64 {
         self.evaluation_epoch
     }
 
-    /// Get the model version this was resolved from.
+    /// Copies the model version recorded by the last full resolution.
+    ///
+    /// Invalidation and epoch stamping do not update this value.
     pub fn model_version(&self) -> u64 {
         self.model_version
     }
 
-    /// Non-panicking check: is geometry resolved for the given epoch?
+    /// Returns whether storage is marked resolved and its epoch equals the supplied epoch.
     ///
-    /// Event-path code uses this to gate geometry reads without triggering
-    /// INVARIANT-6/7 panics when geometry is invalidated between layout passes.
+    /// This nonpanicking flag/epoch query does not compare the current model or width.
     pub fn is_resolved_for_epoch(&self, epoch: u64) -> bool {
         self.resolved && self.evaluation_epoch == epoch
     }
 
-    /// Get total content width.
+    /// Copies the sum of all resolved column widths.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// This is content width, not necessarily the rightmost coordinate.
+    ///
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn total_width(&self, epoch: u64) -> f32 {
         self.assert_resolved_for_epoch(epoch);
         self.total_width
     }
 
-    /// Get all resolved column geometries.
+    /// Borrows visible entries in left-pinned, scrollable, right-pinned partition order.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// Relative model order is retained within each partition.
+    ///
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
         self.assert_resolved_for_epoch(epoch);
         &self.entries
     }
 
-    /// Get resolved geometry for a specific column.
+    /// Borrows the first resolved entry matching the identity through a linear search.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn get(&self, id: ColumnId, epoch: u64) -> Option<&ResolvedColumnGeometry> {
         self.assert_resolved_for_epoch(epoch);
         self.entries.iter().find(|e| e.column_id == id)
     }
 
-    /// Get column index by ID.
+    /// Returns the first matching index in resolved partition order through a linear search.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn index_of(&self, id: ColumnId, epoch: u64) -> Option<usize> {
         self.assert_resolved_for_epoch(epoch);
         self.entries.iter().position(|e| e.column_id == id)
     }
 
-    /// Get header column slots.
+    /// Iterates copied header slots from all current resolved entries.
     ///
-    /// SPEC-HAL-168: Decoupled projection for header domain.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// Positions and domains currently match the body projection.
+    ///
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn header_slots(&self, epoch: u64) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.assert_resolved_for_epoch(epoch);
+
         self.entries.iter().map(|e| ColumnSlot {
             column_id:     e.column_id,
             x:             e.x_offset,
@@ -190,12 +188,17 @@ impl ColumnGeometryEngine {
         })
     }
 
-    /// Get body column slots.
+    /// Iterates copied body slots from all current resolved entries.
     ///
-    /// SPEC-HAL-168: Decoupled projection for body domain.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// Positions and domains currently match the header projection.
+    ///
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn body_slots(&self, epoch: u64) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.assert_resolved_for_epoch(epoch);
+
         self.entries.iter().map(|e| ColumnSlot {
             column_id:     e.column_id,
             x:             e.x_offset,
@@ -204,103 +207,112 @@ impl ColumnGeometryEngine {
         })
     }
 
-    /// Get pinned column width.
+    /// Copies the total left-pinned width.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn pinned_width(&self, epoch: u64) -> f32 {
         self.assert_resolved_for_epoch(epoch);
         self.pinned_width
     }
 
-    /// Get pinned column count.
+    /// Returns the number of left-pinned entries.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn pinned_count(&self, epoch: u64) -> usize {
         self.assert_resolved_for_epoch(epoch);
         self.pinned_count
     }
 
-    /// Get pinned column entries.
+    /// Borrows the left-pinned prefix of the resolved entries.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn pinned_columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
         self.assert_resolved_for_epoch(epoch);
         &self.entries[..self.pinned_count]
     }
 
-    /// Get scrollable column entries.
+    /// Borrows the scrollable partition between the two pinned partitions.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn scrollable_columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
         self.assert_resolved_for_epoch(epoch);
         let end = self.entries.len() - self.pinned_right_count;
         &self.entries[self.pinned_count..end]
     }
 
-    /// Get pinned-right column count.
+    /// Returns the number of right-pinned entries.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn pinned_right_count(&self, epoch: u64) -> usize {
         self.assert_resolved_for_epoch(epoch);
         self.pinned_right_count
     }
 
-    /// Get pinned-right column width.
+    /// Copies the total right-pinned width.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn pinned_right_width(&self, epoch: u64) -> f32 {
         self.assert_resolved_for_epoch(epoch);
         self.pinned_right_width
     }
 
-    /// Get pinned-right column entries.
+    /// Borrows the right-pinned suffix of the resolved entries.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn pinned_right_columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
         self.assert_resolved_for_epoch(epoch);
         let start = self.entries.len() - self.pinned_right_count;
         &self.entries[start..]
     }
 
-    /// Get column count.
+    /// Returns the number of resolved visible columns.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn len(&self, epoch: u64) -> usize {
         self.assert_resolved_for_epoch(epoch);
         self.entries.len()
     }
 
-    /// Check if empty.
+    /// Returns whether the resolved visible-entry list is empty.
     ///
-    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// # Panics
+    ///
+    /// Panics while unresolved or, with debug assertions enabled, when `epoch` differs
+    /// from the stored evaluation epoch. Release builds do not enforce epoch equality.
     pub fn is_empty(&self, epoch: u64) -> bool {
         self.assert_resolved_for_epoch(epoch);
         self.entries.is_empty()
     }
 
-    /// Resolve column geometry from the model (full recompute).
-    ///
-    /// SPEC-HAL-258: Pure execution function — always performs full recompute.
-    /// No internal short-circuit or self-healing logic. The substrate decides
-    /// whether to call resolve() (dirty) or stamp_epoch() (clean).
-    ///
-    /// Columns are partitioned into two scroll domains:
-    /// - PinnedLeft columns are resolved first (entries[0..pinned_count])
-    /// - Scrollable columns are resolved second (entries[pinned_count..])
-    ///
-    /// SPEC-HAL-168 INVARIANT-5: Panics if already resolved for this evaluation.
-    /// INV-RESOLVE-PURE (debug): Panics if model version and width are unchanged.
+    // Recompute every visible partition from the current model and raw available width.
+    // The owner selects this path versus epoch stamping. Reusing the resolved epoch
+    // panics in every build; zero epoch and redundant model/width are debug checks.
     pub(crate) fn resolve(&mut self, model: &ColumnModel, available_width: f32, evaluation_epoch: u64, scale_factor: f32) {
-        // INVARIANT-5: Cannot re-resolve within the same evaluation
+        // Reject a second full resolution in the same resolved epoch.
         if self.resolved && self.evaluation_epoch == evaluation_epoch {
             panic!(
                 "\n\
@@ -318,8 +330,7 @@ impl ColumnGeometryEngine {
         #[cfg(debug_assertions)]
         debug_assert!(evaluation_epoch != 0, "Engine must be driven by substrate evaluation cycle");
 
-        // SPEC-HAL-258: Pure execution — no internal short-circuit.
-        // The substrate decides whether to call resolve() or stamp_epoch().
+        // The owner chooses full recomputation; this function never short-circuits.
         let _ = scale_factor; // Kept in signature for API stability.
 
         // Debug: panic if model version AND width are both unchanged.
@@ -360,6 +371,7 @@ impl ColumnGeometryEngine {
             self.last_available_width = available_width;
             self.evaluation_epoch = evaluation_epoch;
             self.resolved = true;
+
             return;
         }
 
@@ -376,7 +388,7 @@ impl ColumnGeometryEngine {
              Elastic columns must be in the Scrollable domain."
         );
 
-        // SPEC-HAL-180 INV-COL-ELASTIC-1: At most one elastic column per layout (scoped to scrollable).
+        // Reject more than one visible scrollable column with an elastic weight.
         let elastic_count = scrollable.iter().filter(|c| c.flex.is_some()).count();
         assert!(
             elastic_count <= 1,
@@ -385,18 +397,8 @@ impl ColumnGeometryEngine {
             scrollable.iter().filter(|c| c.flex.is_some()).map(|c| c.id.raw()).collect::<Vec<_>>()
         );
 
-        // =====================================================================
-        // Phase 1: Resolve pinned-left columns (x starts at 0).
-        // Pinned columns use preferred_width clamped by min/max, no flex.
-        //
-        // PIXEL-SNAP: Use snapped accumulator to ensure every column's
-        // x_offset and width are integers. This prevents sub-pixel jitter
-        // during window resize when widget rects have fractional positions.
-        // =====================================================================
-        // Column widths stored as logical floats. Separator x positions are
-        // snapped to physical pixels in the paint layer (list_view body/header)
-        // so crisp 1px lines are preserved. Cell content geometry is fractional
-        // by design — the text engine handles subpixel glyph positioning.
+        // Left-pinned coordinates start at zero and retain fractional logical widths.
+        // Paint owners perform any required separator snapping.
         let mut x_cursor: f32 = 0.0;
         for col in &pinned {
             let logical_width = col.preferred_width.clamp(col.min_width, col.max_width);
@@ -447,13 +449,7 @@ impl ColumnGeometryEngine {
             let logical_width = if let Some(flex) = col.flex {
                 if total_flex > 0.0 {
                     let flex_share = (flex / total_flex) * remaining_space;
-                    // Content-aware elastic (SPEC-HAL-180): when the
-                    // column declares a content_width floor, the
-                    // resolved elastic width is the maximum of its
-                    // per-flex share and the content floor, then
-                    // clamped by min/max. When content_width is None
-                    // (default), this reduces exactly to the
-                    // pre-existing math: `flex_share.clamp(min, max)`.
+                    // A content floor applies only in the positive-total-flex branch.
                     let content_floor = col.content_width.unwrap_or(0.0);
                     flex_share.max(content_floor).clamp(col.min_width, col.max_width)
                 } else {
@@ -496,29 +492,23 @@ impl ColumnGeometryEngine {
         self.resolved = true;
     }
 
-    /// Check if geometry needs a full resolve (model or width changed, or never resolved).
-    ///
-    /// Returns true if `resolve()` should be called, false if `stamp_epoch()` suffices.
-    /// Uses the exact same dirty condition as the INV-RESOLVE-PURE guard.
+    // Use raw model-version and available-width equality; scale does not enter this dirty check.
     pub(crate) fn needs_resolve(&self, model: &ColumnModel, available_width: f32, _scale_factor: f32) -> bool {
         !self.resolved || model.version() != self.model_version || available_width != self.last_available_width
     }
 
-    /// Explicitly invalidate geometry, forcing re-resolution on next resolve() call.
+    /// Clears only the resolved flag.
     ///
-    /// SPEC-HAL-255: Called only when external conditions require forced re-resolution
-    /// (e.g., initial layout before any model version exists). NOT called per-frame.
+    /// Entries, widths, counts, model version and epoch remain stored. The owner must
+    /// choose a lawful subsequent resolution; invalidation does not recompute or
+    /// schedule layout.
     pub fn invalidate(&mut self) {
         self.resolved = false;
     }
 
-    /// Stamp epoch without recomputing geometry.
-    ///
-    /// SPEC-HAL-258: Called by substrate when geometry_dirty is false — model and
-    /// width are unchanged, existing geometry is valid, only epoch needs advancement.
-    ///
-    /// SPEC-HAL-168 INVARIANT-5: Panics if already stamped/resolved for this epoch.
-    /// Requires that geometry was previously resolved (debug assertion).
+    // Advance only the evaluation epoch of existing geometry.
+    // Same resolved epoch is rejected in every build; prior resolution is a debug
+    // precondition. This does not set the resolved flag or recompute any entries.
     pub(crate) fn stamp_epoch(&mut self, evaluation_epoch: u64) {
         // INVARIANT-5: Cannot stamp within the same evaluation.
         if self.resolved && self.evaluation_epoch == evaluation_epoch {
@@ -533,6 +523,7 @@ impl ColumnGeometryEngine {
                 evaluation_epoch
             );
         }
+
         debug_assert!(self.resolved, "stamp_epoch called on never-resolved engine");
 
         #[cfg(debug_assertions)]
@@ -542,21 +533,23 @@ impl ColumnGeometryEngine {
         self.evaluation_epoch = evaluation_epoch;
     }
 
-    /// Debug-only: number of full geometry recomputes (not short-circuits).
+    /// Copies the full-resolution counter available with debug assertions enabled.
+    ///
+    /// Epoch-only stamps do not increment this counter.
     #[cfg(debug_assertions)]
     pub fn debug_full_resolve_count(&self) -> u64 {
         self.full_resolve_count
     }
 
-    /// Debug-only: number of short-circuit hits (epoch stamp only).
+    /// Copies the epoch-stamp counter available with debug assertions enabled.
+    ///
+    /// It counts stamps, not automatic short-circuiting inside full resolution.
     #[cfg(debug_assertions)]
     pub fn debug_short_circuit_count(&self) -> u64 {
         self.short_circuit_count
     }
 
-    /// Assert that geometry has been resolved.
-    ///
-    /// SPEC-HAL-168 INVARIANT-6: Reading geometry before resolution is illegal.
+    // Reject reads of unresolved storage in every build.
     fn assert_resolved(&self) {
         if !self.resolved {
             panic!(
@@ -571,29 +564,28 @@ impl ColumnGeometryEngine {
         }
     }
 
-    /// Centralized epoch-bound access barrier.
-    ///
-    /// Combines INVARIANT-6 (resolved) and INVARIANT-7 (staleness) into a single
-    /// guard. This is the canonical entry point for ALL geometry read paths:
-    /// both GeometryView and direct engine accessors.
-    ///
-    /// - INVARIANT-6: Always panics if geometry not resolved.
-    /// - INVARIANT-7: Panics in debug builds if geometry is stale (epoch mismatch).
+    // Apply the resolved guard, then the debug-only epoch guard, at entry to a checked read.
     fn assert_resolved_for_epoch(&self, epoch: u64) {
         self.assert_resolved();
         self.assert_not_stale(epoch);
     }
 
-    /// Check if geometry is stale relative to a given evaluation epoch.
+    /// Compares the supplied epoch with the stored epoch.
     ///
-    /// SPEC-HAL-168 INVARIANT-7: Stale geometry reads are illegal.
+    /// This query does not inspect the resolved flag, model version or available width.
     pub fn is_stale(&self, current_epoch: u64) -> bool {
         self.evaluation_epoch != current_epoch
     }
 
-    /// Assert that geometry is not stale.
+    /// Checks epoch equality with debug assertions enabled.
     ///
-    /// SPEC-HAL-168 INVARIANT-7: In debug builds, stale reads MUST panic.
+    /// The release-build implementation is a no-op. This method does not check the
+    /// resolved flag or repair stale storage.
+    ///
+    /// # Panics
+    ///
+    /// With debug assertions enabled, panics when `current_epoch` differs from the
+    /// stored epoch.
     #[cfg(debug_assertions)]
     pub fn assert_not_stale(&self, current_epoch: u64) {
         if self.is_stale(current_epoch) {
@@ -611,9 +603,7 @@ impl ColumnGeometryEngine {
         }
     }
 
-    /// Assert that geometry is not stale (no-op in release builds).
-    ///
-    /// SPEC-HAL-168 INVARIANT-7: Stale detection is debug-only.
+    /// Release-build epoch-check hook; deliberately performs no validation.
     #[cfg(not(debug_assertions))]
     #[inline]
     pub fn assert_not_stale(&self, _current_epoch: u64) {
@@ -622,22 +612,18 @@ impl ColumnGeometryEngine {
 }
 
 impl Default for ColumnGeometryEngine {
+    /// Creates the same empty unresolved storage as [`new`](Self::new).
     fn default() -> Self {
         Self::new()
     }
 }
 
-// =============================================================================
-// GeometryView: Epoch-safe read-only view of column geometry
-// =============================================================================
-
-/// Epoch-safe read-only view of column geometry.
+/// Immutable borrow of resolved geometry paired with a caller-supplied epoch.
 ///
-/// SPEC-HAL-168: All geometry reads go through this view, which enforces:
-/// - INVARIANT-6: Panics if geometry not resolved
-/// - INVARIANT-7: Panics (in debug) if geometry is stale
-///
-/// This wrapper ensures callers cannot accidentally read stale geometry.
+/// Construction checks resolution in every build and epoch equality with debug
+/// assertions enabled. Later accessors read directly through the borrow without
+/// repeating those checks. Callers supply the current epoch; release builds do
+/// not enforce equality. The view neither refreshes nor stamps the engine.
 #[derive(Debug, Clone, Copy)]
 pub struct GeometryView<'a> {
     table: &'a ColumnGeometryEngine,
@@ -645,18 +631,18 @@ pub struct GeometryView<'a> {
 }
 
 impl<'a> GeometryView<'a> {
-    /// Create a new geometry view with epoch enforcement.
+    /// Borrows the engine after its shared resolved/epoch guard.
     ///
-    /// Immediately validates resolved + not-stale invariants via the
-    /// centralized epoch-bound access barrier.
+    /// # Panics
+    ///
+    /// Panics when the engine is unresolved, or when debug assertions are enabled
+    /// and the supplied `epoch` differs from the stored epoch.
     pub fn new(table: &'a ColumnGeometryEngine, epoch: u64) -> Self {
         table.assert_resolved_for_epoch(epoch);
         Self { table, epoch }
     }
 
-    /// Get header column slots.
-    ///
-    /// SPEC-HAL-168: Decoupled projection for header domain.
+    /// Iterates copied header slots from the borrowed partition-ordered entries.
     pub fn header_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.table.entries.iter().map(|e| ColumnSlot {
             column_id:     e.column_id,
@@ -666,9 +652,7 @@ impl<'a> GeometryView<'a> {
         })
     }
 
-    /// Get body column slots.
-    ///
-    /// SPEC-HAL-168: Decoupled projection for body domain.
+    /// Iterates copied body slots, currently identical to the header projection.
     pub fn body_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.table.entries.iter().map(|e| ColumnSlot {
             column_id:     e.column_id,
@@ -678,7 +662,7 @@ impl<'a> GeometryView<'a> {
         })
     }
 
-    /// Get pinned column slots only.
+    /// Iterates copied left-pinned slots from the borrowed prefix.
     pub fn pinned_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.table.entries[..self.table.pinned_count].iter().map(|e| ColumnSlot {
             column_id:     e.column_id,
@@ -688,7 +672,7 @@ impl<'a> GeometryView<'a> {
         })
     }
 
-    /// Get scrollable column slots only.
+    /// Iterates copied scrollable slots between the two pinned partitions.
     pub fn scrollable_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         let end = self.table.entries.len() - self.table.pinned_right_count;
         self.table.entries[self.table.pinned_count..end].iter().map(|e| ColumnSlot {
@@ -699,7 +683,7 @@ impl<'a> GeometryView<'a> {
         })
     }
 
-    /// Get pinned-right column slots only.
+    /// Iterates copied right-pinned slots from the borrowed suffix.
     pub fn pinned_right_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         let start = self.table.entries.len() - self.table.pinned_right_count;
         self.table.entries[start..].iter().map(|e| ColumnSlot {
@@ -710,22 +694,22 @@ impl<'a> GeometryView<'a> {
         })
     }
 
-    /// Get pinned-right total width.
+    /// Copies the borrowed engine's total right-pinned width.
     pub fn pinned_right_width(&self) -> f32 {
         self.table.pinned_right_width
     }
 
-    /// Get total content width.
+    /// Copies the sum of resolved widths, not necessarily the rightmost coordinate.
     pub fn total_width(&self) -> f32 {
         self.table.total_width
     }
 
-    /// Get pinned column width.
+    /// Copies the borrowed engine's total left-pinned width.
     pub fn pinned_width(&self) -> f32 {
         self.table.pinned_width
     }
 
-    /// Get slot for a specific column by ID.
+    /// Returns the first matching copied slot through a linear search.
     pub fn get(&self, id: ColumnId) -> Option<ColumnSlot> {
         self.table.entries.iter().find(|e| e.column_id == id).map(|e| ColumnSlot {
             column_id:     e.column_id,
@@ -735,22 +719,22 @@ impl<'a> GeometryView<'a> {
         })
     }
 
-    /// Get column index by ID.
+    /// Returns the first matching index in partition order through a linear search.
     pub fn index_of(&self, id: ColumnId) -> Option<usize> {
         self.table.entries.iter().position(|e| e.column_id == id)
     }
 
-    /// Get column count.
+    /// Returns the number of borrowed resolved visible entries.
     pub fn len(&self) -> usize {
         self.table.entries.len()
     }
 
-    /// Check if empty.
+    /// Returns whether the borrowed resolved entry list is empty.
     pub fn is_empty(&self) -> bool {
         self.table.entries.is_empty()
     }
 
-    /// Get the frame epoch this view is bound to.
+    /// Copies the epoch supplied when constructing this view.
     pub fn epoch(&self) -> u64 {
         self.epoch
     }

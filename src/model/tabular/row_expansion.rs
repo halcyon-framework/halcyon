@@ -1,94 +1,72 @@
-// =============================================================================
-// SPEC-HAL-313 §3.1: Row Expansion State Model
-//
-// CONTRACT:
-//   - RowExpansion is a pure expansion-state oracle for substrate consumption.
-//   - It stores set membership (which rows are expanded), policy, height
-//     policy, and a version counter.
-//   - It MUST NOT contain: widget instances, NodeIds, widget factories,
-//     height values, hit-testing logic, scroll helpers, layout data,
-//     or any higher-layer concern.
-//   - It is NOT a widget factory holder. Factory ownership lives on the
-//     body layer (ExpandableRowHost).
-//   - Substrates (TabularSubstrate, HierarchicalTabularSubstrate) depend
-//     on this type. RowExpansion MUST NOT depend on engine or widget types
-//     beyond the RowId value type.
-//
-// INV-313-SUBSTRATE-OWNS-1: Expansion state is owned exclusively by the
-// substrate's RowExpansion. No widget, consumer, or body holds its own copy.
-// =============================================================================
+//! Expansion membership and requested height policies for tabular components.
+//!
+//! [`RowExpansion`] stores row IDs and policies. The owning substrate coordinates
+//! intent processing, while retained body owners mount and measure expanded
+//! children. This model does not hold widgets, factories or resolved geometry.
 
 use std::collections::HashSet;
 
 use crate::widgets::tabular_view::row::RowId;
 
-/// SPEC-HAL-313 §3.1: Expansion policy governing toggle behavior.
+/// Policy consulted by expansion operations.
 ///
-/// Determines how many rows can be expanded simultaneously and how
-/// toggle operations interact with existing expansions.
+/// Changing a stored policy does not reconcile existing membership. The owner
+/// must collapse incompatible old rows when switching policies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExpansionPolicy {
-    /// Expansion is unavailable. All toggle calls are no-ops.
+    /// Makes `toggle`, `expand` and `collapse` no-ops; explicit cleanup operations still work.
     Disabled,
-    /// At most one row expanded at a time. Expanding a row collapses
-    /// the previously expanded row (if any).
+    /// Clears prior members before adding a new row; toggling an existing row only removes that row.
     SingleExpand,
-    /// Any number of rows can be expanded simultaneously. Each toggle
-    /// is independent.
+    /// Adds or removes individual members independently.
     MultiExpand,
 }
 
 impl Default for ExpansionPolicy {
+    /// Selects [`Disabled`](Self::Disabled).
     fn default() -> Self {
         ExpansionPolicy::Disabled
     }
 }
 
-/// SPEC-HAL-313 §3.1: Height policy for the expanded region.
+/// Raw requested added-height policy for expanded content.
 ///
-/// Controls how the expanded row's additional height is determined
-/// from the child widget's natural size.
+/// The consuming body owns measurement, child mounting and scroll containment.
+/// These values do not resolve geometry or modify the row-height oracle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ExpandedHeightPolicy {
-    /// Added height is exactly this constant, regardless of child size.
+    /// Requests the supplied constant added height.
     Fixed(f32),
-    /// Added height is `min(child.natural_height, cap)`. If the child
-    /// exceeds the cap, the body wraps it in a ScrollArea.
-    /// INV-313-CAP-WRAP-1: Wrapping occurs only when natural > cap.
+    /// Supplies a cap to the expanded-content sizing and mounting owner.
     Cap(f32),
-    /// Added height equals the child's natural height. No bound.
+    /// Requests the child's natural added height without a cap.
     Natural,
 }
 
 impl Default for ExpandedHeightPolicy {
+    /// Requests [`Fixed`](Self::Fixed) added height of `72.0`.
     fn default() -> Self {
         ExpandedHeightPolicy::Fixed(72.0)
     }
 }
 
-/// SPEC-HAL-313 §3.1: Row expansion state.
+/// Expansion membership and configuration for the owning substrate.
 ///
-/// Pure data model tracking which rows are expanded. Owned exclusively
-/// by the substrate. Consumers configure policy and height policy;
-/// the substrate processes ExpansionIntent to mutate this state.
-///
-/// INV-313-SUBSTRATE-OWNS-1: Single owner (substrate).
-/// INV-313-PHASE-SEP-1: Mutations only during intent processing.
-/// FORBID-313-WIDGET-FACTORY-IN-MODEL-1: No factory, NodeIds, or widget refs.
+/// Membership uses the existing row-ID namespace. Policy setters do not reconcile
+/// members or advance the membership version. The owner coordinates lawful intent
+/// processing and the resulting retained-child/layout work; queries and mutations
+/// here do not mount children, emit callbacks or schedule a frame.
 #[derive(Debug)]
 pub struct RowExpansion {
-    /// Set of currently expanded row IDs.
+    // Membership persists across policy changes; only membership operations bump version.
     expanded:      HashSet<RowId>,
-    /// Expansion policy.
     policy:        ExpansionPolicy,
-    /// Height policy for the expanded region.
     height_policy: ExpandedHeightPolicy,
-    /// Monotonic version counter. Bumped on any mutation to the expanded set.
     version:       u64,
 }
 
 impl RowExpansion {
-    /// Create a new RowExpansion with the given policy.
+    /// Creates empty membership with the supplied expansion policy, default fixed height `72.0` and version zero.
     pub fn new(policy: ExpansionPolicy) -> Self {
         Self {
             expanded: HashSet::new(),
@@ -98,7 +76,9 @@ impl RowExpansion {
         }
     }
 
-    /// Create a new RowExpansion with both policy and height policy.
+    /// Creates empty membership with both supplied policies and version zero.
+    ///
+    /// Height values are stored without validation or child measurement.
     pub fn with_height_policy(policy: ExpansionPolicy, height_policy: ExpandedHeightPolicy) -> Self {
         Self {
             expanded: HashSet::new(),
@@ -108,65 +88,57 @@ impl RowExpansion {
         }
     }
 
-    // =========================================================================
-    // Accessors
-    // =========================================================================
-
-    /// Current expansion policy.
+    /// Copies the expansion policy.
     pub fn policy(&self) -> ExpansionPolicy {
         self.policy
     }
 
-    /// Current height policy for the expanded region.
+    /// Copies the requested added-height policy.
     pub fn height_policy(&self) -> ExpandedHeightPolicy {
         self.height_policy
     }
 
-    /// Whether a specific row is expanded.
+    /// Tests membership for the supplied row ID.
     pub fn is_expanded(&self, row_id: RowId) -> bool {
         self.expanded.contains(&row_id)
     }
 
-    /// Number of currently expanded rows.
+    /// Returns the number of stored expanded row IDs.
     pub fn expanded_count(&self) -> usize {
         self.expanded.len()
     }
 
-    /// Iterate over all currently expanded row IDs.
+    /// Iterates copied expanded row IDs in unspecified `HashSet` order.
     pub fn expanded_rows(&self) -> impl Iterator<Item = RowId> + '_ {
         self.expanded.iter().copied()
     }
 
-    /// Monotonic version counter. Bumped on any expansion state mutation.
+    /// Copies the membership mutation counter.
+    ///
+    /// Policy-only setters do not increment it; membership-changing operations follow
+    /// their individual rules.
     pub fn version(&self) -> u64 {
         self.version
     }
 
-    // =========================================================================
-    // Configuration
-    // =========================================================================
-
-    /// Set the expansion policy. Does NOT clear existing expansions —
-    /// the caller (substrate) is responsible for collapsing rows if the
-    /// new policy requires it (e.g., switching from Multi to Single).
+    /// Replaces the expansion policy without clearing members or incrementing the version.
+    ///
+    /// The caller reconciles existing membership when the new policy requires it.
     pub fn set_policy(&mut self, policy: ExpansionPolicy) {
         self.policy = policy;
     }
 
-    /// Set the height policy for the expanded region.
+    /// Replaces the raw height policy without changing membership or its version.
     pub fn set_height_policy(&mut self, policy: ExpandedHeightPolicy) {
         self.height_policy = policy;
     }
 
-    // =========================================================================
-    // Mutations
-    // =========================================================================
-
-    /// Toggle expansion for a row. Returns a list of (RowId, is_now_expanded)
-    /// pairs describing what changed. Empty if nothing changed (e.g., policy
-    /// is Disabled).
+    /// Toggles a row under the current policy and returns `(RowId, expanded)` changes.
     ///
-    /// INV-313-PHASE-SEP-1: Call only during intent processing.
+    /// Disabled returns an empty vector. Single mode removes an existing member alone,
+    /// or reports prior members as collapsed before adding a new row. Multi mode
+    /// toggles only the requested member. A membership change increments the version
+    /// once. Prior-member order follows the unspecified set iteration order.
     pub fn toggle(&mut self, row_id: RowId) -> Vec<(RowId, bool)> {
         match self.policy {
             ExpansionPolicy::Disabled => Vec::new(),
@@ -188,6 +160,7 @@ impl RowExpansion {
                     self.expanded.insert(row_id);
                     changes.push((row_id, true));
                     self.version += 1;
+
                     changes
                 }
             }
@@ -205,14 +178,16 @@ impl RowExpansion {
         }
     }
 
-    /// Expand a specific row. Returns changes (empty if already expanded
-    /// or policy is Disabled).
+    /// Adds a row under the current policy and returns membership changes.
     ///
-    /// INV-313-PHASE-SEP-1: Call only during intent processing.
+    /// Disabled or already-present rows return no changes. Single mode first reports
+    /// and removes prior members, then adds the requested row. The version increments
+    /// once; prior-member order is unspecified.
     pub fn expand(&mut self, row_id: RowId) -> Vec<(RowId, bool)> {
         if self.policy == ExpansionPolicy::Disabled {
             return Vec::new();
         }
+
         if self.expanded.contains(&row_id) {
             return Vec::new();
         }
@@ -230,17 +205,19 @@ impl RowExpansion {
         self.expanded.insert(row_id);
         changes.push((row_id, true));
         self.version += 1;
+
         changes
     }
 
-    /// Collapse a specific row. Returns changes (empty if not expanded
-    /// or policy is Disabled).
+    /// Removes a present row and reports `(row_id, false)` unless policy is disabled.
     ///
-    /// INV-313-PHASE-SEP-1: Call only during intent processing.
+    /// Missing rows and disabled policy return no changes. A removal increments the
+    /// version once; disabled policy leaves any retained membership untouched.
     pub fn collapse(&mut self, row_id: RowId) -> Vec<(RowId, bool)> {
         if self.policy == ExpansionPolicy::Disabled {
             return Vec::new();
         }
+
         if self.expanded.remove(&row_id) {
             self.version += 1;
             vec![(row_id, false)]
@@ -249,25 +226,27 @@ impl RowExpansion {
         }
     }
 
-    /// Collapse all expanded rows. Returns all collapsed RowIds.
+    /// Clears membership regardless of policy and reports each old row as collapsed.
     ///
-    /// INV-313-PHASE-SEP-1: Call only during intent processing.
-    /// INV-313-FILTER-UNMOUNT-1: Used when filter/sort removes expanded rows.
+    /// Returns an empty vector without incrementing when already empty. Otherwise
+    /// increments once; result order follows the unspecified set iteration order.
     pub fn collapse_all(&mut self) -> Vec<(RowId, bool)> {
         if self.expanded.is_empty() {
             return Vec::new();
         }
+
         let changes: Vec<_> = self.expanded.iter().map(|&id| (id, false)).collect();
+
         self.expanded.clear();
         self.version += 1;
+
         changes
     }
 
-    /// Remove a row from the expanded set without policy enforcement.
-    /// Used when a row is deleted from the data source — the row no
-    /// longer exists, so its expansion state is simply discarded.
+    /// Removes a row regardless of the current expansion policy.
     ///
-    /// Returns true if the row was expanded (and is now removed).
+    /// Returns `true` and increments the version when a member was removed; otherwise
+    /// returns `false`. The owning component performs any retained-child cleanup.
     pub fn remove_row(&mut self, row_id: RowId) -> bool {
         if self.expanded.remove(&row_id) {
             self.version += 1;
@@ -279,6 +258,7 @@ impl RowExpansion {
 }
 
 impl Default for RowExpansion {
+    /// Creates empty membership with disabled expansion, fixed added height `72.0` and version zero.
     fn default() -> Self {
         Self::new(ExpansionPolicy::default())
     }

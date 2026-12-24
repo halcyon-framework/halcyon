@@ -1,124 +1,123 @@
-// =============================================================================
-// SPEC-HAL-165: TabularSubstrate Column Model
-// =============================================================================
-//
-// INVARIANT-1: Column Model is owned exclusively by TabularSubstrate.
-// INVARIANT-2: Projections may observe column state but must not mutate it.
-// INVARIANT-3: No other widget may create, destroy, or reorder columns.
-// INVARIANT-7: Column identity is stable across frames, scrolling, and virtualization.
-// =============================================================================
+//! Column identities, raw configuration and versioned stored order.
+//!
+//! [`ColumnModel`] keeps visible and hidden columns in one source order.
+//! [`crate::engines::column_geometry::ColumnGeometryEngine`] resolves supported
+//! configuration during the owning layout cycle. Callers preserve logical
+//! identity, coherent width bounds and ordinary mutation/invalidation ownership;
+//! constructors and builders do not perform geometry validation.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-/// Scroll domain for a column.
+/// Horizontal domain selected for a column's resolved geometry.
 ///
-/// Determines whether a column participates in horizontal scrolling or remains
-/// fixed at the left edge of the viewport.
+/// The geometry owner partitions visible columns by this value. Consumers apply
+/// the corresponding scrolling and pinned placement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ColumnScrollDomain {
-    /// Column scrolls horizontally with the viewport (default).
+    /// Participates in horizontal scrolling; the default domain.
     Scrollable,
-    /// Column is pinned to the left edge and ignores horizontal scroll offset.
+    /// Occupies the left pinned partition, independent of horizontal scroll offset.
     PinnedLeft,
-    /// Column is pinned to the right edge and ignores horizontal scroll offset.
+    /// Occupies the right pinned partition, independent of horizontal scroll offset.
     PinnedRight,
 }
 
 impl Default for ColumnScrollDomain {
+    /// Selects [`Scrollable`](Self::Scrollable).
     fn default() -> Self {
         Self::Scrollable
     }
 }
 
-/// Stable, opaque column identifier.
+/// Opaque column identity shared by configuration and geometry projections.
 ///
-/// SPEC-HAL-165: Column identity is stable across frames, scrolling, and virtualization.
-/// This enables header ↔ cell alignment, state externalization, and persistent
-/// user customization.
+/// Generated and reconstructed values use the same `u64` namespace. Callers keep
+/// identities stable for a logical column and prevent collisions between generated,
+/// persisted and provider-supplied values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ColumnId(u64);
 
 impl ColumnId {
-    /// Create a new unique ColumnId.
+    /// Takes the next value from the local atomic sequence, starting at one.
+    ///
+    /// The relaxed atomic counter wraps on overflow. Raw reconstructed values do not
+    /// reserve values in this sequence; this method does not validate their uniqueness.
     pub fn new() -> Self {
         static COUNTER: AtomicU64 = AtomicU64::new(1);
         ColumnId(COUNTER.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Reconstruct a stable column identifier from persisted or provider-owned identity.
+    /// Reconstructs an identity from the supplied raw value.
+    ///
+    /// Does not reserve the value or advance the generator. The caller preserves
+    /// identity and uniqueness within the consuming model.
     pub const fn from_raw(raw: u64) -> Self {
         ColumnId(raw)
     }
 
-    /// Get the raw u64 value (for debugging/serialization).
+    /// Copies the underlying value for persistence, interchange or diagnostics.
     pub const fn raw(&self) -> u64 {
         self.0
     }
 }
 
 impl Default for ColumnId {
+    /// Generates an identity through [`new`](Self::new).
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Absolute minimum column width (pixels). No column may be resized below this.
+/// Lower-width floor used by user-resize commits and elastic-width freezing.
+///
+/// Raw constructors, fields and ordinary width setters do not apply this floor.
+/// Those operations still depend on caller-supplied coherent bounds.
 pub const MIN_COL_WIDTH: f32 = 32.0;
 
-/// Column definition with layout constraints.
+/// Raw configuration for one logically identified column.
 ///
-/// SPEC-HAL-165: A Column is a first-class structural unit with immutable identity.
+/// All fields are public and mutable. Keep `id` stable for the logical column,
+/// supply coherent bounds and use the owning model/layout path for changes.
+/// Builders only store values; geometry resolution enforces its own supported
+/// domain and elastic-column constraints.
 #[derive(Debug, Clone)]
 pub struct Column {
-    /// Stable, opaque identifier.
+    /// Logical identity; callers preserve stability and uniqueness in the model.
     pub id:              ColumnId,
-    /// Minimum width constraint.
+    /// Raw lower bound used by geometry resolution; defaults to `0.0`.
     pub min_width:       f32,
-    /// Maximum width constraint.
+    /// Raw upper bound used by geometry resolution; defaults to positive infinity.
     pub max_width:       f32,
-    /// Preferred width (used when space allows).
+    /// Raw preferred width used for fixed columns and nonpositive-flex fallback.
     pub preferred_width: f32,
-    /// Optional flex weight for distributing remaining space.
+    /// Optional elastic weight. Geometry requires visible elastic columns to be scrollable and permits at most one.
     pub flex:            Option<f32>,
-    /// Optional content-derived width floor for elastic columns.
+    /// Optional measured width floor used when elastic resolution has positive total flex.
     ///
-    /// When set on a column that also has `flex.is_some()`, the resolver
-    /// uses this as the minimum elastic width: the resolved elastic width
-    /// becomes `max(flex_share, content_width)`, then clamped by
-    /// `min_width` / `max_width`. When the content floor exceeds the
-    /// per-flex share of remaining space, the column claims its content
-    /// width and the table's `total_width` exceeds the available
-    /// viewport, producing horizontal overflow that consumers (ScrollArea)
-    /// expose as horizontal scroll.
-    ///
-    /// Has no effect on non-elastic columns. `None` (the default)
-    /// preserves the pre-existing elastic math exactly.
-    ///
-    /// Populated by the consuming widget after measuring cell content
-    /// against its own font / scale (visual-domain knowledge that does
-    /// NOT belong to data sources — Constitution Pillar D).
+    /// The resolver takes the greater of the flex share and this floor, then applies
+    /// the column bounds. Fixed columns and nonpositive-flex fallback use preferred
+    /// width instead. The consuming widget supplies measured content width.
     pub content_width:   Option<f32>,
-    /// Whether this column is visible.
+    /// Whether geometry includes the column; hidden columns retain their model positions.
     pub visible:         bool,
-    /// Scroll domain (Scrollable or PinnedLeft).
+    /// Scrollable, left-pinned or right-pinned placement; defaults to `Scrollable`.
     pub scroll_domain:   ColumnScrollDomain,
-    /// Whether this column can be resized by the user.
-    /// Default: true. When false, resize arming and resize intents
-    /// are rejected for this column.
+    /// User-resize permission, checked by `commit_user_resize`; defaults to `true`.
     pub resizable:       bool,
-    /// Whether this column can move during reordering. Defaults to true.
-    /// When false, it cannot start a reorder drag and retains its logical
-    /// index in every accepted permutation, even while hidden (HAL-182 §14).
+    /// Reorder permission. Accepted reorder permutations preserve locked full-model indices, including hidden columns.
     pub reorderable:     bool,
-    /// Whether this view exposes user sorting for the column.
-    /// Provider capability remains authoritative for whether a request is accepted.
+    /// Whether the view exposes sorting; the provider still decides whether it accepts a sort request.
     pub sortable:        bool,
 }
 
 impl Column {
-    /// Create a new column with specified constraints.
+    /// Creates a fresh identity with the supplied raw preferred width.
+    ///
+    /// Bounds start at zero and positive infinity; flex and content width are absent.
+    /// The column is visible, scrollable, resizable, reorderable and sortable. No
+    /// width or configuration validation runs here.
     pub fn new(preferred_width: f32) -> Self {
         Self {
             id: ColumnId::new(),
@@ -135,7 +134,10 @@ impl Column {
         }
     }
 
-    /// Create a column with explicit ID (for deserialization/persistence).
+    /// Creates the same raw defaults as [`new`](Self::new) with the supplied identity.
+    ///
+    /// The caller preserves identity uniqueness. The constructor does not reserve
+    /// the identity in the generator or validate the preferred width.
     pub fn with_id(id: ColumnId, preferred_width: f32) -> Self {
         Self {
             id,
@@ -152,77 +154,76 @@ impl Column {
         }
     }
 
-    /// Set minimum width constraint.
+    /// Stores the raw lower width bound and returns the column.
     pub fn with_min_width(mut self, min_width: f32) -> Self {
         self.min_width = min_width;
         self
     }
 
-    /// Set maximum width constraint.
+    /// Stores the raw upper width bound and returns the column.
     pub fn with_max_width(mut self, max_width: f32) -> Self {
         self.max_width = max_width;
         self
     }
 
-    /// Set a content-derived width floor for the elastic column.
-    /// See `Column::content_width` for semantics.
+    /// Stores `Some(content_width)` as the measured elastic floor; see [`content_width`](Self::content_width).
     pub fn with_content_width(mut self, content_width: f32) -> Self {
         self.content_width = Some(content_width);
         self
     }
 
-    /// Set flex weight for space distribution.
+    /// Stores `Some(flex)` without validating its value or scroll-domain compatibility.
     pub fn with_flex(mut self, flex: f32) -> Self {
         self.flex = Some(flex);
         self
     }
 
-    /// Set visibility.
+    /// Stores whether geometry should include this column.
     pub fn with_visible(mut self, visible: bool) -> Self {
         self.visible = visible;
         self
     }
 
-    /// Set scroll domain.
+    /// Stores the domain without reconciling an existing elastic weight.
     pub fn with_scroll_domain(mut self, domain: ColumnScrollDomain) -> Self {
         self.scroll_domain = domain;
         self
     }
 
-    /// Set whether this column can be resized by the user.
+    /// Stores the user-resize permission flag.
     pub fn with_resizable(mut self, resizable: bool) -> Self {
         self.resizable = resizable;
         self
     }
 
-    /// Set whether reordering may change this column's position (HAL-182 §14).
+    /// Stores whether accepted reorder permutations may move this column.
     pub fn with_reorderable(mut self, reorderable: bool) -> Self {
         self.reorderable = reorderable;
         self
     }
 
-    /// Set whether this view exposes user sorting for the column.
+    /// Stores whether the view exposes a user sort request for this column.
     pub fn with_sortable(mut self, sortable: bool) -> Self {
         self.sortable = sortable;
         self
     }
 }
 
-/// Column model owned by TabularSubstrate.
+/// Stored column order and a mutation version for the owning tabular component.
 ///
-/// SPEC-HAL-165 INVARIANT-1: Owned exclusively by TabularSubstrate.
-/// SPEC-HAL-165 INVARIANT-2: Projections may observe but not mutate.
-/// SPEC-HAL-165 INVARIANT-3: No other widget may create, destroy, or reorder columns.
+/// The vector includes hidden columns. Lookups use the first matching ID;
+/// construction does not check uniqueness or width/domain compatibility.
+/// Mutations update the counter as documented by each method. Consumers observe
+/// that counter and perform lawful geometry and tree invalidation explicitly.
 #[derive(Debug)]
 pub struct ColumnModel {
-    /// Ordered list of columns.
+    // Source order includes hidden columns; version tracks these mutation paths.
     columns: Vec<Column>,
-    /// Version counter for change detection.
     version: u64,
 }
 
 impl ColumnModel {
-    /// Create an empty column model.
+    /// Creates an empty model with version zero.
     pub fn new() -> Self {
         Self {
             columns: Vec::new(),
@@ -230,65 +231,73 @@ impl ColumnModel {
         }
     }
 
-    /// Create a column model with initial columns.
+    /// Stores the supplied vector unchanged with version zero.
+    ///
+    /// The caller supplies unique logical IDs and coherent geometry configuration.
     pub fn with_columns(columns: Vec<Column>) -> Self {
         Self { columns, version: 0 }
     }
 
-    /// Get the current version (incremented on any mutation).
+    /// Copies the mutation counter.
+    ///
+    /// The counter follows each mutator's actual rules; it is not an observer or a
+    /// proof that every increment represents a distinct semantic value.
     pub fn version(&self) -> u64 {
         self.version
     }
 
-    /// Get all columns (ordered).
+    /// Borrows all columns in stored source order, including hidden columns.
     pub fn columns(&self) -> &[Column] {
         &self.columns
     }
 
-    /// Get visible columns only (preserves order).
+    /// Iterates visible columns in their existing relative source order.
     pub fn visible_columns(&self) -> impl Iterator<Item = &Column> {
         self.columns.iter().filter(|c| c.visible)
     }
 
-    /// Get column count.
+    /// Returns the number of stored columns, including hidden ones.
     pub fn len(&self) -> usize {
         self.columns.len()
     }
 
-    /// Check if empty.
+    /// Returns whether no columns are stored.
     pub fn is_empty(&self) -> bool {
         self.columns.is_empty()
     }
 
-    /// Get column by ID.
+    /// Borrows the first column with the supplied identity through a linear search.
     pub fn get(&self, id: ColumnId) -> Option<&Column> {
         self.columns.iter().find(|c| c.id == id)
     }
 
-    /// Get column index by ID.
+    /// Returns the first matching column's full source index through a linear search.
     pub fn index_of(&self, id: ColumnId) -> Option<usize> {
         self.columns.iter().position(|c| c.id == id)
     }
 
-    /// Add a column at the end.
+    /// Appends the supplied column and increments the version once.
     ///
-    /// SPEC-HAL-165: Structural mutation, increments version.
+    /// Identity/configuration validation and tree invalidation remain with the caller.
     pub fn push(&mut self, column: Column) {
         self.columns.push(column);
         self.version += 1;
     }
 
-    /// Insert a column at index.
+    /// Inserts the supplied column at the full source index and increments the version.
     ///
-    /// SPEC-HAL-165: Structural mutation, increments version.
+    /// # Panics
+    ///
+    /// Panics when `index` exceeds the current length. Identity and configuration
+    /// are stored without validation.
     pub fn insert(&mut self, index: usize, column: Column) {
         self.columns.insert(index, column);
         self.version += 1;
     }
 
-    /// Remove column by ID.
+    /// Removes and returns the first matching column, incrementing the version once.
     ///
-    /// SPEC-HAL-165: Structural mutation, increments version.
+    /// Returns `None` without changing the model when the ID is absent.
     pub fn remove(&mut self, id: ColumnId) -> Option<Column> {
         if let Some(index) = self.index_of(id) {
             self.version += 1;
@@ -298,10 +307,10 @@ impl ColumnModel {
         }
     }
 
-    /// Set column visibility.
+    /// Updates the first matching column's visibility and increments the version on change.
     ///
-    /// SPEC-HAL-165: Visibility toggling is a structural mutation and triggers
-    /// layout invalidation.
+    /// Returns `false` for a missing ID or equal flag. The caller schedules ordinary
+    /// geometry/layout invalidation.
     pub fn set_visible(&mut self, id: ColumnId, visible: bool) -> bool {
         if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
             if col.visible != visible {
@@ -310,30 +319,28 @@ impl ColumnModel {
                 return true;
             }
         }
+
         false
     }
 
-    /// Update preferred width for a column.
+    /// Stores the raw preferred width on the first matching column.
     ///
-    /// SPEC-HAL-165: Structural mutation, increments version.
+    /// Returns `true` and increments the version whenever the ID exists, including
+    /// an equal width. This path does not check the user-resize permission or clamp.
     pub fn set_preferred_width(&mut self, id: ColumnId, width: f32) -> bool {
         if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
             col.preferred_width = width;
             self.version += 1;
             return true;
         }
+
         false
     }
 
-    /// Set the content-derived width floor for a column.
+    /// Updates the first matching column's optional measured elastic floor.
     ///
-    /// Mirrors `set_preferred_width` in shape: find by ID, mutate, bump
-    /// `version`, return whether the column existed and the value
-    /// changed. `width = None` clears the floor.
-    ///
-    /// SPEC-HAL-165: Structural mutation, increments version. Geometry
-    /// resolver re-resolves on next pass because `model.version()`
-    /// changed.
+    /// `None` clears the floor. Increments the version and returns `true` only when
+    /// the stored option compares unequal; missing/equal values return `false`.
     pub fn set_content_width(&mut self, id: ColumnId, width: Option<f32>) -> bool {
         if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
             if col.content_width != width {
@@ -342,35 +349,27 @@ impl ColumnModel {
                 return true;
             }
         }
+
         false
     }
 
-    /// Apply a user-initiated column resize.
+    /// Commits a user-resize width for the first matching resizable column.
     ///
-    /// SPEC-HAL-165 INVARIANT-1: ColumnModel is the column-geometry authority;
-    /// the semantic of "user drag committed a width" lives here.
-    /// SPEC-HAL-169 INVARIANT-5: model applies clamping; interaction code emits
-    /// `proposed_width` only.
-    ///
-    /// Contract:
-    /// - If the column is missing or `!resizable`: return `false`, no mutation.
-    /// - Clamp `proposed_width` to `[max(col.min_width, MIN_COL_WIDTH), col.max_width]`.
-    /// - INV-RESIZE-CLEARS-ELASTIC: if `col.flex.is_some()`, clear it. Manual
-    ///   resize is an explicit user action that overrides elastic behavior;
-    ///   without this, dragging the flex column has no visual effect because
-    ///   `ColumnGeometryEngine::resolve` uses `flex_width = (flex/total_flex) * remaining_space`
-    ///   and ignores `preferred_width` on flex columns.
-    /// - Set `preferred_width` to the clamped value.
-    /// - Bump `version` once for the combined mutation.
-    ///
-    /// Returns `true` if the model was mutated.
+    /// Missing or nonresizable targets return `false`. Applies the lower floor
+    /// `min_width.max(MIN_COL_WIDTH)` with `max`, then applies `max_width` with
+    /// `min`; the caller supplies coherent bounds. Clears any elastic weight and
+    /// stores the resulting preferred width. Returns `true` and increments the
+    /// version once if either stored value changes. Pointer handling, neighboring
+    /// widths and layout remain with their existing owners.
     pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) -> bool {
         let Some(col) = self.columns.iter_mut().find(|c| c.id == id) else {
             return false;
         };
+
         if !col.resizable {
             return false;
         }
+
         let floor = col.min_width.max(MIN_COL_WIDTH);
         let new_width = proposed_width.max(floor).min(col.max_width);
 
@@ -379,21 +378,26 @@ impl ColumnModel {
             col.flex = None;
             changed = true;
         }
+
         if col.preferred_width != new_width {
             col.preferred_width = new_width;
             changed = true;
         }
+
         if changed {
             self.version += 1;
         }
+
         changed
     }
 
-    /// Freeze visible elastic columns at their current resolved widths before a user resize.
+    /// Freezes the supplied elastic columns at caller-provided resolved widths.
     ///
-    /// User resizing must not let a flex sibling absorb the target column's delta.
-    /// The caller supplies frame-resolved widths from the geometry authority; this
-    /// method clears only columns that are still elastic.
+    /// Missing IDs and already-fixed columns are skipped. Each applicable width uses
+    /// the same lower-floor/max-width operations as user resizing, then clears flex.
+    /// The supplied pairs are not filtered by visibility or user-resize permission.
+    /// Returns `true` and increments the version once overall when any elastic
+    /// column is frozen; the method does not discover frame geometry itself.
     pub fn freeze_elastic_widths<I>(&mut self, widths: I) -> bool
     where
         I: IntoIterator<Item = (ColumnId, f32)>,
@@ -404,6 +408,7 @@ impl ColumnModel {
             let Some(col) = self.columns.iter_mut().find(|c| c.id == id) else {
                 continue;
             };
+
             if col.flex.is_none() {
                 continue;
             }
@@ -421,12 +426,14 @@ impl ColumnModel {
         if changed {
             self.version += 1;
         }
+
         changed
     }
 
-    /// Set scroll domain for a column.
+    /// Changes the first matching column's domain and increments the version once.
     ///
-    /// Returns true if the domain was changed, false if column not found or already set.
+    /// Returns `false` for a missing ID or equal domain. A change to either pinned
+    /// domain clears flex; an equal-domain call leaves the existing flex untouched.
     pub fn set_scroll_domain(&mut self, id: ColumnId, domain: ColumnScrollDomain) -> bool {
         if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
             if col.scroll_domain != domain {
@@ -440,12 +447,14 @@ impl ColumnModel {
                 return true;
             }
         }
+
         false
     }
 
-    /// Set or clear flex weight for a column.
+    /// Changes the first matching column's raw optional elastic weight.
     ///
-    /// Returns true if changed, false if column not found or already set.
+    /// Returns `true` and increments the version on unequal values. Missing/equal
+    /// values return `false`; domain compatibility is checked by geometry resolution.
     pub fn set_flex(&mut self, id: ColumnId, flex: Option<f32>) -> bool {
         if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
             if col.flex != flex {
@@ -454,10 +463,11 @@ impl ColumnModel {
                 return true;
             }
         }
+
         false
     }
 
-    /// INV-COL-REORDER-LOCK-1: A complete reorder preserves every locked index.
+    // A complete reorder preserves each locked column's full source index.
     pub(crate) fn preserves_reorder_locks(&self, new_order: &[ColumnId]) -> bool {
         self.columns
             .iter()
@@ -465,29 +475,33 @@ impl ColumnModel {
             .all(|(index, column)| column.reorderable || new_order.get(index) == Some(&column.id))
     }
 
-    /// An adjacent exchange changes precisely these two positions.
+    // An adjacent exchange requires both source neighbors to be reorderable.
     pub(crate) fn adjacent_reorder_indices(&self, id: ColumnId, step: isize) -> Option<(usize, usize)> {
         let from = self.index_of(id)?;
         let to = from.checked_add_signed(step)?;
         let neighbor = self.columns.get(to)?;
+
         (self.columns[from].reorderable && neighbor.reorderable).then_some((from, to))
     }
 
-    /// Project a drag within its existing scroll domain onto the complete order.
+    // Reconstruct a visible-domain drag in full source order without moving locked slots.
     pub(crate) fn locked_drag_candidate(&self, dragged_id: ColumnId, admitted: &[ColumnId], proposed_index: usize) -> Option<(Vec<ColumnId>, usize)> {
         let dragged = self.get(dragged_id)?;
         if !dragged.reorderable {
             return None;
         }
+
         let slots: Vec<_> = self
             .columns
             .iter()
             .enumerate()
             .filter(|(_, column)| column.visible && column.scroll_domain == dragged.scroll_domain)
             .collect();
+
         if !slots.iter().map(|(_, column)| column.id).eq(admitted.iter().copied()) {
             return None;
         }
+
         let original = admitted.iter().position(|id| *id == dragged_id)?;
 
         // Only visible members of this domain exchange slots. Hidden columns
@@ -510,13 +524,21 @@ impl ColumnModel {
         for ((index, _), id) in slots.into_iter().zip(visible_order) {
             order[index] = id;
         }
+
         Some((order, insertion))
     }
 
-    /// Reorder columns according to a new order.
+    /// Applies a complete identity permutation that preserves locked source indices.
     ///
-    /// Validates the ID permutation and rejects displacement of a locked column.
-    /// Returns false on refusal or if already in the given order.
+    /// Returns `false` for locked displacement or an unchanged order. An accepted
+    /// permutation clones the existing columns into that order and increments the
+    /// version once; hidden columns participate in the complete order.
+    ///
+    /// # Panics
+    ///
+    /// With debug assertions enabled, malformed length, duplicate IDs or unknown IDs
+    /// panic. Those branches return `false` in release builds. This operation does
+    /// not add, remove or otherwise reconfigure columns.
     pub fn reorder(&mut self, new_order: &[ColumnId]) -> bool {
         if new_order.len() != self.columns.len() {
             debug_assert!(false, "reorder: new_order length mismatch");
@@ -530,6 +552,7 @@ impl ColumnModel {
                 debug_assert!(false, "reorder: duplicate ColumnId {:?}", id);
                 return false;
             }
+
             if self.index_of(*id).is_none() {
                 debug_assert!(false, "reorder: unknown ColumnId {:?}", id);
                 return false;
@@ -552,12 +575,14 @@ impl ColumnModel {
             let idx = self.columns.iter().position(|c| c.id == *id).unwrap();
             reordered.push(self.columns[idx].clone());
         }
+
         self.columns = reordered;
         self.version += 1;
+
         true
     }
 
-    /// Clear all columns.
+    /// Removes all columns and increments the version, even when already empty.
     pub fn clear(&mut self) {
         self.columns.clear();
         self.version += 1;
@@ -565,6 +590,7 @@ impl ColumnModel {
 }
 
 impl Default for ColumnModel {
+    /// Creates an empty model with version zero.
     fn default() -> Self {
         Self::new()
     }
