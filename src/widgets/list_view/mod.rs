@@ -1,43 +1,20 @@
-// =============================================================================
-// SPEC-HAL-187/188/189: ListView — CellMechanicsSubstrate Consumer
-// =============================================================================
-//
-// STRUCTURALLY COMPLETE — NO NEW FEATURES
-//
-// ListView consumes CellMechanicsSubstrate and its composed HTS for column
-// geometry, row virtualization, row expansion, and realized cell paint.
-// ListView owns the DataAdapter bridge, row identity projection, and widget
-// interaction policy.
-//
-// ## What ListView OWNS
-//
-// - A CellMechanicsSubstrate instance (CMS + HTS)
-// - DataAdapter projection from SPEC-HAL-188 values into realized CMS cells
-// - OrderedSelectionState for flat row selection/focus
-// - Row widget hosting (creation/rebind keyed by RowId)
-// - Cell widget hosting (creation/rebind keyed by (RowId, ColumnId))
-// - Viewport wiring to HTS
-//
-// ## What ListView does NOT OWN (SPEC-HAL-187/188 contracts)
-//
-// - Row identity (owned by data layer via RowId)
-// - Row order (owned by data layer, projected through adapter)
-// - Column geometry (owned by HTS)
-// - Cell paint dispatch (owned by CMS)
-// - Data (owned by DataSource via adapter)
-// - Permissions (owned by data layer via CellCapabilities)
-//
-// ## Forbidden Patterns (SPEC-HAL-187/189 Laws)
-//
-// - INV-ROW-BASE-REPLACE: No index-based row identity across epochs
-// - INV-ROW-INDEX-EPHEMERAL: No persisted RowId↔index mappings
-// - INV-189-RECREATION: No widget recreation outside identity death
-// - INV-189-FORBIDDEN: No recreation on scroll, reorder, visibility, value/policy change
-// - No `selected_index()`, `row_at_index()`, `scroll_to_index()` helpers
-// - No caching of "visible rows" across frames
-// - No assumption of contiguous, finite, or in-memory data
-//
-// =============================================================================
+//! Retained ListView composite and its existing cell/row support.
+//!
+//! [`ListView`] is the application-facing facade for column configuration,
+//! provider-backed row presentation, selection, focus and explicit activation.
+//! It shares its core with [`ListViewBody`] and [`ListViewFooter`]; a ScrollArea
+//! owns body scrolling while the header and footer remain fixed.
+//!
+//! The closed-composite and extension boundaries are described by HAL-192 and
+//! HAL-193; HAL-347 covers row-focus/context observation, HAL-348 the optional
+//! header and HAL-353 provider-owned sorting. These roles keep data ordering
+//! separate from widget geometry and input interpretation.
+//!
+//! Configure an unassembled list and pass it to
+//! [`list_view`](crate::core::composition::list_view) for ordinary mounting.
+//! Direct part construction remains available for existing composition paths.
+//! Setters do not implicitly schedule tree work, and consumer callbacks queue
+//! application effects for a lawful deferred boundary.
 
 mod actions;
 mod body;

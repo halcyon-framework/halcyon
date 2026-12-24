@@ -1,21 +1,6 @@
-// =============================================================================
-// SPEC-HAL-187/188/189/192: ListView — Closed Composite with ScrollArea Body
-// =============================================================================
-//
-// ListView is a closed composite with three regions:
-// - Header: Painted directly by ListView, fixed at top
-// - Body: ScrollArea child containing ListViewBody (handles scrolling)
-// - Footer: Painted directly by ListView, fixed at bottom
-//
-// ScrollArea handles all scroll mechanics for the body:
-// - Scroll state and smooth scrolling
-// - Event coalescing, frame loop, scheduler, animation
-// - Clipping
-// - Scrollbar rendering
-//
-// This avoids reimplementing scroll infrastructure and follows SPEC-PM-002:
-// scroll transform applied exactly once by ScrollArea.
-// =============================================================================
+// Retained ListView facade: fixed header, ScrollArea body and separate footer.
+// Shared data/selection/cell state remains in ListViewCore; the facade owns
+// header input, configuration, resize/reorder presentation and band layout.
 
 use std::{
     borrow::Cow,
@@ -69,25 +54,7 @@ use crate::widgets::tabular_view::{
     view_config,
 };
 
-// =============================================================================
-// ListView Widget
-// =============================================================================
-
-/// ListView: Closed composite with Header + Body (ScrollArea) + Footer.
-///
-/// ## Architecture
-///
-/// ```text
-/// ListView (composite)
-/// ├── Header region (painted directly, fixed)
-/// ├── Body region (ScrollArea child)
-/// │   └── ListViewBody (row content)
-/// └── Footer region (painted directly, fixed)
-/// ```
-///
-/// ScrollArea handles body scrolling. Header/footer are outside ScrollArea
-/// so they don't scroll.
-/// Separator hit zone half-width (±3px from separator center).
+// Horizontal separator hit allowance in local logical coordinates.
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
 
@@ -140,8 +107,7 @@ pub(crate) struct ListViewStructuralProbeEntry {
     pub focused_row:                 Option<u64>,
 }
 
-/// Column drag-reorder state machine.
-/// States: Idle → Armed → Active → Idle
+// Reorder retains capture while Armed; Active additionally lifts the column.
 enum ColumnDragState {
     Idle,
     Armed {
@@ -199,96 +165,79 @@ const HEADER_TEXT_LAYER: ZIndex = HEADER_FEEDBACK_LAYER + 1;
 const HEADER_SEPARATOR_LAYER: ZIndex = HEADER_TEXT_LAYER + 1;
 const HEADER_INTERACTION_LAYER: ZIndex = HEADER_SEPARATOR_LAYER + 1;
 
+/// Closed retained list with a fixed header, scrollable body and separate footer.
+///
+/// Shares one core, cell-mechanics substrate and hierarchical substrate with its
+/// body and footer. The data source owns row identity and ordering; selection,
+/// row-axis focus, activation and contextual targets remain separate concepts.
+///
+/// Configure an unassembled value and use
+/// [`list_view`](crate::core::composition::list_view) for ordinary mounting, or
+/// wire the existing parts directly. Configuration setters do not automatically
+/// invalidate a mounted tree. Consumer callbacks enqueue deferred work rather
+/// than mutating application or tree state during routing.
+///
+/// Ordinary composition installs a `ScrollArea` as the first direct child,
+/// a `ListViewBody` as its wired content and a `ListViewFooter` as the second
+/// direct child, even at zero footer height. The facade paints the fixed header;
+/// the separate footer child paints its own band. Both remain outside the
+/// body's ScrollArea.
 pub struct ListView<S: DataSource> {
-    /// Widget internal ID.
-    id: WidgetInternalId,
-
-    /// Shared core state (substrate, adapter, column_titles).
-    /// Shared with ListViewBody via Rc.
+    // One retained identity and core shared with the body and footer.
+    id:   WidgetInternalId,
     core: Rc<RefCell<ListViewCore<S>>>,
 
-    /// Header region height.
+    // Fixed bands, current body geometry and one-shot part construction.
     header_height: f32,
-
-    /// Footer region height (default 0, structural no-op).
-    /// Set via `set_footer_height()` to show footer with column separators.
     footer_height: f32,
+    body_rect:     RectF,
+    body_taken:    bool,
+    footer_taken:  bool,
 
-    /// Cached body rect for layout.
-    body_rect: RectF,
-
-    /// Whether body widget has been taken (for tree construction).
-    body_taken: bool,
-
-    /// Whether footer widget has been taken (for tree construction).
-    footer_taken: bool,
-
-    /// Cached font_size from theme (for auto-size text measurement).
+    // Layout-cached metrics for header shaping and event-time auto-size.
     font_size:          f32,
     header_title_style: Option<TextStyle>,
+    text_padding:       f32,
 
-    /// Cached text_padding from theme (for auto-size calculation).
-    text_padding: f32,
-
-    // =========================================================================
-    // Column Resize State Machine
-    //
-    // States: Idle → Armed → Dragging → Idle
-    //
-    // INV-RESIZE-OWNERSHIP: Only ListView mutates resize state or column widths.
-    // INV-RESIZE-CAPTURE: Pointer capture exists only in Dragging state.
-    // INV-RESIZE-EXCLUSIVE: While resize ≠ Idle, all row interaction is suppressed.
-    // INV-RESIZE-DETERMINISTIC: Width deltas computed solely from pointer movement.
-    // INV-RESIZE-CLEAN-EXIT: On finish or cancel, state is fully reset.
-    // =========================================================================
-    /// Current resize state (Idle, Armed, or Dragging).
-    resize_state: ResizeState,
-
-    /// Column drag-reorder state (Idle, Armed, or Active).
-    drag_state: ColumnDragState,
-
-    /// A value refresh changed the active lifted column's visible presentation.
+    // Resize and reorder have separate capture lifetimes.
+    // INV-RESIZE-OWNERSHIP: The facade drives resize state and width requests.
+    // INV-RESIZE-CAPTURE: Resize captures on Armed movement; reorder arms separately.
+    // INV-RESIZE-EXCLUSIVE: Active resize suppresses ordinary row interaction.
+    // INV-RESIZE-DETERMINISTIC: Pointer displacement supplies width deltas.
+    // INV-RESIZE-CLEAN-EXIT: Resize finalization retires its state and cues.
+    resize_state:             ResizeState,
+    drag_state:               ColumnDragState,
     pending_drag_value_paint: bool,
 
-    /// Header cell currently under the pointer.
-    header_hovered_column: Option<ColumnId>,
-
-    /// Actual mouse presence in the full header, independently of column hits.
+    // Header mouse presence is independent of per-column hit results.
+    header_hovered_column:  Option<ColumnId>,
     header_pointer_present: bool,
+    header_cell_visuals:    RefCell<HashMap<ColumnId, HeaderCellVisualState>>,
 
-    /// Per-column transient header interaction animation state.
-    header_cell_visuals: RefCell<HashMap<ColumnId, HeaderCellVisualState>>,
-
-    /// Per-column drag slide animation handles (animation-system-driven).
-    /// Started via cx.start_animation() during PointerMove, read via cx.get_animation() in paint.
+    // Event-time targets/handles; Update publishes samples used for retargeting.
     drag_slide_handles: RefCell<HashMap<ColumnId, TransitionHandle>>,
-
-    /// Per-column drag slide cached values (updated from animation system in paint).
-    /// Used as `from` value when retargeting animations in event handlers.
-    drag_slide_values: RefCell<HashMap<ColumnId, f32>>,
-
-    /// Per-column drag slide target positions (for retarget detection).
-    /// Only mutated in event handlers (where &mut self is available).
+    drag_slide_values:  RefCell<HashMap<ColumnId, f32>>,
     drag_slide_targets: HashMap<ColumnId, f32>,
 
-    /// Column configuration overlay panel.
-    config_overlay: ColumnConfigOverlayPanel,
-
-    /// Cached column metadata snapshot for overlay display.
-    /// Stored on ListView (not core) to avoid RefCell borrow conflicts during paint/event.
+    // A facade-local metadata copy avoids holding core borrows in panel input.
+    config_overlay:  ColumnConfigOverlayPanel,
     config_snapshot: Vec<ColumnMetaSnapshot>,
 
-    /// SPEC-HAL-176: Whether the widget is in keyboard Capture mode.
-    /// Set by on_capture_enter/on_capture_leave.
+    // SPEC-HAL-176: Set only by the existing keyboard Capture callbacks.
     in_capture: bool,
 }
 
 impl<S: DataSource> ListView<S> {
-    /// Create a new ListView with a data source.
+    /// Creates a retained list and its shared core from `source`.
     ///
-    /// After creation, configure columns via `add_column()`, then call
-    /// `take_body_scroll_area()` to get the ScrollArea for the body region.
-    /// Add that as a child of ListView in the widget tree.
+    /// Starts with Multi selection, 24-unit rows and header, a zero-height footer,
+    /// the default cell painter, leading cell edges enabled and exterior edges
+    /// disabled. Configure columns before supplying the unassembled value to
+    /// [`list_view`](crate::core::composition::list_view). That recipe wires the
+    /// existing parts; it does not call [`Self::finalize_config`] implicitly.
+    ///
+    /// Configuration and direct data mutation do not automatically invalidate a
+    /// mounted tree. The caller retains ordinary scheduling and invalidation duties.
     pub fn new(source: S) -> Self {
         let core = Rc::new(RefCell::new(ListViewCore::new(source)));
 
@@ -318,31 +267,44 @@ impl<S: DataSource> ListView<S> {
         }
     }
 
-    /// Keep or omit only the idle exterior cell edge at the body's leading
-    /// visible boundary. Active cell cues and interior edges are unchanged.
+    /// Sets whether the body's idle leading exterior cell edge is shown.
+    ///
+    /// Enabled by default. Active cell cues and interior edges are unchanged; this
+    /// builder stores the option without scheduling paint.
     pub fn with_leading_cell_edge_at_rest(self, visible: bool) -> Self {
         self.core.borrow_mut().leading_cell_edge_at_rest = visible;
         self
     }
 
-    /// Show the viewport's left and right edges. Coincident cell and row
-    /// cues own their portions of the body boundary.
+    /// Sets whether the viewport's left and right exterior edges are shown.
+    ///
+    /// Disabled by default. Coincident cell and row cues own their portions of the
+    /// body boundary. This builder stores the option without scheduling paint.
     pub fn with_exterior_edges(self, visible: bool) -> Self {
         self.core.borrow_mut().exterior_edges = visible;
         self
     }
 
-    /// Add a column with title and width. Returns the ColumnId.
+    /// Adds a titled column with the supplied preferred width and returns its [`ColumnId`].
+    ///
+    /// Delegates column construction and geometry bookkeeping to the shared core.
+    /// It does not invalidate a mounted tree.
     pub fn add_column(&mut self, title: &str, width: f32) -> ColumnId {
         self.core.borrow_mut().add_column(title, width)
     }
 
-    /// Add a pre-built Column with title. Returns the ColumnId.
+    /// Appends the supplied column and title, returning its existing [`ColumnId`].
+    ///
+    /// The caller must supply a suitable unique ID; this path adds no duplicate-ID
+    /// check. It does not invalidate a mounted tree.
     pub fn add_column_raw(&mut self, title: &str, column: crate::widgets::tabular_view::column::Column) -> ColumnId {
         self.core.borrow_mut().add_column_raw(title, column)
     }
 
-    /// Mount inline ComboBox editors for string values in the given column.
+    /// Stores `(label, value)` options, label first, for inline string ComboBox editors in `id`.
+    ///
+    /// Replaces any prior options for that column. Body realization owns creating
+    /// the actual editors; this setter neither mounts them nor schedules refresh.
     pub fn set_column_combo_options(&mut self, id: ColumnId, options: Vec<(String, String)>) {
         self.core.borrow_mut().set_column_combo_options(id, options);
     }
@@ -365,6 +327,7 @@ impl<S: DataSource> ListView<S> {
             ValueState::Denied { .. } => Cow::Borrowed("[denied]"),
             ValueState::Error { .. } => Cow::Borrowed("[error]"),
         };
+
         (use_combo_box_proxy, text)
     }
 
@@ -374,59 +337,97 @@ impl<S: DataSource> ListView<S> {
         Self::cell_uses_combo_box_drag_proxy(&core, column_id, cell_value)
     }
 
-    /// Set column visibility. Returns true if changed.
+    /// Sets column visibility, returning whether the model changed.
+    ///
+    /// A missing column or equal value returns `false`. A change invalidates shared
+    /// column geometry and advances its revision, without invalidating the tree.
+    /// Unlike the configuration overlay, this direct setter does not protect the
+    /// last visible column.
     pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
         self.core.borrow_mut().set_column_visible(id, visible)
     }
 
-    /// Toggle column visibility. Returns true if changed.
+    /// Toggles column visibility, returning `false` for a missing column.
+    ///
+    /// A change invalidates shared column geometry and advances its revision.
+    /// There is no last-visible-column guard or automatic tree invalidation.
     pub fn toggle_column_visible(&mut self, id: ColumnId) -> bool {
         self.core.borrow_mut().toggle_column_visible(id)
     }
 
-    /// Query column visibility.
+    /// Returns whether the column exists and is currently visible.
+    ///
+    /// A missing [`ColumnId`] returns `false`.
     pub fn is_column_visible(&self, id: ColumnId) -> bool {
         self.core.borrow().is_column_visible(id)
     }
 
-    /// Get mutable access to the data adapter.
+    /// Borrows the shared data adapter mutably.
+    ///
+    /// Release the guard before an incompatible core borrow or framework work.
+    /// Adapter mutation alone does not schedule tree invalidation.
+    ///
+    /// # Panics
+    ///
+    /// Panics while the shared core has an outstanding incompatible borrow.
     pub fn adapter_mut(&mut self) -> std::cell::RefMut<'_, crate::widgets::tabular_view::data_adapter::DataAdapter<S>> {
         std::cell::RefMut::map(self.core.borrow_mut(), |c| &mut c.adapter)
     }
 
-    /// Provider-confirmed applied sorting testimony.
+    /// Copies the provider-confirmed applied sort snapshot, if available.
+    ///
+    /// This is an observation of confirmed sorting, not a requested target or a
+    /// subscription to later provider changes.
     pub fn applied_sort(&self) -> Option<crate::widgets::tabular_view::data_adapter::AppliedSortSnapshot> {
         self.core.borrow().applied_sort()
     }
 
-    /// Submit a host-authored semantic sort operation through the adapter.
+    /// Submits a semantic sort operation through the data adapter.
+    ///
+    /// Processes current source invalidation after submission. An immediate
+    /// `Applied` outcome saves its sort specification when a persistence key and
+    /// store exist. Other outcomes do not take that immediate save path. The
+    /// provider owns acceptance and row order; the caller owns tree invalidation.
     pub fn request_sort(&mut self, operation: SortOperation) -> crate::widgets::tabular_view::data_adapter::SortRequestOutcome {
         self.core.borrow_mut().request_sort(operation)
     }
 
-    /// Request the provider baseline; no startup RowId vector is restored.
+    /// Requests the current provider baseline through [`Self::request_sort`].
+    ///
+    /// Returns `None` without a confirmed applied snapshot. This does not restore a
+    /// cached startup row sequence or declare the requested baseline applied.
     pub fn clear_sort(&mut self) -> Option<crate::widgets::tabular_view::data_adapter::SortRequestOutcome> {
         let baseline = self.applied_sort()?.spec.baseline;
         Some(self.core.borrow_mut().request_sort(SortOperation::ClearToBaseline(baseline)))
     }
 
-    /// Remove the durable requested preference and request provider baseline.
+    /// Removes the stored sort preference and requests the provider baseline.
+    ///
+    /// Returns `None` without a confirmed applied snapshot. With a configured key
+    /// and store, clears that preference before submitting directly to the adapter,
+    /// then processes source invalidation. The direct submission avoids saving the
+    /// reset as a new empty preference; no tree invalidation is scheduled.
     pub fn reset_sort_preference(&mut self) -> Option<crate::widgets::tabular_view::data_adapter::SortRequestOutcome> {
         self.core.borrow_mut().reset_sort_preference()
     }
 
-    /// Refresh realized cell values after the data source reports cell invalidation.
+    /// Synchronizes source invalidation and refreshes the realized viewport values.
     ///
-    /// This keeps high-frequency value changes on the paint path when row order,
-    /// column geometry, and row heights are unchanged.
+    /// Returns early while column layout is unresolved. The current visible window
+    /// can include overscan. During a lifted-column drag, only changed presentation
+    /// of cells overlapping the body viewport sets the pending drag-paint flag.
+    /// Other geometry and source effects remain those of the shared core; callers
+    /// retain responsibility for lawful tree invalidation.
     pub fn refresh_visible_cells(&mut self) {
         let mut core = self.core.borrow_mut();
         core.sync_data_source();
+
         let lifted_column = {
             let hts = core.cms.hts();
             let Some(layout) = hts.try_column_layout() else {
                 return;
             };
+
             match self.drag_state {
                 ColumnDragState::Active { column_id, .. }
                     if !self.pending_drag_value_paint
@@ -446,6 +447,7 @@ impl<S: DataSource> ListView<S> {
             // overlapping the body viewport contribute visible paint.
             let scroll_y = core.cms.hts().scroll_offset() as f32;
             let viewport_bottom = scroll_y + self.body_rect.height;
+
             let values: Vec<_> = core
                 .project_visible_rows(&visible)
                 .into_iter()
@@ -457,6 +459,7 @@ impl<S: DataSource> ListView<S> {
                 .collect();
             (column_id, values)
         });
+
         core.realize_visible_cells(&visible);
         if let Some((column_id, values)) = previous_lifted_values {
             self.pending_drag_value_paint = values.into_iter().any(|(row_id, previous)| {
@@ -466,55 +469,55 @@ impl<S: DataSource> ListView<S> {
         }
     }
 
-    /// Replace the cell painter.
+    /// Replaces the cell painter and marks it as custom.
     ///
-    /// The default is `DefaultCellPainter` (text rendering). Consumers may install
-    /// a custom painter that dispatches on `ColumnId` to render badges, icons,
-    /// colored indicators, or any other non-text representation for specific columns.
-    ///
-    /// A custom painter must still handle all columns — columns without special
-    /// handling should fall through to text rendering (typically by delegating to
-    /// `DefaultCellPainter` for those columns).
+    /// The painter must handle every column, delegating ordinary text where needed
+    /// to [`DefaultCellPainter`](super::cell_painter::DefaultCellPainter).
+    /// This method does not schedule paint.
     pub fn set_cell_painter(&mut self, painter: Box<dyn CellPainter>) {
         let mut core = self.core.borrow_mut();
         core.cell_painter = painter;
         core.custom_cell_painter = true;
     }
 
-    /// Configure ListView's single declarative intent policy before interaction.
+    /// Configures the existing intent policy and ordered-selection settings.
     ///
-    /// The policy's selection mode and interaction model are synchronized into
-    /// the existing ordered-selection authority. No shadow policy is created.
-    /// Returns `false` if a different policy is requested after the first
-    /// routed row interaction locks selection configuration.
+    /// Before interaction locks the configuration, applies the policy's selection
+    /// mode and interaction model. After locking, an equal policy returns `true`;
+    /// a different policy returns `false` without partial application.
     pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy) -> bool {
         self.core.borrow_mut().set_intent_policy(policy)
     }
 
-    /// Read the configured declarative intent policy.
+    /// Copies the currently configured [`TabularIntentPolicy`].
     pub fn intent_policy(&self) -> TabularIntentPolicy {
         self.core.borrow().intent_policy
     }
 
-    /// Read the current identity-authoritative row-axis focus.
+    /// Returns the reducer-owned row-axis focus as a [`RowId`], if present.
+    ///
+    /// This is distinct from widget focus, selection membership and activation.
     pub fn focused_row(&self) -> Option<RowId> {
         self.core.borrow().focused_row()
     }
 
-    /// Read the number of rows in the current selection, including a working
-    /// transactional selection when present.
+    /// Returns the current selected-key count.
+    ///
+    /// Includes the working selection during a transactional selection; it is not
+    /// a count of focused, visible or realized rows.
     pub fn selection_count(&self) -> usize {
         self.core.borrow().selection.selection_count()
     }
 
-    /// Install a row-axis focus callback.
+    /// Replaces the callback observing committed row-axis focus changes.
     ///
-    /// The callback receives the committed `RowId` focus after pointer or
-    /// keyboard navigation changes it. It runs after all internal `RefCell`
-    /// borrows are released. This callback observes focus only; it does not
-    /// imply selection or activation. Consumers may enqueue the identity into
-    /// a pending application-action buffer; they must not mutate WidgetTree,
-    /// other widgets, layout, navigation, or Halcyon AppState directly here.
+    /// Receives `Option<RowId>` after pointer or keyboard dispatch changes focus
+    /// and after internal core borrows end. Installation does not invoke it.
+    /// Focus observation alone implies neither selection nor activation.
+    ///
+    /// Queue application work for a lawful deferred boundary. Do not mutate the
+    /// widget tree, application state, layout, navigation or other widgets during
+    /// event routing.
     pub fn set_focused_row_callback<F>(&mut self, callback: F)
     where
         F: Fn(Option<RowId>) + 'static,
@@ -522,9 +525,17 @@ impl<S: DataSource> ListView<S> {
         self.core.borrow_mut().focused_row_callback = Some(Rc::new(callback));
     }
 
-    /// Observe a routed secondary press with the invoked row, global logical
-    /// position and the rows the contextual action targets.
-    /// A selected row keeps its selection. A freshly selected row is the only target.
+    /// Replaces the callback for an admitted secondary row press.
+    ///
+    /// Receives the invoked [`RowId`], canonical global logical point and borrowed
+    /// target snapshot. A selected hit retains the full selection and focus;
+    /// an unselected hit first becomes the sole selected target. The snapshot
+    /// includes selected identities beyond the visible window.
+    ///
+    /// Runs after internal borrows and ordinary focus notifications. Copy any
+    /// needed target identities before queuing deferred work: the slice lasts only
+    /// for the callback. Neither row activation nor domain-command permission is
+    /// implied, and the decorative context row does not define the target set.
     pub fn set_row_context_callback<F>(&mut self, callback: F)
     where
         F: Fn(RowId, crate::core::math::Point, &[RowId]) + 'static,
@@ -532,46 +543,50 @@ impl<S: DataSource> ListView<S> {
         self.core.borrow_mut().row_context_callback = Some(Rc::new(callback));
     }
 
-    /// Project the target of an open context menu without changing selection.
-    /// The caller invalidates the mounted body paint when the target changes.
+    /// Sets the decorative invocation row for an open context menu.
+    ///
+    /// Returns `false` for an equal value. Does not change selection or focus or
+    /// emit a callback. On change, the caller invalidates the mounted body's paint;
+    /// this projection does not define the menu's command targets.
     pub fn set_context_row(&mut self, row: Option<RowId>) -> bool {
         let mut core = self.core.borrow_mut();
         if core.context_row == row {
             return false;
         }
+
         core.context_row = row;
         true
     }
 
-    /// Install an activation callback.
+    /// Replaces the callback for policy-produced row activation.
     ///
-    /// Invoked when an `ActivationIntent::Activate` is produced by the
-    /// IntentPolicy — typically in response to Enter keyboard. The callback
-    /// runs AFTER all internal borrows are released, so it may re-enter
-    /// ListView/substrate state safely.
+    /// Receives the activated [`RowId`] after dispatch releases internal borrows;
+    /// installation does not invoke it. Activation is separate from row focus and
+    /// selection and does not grant permission to execute a domain action.
     ///
-    /// SPEC-HAL-312A: Primary use is EventLog expansion toggle.
+    /// Queue the identity for deferred application validation and work. Ending a
+    /// core borrow does not authorize tree or application mutation during routing.
     pub fn set_activation_callback<F: Fn(RowId) + 'static>(&mut self, callback: F) {
         self.core.borrow_mut().activation_callback = Some(std::rc::Rc::new(callback));
     }
 
-    /// SPEC-HAL-313 §3.5: Set the widget factory for expanded rows.
+    /// Stores the factory used to construct expanded-row widgets.
     ///
-    /// The factory is called once per row when expanded. The produced widget
-    /// lives until the row is collapsed. The factory is transferred to the
-    /// body's ExpandableRowHost on the first layout pass.
+    /// Body Layout takes the factory into its existing expansion host. A mounted
+    /// expanded widget is removed when its expansion is retired; a later expansion
+    /// can call the factory again. This is not a once-per-[`RowId`]-lifetime cache.
     ///
-    /// INV-313-FACTORY-FN-1: Factory must be Fn (not FnMut).
-    /// INV-313-FACTORY-PURE-1: Called exactly once per Expand per row.
+    /// The factory is `Fn`; keep application effects out of construction. This
+    /// setter does not enable expansion, mount a child or schedule layout.
     pub fn set_row_widget_factory(&mut self, f: impl Fn(RowId) -> Box<dyn Widget> + 'static) {
         self.core.borrow_mut().row_widget_factory = Some(Box::new(f));
     }
 
-    /// SPEC-HAL-313 §3.5: Set row expansion policy.
+    /// Sets the substrate's row expansion policy.
     ///
-    /// Configures whether expansion is available and how many rows can be
-    /// expanded simultaneously. Also sets `intent_policy.expansion_enabled`
-    /// so that keybinds (Enter, Space, h, l, i) and capture mode activate.
+    /// Also sets `intent_policy.expansion_enabled` according to whether the policy
+    /// is disabled. Factory construction, input routing and layout remain with
+    /// their existing owners; this setter does not invalidate the tree.
     pub fn set_expansion_policy(&mut self, policy: ExpansionPolicy) {
         let mut core = self.core.borrow_mut();
         let enabled = !matches!(policy, ExpansionPolicy::Disabled);
@@ -579,23 +594,25 @@ impl<S: DataSource> ListView<S> {
         core.intent_policy.expansion_enabled = enabled;
     }
 
-    /// SPEC-HAL-313 §3.5: Set expanded height policy.
+    /// Stores how expanded-row height is allocated.
     ///
-    /// Configures how the expanded region height is determined:
-    /// - `Fixed(h)`: always `h` pixels
-    /// - `Cap(cap)`: `min(child.natural_height, cap)`, ScrollArea wraps overflow
-    /// - `Natural`: child's natural height, no bound
+    /// The existing host uses fixed, capped or natural child height according to
+    /// [`ExpandedHeightPolicy`]. Its initial natural-height allocation uses the
+    /// current 200-unit fallback before child measurement. This setter performs no
+    /// tree invalidation.
     pub fn set_expanded_height_policy(&mut self, policy: ExpandedHeightPolicy) {
         self.core.borrow_mut().cms.hts_mut().set_expanded_height_policy(policy);
     }
 
-    /// Take the body ScrollArea widget for tree construction.
+    /// Creates and takes the body's unwired [`ScrollArea`] once.
     ///
-    /// Call this once after configuring columns, then add the returned
-    /// ScrollArea as a child of ListView in the widget tree.
+    /// The ordinary [`list_view`](crate::core::composition::list_view) recipe owns
+    /// this call. Direct assembly must mount it as the first child, install a body
+    /// as its content and wire the actual nodes; this method mounts nothing.
     ///
     /// # Panics
-    /// Panics if called more than once.
+    ///
+    /// Panics if called more than once for this list.
     pub fn take_body_scroll_area(&mut self) -> ScrollArea {
         if self.body_taken {
             panic!("ListView::take_body_scroll_area() called more than once");
@@ -607,46 +624,47 @@ impl<S: DataSource> ListView<S> {
         ScrollArea::new_unwired()
     }
 
-    /// Create the body content widget (ListViewBody).
+    /// Creates a [`ListViewBody`] sharing this list's core.
     ///
-    /// This is separate from ScrollArea creation so the tree can wire them.
+    /// This constructs a value without mounting or wiring it and has no one-shot
+    /// check. Ordinary composition installs it as the body's ScrollArea content.
     pub fn create_body_widget(&self) -> ListViewBody<S> {
         ListViewBody::new(self.core.clone())
     }
 
-    /// Create the footer widget (ListViewFooter).
+    /// Creates the shared [`ListViewFooter`] once.
     ///
-    /// Footer is a structural completeness widget for resize. Default height is 0.
-    /// Add as second child of ListView (after ScrollArea).
-    ///
-    /// ## Child Order
-    ///
-    /// - `children[0]`: ScrollArea (body, required)
-    /// - `children[1]`: ListViewFooter (required for resize completeness)
+    /// The footer remains the second structural child even with zero height.
+    /// Ordinary composition installs `children[0]` as the body ScrollArea and
+    /// `children[1]` as the footer. This method does not mount either child.
     ///
     /// # Panics
-    /// Panics if called more than once.
+    ///
+    /// Panics if called more than once for this list.
     pub fn create_footer_widget(&mut self) -> ListViewFooter<S> {
         if self.footer_taken {
             panic!("ListView::create_footer_widget() called more than once");
         }
         self.footer_taken = true;
+
         ListViewFooter::new(self.core.clone())
     }
 
-    /// Set footer height.
+    /// Stores the raw footer height.
     ///
-    /// Default is 0 (structural no-op, footer invisible).
-    /// Set > 0 to show footer region with column separators.
+    /// The default is zero; the footer still exists structurally. Positive height
+    /// exposes its separator band. This setter performs no validation or tree
+    /// invalidation.
     pub fn set_footer_height(&mut self, height: f32) {
         self.footer_height = height;
     }
 
-    /// Show or omit the owner-rendered header band.
+    /// Shows or omits the fixed header band.
     ///
-    /// Configure this before mounting the ListView. A hidden header resolves to
-    /// zero height; the body remains inside the owning composite and begins at
-    /// the ListView's top edge.
+    /// Stores 24 units when visible and zero when hidden; hiding also closes the
+    /// configuration overlay. The body then starts at the top of the list and the
+    /// footer remains structural. Configure before mounting or arrange the
+    /// necessary tree invalidation after a change.
     pub fn set_header_visible(&mut self, visible: bool) {
         self.header_height = if visible { DEFAULT_HEADER_HEIGHT } else { 0.0 };
         if !visible {
@@ -654,31 +672,43 @@ impl<S: DataSource> ListView<S> {
         }
     }
 
-    /// Read whether the owner-rendered header band is present.
+    /// Returns whether the stored header height is positive.
     pub fn header_visible(&self) -> bool {
         self.header_height > 0.0
     }
 
-    /// Set view_id for persistence (builder-style).
+    /// Stores the view identifier used to form a persistence key.
+    ///
+    /// An empty identifier disables the key. This builder does not load or save
+    /// preferences; use [`Self::finalize_config`] for initial restoration.
     pub fn with_view_id(self, view_id: &str) -> Self {
         self.core.borrow_mut().view_id = Some(view_id.to_string());
         self
     }
 
-    /// Set app namespace for persistence (builder-style).
+    /// Stores the application namespace used in the persistence key.
+    ///
+    /// When absent, key construction uses `"default"`. This builder does not load
+    /// or save preferences.
     pub fn with_app_namespace(self, ns: &str) -> Self {
         self.core.borrow_mut().app_namespace = Some(ns.to_string());
         self
     }
 
-    /// Set persistence store (builder-style).
+    /// Stores the backend for optional view preferences.
+    ///
+    /// Replaces any previous store without loading or saving. The backend defines
+    /// persistence semantics, including durability. [`Self::finalize_config`]
+    /// performs initial restoration when a key is available.
     pub fn with_config_store(self, store: Box<dyn view_config::ViewConfigStore>) -> Self {
         self.core.borrow_mut().config_store = Some(store);
         self
     }
 
-    /// Set a custom cell painter for rendering cell contents.
-    /// Default: text rendering (DefaultCellPainter).
+    /// Stores a custom painter, as [`Self::set_cell_painter`] does.
+    ///
+    /// It must handle every column or delegate to the default painter. This
+    /// builder does not schedule paint.
     pub fn with_cell_painter(self, painter: Box<dyn super::cell_painter::CellPainter>) -> Self {
         let mut core = self.core.borrow_mut();
         core.cell_painter = painter;
@@ -687,9 +717,15 @@ impl<S: DataSource> ListView<S> {
         self
     }
 
-    /// Finalize configuration: capture default state and load persisted config.
+    /// Captures the column baseline, restores optional preferences and snapshots the header configuration.
     ///
-    /// Call after all columns are added and before first paint.
+    /// Call after adding columns and before initial presentation. When a key and
+    /// store provide JSON, applies the current column-configuration path and submits
+    /// any restored sort specification to the provider. Restoration is a request,
+    /// not confirmation of applied sorting.
+    ///
+    /// There is no one-shot guard. Ordinary composition does not call this method
+    /// implicitly, and this method does not schedule tree invalidation.
     pub fn finalize_config(&mut self) {
         let mut core = self.core.borrow_mut();
 
@@ -711,6 +747,7 @@ impl<S: DataSource> ListView<S> {
                 if let Some(config) = config {
                     core.apply_column_configuration(&config);
                 }
+
                 if let Some(spec) = view_config::sort_preference_from_raw_json(&key, &raw) {
                     core.request_sort(SortOperation::ApplySpec(spec));
                 }
@@ -722,28 +759,33 @@ impl<S: DataSource> ListView<S> {
         self.config_snapshot = self.core.borrow().build_column_snapshot();
     }
 
-    /// Wire horizontal scroll link and freeze flag for horizontal scrolling.
+    /// Stores the shared horizontal offset and freeze flag for direct assembly.
     ///
-    /// INV-PAINT-HSCROLL-1: Header, body, footer use identical h-offset.
-    /// INV-RESIZE-HSCROLL-2: While dragging, scroll_x is frozen.
+    /// Header, body and footer use the same link; resize and reorder use the flag
+    /// to freeze horizontal scrolling. The caller must connect the same values to
+    /// the actual ScrollArea. Ordinary composition wires this relationship; this
+    /// setter mounts and invalidates nothing.
     pub fn set_horizontal_scroll_link(&mut self, link: HorizontalScrollLink, freeze: Rc<Cell<bool>>) {
         let mut core = self.core.borrow_mut();
         core.horizontal_scroll_link = Some(link);
         core.horizontal_scroll_freeze = Some(freeze);
     }
 
-    /// Get total row count.
+    /// Returns the core's current extent projection.
+    ///
+    /// Exact, lower-bound and upper-bound extents use their reported count; a
+    /// bounded extent uses its lower bound. Unknown or streaming extents use the
+    /// legacy row-ID length. The result is not necessarily exact provider
+    /// cardinality and does not imply full row materialization.
     pub fn row_count(&self) -> usize {
         self.core.borrow().row_count()
     }
 
-    /// Returns the unconstrained height required to show every row without
-    /// vertical scrolling, including the configured header and footer bands.
+    /// Returns current content height plus the stored header and footer heights.
     ///
-    /// This is an owner-authored geometry query only; ListView still fills the
-    /// height allocated by its parent during layout. After data-source
-    /// invalidation, call [`Self::refresh_visible_cells`] before reading the
-    /// updated height.
+    /// This geometry query does not allocate the list: Layout still uses the
+    /// parent's constraints. After source invalidation, synchronize through
+    /// [`Self::refresh_visible_cells`] before reading updated content geometry.
     pub fn natural_height(&self) -> f32 {
         self.header_height + self.core.borrow().content_height() + self.footer_height
     }
@@ -870,9 +912,7 @@ impl<S: DataSource> ListView<S> {
         }
     }
 
-    // =========================================================================
-    // Keyboard Handling
-    // =========================================================================
+    // Keyboard policy dispatch releases core borrows before consumer callbacks.
 
     fn invalidate_body_paint(&self, cx: &mut EventContext) {
         if let Some(body_id) = self.core.borrow().body_widget_id {
@@ -885,9 +925,7 @@ impl<S: DataSource> ListView<S> {
             return false;
         }
 
-        // =====================================================================
-        // INV-RESIZE-CLEAN-EXIT: Escape cancels resize, rollback to initial width.
-        // =====================================================================
+        // INV-RESIZE-CLEAN-EXIT: Escape rolls back through the width authority.
         if event.key_code == KeyCode::Escape {
             if self.is_resize_active() {
                 if matches!(self.resize_state, ResizeState::Dragging { .. }) {
@@ -896,20 +934,19 @@ impl<S: DataSource> ListView<S> {
                 self.cancel_resize();
                 return true;
             }
+
             if !matches!(self.drag_state, ColumnDragState::Idle) {
                 cx.release_pointer();
                 self.cancel_drag_reorder(cx);
                 return true;
             }
+
             // HAL-328 §21 owns residual row dismissal through the semantic
             // method below. Raw keys retain only resize/reorder cancellation.
             return false;
         }
 
-        // =====================================================================
-        // SPEC-HAL-200: Navigation keys — pre-resolve target index, then
-        // interpret through policy for selection semantics.
-        // =====================================================================
+        // SPEC-HAL-200: Resolve the navigation target before policy interpretation.
         let target_index = {
             let core = self.core.borrow();
             match event.key_code {
@@ -919,10 +956,7 @@ impl<S: DataSource> ListView<S> {
                 KeyCode::End => Some(core.row_count().saturating_sub(1)),
                 KeyCode::PageUp => Some(core.page_navigation_target(true)),
                 KeyCode::PageDown => Some(core.page_navigation_target(false)),
-                // SPEC-HAL-313: j/k = intra-list row navigation.
-                // Only reachable in Capture mode (in Navigation mode,
-                // dispatch_engine_action consumes j/k as FOCUS_DOWN/FOCUS_UP
-                // before the widget sees them).
+                // SPEC-HAL-313: Interpret delivered j/k keys as row navigation.
                 KeyCode::Character('j') => Some(core.compute_new_focus(1)),
                 KeyCode::Character('k') => Some(core.compute_new_focus(-1)),
                 _ => None,
@@ -958,6 +992,7 @@ impl<S: DataSource> ListView<S> {
                 if callbacks.presentation_changed() {
                     self.invalidate_body_paint(cx);
                 }
+
                 callbacks.invoke();
             } else {
                 // No valid target (empty list). set_focus is a no-op but preserves behavior.
@@ -967,19 +1002,9 @@ impl<S: DataSource> ListView<S> {
             return true;
         }
 
-        // =====================================================================
-        // SPEC-HAL-313: Non-navigation keys (Enter, Space, h, l, i, etc.)
-        //
-        // These use the CURRENT focused row (no pre-resolution). IntentPolicy
-        // decides what they mean based on expansion_enabled and context.
-        //
-        // FORBID-313-DIRECT-KEYCODE-1: No direct KeyCode matching here.
-        // All interpretation goes through IntentPolicy::interpret.
-        //
-        // INV-313-FALLTHROUGH-1: If IntentPolicy returns empty Vec, the widget
-        // returns false, allowing the Action System to dispatch system-layer
-        // bindings (e.g., h → FOCUS_LEFT, i → ENTER_WIDGET).
-        // =====================================================================
+        // SPEC-HAL-313: Other keys use the current focused row and expansion state.
+        // FORBID-313-DIRECT-KEYCODE-1: Interpretation remains with IntentPolicy.
+        // INV-313-FALLTHROUGH-1: Empty intents leave the event unconsumed.
         let (policy, focused_row, widget_focused, focused_row_expanded) = {
             let core = self.core.borrow();
             let focused_row = core.focused_row();
@@ -1009,6 +1034,7 @@ impl<S: DataSource> ListView<S> {
         if callbacks.presentation_changed() {
             self.invalidate_body_paint(cx);
         }
+
         callbacks.invoke();
 
         // Post-dispatch: check for Activation and Expansion intents.
@@ -1033,35 +1059,28 @@ impl<S: DataSource> ListView<S> {
         true
     }
 
-    // =========================================================================
-    // Separator Hit Testing
-    // =========================================================================
-
-    /// Hit-test for separator hover. Returns ColumnId if pointer is over a separator.
-    ///
-    /// INV-HOVER-NO-CAPTURE: This is detection only, no capture.
-    /// INV-HOVER-NO-DRAG: This does not arm any drag state.
-    // =========================================================================
-    // Column Configuration Action Dispatch
-    // =========================================================================
-
+    // Configuration-panel actions persist changes after their model guards.
     fn apply_config_action(&mut self, action: ColumnConfigAction, cx: &mut EventContext) {
         match action {
             ColumnConfigAction::ToggleVisibility(id) => {
                 let mut core = self.core.borrow_mut();
+
                 // Guard: don't hide last visible column.
                 let visible_count = core.column_model().visible_columns().count();
                 let currently_visible = core.is_column_visible(id);
                 if currently_visible && visible_count <= 1 {
                     return;
                 }
+
                 core.set_column_visible(id, !currently_visible);
+
                 // Save if persistence enabled.
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
                         view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
                     }
                 }
+
                 if let Some(body_id) = core.body_widget_id {
                     drop(core);
                     cx.invalidate_layout_by_id(body_id);
@@ -1075,16 +1094,20 @@ impl<S: DataSource> ListView<S> {
                     let Some((from, to)) = model.adjacent_reorder_indices(id, step) else {
                         return;
                     };
+
                     let mut order: Vec<_> = model.columns().iter().map(|column| column.id).collect();
                     order.swap(from, to);
                     order
                 };
+
                 if !core.reorder_columns(&new_order) {
                     return;
                 }
+
                 if let (Some(key), Some(store)) = (core.view_config_key(), &core.config_store) {
                     view_config::save_column_config(&core.column_model(), &key, store.as_ref());
                 }
+
                 if let Some(body_id) = core.body_widget_id {
                     drop(core);
                     cx.invalidate_layout_by_id(body_id);
@@ -1095,11 +1118,13 @@ impl<S: DataSource> ListView<S> {
             ColumnConfigAction::PinLeft(id) => {
                 let mut core = self.core.borrow_mut();
                 core.set_column_scroll_domain(id, ColumnScrollDomain::PinnedLeft);
+
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
                         view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
                     }
                 }
+
                 if let Some(body_id) = core.body_widget_id {
                     drop(core);
                     cx.invalidate_layout_by_id(body_id);
@@ -1108,11 +1133,13 @@ impl<S: DataSource> ListView<S> {
             ColumnConfigAction::PinRight(id) => {
                 let mut core = self.core.borrow_mut();
                 core.set_column_scroll_domain(id, ColumnScrollDomain::PinnedRight);
+
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
                         view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
                     }
                 }
+
                 if let Some(body_id) = core.body_widget_id {
                     drop(core);
                     cx.invalidate_layout_by_id(body_id);
@@ -1121,11 +1148,13 @@ impl<S: DataSource> ListView<S> {
             ColumnConfigAction::Unpin(id) => {
                 let mut core = self.core.borrow_mut();
                 core.set_column_scroll_domain(id, ColumnScrollDomain::Scrollable);
+
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
                         view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
                     }
                 }
+
                 if let Some(body_id) = core.body_widget_id {
                     drop(core);
                     cx.invalidate_layout_by_id(body_id);
@@ -1134,21 +1163,26 @@ impl<S: DataSource> ListView<S> {
             ColumnConfigAction::ResetAll => {
                 let mut core = self.core.borrow_mut();
                 let baseline = core.applied_sort().map(|snapshot| snapshot.spec.baseline);
+
                 if let Some(default_config) = core.default_column_config.clone() {
                     if !core.column_model().preserves_reorder_locks(&default_config.column_order) {
                         return;
                     }
+
                     core.apply_column_configuration(&default_config);
                 }
+
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
                         store.clear(&key);
                     }
                 }
+
                 if let Some(baseline) = baseline {
                     core.adapter.request_sort(SortOperation::ClearToBaseline(baseline));
                     core.sync_data_source();
                 }
+
                 if let Some(body_id) = core.body_widget_id {
                     drop(core);
                     cx.invalidate_layout_by_id(body_id);
@@ -1163,14 +1197,14 @@ impl<S: DataSource> ListView<S> {
             }
         }
 
-        // Rebuild snapshot after any action.
+        // Refresh the facade-local panel snapshot after a completed action.
         self.config_snapshot = self.core.borrow().build_column_snapshot();
     }
 
+    // Hit detection only: no arm or capture, and no vertical restriction.
+    // INV-HOVER-NO-CAPTURE / INV-HOVER-NO-DRAG: Resolve the adjacent separator
+    // in the column's own pinned or scrollable coordinate domain.
     fn hit_test_separator(&self, local_x: f32) -> Option<ResizeSeparatorHit> {
-        // No Y restriction: separator is active along full column height.
-        // Separators visually extend through header and body rows.
-
         let core = self.core.borrow();
 
         // INV-RESIZE-HSCROLL-3: Convert viewport-local to content-local by adding scroll_x.
@@ -1182,6 +1216,7 @@ impl<S: DataSource> ListView<S> {
         let Some(column_layout) = hts.try_column_layout() else {
             return None;
         };
+
         let all_slots: Vec<_> = column_layout.header_slots().collect();
         for pair in all_slots.windows(2) {
             let left = pair[0];
@@ -1217,6 +1252,7 @@ impl<S: DataSource> ListView<S> {
         let Some(column_layout) = hts.try_column_layout() else {
             return None;
         };
+
         for slot in column_layout.header_slots() {
             let slot_left = slot.x;
             let slot_right = slot_left + slot.width;
@@ -1240,9 +1276,7 @@ impl<S: DataSource> ListView<S> {
         }
     }
 
-    // =========================================================================
-    // Column Resize Interaction
-    // =========================================================================
+    // Resize delegates width constraints to the substrate and persists on commit.
 
     /// Get the current width of a column.
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
@@ -1251,16 +1285,14 @@ impl<S: DataSource> ListView<S> {
         hts.try_column_layout().and_then(|layout| layout.get(column_id).map(|slot| slot.width))
     }
 
-    /// Finalize resize and clean up all resize state.
-    ///
-    /// INV-RESIZE-CLEAN-EXIT: All state cleared unconditionally.
-    /// INV-HOVER-CLEAR-ON-FINALIZE: Clear hover to avoid stale visual state
-    /// after pointer capture is released outside the hit zone.
+    // INV-RESIZE-CLEAN-EXIT: Retire resize state and shared separator cues.
+    // INV-HOVER-CLEAR-ON-FINALIZE: Do not keep hover after an outside release.
     fn finalize_resize(&mut self) {
         self.resize_state = ResizeState::Idle;
         let mut core = self.core.borrow_mut();
         core.active_resize_separator = None;
         core.hovered_separator = None;
+
         // INV-RESIZE-HSCROLL-2: Unfreeze horizontal scroll when resize ends.
         if let Some(ref freeze) = core.horizontal_scroll_freeze {
             freeze.set(false);
@@ -1269,44 +1301,43 @@ impl<S: DataSource> ListView<S> {
 
     fn commit_resize(&mut self) {
         self.finalize_resize();
+
         let core = self.core.borrow();
         let Some(key) = core.view_config_key() else {
             return;
         };
+
         let Some(store) = core.config_store.as_ref() else {
             return;
         };
+
         view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
     }
 
-    /// Cancel resize and rollback to original width.
-    ///
-    /// INV-RESIZE-CLEAN-EXIT: On cancel, state is fully reset.
-    /// INV-RESIZE-DETERMINISTIC: Rollback restores initial width exactly.
+    // INV-RESIZE-DETERMINISTIC: Submit the saved width through the same authority.
+    // INV-RESIZE-CLEAN-EXIT: Finalize even when no dragging rollback is needed.
     fn cancel_resize(&mut self) {
         // Rollback widths if we were dragging.
         if let ResizeState::Dragging { column_id, rollback_width, .. } = self.resize_state {
             self.apply_column_width(column_id, rollback_width);
         }
+
         self.finalize_resize();
     }
 
-    /// Check if resize is active (Armed or Dragging).
-    ///
-    /// INV-RESIZE-EXCLUSIVE: Returns true when row interaction must be suppressed.
+    // INV-RESIZE-EXCLUSIVE: Armed and Dragging suppress ordinary row interaction.
     fn is_resize_active(&self) -> bool {
         !matches!(self.resize_state, ResizeState::Idle)
     }
 
-    /// Apply column width change via the substrate resize authority.
-    ///
-    /// INV-RESIZE-OWNERSHIP: Width changes go through the substrate.
-    /// SPEC-HAL-169 INVARIANT-5: No clamping here — substrate decides.
+    // INV-RESIZE-OWNERSHIP / SPEC-HAL-169 INVARIANT-5:
+    // The substrate decides whether and how to constrain the proposed width.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) -> Option<f32> {
         let mut core = self.core.borrow_mut();
         core.commit_user_resize(column_id, width)
     }
 
+    // Reset the pointer origin after clamping so reversal responds immediately.
     fn apply_resize_delta(&mut self, column_id: ColumnId, start_x: f32, initial_width: f32, pointer_x: f32) -> (f32, f32) {
         let proposed_width = initial_width + (pointer_x - start_x);
         let Some(applied_width) = self.apply_column_width(column_id, proposed_width) else {
@@ -1320,11 +1351,8 @@ impl<S: DataSource> ListView<S> {
         }
     }
 
-    /// Compute auto-size width for a column based on visible content.
-    ///
-    /// INV-AUTOSIZE-VISIBLE: Only measures visible realized rows (no full scan).
-    /// INV-AUTOSIZE-HEADER: Includes header text width.
-    /// Returns optimal width = max(header_width, max_cell_width) + 2*padding.
+    // INV-AUTOSIZE-VISIBLE: Read only current visible row projections.
+    // INV-AUTOSIZE-HEADER: Include shaped header width, then both text paddings.
     fn compute_auto_size_width(&self, column_id: ColumnId, text_engine: &mut dyn crate::core::text_engine::TextEngine) -> f32 {
         let core = self.core.borrow();
 
@@ -1365,16 +1393,16 @@ impl<S: DataSource> ListView<S> {
     fn shape_header_title(&self, text_engine: &mut dyn TextEngine, title: &str) -> (GlyphRun, f32) {
         let regular = text_engine.shape(title, self.font_size);
         let text_y = (self.header_height - regular.height) * 0.5;
+
         if let Some(run) = shape_stock_data_caption(text_engine, title, self.header_title_style.as_ref()) {
             let baseline_offset = regular.ascent - run.ascent;
             return (run, text_y + baseline_offset);
         }
+
         (regular, text_y)
     }
 
-    // =========================================================================
-    // Column Drag-Reorder Interaction
-    // =========================================================================
+    // Reorder candidates drive both visual sliding and the committed intent.
 
     /// Use the same admitted insertion for visual sliding and the full reorder intent.
     fn drag_reorder_candidate(&self, dragged_id: ColumnId, pointer_global_x: f32, rect: &RectF) -> Option<ColumnDragCandidate> {
@@ -1412,9 +1440,11 @@ impl<S: DataSource> ListView<S> {
                 fixed_x += slot.width;
                 x
             };
+
             if pointer_global_x < viewport_x + slot.width / 2.0 {
                 break;
             }
+
             proposed_index += 1;
         }
 
@@ -1424,6 +1454,7 @@ impl<S: DataSource> ListView<S> {
         } else {
             let mut order: Vec<_> = remaining.clone().map(|slot| slot.column_id).collect();
             order.insert(proposed_index, dragged_id);
+
             // Preserve the existing reconstruction for all-reorderable models.
             if order.len() < model.len() {
                 let visible: HashSet<_> = order.iter().copied().collect();
@@ -1443,10 +1474,11 @@ impl<S: DataSource> ListView<S> {
             slide_targets.insert(slot.column_id, *x);
             *x += slot.width;
         }
+
         Some(ColumnDragCandidate { order, slide_targets })
     }
 
-    /// Commit drag reorder: compute insertion, build new order, call reorder.
+    // Commit a changed admitted order, then restore parked editors.
     fn commit_drag_reorder(&mut self, cx: &mut EventContext) {
         if let ColumnDragState::Active {
             column_id, current_global_x, ..
@@ -1460,17 +1492,16 @@ impl<S: DataSource> ListView<S> {
                 core.dispatch_intent(&TabularIntent::Reorder(ReorderIntent::Apply { new_order: candidate.order }));
             }
         }
+
         // Restore editors parked for the drag even when the order did not change.
         self.finalize_drag_and_invalidate_body(cx);
     }
 
-    /// Cancel drag reorder: restore order from snapshot.
+    // Rebuild the saved order with any newly present columns before finalizing.
     fn cancel_drag_reorder(&mut self, cx: &mut EventContext) {
         if let ColumnDragState::Active { ref order_snapshot, .. } | ColumnDragState::Armed { ref order_snapshot, .. } = self.drag_state {
             let snapshot = order_snapshot.clone();
-            // Restore original order. Append any columns not in
-            // snapshot (hidden since drag started) to satisfy
-            // ColumnModel::reorder length requirement.
+            // Keep the full current column set required by ColumnModel::reorder.
             let mut core = self.core.borrow_mut();
             let mut restore_order = snapshot;
             for col in core.column_model().columns() {
@@ -1478,26 +1509,31 @@ impl<S: DataSource> ListView<S> {
                     restore_order.push(col.id);
                 }
             }
+
             core.dispatch_intent(&TabularIntent::Reorder(ReorderIntent::Apply { new_order: restore_order }));
             drop(core);
+
             if let Some(body_id) = self.core.borrow().body_widget_id {
                 cx.invalidate_layout_by_id(body_id);
             }
         }
+
         self.finalize_drag_and_invalidate_body(cx);
     }
 
-    /// Clean up drag state, animation handles, and unfreeze scroll.
+    // Retire shared drag presentation, animation state and horizontal freeze.
     fn finalize_drag(&mut self) {
         self.drag_state = ColumnDragState::Idle;
         self.pending_drag_value_paint = false;
         self.drag_slide_handles.get_mut().clear();
         self.drag_slide_values.get_mut().clear();
         self.drag_slide_targets.clear();
+
         let mut core = self.core.borrow_mut();
         core.dragged_column_id = None;
         core.drag_visual_offsets = None;
         core.ghost_occlude_range = None;
+
         if let Some(ref freeze) = core.horizontal_scroll_freeze {
             freeze.set(false);
         }
@@ -1510,8 +1546,10 @@ impl<S: DataSource> ListView<S> {
         } {
             self.animate_header_pressed(cx, column_id, false);
         }
+
         let body_id = self.core.borrow().body_widget_id;
         self.finalize_drag();
+
         if let Some(body_id) = body_id {
             cx.invalidate_layout_by_id(body_id);
         }
@@ -1527,6 +1565,7 @@ impl<S: DataSource> ListView<S> {
             duration: if hovered { 0.12 } else { 0.08 },
             easing:   if hovered { Easing::EaseOut } else { Easing::EaseIn },
         };
+
         if let Some(handle) = cx.start_animation(animation) {
             visual.hover_anim = Some(handle);
         } else {
@@ -1545,6 +1584,7 @@ impl<S: DataSource> ListView<S> {
             duration: if pressed { 0.035 } else { 0.08 },
             easing:   if pressed { Easing::EaseOut } else { Easing::EaseIn },
         };
+
         if let Some(handle) = cx.start_animation(animation) {
             visual.pressed_anim = Some(handle);
         } else {
@@ -1572,6 +1612,7 @@ impl<S: DataSource> ListView<S> {
         if self.in_header_settings_region(rect, global_pos) {
             return None;
         }
+
         // Body/footer separators keep their existing full-height hit path.
         self.hit_test_separator(global_pos.0 - rect.x)
     }
@@ -1583,25 +1624,30 @@ impl<S: DataSource> ListView<S> {
             if !in_header {
                 return None;
             }
+
             if self.in_header_settings_region(rect, global_pos) {
                 return None;
             }
+
             let local_x = global_pos.0 - rect.x;
             if self.hit_test_separator(local_x).is_some() {
                 return None;
             }
+
             self.hit_test_column(local_x)
         });
 
         if next == self.header_hovered_column {
             return;
         }
+
         if let Some(previous) = self.header_hovered_column {
             self.animate_header_hovered(cx, previous, false);
         }
         if let Some(column_id) = next {
             self.animate_header_hovered(cx, column_id, true);
         }
+
         self.header_hovered_column = next;
     }
 
@@ -1610,6 +1656,7 @@ impl<S: DataSource> ListView<S> {
             cx.widget_global_rect()
                 .is_some_and(|rect| pos.0 >= rect.x && pos.0 < rect.right() && pos.1 >= rect.y && pos.1 < rect.y + self.header_height)
         });
+
         if self.header_pointer_present != present {
             self.header_pointer_present = present;
             cx.invalidate_paint();
@@ -1622,6 +1669,8 @@ impl<S: DataSource> ListView<S> {
         }
     }
 
+    // Header hover/press samples remain an existing Paint-local cache mutation;
+    // drag-slide samples are separately published by Update.
     fn header_visual_snapshot(&self, cx: &mut PaintContext) -> HashMap<ColumnId, (f32, f32)> {
         let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
         let mut visuals = self.header_cell_visuals.borrow_mut();
@@ -1641,7 +1690,9 @@ impl<S: DataSource> ListView<S> {
                 }
             }
         }
+
         visuals.retain(|_, visual| visual.hover_anim.is_some() || visual.pressed_anim.is_some() || visual.hover_t > 0.001 || visual.pressed_t > 0.001);
+
         visuals
             .iter()
             .map(|(column_id, visual)| (*column_id, (visual.hover_t, visual.pressed_t)))
@@ -1725,11 +1776,8 @@ impl<S: DataSource> ListView<S> {
         );
     }
 
-    /// Compute target visual offsets and start/retarget per-column animations.
-    ///
-    /// Called from PointerMove during Active drag. Computes where each non-dragged
-    /// column should visually be (with gap for dragged column), then starts
-    /// Animation<f32> via the engine animation system for columns whose target changed.
+    // Compute admitted offsets and retarget changed columns from their current
+    // Update-published sample. Without animation capability, keep the target.
     fn update_drag_slide_targets(&mut self, cx: &mut EventContext) {
         let ColumnDragState::Active {
             column_id: dragged_id,
@@ -1739,12 +1787,14 @@ impl<S: DataSource> ListView<S> {
         else {
             return;
         };
+
         let dragged_id = *dragged_id;
         let current_global_x = *current_global_x;
 
         let Some(rect) = cx.widget_global_rect() else {
             return;
         };
+
         let target_map = self
             .drag_reorder_candidate(dragged_id, current_global_x, &rect)
             .map_or_else(HashMap::new, |candidate| candidate.slide_targets);
@@ -1764,6 +1814,7 @@ impl<S: DataSource> ListView<S> {
                     duration: 0.22,
                     easing:   Easing::EaseOut,
                 };
+
                 if let Some(handle) = cx.start_animation(anim) {
                     handles.insert(*col_id, handle);
                 } else {
@@ -1772,11 +1823,14 @@ impl<S: DataSource> ListView<S> {
                 }
             }
         }
+
         // Remove handles for columns no longer in target map.
         handles.retain(|id, _| target_map.contains_key(id));
         self.drag_slide_targets = target_map;
     }
 
+    // Paint scrollable and pinned column domains separately inside the fixed
+    // settings boundary, then hand the shared cell edge to the paint owner.
     fn paint_header_chrome(&self, cx: &mut PaintContext, rect: RectF, core: &ListViewCore<S>) {
         let header_visuals = self.header_visual_snapshot(cx);
         let (pinned_width, all_header_slots, scrollable_slots, pinned_slots) = {
@@ -1784,6 +1838,7 @@ impl<S: DataSource> ListView<S> {
             let Some(column_layout) = hts.try_column_layout() else {
                 return;
             };
+
             (
                 column_layout.pinned_width(),
                 column_layout.header_slots().collect::<Vec<_>>(),
@@ -1801,6 +1856,7 @@ impl<S: DataSource> ListView<S> {
 
         let header_y = rect.y;
         let header_rect = RectF::new(rect.x, header_y, rect.width, self.header_height);
+
         if let Some(recipe) = &bands {
             cx.scene.push_gradient_rect(header_rect, 0.0, &recipe.header, HEADER_CHROME_LAYER, None);
             let px = cx.one_px();
@@ -1841,6 +1897,7 @@ impl<S: DataSource> ListView<S> {
         let drag_visual_offsets = &core.drag_visual_offsets;
         let ghost_occlude = core.ghost_occlude_range;
 
+        // Scrollable titles and ordinary separators share this clipped domain.
         {
             let scrollable_clip_x = base_x + pinned_width;
             let scrollable_clip_w = (rect.x + rect.width - scrollable_clip_x).max(0.0);
@@ -1854,6 +1911,7 @@ impl<S: DataSource> ListView<S> {
                         continue;
                     }
                 }
+
                 let visual_x = if let Some(offsets) = drag_visual_offsets {
                     offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
                 } else {
@@ -1878,6 +1936,7 @@ impl<S: DataSource> ListView<S> {
                 } else {
                     Some(cell_rect)
                 };
+
                 if let Some(clip) = text_clip {
                     self.paint_header_cell_content(
                         cx,
@@ -1899,6 +1958,7 @@ impl<S: DataSource> ListView<S> {
                 if is_active || is_hovered {
                     continue;
                 }
+
                 let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
                     snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px - scroll_x
@@ -1912,6 +1972,7 @@ impl<S: DataSource> ListView<S> {
             cx.scene.end_clip();
         }
 
+        // Pinned cells remain in viewport coordinates with their own tint.
         {
             if pinned_width > 0.0 {
                 let pinned_bg = RectF::new(rect.x, header_y, pinned_width, self.header_height);
@@ -1925,6 +1986,7 @@ impl<S: DataSource> ListView<S> {
                         continue;
                     }
                 }
+
                 let visual_x = if let Some(offsets) = drag_visual_offsets {
                     offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
                 } else {
@@ -1949,6 +2011,7 @@ impl<S: DataSource> ListView<S> {
                 } else {
                     Some(cell_rect)
                 };
+
                 if let Some(clip) = text_clip {
                     self.paint_header_cell_content(
                         cx,
@@ -1970,6 +2033,7 @@ impl<S: DataSource> ListView<S> {
                 if is_active || is_hovered {
                     continue;
                 }
+
                 let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
                     snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px
@@ -1992,6 +2056,7 @@ impl<S: DataSource> ListView<S> {
                 .push_rect(btn_rect, cx.theme.colors.surfaces.level3, if mechanical { HEADER_FEEDBACK_LAYER } else { HEADER_CHROME_LAYER }, None);
             cx.scene
                 .push_border_rect(btn_rect, cx.theme.colors.borders.default, 1.0, HEADER_SEPARATOR_LAYER, None);
+
             if let Some(icon) = cx.icon_registry.get(IconId::SETTINGS) {
                 let icon_size = IconSize::L.logical_px();
                 cx.scene.push_icon(
@@ -2010,13 +2075,16 @@ impl<S: DataSource> ListView<S> {
         cx.scene.end_clip();
     }
 
+    // Skip absent/idle feedback before resolving the theme's hover/press faces.
     fn paint_header_cell_feedback(&self, cx: &mut PaintContext, rect: RectF, visual: Option<(f32, f32)>, base: crate::core::paint::Color, mechanical: bool) {
         let Some((hover_t, pressed_t)) = visual else {
             return;
         };
+
         if hover_t <= 0.001 && pressed_t <= 0.001 {
             return;
         }
+
         let hovered = cx
             .theme
             .control_chrome(ControlChromeCategory::RaisedClickable, ControlChromeState::Hovered, ControlValidationState::Neutral);
@@ -2025,6 +2093,7 @@ impl<S: DataSource> ListView<S> {
             .control_chrome(ControlChromeCategory::RaisedClickable, ControlChromeState::Pressed, ControlValidationState::Neutral);
         let hover_fill = hovered.fill.unwrap_or(base);
         let pressed_fill = pressed.fill.unwrap_or(hover_fill);
+
         if mechanical {
             let pressed = pressed_t.clamp(0.0, 1.0) * 0.8 * pressed_fill.a;
             let hover = hover_t.clamp(0.0, 1.0) * 0.55 * hover_fill.a * (1.0 - pressed);
@@ -2035,6 +2104,7 @@ impl<S: DataSource> ListView<S> {
             }
             return;
         }
+
         let fill = base
             .lerp(hover_fill, hover_t.clamp(0.0, 1.0) * 0.55)
             .lerp(pressed_fill, pressed_t.clamp(0.0, 1.0) * 0.8);
@@ -2057,6 +2127,7 @@ impl<S: DataSource> ListView<S> {
         let Some(title) = self.projected_header_title(core, column_id) else {
             return;
         };
+
         let indicator = self.projected_sort_indicator(core, column_id);
         let indicator_run = indicator.as_ref().map(|(text, _)| cx.text_engine.shape(text, font_size * 0.9));
         let indicator_x = indicator_run.as_ref().map(|run| cell_rect.x + cell_rect.width - text_padding - run.width);
@@ -2069,6 +2140,7 @@ impl<S: DataSource> ListView<S> {
         if let Some(visible_slot) = visible_slot.filter(|_| title_clip.width > 0.0) {
             let (run, text_y) = self.shape_header_title(cx.text_engine, &title);
             let title_x = cell_rect.x + text_padding;
+
             // Preserve the cell's own clipping, including sort and drag-ghost
             // occlusion. Suppress the title only if the viewport crops its span.
             let cut_left = visible_slot.x > cell_rect.x && title_x.max(title_clip.x) < visible_slot.x;
@@ -2085,6 +2157,7 @@ impl<S: DataSource> ListView<S> {
                 cx.scene.end_clip();
             }
         }
+
         if let (Some((_, active)), Some(run), Some(x)) = (indicator, indicator_run.as_ref(), indicator_x) {
             let (hover_t, pressed_t) = visual.unwrap_or((0.0, 0.0));
             let color = if active {
@@ -2103,10 +2176,12 @@ impl<S: DataSource> ListView<S> {
         core.column_titles.get(&column_id).cloned()
     }
 
+    // Capabilities gate the cue; confirmed terms supply direction and priority.
     fn projected_sort_indicator(&self, core: &ListViewCore<S>, column_id: ColumnId) -> Option<(String, bool)> {
         if !core.sort_capability_for_column(column_id).is_allowed() {
             return None;
         }
+
         let key = core.sort_key_for_column(column_id)?;
         let active = core.applied_sort().and_then(|snapshot| {
             snapshot
@@ -2117,6 +2192,7 @@ impl<S: DataSource> ListView<S> {
                 .find(|(_, term)| term.key == key)
                 .map(|(priority, term)| (priority, term.direction))
         });
+
         if let Some((priority, direction)) = active {
             let arrow = match direction {
                 crate::widgets::tabular_view::intents::SortDirection::Ascending => '↑',
@@ -2124,28 +2200,39 @@ impl<S: DataSource> ListView<S> {
             };
             return Some((format!("{arrow}{}", priority + 1), true));
         }
+
         Some(("↑↓".to_string(), false))
     }
 }
 
 impl<S: DataSource + 'static> WidgetDowncast for ListView<S> {
+    /// Exposes this list through immutable type erasure.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Exposes this list through mutable type erasure.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl<S: DataSource + 'static> Widget for ListView<S> {
+    /// Returns this retained list's stable internal widget identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Publishes active column-drag presentation from current animation samples.
+    ///
+    /// Consumes the pending lifted-value paint flag. During an active drag, updates
+    /// shared offsets and ghost occlusion and invalidates the subtree's paint only
+    /// when those projections change. This callback does not poll the data source.
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         if std::mem::take(&mut self.pending_drag_value_paint) {
             cx.invalidate_paint();
         }
+
         if let ColumnDragState::Active {
             column_id: dragged_id,
             start_global_x,
@@ -2164,6 +2251,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 values.insert(*column, visual);
                 offsets.insert(*column, visual);
             }
+
             let delta = current_global_x - start_global_x;
             let mut core = self.core.borrow_mut();
             let ghost = core.cms.hts().try_column_layout().and_then(|layout| {
@@ -2172,6 +2260,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     .find(|s| s.column_id == *dragged_id)
                     .map(|s| (s.x + delta, s.x + delta + s.width))
             });
+
             if core.drag_visual_offsets.as_ref() != Some(&offsets) || core.ghost_occlude_range != ghost {
                 core.drag_visual_offsets = Some(offsets);
                 core.ghost_occlude_range = ghost;
@@ -2180,10 +2269,21 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         }
     }
 
+    /// Requests a finite viewport constraint for this self-virtualizing composite.
     fn needs_viewport_constraint(&self) -> bool {
         true
     }
 
+    /// Lays out the fixed header, first ScrollArea child and second footer child.
+    ///
+    /// Caches theme metrics and the current geometry scale. A finite allocation
+    /// sets the body viewport; a loose incoming height remains loose for the
+    /// ScrollArea, while a tight height supplies its final body allocation.
+    ///
+    /// An unbounded height skips viewport publication, measures the body at zero
+    /// height and the footer at its stored height, and returns the incoming
+    /// unbounded size. The current concrete parent relationships qualify shared
+    /// cell edges.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
@@ -2192,25 +2292,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         self.font_size = cx.theme.typography.font_size;
         self.header_title_style = cx.theme.data_view_title_style();
         self.text_padding = cx.theme.geometry.text_field.padding_x;
+
         // Geometry uses the engine's current allocation scale before body
         // layout and edge preparation, never a previous Paint's cached DPR.
         if let Some(scale) = cx.current_node().and_then(|node| cx.tree.geometry_scale_for(node)) {
             self.core.borrow_mut().scale_factor = scale;
         }
 
-        // INV-LIST-VIEWPORT-1: A self-virtualizing widget (we declare
-        // needs_viewport_constraint = true at line 1299) MUST NOT operate with
-        // an unbounded viewport. When our parent measures us with unbounded
-        // constraints (typical Flex measurement pass for a flexible child),
-        // the body_height arithmetic below would yield INFINITY, and writing
-        // INFINITY into substrate.body_viewport corrupts every downstream
-        // visible_rows() projection — paint, hit-test, and child layouts all
-        // walk the entire dataset, O(N) per frame.
-        //
-        // Skip the substrate update, but still lay out structural children with
-        // finite degenerate constraints. Otherwise the layout cleanup pass sees
-        // dirty ScrollArea/Footer children and may try to resolve them with the
-        // original unbounded measurement constraints.
+        // INV-LIST-VIEWPORT-1: An unbounded measurement must not publish an
+        // infinite body viewport. Resolve structural children degenerately,
+        // but retain the incoming allocation in this branch's LayoutResult.
         if !available_height.is_finite() {
             let fallback_width = if available_width.is_finite() { available_width } else { 0.0 };
             if !children.is_empty() {
@@ -2218,11 +2309,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 cx.layout_child(children[0], body_constraints);
                 cx.set_child_rect(children[0], RectF::new(0.0, self.header_height, fallback_width, 0.0));
             }
+
             if children.len() > 1 {
                 let footer_constraints = Constraints::new(fallback_width, fallback_width, self.footer_height, self.footer_height);
                 cx.layout_child(children[1], footer_constraints);
                 cx.set_child_rect(children[1], RectF::new(0.0, self.header_height, fallback_width, self.footer_height));
             }
+
             let size = Size::new(available_width, available_height);
             return LayoutResult::new(size, Size::new(available_width, 0.0));
         }
@@ -2238,25 +2331,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             core.cms.hts_mut().set_viewport_height(body_height);
         }
 
-        // Layout ScrollArea child (body) with body constraints.
-        // Position it at the body region (below header).
-        //
-        // INV-FINALITY-PROPAGATION: a tight height is the Stage-2.8 "final
-        // pass" signal for the ScrollArea below — the only pass allowed to
-        // commit scroll state. ListView must not fabricate it. When our own
-        // incoming height is loose (Flex measurement bound, SPEC-PM-005 §7),
-        // the forwarded height stays loose so the ScrollArea skips its
-        // commit; the Flex allocation pass arrives height-tight and commits
-        // normally. Fabricating tightness from the measurement committed a
-        // second, wrong max_scroll every frame — last writer won, clamping
-        // input 34px short and oscillating at the end stop (Workbench
-        // pipeline table, 2026-06-12; PM-009 class). Width stays tight as
-        // before: finality requires both axes, so the honest height alone
-        // gates it (Flex allocation is main-axis tight only, flex.rs).
-        //
-        // Child order:
-        // - children[0]: ScrollArea (body, required)
-        // - children[1]: ListViewFooter (optional)
+        // INV-FINALITY-PROPAGATION: Keep loose measurement height loose.
+        // Only a tight incoming allocation supplies a tight body height to the
+        // first ScrollArea child; the second structural child is the footer.
         if !children.is_empty() {
             let height_is_tight = (constraints.min_height - constraints.max_height).abs() < 0.01;
             let body_min_height = if height_is_tight { body_height } else { 0.0 };
@@ -2279,8 +2356,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             cx.set_child_rect(children[1], footer_rect);
         }
 
-        // ListView fills allocated space.
-        // Declare only the actual closed composition, not a type/ancestor guess.
+        // Qualify shared cell edges from these actual concrete parent mounts.
         let cell_edge_declaration = (|| {
             let header = cx.current_node()?;
             let scroll = *children.first()?;
@@ -2298,16 +2374,27 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             })
         })();
         self.core.borrow_mut().cell_edge_declaration = cell_edge_declaration;
+
         let size = Size::new(available_width, available_height);
         LayoutResult::new(size, size)
     }
 
+    /// Emits no facade geometry in the ordinary paint pass.
+    ///
+    /// Tree traversal paints the actual children; [`Self::paint_overlay`] draws the
+    /// fixed header after the body.
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, children: &[NodeId]) {
         // Children are painted by tree traversal. The fixed header is visual
         // chrome and is painted in paint_overlay() after the ScrollArea body.
         let _ = children;
     }
 
+    /// Paints the fixed header, configuration panel and active drag/resize feedback.
+    ///
+    /// A hidden header returns immediately. Uses current column domains, clips,
+    /// theme metrics and scene scale; sort badges reflect confirmed provider state.
+    /// Header animation sampling uses its existing local paint mutation guard, and
+    /// the drag ghost reads current cell values through the adapter.
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _tree_widget_id: crate::utils::id::TreeWidgetId) {
         if !self.header_visible() {
             return;
@@ -2517,12 +2604,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
         let base_x = snap_to_physical(rect.x, sf);
 
-        // =====================================================================
-        // INV-SEP-Z-PRIORITY: Phase 3 - Hovered/Active separators (above border)
+        // INV-SEP-Z-PRIORITY: Hovered/active separators paint above the border.
         //
         // Normal separators and border are painted by paint_header_chrome().
         // This overlay paints only hovered/active separators on top of everything.
-        // =====================================================================
 
         let (pinned_width, sep_slots) = {
             let hts = core.cms.hts();
@@ -2579,6 +2664,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         cx.scene.end_clip();
     }
 
+    /// Routes admitted input through header configuration, reorder, resize and row policy.
+    ///
+    /// Descendant-overlay input is excluded first, then the open configuration panel
+    /// receives input before ordinary branches. Target key-down handling uses the
+    /// existing intent policy. Pointer phases, modifiers and capture checks differ
+    /// between idle, armed and active resize/reorder states.
+    ///
+    /// Handled operations request their existing layout, paint, cursor, capture and
+    /// continuous-frame effects. Policy callbacks run after internal core borrows
+    /// end; this method does not grant application-domain execution authority.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         // Preserve logical capture/bubble routing for descendant overlays without
         // treating their coordinates as ListView header or separator interaction.
@@ -2588,13 +2683,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 if matches!(pe.kind, PointerEventKind::Move) {
                     self.update_header_pointer_presence(cx, None);
                     self.clear_header_hover(cx);
+
                     if self.core.borrow().hovered_separator.is_some() {
                         self.core.borrow_mut().hovered_separator = None;
                         cx.invalidate_paint();
                     }
                 }
+
                 return false;
             }
+
             if pe.pointer_type == crate::core::event::PointerType::Mouse && matches!(phase, EventPhase::Target | EventPhase::Bubble) {
                 self.update_header_pointer_presence(cx, Some(pe.global_pos));
             }
@@ -2609,6 +2707,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 None
             }
         };
+
         if let Some(action) = config_action {
             self.apply_config_action(action, cx);
             return true;
@@ -2620,9 +2719,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 if phase != EventPhase::Target {
                     return false;
                 }
-                // Keyboard navigation handled here; scroll reveal happens in post_layout phase
-                // via ListViewBody's take_requested_scroll_y() being checked in
-                // post_layout_resolve_scroll_anchors().
+
+                // Body scroll reveal settles through the existing post-layout owner.
                 self.handle_keyboard(cx, ke)
             }
             Event::Pointer(pe) => {
@@ -2632,28 +2730,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 {
                     self.update_header_hover(cx, pe.global_pos);
                 }
-                // =========================================================================
-                // Column Resize State Machine
-                //
-                // States: Idle → Armed → Dragging → Idle
-                //
-                // INV-RESIZE-OWNERSHIP: Only ListView mutates resize state or column widths.
-                // INV-RESIZE-CAPTURE: Pointer capture exists only in Dragging state.
-                // INV-RESIZE-EXCLUSIVE: While resize ≠ Idle, all row interaction is suppressed.
-                // INV-RESIZE-DETERMINISTIC: Width deltas computed solely from pointer movement.
-                // INV-RESIZE-CLEAN-EXIT: On finish or cancel, state is fully reset.
-                // =========================================================================
+                // Reorder and resize keep distinct arm/capture admission.
+                // Their state-specific branches precede ordinary header hover.
                 match pe.kind {
-                    // =================================================================
-                    // Move/DragStart: Drag-reorder state machine, then resize state machine
-                    // =================================================================
+                    // Movement updates reorder before the resize state machine.
                     PointerEventKind::Move | PointerEventKind::DragStart => {
-                        // =============================================================
-                        // Column Drag-Reorder: Armed → Active threshold, Active update.
-                        //
-                        // Checked before resize state machine. Drag and resize are
-                        // mutually exclusive (drag arms only when resize is Idle).
-                        // =============================================================
+                        // Reorder arms only while resize is Idle.
                         match &self.drag_state {
                             ColumnDragState::Active {
                                 column_id,
@@ -2661,14 +2743,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 order_snapshot,
                                 ..
                             } => {
-                                // Update current_global_x
                                 self.drag_state = ColumnDragState::Active {
                                     column_id:        *column_id,
                                     start_global_x:   *start_global_x,
                                     current_global_x: pe.global_pos.0,
                                     order_snapshot:   order_snapshot.clone(),
                                 };
-                                // Retarget per-column slide animations via animation system.
+                                // Retarget slide animation from the updated pointer.
                                 self.update_drag_slide_targets(cx);
                                 cx.request_cursor(crate::core::event::CursorIcon::Move);
                                 return true;
@@ -2688,6 +2769,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                         self.drag_state = ColumnDragState::Idle;
                                         return true;
                                     }
+
                                     let col_id = *column_id;
                                     self.drag_state = ColumnDragState::Active {
                                         column_id:        col_id,
@@ -2696,6 +2778,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                         order_snapshot:   order_snapshot.clone(),
                                     };
                                     self.animate_header_pressed(cx, col_id, false);
+
                                     // Set shared dragged column so body suppresses it during paint.
                                     {
                                         let mut core = self.core.borrow_mut();
@@ -2705,29 +2788,26 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                             freeze.set(true);
                                         }
                                     }
+
                                     if let Some(body_id) = self.core.borrow().body_widget_id {
                                         cx.invalidate_layout_by_id(body_id);
                                     }
+
                                     // Compute initial slide targets and start animations.
                                     self.update_drag_slide_targets(cx);
                                     cx.request_cursor(crate::core::event::CursorIcon::Move);
                                     return true;
                                 }
-                                // Below threshold: consume to maintain gesture ownership.
-                                // Prevents child widgets from intercepting the drag gesture.
+                                // Armed owns the gesture below its movement threshold.
                                 return true;
                             }
                             ColumnDragState::Idle => {} // Fall through to resize state machine
                         }
 
-                        // =============================================================
-                        // Column Resize State Machine
-                        // =============================================================
+                        // Resize retains its own phase-specific movement guards.
                         match self.resize_state {
-                            // --- DRAGGING: Update column width ---
-                            // INV-RESIZE-CAPTURE-ROUTING: Captured events are routed directly
-                            // to the capturing widget in TARGET phase (not Capture phase).
-                            // See event_router.rs route_to_widget() which dispatches with Target.
+                            // INV-RESIZE-CAPTURE-ROUTING: Captured delivery can reach
+                            // this branch in Target; the branch also admits Capture.
                             ResizeState::Dragging {
                                 column_id,
                                 start_x,
@@ -2759,16 +2839,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                     cx.request_cursor(crate::core::event::CursorIcon::ColResize);
                                     return true; // Consume during resize.
                                 }
+
                                 false
                             }
 
-                            // --- ARMED → DRAGGING: DragStart after arm ---
-                            // INV-LV-RESIZE-ACTIVATION: Resize activation MUST happen via
-                            // DragStart, not raw PointerMove. Move remains accepted here for
-                            // direct primitive tests that bypass InputFusion.
-                            // INV-RESIZE-TRANSITION: First DragStart/Move after arm MUST start
-                            // dragging, regardless of EventPhase. In header, DragStart may
-                            // arrive in Capture phase; gating on Target/Bubble would block it.
+                            // INV-LV-RESIZE-ACTIVATION: Armed accepts DragStart and Move.
+                            // INV-RESIZE-TRANSITION: This transition has no phase gate;
+                            // idle hover admission below is intentionally different.
                             ResizeState::Armed {
                                 column_id,
                                 start_x,
@@ -2779,7 +2856,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 // INV-RESIZE-CAPTURE: Capture only in Dragging state.
                                 cx.capture_pointer(PointerButton::Primary);
 
-                                // Apply initial delta (may be non-zero if mouse moved before capture).
+                                // Apply the displacement accumulated since arming.
                                 let (start_x, initial_width) = self.apply_resize_delta(column_id, start_x, initial_width, pe.global_pos.0);
                                 self.resize_state = ResizeState::Dragging {
                                     column_id,
@@ -2845,13 +2922,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         }
                     }
 
-                    // =================================================================
-                    // Down: Idle → Armed (Target + Bubble phases)
-                    //
-                    // INV-RESIZE-ARM-FORWARDING: PointerDown from body/footer bubbles
-                    //   from ScrollArea. Handle in Bubble phase to enable resize arming
-                    //   from anywhere along the column separator.
-                    // =================================================================
+                    // INV-RESIZE-ARM-FORWARDING: Primary Down can bubble from the
+                    // body/footer, so separator arming admits Target and Bubble.
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                         // Only arm from Idle state.
                         if !matches!(self.resize_state, ResizeState::Idle) {
@@ -2884,6 +2956,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 cx.invalidate_paint();
                                 return true;
                             }
+
                             return false;
                         }
 
@@ -2904,9 +2977,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                         super::actions::resolve(&action, &mut core);
                                         core.body_widget_id
                                     };
+
                                     if let Some(body_id) = body_id {
                                         cx.invalidate_layout_by_id(body_id);
                                     }
+
                                     return true;
                                 }
                             }
@@ -2969,9 +3044,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                                     .get(column_id)
                                                     .map_or((true, true), |column| (column.reorderable, column.sortable));
                                                 let provider_sortable = self.core.borrow().sort_capability_for_column(column_id).is_allowed();
+
                                                 if !is_reorderable && !(is_sortable && provider_sortable) {
                                                     return false;
                                                 }
+
                                                 let order_snapshot: Vec<ColumnId> = self.core.borrow().column_model().columns().iter().map(|c| c.id).collect();
                                                 self.drag_state = ColumnDragState::Armed {
                                                     column_id,
@@ -2981,9 +3058,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                                     order_snapshot,
                                                 };
                                                 self.animate_header_pressed(cx, column_id, true);
-                                                // Capture pointer immediately to prevent
-                                                // platform gesture interception (e.g. macOS
-                                                // title bar drag) from stealing the gesture.
+                                                // Reorder holds capture throughout Armed and Active.
                                                 cx.capture_pointer(PointerButton::Primary);
                                                 return true;
                                             }
@@ -2997,12 +3072,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         false
                     }
 
-                    // =================================================================
-                    // DoubleClick: Auto-size column to content
-                    //
-                    // INV-AUTOSIZE-VISIBLE: Only measures visible realized rows.
-                    // INV-AUTOSIZE-SAME-PATH: Uses same apply_column_width path as drag.
-                    // =================================================================
+                    // INV-AUTOSIZE-VISIBLE: Read current visible rows and the header.
+                    // INV-AUTOSIZE-SAME-PATH: Apply through the resize width authority.
                     PointerEventKind::DoubleClick if pe.button == Some(PointerButton::Primary) => {
                         // Only auto-size from Idle or Armed state (not during drag).
                         if matches!(self.resize_state, ResizeState::Dragging { .. }) {
@@ -3022,8 +3093,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                         if let Some(hit) = hit_sep {
                             let column_id = hit.column_id;
+
                             // Per-column resizable guard.
                             let is_resizable = self.core.borrow().column_model().get(column_id).map_or(true, |c| c.resizable);
+
                             if !is_resizable {
                                 return false;
                             }
@@ -3049,9 +3122,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         false
                     }
 
-                    // =================================================================
-                    // Up: Commit resize and return to Idle
-                    // =================================================================
+                    // Reorder completion precedes resize completion on Primary Up.
                     PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
                         // Check drag-reorder state first
                         if let ColumnDragState::Active { .. } = &self.drag_state {
@@ -3061,17 +3132,21 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 return true;
                             }
                         }
+
                         if let ColumnDragState::Armed { column_id, additive_sort, .. } = &self.drag_state {
                             let column_id = *column_id;
                             let additive_sort = *additive_sort;
+
                             self.animate_header_pressed(cx, column_id, false);
                             cx.release_pointer();
                             self.drag_state = ColumnDragState::Idle;
+
                             let body_id = {
                                 let mut core = self.core.borrow_mut();
                                 core.request_sort_for_column(column_id, additive_sort);
                                 core.body_widget_id
                             };
+
                             if let Some(body_id) = body_id {
                                 cx.invalidate_layout_by_id(body_id);
                             }
@@ -3113,49 +3188,48 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 }
             }
             Event::Text(_) => {
-                // SPEC-HAL-176: TextInput is reserved for composed text destined for
-                // focused input controls (TextField, TextArea). ListView is not an
-                // input control. Every character keypress (in both Navigation and
-                // Capture modes) is delivered to widgets via the paired Event::Key
-                // dispatched from route_input_event's KeyDown branch — see
-                // platform/window.rs Step 3 (lines 423-437) which emits the Key
-                // event for any non-clipboard character keypress regardless of
-                // mode, and core/app.rs:2606-2614 which restates SPEC-HAL-176.
-                //
-                // The previous synthesize-KeyEvent-from-Text path in this arm
-                // caused double-dispatch: each printable keypress reached
-                // handle_keyboard once via the real Key event AND once via the
-                // synthetic Key reconstructed from the paired TextInput. With
-                // the navigation policy treating j/k as row navigation, that
-                // produced a two-row skip per physical press; with the policy
-                // not treating j/k as navigation, it produced selection drift
-                // (focus moved twice, selection only once). Both symptoms are
-                // resolved by ignoring Event::Text here.
+                // SPEC-HAL-176: This branch ignores delivered text; it neither
+                // reconstructs keys nor suppresses their paired delivery.
                 false
             }
             _ => false,
         }
     }
 
+    /// Reports that the list can receive ordinary framework focus.
+    ///
+    /// This answer does not itself assign focus or enter keyboard Capture.
     fn focusable(&self) -> bool {
         true
     }
 
+    /// Performs residual row dismissal after higher-priority Escape handling.
+    ///
+    /// Returns `false` while the configuration panel, resize or reorder owns Escape,
+    /// or when no row dismissal is available. Otherwise dispatches selection/focus
+    /// clearing, invalidates changed body presentation and invokes callbacks after
+    /// the core borrow ends.
     fn clear_row_selection_on_escape(&mut self, cx: &mut EventContext<'_>) -> bool {
         if self.core.borrow().config_overlay_open || !matches!(self.resize_state, ResizeState::Idle) || !matches!(self.drag_state, ColumnDragState::Idle) {
             return false;
         }
+
         let callbacks = self.core.borrow_mut().dismiss_rows_on_escape();
         let Some(callbacks) = callbacks else {
             return false;
         };
+
         if callbacks.presentation_changed() {
             self.invalidate_body_paint(cx);
         }
         callbacks.invoke();
+
         true
     }
 
+    /// Marks the shared row presentation focused.
+    ///
+    /// Invalidates the body paint only when that stored focus presentation changes.
     fn on_focus(&mut self, cx: &mut EventContext) {
         let changed = {
             let mut core = self.core.borrow_mut();
@@ -3163,11 +3237,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             core.focused = true;
             changed
         };
+
         if changed {
             self.invalidate_body_paint(cx);
         }
     }
 
+    /// Clears focused presentation and the row-navigation continuation.
+    ///
+    /// Requests changed body paint, rolls back active resize and cancels armed or
+    /// active reorder through their existing cleanup paths. Pointer release remains
+    /// a request handled by the framework.
     fn on_blur(&mut self, cx: &mut EventContext) {
         let changed = {
             let mut core = self.core.borrow_mut();
@@ -3176,6 +3256,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             core.clear_navigation_continuation();
             changed
         };
+
         if changed {
             self.invalidate_body_paint(cx);
         }
@@ -3196,31 +3277,38 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         }
     }
 
+    /// Retires the stored row-navigation continuation on unmount.
     fn on_unmount(&mut self) {
         self.core.borrow_mut().clear_navigation_continuation();
     }
 
+    /// Clears header pointer presence and hovered-cell animation.
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         self.update_header_pointer_presence(cx, None);
         self.clear_header_hover(cx);
     }
 
+    /// Returns the configured expansion-enabled flag for keyboard Capture eligibility.
+    ///
+    /// The framework retains admission and Capture ownership.
     fn capture_eligible(&self) -> bool {
         self.core.borrow().intent_policy.expansion_enabled
     }
 
+    /// Records entry into framework-owned keyboard Capture.
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.in_capture = true;
     }
 
+    /// Records Capture exit and dispatches the existing row-selection clear intent.
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
-        // Clear selection when leaving capture mode (Escape or Tab away).
-        // Return to clean navigation state.
+        // Retire the local Capture flag before the existing selection clear.
         let mut core = self.core.borrow_mut();
         core.dispatch_intent(&TabularIntent::Selection(crate::widgets::tabular_view::intents::SelectionIntent::ClearSelection));
     }
 
+    /// Returns `"ListView"` for widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "ListView"
     }
