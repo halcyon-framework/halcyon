@@ -1,18 +1,24 @@
-//! SPEC-HAL-207: Application-layer value binding.
+//! Application-owned latest-value transfer under HAL207.
 //!
-//! FormBinder mediates between widget-produced changes and application model fields.
-//! Widgets write via ChangeWriter; application code reads via FormBinder::bind().
+//! [`FormBinder`] stores explicit named primitive emissions and independently coalesced
+//! owned values. Writers emit; the application owner consumes at its lawful settlement
+//! boundary. Values coalesce to the latest unread emission rather than preserving command
+//! or activation history. This store supplies no observer, scheduler or UI mutation.
 //!
-//! All binding is:
-//! - explicit (named accessors or allocated owned-value slots)
-//! - exactly-once per sync pass (dirty flag cleared on read)
-//! - lock-free at the API surface (no guards exposed)
-//! - lifetime-enforced (borrowed named handles cannot escape the bind closure)
+//! Every named write marks its slot dirty, including equal values. Reads clear only the
+//! consumed slot; unread values persist across binding passes. Equality and domain
+//! validation remain with the caller.
 //!
-//! # Compile-time safety
+//! Under HAL207, callbacks/payloads must not carry model guards, UI/context capabilities,
+//! cross-surface access or navigation/focus/overlay authority through this value boundary. For typed values, move pending data to locals,
+//! leave bind, validate/apply at the application owner, release model guards, then project
+//! retained UI. Named sync retains its existing caller-target copy semantics during bind.
+//! Arbitrary closure captures and a `'static` payload bound are not semantic-capability
+//! proofs.
 //!
-//! Binding handles are lifetime-tied to the `bind()` closure and cannot be stored:
+//! # Borrowed handles
 //!
+//! Borrowed named handles cannot escape the binding closure:
 //! ```compile_fail
 //! use halcyon::model::form_binder::FormBinder;
 //! use halcyon::core::app::ScreenContext;
@@ -25,14 +31,15 @@
 //! }
 //! ```
 //!
-//! # Current-source owned values (HAL-207 / HAL-409)
+//! # Owned values under HAL207 and HAL409
 //!
-//! This additive API is unreleased, absent from published `0.274.0-beta`.
-//! Slots transfer owned data, including non-Clone values, through the same form
-//! boundary. Callbacks retain only their writer, never model/tree/context
-//! capabilities. A `'static` payload bound does not authorize carrying those
-//! capabilities inside a value. Consume first, leave `bind`, then change the
-//! application model and project retained widgets.
+//! The public owned-slot API accepts non-Clone payloads and coalesces each slot separately.
+//! Keep its receive capability at the composition owner and give the corresponding writer
+//! to the callback. Strong writer capabilities may keep old local storage alive after a
+//! form/slot is dropped; they never retarget a successor form or automatically close.
+//! Callbacks/payloads must retain the existing capability exclusions; `'static` alone
+//! does not enforce them. The example separates consumption, model settlement and UI
+//! projection:
 //!
 //! ```no_run
 //! use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
@@ -90,7 +97,7 @@
 //! fn main() { App::new(AppConfig::new("Owned values")).run(Editor::new()); }
 //! ```
 //!
-//! BindingContext itself cannot escape the closure either:
+//! The borrowed [`BindingContext`] itself cannot escape the closure either:
 //!
 //! ```compile_fail
 //! use halcyon::model::form_binder::FormBinder;
@@ -107,17 +114,17 @@
 use crate::core::app::ScreenContext;
 use std::{cell::RefCell, collections::HashMap, fmt, rc::Rc};
 
-// ============================================================================
-// BindingKey
-// ============================================================================
+// Named keys are interned within one concrete store.
 
-/// Interned identifier for a binding slot. Opaque to application code.
+/// A store-local interned name identifier with private raw representation.
+///
+/// Pair it with the store/writer that produced it. It carries no concrete-form proof,
+/// global identity or generation credential; one interner supplies separate primitive
+/// maps. New keys use the store's ordinary incrementing `u32` counter.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BindingKey(u32);
 
-// ============================================================================
-// Internal Slot Types
-// ============================================================================
+// Dirty means an unread emission; primitive value types use independent maps.
 
 struct BoolSlot {
     value: bool,
@@ -139,9 +146,7 @@ struct F32Slot {
     dirty: bool,
 }
 
-// ============================================================================
-// ChangeStoreInner
-// ============================================================================
+// One interner supplies four separate named-value namespaces.
 
 struct ChangeStoreInner {
     bool_slots:      HashMap<BindingKey, BoolSlot>,
@@ -168,38 +173,46 @@ impl ChangeStoreInner {
         if let Some(&existing) = self.intern_map.get(key) {
             return existing;
         }
+
+        // Assign a store-local key only after the same-store name lookup misses.
         let id = BindingKey(self.next_id);
         self.next_id += 1;
         self.intern_map.insert(key.to_owned(), id);
+
         id
     }
 }
 
-// ============================================================================
-// ChangeWriter
-// ============================================================================
+// Writers retain this exact store and never retarget a successor form.
 
-/// Write-side handle to the change store. Cloneable. Given to widgets for emission.
+/// A cloneable single-threaded emission handle to one concrete form store.
 ///
-/// All writes mark the target slot dirty. Final value wins if written multiple times per frame.
+/// Every named write replaces that type's pending value and marks it dirty, even for an
+/// equal value. Earlier unread emissions coalesce away. All methods, including an
+/// idempotent intern, mutably borrow the whole store and panic during a same-form bind.
+/// Clones retain the original store's lifetime; they do not retarget a new form.
 #[derive(Clone)]
 pub struct ChangeWriter {
     inner: Rc<RefCell<ChangeStoreInner>>,
 }
 
-/// A receive capability for one owned pending value in one concrete form.
+/// The application-held receive capability for one owned pending value in one form.
 ///
-/// Allocate with [`FormBinder::slot`]. Empty and emitted `None` are distinct
-/// for optional payloads. Storage retains at most one `T`; consumption moves
-/// it without cloning or comparing it. Dropping all slot/writer capabilities
-/// reclaims it; an old writer never targets a successor form.
+/// Allocate through [`FormBinder::slot`]. Storage holds at most one `T`; consumption moves
+/// it without cloning or comparing. For optional payloads, empty and emitted `None` differ.
+/// Writers share its original owner/pending identities and can keep that storage alive
+/// after the form or receive capability is dropped. No automatic closing or retargeting
+/// occurs.
 pub struct ValueSlot<T: 'static> {
     owner:   Rc<RefCell<ChangeStoreInner>>,
     pending: Rc<RefCell<Option<T>>>,
 }
 
 impl<T: 'static> ValueSlot<T> {
-    /// Share this slot's limited, single-threaded emission capability.
+    /// Creates a writer sharing this slot's owner and pending storage.
+    ///
+    /// Clones only the two Rc identities; it neither clones a payload nor allocates another
+    /// pending slot. The writer is a strong, single-threaded capability.
     pub fn writer(&self) -> ValueWriter<T> {
         ValueWriter {
             owner:   Rc::clone(&self.owner),
@@ -208,13 +221,21 @@ impl<T: 'static> ValueSlot<T> {
     }
 }
 
-/// An owned-value emission sink, with no UI/model access or retargeting API.
+/// A single-threaded emission capability for one original owned-value slot.
+///
+/// Its API exposes no UI/model access or retargeting operation. Strong clones preserve
+/// owner/pending storage lifetime, including after the form or receive slot is dropped.
+/// Payload/capture capability exclusions remain caller obligations, not a proof supplied
+/// by `T: 'static`.
 pub struct ValueWriter<T: 'static> {
     owner:   Rc<RefCell<ChangeStoreInner>>,
     pending: Rc<RefCell<Option<T>>>,
 }
 
 impl<T: 'static> Clone for ValueWriter<T> {
+    /// Shares the original owner and pending Rc identities without cloning `T`.
+    ///
+    /// Requires no payload Clone bound and creates no new slot or successor-form association.
     fn clone(&self) -> Self {
         Self {
             owner:   Rc::clone(&self.owner),
@@ -224,24 +245,33 @@ impl<T: 'static> Clone for ValueWriter<T> {
 }
 
 impl<T: 'static> ValueWriter<T> {
-    /// Move a value into this slot, replacing its previous pending value.
+    /// Moves a value into this slot, replacing its previous pending value without equality checks.
     ///
-    /// As with named writers, writing any slot while this form is binding
-    /// panics before changing pending data. No binding key or payload clone
-    /// is allocated by this operation; payload replacement has `T`'s cost.
+    /// The whole form is mutably borrowed before pending storage is borrowed or changed.
+    /// Replacement drops the old `T` inside those borrow scopes; its ordinary drop/allocation
+    /// costs and reentrant-borrow limits apply. No binding key, payload clone, encoding or
+    /// notification is added.
+    ///
+    /// # Panics
+    /// Panics on an incompatible borrow, including any bind on the same form. Whole-form
+    /// refusal occurs before pending data is changed; arbitrary payload drop is not made
+    /// reentrancy-safe.
     pub fn set(&self, value: T) {
+        // Keep the whole-form guard alive through pending replacement and old-payload drop.
         let _form_boundary = self.owner.borrow_mut();
         *self.pending.borrow_mut() = Some(value);
     }
 }
 
-/// Integration error, distinct from an empty slot and without payload data.
+/// A typed-slot integration error, distinct from an empty slot and without payload data.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ValueBindingError {
+    /// The receive slot belongs to a different concrete form; its pending payload is not consumed.
     WrongForm,
 }
 
 impl fmt::Display for ValueBindingError {
+    /// Writes the fixed wrong-form diagnostic without including payload data.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("value slot belongs to a different FormBinder")
     }
@@ -365,12 +395,24 @@ mod tests {
 }
 
 impl ChangeWriter {
-    /// Intern a string key into a BindingKey. Idempotent.
+    /// Interns a name in this writer's store, reusing an existing key for the same string.
+    ///
+    /// Even an existing-name lookup takes the whole-store mutable borrow. A new name owns
+    /// its string and advances the ordinary store-local key counter.
+    ///
+    /// # Panics
+    /// Panics on an incompatible store borrow, including a same-form bind, or on key-counter
+    /// overflow when integer overflow checks are enabled.
     pub fn intern(&self, key: &str) -> BindingKey {
         self.inner.borrow_mut().intern(key)
     }
 
-    /// Write a bool change. Marks slot dirty.
+    /// Records the latest bool and marks its bool slot dirty, without comparing values.
+    ///
+    /// Use a key from this concrete store; type maps remain independent.
+    ///
+    /// # Panics
+    /// Panics if the whole store is incompatibly borrowed, including during a same-form bind.
     pub fn set_bool(&self, key: BindingKey, value: bool) {
         let mut store = self.inner.borrow_mut();
         let slot = store.bool_slots.entry(key).or_insert(BoolSlot { value: false, dirty: false });
@@ -378,7 +420,12 @@ impl ChangeWriter {
         slot.dirty = true;
     }
 
-    /// Write a selection change. Marks slot dirty.
+    /// Records the latest optional selection and marks it dirty, including an emitted `None`.
+    ///
+    /// Use a key from this concrete store; type maps remain independent.
+    ///
+    /// # Panics
+    /// Panics if the whole store is incompatibly borrowed, including during a same-form bind.
     pub fn set_selection(&self, key: BindingKey, value: Option<u32>) {
         let mut store = self.inner.borrow_mut();
         let slot = store.selection_slots.entry(key).or_insert(SelectionSlot { value: None, dirty: false });
@@ -386,7 +433,12 @@ impl ChangeWriter {
         slot.dirty = true;
     }
 
-    /// Write a text change. Marks slot dirty.
+    /// Moves the latest text into its named slot and marks it dirty, even for equal text.
+    ///
+    /// Use a key from this concrete store; type maps remain independent.
+    ///
+    /// # Panics
+    /// Panics if the whole store is incompatibly borrowed, including during a same-form bind.
     pub fn set_text(&self, key: BindingKey, value: String) {
         let mut store = self.inner.borrow_mut();
         let slot = store.text_slots.entry(key).or_insert(TextSlot {
@@ -397,7 +449,12 @@ impl ChangeWriter {
         slot.dirty = true;
     }
 
-    /// Write an f32 change. Marks slot dirty.
+    /// Records the latest raw `f32` and marks it dirty, without equality or finite-value checks.
+    ///
+    /// Use a key from this concrete store; type maps remain independent.
+    ///
+    /// # Panics
+    /// Panics if the whole store is incompatibly borrowed, including during a same-form bind.
     pub fn set_f32(&self, key: BindingKey, value: f32) {
         let mut store = self.inner.borrow_mut();
         let slot = store.f32_slots.entry(key).or_insert(F32Slot { value: 0.0, dirty: false });
@@ -406,36 +463,36 @@ impl ChangeWriter {
     }
 }
 
-// ============================================================================
-// FormBinder
-// ============================================================================
+// Form/session ownership and the explicit consumption boundary.
 
-/// Application-layer binding facade. Owns the shared change store.
+/// Explicit single-threaded value-transfer storage for one form attachment/session.
 ///
-/// Owned by a form attachment/session. Used in `flush_pending_actions` to
-/// transfer widget changes before mutating application model fields.
+/// Named primitive slots and independent owned slots coalesce their latest pending data.
+/// The facade owns no application model, command history, observer, scheduler or UI phase.
+/// Callers retain Binding207 settlement, lock/capability and model/UI ownership obligations.
 pub struct FormBinder {
     inner: Rc<RefCell<ChangeStoreInner>>,
 }
 
 impl FormBinder {
-    /// Create a new empty FormBinder.
+    /// Creates an empty shared store with four independent primitive maps and a name interner.
     pub fn new() -> Self {
         Self {
             inner: Rc::new(RefCell::new(ChangeStoreInner::new())),
         }
     }
 
-    /// Create a ChangeWriter handle for widget emission.
+    /// Creates an emission handle sharing this exact store, without allocating a new store.
     pub fn writer(&self) -> ChangeWriter {
         ChangeWriter { inner: Rc::clone(&self.inner) }
     }
 
-    /// Allocate an empty, independently coalesced owned-value slot (HAL-207).
+    /// Allocates an empty independent owned-value slot associated with this concrete form.
     ///
-    /// No type registry, encoding, or `Clone` bound is involved. Keep this
-    /// receive capability at the composition owner and give only its writer
-    /// to the corresponding widget callback.
+    /// There is no type registry, encoding, downcast or Clone/Default/PartialEq/Send/Sync
+    /// payload requirement. `T: 'static` is a lifetime bound, not permission to carry UI,
+    /// model-lock or cross-surface capabilities. Keep the receive capability at its application
+    /// composition owner and supply only the matching writer to the callback.
     pub fn slot<T: 'static>(&self) -> ValueSlot<T> {
         ValueSlot {
             owner:   Rc::clone(&self.inner),
@@ -443,10 +500,20 @@ impl FormBinder {
         }
     }
 
-    /// Execute a binding pass. All sync/take operations occur inside the closure.
+    /// Holds the whole-store mutable borrow while invoking one scoped binding closure.
     ///
-    /// `_cx` serves as a phase marker — proves caller has ScreenContext access.
-    /// The closure receives a `BindingContext` whose lifetime prevents handles from escaping.
+    /// The ScreenContext reference is a soft phase marker; the body does not inspect context
+    /// ownership/current phase or enforce the semantics of arbitrary closure captures and
+    /// payloads. Callers must observe Binding207's lawful settlement and capability/lock/UI
+    /// exclusions. Consume typed values to locals, leave bind, validate/apply at the model
+    /// owner, release model guards and then project UI; named sync still copies into its
+    /// supplied target during the closure.
+    ///
+    /// The borrowed context/named handles cannot escape. Only explicitly consumed slots are
+    /// cleared; unread values persist. The guard drops normally or on unwinding.
+    ///
+    /// # Panics
+    /// Panics if the store is already incompatibly borrowed; closure panics propagate.
     pub fn bind<F>(&mut self, _cx: &ScreenContext<'_>, f: F)
     where
         F: FnOnce(&mut BindingContext<'_>),
@@ -456,10 +523,14 @@ impl FormBinder {
             store: &mut *guard,
             owner: &self.inner,
         };
+
         f(&mut ctx);
     }
 
-    /// Manual write: set a bool value by string key. For testing and stubbing.
+    /// Interns the name and records the latest bool, marking its type slot dirty on every call.
+    ///
+    /// This manual write uses the same store-local type namespace and coalescing semantics
+    /// as the corresponding writer; no tree invalidation or model validation is automatic.
     pub fn set_bool(&mut self, key: &str, value: bool) {
         let mut store = self.inner.borrow_mut();
         let binding_key = store.intern(key);
@@ -468,7 +539,10 @@ impl FormBinder {
         slot.dirty = true;
     }
 
-    /// Manual write: set a selection value by string key.
+    /// Interns the name and records an optional selection, including an emitted `None`.
+    ///
+    /// This manual write uses the same store-local type namespace and coalescing semantics
+    /// as the corresponding writer; no tree invalidation or model validation is automatic.
     pub fn set_selection(&mut self, key: &str, value: Option<u32>) {
         let mut store = self.inner.borrow_mut();
         let binding_key = store.intern(key);
@@ -477,7 +551,10 @@ impl FormBinder {
         slot.dirty = true;
     }
 
-    /// Manual write: set a text value by string key.
+    /// Interns the name and moves text into the named slot, marking it dirty even for equal text.
+    ///
+    /// This manual write uses the same store-local type namespace and coalescing semantics
+    /// as the corresponding writer; no tree invalidation or model validation is automatic.
     pub fn set_text(&mut self, key: &str, value: String) {
         let mut store = self.inner.borrow_mut();
         let binding_key = store.intern(key);
@@ -489,7 +566,10 @@ impl FormBinder {
         slot.dirty = true;
     }
 
-    /// Manual write: set an f32 value by string key.
+    /// Interns the name and records raw `f32` data without equality, finiteness or range checks.
+    ///
+    /// This manual write uses the same store-local type namespace and coalescing semantics
+    /// as the corresponding writer; no tree invalidation or model validation is automatic.
     pub fn set_f32(&mut self, key: &str, value: f32) {
         let mut store = self.inner.borrow_mut();
         let binding_key = store.intern(key);
@@ -500,56 +580,80 @@ impl FormBinder {
 }
 
 impl Default for FormBinder {
+    /// Creates the same empty shared store as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
-// ============================================================================
-// BindingContext
-// ============================================================================
+// Scoped named handles and owned take share the whole-form borrow.
 
-/// Scoped context passed into `bind()` closure.
+/// Borrowed consumption context scoped to one [`FormBinder::bind`] closure.
 ///
-/// Lifetime `'a` is tied to the RefCell borrow inside `bind()`.
-/// Typed accessors return handles that borrow from this context,
-/// preventing them from escaping the closure.
+/// It exposes neither a RefMut nor a pending-storage reference. Named handles borrow this
+/// context and cannot escape it. Taking owned values checks their concrete store identity;
+/// application model validation and later UI projection remain caller responsibilities.
 pub struct BindingContext<'a> {
     store: &'a mut ChangeStoreInner,
     owner: &'a Rc<RefCell<ChangeStoreInner>>,
 }
 
 impl<'a> BindingContext<'a> {
-    /// Move this form's pending owned value out once, leaving the slot empty.
-    /// A foreign slot is refused before accessing or consuming its payload.
+    /// Checks concrete owner identity, then moves this slot's pending value out once.
+    ///
+    /// A foreign owner returns [`ValueBindingError::WrongForm`] before touching its payload.
+    /// Same-form success leaves the slot empty without cloning/comparing/defaulting `T`.
+    /// For optional payloads, `Ok(Some(None))` is an emitted clearing, while `Ok(None)` means
+    /// no unread emission.
+    ///
+    /// # Errors
+    /// Returns [`ValueBindingError::WrongForm`] for a slot from another concrete form.
     pub fn take<T: 'static>(&mut self, slot: &ValueSlot<T>) -> Result<Option<T>, ValueBindingError> {
         if !Rc::ptr_eq(self.owner, &slot.owner) {
             return Err(ValueBindingError::WrongForm);
         }
+
         Ok(slot.pending.borrow_mut().take())
     }
-    /// Access a bool binding by string key.
+
+    /// Interns the name and borrows its current bool binding handle.
+    ///
+    /// Name interning may allocate/advance the key counter, but this accessor does not create
+    /// an unwritten value slot or a default emission. A clean or absent slot yields no value
+    /// when the returned handle is consumed.
     pub fn bool(&mut self, key: &str) -> BoolBinding<'_> {
         let binding_key = self.store.intern(key);
         let slot = self.store.bool_slots.get_mut(&binding_key);
         BoolBinding { slot }
     }
 
-    /// Access a selection binding by string key.
+    /// Interns the name and borrows its current optional selection binding handle.
+    ///
+    /// Name interning may allocate/advance the key counter, but this accessor does not create
+    /// an unwritten value slot or a default emission. A clean or absent slot yields no value
+    /// when the returned handle is consumed.
     pub fn selection(&mut self, key: &str) -> SelectionBinding<'_> {
         let binding_key = self.store.intern(key);
         let slot = self.store.selection_slots.get_mut(&binding_key);
         SelectionBinding { slot }
     }
 
-    /// Access a text binding by string key.
+    /// Interns the name and borrows its current text binding handle.
+    ///
+    /// Name interning may allocate/advance the key counter, but this accessor does not create
+    /// an unwritten value slot or a default emission. A clean or absent slot yields no value
+    /// when the returned handle is consumed.
     pub fn text(&mut self, key: &str) -> TextBinding<'_> {
         let binding_key = self.store.intern(key);
         let slot = self.store.text_slots.get_mut(&binding_key);
         TextBinding { slot }
     }
 
-    /// Access an f32 binding by string key.
+    /// Interns the name and borrows its current f32 binding handle.
+    ///
+    /// Name interning may allocate/advance the key counter, but this accessor does not create
+    /// an unwritten value slot or a default emission. A clean or absent slot yields no value
+    /// when the returned handle is consumed.
     pub fn f32(&mut self, key: &str) -> F32Binding<'_> {
         let binding_key = self.store.intern(key);
         let slot = self.store.f32_slots.get_mut(&binding_key);
@@ -557,18 +661,20 @@ impl<'a> BindingContext<'a> {
     }
 }
 
-// ============================================================================
-// Typed Binding Handles
-// ============================================================================
+// Named handles consume dirty flags without comparing application values.
 
-/// Bool binding handle. Lifetime-tied to BindingContext.
+/// A borrowed bool slot handle tied to its binding context.
+///
+/// Dirty means an unread write, not inequality with a model or last target. Every new
+/// write can emit again, including an equal value; unconsumed writes persist across passes.
 pub struct BoolBinding<'a> {
     slot: Option<&'a mut BoolSlot>,
 }
 
 impl<'a> BoolBinding<'a> {
-    /// If changed since last sync, copy value into target and clear dirty flag.
-    /// No-op if unchanged or key never written.
+    /// Copies an unread bool into the target, then clears dirty without comparing the target.
+    ///
+    /// A clean or absent slot is a no-op.
     pub fn sync(&mut self, target: &mut bool) {
         if let Some(slot) = &mut self.slot {
             if slot.dirty {
@@ -578,8 +684,7 @@ impl<'a> BoolBinding<'a> {
         }
     }
 
-    /// If changed since last sync, return value and clear dirty flag.
-    /// Returns None if unchanged or key never written.
+    /// Clears dirty and copies the unread bool once; returns `None` when clean or never written.
     pub fn take(&mut self) -> Option<bool> {
         if let Some(slot) = &mut self.slot {
             if slot.dirty {
@@ -587,17 +692,23 @@ impl<'a> BoolBinding<'a> {
                 return Some(slot.value);
             }
         }
+
         None
     }
 }
 
-/// Selection binding handle. Lifetime-tied to BindingContext.
+/// A borrowed optional selection slot handle tied to its binding context.
+///
+/// Dirty means an unread write, not inequality with a model or last target. Every new
+/// write can emit again, including an equal value; unconsumed writes persist across passes.
 pub struct SelectionBinding<'a> {
     slot: Option<&'a mut SelectionSlot>,
 }
 
 impl<'a> SelectionBinding<'a> {
-    /// If changed since last sync, copy value into target and clear dirty flag.
+    /// Copies an unread optional selection into the target, then clears dirty without equality checks.
+    ///
+    /// A clean or absent slot is a no-op.
     pub fn sync(&mut self, target: &mut Option<u32>) {
         if let Some(slot) = &mut self.slot {
             if slot.dirty {
@@ -607,7 +718,9 @@ impl<'a> SelectionBinding<'a> {
         }
     }
 
-    /// If changed since last sync, return value and clear dirty flag.
+    /// Clears dirty and copies the unread selection once.
+    ///
+    /// `Some(None)` is an emitted clearing; outer `None` means clean or never written.
     pub fn take(&mut self) -> Option<Option<u32>> {
         if let Some(slot) = &mut self.slot {
             if slot.dirty {
@@ -615,17 +728,26 @@ impl<'a> SelectionBinding<'a> {
                 return Some(slot.value);
             }
         }
+
         None
     }
 }
 
-/// Text binding handle. Lifetime-tied to BindingContext.
+/// A borrowed text slot handle tied to its binding context.
+///
+/// Dirty means an unread write, not inequality with a model or last target. Every new
+/// write can emit again, including an equal value; unconsumed writes persist across passes.
 pub struct TextBinding<'a> {
     slot: Option<&'a mut TextSlot>,
 }
 
 impl<'a> TextBinding<'a> {
-    /// If changed since last sync, copy value into target and clear dirty flag.
+    /// Copies unread stored text with `String::clone_from`, then clears dirty.
+    ///
+    /// It does not compare the old target value. Allocation/reuse depends on string storage
+    /// and target capacity; this is not a universal zero-allocation transfer.
+    ///
+    /// A clean or absent slot is a no-op.
     pub fn sync(&mut self, target: &mut String) {
         if let Some(slot) = &mut self.slot {
             if slot.dirty {
@@ -635,7 +757,10 @@ impl<'a> TextBinding<'a> {
         }
     }
 
-    /// If changed since last sync, return value and clear dirty flag.
+    /// Clears dirty and clones the unread String, leaving stored text intact.
+    ///
+    /// Returns `None` when clean or never written. This named-text path clones; owned-slot
+    /// take moves arbitrary `T` instead.
     pub fn take(&mut self) -> Option<String> {
         if let Some(slot) = &mut self.slot {
             if slot.dirty {
@@ -643,17 +768,23 @@ impl<'a> TextBinding<'a> {
                 return Some(slot.value.clone());
             }
         }
+
         None
     }
 }
 
-/// F32 binding handle. Lifetime-tied to BindingContext.
+/// A borrowed raw f32 slot handle tied to its binding context.
+///
+/// Dirty means an unread write, not inequality with a model or last target. Every new
+/// write can emit again, including an equal value; unconsumed writes persist across passes.
 pub struct F32Binding<'a> {
     slot: Option<&'a mut F32Slot>,
 }
 
 impl<'a> F32Binding<'a> {
-    /// If changed since last sync, copy value into target and clear dirty flag.
+    /// Copies an unread raw `f32` into the target, then clears dirty without equality/finite checks.
+    ///
+    /// A clean or absent slot is a no-op.
     pub fn sync(&mut self, target: &mut f32) {
         if let Some(slot) = &mut self.slot {
             if slot.dirty {
@@ -663,7 +794,7 @@ impl<'a> F32Binding<'a> {
         }
     }
 
-    /// If changed since last sync, return value and clear dirty flag.
+    /// Clears dirty and copies the unread raw `f32` once; returns `None` when clean or never written.
     pub fn take(&mut self) -> Option<f32> {
         if let Some(slot) = &mut self.slot {
             if slot.dirty {
@@ -671,6 +802,7 @@ impl<'a> F32Binding<'a> {
                 return Some(slot.value);
             }
         }
+
         None
     }
 }
