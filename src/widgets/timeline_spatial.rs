@@ -1,3 +1,10 @@
+//! Read-only Timeline snapshot/context transport into neutral spatial projection (HAL343/343A).
+//!
+//! The temporal engine and row provider retain semantic authority. This adapter emits
+//! disposable DomainMappedSurface geometry and translates only hover/press facts;
+//! it applies no time, row, selection or application mutation. Keep the context paired
+//! with its corresponding snapshot/projection, not as an independent freshness credential.
+
 use std::collections::HashMap;
 
 use crate::{
@@ -22,6 +29,7 @@ use crate::{
     widgets::timeline_canvas::{ARROW_HEAD, ARROW_STUB, BAR_MARGIN, LANE_GAP, MARKER_GLYPH, interval_paint_rect},
 };
 
+// Kind tags distinguish disposable projection roles from their snapshot-local domain keys.
 const FREE_ROW_KIND: u64 = 1;
 const ROW_KIND: u64 = 2;
 const LANE_KIND: u64 = 3;
@@ -43,77 +51,194 @@ const GUIDE_Z: i32 = 90;
 const NOW_Z: i32 = 100;
 const MARKER_HIT_TOLERANCE: f64 = 3.0;
 
-/// Timeline-owned projection identity for neutral spatial output.
+/// Timeline-side keys for disposable neutral projection output.
+///
+/// Source interval/row identities remain domain-owned. Index-bearing keys refer to
+/// positions in this snapshot's collections, not durable application identity. Keep
+/// keys/opaque-ID context paired with the corresponding snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimelineProjectionKey {
+    /// The implicit free-mode surface covering the full canvas rectangle.
     FreeRow,
+
+    /// A bound row keyed by its supplied u64 row ID.
     Row(u64),
-    Lane { row: u64, lane: u8 },
-    Band { index: usize, row: u64 },
+
+    /// A row-local lane in the current resolved lane projection.
+    Lane {
+        /// The descriptor/bound-row identity to which this lane belongs.
+        row: u64,
+
+        /// Zero-based lane ordinal within the current row projection.
+        lane: u8,
+    },
+
+    /// One band descriptor in this snapshot's frame.
+    Band {
+        /// Zero-based ordinal in the current frame's band vector.
+        index: usize,
+
+        /// The band descriptor's row identity.
+        row: u64,
+    },
+
+    /// A gridline keyed by its zero-based ordinal in `resolution.gridlines`.
     GridLine(usize),
+
+    /// A span keyed by its zero-based ordinal in `resolution.non_working`.
     NonWorkingSpan(usize),
-    Interval { id: IntervalId, layer: IntervalLayer },
-    Marker { index: usize, ts: Timestamp },
-    Arrow { index: usize, from: IntervalId, to: IntervalId },
+
+    /// A source-owned interval identity qualified by its visual layer.
+    Interval {
+        /// The source interval identity, independent of frame enumeration order.
+        id: IntervalId,
+
+        /// The descriptor layer distinguishing this interval's projected role.
+        layer: IntervalLayer,
+    },
+
+    /// One current marker descriptor qualified by ordinal and instant.
+    Marker {
+        /// Zero-based ordinal in the current frame's marker vector.
+        index: usize,
+
+        /// The marker descriptor's instant.
+        ts: Timestamp,
+    },
+
+    /// One current arrow descriptor qualified by ordinal and endpoint IDs.
+    Arrow {
+        /// Zero-based ordinal in the current frame's arrow vector.
+        index: usize,
+
+        /// The source interval identity referenced by the arrow's from endpoint.
+        from: IntervalId,
+
+        /// The source interval identity referenced by the arrow's to endpoint.
+        to: IntervalId,
+    },
+
+    /// The optional now-marker role when this resolution supplies `now_x`.
     Now,
 }
 
-/// Immutable Timeline snapshot consumed by `TimelineSpatialAdapter`.
+/// Owned passive Timeline inputs for read-only spatial projection.
+///
+/// All fields are public and writable; this value is not sealed immutable authority.
+/// Callers keep resolution, frame, geometry, row/lane data and revision consistent.
+/// Constructors derive row-lane counts but perform no general input validation; later
+/// public mutation does not recompute dependent fields or revision automatically.
 #[derive(Debug, Clone)]
 pub struct TimelineSpatialSnapshot {
-    pub revision:        SpatialProjectionRevision,
-    pub canvas_rect:     RectF,
-    pub resolution:      TimeGeometryResolution,
-    pub frame:           TemporalFrameSnapshot,
-    pub geometry:        TimeGeometryEngine,
-    pub rows:            Vec<RowGeometry>,
-    pub lanes:           Vec<u8>,
+    /// Explicit or locally derived projection revision; not a monotonic clock or current-owner credential.
+    pub revision: SpatialProjectionRevision,
+
+    /// Actual target rectangle used to place the already domain-mapped geometry.
+    pub canvas_rect: RectF,
+
+    /// Caller-supplied prepared visible range, civil tiers, grid/nonworking spans and optional now position.
+    pub resolution: TimeGeometryResolution,
+
+    /// Caller-supplied interval/band/arrow/marker descriptors for this projection.
+    pub frame: TemporalFrameSnapshot,
+
+    /// Copied temporal mapping used for instant-to-x placement; it is not neutral affine viewport authority.
+    pub geometry: TimeGeometryEngine,
+
+    /// Bound row rectangles; an empty vector maps descriptor row IDs to one implicit full-height free row.
+    pub rows: Vec<RowGeometry>,
+
+    /// Resolved lane ordinals by frame interval position; missing entries use the existing zero fallback.
+    pub lanes: Vec<u8>,
+
+    /// Row/count pairs derived by current per-row maxima with saturating lane-plus-one;
+    /// public edits leave consistency with the caller.
     pub row_lane_counts: Vec<(u64, u8)>,
 }
 
-/// Immutable Timeline session facts used by the spatial adapter.
+/// Unit session marker for this read-only spatial adapter.
+///
+/// Carries no editor/selection authority. Default is the same empty marker; the current
+/// build method does not read session state from this argument.
 #[derive(Debug, Clone, Default)]
 pub struct TimelineProjectionSession;
 
-/// Pure context for translating spatial item IDs back into Timeline projection keys.
+/// Local opaque-ID lookup paired with one Timeline snapshot.
+///
+/// Contains copied projection keys, not live engine/application references. Default is
+/// empty and Clone copies this map. It is not a current-revision credential and must
+/// not be reused as authoritative identity for a different snapshot.
 #[derive(Debug, Clone, Default)]
 pub struct TimelineProjectionContext {
     keys: HashMap<SpatialItemId, TimelineProjectionKey>,
 }
 
-/// Timeline-level intent translated from a neutral spatial intent.
+/// Timeline-keyed observations translated from supported neutral spatial input.
+///
+/// These values carry facts only; they apply no selection, time or application mutation.
+/// The adapter currently emits only hover and press shapes and omits original press
+/// modifiers/button from its domain result.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TimelineProjectionIntent {
+    /// A neutral hover-target transition with each opaque ID looked up independently.
     HoverChanged {
+        /// Previous snapshot key, or `None` for absent/unrecognized opaque identity.
         previous: Option<TimelineProjectionKey>,
-        current:  Option<TimelineProjectionKey>,
+
+        /// Current snapshot key, or `None` for absent/unrecognized opaque identity.
+        current: Option<TimelineProjectionKey>,
     },
+
+    /// A neutral press observation containing the mapped key and unchanged supplied positions.
     Press {
-        key:         Option<TimelineProjectionKey>,
+        /// Mapped snapshot key, or `None` when the press has no recognized opaque item ID.
+        key: Option<TimelineProjectionKey>,
+
+        /// Surface position copied directly from neutral pointer facts, without deriving a temporal edit.
         surface_pos: WorldPoint,
-        screen_pos:  Point,
+
+        /// Screen position copied directly from the neutral pointer facts.
+        screen_pos: Point,
     },
 }
 
-/// Pure adapter from Timeline snapshots to domain-neutral spatial projection.
+/// Stateless read-only adapter for Timeline DomainMappedSurface projection.
+///
+/// Builds disposable items/hit regions/routes from supplied snapshots and copies the
+/// visual policy. It owns no time/row/selection semantics, label measurement or mutation.
+/// Translation supports hover/press facts only; the application owns any later action.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TimelineSpatialAdapter;
 
 impl TimelineProjectionContext {
+    /// Enumerates snapshot role/domain keys and maps their generated opaque IDs for translation.
+    ///
+    /// Enumeration can include keys for descriptors later skipped during projection (for
+    /// example missing rows/endpoints). The map is not proof that an item was realized;
+    /// keep it paired with this corresponding snapshot.
     pub fn from_snapshot(snapshot: &TimelineSpatialSnapshot) -> Self {
         let mut keys = HashMap::new();
+
         for key in timeline_projection_keys(snapshot) {
             keys.insert(timeline_spatial_id(key), key);
         }
+
         Self { keys }
     }
 
+    /// Copies the mapped key for `id`, or returns `None` when this context does not know it.
+    ///
+    /// Performs no revision/current-authority validation.
     pub fn key_for(&self, id: SpatialItemId) -> Option<TimelineProjectionKey> {
         self.keys.get(&id).copied()
     }
 }
 
 impl TimelineSpatialSnapshot {
+    /// Stores the explicit `revision` and supplied raw projection inputs, deriving row-lane counts.
+    ///
+    /// Does not validate general geometry/data consistency, refresh engine state or create
+    /// a mounted view. All public fields remain writable.
     pub fn new(
         revision: SpatialProjectionRevision,
         canvas_rect: RectF,
@@ -124,6 +249,7 @@ impl TimelineSpatialSnapshot {
         lanes: Vec<u8>,
     ) -> Self {
         let row_lane_counts = row_lane_counts(&frame, &lanes);
+
         Self {
             revision,
             canvas_rect,
@@ -136,6 +262,11 @@ impl TimelineSpatialSnapshot {
         }
     }
 
+    /// Stores supplied inputs with the existing locally derived revision and row-lane counts.
+    ///
+    /// Mixes selected geometry/descriptor/label-presence fields; the result is not monotonic
+    /// and does not guarantee a revision change for every changed label/color value.
+    /// Performs no general snapshot validation or application mutation.
     pub fn with_derived_revision(
         canvas_rect: RectF,
         resolution: TimeGeometryResolution,
@@ -146,6 +277,7 @@ impl TimelineSpatialSnapshot {
     ) -> Self {
         let row_lane_counts = row_lane_counts(&frame, &lanes);
         let revision = derive_timeline_revision(canvas_rect, &resolution, &frame, &geometry, &rows, &lanes, &row_lane_counts);
+
         Self {
             revision,
             canvas_rect,
@@ -158,18 +290,40 @@ impl TimelineSpatialSnapshot {
         }
     }
 
+    /// Builds a fresh opaque-ID context for these current snapshot values.
+    ///
+    /// Does not validate realization or establish freshness against an external owner.
     pub fn context(&self) -> TimelineProjectionContext {
         TimelineProjectionContext::from_snapshot(self)
     }
 }
 
 impl SpatialAdapter for TimelineSpatialAdapter {
+    /// Owned passive temporal inputs consumed without mutating their engine/application source.
     type DomainSnapshot = TimelineSpatialSnapshot;
+
+    /// Empty Timeline session marker; the current adapter reads no session data from it.
     type SessionSnapshot = TimelineProjectionSession;
+
+    /// Caller-provided neutral visual policy cloned into disposable projection output.
     type PolicyInput = SpatialVisualPolicy;
+
+    /// Snapshot-paired opaque-ID lookup used for supported intent translation.
     type Context = TimelineProjectionContext;
+
+    /// Timeline-keyed hover/press observation; no automatic semantic application.
     type DomainIntent = TimelineProjectionIntent;
 
+    /// Builds disposable DomainMappedSurface items, Primary interval/marker hits and route plans.
+    ///
+    /// Includes rows/lanes/nonworking/bands/grid/intervals/arrows/markers/now, empty guide
+    /// and overlay collections, and a copied visual policy. Milestones retain this adapter's
+    /// rectangular hit region; no full Canvas hit/paint-equivalence claim follows.
+    ///
+    /// Forwards optional `viewport`/`orientation` to the existing closed constructor:
+    /// None/None is admitted for this mode, surplus affine inputs return the actual typed
+    /// refusal. Snapshot construction does not validate all public data; no engine mutation,
+    /// label remeasurement or domain editing occurs.
     fn build_projection(
         &self,
         domain: &Self::DomainSnapshot,
@@ -182,6 +336,7 @@ impl SpatialAdapter for TimelineSpatialAdapter {
         let mut hit_regions = Vec::new();
         let mut routes = HashMap::new();
 
+        // Populate disposable role geometry before the coordinate-mode admission cut.
         push_rows_and_lanes(domain, &mut items);
         push_non_working_spans(domain, &mut items);
         push_bands(domain, &mut items);
@@ -191,6 +346,7 @@ impl SpatialAdapter for TimelineSpatialAdapter {
         push_markers(domain, &mut items, &mut hit_regions);
         push_now_marker(domain, &mut items);
 
+        // The constructor owns closed mode admission; optional affine inputs are forwarded unchanged.
         SpatialProjection::from_parts(
             domain.revision,
             viewport.copied(),
@@ -205,6 +361,12 @@ impl SpatialAdapter for TimelineSpatialAdapter {
         )
     }
 
+    /// Translates HoverChanged or Press through the supplied snapshot-paired context.
+    ///
+    /// Unknown opaque IDs become `None` keys; supported shapes still return an observation.
+    /// Press copies surface/screen positions and omits modifiers/button. Other intent
+    /// variants return `None`. No semantic mutation, dispatch or current-revision validation
+    /// is performed.
     fn translate_intent(&self, intent: &SpatialIntent, context: &Self::Context) -> Option<Self::DomainIntent> {
         match intent {
             SpatialIntent::HoverChanged { previous, current } => Some(TimelineProjectionIntent::HoverChanged {
@@ -232,6 +394,8 @@ fn push_rows_and_lanes(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<Spati
             z_order:    SURFACE_Z,
             primitives: vec![SpatialPrimitive::Rect(rect_to_world(snapshot.canvas_rect))],
         });
+
+        // Free mode retains descriptor row keys while lanes share the implicit canvas row.
         for &(row, lane_count) in &snapshot.row_lane_counts {
             for lane in 0..lane_count {
                 push_lane_item(
@@ -258,6 +422,7 @@ fn push_rows_and_lanes(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<Spati
             z_order:    ROW_Z,
             primitives: vec![SpatialPrimitive::Rect(rect_to_world(row_rect))],
         });
+
         let lane_count = snapshot.lane_count(row.id);
         for lane in 0..lane_count {
             push_lane_item(
@@ -303,6 +468,7 @@ fn push_bands(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>) 
         let Some((row_y, row_h)) = snapshot.row_rect(band.row) else {
             continue;
         };
+
         let x0 = snapshot.canvas_rect.x + snapshot.geometry.x_of(band.range.start);
         let x1 = snapshot.canvas_rect.x + snapshot.geometry.x_of(band.range.end);
         let rect = RectF::new(x0, row_y, (x1 - x0).max(1.0), row_h);
@@ -338,6 +504,7 @@ fn push_intervals(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialIte
         let Some((row_y, row_h)) = snapshot.row_rect(interval.row) else {
             continue;
         };
+
         let x0 = snapshot.canvas_rect.x + snapshot.geometry.x_of(interval.range.start);
         let x1 = snapshot.canvas_rect.x + snapshot.geometry.x_of(interval.range.end);
         let lane = snapshot.lane_of(index);
@@ -371,9 +538,11 @@ fn push_intervals(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialIte
             primitives,
         });
 
+        // Only Primary intervals emit item hits; milestones keep this adapter's rectangular region.
         if interval.layer != IntervalLayer::Primary {
             continue;
         }
+
         let rect = if interval.style == IntervalStyle::Milestone {
             let half = bar.height / 2.0;
             RectF::new(x0 - half, bar.y, half * 2.0, bar.height)
@@ -393,6 +562,7 @@ fn push_arrows(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>,
         let Some(plan) = timeline_arrow_route_plan(snapshot, arrow) else {
             continue;
         };
+
         let id = timeline_spatial_id(TimelineProjectionKey::Arrow {
             index,
             from: arrow.from,
@@ -409,6 +579,7 @@ fn push_arrows(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>,
     }
 }
 
+// The route engine owns right-angle math; this helper resolves current Timeline endpoints.
 pub(crate) fn timeline_arrow_route_plan(snapshot: &TimelineSpatialSnapshot, arrow: &ArrowDescriptor) -> Option<SpatialRoutePlan> {
     let (from, to) = arrow_endpoints(snapshot, arrow)?;
     Some(SpatialRoutePlan::RightAngle(route_right_angle(
@@ -449,9 +620,12 @@ fn push_markers(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialItem>
                 RectF::new(x, snapshot.canvas_rect.y, MARKER_GLYPH + 2.0, MARKER_GLYPH + 2.0)
             }
         };
+
+        // Label presence reserves nominal bounds; this adapter performs no text measurement.
         if marker.label.is_some() {
             primitives.push(SpatialPrimitive::TextBounds(rect_to_world(RectF::new(x + 3.0, snapshot.canvas_rect.y + 2.0, MARKER_GLYPH * 2.0, MARKER_GLYPH))));
         }
+
         items.push(SpatialItem {
             id,
             role: SpatialItemRole::Guide,
@@ -476,6 +650,7 @@ fn push_now_marker(snapshot: &TimelineSpatialSnapshot, items: &mut Vec<SpatialIt
     let Some(now_x) = snapshot.resolution.now_x else {
         return;
     };
+
     let rect = RectF::new(snapshot.canvas_rect.x + now_x, snapshot.canvas_rect.y, 2.0, snapshot.canvas_rect.height);
     items.push(SpatialItem {
         id:         timeline_spatial_id(TimelineProjectionKey::Now),
@@ -521,6 +696,7 @@ fn arrow_endpoints(snapshot: &TimelineSpatialSnapshot, arrow: &ArrowDescriptor) 
     let to_index = snapshot.frame.index_of(arrow.to)?;
     let (from_y, from_h) = snapshot.row_rect(from_descriptor.row)?;
     let (to_y, to_h) = snapshot.row_rect(to_descriptor.row)?;
+
     let from_bar = interval_paint_rect(
         snapshot.canvas_rect.x + snapshot.geometry.x_of(from_descriptor.range.start),
         snapshot.canvas_rect.x + snapshot.geometry.x_of(from_descriptor.range.end),
@@ -541,6 +717,7 @@ fn arrow_endpoints(snapshot: &TimelineSpatialSnapshot, arrow: &ArrowDescriptor) 
         BAR_MARGIN,
         LANE_GAP,
     );
+
     Some((
         RouteEndpoint {
             point: Point::new(
@@ -573,6 +750,8 @@ fn arrow_endpoints(snapshot: &TimelineSpatialSnapshot, arrow: &ArrowDescriptor) 
 
 fn timeline_projection_keys(snapshot: &TimelineSpatialSnapshot) -> Vec<TimelineProjectionKey> {
     let mut keys = Vec::new();
+
+    // Enumerate input roles even when realization may later omit a descriptor.
     if snapshot.rows.is_empty() {
         keys.push(TimelineProjectionKey::FreeRow);
         for &(row, lane_count) in &snapshot.row_lane_counts {
@@ -626,14 +805,17 @@ fn timeline_projection_keys(snapshot: &TimelineSpatialSnapshot) -> Vec<TimelineP
         from: arrow.from,
         to: arrow.to,
     }));
+
     if snapshot.resolution.now_x.is_some() {
         keys.push(TimelineProjectionKey::Now);
     }
+
     keys
 }
 
 fn row_lane_counts(frame: &TemporalFrameSnapshot, lanes: &[u8]) -> Vec<(u64, u8)> {
     let mut counts = Vec::<(u64, u8)>::new();
+
     for (index, interval) in frame.intervals.iter().enumerate() {
         let needed = lanes.get(index).copied().unwrap_or(0).saturating_add(1);
         if let Some((_, count)) = counts.iter_mut().find(|(row, _)| *row == interval.row) {
@@ -642,9 +824,11 @@ fn row_lane_counts(frame: &TemporalFrameSnapshot, lanes: &[u8]) -> Vec<(u64, u8)
             counts.push((interval.row, needed.max(1)));
         }
     }
+
     counts
 }
 
+// Opaque IDs identify projected roles, not authoritative application objects.
 fn timeline_spatial_id(key: TimelineProjectionKey) -> SpatialItemId {
     let mut value = match key {
         TimelineProjectionKey::FreeRow => mix_timeline_projection_id(FREE_ROW_KIND, 0),
@@ -658,6 +842,7 @@ fn timeline_spatial_id(key: TimelineProjectionKey) -> SpatialItemId {
         TimelineProjectionKey::Arrow { index, from, to } => mix_many(ARROW_KIND, &[index as u64, from.0, to.0]),
         TimelineProjectionKey::Now => mix_timeline_projection_id(NOW_KIND, 0),
     };
+
     if value == 0 {
         value = u64::MAX;
     }
@@ -700,6 +885,7 @@ fn route_bounds(plan: SpatialRoutePlan) -> WorldRect {
     let mut max_x = geometry.head.anchor.x;
     let mut min_y = geometry.head.anchor.y;
     let mut max_y = geometry.head.anchor.y;
+
     for segment in geometry.segments() {
         for point in [segment.from, segment.to] {
             min_x = min_x.min(point.x);
@@ -708,6 +894,7 @@ fn route_bounds(plan: SpatialRoutePlan) -> WorldRect {
             max_y = max_y.max(point.y);
         }
     }
+
     WorldRect::new(
         (min_x - ARROW_HEAD) as f64,
         (min_y - ARROW_HEAD) as f64,
@@ -725,9 +912,12 @@ fn derive_timeline_revision(
     lanes: &[u8],
     row_lane_counts: &[(u64, u8)],
 ) -> SpatialProjectionRevision {
+    // This local revision mixes selected inputs; it is not a monotonic revision counter.
     let mut value = 0xcbf2_9ce4_8422_2325;
     value = mix_rect_revision(value, canvas_rect);
     value = mix_range_revision(value, resolution.visible_range);
+
+    // Resolution positions contribute in their supplied order.
     for gridline in &resolution.gridlines {
         value = mix_revision(value, gridline.to_bits() as u64);
     }
@@ -735,12 +925,16 @@ fn derive_timeline_revision(
         value = mix_revision(value, x0.to_bits() as u64);
         value = mix_revision(value, x1.to_bits() as u64);
     }
+
+    // Optional now position and temporal mapping retain their exact stored representations.
     value = mix_revision(value, resolution.now_x.map(|x| x.to_bits() as u64).unwrap_or(u64::MAX));
     value = mix_revision(value, geometry.anchor().0 as u64);
     value = mix_revision(value, time_scale_discriminator(geometry.scale()));
     value = mix_revision(value, geometry.px_per_unit().to_bits() as u64);
     value = mix_revision(value, geometry.viewport_width().to_bits() as u64);
     value = mix_revision(value, geometry.frame().utc_offset_minutes as u64);
+
+    // Row/lane layouts contribute in their supplied order.
     for row in rows {
         value = mix_revision(value, row.id);
         value = mix_revision(value, row.y.to_bits() as u64);
@@ -753,6 +947,8 @@ fn derive_timeline_revision(
         value = mix_revision(value, *row);
         value = mix_revision(value, u64::from(*count));
     }
+
+    // Mix the existing descriptor identity/range/style and presence fields, not complete payloads.
     for interval in &frame.intervals {
         value = mix_revision(value, interval.id.0);
         value = mix_revision(value, interval.row);
@@ -780,9 +976,11 @@ fn derive_timeline_revision(
         value = mix_revision(value, u64::from(arrow.critical));
         value = mix_revision(value, u64::from(arrow.color.is_some()));
     }
+
     if value == 0 {
         value = 1;
     }
+
     SpatialProjectionRevision(value)
 }
 

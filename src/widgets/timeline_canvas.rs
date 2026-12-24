@@ -1,20 +1,13 @@
-// SPEC-HAL-336 §5: TimelineCanvas — Row-Bound Interval Projection Widget
-//
-// Thin projection over TemporalSubstrate. Paints intervals, bands, arrows,
-// and markers from the substrate's per-frame snapshot, lane resolution, and
-// geometry resolution.
-//
-// INV-336-1:  Mapping, spans, gridlines, and the now marker come from the
-//             substrate (resolution + engine). The canvas computes none of it.
-// INV-336-R1: push_rect, push_path (filled), and the text engine only.
-//             Hollow style renders as four 1px strips — no border-rect or
-//             rounded primitives.
-// SPEC-PM-009-R3: All paint geometry lives in the pure functions below;
-//             hit-testing (interaction task) calls the same functions.
-//
-// Interaction is implemented per TemporalCanvasPolicy (SPEC-HAL-336 §2):
-// Display navigates the viewport only; Select adds selection and activation
-// intents; Edit adds drag-move and drag-resize intents.
+//! Timeline rendering and routed interaction over a shared [`TemporalSubstrate`] (HAL335/336).
+//!
+//! The engine supplies horizontal time mapping, frame descriptors, lanes and prepared
+//! resolution. Composition supplies row geometry and owns vertical scrolling. The
+//! canvas writes viewport width during Layout, but does not prepare a fresh resolution;
+//! the caller prepares the ordinary shared per-frame engine state.
+//!
+//! [`TemporalCanvasPolicy`] gates interval interaction while viewport navigation/cursor
+//! observation remain available in Display. Engine selection/geometry changes and
+//! queued temporal intents are distinct from application-owned interval mutation.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -60,14 +53,23 @@ pub(crate) const ARROW_HEAD: f32 = 5.0;
 pub(crate) const MARKER_GLYPH: f32 = 8.0;
 pub(crate) const RESIZE_GRIP: f32 = 4.0;
 
-/// SPEC-HAL-336 §2: interaction policy. Display renders and navigates the
-/// viewport only; Select adds selection and activation intents; Edit adds
-/// drag-move and drag-resize intents.
+/// Interaction tiers for the existing timeline canvas.
+///
+/// Display is the default and still permits cursor observation, horizontal viewport
+/// changes and their intents, plus bound hand-tool vertical-pan output. Select adds
+/// interval selection/activation/context paths; Edit also permits press arming and
+/// DragStart-activated move/end-resize intent streams. Application intervals remain
+/// owner-managed in every tier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TemporalCanvasPolicy {
+    /// Default: paint and viewport/cursor behavior, without interval selection/activation/context or Edit drag paths.
     #[default]
     Display,
+
+    /// Adds press selection, context requests and double-click/Enter activation to Display behavior.
     Select,
+
+    /// Adds captured press arming and DragStart-activated body/end-grip edit intents; the owner applies interval changes.
     Edit,
 }
 
@@ -91,10 +93,12 @@ pub(crate) fn interval_paint_rect(x0: f32, x1: f32, row_y: f32, row_h: f32, lane
 pub(crate) fn dash_spans(len: f32, dash: f32, gap: f32) -> Vec<(f32, f32)> {
     let mut out = Vec::new();
     let mut at = 0.0;
+
     while at < len {
         out.push((at, dash.min(len - at)));
         at += dash + gap;
     }
+
     out
 }
 
@@ -126,13 +130,16 @@ pub(crate) fn hit_test_primary(
 
     for i in (lo..hi).rev() {
         let d = &snapshot.intervals[i];
+        // A missing bound row contributes no Primary hit.
         let Some((row_y, row_h)) = row_rect(d.row) else {
             continue;
         };
+
         let x0 = geometry.x_of(d.range.start);
         let x1 = geometry.x_of(d.range.end);
         let bar = interval_paint_rect(x0, x1, row_y, row_h, lanes.lane_of(i), lanes.lane_count(d.row), BAR_MARGIN, LANE_GAP);
 
+        // Milestones retain the existing independent half-height checks on both axes.
         let hit = if d.style == IntervalStyle::Milestone {
             let half = bar.height / 2.0;
             let cy = bar.y + half;
@@ -150,9 +157,11 @@ pub(crate) fn hit_test_primary(
             return (Some((d.id, zone)), ts);
         }
     }
+
     (None, ts)
 }
 
+// A press retains a descriptor-range copy; DragStart alone enables edit-intent output.
 #[derive(Debug, Clone, Copy)]
 struct DragState {
     id:     IntervalId,
@@ -166,22 +175,36 @@ struct DragState {
 // Widget
 // =============================================================================
 
+/// Retained interval canvas sharing an explicit temporal engine with its header/composition.
+///
+/// Uses current engine mapping/resolution/frame/lanes and caller-fed rows. It retains
+/// only policy, row geometry, local drag/pan mechanics and last allocation. Empty rows
+/// mean one implicit full-height free row; bound row geometry/vertical scroll remain
+/// composition-owned.
+///
+/// Selection and horizontal navigation use existing substrate owners. DragMove and
+/// DragResize are application intents; the owner applies them and supplies any Preview
+/// descriptors. No source subscription, frame-resolution refresh or interval mutation
+/// is installed by constructing or configuring this widget.
 pub struct TimelineCanvas {
-    id:           WidgetInternalId,
-    substrate:    Rc<RefCell<TemporalSubstrate>>,
-    policy:       TemporalCanvasPolicy,
-    rows:         Vec<RowGeometry>,
+    // Engine/row ownership is external; these are the retained handles and policy inputs.
+    id:        WidgetInternalId,
+    substrate: Rc<RefCell<TemporalSubstrate>>,
+    policy:    TemporalCanvasPolicy,
+    rows:      Vec<RowGeometry>,
+
+    // Composition feeds Space; only local tracking and last allocation are retained here.
     drag:         Option<DragState>,
-    /// Composition-fed Space-held state (SPEC-HAL-336 §7 hand tool).
     pan_modifier: bool,
-    /// Active hand-tool drag: last pointer position in widget-local space.
     pan:          Option<(f32, f32)>,
-    /// Cached layout size: handle_event needs the canvas height for the
-    /// free-mode implicit row (events carry local_pos, not bounds).
     last_size:    Size,
 }
 
 impl TimelineCanvas {
+    /// Retains the supplied shared `substrate` with fresh widget identity.
+    ///
+    /// Starts Display, empty rows, no local drag/pan, pan modifier false and zero allocation.
+    /// Does not create an engine copy, prepare a frame/resolution or mount the widget.
     pub fn new(substrate: Rc<RefCell<TemporalSubstrate>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -195,33 +218,44 @@ impl TimelineCanvas {
         }
     }
 
+    /// Stores the raw interaction tier and returns this canvas.
+    ///
+    /// Does not retire existing local drag/pan state, invalidate the tree or prepare engine resolution.
     pub fn with_policy(mut self, policy: TemporalCanvasPolicy) -> Self {
         self.policy = policy;
         self
     }
 
+    /// Copies the current interaction tier without changing or scheduling work.
     pub fn policy(&self) -> TemporalCanvasPolicy {
         self.policy
     }
 
-    /// Frame-resolved row geometry from the row authority. Empty = free
-    /// mode: one implicit row spanning the canvas; descriptor row ids are
-    /// ignored (SPEC-HAL-335 §7).
+    /// Replaces the caller-supplied per-frame row geometry without validating or normalizing it.
+    ///
+    /// Empty means an implicit canvas-height row for every descriptor row ID. Nonempty
+    /// rows supply the bound geometry; composition keeps it consistent with its row owner
+    /// and vertical scroll. This setter schedules no Layout/Paint or resolution refresh.
     pub fn set_row_geometry(&mut self, rows: Vec<RowGeometry>) {
         self.rows = rows;
     }
 
-    /// Composition-fed Space-held state (SPEC-HAL-336 §7 hand tool). The
-    /// modifier transport crosses the same boundary as row geometry; the
-    /// canvas owns the gesture itself.
+    /// Stores composition-fed Space-held state; false also clears local pan tracking.
+    ///
+    /// Does not release pointer capture, clear the Edit drag or schedule invalidation.
+    /// The composition/framework retains its existing input-lifetime ownership.
     pub fn set_pan_modifier(&mut self, held: bool) {
         self.pan_modifier = held;
+
         if !held {
             self.pan = None;
         }
     }
 
-    /// Returns the current Timeline snapshot for read-only spatial projection.
+    /// Copies current resolution/frame/geometry/rows/lanes into an owned passive spatial snapshot for `rect`.
+    ///
+    /// Derives its local revision and row-lane counts using the existing adapter rules.
+    /// Does not refresh engine state, remeasure labels or mutate the shared substrate.
     pub fn spatial_snapshot(&self, rect: RectF) -> TimelineSpatialSnapshot {
         let substrate = self.substrate.borrow();
         TimelineSpatialSnapshot::with_derived_revision(
@@ -234,18 +268,30 @@ impl TimelineCanvas {
         )
     }
 
-    /// Builds a read-only spatial projection over current Timeline geometry.
+    /// Builds a disposable neutral projection using [`SpatialVisualPolicy::default`].
+    ///
+    /// Delegates to [`Self::spatial_projection_with_policy`] with no affine viewport/orientation;
+    /// normal Canvas Paint remains the separate domain rendering path.
     pub fn spatial_projection(&self, rect: RectF) -> Result<SpatialProjection, SpatialProjectionError> {
         self.spatial_projection_with_policy(rect, SpatialVisualPolicy::default())
     }
 
-    /// Builds a read-only spatial projection over current Timeline geometry.
+    /// Builds the current snapshot and forwards `visual_policy` to the same neutral adapter.
+    ///
+    /// Passes no affine viewport/orientation for DomainMappedSurface mode and returns the
+    /// actual typed projection result. No engine/application mutation or text remeasurement
+    /// occurs; projection output is not an interval-edit or full paint/hit-equivalence guarantee.
     pub fn spatial_projection_with_policy(&self, rect: RectF, visual_policy: SpatialVisualPolicy) -> Result<SpatialProjection, SpatialProjectionError> {
         let snapshot = self.spatial_snapshot(rect);
         TimelineSpatialAdapter.build_projection(&snapshot, &TimelineProjectionSession, None, None, &visual_policy)
     }
 
-    /// Shared domain-neutral interaction policy facts for Timeline gestures.
+    /// Returns the explicit shared-policy facts used by this canvas.
+    ///
+    /// Declares Space-primary pan, Unmodified wheel zoom and no alternate pan, rubber band,
+    /// route creation, delete or fit/reset keys; other fields retain shared defaults.
+    /// Unmodified requires no modifier and does not forbid modifiers. Shift wheel keeps
+    /// its earlier canvas-owned pan precedence.
     pub fn spatial_interaction_policy(&self) -> SpatialInteractionPolicy {
         SpatialInteractionPolicy {
             pan_gesture: SpatialGestureClass::SpacePrimaryDrag,
@@ -344,33 +390,48 @@ impl TimelineCanvas {
 }
 
 impl WidgetDowncast for TimelineCanvas {
+    /// Borrows the concrete canvas for checked immutable widget downcasting.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Borrows the concrete canvas for checked mutable widget downcasting.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for TimelineCanvas {
+    /// Stores finite maximum bounds or the respective minimum-bound fallback as allocation.
+    ///
+    /// Writes that width into the existing time-geometry engine. It does not recompute the
+    /// shared per-frame resolution or own row layout/vertical scrolling.
     fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let width = if constraints.max_width.is_finite() { constraints.max_width } else { constraints.min_width };
         let height = if constraints.max_height.is_finite() { constraints.max_height } else { constraints.min_height };
         self.last_size = Size::new(width, height);
-        // INV-335-G1: the canvas is the engine's single viewport-width
-        // writer. Culling and resolution must track the laid-out width;
-        // layout-time mutation of a geometry input mirrors column-geometry
-        // resolution. The header never writes geometry (FORBID-336-4).
+
+        // INV-335-G1 / FORBID-336-4 context: Canvas writes its laid-out width;
+        // Header never writes it. The caller still prepares shared frame resolution.
         self.substrate.borrow_mut().geometry_mut().set_viewport_width(width);
+
         LayoutResult::fit(self.last_size)
     }
 
+    /// Paints the current prepared engine state within the actual rectangle and clip.
+    ///
+    /// Keeps background z0, nonworking spans/bands/grid, then the Baseline/Primary/Preview
+    /// interval loop, followed by arrows, markers/now and Select/Edit selection affordances.
+    /// Uses existing interval geometry, progress, label placement and filled paths/strips;
+    /// no time resolution or application interval update occurs here.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let substrate = self.substrate.borrow();
         let resolution = substrate.resolution();
         let snapshot = substrate.snapshot();
         let lanes = substrate.lanes();
         let geometry = substrate.geometry();
+
+        // Copy the same current inputs for arrow-route projection without resolving a new frame.
         let spatial_snapshot = TimelineSpatialSnapshot::with_derived_revision(
             rect,
             resolution.clone(),
@@ -396,11 +457,13 @@ impl Widget for TimelineCanvas {
         // spanning the canvas; every descriptor row id maps to it.
         let free_mode = self.rows.is_empty();
         let mut row_map: HashMap<u64, (f32, f32)> = HashMap::new();
+
         if !free_mode {
             for r in &self.rows {
                 row_map.insert(r.id, (rect.y + r.y, r.height));
             }
         }
+
         let row_rect = |row: u64| -> Option<(f32, f32)> { if free_mode { Some((rect.y, rect.height)) } else { row_map.get(&row).copied() } };
 
         // SPEC-PM-007 INV-PM-007-3: the background fill is z-index 0, strictly
@@ -431,16 +494,19 @@ impl Widget for TimelineCanvas {
             cx.scene.push_rect(RectF::new(rect.x + gx, rect.y, 1.0, rect.height), grid, LAYER_CONTENT, None);
         }
 
-        // 5/6/8. Intervals: Baseline → Primary → Preview (canonical order
-        // already groups layers; explicit passes keep the paint order law).
+        // Intervals retain Baseline → Primary → Preview passes;
+        // arrow emission follows the completed loop below.
         for pass in [IntervalLayer::Baseline, IntervalLayer::Primary, IntervalLayer::Preview] {
             for (i, d) in snapshot.intervals.iter().enumerate() {
+                // Each pass keeps its layer; a missing bound row is skipped separately.
                 if d.layer != pass {
                     continue;
                 }
+
                 let Some((row_y, row_h)) = row_rect(d.row) else {
                     continue;
                 };
+
                 let lane = lanes.lane_of(i);
                 let n = lanes.lane_count(d.row);
                 let x0 = rect.x + geometry.x_of(d.range.start);
@@ -496,7 +562,7 @@ impl Widget for TimelineCanvas {
             }
         }
 
-        // 7. Arrows (painted after primaries; preview overlays them).
+        // Arrows are emitted after the completed Baseline/Primary/Preview interval passes.
         for a in &snapshot.arrows {
             let Some(plan) = timeline_arrow_route_plan(&spatial_snapshot, a) else {
                 continue;
@@ -534,6 +600,7 @@ impl Widget for TimelineCanvas {
                     cx.scene.push_path(p, m.color, LAYER_CONTENT, None);
                 }
             }
+
             if let Some(label) = &m.label {
                 let run = cx.text_engine.shape(label, font_size);
                 cx.text_engine.draw(&run, mx + 3.0, rect.y + 2.0, label_secondary, LAYER_CONTENT + 1, cx.scene);
@@ -556,12 +623,16 @@ impl Widget for TimelineCanvas {
                 let d = &snapshot.intervals[i];
                 let is_selected = selection.is_selected(d.id);
                 let is_focused = selection.is_focused(d.id);
+
+                // Only selected/focused Primary items need affordance geometry.
                 if !is_selected && !is_focused {
                     continue;
                 }
+
                 let Some((row_y, row_h)) = row_rect(d.row) else {
                     continue;
                 };
+
                 let bar = interval_paint_rect(
                     rect.x + geometry.x_of(d.range.start),
                     rect.x + geometry.x_of(d.range.end),
@@ -572,9 +643,12 @@ impl Widget for TimelineCanvas {
                     BAR_MARGIN,
                     LANE_GAP,
                 );
+
+                // Selection and focus are separate overlays; an item can receive both.
                 if is_selected {
                     Self::stroke_rect_strips(cx, bar, OUTLINE, selected_color);
                 }
+
                 if is_focused {
                     let inflated = RectF::new(bar.x - 2.0, bar.y - 2.0, bar.width + 4.0, bar.height + 4.0);
                     Self::stroke_rect_strips(cx, inflated, OUTLINE, focus_color);
@@ -585,6 +659,24 @@ impl Widget for TimelineCanvas {
         cx.scene.end_clip();
     }
 
+    /// Accepts Target or Bubble delivery using current engine/frame and local row geometry.
+    ///
+    /// Shift wheel pans by delta_y minus delta_x before the nonzero-Y Unmodified zoom
+    /// branch (factors 1.25/0.8 about the pointer). Non-Shift horizontal-only wheel is
+    /// unhandled. Accepted horizontal navigation queues VisibleRangeChanged, including Display.
+    /// Move first publishes Some(cursor instant); this owner supplies no hover-exit clear.
+    ///
+    /// Space-primary pan precedes the interval-policy gate: horizontal drag updates geometry,
+    /// while bound vertical movement queues VerticalPanBy. Otherwise primary Down reduces
+    /// selection (Ctrl/Meta toggle before Shift range) and queues its observation. Edit
+    /// arms body/end-grip dragging, activated only by DragStart; subsequent Move queues
+    /// DragMove/DragResize. Up takes pan and returns if present, otherwise takes drag;
+    /// there is no pointer-release call in that branch.
+    /// Secondary Down requests context; primary double-click and Key Down Enter can activate.
+    /// Space comes from composition's setter, not a local ToggleFocused key action.
+    ///
+    /// The substrate owns selection/geometry/cursor and intent storage; application interval
+    /// changes and ordinary framework routing/capture ownership remain external.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target && phase != EventPhase::Bubble {
             return false;
@@ -598,6 +690,7 @@ impl Widget for TimelineCanvas {
             Event::Pointer(pe) => {
                 if let PointerEventKind::Scroll { delta_x, delta_y } = pe.kind {
                     let mut substrate = self.substrate.borrow_mut();
+
                     if pe.modifiers.shift {
                         // §7: Shift+wheel pans the time axis. Down or left
                         // advances forward (later); up or right moves back.
@@ -606,17 +699,18 @@ impl Widget for TimelineCanvas {
                         if pan == 0.0 {
                             return false;
                         }
+
                         substrate.geometry_mut().scroll_by_px(pan);
                     } else if delta_y != 0.0 && self.spatial_interaction_policy().wheel_zoom_requested(pe.modifiers) {
-                        // §7: plain wheel zooms about the cursor — scroll up
-                        // zooms in, scroll down zooms out (INV-335-G3 anchor
-                        // law). Wheel-up reports a positive delta_y here.
+                        // Non-Shift vertical wheel zooms about the cursor. Unmodified
+                        // has no modifier requirement; positive delta_y uses the existing zoom-in factor.
                         let factor = if delta_y > 0.0 { 1.25 } else { 0.8 };
                         substrate.geometry_mut().zoom_at(pe.local_pos.0, factor);
                     } else {
-                        // Pure-horizontal wheel, no modifier: nothing to do.
+                        // Non-Shift horizontal-only wheel is not a timeline action.
                         return false;
                     }
+
                     let range = substrate.geometry().visible_range();
                     substrate.push_intent(TemporalIntent::VisibleRangeChanged { range });
                     return true;
@@ -659,20 +753,27 @@ impl Widget for TimelineCanvas {
                             let dy = pe.local_pos.1 - last.1;
                             self.pan = Some(pe.local_pos);
                             let mut range_changed = false;
+
+                            // Only horizontal motion mutates the temporal viewport.
                             if dx != 0.0 {
                                 substrate.geometry_mut().scroll_by_px(-dx);
                                 range_changed = true;
                             }
+
+                            // Bound vertical motion requests row-owner scrolling instead.
                             if !free_mode && dy != 0.0 {
                                 substrate.push_intent(TemporalIntent::VerticalPanBy { dy: -dy });
                             }
+
                             if range_changed {
                                 let range = substrate.geometry().visible_range();
                                 substrate.push_intent(TemporalIntent::VisibleRangeChanged { range });
                             }
+
                             return true;
                         }
 
+                        // Only activated Edit drags emit interval-change requests.
                         if let Some(drag) = self.drag {
                             if drag.active && self.policy == TemporalCanvasPolicy::Edit {
                                 let cur = substrate.geometry().instant_at(pe.local_pos.0);
@@ -690,6 +791,7 @@ impl Widget for TimelineCanvas {
                                 return true;
                             }
                         }
+
                         false
                     }
 
@@ -700,6 +802,7 @@ impl Widget for TimelineCanvas {
                             button:        PointerButton::Primary,
                             space_pressed: self.pan_modifier,
                         });
+
                         if interaction_policy.is_pan_gesture(gesture) {
                             // §7 hand tool (Display+): suppresses the selection
                             // and Edit-drag arms while active.
@@ -707,9 +810,12 @@ impl Widget for TimelineCanvas {
                             cx.capture_pointer(PointerButton::Primary);
                             return true;
                         }
+
+                        // Interval selection/edit paths start beyond the Display fence.
                         if self.policy == TemporalCanvasPolicy::Display {
                             return false;
                         }
+
                         let (target, _) = hit;
                         let mut substrate = self.substrate.borrow_mut();
                         match target {
@@ -722,8 +828,12 @@ impl Widget for TimelineCanvas {
                                 } else {
                                     OrderedSelectionAction::Select { key: id }
                                 };
+
+                                // Reduce substrate selection, then queue the press observation; interval data is unchanged.
                                 substrate.reduce_selection(action);
                                 substrate.push_intent(TemporalIntent::Select { id, modifiers: pe.modifiers });
+
+                                // Edit arming copies descriptor facts; DragStart is the activation owner.
                                 if self.policy == TemporalCanvasPolicy::Edit {
                                     let orig = substrate.snapshot().interval(id).map(|d| d.range);
                                     if let Some(orig) = orig {
@@ -738,6 +848,7 @@ impl Widget for TimelineCanvas {
                                         cx.capture_pointer(PointerButton::Primary);
                                     }
                                 }
+
                                 true
                             }
                             None => {
@@ -753,6 +864,7 @@ impl Widget for TimelineCanvas {
                         if self.policy == TemporalCanvasPolicy::Display {
                             return false;
                         }
+
                         let (target, ts) = hit;
                         let mut substrate = self.substrate.borrow_mut();
                         substrate.push_intent(TemporalIntent::ContextMenu {
@@ -766,6 +878,7 @@ impl Widget for TimelineCanvas {
                         if self.policy == TemporalCanvasPolicy::Display {
                             return false;
                         }
+
                         if let (Some((id, _)), _) = hit {
                             let mut substrate = self.substrate.borrow_mut();
                             substrate.push_intent(TemporalIntent::Activate { id });
@@ -786,9 +899,11 @@ impl Widget for TimelineCanvas {
                     }
 
                     PointerEventKind::Up => {
+                        // Pan wins this Up; otherwise local Edit tracking is taken. No pointer release is issued here.
                         if self.pan.take().is_some() {
                             return true;
                         }
+
                         if self.drag.take().is_some() {
                             return true;
                         }
@@ -799,11 +914,12 @@ impl Widget for TimelineCanvas {
                 }
             }
 
-            // ── Keyboard (§7): Enter activates, Space toggles focused. ──
+            // Key Down exposes focused-interval activation.
             Event::Key(ke) if ke.is_down => {
                 if self.policy == TemporalCanvasPolicy::Display {
                     return false;
                 }
+
                 match ke.key_code {
                     KeyCode::Enter => {
                         let focused = self.substrate.borrow().selection().focused_key();
@@ -813,8 +929,7 @@ impl Widget for TimelineCanvas {
                         }
                         false
                     }
-                    // Space is the §7 pan modifier — unbound from ToggleFocused
-                    // (JC ruling 2026-06-12); toggling remains via Cmd/Ctrl+click.
+                    // Space is fed through set_pan_modifier; this key branch does not toggle selection.
                     _ => false,
                 }
             }
@@ -823,21 +938,21 @@ impl Widget for TimelineCanvas {
         }
     }
 
+    /// Returns the canvas's stable internal widget identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
+    /// Returns `TimelineCanvas` for widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "TimelineCanvas"
     }
 
+    /// Offers wheel routing to this canvas.
+    ///
+    /// The handler chooses Shift time-pan or nonzero-Y zoom. Bound vertical row-pan output
+    /// comes from the hand-tool drag, not an ordinary vertical-wheel pan.
     fn wants_scroll(&self) -> bool {
-        // SPEC-HAL-336 §7: the canvas owns wheel navigation (zoom about the
-        // cursor, two-axis pan). The router's scroll pipeline dispatches
-        // wheel only to the nearest wants_scroll() ancestor and drops the
-        // event otherwise — without this override the §7 wheel arm is
-        // unreachable. Plain vertical in bound mode is consumed as a
-        // deferred VerticalPanBy; in free mode it returns false and bubbles.
         true
     }
 }

@@ -1,16 +1,8 @@
-// SPEC-HAL-336 §4: TimelineHeader — Tier Projection Widget
-//
-// Thin projection over TemporalSubstrate. Paints the civil header tiers
-// from the substrate's per-frame resolution.
-//
-// INV-336-1: This widget never computes tiers, gridlines, mapping, or
-//            non-working spans. It reads substrate.resolution() — the one
-//            resolution per frame shared with the canvas and hit-testing.
-// FORBID-336-4: No zoom or scroll handlers; the header never owns or
-//            mutates time geometry. Viewport gestures belong to the canvas
-//            or the composing screen.
-//
-// Not focusable, not hit-testable, emits nothing.
+//! Passive civil-tier header over the shared [`TemporalSubstrate`] (HAL335/336).
+//!
+//! Reads the caller-prepared per-frame resolution without writing time geometry or
+//! resolving it independently. Compose with TimelineCanvas over the same shared handle;
+//! shared ownership is not a reactive subscription or an automatic refresh source.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -26,12 +18,18 @@ use crate::{
     utils::id::WidgetInternalId,
 };
 
+/// Retained noninteractive projection of the shared engine's prepared civil tiers.
+///
+/// Stores a shared substrate handle and widget identity only. It never writes geometry,
+/// resolves a frame, handles viewport gestures or emits temporal intents. Hit testing
+/// is disabled and ordinary default nonfocusability remains in force.
 pub struct TimelineHeader {
     id:        WidgetInternalId,
     substrate: Rc<RefCell<TemporalSubstrate>>,
 }
 
 impl TimelineHeader {
+    /// Retains `substrate` with fresh widget identity, without preparing or subscribing to engine state.
     pub fn new(substrate: Rc<RefCell<TemporalSubstrate>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -41,15 +39,22 @@ impl TimelineHeader {
 }
 
 impl WidgetDowncast for TimelineHeader {
+    /// Borrows the concrete header for checked immutable widget downcasting.
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// Borrows the concrete header for checked mutable widget downcasting.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
 
 impl Widget for TimelineHeader {
+    /// Reports at least one theme-height tier row, clamped to supplied height bounds.
+    ///
+    /// Uses finite maximum width or minimum-width fallback. Reads tier count only; it
+    /// writes no engine viewport width and performs no independent resolution refresh.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
         let tier_h = cx.theme.list_geom.row_height;
         let tier_count = self.substrate.borrow().resolution().tiers.len().max(1) as f32;
@@ -58,6 +63,10 @@ impl Widget for TimelineHeader {
         LayoutResult::fit(Size::new(width, height))
     }
 
+    /// Paints current civil cells, cell-start ticks and tier rules inside the supplied clip.
+    ///
+    /// Labels use actual shaped-run height for vertical placement and current theme text.
+    /// The shared engine supplies tier/cell data; this callback does not prepare it anew.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let substrate = self.substrate.borrow();
         let resolution = substrate.resolution();
@@ -97,15 +106,17 @@ impl Widget for TimelineHeader {
         cx.scene.end_clip();
     }
 
+    /// Returns the header's stable internal widget identity.
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
-    /// Purely visual; clicks pass through (SPEC-HAL-336 §4).
+    /// Returns false for this purely visual header; it supplies no pointer input owner.
     fn hit_testable(&self) -> bool {
         false
     }
 
+    /// Returns `TimelineHeader` for widget diagnostics.
     fn debug_type_name(&self) -> &'static str {
         "TimelineHeader"
     }
