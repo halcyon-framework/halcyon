@@ -1,65 +1,44 @@
-//! SPEC-HAL-199 §6.8: Default Selection Resolver (Adapter Policy)
+//! Baseline ordered text-matching policy for selection commits.
 //!
-//! Ships with Halcyon as a baseline adapter policy. Applications may
-//! substitute any resolver satisfying the `SelectionResolver` trait.
-//!
-//! This is adapter policy, not widget behavior. Widgets are oblivious
-//! to the resolver implementation. No widget behavior changes based on
-//! which resolver is active.
+//! [`DefaultSelectionResolver`] branches on the explicit commit source, applying Rust
+//! Unicode lowercasing for exact/prefix matching and optionally copying original custom
+//! text. This is replaceable adapter policy; controls retain their existing decision
+//! continuations and UI ownership.
 
 use super::selection_resolver::{CommitSource, CommittedValue, OptionEntry, OptionId, RejectionReason, ResolverDecision, ResolverInput, SelectionResolver};
 
-// =============================================================================
-// Matching Policy
-// =============================================================================
+// Matching names retain compatibility; their operation is Unicode lowercasing.
 
-/// Adapter-level matching policy (SPEC-HAL-199 §6.8).
+/// Controls matching of typed input against labels after Rust Unicode `to_lowercase`.
 ///
-/// This is replaceable adapter policy. It governs how the default
-/// resolver matches typed input against option labels.
-///
-/// Widgets are oblivious to which policy is active.
-/// No widget behavior changes based on policy choice.
+/// The compatibility names do not imply full Unicode case folding. Neither policy trims,
+/// normalizes canonically, uses locale rules, ranks fuzzily or rejects duplicate matches;
+/// the first matching option in supplied order wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchingPolicy {
-    /// Case-folded exact match. Input must match full label (case-insensitive).
+    /// Requires equality of the lowercased whole input and candidate label.
     PolicyCaseFoldExact,
-    /// Case-folded prefix match. Input must match label prefix (case-insensitive).
+    /// Requires the lowercased label to start with the lowercased input.
     PolicyCaseFoldPrefix,
 }
 
-// =============================================================================
-// Default Selection Resolver
-// =============================================================================
+// Raw configuration, two presets and ordered baseline resolution.
 
-/// SPEC-HAL-199 §6.8: Default selection resolver (adapter policy, replaceable).
+/// A configurable baseline resolver with explicit-source precedence.
 ///
-/// Ships with Halcyon as a baseline adapter policy. Applications may
-/// substitute any resolver satisfying the `SelectionResolver` trait.
-///
-/// This is adapter policy, not widget behavior. Widgets are oblivious
-/// to the resolver implementation. No widget behavior changes based on
-/// which resolver is active.
-///
-/// ## Decision table
-///
-/// | CommitSource | Highlighted | Input text | Match? | Custom allowed? | Decision |
-/// |---|---|---|---|---|---|
-/// | Selection | Some(id) | _ | _ | _ | Commit(ExistingOption(id)) |
-/// | Selection | None | _ | _ | _ | Reject(NoMatch) |
-/// | InputConfirm | _ | None/empty | _ | _ | Reject(EmptyInput) |
-/// | InputConfirm | _ | Some(text) | Yes(id) | _ | Commit(ExistingOption(id)) |
-/// | InputConfirm | _ | Some(text) | No | true | Commit(CustomValue(text)) |
-/// | InputConfirm | _ | Some(text) | No | false | Reject(NoMatch) |
+/// Its public fields are raw policy choices. Selection commits use only the supplied
+/// highlight; typed confirmation uses ordered lowercase matching before an optional
+/// custom-value fallback. Strict/default and permissive are convenience presets, not
+/// an automatically preferred application policy.
 pub struct DefaultSelectionResolver {
-    /// Whether custom values (not in the option list) are accepted.
+    /// Allows copying original unmatched InputConfirm text into a custom value; Selection ignores it.
     pub allow_custom_values: bool,
-    /// How to match input text against option labels.
+    /// Matching rule for InputConfirm text; Selection ignores it.
     pub matching:            MatchingPolicy,
 }
 
 impl DefaultSelectionResolver {
-    /// Strict policy: case-folded exact match, no custom values.
+    /// Returns lowercase equality matching with custom values disallowed.
     pub fn strict() -> Self {
         Self {
             allow_custom_values: false,
@@ -67,7 +46,7 @@ impl DefaultSelectionResolver {
         }
     }
 
-    /// Permissive policy: case-folded prefix match, custom values allowed.
+    /// Returns lowercase prefix matching with custom values allowed.
     pub fn permissive() -> Self {
         Self {
             allow_custom_values: true,
@@ -75,8 +54,10 @@ impl DefaultSelectionResolver {
         }
     }
 
+    // Allocate lowercase comparison strings and retain the first match in the supplied order.
     fn find_match(&self, text: &str, options: &[OptionEntry<'_>]) -> Option<OptionId> {
         let text_lower = text.to_lowercase();
+
         match self.matching {
             MatchingPolicy::PolicyCaseFoldExact => options.iter().find(|o| o.label.to_lowercase() == text_lower).map(|o| o.id),
             MatchingPolicy::PolicyCaseFoldPrefix => options.iter().find(|o| o.label.to_lowercase().starts_with(&text_lower)).map(|o| o.id),
@@ -85,12 +66,24 @@ impl DefaultSelectionResolver {
 }
 
 impl Default for DefaultSelectionResolver {
+    /// Returns [`Self::strict`].
     fn default() -> Self {
         Self::strict()
     }
 }
 
 impl SelectionResolver for DefaultSelectionResolver {
+    /// Resolves solely by the explicit commit source and current policy.
+    ///
+    /// Selection commits any supplied highlighted ID verbatim, without membership validation
+    /// or consulting text, options, matching or custom-value policy; no highlight rejects with
+    /// `NoMatch`. InputConfirm ignores the highlight and rejects `None` or exactly empty text
+    /// with `EmptyInput`. It then takes the first configured match, otherwise copies the
+    /// original unnormalized text when custom values are allowed or rejects with `NoMatch`.
+    /// Whitespace-only text is not automatically empty.
+    ///
+    /// The result is passive decision data; this method neither commits application state
+    /// nor applies the consumer's UI continuation.
     fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
         match input.commit_source {
             CommitSource::Selection => match input.highlighted_id {

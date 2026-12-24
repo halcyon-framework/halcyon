@@ -1,70 +1,57 @@
-//! SPEC-HAL-199 §6.5-6.8: Selection Resolver Contract
+//! Selection-commit inputs, policy decisions and opaque resolver delegation.
 //!
-//! Defines the data-layer interface for commit resolution in selection controls
-//! (ComboBox, ListPopup, etc.). All matching, filtering, ranking, and commit
-//! policy logic lives here — never in widgets.
+//! Under HAL002's explicit-commit boundary, interpretation belongs to application/adapter
+//! policy and consumers apply the returned decision. [`ResolverHandle`] wraps that policy
+//! without owning widget state or domain persistence. Convenience constructors may supply
+//! a mechanical highlighted-ID policy.
 //!
-//! Bound by SPEC-HAL-002 §3.11 (No Interpretive Intent Resolution) and
-//! §4.11 (Explicit Commit Authority).
-//!
-//! ## Widget Boundary
-//!
-//! Widgets import from this module:
-//! - `ResolverHandle` (opaque, the only resolver type widgets hold)
-//! - `ResolverDecision`, `CommittedValue`, `RejectionReason` (decision output)
-//! - `ResolverInput`, `CommitSource`, `OptionId`, `OptionEntry` (input types)
-//! - `LegacyPrefixPreview` (ordered presentation hints)
-//!
-//! Widgets do NOT import:
-//! - `SelectionResolver` trait (application glue imports this directly)
-//!
-//! This separation is architectural law, not convenience.
+//! Raw text, highlight and commit source remain separate inputs. This family does not
+//! claim ownership of every consumer's search, filtering or presentation hints.
 
-// =============================================================================
-// Option Identity
-// =============================================================================
+// Caller-provided opaque option identities.
 
-/// Stable, opaque option identifier.
+/// A stable opaque option identity supplied by its caller/adapter.
 ///
-/// Identity is adapter-provided. The resolver contract does not
-/// generate, allocate, or manufacture option IDs.
+/// This wrapper does not generate IDs, reserve zero, enforce uniqueness or encode a
+/// provider generation. The owner must maintain the identity meaning of its snapshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OptionId(u64);
 
 impl OptionId {
-    /// Create from adapter-provided raw value.
+    /// Wraps any caller-provided `u64` without generation, allocation or uniqueness checks.
     pub const fn from_raw(id: u64) -> Self {
         OptionId(id)
     }
 
-    /// Get the raw u64 value.
+    /// Copies the raw stored identity value.
     pub const fn raw(&self) -> u64 {
         self.0
     }
 }
 
-// =============================================================================
-// Option Entry (Borrowed View)
-// =============================================================================
+// Borrowed option labels and the compatibility display cache.
 
-/// Borrowed view of a selectable option.
+/// A borrowed ID/label view of one option.
 ///
-/// Zero-allocation. Adapter owns the backing data.
-/// Resolver reads label text; never allocates or copies it.
+/// Constructing or copying the view does not copy label storage. Resolver implementations
+/// may allocate matching strings; the baseline policy lowercases input and labels.
 #[derive(Debug, Clone, Copy)]
 pub struct OptionEntry<'a> {
+    /// Caller-supplied option identity, without uniqueness or membership validation.
     pub id:    OptionId,
+    /// Borrowed label storage owned outside this view.
     pub label: &'a str,
 }
 
-/// Compatibility preview over the current ordered option snapshot. Replace
-/// the cache when its owner replaces the snapshot. Queries leave it intact.
+// Display-only lowercase labels mirror the caller's current ordered option snapshot.
+// The owner must replace this cache with that snapshot; queries leave cached labels intact.
 #[derive(Default)]
 pub(crate) struct LegacyPrefixPreview {
     lowered_labels: Vec<String>,
 }
 
 impl LegacyPrefixPreview {
+    // Replace the entire ordered label cache; option identities remain in caller storage.
     pub(crate) fn replace_options(&mut self, options: &[(OptionId, String)]) {
         self.lowered_labels.clear();
         self.lowered_labels.extend(options.iter().map(|(_, label)| label.to_lowercase()));
@@ -74,8 +61,11 @@ impl LegacyPrefixPreview {
         if query.is_empty() {
             return None;
         }
+
+        // Equal counts are only a debug check; snapshot identity/order remains a caller obligation.
         debug_assert_eq!(options.len(), self.lowered_labels.len());
         let query = query.to_lowercase();
+
         options
             .iter()
             .zip(&self.lowered_labels)
@@ -88,11 +78,15 @@ impl LegacyPrefixPreview {
         if query.is_empty() {
             return None;
         }
+
+        // The zipped snapshot lookup keeps the first matching raw ID, with only a debug count check.
         debug_assert_eq!(options.len(), self.lowered_labels.len());
         let ((_, label), lowered) = options.iter().zip(&self.lowered_labels).find(|((id, _), _)| *id == highlighted)?;
+
         if !lowered.starts_with(&query.to_lowercase()) {
             return None;
         }
+
         // Preserve the compatibility offset in original Unicode scalars, even
         // when lowercasing changes the length of the matched prefix.
         let suffix: String = label.chars().skip(query.chars().count()).collect();
@@ -100,127 +94,110 @@ impl LegacyPrefixPreview {
     }
 }
 
-// =============================================================================
-// Commit Source
-// =============================================================================
+// Explicit source and independent raw input signals.
 
-/// How the commit was triggered (SPEC-HAL-199 §6.6).
+/// The caller's explicit commit source, independent of raw text and highlight.
 ///
-/// Two sources only. No booleans. No implicit disambiguation.
+/// The resolver chooses how this source governs interpretation; the handle infers no precedence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitSource {
-    /// User selected a list item (click or keyboard nav + Enter).
+    /// An explicit option-selection commit request.
     Selection,
-    /// User pressed Enter with typed input.
+    /// An explicit typed-input confirmation request.
     InputConfirm,
 }
 
-// =============================================================================
-// Resolver Input
-// =============================================================================
+// The caller supplies one borrowed input snapshot.
 
-/// Everything the resolver receives to make a decision.
+/// Independent raw signals and borrowed ordered options for one resolution call.
 ///
-/// Signals are explicit and separate. The resolver sees raw input
-/// text and highlighted option ID as independent signals — no
-/// implicit disambiguation, no collapsed state.
+/// No text/highlight disambiguation, normalization, membership check or state mutation
+/// occurs when this value is constructed.
 #[derive(Debug, Clone, Copy)]
 pub struct ResolverInput<'a> {
-    /// Raw text input buffer (None if no text field active).
+    /// Raw optional input text; absence is distinct from an absent highlight.
     pub input_text:     Option<&'a str>,
-    /// ID of the currently highlighted option (None if nothing highlighted).
+    /// Optional highlighted identity, independent of text and without a membership check.
     pub highlighted_id: Option<OptionId>,
-    /// How the commit was triggered.
+    /// Explicit source governing the chosen resolver policy.
     pub commit_source:  CommitSource,
-    /// Full option list (adapter-owned, read-only borrowed view).
+    /// Read-only borrowed option view in caller-supplied matching order.
     pub options:        &'a [OptionEntry<'a>],
 }
 
-// =============================================================================
-// Resolver Decision (Output)
-// =============================================================================
+// Decisions are return data; consumers own subsequent commit effects.
 
-/// The value produced by a successful commit.
+/// A value chosen for consumer-side commit handling.
+///
+/// Returning it does not write application state or certify domain/persistence success.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommittedValue {
-    /// An existing option was selected.
+    /// An existing-option identity selected by policy, without automatic membership validation.
     ExistingOption(OptionId),
-    /// A custom value was committed (adapter policy allowed it).
-    /// String allocation is intentional: custom values are new data.
+    /// An owned custom value chosen by policy; downstream validation and persistence remain external.
     CustomValue(String),
 }
 
-/// Why the resolver rejected a commit.
+/// Policy refusal data returned without committing consumer state.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RejectionReason {
-    /// Input does not match any option and custom values are disallowed.
+    /// The policy could not choose a permitted match or selection.
     NoMatch,
-    /// Input is empty.
+    /// Input required by the policy is absent or empty.
     EmptyInput,
-    /// Custom reason from adapter policy.
+    /// An owned refusal explanation supplied by a custom policy.
     Custom(String),
 }
 
-/// The resolver's decision (SPEC-HAL-199 §6.5-6.8).
+/// The result of explicit commit resolution, to be consumed by the control/application.
 ///
-/// Two states only. Commit or Reject.
-/// The resolver is called on explicit commit actions and must decide.
+/// A decision itself performs no widget mutation, domain action or persistence.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResolverDecision {
-    /// Commit this value.
+    /// Chooses a value for the consumer's commit continuation.
     Commit(CommittedValue),
-    /// Reject the commit.
+    /// Refuses the requested commit with a reason.
     Reject(RejectionReason),
 }
 
-// =============================================================================
-// Selection Resolver Trait
-// =============================================================================
+// Interpretation obligations belong to the resolver implementation.
 
-/// SPEC-HAL-199 §6.5-6.8: Selection resolver contract.
+/// Application/adapter policy for explicit selection-commit resolution.
 ///
-/// Resolvers are pure, deterministic, side-effect free functions
-/// that decide what happens when a user commits in a selection control.
+/// Implementations must be pure, deterministic and side-effect free: no I/O, mutation,
+/// logging, UI-state access or dependence on call ordering/history. The supplied option
+/// list must not be mutated. These remain implementor obligations; neither `&self` nor
+/// [`ResolverHandle`] mechanically enforces them.
 ///
-/// This is **adapter policy**, not widget behavior. Widgets call
-/// resolve() through `ResolverHandle` and never implement this trait.
-///
-/// ## Invariants
-///
-/// - MUST be side-effect free (no I/O, no mutation, no logging)
-/// - MUST be deterministic (same input → same output)
-/// - MUST NOT mutate the option list
-/// - MUST NOT access any UI state (focus, popup, scroll, geometry)
-/// - MUST NOT depend on call ordering or history
+/// Application glue or convenience construction supplies a policy; controls consume its
+/// decision through their existing commit path.
 pub trait SelectionResolver {
+    /// Decides from the explicit input under this policy's purity/determinism obligations.
+    ///
+    /// Returns commit/refusal data only; the implementation must not perform consumer UI,
+    /// application mutation or persistence effects.
     fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision;
 }
 
-// =============================================================================
-// Resolver Handle (Opaque Widget-Facing Wrapper)
-// =============================================================================
+// Consumers delegate through one owned opaque resolver.
 
-/// Opaque handle to a selection resolver.
+/// Owns one boxed resolver behind an opaque consumer-facing delegation API.
 ///
-/// This is the ONLY resolver type widgets may hold or interact with.
-/// Widgets see `ResolverHandle` + `ResolverDecision`. They never see
-/// matching rules, normalization rules, or ranking logic.
-///
-/// Application glue creates `ResolverHandle` and passes it to widgets.
-/// Widgets call `resolve()` and act on the `ResolverDecision`.
+/// Application glue or convenience construction supplies the policy. The handle adds
+/// no matching, validation, history or commit effects and no thread-safety guarantee.
 pub struct ResolverHandle {
     inner: Box<dyn SelectionResolver>,
 }
 
 impl ResolverHandle {
-    /// Create a handle wrapping any resolver implementation.
-    ///
-    /// Called by application glue, not by widgets.
+    /// Boxes a `'static` resolver implementation once, without inspecting its policy.
     pub fn new(resolver: impl SelectionResolver + 'static) -> Self {
         Self { inner: Box::new(resolver) }
     }
 
-    /// Resolve a commit action. Widgets call this.
+    /// Delegates exactly once to the stored resolver and returns its decision unchanged.
+    ///
+    /// No normalization, fallback, membership filtering or consumer-state mutation is added.
     pub fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
         self.inner.resolve(input)
     }
