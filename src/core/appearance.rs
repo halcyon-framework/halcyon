@@ -1,9 +1,13 @@
-//! Pure appearance values for SPEC-HAL-012 and the paired SPEC-HAL-328 amendment.
+//! Appearance declarations and semantic resolution for retained controls.
 //!
-//! Button resolution and checked per-instance control appearances are pure values.
-//! Semantic resolution and batch
-//! preparation do not publish a configuration or admit renderer/resource use.
-//! No value here creates a widget, member, input target, geometry or lifecycle.
+//! The module provides checked control appearances, exact Button selectors and
+//! discrete application component parts. A resolution combines declared values
+//! with separately supplied framework, local and product facts.
+//!
+//! Use [`ButtonAppearanceConfiguration`] for an ordinary Button and
+//! [`ComponentAppearanceConfiguration`] for a product component. Preparation
+//! returns owned values. The consuming widget retains layout, publication,
+//! resource admission and rendering responsibility.
 
 use crate::{
     core::{
@@ -32,8 +36,11 @@ pub use component::{
 /// Material selected by the Theme for Buttons that inherit its policy.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonMaterialPolicy {
+    /// Use the standard painted Button material.
     #[default]
     Standard,
+
+    /// Select the version-three SDF Button material when the material path admits it.
     SdfV3,
 }
 
@@ -82,6 +89,7 @@ pub enum SwitchAppearanceError {
 }
 
 impl std::fmt::Display for SwitchAppearanceError {
+    /// Describe the allowed linear RGBA range for Switch colors.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Switch colors must be finite linear RGBA in 0..=1")
     }
@@ -154,14 +162,21 @@ pub struct InputSurfaceAppearance {
     open_surface:    Option<SurfaceGradient>,
 }
 
+/// Failure to construct or extend a checked input surface appearance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputSurfaceAppearanceError {
+    /// A supplied base color contains a nonfinite or out-of-range linear RGBA component.
     InvalidColor,
+
+    /// The radius is nonfinite or outside the inclusive `0..=64` range.
     InvalidRadius,
+
+    /// A focus or capture color is invalid, or the two colors are equal while both are visible.
     InvalidFocusColors,
 }
 
 impl std::fmt::Display for InputSurfaceAppearanceError {
+    /// Describe the invalid input or focus palette.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidColor => write!(f, "input surface colors must be finite linear RGBA in 0..=1"),
@@ -174,6 +189,15 @@ impl std::fmt::Display for InputSurfaceAppearanceError {
 impl std::error::Error for InputSurfaceAppearanceError {}
 
 impl InputSurfaceAppearance {
+    /// Construct a base appearance with a surface, five checked colors and a corner radius.
+    ///
+    /// The typed gradient is retained as supplied. The remaining color components must
+    /// be finite linear RGBA values in `0..=1`. Optional state and cue values start absent.
+    ///
+    /// # Errors
+    ///
+    /// Invalid colors return [`InputSurfaceAppearanceError::InvalidColor`]. A
+    /// nonfinite radius or one outside `0..=64` returns `InvalidRadius`.
     pub fn try_new(
         surface: SurfaceGradient,
         border: Color,
@@ -186,9 +210,11 @@ impl InputSurfaceAppearance {
         if ![border, inner_edge, affordance, popup_surface, popup_highlight].into_iter().all(valid_color) {
             return Err(InputSurfaceAppearanceError::InvalidColor);
         }
+
         if !radius.is_finite() || !(0.0..=64.0).contains(&radius) {
             return Err(InputSurfaceAppearanceError::InvalidRadius);
         }
+
         Ok(Self {
             surface,
             border,
@@ -203,18 +229,26 @@ impl InputSurfaceAppearance {
         })
     }
 
-    /// Select the visual projection of actual framework Focus and Capture.
-    /// Visible colors must differ. An explicit zero-alpha color omits that
-    /// ComboBox perimeter; its existing caret then distinguishes Focus/Capture.
-    /// TextField retains its required border fallback for an absent perimeter.
+    /// Configure colors for actual framework focus and capture.
+    ///
+    /// An explicit transparent color omits that ComboBox perimeter. Its
+    /// caret still distinguishes focus and capture. TextField retains its
+    /// required border fallback for an absent perimeter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InputSurfaceAppearanceError::InvalidFocusColors`] if a color
+    /// is outside finite linear RGBA `0..=1`, or both visible colors are equal.
     pub fn try_with_focus_colors(mut self, focused: Color, captured: Color) -> Result<Self, InputSurfaceAppearanceError> {
         if !valid_color(focused) || !valid_color(captured) || (focused.a > 0.0 && captured.a > 0.0 && focused == captured) {
             return Err(InputSurfaceAppearanceError::InvalidFocusColors);
         }
+
         self.focus_colors = Some((focused, captured));
         Ok(self)
     }
 
+    /// Return the configured `(focused, captured)` colors, including explicit transparency.
     pub fn focus_colors(&self) -> Option<(Color, Color)> {
         self.focus_colors
     }
@@ -229,6 +263,7 @@ impl InputSurfaceAppearance {
         color.filter(|color| color.a > 0.0)
     }
 
+    /// Borrow the base surface, used when no interaction-specific surface applies.
     pub fn surface(&self) -> &SurfaceGradient {
         &self.surface
     }
@@ -268,21 +303,33 @@ impl InputSurfaceAppearance {
             _ => &self.surface,
         }
     }
+
+    /// Return the base perimeter color.
     pub fn border(&self) -> Color {
         self.border
     }
+
+    /// Return the inner-edge color.
     pub fn inner_edge(&self) -> Color {
         self.inner_edge
     }
+
+    /// Return the ComboBox affordance color.
     pub fn affordance(&self) -> Color {
         self.affordance
     }
+
+    /// Return the ComboBox popup body color.
     pub fn popup_surface(&self) -> Color {
         self.popup_surface
     }
+
+    /// Return the ComboBox popup highlight color.
     pub fn popup_highlight(&self) -> Color {
         self.popup_highlight
     }
+
+    /// Return the configured corner radius in layout units.
     pub fn radius(&self) -> f32 {
         self.radius
     }
@@ -394,20 +441,22 @@ pub(crate) struct ListViewLeadingEdgeSpan {
 /// of boundary spans are window space; allocations remain body paint space.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ListViewCellEdgeProjection {
-    pub declaration:          ListViewCellEdgeDeclaration,
-    pub window:               WindowId,
-    pub domain:               InteractionDomainId,
-    pub scale_factor:         f32,
-    pub body_scroll:          (f32, f32),
-    pub boundary:             Option<f32>,
-    pub exterior_body:        Option<crate::core::math::RectF>,
-    pub spans:                Vec<ListViewHeaderEdgeSpan>,
+    pub declaration:   ListViewCellEdgeDeclaration,
+    pub window:        WindowId,
+    pub domain:        InteractionDomainId,
+    pub scale_factor:  f32,
+    pub body_scroll:   (f32, f32),
+    pub boundary:      Option<f32>,
+    pub exterior_body: Option<crate::core::math::RectF>,
+    pub spans:         Vec<ListViewHeaderEdgeSpan>,
+
     /// The portion of the focused row's top edge owned by the fixed header.
     pub row_cursor_at_header: Option<(f32, f32)>,
-    pub leading_idle_spans:   Vec<ListViewLeadingEdgeSpan>,
-    pub row_hovered_editors:  HashMap<TreeWidgetId, crate::core::widget_tree::WidgetMountToken>,
-    pub display_only_dates:   HashSet<(u64, crate::model::tabular::column::ColumnId)>,
-    pub allocations:          Vec<ListViewCellEdgeAllocation>,
+
+    pub leading_idle_spans:  Vec<ListViewLeadingEdgeSpan>,
+    pub row_hovered_editors: HashMap<TreeWidgetId, crate::core::widget_tree::WidgetMountToken>,
+    pub display_only_dates:  HashSet<(u64, crate::model::tabular::column::ColumnId)>,
+    pub allocations:         Vec<ListViewCellEdgeAllocation>,
 }
 
 pub(crate) fn cell_edge_state(state: crate::core::theme::ControlChromeState, selected: bool, hovered: bool) -> crate::core::theme::ControlChromeState {
@@ -431,49 +480,99 @@ pub(crate) fn cell_edge_priority(state: crate::core::theme::ControlChromeState) 
     }
 }
 
+/// Maximum number of declared appearance selectors in a Button or component contract.
+/// Definition and fallback collections are also bounded separately by this limit.
 pub const MAX_APPEARANCE_SELECTORS: usize = 64;
+
+/// Maximum number of product qualifiers in one selector.
 pub const MAX_APPEARANCE_QUALIFIERS: usize = 8;
+
+/// Maximum size of the explicit request batch supplied for preparation.
 pub const MAX_PREPARED_APPEARANCE_REQUESTS: usize = 256;
+
+/// Maximum number of typed layers around the control's own content.
 pub const MAX_BUTTON_COMPOSITION_LAYERS: usize = 5;
 
 /// A namespace supplied by the product owner, never an allocated runtime owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ProductAppearanceOwner(pub u64);
+pub struct ProductAppearanceOwner(
+    /// Namespace identifier supplied by the product owner.
+    pub u64,
+);
 
+/// Identity of the component whose appearance is declared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ComponentAddress {
+    /// The framework's ordinary Button component.
     Button,
-    Product { owner: ProductAppearanceOwner, key: u32 },
+
+    /// An application component identified in its product namespace.
+    Product {
+        /// Namespace that defines the component.
+        owner: ProductAppearanceOwner,
+
+        /// Component key within that namespace.
+        key: u32,
+    },
 }
 
+/// Identity of a visual part within a component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum VisualPart {
+    /// The component's required primary visual part.
     Body,
-    Product { owner: ProductAppearanceOwner, key: u32 },
+
+    /// A named application-defined visual part.
+    Product {
+        /// Namespace that defines the part.
+        owner: ProductAppearanceOwner,
+
+        /// Part key within that namespace.
+        key: u32,
+    },
 }
 
+/// Exact pair identifying a component and one of its visual parts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AppearanceAddress {
+    /// Component whose appearance is requested.
     pub component: ComponentAddress,
-    pub part:      VisualPart,
+
+    /// Visual part addressed within the component.
+    pub part: VisualPart,
 }
 
 impl AppearanceAddress {
+    /// Address used by ordinary Button appearance contracts.
     pub const BUTTON_BODY: Self = Self {
         component: ComponentAddress::Button,
         part:      VisualPart::Body,
     };
 }
 
+/// Named appearance variant for an exact selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AppearanceVariant {
+    /// The default variant within the addressed component and part.
     Default,
-    Product { owner: ProductAppearanceOwner, key: u32 },
+
+    /// A named variant in a product namespace.
+    Product {
+        /// Namespace that defines the variant.
+        owner: ProductAppearanceOwner,
+
+        /// Variant key within that namespace.
+        key: u32,
+    },
 }
 
+/// Finite value supplied for a product qualifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum QualifierValue {
+    /// An explicitly supplied boolean choice.
     Flag(bool),
+
+    /// A numeric choice interpreted by the product owner.
     Choice(u32),
 }
 
@@ -481,11 +580,20 @@ pub enum QualifierValue {
 /// qualifier namespace and no string interpretation of focus or capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AppearanceQualifier {
+    /// Product namespace that defines the qualifier's meaning.
     pub owner: ProductAppearanceOwner,
-    pub key:   u32,
+
+    /// Key for this qualifier within its owner's namespace.
+    pub key: u32,
+
+    /// Value to match exactly in the selector.
     pub value: QualifierValue,
 }
 
+/// Exact appearance address, variant and sorted qualifier set.
+///
+/// Lookup compares the full value. Qualifiers carry product facts independently
+/// of the framework's focus and capture facts.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AppearanceSelector {
     address:    AppearanceAddress,
@@ -494,17 +602,27 @@ pub struct AppearanceSelector {
 }
 
 impl AppearanceSelector {
+    /// Construct an exact selector and sort its product qualifiers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppearanceProblem::DeclarationLimit`] when there are more than
+    /// [`MAX_APPEARANCE_QUALIFIERS`] qualifiers, or `DuplicateQualifier` if the same
+    /// owner and key appear twice, regardless of value.
     pub fn new(address: AppearanceAddress, variant: AppearanceVariant, mut qualifiers: Vec<AppearanceQualifier>) -> Result<Self, AppearanceProblem> {
         if qualifiers.len() > MAX_APPEARANCE_QUALIFIERS {
             return Err(AppearanceProblem::DeclarationLimit);
         }
+
         qualifiers.sort();
         if qualifiers.windows(2).any(|pair| pair[0].owner == pair[1].owner && pair[0].key == pair[1].key) {
             return Err(AppearanceProblem::DuplicateQualifier);
         }
+
         Ok(Self { address, variant, qualifiers })
     }
 
+    /// Construct the Button body selector for the default variant with no qualifiers.
     pub fn button() -> Self {
         Self {
             address:    AppearanceAddress::BUTTON_BODY,
@@ -513,12 +631,17 @@ impl AppearanceSelector {
         }
     }
 
+    /// Return the component and part addressed by this selector.
     pub fn address(&self) -> AppearanceAddress {
         self.address
     }
+
+    /// Return the exact variant of this selector.
     pub fn variant(&self) -> AppearanceVariant {
         self.variant
     }
+
+    /// Borrow the qualifiers in their stored sorted order.
     pub fn qualifiers(&self) -> &[AppearanceQualifier] {
         &self.qualifiers
     }
@@ -533,20 +656,30 @@ pub struct ButtonAppearanceContract {
 }
 
 impl ButtonAppearanceContract {
+    /// Declare the exact selectors admitted for the ordinary Button body.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an empty or oversized selector set, any other visual address, and
+    /// exact duplicate selectors. Accepted selectors are stored in sorted order.
     pub fn new(mut selectors: Vec<AppearanceSelector>, selection_owner: Option<ProductAppearanceOwner>) -> Result<Self, AppearanceProblem> {
         if selectors.is_empty() || selectors.len() > MAX_APPEARANCE_SELECTORS {
             return Err(AppearanceProblem::DeclarationLimit);
         }
+
         if selectors.iter().any(|s| s.address != AppearanceAddress::BUTTON_BODY) {
             return Err(AppearanceProblem::UnknownAddress);
         }
+
         selectors.sort();
         if selectors.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(AppearanceProblem::DuplicateSelector);
         }
+
         Ok(Self { selectors, selection_owner })
     }
 
+    /// Create the standard contract with the default Button selector and no selection owner.
     pub fn standard() -> Self {
         Self {
             selectors:       vec![AppearanceSelector::button()],
@@ -554,9 +687,12 @@ impl ButtonAppearanceContract {
         }
     }
 
+    /// Borrow the admitted selectors in sorted order.
     pub fn selectors(&self) -> &[AppearanceSelector] {
         &self.selectors
     }
+
+    /// Return the declared owner of Button selection facts, if any.
     pub fn selection_owner(&self) -> Option<ProductAppearanceOwner> {
         self.selection_owner
     }
@@ -568,10 +704,12 @@ impl ButtonAppearanceContract {
 /// whether some other owner in a window holds focus/capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameworkAppearanceFacts {
-    pub(crate) window:                    WindowId,
-    pub(crate) interaction_domain:        InteractionDomainId,
+    pub(crate) window:             WindowId,
+    pub(crate) interaction_domain: InteractionDomainId,
+
     /// Mirrors the focus authority's absent active-domain state without a sentinel.
-    pub(crate) focus_domain:              Option<FocusDomainId>,
+    pub(crate) focus_domain: Option<FocusDomainId>,
+
     pub(crate) window_active:             bool,
     pub(crate) interaction_domain_active: bool,
     pub(crate) focused:                   bool,
@@ -583,38 +721,59 @@ pub struct FrameworkAppearanceFacts {
 }
 
 impl FrameworkAppearanceFacts {
+    /// Return the window to which this projection belongs.
     pub fn window(&self) -> WindowId {
         self.window
     }
+
+    /// Return the interaction domain for this window's consuming owner.
     pub fn interaction_domain(&self) -> InteractionDomainId {
         self.interaction_domain
     }
+
+    /// Return the projected active focus domain, if one is present.
     pub fn focus_domain(&self) -> Option<FocusDomainId> {
         self.focus_domain
     }
+
+    /// Return whether the projection's window is active.
     pub fn window_active(&self) -> bool {
         self.window_active
     }
+
+    /// Return whether the projection's interaction domain is active.
     pub fn interaction_domain_active(&self) -> bool {
         self.interaction_domain_active
     }
+
+    /// Return whether this owner holds focus in the active window and domain.
     pub fn focused(&self) -> bool {
         self.focused
     }
 
+    /// Return navigation cue eligibility for the projected owner.
     pub fn navigation_cue_eligible(&self) -> bool {
         self.navigation_cue_eligible
     }
 
+    /// Return basic cue visibility before applying a cue modality.
+    ///
+    /// Keyboard capture shows a cue. Navigation focus shows one when eligible.
     pub fn focus_cue_visible(&self) -> bool {
         self.keyboard_captured || (self.focused && self.navigation_cue_eligible)
     }
+
+    /// Return whether this owner currently holds keyboard capture.
     pub fn keyboard_captured(&self) -> bool {
         self.keyboard_captured
     }
+
+    /// Return whether this owner currently captures any pointer.
     pub fn pointer_captured(&self) -> bool {
         self.pointer_captured
     }
+
+    /// Return whether this owner currently holds scroll capture.
     pub fn scroll_captured(&self) -> bool {
         self.scroll_captured
     }
@@ -695,6 +854,7 @@ impl FrameworkAppearanceSnapshot {
             .collect();
         pointer_capture_owners.sort_unstable_by_key(|owner| owner.0);
         pointer_capture_owners.dedup();
+
         Some(Self {
             window,
             interaction_domain,
@@ -752,12 +912,18 @@ impl FrameworkAppearanceSnapshot {
 /// Values projected by the Button owner, independent of framework authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ButtonAppearanceFacts {
+    /// Whether the control is enabled for presentation.
     pub enabled: bool,
+
+    /// Whether the control owner reports a hover.
     pub hovered: bool,
+
+    /// Whether the control owner reports a press.
     pub pressed: bool,
 }
 
 impl Default for ButtonAppearanceFacts {
+    /// Return the enabled, unhovered and unpressed default.
     fn default() -> Self {
         Self {
             enabled: true,
@@ -767,9 +933,13 @@ impl Default for ButtonAppearanceFacts {
     }
 }
 
+/// Selected state supplied independently by a declared product owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProductSelectionFact {
-    pub owner:    ProductAppearanceOwner,
+    /// Namespace that owns the selection fact.
+    pub owner: ProductAppearanceOwner,
+
+    /// Whether this occurrence is selected.
     pub selected: bool,
 }
 
@@ -779,6 +949,7 @@ pub enum FocusCueModality {
     /// Show the cue whenever navigation focus is eligible.
     #[default]
     Default,
+
     /// Require accepted keyboard navigation or activation for the current focus owner.
     KeyboardOnly,
 }
@@ -795,6 +966,10 @@ pub struct AppearanceResolutionInput {
 }
 
 impl AppearanceResolutionInput {
+    /// Store the supplied framework facts, local facts and optional selection.
+    ///
+    /// Uses the default focus cue modality. The applicable style checks the facts
+    /// when it resolves the request.
     pub fn new(framework: FrameworkAppearanceFacts, button: ButtonAppearanceFacts, selection: Option<ProductSelectionFact>) -> Self {
         Self {
             framework,
@@ -809,9 +984,12 @@ impl AppearanceResolutionInput {
         self
     }
 
+    /// Return the framework's snapshot for this request.
     pub fn framework(&self) -> FrameworkAppearanceFacts {
         self.framework
     }
+
+    /// Return the Button owner's local enabled, hover and press facts.
     pub fn button(&self) -> ButtonAppearanceFacts {
         self.button
     }
@@ -819,6 +997,8 @@ impl AppearanceResolutionInput {
     pub fn component(&self) -> ComponentAppearanceFacts {
         self.button
     }
+
+    /// Return the supplied product selection fact, if present.
     pub fn selection(&self) -> Option<ProductSelectionFact> {
         self.selection
     }
@@ -828,38 +1008,64 @@ impl AppearanceResolutionInput {
 /// or fabricating a product namespace for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceConfigurationOwner {
+    /// Provenance of a framework-owned configuration.
     Framework,
+
+    /// Provenance of a configuration supplied by this product owner.
     Product(ProductAppearanceOwner),
 }
 
+/// Exact provenance of an appearance configuration, including its generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppearanceConfigurationId {
-    pub owner:      AppearanceConfigurationOwner,
+    /// Framework or product owner that supplies the configuration.
+    pub owner: AppearanceConfigurationOwner,
+
+    /// Supplied generation used in exact configuration matching.
     pub generation: u64,
 }
 
+/// Product-qualified image reference carried by a value declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageResourceReference {
+    /// Product namespace that owns this image key.
     pub owner: ProductAppearanceOwner,
-    pub key:   u64,
+
+    /// Image key within the product namespace.
+    pub key: u64,
 }
 
+/// Resource reference or binding carried by an appearance image.
+///
+/// The value can be validated for shape before the consumer admits its resource.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppearanceImageSource {
+    /// Reference an image by product owner and key.
     Resource(ImageResourceReference),
+
+    /// Carry an existing renderer image binding.
     Admitted(crate::renderer::image_binding::ImageBinding),
+
     /// Existing Image registration-number shape; no lifetime/admission proof.
     CurrentBinding {
+        /// Texture registration number supplied by the current consumer.
         texture_id: u64,
     },
 }
 
+/// Image surface data with an appearance-specific resource or binding.
 pub type AppearanceImage = crate::core::paint::SurfaceImage<AppearanceImageSource>;
+
+/// Typed fill used for an appearance surface or underlay.
 pub type AppearanceSurface = crate::core::paint::SurfaceFill<AppearanceImageSource>;
 
+/// Color and width of a typed appearance stroke.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AppearanceStroke {
+    /// Stroke color in linear RGBA.
     pub color: Color,
+
+    /// Stroke width in layout units, finite and positive for a valid stroke.
     pub width: f32,
 }
 
@@ -868,11 +1074,14 @@ pub struct AppearanceStroke {
 /// dimensions enter this metric value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ButtonAppearanceMetrics {
+    /// Padding applied by the consuming layout owner.
     pub padding: Padding,
 }
 
+/// Optional instance inputs to resolve with a declared appearance.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ButtonInstanceAppearance {
+    /// Explicit padding override. When present and valid, it takes precedence over declared padding.
     pub padding: Option<Padding>,
 }
 
@@ -880,44 +1089,94 @@ pub struct ButtonInstanceAppearance {
 /// permitted absence for underlay, border and overlay, never for the surface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonPaintValues {
-    pub surface:       AppearanceSurface,
-    pub radius:        f32,
+    /// Required surface fill behind the component's content.
+    pub surface: AppearanceSurface,
+
+    /// Corner radius in layout units, finite and nonnegative.
+    pub radius: f32,
+
+    /// Linear RGBA color supplied for the component's content.
     pub content_color: Color,
-    pub underlay:      Option<AppearanceSurface>,
-    pub border:        Option<AppearanceStroke>,
-    pub overlay:       Option<AppearanceStroke>,
+
+    /// Optional fill painted before the main surface.
+    pub underlay: Option<AppearanceSurface>,
+
+    /// Optional border stroke painted before content.
+    pub border: Option<AppearanceStroke>,
+
+    /// Optional overlay stroke painted after content.
+    pub overlay: Option<AppearanceStroke>,
 }
 
 /// Authoring inputs may be incomplete. Freezing a configuration does not call
 /// that configuration complete; resolve/prepare return missing-value outcomes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonAppearanceValues {
-    pub metrics:  Option<ButtonAppearanceMetrics>,
-    pub resting:  Option<ButtonPaintValues>,
-    pub hovered:  Option<ButtonPaintValues>,
-    pub pressed:  Option<ButtonPaintValues>,
+    /// Declared layout metrics shared by the paint cases.
+    pub metrics: Option<ButtonAppearanceMetrics>,
+
+    /// Paint values for the resting case.
+    pub resting: Option<ButtonPaintValues>,
+
+    /// Paint values for the hovered case.
+    pub hovered: Option<ButtonPaintValues>,
+
+    /// Paint values for the pressed case.
+    pub pressed: Option<ButtonPaintValues>,
+
+    /// Paint values for the disabled case.
     pub disabled: Option<ButtonPaintValues>,
+
+    /// Paint values required when the contract declares a selection owner.
     pub selected: Option<ButtonPaintValues>,
-    pub focus:    Option<AppearanceStroke>,
+
+    /// Independent focus stroke required for Button and component bodies. Decorative parts omit it.
+    pub focus: Option<AppearanceStroke>,
 }
 
-/// Shared finite values. Button keeps its original typed installation boundary.
+/// Shared layout metrics for one application component part.
 pub type ComponentAppearanceMetrics = ButtonAppearanceMetrics;
+
+/// Explicit instance overrides for one component part.
 pub type ComponentInstanceAppearance = ButtonInstanceAppearance;
+
+/// Finite paint values for one component part and paint case.
 pub type ComponentPaintValues = ButtonPaintValues;
+
+/// Declared metrics, paint cases and focus stroke for a component part.
 pub type ComponentAppearanceValues = ButtonAppearanceValues;
+
+/// Local enabled, hover and press facts supplied by the component owner.
 pub type ComponentAppearanceFacts = ButtonAppearanceFacts;
+
+/// Framework, local component and product selection facts for a part.
 pub type ComponentAppearanceInput = AppearanceResolutionInput;
+
+/// Paint case selected for a component part.
 pub type ComponentPaintCase = ButtonPaintCase;
+
+/// Resolved semantic values for a component part awaiting capability admission.
 pub type ResolvedComponentAppearance = ResolvedButtonAppearance;
+
+/// Reason an application component style could not be prepared.
 pub type UnresolvedComponentStyle = UnresolvedButtonStyle;
 
+/// Paint case selected by precedence from the supplied local and product facts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonPaintCase {
+    /// Enabled, unpressed, unhovered and unselected.
     Resting,
+
+    /// Enabled and hovered, with no press.
     Hovered,
+
+    /// Enabled and pressed.
     Pressed,
+
+    /// Disabled, taking precedence over the other paint cases.
     Disabled,
+
+    /// Enabled and selected, with no press or hover.
     Selected,
 }
 
@@ -935,92 +1194,183 @@ pub(crate) fn component_paint_case(enabled: bool, pressed: bool, hovered: bool, 
     }
 }
 
+/// Required appearance value absent from the chosen definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MissingAppearanceValue {
+    /// No primary definition exists for the exact selector.
     Definition,
+
+    /// The definition omits required metrics.
     Metrics,
+
+    /// The definition omits a required paint case.
     Paint(ButtonPaintCase),
+
+    /// The part profile requires a focus stroke and the definition omits it.
     FocusCue,
 }
 
+/// A supplied appearance value failed validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvalidAppearanceValue {
+    /// Declared metrics or instance padding are invalid.
     Metrics,
+
+    /// A surface or underlay has invalid color or image geometry.
     Surface,
+
+    /// The corner radius is negative or nonfinite.
     Radius,
+
+    /// The content color has a nonfinite or out-of-range channel.
     ContentColor,
+
+    /// A border or overlay stroke has an invalid color or width.
     Stroke,
+
+    /// The focus stroke has an invalid color or width, or is fully transparent.
     FocusCue,
 }
 
+/// Reason an appearance declaration, style or request was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceProblem {
+    /// The number of declarations, qualifiers or requests is outside the applicable bound.
     DeclarationLimit,
+
+    /// Two qualifiers in a selector share an owner and key.
     DuplicateQualifier,
+
+    /// The same exact selector is declared more than once in a set.
     DuplicateSelector,
+
+    /// Fallbacks repeat the same exact selector and fallback ID.
     DuplicateFallback,
+
+    /// A component contract declares the same visual part more than once.
     DuplicatePart,
+
+    /// A component contract lacks its body part.
     MissingBody,
+
+    /// The request names a different configuration identity.
     ConfigurationMismatch,
+
+    /// The component or visual part address is outside the applicable contract.
     UnknownAddress,
+
+    /// The address is valid but the exact selector is undeclared.
     UndeclaredSelector,
+
+    /// Selection input or selected paint was supplied without a declared selection owner.
     UndeclaredSelection,
+
+    /// The contract declares a selection owner but the request supplies no fact.
     MissingSelectionFact,
+
+    /// The supplied selection fact has a different owner from the declaration.
     WrongSelectionOwner,
+
+    /// The input reports keyboard capture for a Button, which its profile refuses.
     ButtonCannotCaptureKeyboard,
+
+    /// The input reports keyboard capture for an application component part.
     ComponentCannotCaptureKeyboard,
+
+    /// A decorative part declares a focus stroke.
     DecorativeFocusCue,
+
+    /// A required appearance value is missing.
     Missing(MissingAppearanceValue),
+
+    /// An appearance value is present but invalid.
     Invalid(InvalidAppearanceValue),
+
+    /// No fallback matches the exact selector and approved ID.
     FallbackNotDeclared,
 }
 
+/// Product-qualified identifier for an appearance fallback declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AppearanceFallbackId {
+    /// Product namespace that owns the fallback identifier.
     pub owner: ProductAppearanceOwner,
-    pub key:   u32,
+
+    /// Fallback key within its product namespace.
+    pub key: u32,
 }
 
+/// Whether preparation may use a named fallback for the exact selector.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AppearanceFallbackPolicy {
+    /// Require a valid primary definition.
     #[default]
     Reject,
+
+    /// Allow this exact fallback ID when primary value preparation permits fallback.
     Approve(AppearanceFallbackId),
 }
 
+/// Primary appearance value declaration for one exact selector.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonAppearanceDefinition {
+    /// Exact selector that this definition supplies.
     pub selector: AppearanceSelector,
-    pub values:   ButtonAppearanceValues,
+
+    /// Authored values checked for completeness when used.
+    pub values: ButtonAppearanceValues,
 }
 
 /// Applies only to the exact declared selector, after its primary definition
 /// fails semantic value resolution. Resource failure is not handled here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonAppearanceFallback {
-    pub id:       AppearanceFallbackId,
+    /// ID a request can explicitly approve for this fallback.
+    pub id: AppearanceFallbackId,
+
+    /// Exact selector that this fallback can supply.
     pub selector: AppearanceSelector,
-    pub values:   ButtonAppearanceValues,
+
+    /// Alternative values checked when this fallback is used.
+    pub values: ButtonAppearanceValues,
 }
 
+/// Complete inputs for resolving one appearance against a configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppearanceRequest {
+    /// Exact identity and generation of the requested configuration.
     pub configuration: AppearanceConfigurationId,
-    pub selector:      AppearanceSelector,
-    pub input:         AppearanceResolutionInput,
-    pub instance:      ButtonInstanceAppearance,
-    pub fallback:      AppearanceFallbackPolicy,
+
+    /// Exact component, part, variant and qualifiers to resolve.
+    pub selector: AppearanceSelector,
+
+    /// Framework, local and product facts supplied for this request.
+    pub input: AppearanceResolutionInput,
+
+    /// Instance inputs, including any explicit padding override.
+    pub instance: ButtonInstanceAppearance,
+
+    /// Permission to consider an exact named fallback.
+    pub fallback: AppearanceFallbackPolicy,
 }
 
+/// Provenance of the values used to resolve an appearance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceCoverage {
+    /// Values came from the exact primary definition.
     Explicit,
+
+    /// Values came from the exact approved fallback.
     Fallback {
-        id:              AppearanceFallbackId,
+        /// ID of the fallback whose values were used.
+        id: AppearanceFallbackId,
+
+        /// Primary problem that led to using the fallback.
         primary_problem: AppearanceProblem,
     },
 }
 
+/// Capability admission status of semantically resolved values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceAdmission {
     /// Semantic resolution alone does not admit a pipeline, target or resource.
@@ -1028,22 +1378,37 @@ pub enum AppearanceAdmission {
     PendingCapabilityAdmission,
 }
 
+/// Typed role of a layer in the finite appearance composition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceRole {
+    /// Optional fill beneath the main surface.
     Underlay,
+
+    /// Required main fill behind the component's content.
     Surface,
+
+    /// Optional perimeter stroke before content.
     Border,
+
+    /// Optional decorative stroke after content.
     Overlay,
+
+    /// Independent stroke for the eligible framework focus or capture cue.
     FocusCue,
 }
 
+/// Layer placement relative to the content the component paints itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentSide {
+    /// Paint this layer before the component's content.
     BeforeContent,
+
+    /// Paint this layer after the component's content.
     AfterContent,
 }
 
 impl AppearanceRole {
+    /// Return where to place this layer relative to the component's content.
     pub fn content_side(self) -> ContentSide {
         match self {
             Self::Underlay | Self::Surface | Self::Border => ContentSide::BeforeContent,
@@ -1052,20 +1417,30 @@ impl AppearanceRole {
     }
 }
 
+/// One typed fill or stroke contributed by an appearance layer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppearancePrimitive {
+    /// Fill primitive used as the main surface or underlay.
     Surface(AppearanceSurface),
+
+    /// Stroke primitive used as a border, overlay or focus cue.
     Stroke(AppearanceStroke),
 }
 
+/// Role and primitive for one layer around component-owned content.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppearanceLayer {
-    pub role:      AppearanceRole,
+    /// Position and purpose of the layer in composition.
+    pub role: AppearanceRole,
+
+    /// Fill or stroke carried by the layer.
     pub primitive: AppearancePrimitive,
 }
 
-/// Complete *semantic values*, not a renderer-ready appearance. Access is
-/// read-only and the value owns every dependency needed to describe its result.
+/// Owned semantic values and request provenance for a resolved appearance.
+///
+/// The consumer admits material, clipping and resources separately before
+/// publication.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedButtonAppearance {
     request:           AppearanceRequest,
@@ -1080,52 +1455,81 @@ pub struct ResolvedButtonAppearance {
 }
 
 impl ResolvedButtonAppearance {
+    /// Borrow the exact request and its fact provenance.
     pub fn request(&self) -> &AppearanceRequest {
         &self.request
     }
+
+    /// Borrow the resolved metrics, including any explicit padding override.
     pub fn metrics(&self) -> &ButtonAppearanceMetrics {
         &self.metrics
     }
+
+    /// Return the paint case chosen from the request's interaction and selection facts.
     pub fn paint_case(&self) -> ButtonPaintCase {
         self.paint_case
     }
+
+    /// Borrow the values for the chosen paint case.
     pub fn paint_values(&self) -> &ComponentPaintValues {
         &self.paint_values
     }
+
+    /// Return the corner radius for the chosen paint case.
     pub fn radius(&self) -> f32 {
         self.radius
     }
+
+    /// Return the content color for the chosen paint case.
     pub fn content_color(&self) -> Color {
         self.content_color
     }
+
+    /// Borrow the included layers in paint order around component-owned content.
     pub fn composition(&self) -> &[AppearanceLayer] {
         &self.composition
     }
+
+    /// Borrow the optional underlay, border and overlay roles omitted from composition.
     pub fn optional_absences(&self) -> &[AppearanceRole] {
         &self.optional_absences
     }
+
+    /// Return the primary or fallback provenance of the resolved values.
     pub fn coverage(&self) -> AppearanceCoverage {
         self.coverage
     }
+
+    /// Return [`AppearanceAdmission::PendingCapabilityAdmission`].
     pub fn admission(&self) -> AppearanceAdmission {
         AppearanceAdmission::PendingCapabilityAdmission
     }
 }
 
+/// Unresolved value request with its preserved provenance and failure.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnresolvedAppearance {
-    pub request:         AppearanceRequest,
-    pub problem:         AppearanceProblem,
+    /// Exact request that could not be resolved.
+    pub request: AppearanceRequest,
+
+    /// Problem that prevented semantic resolution.
+    pub problem: AppearanceProblem,
+
     /// Preserves why a specifically approved fallback was attempted.
     pub primary_problem: Option<AppearanceProblem>,
 }
 
+/// Result of resolving one appearance request to semantic values.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppearanceValueResolution {
+    /// Complete semantic values awaiting capability admission.
     Resolved(ResolvedButtonAppearance),
+
+    /// The exact request and the reason it could not be resolved.
     Unresolved(UnresolvedAppearance),
 }
 
+/// Complete batch of resolved requests in input order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreparedAppearanceValues {
     configuration: AppearanceConfigurationId,
@@ -1133,29 +1537,45 @@ pub struct PreparedAppearanceValues {
 }
 
 impl PreparedAppearanceValues {
+    /// Return the identity of the configuration that prepared the batch.
     pub fn configuration(&self) -> AppearanceConfigurationId {
         self.configuration
     }
+
+    /// Borrow the resolved values in the same order as the input requests.
     pub fn values(&self) -> &[ResolvedButtonAppearance] {
         &self.values
     }
+
+    /// Return [`AppearanceAdmission::PendingCapabilityAdmission`] for the batch.
     pub fn admission(&self) -> AppearanceAdmission {
         AppearanceAdmission::PendingCapabilityAdmission
     }
 }
 
+/// Why preparation returned no resolved batch.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppearancePreparationFailure {
+    /// The batch was empty or larger than [`MAX_PREPARED_APPEARANCE_REQUESTS`].
     DeclarationLimit,
+
+    /// The first request that could not be resolved.
     Unresolved {
+        /// Zero-based index of the failed request in the supplied batch.
         request_index: usize,
-        failure:       UnresolvedAppearance,
+
+        /// The unresolved request and failure details.
+        failure: UnresolvedAppearance,
     },
 }
 
+/// Failure to prepare an exact style from its declared values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnresolvedButtonStyle {
-    pub problem:         AppearanceProblem,
+    /// Problem that stopped style preparation.
+    pub problem: AppearanceProblem,
+
+    /// Primary failure retained when an approved fallback also failed.
     pub primary_problem: Option<AppearanceProblem>,
 }
 
@@ -1215,6 +1635,7 @@ struct PreparedStyle {
 }
 
 impl PreparedButtonStyle {
+    /// Return the prepared metrics before the consuming Button's instance override.
     pub fn metrics(&self) -> ButtonAppearanceMetrics {
         self.prepared.metrics
     }
@@ -1225,16 +1646,24 @@ impl PreparedButtonStyle {
         Ok(self)
     }
 
-    /// Every declared case, including cases not currently visible. The Button
-    /// paint consumer uses these values for its bounded material admission.
+    /// Iterate over owned copies of every declared paint case, including inactive cases.
+    ///
+    /// The Button paint consumer uses these values for bounded material admission.
     pub fn paint_values(&self) -> impl Iterator<Item = ButtonPaintValues> + '_ {
         self.prepared.paint_values()
     }
 
+    /// Check the optional selection fact against the Button's declared owner.
+    ///
+    /// Returns an [`AppearanceProblem`] for unexpected, missing or wrong-owner facts.
     pub fn validate_selection(&self, selection: Option<ProductSelectionFact>) -> Result<(), AppearanceProblem> {
         validate_selection(self.prepared.rule.selection_owner, selection)
     }
 
+    /// Apply current framework, Button and product facts to this prepared style.
+    ///
+    /// Input qualification precedes paint-case and focus-cue selection. The outcome
+    /// retains the request, and resolved values still await capability admission.
     pub fn resolve(&self, input: AppearanceResolutionInput) -> AppearanceValueResolution {
         self.prepared.resolve(input)
     }
@@ -1288,6 +1717,13 @@ pub struct ButtonAppearanceConfiguration {
 }
 
 impl ButtonAppearanceConfiguration {
+    /// Store the supplied identity, contract and sorted appearance declarations.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an oversized definition or fallback set, out-of-contract selectors,
+    /// repeated definitions and duplicate fallback identities for the same selector.
+    /// Value completeness is checked when a definition or fallback is used.
     pub fn new(
         id: AppearanceConfigurationId,
         contract: ButtonAppearanceContract,
@@ -1303,15 +1739,20 @@ impl ButtonAppearanceConfiguration {
         })
     }
 
+    /// Return the configuration identity supplied at construction.
     pub fn id(&self) -> AppearanceConfigurationId {
         self.id
     }
+
+    /// Borrow the contract used to qualify Button requests.
     pub fn contract(&self) -> &ButtonAppearanceContract {
         &self.contract
     }
 
-    /// Prepare the declared style without widget-instance properties. The
-    /// consuming Button applies its own explicit padding at publication.
+    /// Prepare a declared style before applying the Button's explicit instance padding.
+    ///
+    /// Returns an [`UnresolvedButtonStyle`] if the selector or its values cannot be
+    /// prepared under the supplied fallback policy.
     pub fn prepare_style(&self, selector: AppearanceSelector, fallback: AppearanceFallbackPolicy) -> Result<PreparedButtonStyle, UnresolvedButtonStyle> {
         self.prepare_style_with_instance(selector, ButtonInstanceAppearance::default(), fallback)
     }
@@ -1333,6 +1774,11 @@ impl ButtonAppearanceConfiguration {
         })
     }
 
+    /// Resolve one exact request and preserve its provenance in either outcome.
+    ///
+    /// The request's configuration, selector, facts and padding are checked before
+    /// preparing values or considering a fallback. Resolution leaves resource and
+    /// renderer capability admission to the consumer.
     pub fn resolve(&self, request: &AppearanceRequest) -> AppearanceValueResolution {
         let unresolved = |problem, primary_problem| {
             AppearanceValueResolution::Unresolved(UnresolvedAppearance {
@@ -1350,12 +1796,18 @@ impl ButtonAppearanceConfiguration {
         }
     }
 
-    /// Validate an explicit, bounded set of used requests atomically. Failure
-    /// returns no partially prepared values. This is not runtime activation.
+    /// Prepare a bounded batch of exact used requests in input order.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an empty or oversized batch. The first unresolved request is
+    /// reported by its zero-based index, with no partially prepared values.
+    /// Successful preparation leaves runtime admission pending.
     pub fn prepare(&self, requests: &[AppearanceRequest]) -> Result<PreparedAppearanceValues, AppearancePreparationFailure> {
         if !valid_preparation_count(requests.len()) {
             return Err(AppearancePreparationFailure::DeclarationLimit);
         }
+
         let mut values = Vec::with_capacity(requests.len());
         for (request_index, request) in requests.iter().enumerate() {
             match self.resolve(request) {
@@ -1365,6 +1817,7 @@ impl ButtonAppearanceConfiguration {
                 }
             }
         }
+
         Ok(PreparedAppearanceValues {
             configuration: self.id,
             values,
@@ -1394,20 +1847,24 @@ fn freeze_definitions(
     if definitions.len() > MAX_APPEARANCE_SELECTORS || fallbacks.len() > MAX_APPEARANCE_SELECTORS {
         return Err(AppearanceProblem::DeclarationLimit);
     }
+
     for selector in definitions.iter().map(|d| &d.selector).chain(fallbacks.iter().map(|f| &f.selector)) {
         validate(selector)?;
     }
+
     definitions.sort_by(|a, b| a.selector.cmp(&b.selector));
     fallbacks.sort_by(|a, b| (&a.selector, a.id).cmp(&(&b.selector, b.id)));
     if definitions.windows(2).any(|pair| pair[0].selector == pair[1].selector) {
         return Err(AppearanceProblem::DuplicateSelector);
     }
+
     if fallbacks
         .windows(2)
         .any(|pair| pair[0].selector == pair[1].selector && pair[0].id == pair[1].id)
     {
         return Err(AppearanceProblem::DuplicateFallback);
     }
+
     Ok((definitions, fallbacks))
 }
 
@@ -1427,6 +1884,7 @@ fn prepare_style_values(
     if instance.padding.is_some_and(|padding| !valid_padding(padding)) {
         return Err(failure(AppearanceProblem::Invalid(InvalidAppearanceValue::Metrics)));
     }
+
     let definition = definitions.iter().find(|definition| definition.selector == selector);
     if let Some(definition) = definition {
         validate_declared_roles(rule, &definition.values).map_err(failure)?;
@@ -1434,6 +1892,7 @@ fn prepare_style_values(
     let primary = definition
         .ok_or(AppearanceProblem::Missing(MissingAppearanceValue::Definition))
         .and_then(|definition| validate_values(rule, &definition.values, instance).map(|metrics| (&definition.values, metrics)));
+
     let (values, metrics, coverage) = match primary {
         Ok((values, metrics)) => (values, metrics, AppearanceCoverage::Explicit),
         Err(primary_problem) => {
@@ -1453,6 +1912,7 @@ fn prepare_style_values(
             (&declared.values, metrics, AppearanceCoverage::Fallback { id, primary_problem })
         }
     };
+
     Ok(PreparedStyle {
         configuration,
         rule,
@@ -1495,6 +1955,7 @@ fn validate_selector(contract: &ButtonAppearanceContract, selector: &AppearanceS
     if selector.address != AppearanceAddress::BUTTON_BODY {
         return Err(AppearanceProblem::UnknownAddress);
     }
+
     if contract.selectors.binary_search(selector).is_err() {
         return Err(AppearanceProblem::UndeclaredSelector);
     }
@@ -1508,6 +1969,7 @@ fn validate_values(rule: PartRule, values: &ButtonAppearanceValues, instance: Bu
     if !valid_padding(metrics.padding) {
         return Err(invalid(InvalidAppearanceValue::Metrics));
     }
+
     let cases = [
         (ButtonPaintCase::Resting, values.resting.as_ref()),
         (ButtonPaintCase::Hovered, values.hovered.as_ref()),
@@ -1517,6 +1979,7 @@ fn validate_values(rule: PartRule, values: &ButtonAppearanceValues, instance: Bu
     for (case, paint) in cases {
         validate_paint(paint.ok_or(missing(MissingAppearanceValue::Paint(case)))?)?;
     }
+
     match (rule.selection_owner, values.selected.as_ref()) {
         (Some(_), Some(paint)) => validate_paint(paint)?,
         (Some(_), None) => {
@@ -1525,6 +1988,7 @@ fn validate_values(rule: PartRule, values: &ButtonAppearanceValues, instance: Bu
         (None, Some(_)) => return Err(AppearanceProblem::UndeclaredSelection),
         (None, None) => {}
     }
+
     match (rule.profile, values.focus) {
         (PartProfile::Decorative, None) => {}
         (PartProfile::Decorative, Some(_)) => return Err(AppearanceProblem::DecorativeFocusCue),
@@ -1532,12 +1996,14 @@ fn validate_values(rule: PartRule, values: &ButtonAppearanceValues, instance: Bu
         (_, Some(_)) => return Err(invalid(InvalidAppearanceValue::FocusCue)),
         (_, None) => return Err(missing(MissingAppearanceValue::FocusCue)),
     }
+
     if let Some(padding) = instance.padding {
         if !valid_padding(padding) {
             return Err(invalid(InvalidAppearanceValue::Metrics));
         }
         metrics.padding = padding;
     }
+
     Ok(metrics)
 }
 
@@ -1558,6 +2024,7 @@ fn resolve_values(
         request.input.button.hovered,
         request.input.selection.is_some_and(|fact| fact.selected),
     );
+
     let paint = match paint_case {
         ButtonPaintCase::Disabled => values.disabled.as_ref(),
         ButtonPaintCase::Pressed => values.pressed.as_ref(),
@@ -1566,6 +2033,7 @@ fn resolve_values(
         ButtonPaintCase::Resting => values.resting.as_ref(),
     };
     let paint = paint.ok_or(missing(MissingAppearanceValue::Paint(paint_case)))?;
+
     let mut composition = Vec::with_capacity(MAX_BUTTON_COMPOSITION_LAYERS);
     let mut optional_absences = Vec::with_capacity(3);
     let mut optional = |role, primitive| {
@@ -1590,6 +2058,7 @@ fn resolve_values(
             optional_absences.push(role);
         }
     }
+
     let framework = request.input.framework;
     let modality_allows_cue = request.input.focus_cue_modality == FocusCueModality::Default || framework.keyboard_focus_cue || framework.keyboard_captured;
     if framework.focus_cue_visible() && modality_allows_cue && rule.profile != PartProfile::Decorative {
@@ -1598,6 +2067,7 @@ fn resolve_values(
             primitive: AppearancePrimitive::Stroke(values.focus.ok_or(missing(MissingAppearanceValue::FocusCue))?),
         });
     }
+
     Ok(ResolvedButtonAppearance {
         request: request.clone(),
         metrics,
@@ -1652,14 +2122,18 @@ fn validate_paint(paint: &ButtonPaintValues) -> Result<(), AppearanceProblem> {
     if !valid_surface(&paint.surface) || paint.underlay.as_ref().is_some_and(|v| !valid_surface(v)) {
         return Err(invalid(InvalidAppearanceValue::Surface));
     }
+
     if !nonnegative(paint.radius) {
         return Err(invalid(InvalidAppearanceValue::Radius));
     }
+
     if !valid_color(paint.content_color) {
         return Err(invalid(InvalidAppearanceValue::ContentColor));
     }
+
     if [paint.border, paint.overlay].into_iter().flatten().any(|s| !valid_stroke(s)) {
         return Err(invalid(InvalidAppearanceValue::Stroke));
     }
+
     Ok(())
 }
