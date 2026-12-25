@@ -27,6 +27,7 @@ use halcyon::{
         button::{Button, ToolbarButtonTone},
         flex::Flex,
         label::Label,
+        text_block::TextBlock,
         toolbar::{Toolbar, ToolbarOverflow},
     },
 };
@@ -98,11 +99,10 @@ enum Action {
     RemoveItem,
 }
 
-#[derive(Clone, Copy)]
 struct DemoNodes {
-    target:    NodeId,
+    target:    WidgetHandle<Button>,
     target_id: TreeWidgetId,
-    status:    NodeId,
+    status:    WidgetHandle<Label>,
     help:      [NodeId; 2],
 }
 
@@ -150,12 +150,12 @@ impl AppearanceDemo {
 
     fn status(&self, id: TreeWidgetId) -> String {
         let skin = if self.product_active { "Product" } else { "Framework" };
-        format!("Target: {skin} | WidgetId: {} (unchanged) | Activations: {}", id.0, self.activations)
+        format!("Target: {skin} | ID: {} | Activations: {}", id.0, self.activations)
     }
 
     fn toolbar_summary(&self) -> String {
         let filters = if self.filters_active { "on" } else { "off" };
-        format!("Items: {} | Filters: {filters} | Refreshes: {} | Remove is unavailable at zero.", self.items, self.refreshes)
+        format!("Items: {} | Filters: {filters} | Refreshes: {}", self.items, self.refreshes)
     }
 
     fn toolbar_command(&self, caption: &str, action: Action, tone: Option<ToolbarButtonTone>) -> Button {
@@ -178,16 +178,18 @@ impl Screen for AppearanceDemo {
         if self.nodes.is_some() {
             return &mut self.placeholder;
         }
-        let root = cx.mount_child(Box::new(Flex::column().with_padding(EdgeInsets::all(24.0)).with_spacing(16.0)));
-        add_label(cx.tree, root, "Button appearance / native renderer", 0);
-        add_label(cx.tree, root, "Tab / Shift+Tab: focus. Hold Enter or Space: press. Release: activate.", 1);
-        add_label(cx.tree, root, "Product: blue at rest, teal on hover, magenta when pressed; yellow focus outline.", 2);
 
-        let comparison = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(48.0)), None, 3);
+        let text_size = cx.app.theme.typography.font_size;
+        let root = cx.mount_child(Box::new(Flex::column().with_padding(EdgeInsets::all(16.0)).with_spacing(10.0)));
+        add_label(cx.tree, root, "Button appearance / native renderer", 0);
+        add_text(cx.tree, root, "Tab or Shift+Tab moves focus. Hold Enter or Space to press. Release to activate.", text_size, 1);
+        add_text(cx.tree, root, "Product: blue at rest, teal on hover, magenta when pressed, with a yellow focus outline.", text_size, 2);
+
+        let comparison = cx.tree.add_child(root, Box::new(Flex::row().with_wrap().with_spacing(12.0)), None, 3);
         let framework = column(cx.tree, comparison, 0);
         add_label(cx.tree, framework, "Framework / default", 0);
         cx.tree.add_child(framework, Box::new(Button::with_text("Activate")), None, 1);
-        add_label(cx.tree, framework, "Unmodified Theme values and padding", 2);
+        add_text(cx.tree, framework, "Unmodified Theme values and padding", text_size, 2);
 
         let product = column(cx.tree, comparison, 1);
         add_label(cx.tree, product, "Product / solid configuration", 0);
@@ -196,7 +198,7 @@ impl Screen for AppearanceDemo {
             .set_appearance(self.product_style.clone(), None)
             .expect("the fixed solid demo style must be admitted by Button");
         cx.tree.add_child(product, Box::new(product_button), None, 1);
-        add_label(cx.tree, product, "32 horizontal / 20 vertical padding", 2);
+        add_text(cx.tree, product, "32 horizontal / 20 vertical padding", text_size, 2);
 
         add_label(cx.tree, root, "Runtime replacement / one retained Button", 4);
         let sender = self.sender.clone();
@@ -210,7 +212,7 @@ impl Screen for AppearanceDemo {
             None,
             5,
         );
-        let runtime = cx.tree.add_child(root, Box::new(Flex::row().with_spacing(48.0)), None, 6);
+        let runtime = cx.tree.add_child(root, Box::new(Flex::row().with_wrap().with_spacing(12.0)), None, 6);
         let target_column = column(cx.tree, runtime, 0);
         add_label(cx.tree, target_column, "Switchable target", 0);
         let sender = self.sender.clone();
@@ -230,9 +232,15 @@ impl Screen for AppearanceDemo {
 
         let target_id = cx.tree.widget_id_for_node(target).expect("newly mounted target has an ID");
         let status = add_label(cx.tree, root, self.status(target_id), 7);
-        let first_help = add_label(cx.tree, root, "Switch the target skin; its padding changes its size, not its identity or activation.", 8);
-        let second_help = add_label(cx.tree, root, "Compare with the unchanged reference. Close the window to exit.", 9);
-        add_label(cx.tree, root, "Ordinary Toolbar / primary material, quiet commands and an owner-selected mode", 10);
+        let first_help = add_label(cx.tree, root, "Skin changes size and padding. ID and count stay.", 8);
+        let second_help = add_label(cx.tree, root, "Compare with the reference. Close to exit.", 9);
+        add_text(
+            cx.tree,
+            root,
+            "Toolbar: Add item uses the primary style. Quiet buttons run commands or toggle Filters. Remove is disabled at zero.",
+            text_size,
+            10,
+        );
         let toolbar_host = cx.tree.add_child(root, Box::new(Flex::column()), None, 11);
         let band = Toolbar::new().with_overflow(ToolbarOverflow::Wrap).mount(cx.tree, toolbar_host);
         let add = self.toolbar_command("Add item", Action::AddItem, None);
@@ -268,9 +276,9 @@ impl Screen for AppearanceDemo {
             summary: cx.tree.widget_handle(summary).expect("mounted toolbar summary"),
         });
         self.nodes = Some(DemoNodes {
-            target,
+            target: cx.tree.widget_handle(target).expect("mounted demo target Button"),
             target_id,
-            status,
+            status: cx.tree.widget_handle(status).expect("mounted demo status Label"),
             help: [first_help, second_help],
         });
         // Application-owned finite policy, not framework motion defaults. These
@@ -321,13 +329,15 @@ impl Screen for AppearanceDemo {
     }
 
     fn update(&mut self, tree: &mut WidgetTree) {
-        let Some(nodes) = self.nodes else { return };
-        let mut changed = false;
-        let mut toolbar_changed = false;
+        let Some(nodes) = self.nodes.as_ref() else { return };
+        let previous_target = (self.product_active, self.activations);
+        let previous_toolbar = (self.items, self.filters_active, self.refreshes);
+
         // Callbacks only enqueue actions. Existing screen update authority owns
         // value replacement; Button classifies its padding/paint invalidation.
         while let Ok(action) = self.actions.try_recv() {
-            assert_eq!(tree.widget_id_for_node(nodes.target), Some(nodes.target_id));
+            let target = tree.resolve_widget(&nodes.target).expect("retained demo target Button");
+            assert_eq!(tree.widget_id_for_node(target), Some(nodes.target_id));
             match action {
                 Action::ToggleSkin => {
                     self.presentation_cause = self.presentation_cause.checked_add(1).expect("demo cause exhausted");
@@ -339,11 +349,12 @@ impl Screen for AppearanceDemo {
                             .map(|_| ticket.group)
                     });
                     let source = |node| PresentationSource::Widget(tree.widget_id_for_node(node).expect("retained source"));
+                    let status = tree.resolve_widget(&nodes.status).expect("retained demo status Label");
                     let request = PresentationRequest {
                         cause: self.presentation_cause,
                         composition: PresentationComposition::Exchange(ExchangeRecipe {
-                            replacement: source(nodes.target),
-                            displaced:   [nodes.status, nodes.help[0], nodes.help[1]].map(source).to_vec(),
+                            replacement: source(target),
+                            displaced:   [status, nodes.help[0], nodes.help[1]].map(source).to_vec(),
                             axis:        PresentationAxis::Vertical,
                         }),
                         duration_secs: 0.36,
@@ -357,66 +368,56 @@ impl Screen for AppearanceDemo {
                             tracing::warn!(?reason, "Exchange settled to canonical appearance")
                         }
                     }
-                    let button = tree
-                        .node_mut(nodes.target)
-                        .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Button>())
-                        .expect("the retained demo target remains an ordinary Button");
-                    if self.product_active {
-                        button.use_default_appearance();
-                    } else {
-                        button
-                            .set_appearance(self.product_style.clone(), None)
-                            .expect("the fixed solid demo style must remain admitted");
-                    }
+                    tree.update_widget(&nodes.target, |button, _| {
+                        if self.product_active {
+                            button.use_default_appearance();
+                        } else {
+                            button
+                                .set_appearance(self.product_style.clone(), None)
+                                .expect("the fixed solid demo style must remain admitted");
+                        }
+                    })
+                    .expect("retained demo target Button");
                     self.product_active = !self.product_active;
                 }
                 Action::ActivateTarget => self.activations += 1,
-                Action::AddItem => {
-                    self.items += 1;
-                    toolbar_changed = true;
-                }
-                Action::Refresh => {
-                    self.refreshes += 1;
-                    toolbar_changed = true;
-                }
-                Action::ToggleFilters => {
-                    self.filters_active = !self.filters_active;
-                    toolbar_changed = true;
-                }
+                Action::AddItem => self.items += 1,
+                Action::Refresh => self.refreshes += 1,
+                Action::ToggleFilters => self.filters_active = !self.filters_active,
                 Action::RemoveItem => {
                     if self.items > 0 {
                         self.items -= 1;
-                        toolbar_changed = true;
                     }
                 }
             }
-            changed = true;
         }
-        if changed {
-            let status = self.status(nodes.target_id);
-            let label = tree
-                .node_mut(nodes.status)
-                .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Label>())
-                .expect("the retained demo status remains a Label");
-            if label.text != status {
-                label.set_text(status);
-                tree.mark_layout_dirty(nodes.status);
-            }
+
+        if (self.product_active, self.activations) != previous_target {
+            tree.set_label_text(&nodes.status, self.status(nodes.target_id))
+                .expect("retained demo status Label");
         }
-        if toolbar_changed {
+
+        if (self.items, self.filters_active, self.refreshes) != previous_toolbar {
             let toolbar = self.toolbar.as_ref().expect("toolbar mounts with demo nodes");
-            tree.update_widget(&toolbar.filters, |button, _| {
-                button.set_toolbar_chrome(
-                    ToolbarButtonTone::Neutral,
-                    Some(ProductSelectionFact {
-                        owner:    TOOLBAR_MODE_OWNER,
-                        selected: self.filters_active,
-                    }),
-                );
-            })
-            .expect("retained mode Button");
-            tree.request_widget_enabled_handle(&toolbar.remove, self.items > 0)
-                .expect("ordinary remove availability");
+            let (previous_items, previous_filters_active, _) = previous_toolbar;
+            if self.filters_active != previous_filters_active {
+                tree.update_widget(&toolbar.filters, |button, _| {
+                    button.set_toolbar_chrome(
+                        ToolbarButtonTone::Neutral,
+                        Some(ProductSelectionFact {
+                            owner:    TOOLBAR_MODE_OWNER,
+                            selected: self.filters_active,
+                        }),
+                    );
+                })
+                .expect("retained mode Button");
+            }
+
+            if (self.items > 0) != (previous_items > 0) {
+                tree.request_widget_enabled_handle(&toolbar.remove, self.items > 0)
+                    .expect("ordinary remove availability");
+            }
+
             tree.set_label_text(&toolbar.summary, self.toolbar_summary()).expect("retained toolbar summary");
         }
     }
@@ -426,14 +427,18 @@ fn add_label(tree: &mut WidgetTree, parent: NodeId, text: impl Into<String>, ord
     tree.add_child(parent, Box::new(Label::new(text)), None, order)
 }
 
+fn add_text(tree: &mut WidgetTree, parent: NodeId, text: &str, size: f32, order: i16) -> NodeId {
+    tree.add_child(parent, Box::new(TextBlock::new(text).with_size(size)), None, order)
+}
+
 fn column(tree: &mut WidgetTree, parent: NodeId, order: i16) -> NodeId {
-    let node = tree.add_child(parent, Box::new(Flex::column().with_spacing(12.0)), None, order);
+    let node = tree.add_child(parent, Box::new(Flex::column().with_spacing(6.0)), None, order);
     tree.set_flex(
         node,
         FlexParams {
             grow:   0.0,
-            shrink: 0.0,
-            basis:  340.0,
+            shrink: 1.0,
+            basis:  248.0,
         },
     );
     node
