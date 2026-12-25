@@ -1,5 +1,8 @@
-//! HAL-424 bounded investigation. The actual App attachment owns the chrome
-//! occurrence; its persistent roots remain ordinary children of ScreenHost.
+//! HAL424 bounded investigation declarations for ordinary retained window chrome.
+//!
+//! The actual App attachment owns each chrome occurrence. Persistent slot roots
+//! remain ordinary ScreenHost children; declaration construction does not admit a
+//! platform operation or adopt the investigation for production.
 use super::{AppRoot, semantic_actions::SemanticActions};
 use crate::{
     core::{
@@ -12,34 +15,47 @@ use crate::{
 };
 use std::{collections::VecDeque, fmt, rc::Rc};
 
+// Cloning a declaration shares this callback; each construction receives its own context.
 type ChromeFactory = dyn for<'a> Fn(&mut WindowChromeContext<'a>) -> Result<(), WindowChromeError>;
 
-/// Explicit creation declaration. Clones of a factory share its declaration
-/// identity, even when used for separate admitted window lifetimes.
+/// Creation-time decoration declaration for the bounded HAL424 investigation.
+/// `Native` is the default. Cloned custom declarations share callback identity;
+/// constructing a declaration neither runs the factory nor admits a native window.
 #[derive(Clone, Default)]
 pub enum WindowChrome {
+    /// Uses the existing native decoration path; no retained chrome factory is supplied.
     #[default]
     Native,
+
+    /// Shares an owned construction callback through `Rc`. Current creation admission
+    /// accepts custom chrome only on macOS; this declaration is not production adoption.
     Custom(Rc<ChromeFactory>),
 }
 
 impl WindowChrome {
+    /// Stores a `'static` construction callback in a shared declaration.
+    /// The callback itself need not implement `Clone`; cloning `WindowChrome` shares its
+    /// `Rc` identity. The callback runs only through the actual window-construction owner.
     pub fn custom(factory: impl for<'a> Fn(&mut WindowChromeContext<'a>) -> Result<(), WindowChromeError> + 'static) -> Self {
         Self::Custom(Rc::new(factory))
     }
 
+    /// Reports the declaration variant without checking runtime support or invoking its factory.
     pub fn is_custom(&self) -> bool {
         matches!(self, Self::Custom(_))
     }
 }
 
 impl fmt::Debug for WindowChrome {
+    /// Formats only `WindowChrome::Native` or `WindowChrome::Custom`, without exposing the callback.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(if self.is_custom() { "WindowChrome::Custom" } else { "WindowChrome::Native" })
     }
 }
 
 impl PartialEq for WindowChrome {
+    /// Compares native declarations as equal and custom declarations by shared `Rc` identity.
+    /// It does not compare callback contents or independently constructed factories.
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Native, Self::Native) => true,
@@ -48,22 +64,37 @@ impl PartialEq for WindowChrome {
         }
     }
 }
+
 impl Eq for WindowChrome {}
 
-/// Progression is independent of the decoration declaration.
+/// Creation-time progression choice, independent of the decoration declaration.
+/// Managed progression belongs to the bounded HAL424 investigation. Storing this value
+/// neither starts an interaction nor establishes backend support.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WindowGeometry {
+    /// Keeps geometry progression with the existing native path; this is the default.
     #[default]
     Native,
+
+    /// Requests App-managed geometry progression where current creation admission permits it.
+    /// The present configuration gate requires custom chrome on macOS; there is no silent fallback.
     Managed,
 }
 
-/// The four named ordinary retained strip allocations of one ScreenHost.
+/// A named retained strip allocation of one actual ScreenHost.
+/// The host's ordinary layout owns each strip and the remaining content rectangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowChromeSlot {
+    /// The top chrome strip.
     Top,
+
+    /// The bottom chrome strip.
     Bottom,
+
+    /// The left chrome strip within the height remaining after top/bottom allocation.
     Left,
+
+    /// The right chrome strip within the height remaining after top/bottom allocation.
     Right,
 }
 
@@ -73,39 +104,84 @@ impl WindowChromeSlot {
     }
 }
 
+/// A typed window-operation intent enrolled on an ordinary chrome Button.
+/// The existing App settlement and native owners admit its effect; this value contains
+/// no destination identity and does not prove a native state change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowCommand {
+    /// Requests the owning window's existing close path: primary App exit or retained-secondary close policy.
     Close,
+
+    /// Requests native minimization through the owning App's command settlement.
     Minimize,
+
+    /// Requests native maximization, subject to current geometry-operation admission.
     Maximize,
+
+    /// Requests native restoration from minimized/maximized state, separate from fullscreen selection.
     Restore,
+
+    /// Requests the supplied fullscreen state; native observation remains distinct from this intent.
     SetFullscreen(bool),
 }
 
+/// The edge or corner offered by an explicit retained resize region.
+/// Actual admission, geometry arithmetic and native effects remain with the existing App/domain/platform owners.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowResizeDirection {
+    /// The left edge.
     Left,
+
+    /// The right edge.
     Right,
+
+    /// The top edge.
     Top,
+
+    /// The bottom edge.
     Bottom,
+
+    /// The top-left corner.
     TopLeft,
+
+    /// The top-right corner.
     TopRight,
+
+    /// The bottom-left corner.
     BottomLeft,
+
+    /// The bottom-right corner.
     BottomRight,
 }
 
+/// A chrome construction, configuration or exact-control binding refusal.
+/// It reports the refusing boundary without promising rollback of arbitrary factory effects.
 #[derive(Debug)]
 pub enum WindowChromeError {
+    /// The actual chrome attachment/configuration is not admitted by the current runtime path.
     UnsupportedRuntime,
+
+    /// The actual persistent host or its current concrete mount is unavailable.
     HostUnavailable,
+
+    /// The construction context has already assigned the requested named slot.
     SlotOccupied(WindowChromeSlot),
+
+    /// An ordinary recipe-mount operation was refused.
     Mount(MountError),
+
+    /// Checked access to an original host or control mount was refused.
     Access(WidgetAccessError),
+
+    /// The control is not within a current declared slot root attached directly to this host.
     NotChromeMember,
+
+    /// The Button already has a competing callback, component binding or window-command binding.
     CommandAlreadyBound,
 }
 
 impl fmt::Display for WindowChromeError {
+    /// Formats wrapped mount/access refusals with their chrome prefix, or the remaining admission category.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Mount(error) => write!(f, "chrome recipe mount: {error}"),
@@ -116,6 +192,7 @@ impl fmt::Display for WindowChromeError {
 }
 
 impl std::error::Error for WindowChromeError {
+    /// Borrows the wrapped mount/access error, or returns `None` for direct chrome refusals.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Mount(error) => Some(error),
@@ -124,26 +201,31 @@ impl std::error::Error for WindowChromeError {
         }
     }
 }
+
 impl From<MountError> for WindowChromeError {
+    /// Wraps an ordinary mount refusal as `Mount`, without retrying installation.
     fn from(error: MountError) -> Self {
         Self::Mount(error)
     }
 }
+
 impl From<WidgetAccessError> for WindowChromeError {
+    /// Wraps a checked widget-access refusal as `Access`, without changing the target.
     fn from(error: WidgetAccessError) -> Self {
         Self::Access(error)
     }
 }
 
+// This is the current configuration gate, separate from declaration storage and runtime admission.
 pub(super) fn configuration_supported(chrome: &WindowChrome, geometry: WindowGeometry) -> bool {
     if chrome.is_custom() { cfg!(target_os = "macos") } else { geometry == WindowGeometry::Native }
 }
 
 pub(crate) type ChromeRoots = [Option<WidgetMountToken>; 4];
 
-/// Construction-only access to the actual persistent host. The factory can
-/// mount recipes and bind their concrete Buttons, with no Screen, App or OS
-/// mutation capability. Typed recipe results have their usual lifetimes.
+/// Construction-only access to the actual persistent host's chrome slots.
+/// Mounts ordinary recipes and binds their concrete Buttons; the context exposes no
+/// Screen, App or native-window mutation capability. Typed outputs keep their ordinary lifetimes.
 pub struct WindowChromeContext<'a> {
     tree:     &'a mut WidgetTree,
     host:     NodeId,
@@ -160,6 +242,18 @@ struct CommandBinding {
 }
 
 impl WindowChromeContext<'_> {
+    /// Mounts one recipe as the named slot's new direct root and returns its exact output.
+    /// An occupied slot is refused before ordinary phase/parent mount admission. Successful
+    /// installation records the concrete root identity; it does not create another tree.
+    ///
+    /// # Errors
+    ///
+    /// Returns `SlotOccupied` for an assigned slot, otherwise the ordinary mount refusal.
+    ///
+    /// # Panics
+    ///
+    /// The recipe must add exactly one direct host child. A different root count or a missing
+    /// concrete root after successful installation violates the existing construction invariant.
     pub fn mount<R: Mount>(&mut self, slot: WindowChromeSlot, recipe: R) -> Result<R::Output, WindowChromeError> {
         if self.slots[slot.index()].is_some() {
             return Err(WindowChromeError::SlotOccupied(slot));
@@ -176,10 +270,19 @@ impl WindowChromeContext<'_> {
         Ok(output)
     }
 
-    /// Enroll the exact ordinary mounted Button in the existing activation
-    /// channel. A pre-existing callback, component binding or command refuses.
+    /// Enrolls the exact ordinary Button in the existing deferred window-command channel.
+    /// Checks original-mount access, then membership under a current declared slot root
+    /// whose direct parent is this host. Binding invokes no action or native operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns checked `Access`, then `NotChromeMember` for an unrelated mount, or
+    /// `CommandAlreadyBound` when an existing callback/component/command competes.
+    /// The existing App owner still qualifies later activations and their window effect.
     pub fn bind_command(&mut self, control: &WidgetHandle<Button>, command: WindowCommand) -> Result<(), WindowChromeError> {
         let node = self.tree.resolve_widget_for_mutation(control)?;
+
+        // Only current slot roots attached to this actual host can supply membership.
         let belongs = self.slots.iter().flatten().any(|slot| {
             current_node(self.tree, slot).is_some_and(|root| self.tree.parent(root) == Some(self.host) && self.tree.is_descendant_or_same(node, root))
         });

@@ -1,7 +1,9 @@
-//! HAL-411: App-owned retained-window requests and composition lifetimes.
+//! HAL411 App-owned retained-window requests and composition lifetimes.
 //!
-//! Receipts describe progress; the existing LifecycleRegistry decides whether
-//! an operation is admitted. No OS, Widget or renderer resource lives in a handle.
+//! Opening validates the current origin before transferring a Screen to deferred
+//! window work. Receipts describe progress; the existing lifecycle owner admits
+//! operations. Handles own no widget, native-window or renderer resource. Optional
+//! chrome/geometry declarations retain their bounded HAL424 investigation scope.
 
 use super::*;
 use crate::core::event::{InteractionDomainId, Modifiers};
@@ -11,19 +13,22 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-/// Initial native client size in OS-logical units (HAL-024).
+/// Creation options with a requested title and initial OS-logical client extent (HAL024).
+/// Construction stores raw dimensions; opening validates them. Chrome and progression
+/// declarations remain independent, with native defaults and no extra DPI policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowOptions {
-    pub(super) title:  String,
-    pub(super) width:  u32,
-    pub(super) height: u32,
-    pub(super) chrome: WindowChrome,
+    pub(super) title:    String,
+    pub(super) width:    u32,
+    pub(super) height:   u32,
+    pub(super) chrome:   WindowChrome,
     pub(super) geometry: WindowGeometry,
 }
 
 impl WindowOptions {
-    /// Configure an initial OS-logical client size. Zero dimensions are refused
-    /// by `open_window` before identity allocation or ownership transfer.
+    /// Stores `title` and the supplied client `width`/`height`, defaulting both chrome and geometry to `Native`.
+    /// Zero dimensions are stored here and refused by opening after runtime/origin checks;
+    /// this constructor opens no window or Screen lifecycle.
     pub fn new(title: impl Into<String>, width: u32, height: u32) -> Self {
         Self {
             title: title.into(),
@@ -34,29 +39,46 @@ impl WindowOptions {
         }
     }
 
+    /// Replaces the creation-time decoration declaration without invoking its factory.
+    /// Geometry remains unchanged. Custom chrome is a bounded HAL424 investigation setting;
+    /// the actual creation path checks current runtime/configuration support.
     pub fn with_window_chrome(mut self, chrome: WindowChrome) -> Self {
         self.chrome = chrome;
         self
     }
 
+    /// Replaces the independent creation-time progression declaration; no interaction starts here.
+    /// The current configuration gate admits `Managed` only with custom chrome on macOS.
+    /// This bounded HAL424 setting does not establish production or platform qualification.
     pub fn with_window_geometry(mut self, geometry: WindowGeometry) -> Self {
         self.geometry = geometry;
         self
     }
 }
 
+/// An immediate opening refusal before identity allocation, queue transfer or native acquisition.
+/// The existing validator checks runtime/configuration, binding, parent, size and checked identity in that order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// Immediate request-admission refusal; no native resource was acquired.
 pub enum WindowOpenErrorKind {
+    /// The current runtime or requested chrome/geometry configuration does not admit retained opening.
     UnsupportedRuntime,
+
+    /// The ScreenContext has no explicit originating attachment binding.
     UnboundContext,
+
+    /// The bound origin belongs to another App lifetime or is no longer lifecycle-Alive.
     ParentUnavailable,
+
+    /// At least one requested client dimension is zero.
     InvalidSize,
+
+    /// The checked runtime WindowId allocator cannot advance; identities are not wrapped or reused.
     IdentityExhausted,
 }
 
-/// An immediate refusal preserves the supplied Screen, including a boxed
-/// Screen's exact object identity. Formatting does not require `S: Debug`.
+/// An immediate refusal preserving the original options and owned Screen value.
+/// For a boxed Screen the exact Box/object is retained. Diagnostics do not require
+/// `S: Debug`; asynchronous failures instead belong to the handle's progress receipt.
 pub struct WindowOpenError<S> {
     kind:    WindowOpenErrorKind,
     options: WindowOptions,
@@ -64,17 +86,19 @@ pub struct WindowOpenError<S> {
 }
 
 impl<S> WindowOpenError<S> {
-    /// The immediate refusal category.
+    /// Copies the immediate refusal category without consuming the preserved Screen.
     pub fn kind(&self) -> WindowOpenErrorKind {
         self.kind
     }
-    /// Recover the supplied options and the exact owned Screen value.
+
+    /// Consumes the error and returns the original options and exact owned Screen value.
     pub fn into_parts(self) -> (WindowOptions, S) {
         (self.options, self.screen)
     }
 }
 
 impl<S> fmt::Debug for WindowOpenError<S> {
+    /// Formats the kind and options as a non-exhaustive diagnostic, without inspecting the Screen or requiring `S: Debug`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WindowOpenError")
             .field("kind", &self.kind)
@@ -84,6 +108,7 @@ impl<S> fmt::Debug for WindowOpenError<S> {
 }
 
 impl<S> fmt::Display for WindowOpenError<S> {
+    /// Formats the fixed opening-refusal prefix and kind, without formatting the Screen.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "cannot open retained window: {:?}", self.kind)
     }
@@ -91,63 +116,98 @@ impl<S> fmt::Display for WindowOpenError<S> {
 
 impl<S> std::error::Error for WindowOpenError<S> {}
 
+/// A checked secondary-window close-request refusal, separate from later close-policy outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// Refusal of a checked asynchronous secondary-window close request.
 pub enum WindowAccessError {
+    /// The handle belongs to a different App lifetime.
     WrongApp,
+
+    /// The target is neither lifecycle-Alive/Closing nor an accepted queued opening.
     Retired,
+
+    /// This secondary-close operation was given the primary identity; App exit keeps its existing owner.
     PrimaryWindow,
 }
 
 impl fmt::Display for WindowAccessError {
+    /// Formats the fixed window-access prefix and refusal category.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "window access: {self:?}")
     }
 }
+
 impl std::error::Error for WindowAccessError {}
 
+/// An owned snapshot of attachment progress, not lifecycle admission or presentation authority.
+/// The actual lifecycle/resource owners publish it; a previously read value cannot admit a later operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-/// Owned progress, separate from actual lifecycle authority and presentation.
 pub enum WindowViewStatus {
-    /// Accepted request; no mount or output is certified.
+    /// The opening request was accepted; no mount, native window or output is certified.
     Queued,
-    /// Host, Screen and lifecycle admitted; target startup may still be pending.
+
+    /// Host, Screen and lifecycle were admitted; content startup or first usable output may still be pending.
     Mounted,
-    /// Cleanup is incomplete; its resources and stage remain owned.
-    Closing { failure: Option<WindowViewFailure> },
-    /// Normal retirement, including physical resource release, completed.
+
+    /// Cleanup remains incomplete and its resources/stage remain with their current owners.
+    Closing {
+        /// The optional original failure retained while cleanup is incomplete; `None` denotes no recorded failure.
+        failure: Option<WindowViewFailure>,
+    },
+
+    /// Normal retirement, including the required physical resource release, was reported complete.
     Closed,
-    /// A failed request/attachment whose required cleanup completed.
+
+    /// Opening/attachment failed and its required cleanup was reported complete.
     Failed(WindowViewFailure),
 }
 
+/// A typed asynchronous failure with the concrete owner's diagnostic.
+/// Its public data describes failure; it is not permission to retry against a successor.
 #[derive(Clone, Debug, PartialEq, Eq)]
-/// Typed asynchronous failure and its concrete owner diagnostic.
 pub struct WindowViewFailure {
-    pub kind:    WindowViewFailureKind,
+    /// The owner boundary that reported the failure.
+    pub kind: WindowViewFailureKind,
+
+    /// The concrete owner's diagnostic message, not a lifecycle or operation capability.
     pub message: String,
 }
 
+/// The owner boundary reporting creation, startup or retirement failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// The existing owner that refused creation, startup or retirement.
 pub enum WindowViewFailureKind {
+    /// The originating attachment retired before the new attachment could be admitted.
     ParentRetired,
+
+    /// The native platform-window creation owner failed.
     PlatformCreation,
+
+    /// The render-target creation owner failed.
     RenderTargetCreation,
+
+    /// The actual retained attachment could not be admitted.
     AttachmentAdmission,
+
+    /// The retained content startup owner failed.
     ContentStartup,
+
+    /// A required retirement/cleanup owner failed; incomplete cleanup remains represented by `Closing`.
     Teardown,
 }
 
+/// The active retained-secondary base Screen's ordinary native-close policy decision.
+/// It neither changes primary App-exit policy nor infers whether a draft is dirty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// The active secondary base Screen's ordinary native-close decision.
 pub enum WindowCloseDecision {
+    /// Allows the existing owner to begin ordered retirement; this value is not completed destruction.
     Close,
+
+    /// Refuses this close attempt while keeping the view; a later explicit request may be considered again.
     KeepOpen,
 }
 
-/// Opaque App-qualified identity and owned progress receipt. Dropping this
-/// value does not close a window; status is not presentation evidence.
+/// An opaque App-qualified identity and shared progress receipt, with no widget, OS or renderer ownership.
+/// Clones retain the same identity/receipt. Dropping a handle does not close the window;
+/// an old receipt never targets a later window with an equal title or application subject.
 #[derive(Clone)]
 pub struct WindowViewHandle {
     app:     Rc<()>,
@@ -156,18 +216,20 @@ pub struct WindowViewHandle {
 }
 
 impl WindowViewHandle {
-    /// The nonreused runtime WindowId of this App-qualified view.
+    /// Copies this App-qualified view's nonreused runtime WindowId; the number alone is not operation admission.
     pub fn window_id(&self) -> WindowId {
         self.id
     }
-    /// Read an owned receipt. Mounted does not imply a rendered frame; dropping
-    /// the handle does not close the view or transfer its native resources.
+
+    /// Clones the current owned progress snapshot without consulting lifecycle admission or requesting work.
+    /// `Mounted` does not prove startup readiness or rendered output, and a retained receipt keeps no native resources alive.
     pub fn status(&self) -> WindowViewStatus {
         self.receipt.borrow().clone()
     }
 }
 
 impl fmt::Debug for WindowViewHandle {
+    /// Formats the window ID and an owned current status snapshot as a non-exhaustive diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WindowViewHandle")
             .field("window", &self.id)
@@ -175,13 +237,18 @@ impl fmt::Debug for WindowViewHandle {
             .finish_non_exhaustive()
     }
 }
+
 impl PartialEq for WindowViewHandle {
+    /// Compares App lifetime identity and WindowId, independent of the receipt's current status.
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.app, &other.app) && self.id == other.id
     }
 }
+
 impl Eq for WindowViewHandle {}
+
 impl Hash for WindowViewHandle {
+    /// Hashes App lifetime identity and WindowId, matching equality without hashing receipt contents.
     fn hash<H: Hasher>(&self, state: &mut H) {
         Rc::as_ptr(&self.app).hash(state);
         self.id.hash(state);
@@ -474,8 +541,17 @@ impl WindowViews {
 }
 
 impl ScreenContext<'_> {
-    /// Queue a retained native Screen. Refusal returns the original value;
-    /// success acknowledges a request, not OS creation or presentation.
+    /// Queues an ordinary retained Screen for a new native view under HAL411.
+    /// Immediate validation precedes boxing/queue transfer: runtime/configuration support,
+    /// explicit binding, live matching-App origin, nonzero size, then checked identity.
+    /// On success ownership transfers to the queued request and existing window work is woken;
+    /// no OS creation, Screen callback or tree mount occurs synchronously here.
+    ///
+    /// # Errors
+    ///
+    /// Returns the original options and exact Screen value on immediate refusal. Later
+    /// creation/startup/cleanup outcomes are reported through the returned handle; `Ok`
+    /// acknowledges a request, not a mounted or presented window.
     pub fn open_window<S: Screen + 'static>(&mut self, options: WindowOptions, screen: S) -> Result<WindowViewHandle, WindowOpenError<S>> {
         let id = match self.validate_window_request(&options) {
             Ok(id) => id,
@@ -483,14 +559,20 @@ impl ScreenContext<'_> {
                 return Err(WindowOpenError { kind, options, screen });
             }
         };
+
         Ok(self.enqueue_window(id, options, Box::new(screen)))
     }
 
-    /// Type-erased counterpart of `open_window`, using the same admission path.
-    /// The original box is returned unchanged on immediate refusal.
+    /// Queues an existing `Box<dyn Screen>` through the same admission path as [`Self::open_window`].
+    /// Immediate refusal returns the exact original Box/object and options, without a forwarding wrapper.
+    /// Call from an explicitly bound native Screen context; WASM/UI-worker contexts refuse.
+    /// Success transfers the Box to the engine-owned queue and acknowledges no synchronous
+    /// native creation, lifecycle callback or presentation.
     ///
-    /// This current-source API is not in published `0.274.0-beta`. Call it from
-    /// a bound native Screen callback; WASM/UI-worker contexts refuse explicitly.
+    /// # Errors
+    ///
+    /// Runtime/configuration, binding/origin, size and checked-identity refusals preserve
+    /// the original Box. Asynchronous outcomes remain in the returned progress receipt.
     ///
     /// ```no_run
     /// use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext,
@@ -520,6 +602,7 @@ impl ScreenContext<'_> {
                 return Err(WindowOpenError { kind, options, screen });
             }
         };
+
         Ok(self.enqueue_window(id, options, screen))
     }
 
@@ -528,22 +611,27 @@ impl ScreenContext<'_> {
         if !views.native || !super::window_chrome::configuration_supported(&options.chrome, options.geometry) {
             return Err(WindowOpenErrorKind::UnsupportedRuntime);
         }
+
         let binding = self.window_binding.as_ref().ok_or(WindowOpenErrorKind::UnboundContext)?;
         if !Rc::ptr_eq(&binding.handle.app, &views.app) || !views.lifecycle.borrow().is_window_alive(binding.handle.id) {
             return Err(WindowOpenErrorKind::ParentUnavailable);
         }
+
         if options.width == 0 || options.height == 0 {
             return Err(WindowOpenErrorKind::InvalidSize);
         }
+
         let next = self.app.next_runtime_window_id.checked_add(1).ok_or(WindowOpenErrorKind::IdentityExhausted)?;
         let id = WindowId(self.app.next_runtime_window_id);
         self.app.next_runtime_window_id = next;
+
         Ok(id)
     }
 
     fn enqueue_window(&mut self, id: WindowId, options: WindowOptions, screen: Box<dyn Screen>) -> WindowViewHandle {
         let origin = self.window_binding.clone().expect("validated window origin");
         let handle = self.app.window_views.receipt(id, WindowViewStatus::Queued);
+
         self.app.window_views.opens.push_back(WindowOpenRequest {
             handle: handle.clone(),
             options,
@@ -551,37 +639,53 @@ impl ScreenContext<'_> {
             origin,
         });
         self.app.wake_window_work();
+
         handle
     }
 
-    /// The explicitly bound runtime attachment; never inferred from OS focus.
+    /// Clones the context's explicit attachment binding, or returns `None` when unbound.
+    /// It neither discovers a window from OS focus nor freshly checks the binding's lifecycle.
     pub fn window(&self) -> Option<WindowViewHandle> {
         self.window_binding.as_ref().map(|binding| binding.handle.clone())
     }
 
-    /// Request a secondary's own close policy and ordered retirement. Repeats
-    /// coalesce; this does not synchronously close or bypass a dirty-draft veto.
+    /// Requests a retained secondary's existing close policy and ordered retirement.
+    /// Foreign-App and primary handles refuse first. Already-Closing targets return `Ok`;
+    /// otherwise the target must be lifecycle-Alive or still queued for opening. Repeated
+    /// pending requests coalesce and only a newly inserted request wakes window work.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WrongApp`, `PrimaryWindow` or `Retired` in that admission order.
+    /// `Ok` is asynchronous intent, not the policy result or completed destruction: it does
+    /// not bypass a live draft veto, and queued cancellation need not mount the Screen.
     pub fn request_window_close(&mut self, window: &WindowViewHandle) -> Result<(), WindowAccessError> {
         let views = &mut self.app.window_views;
         if !Rc::ptr_eq(&window.app, &views.app) {
             return Err(WindowAccessError::WrongApp);
         }
+
         if window.id == WindowId::PRIMARY {
             return Err(WindowAccessError::PrimaryWindow);
         }
+
         let state = views.lifecycle.borrow().window_state(window.id);
         if state == Some(crate::core::lifecycle::LifecycleState::Closing) {
             return Ok(());
         }
+
         if !matches!(state, Some(crate::core::lifecycle::LifecycleState::Alive)) && !views.opens.iter().any(|request| request.handle == *window) {
             return Err(WindowAccessError::Retired);
         }
+
         if views.closes.insert(window.id) {
             self.app.wake_window_work();
         }
+
         Ok(())
     }
 
+    // Preserve the explicit destination; only unbound compatibility calls use the legacy App queue.
     pub(super) fn queue_local_navigation(&mut self, command: NavCommand) {
         if let Some(binding) = self.window_binding.clone() {
             self.queue_window_command(WindowLocalCommand::Navigate(binding, command));
@@ -594,11 +698,12 @@ impl ScreenContext<'_> {
         let binding = match &command {
             WindowLocalCommand::Navigate(binding, _) | WindowLocalCommand::Rebuild(binding, _) => binding,
         };
+
+        // A cleanup callback still runs, but cannot publish fresh owned work
+        // after its attachment has entered Closing. Refusal drops its payload.
         if Rc::ptr_eq(&binding.handle.app, &self.app.window_views.app) && self.app.window_views.lifecycle.borrow().is_window_alive(binding.handle.id) {
             self.app.window_views.commands.push_back(command);
         }
-        // A cleanup callback still runs, but cannot publish fresh owned work
-        // after its attachment has entered Closing. Refusal drops its payload.
     }
 }
 
