@@ -3357,9 +3357,9 @@ impl FrostedGlassAppearance {
 }
 
 /// Scene-agnostic boundary through which widgets emit paint values and local geometry.
-/// The ordinary scene builder implements this interface. Layout, input and resource
-/// ownership remain with their existing owners; sink acceptance does not establish
-/// final presentation.
+/// The ordinary scene builder implements this interface. Layout, input, GPU resources
+/// and final presentation retain their existing owners; emitting paint transfers none
+/// of those authorities.
 ///
 /// Required primitives are implemented by each sink. Optional methods document their
 /// default fallback, typed refusal or panic, so consumers must not infer support merely
