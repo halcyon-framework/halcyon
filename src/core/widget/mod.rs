@@ -3559,50 +3559,55 @@ impl<'a> CompositeChoiceOwnerHandle<'a> {
     }
 }
 
-/// Core widget trait - all UI components implement this
+/// Object-safe protocol for tree-owned widgets and containers.
+/// Implement the required layout, paint and internal-ID methods, plus the explicit
+/// [`WidgetDowncast`] prerequisite. Optional hooks declare the documented role or
+/// conservative default; they do not automatically opt a widget into every capability.
 ///
-/// Widgets also explicitly implement the publicly re-exported `WidgetDowncast`
-/// support trait. Both `as_any` and `as_any_mut` return `self`; there is no
-/// automatic blanket implementation of this prerequisite.
+/// `WidgetTree` owns mounts and phase dispatch. Layout, input, availability, actions,
+/// animation and resource lifetimes retain their existing owners. Use the supplied
+/// context capabilities and report actual effects; a layout result, request or paint
+/// contribution is not evidence of final presentation.
 pub trait Widget: Any + sealed::WidgetDowncast {
-    /// HAL-425A: opt this concrete mount into ordinary enabled-only settlement.
-    ///
-    /// Return the same owned state for the lifetime of the mount. The widget
-    /// reads effective enabledness for its local input, eligibility and paint;
-    /// mounted changes use the existing handle or self availability request.
-    /// Ordinary lifecycle callbacks retire local interaction state before the
-    /// engine publishes disable. Static gesture and hit declarations stay intact.
+    // Availability, discrete activation and managed actions.
+
+    /// Opts this mount into ordinary enabled-state settlement (HAL425A); absent by default.
+    /// Return the same widget-owned state for the mount's lifetime. Read effective enabledness
+    /// for local interaction and paint; mounted changes go through the existing availability
+    /// owner, whose lifecycle retires interaction before publishing disable.
     fn enabled_state(&self) -> Option<&WidgetEnabledState> {
         None
     }
 
-    /// HAL-425B: stable, widget-local ordinary discrete activation state.
+    /// Borrows the stable embedded state used by ordinary discrete activation (HAL425B).
+    /// The default has no participation. This state records the local press; it does not
+    /// replace routing, pointer capture or semantic action ownership.
     fn discrete_activation_state(&self) -> Option<&DiscreteActivationState> {
         None
     }
 
-    /// Exclusive access to the same embedded state for existing owner
-    /// settlement. Participation remains stable for the concrete mount.
+    /// Mutably borrows the same embedded state exposed by the read accessor.
+    /// Participation and object identity remain stable for the concrete mount. The default
+    /// returns `None`; existing activation owners perform settlement through this borrow.
     fn discrete_activation_state_mut(&mut self) -> Option<&mut DiscreteActivationState> {
         None
     }
 
-    /// Reconcile local payload or presentation after owner-driven retirement.
-    /// This notification confers no input or action execution authority.
+    /// Reconciles local payload or presentation after owner-driven activation retirement.
+    /// The default does nothing. Notification grants no input or action-execution authority.
     fn on_discrete_activation_retired(&mut self, _retired: DiscreteActivationRetirement) {}
 
-    /// HAL-425C: explicitly admit this ordinary discrete presentation to the
-    /// existing managed action owner. Supply the stable discrete state and
-    /// existing enabled-state participation, without a competing local
-    /// callback or FormBinder effect for the same activation.
+    /// Declares participation in managed ordinary action presentation (HAL425C).
+    /// The default is `false`. Participants supply stable enabled/discrete state and must
+    /// not run a competing local callback or FormBinder effect for the same activation.
     fn supports_managed_action_presentation(&self) -> bool {
         false
     }
 
-    /// The action owner has installed a changed snapshot in the common state.
-    /// Read the current projection there and report only actual presentation
-    /// dependencies through the ordinary effect collector. This notification
-    /// grants no action execution or tree mutation authority.
+    /// Notifies this presentation after the action owner installs a changed common snapshot.
+    /// Read the current projection from the embedded state and report only actual local
+    /// presentation dependencies through `_effects`. The default does nothing; this is
+    /// neither action execution nor permission to mutate the tree.
     fn on_action_projection_changed(
         &mut self,
         _previous: Option<&crate::runtime::actions::ActionProjection>,
@@ -3610,23 +3615,37 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     ) {
     }
 
-    /// Definitions offered by this concrete component.
+    /// Borrows definitions offered by this concrete component; the default slice is empty.
+    /// Enumeration describes existing operations and must not lazily register definitions
+    /// or execute them.
     fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] {
         &[]
     }
 
+    /// Builds the matching definition's existing unit request, if its signature accepts it.
+    /// The default returns `None` for an unknown ID or a non-unit signature. An override may
+    /// supply an operation-defined default; it must not fabricate missing arguments.
     fn default_action_request(&self, id: crate::runtime::actions::ActionId) -> Option<crate::runtime::actions::ActionRequest> {
         self.action_definitions().iter().find(|definition| definition.id == id)?.unit_request()
     }
 
+    /// Offers a component-default shortcut for the given action; the default is `None`.
+    /// The existing binding owner resolves it with its other scoped inputs. This query
+    /// does not install a separate key handler or establish operation availability.
     fn action_binding(&self, _id: crate::runtime::actions::ActionId) -> Option<crate::runtime::actions::Shortcut> {
         None
     }
 
+    /// Reports this provider's revision to the existing action projection machinery.
+    /// The default remains `0`. Participating owners publish changed command facts through
+    /// their existing action-invalidation boundary; this query performs no mutation.
     fn action_revision(&self) -> u64 {
         0
     }
 
+    /// Observes this provider's claim for a request and optional qualified subject.
+    /// The default is `ActionClaim::Absent`. Evaluation describes availability, marks and
+    /// metadata without executing the operation or acquiring its subject.
     fn evaluate_action(
         &self,
         _request: &crate::runtime::actions::ActionRequest,
@@ -3635,6 +3654,9 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         crate::runtime::actions::ActionClaim::Absent
     }
 
+    /// Executes through the existing action owner's qualified request/subject dispatch.
+    /// Calling this hook does not itself establish admission. The default rejects with
+    /// `ActionRefusal::Absent`; operation effects remain with the actual semantic owner.
     fn execute_action(
         &mut self,
         _cx: &mut EventContext<'_>,
@@ -3645,35 +3667,34 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         ActionOutcome::Rejected(ActionRefusal::Absent)
     }
 
-    /// Closed data-owner bridge for the admitted composite choice path.
+    /// Exposes the data owner for the closed admitted composite-choice role, if present.
+    /// The default is `None`. This bridge does not grant general composite or tree authority.
     fn composite_choice_owner_mut(&mut self) -> Option<CompositeChoiceOwnerHandle<'_>> {
         None
     }
 
-    /// Compute layout given constraints.
-    ///
-    /// SPEC-HAL-086 Stage 2: Returns LayoutResult containing both:
-    /// - `size`: the final rendered size (respects constraints)
-    /// - `content_size`: natural content size (may overflow for scrollables)
-    ///
-    /// For non-scrollable widgets, use `LayoutResult::fit(size)` where content_size == size.
-    /// children: NodeIds of this widget's children from the tree
+    // Layout, paint and Update participation.
+
+    /// Measures and arranges this widget using the supplied constraints and child node IDs.
+    /// Return the allocated `size`, natural `content_size` and any supported scroll output
+    /// in `LayoutResult`; these are layout values, not presented pixels. Non-scrollable
+    /// implementations may use `LayoutResult::fit(size)`. Keep child layout and rectangle
+    /// writes within the existing [`LayoutContext`] traversal and geometry owners.
     fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[crate::core::widget_tree::NodeId]) -> LayoutResult;
 
-    /// Whether a complete Theme change requires this widget's own layout to run.
-    ///
-    /// Return false only when all Theme-dependent layout inputs and cached
-    /// layout-owned state remain valid. This does not suppress existing dirty
-    /// work, changed constraints, child layout or Update-owned invalidation.
-    /// The conservative default admits arbitrary application layout policies.
+    /// Reports whether this widget's own layout must run after a complete Theme change.
+    /// The conservative default is `true`. Return `false` only if all Theme-dependent
+    /// measurement inputs and layout-owned caches remain valid; this does not suppress
+    /// pre-existing dirtiness, changed constraints, child layout or Update invalidation.
     fn theme_change_requires_layout(&self, _previous: &crate::core::theme::Theme, _next: &crate::core::theme::Theme) -> bool {
         true
     }
 
-    /// SPEC-HAL-367: optionally supply current logical metrics before realization.
-    /// A supporting layout invokes `settle` exactly once, consumes its presented Y,
-    /// and returns that same extent as content_size. Declining does no layout work
-    /// and never invokes `settle`; the engine then runs ordinary layout once.
+    /// Optionally supplies current logical content metrics before scroll realization (HAL367).
+    /// A supporting implementation calls `settle` exactly once with the current extent, uses
+    /// its returned presented Y, and returns that same extent as `content_size`.
+    /// Returning `None` does no layout work and never calls `settle`; the default declines
+    /// this path, after which the engine runs ordinary layout once.
     fn layout_scroll_content(
         &mut self,
         cx: &mut LayoutContext,
@@ -3685,252 +3706,211 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
-    /// Paint this widget into the scene graph
-    /// Called after layout, with final rect position
-    /// children: NodeIds of this widget's children from the tree
+    /// Emits this widget's current paint through [`PaintContext`] using the layout-supplied
+    /// rectangle and child node IDs. Painting observes state; it does not acquire layout,
+    /// input, resource or final-presentation authority. Existing traversal scopes still apply.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[crate::core::widget_tree::NodeId]);
 
-    /// Paint overlay elements after children have been painted
-    /// Used for elements that must render on top of children (e.g., scrollbars)
-    ///
-    /// SPEC-HAL-359 §2.5.1 permits an explicit ancestor declaration to divert this
-    /// complete current output into a closed decorative main-affordance channel.
-    /// It is captured once at this widget, with unchanged keys/resources and
-    /// inherited ancestor clip/scroll scopes. Exported output must have no input/
-    /// tooltip sidecars or global-overlay/surface output. Ordinary unexported
-    /// overlays retain their existing placement and semantics.
-    ///
-    /// # Parameters
-    /// - `tree_widget_id`: The tree-managed TreeWidgetId (from alloc_widget_id), NOT self.id().
-    ///   Use this for scene nodes that need to be hit-tested back to the widget tree.
-    ///
-    /// Default implementation does nothing
+    /// Emits optional overlay paint after children; the default does nothing.
+    /// Use the mounted `_tree_widget_id`, not the internal [`Self::id`], for tree identity.
+    /// An admitted ancestor export may divert the complete decorative output to its main
+    /// affordance channel with unchanged keys/resources and inherited clip/scroll scopes.
+    /// Exported output has no input/tooltip sidecars or global-overlay/surface output;
+    /// ordinary unexported overlays keep their existing placement and semantics.
     fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF, _tree_widget_id: TreeWidgetId) {}
 
-    /// Close a widget-local non-modal popup on an outside primary press.
-    ///
-    /// The router calls this only for a mounted owner of an overlay hit
-    /// region. True reports that the popup closed, so the engine retires
-    /// that region and invalidates paint before continuing normal routing.
-    /// This lifecycle notification carries no pointer or capture authority.
+    /// Closes an owner-local nonmodal popup on an admitted outside primary press.
+    /// The router calls this for a mounted overlay-hit owner. `true` reports an actual close
+    /// so the engine can retire its region and invalidate paint before continuing routing.
+    /// The default is `false`; notification supplies no pointer or capture authority.
     fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
         false
     }
 
-    /// Per-frame update for time-based state changes.
-    ///
-    /// Called once per frame, before layout. Use for:
-    /// - Scroll animation/auto-scroll
-    /// - Time-based state transitions
-    /// - Any mutation that depends on frame timing
-    ///
-    /// # Parameters
-    /// - `dt`: Frame delta time in seconds (real time since last frame)
-    ///
-    /// Default implementation does nothing.
+    /// Updates owner-local state at the existing Update traversal boundary.
+    /// `_dt` is the supplied delta in seconds; engine scheduling determines visits, not an
+    /// unconditional once-per-frame promise. Report actual presentation changes through
+    /// [`UpdateContext`]. The default does nothing.
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {}
 
-    /// SPEC-HAL-354: Whether this widget needs update-phase ticks without
-    /// implying that its visual projection changes every frame.
-    ///
-    /// Use this for synchronized data-channel polling and asynchronous work
-    /// completion. The widget must call `UpdateContext::invalidate_paint()` or
-    /// `UpdateContext::invalidate_layout()` when a consumed result changes its
-    /// visible projection.
+    /// Reports demand for Update ticks without implying paint changes on every tick.
+    /// The default is `false`. Polling/completion consumers report actual changed projection
+    /// through `UpdateContext` invalidation; demand alone is not unconditional repaint.
     fn needs_update(&self) -> bool {
         false
     }
 
-    /// Handle an input event with phase-aware routing
-    /// Return true if event was handled and should stop propagation
-    /// Use cx to request pointer capture or keyboard focus
+    /// Handles an event in the supplied routing phase; the default returns `false`.
+    /// Return `true` when this dispatch handled the event. The existing router owns
+    /// propagation, and context capture/focus requests remain subject to its admission.
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let _ = (cx, event, phase);
         false
     }
 
-    /// Get widget's internal ID (for widget-internal bookkeeping only)
-    /// SPEC-HAL-087: Returns WidgetInternalId, NOT TreeWidgetId
+    /// Returns the widget's internal bookkeeping identity.
+    /// This is a `WidgetInternalId`, not a mounted `TreeWidgetId` or a tree node ID.
     fn id(&self) -> WidgetInternalId;
 
-    /// Whether this widget should participate in hit-testing
-    /// Widgets like Label that are purely visual should return false
-    /// so clicks pass through to their parent (e.g., Button)
+    /// Declares ordinary hit-test participation; the default is `true`.
+    /// A purely visual child may return `false` so its parent remains the target. This
+    /// declaration does not override availability, clipping or the actual input owner.
     fn hit_testable(&self) -> bool {
         true
     }
 
-    /// Debug: Return widget type name for diagnostic logging
+    /// Returns a diagnostic type label, defaulting to `"Widget"`.
+    /// The label is not a mount identity or dispatch key.
     fn debug_type_name(&self) -> &'static str {
         "Widget"
     }
 
-    /// Return clip bounds if this widget needs its children clipped
-    /// Bounds are relative to the widget's own coordinate space (0,0 = top-left)
-    /// Used by ScrollArea to clip scrolling content to viewport
+    // Clipping, scrolling and logical projections.
+
+    /// Returns an optional child clip in widget-local coordinates, with origin at its top left.
+    /// The default is `None`. Existing traversal applies the clip; the descriptor does
+    /// not replace canonical widget geometry or input authority.
     fn clip_bounds(&self) -> Option<RectF> {
         None
     }
 
-    /// SPEC-R-020 Stage 5: Return rounded corners for clip region if needed
-    /// Returns None for no rounding (fast scissor path)
-    /// Returns Some(RoundedCorners) for GPU-based rounded clipping
-    /// Only called when clip_bounds() returns Some(_)
+    /// Returns optional corner radii for the clip supplied by [`Self::clip_bounds`].
+    /// The default is `None`, and the radii are consulted only when clip bounds exist.
+    /// Actual clipping support and execution remain with the existing scene path.
     fn clip_bounds_rounded(&self) -> Option<RoundedCorners> {
         None
     }
 
-    /// Return scroll offsets if this widget scrolls its children
-    /// Traversal applies these when descending into children
-    /// SPEC-HAL-024: Scroll offsets applied ONLY by traversal, never in layout
+    /// Returns an optional child scroll translation; the default is `None`.
+    /// Traversal applies this projection when descending into children. Do not apply a
+    /// second scroll translation during layout or treat this query as a scroll mutation.
     fn scroll_offset(&self) -> Option<(f32, f32)> {
         None
     }
 
-    /// SPEC-HAL-086 Stage 1: Return reference to scroll container if this widget is scrollable
-    /// Used by compute_absolute_paint_rects() to get scroll offset from unified container
+    /// Borrows this widget's existing canonical scroll container, if any.
+    /// The default is `None`. Traversal/query consumers observe that owner; this accessor
+    /// does not introduce an independent scroll authority.
     fn scroll_container(&self) -> Option<&ScrollContainer> {
         None
     }
 
-    /// SPEC-HAL-086 Stage 1: Return mutable reference to scroll container
-    /// Used for programmatic scroll offset manipulation
+    /// Mutably borrows the same canonical scroll container when supported.
+    /// The default is `None`. Programmatic changes still obey existing scroll admission
+    /// and invalidation; obtaining a borrow does not bypass those owners.
     fn scroll_container_mut(&mut self) -> Option<&mut ScrollContainer> {
         None
     }
 
-    /// SPEC-HAL-078B: Query if this scroll container has pending anchor resolution.
-    ///
-    /// Used by conflict resolution to detect viewport anchor compensation.
-    /// Returns true if this widget is a scroll container with an anchor that
-    /// needs resolution (which will cause offset compensation).
-    ///
-    /// CONFLICT-4: Widgets inside scroll containers with pending anchor resolution
-    /// have their layout transitions denied because anchor preservation has
-    /// higher priority than animation.
+    /// Reports pending anchor compensation to the existing transition-conflict checks.
+    /// The default is `false`. This observation neither resolves the anchor nor starts
+    /// a geometry transition; anchor preservation retains its existing priority.
     fn has_pending_anchor_resolution(&self) -> bool {
         false
     }
 
-    /// Whether this widget wants to receive scroll events
-    /// Used by event routing to bubble scroll events to the right target
+    /// Declares interest in ordinary routed scroll events; the default is `false`.
+    /// The event router uses this during bubbling and still owns target admission.
     fn wants_scroll(&self) -> bool {
         false
     }
 
-    /// Whether this widget's layout-owned state observes user-driven scrolling
-    /// in a descendant ScrollArea.
+    /// Reports whether local layout-owned state observes a descendant ScrollArea's scroll.
+    /// The default is `false`. Opt in for a real dependency rather than dirtying unrelated
+    /// layout in response to every descendant scroll.
     fn layout_depends_on_descendant_scroll(&self) -> bool {
         false
     }
 
-    /// Whether this widget requires bounded viewport constraints from a parent ScrollArea.
-    ///
-    /// Virtualizing widgets (List, ListView) return `true` because they use
-    /// `constraints.max_height` to compute visible slot count and body viewport.
-    /// Non-virtualizing widgets (Flex, Label, etc.) return `false` (default)
-    /// so ScrollArea passes INFINITY on the scroll axis, allowing natural overflow
-    /// instead of shrink-compression.
-    ///
-    /// PM-005: Prevents ScrollArea-Flex constraint feedback oscillation.
+    /// Requests bounded viewport constraints from a parent ScrollArea when required.
+    /// Virtualized consumers use this for visible-range geometry. The default is `false`,
+    /// allowing the ordinary ScrollArea path to offer an unbounded scroll axis for natural
+    /// overflow; it is not a declaration that all parents provide a viewport.
     fn needs_viewport_constraint(&self) -> bool {
         false
     }
 
-    /// Sync scroll offset from ScrollArea (for virtualizing widgets).
-    ///
-    /// Called by post_layout_sync_scroll_to_lists() to propagate scroll offset
-    /// to widgets that need it for virtualization (List, ListView, etc.).
-    ///
-    /// Returns true if the visible range changed (caller may mark layout dirty).
-    ///
-    /// INV-SCROLL-SOT-1: Scroll offsets originate from ScrollArea (single source of truth).
+    /// Synchronizes owner-supplied ScrollArea Y into local scroll-dependent state.
+    /// The engine uses this before layout and during post-anchor reconciliation, not only
+    /// after layout. Return whether that state changed (default `false`); changed state uses
+    /// [`Self::scroll_sync_invalidation`]. ScrollArea remains the scroll source.
     fn sync_scroll(&mut self, _scroll_y: f32) -> bool {
         false
     }
 
-    /// Invalidation required when `sync_scroll()` reports a change.
-    ///
-    /// Virtualized widgets keep the default because their scroll state changes
-    /// realization geometry. Paint-windowed widgets may opt into paint-only
-    /// invalidation when their layout and child geometry are unchanged.
+    /// Classifies the effect when [`Self::sync_scroll`] reports a change.
+    /// The default is `ScrollSyncInvalidation::Layout`. Paint-only participation is valid
+    /// when local layout and child geometry remain unchanged.
     fn scroll_sync_invalidation(&self) -> ScrollSyncInvalidation {
         ScrollSyncInvalidation::Layout
     }
 
-    /// Take and return any pending scroll Y request.
-    /// Used by post_layout_resolve_scroll_anchors to handle focus-driven auto-scroll.
-    /// Widgets like List and ListViewBody implement this to request scroll reveal
-    /// after focus changes from keyboard navigation.
+    /// Takes an optional pending Y request, such as a focus-driven reveal.
+    /// The default is `None`. Existing scroll/anchor owners decide admission and application;
+    /// returning a request does not certify that the viewport moved.
     fn take_requested_scroll_y(&mut self) -> Option<f32> {
         None
     }
 
-    /// Observe pending scroll intent without consuming the request.
+    /// Observes pending scroll intent without consuming it; the default is `false`.
+    /// A pending request is not an applied or presented scroll offset.
     fn has_requested_scroll(&self) -> bool {
         false
     }
 
-    /// Return a read-only projection of separator centerlines in content coordinates.
-    ///
-    /// Post-layout synchronization copies `Some(centerlines)` into ScrollArea's
-    /// compatibility cache. `None` skips the cache update. ScrollArea's event
-    /// bubbling is independent of this projection.
+    /// Returns optional separator centerlines in content coordinates.
+    /// Post-layout synchronization copies `Some` into ScrollArea's compatibility cache;
+    /// `None` skips that update. This read-only projection does not own scroll-event bubbling.
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {
         None
     }
 
-    /// Layout optimization: whether this widget's height is stable under width constraint changes.
-    ///
-    /// When true, the Flex wrap layout can skip relayout passes for this widget if only
-    /// width constraints changed. This is safe for widgets whose height doesn't depend on width:
-    /// - Fixed-height containers (Container::with_height)
-    /// - Buttons with fixed-height labels
-    /// - Most non-text widgets
-    ///
-    /// When false (default), the widget is re-laid out when width constraints change,
-    /// which is necessary for text that might reflow.
-    ///
-    /// Widgets should only return true if they guarantee their layout height won't change
-    /// when given a different width constraint with the same height constraint.
+    /// Declares that height is unchanged when only width constraints change.
+    /// The default is `false`, preserving relayout for potentially reflowing content. Return
+    /// `true` only when differing widths with the same height constraint cannot change the
+    /// layout height; Flex may then omit its otherwise necessary relayout pass.
     fn height_stable(&self) -> bool {
         false
     }
 
-    /// Optional: called once when widget node is first inserted into the tree
+    // Mount lifecycle and borrowed content.
+
+    /// Receives the existing tree-mount lifecycle notification on insertion.
+    /// The default does nothing; mount and identity lifetimes remain tree-owned.
     fn on_mount(&mut self) {}
 
-    /// Optional: called once when widget node is removed from the tree
+    /// Receives the existing unmount lifecycle notification.
+    /// Retire widget-owned work through its existing owners. The default does nothing.
     fn on_unmount(&mut self) {}
 
-    /// SPEC-HAL-134: Engine-controlled pre-layout hook.
-    ///
-    /// Called by the engine immediately before `layout()`. Widgets that need
-    /// phase separation (like List) use this to transition into layout phase.
-    ///
-    /// INV-PHASE-TRANSITION-1: Phase transitions happen here, not in layout().
-    /// Default: no-op for widgets without phase separation.
+    /// Prepares local phase state immediately before an actual full layout dispatch.
+    /// A cached layout shortcut does not call this hook. The default does nothing; the
+    /// engine owns when this preparation and the following layout occur.
     fn pre_layout(&mut self) {}
 
-    /// SPEC-HAL-131A: Return reference to AnchorResolver if this widget supports anchor resolution.
-    /// Used by ScrollArea to resolve anchors before layout.
+    /// Borrows the current logical anchor resolver when this widget supports that role.
+    /// The default is `None`. Existing scroll/layout owners perform resolution.
     fn as_anchor_resolver(&self) -> Option<&dyn crate::core::scroll_state::AnchorResolver> {
         None
     }
 
-    /// SPEC-HAL-131C: Return reference to InputProjectionProvider if this widget virtualizes content.
-    /// Used by the engine to build input projection during layout.
+    /// Exposes read-only logical-item data for the engine's post-layout input publication.
+    /// The default is `None`. Input queries must not measure, realize or mount items.
     fn as_input_projection_provider(&self) -> Option<&dyn crate::core::input_projection::InputProjectionProvider> {
         None
     }
 
-    /// Return text info if this widget displays text
-    /// Returns (text, font_size, color) for widgets like Label
-    /// Used by Button to paint text with proper centering
+    /// Borrows simple text, font size and color for a parent's existing content path.
+    /// The default is `None`. For example, Button can consume a child's caption without
+    /// transferring text ownership or making that child another action target.
     fn text_info(&self) -> Option<(&str, f32, Color)> {
         None
     }
 
+    /// Projects [`Self::text_info`] into borrowed presentation inputs.
+    /// The default forwards text/font/color and sets `typography` to `None`; it therefore
+    /// also returns `None` when simple text is absent. Parents retain their actual shaping
+    /// and placement behavior, including Button's separate caption consumption.
     fn text_presentation(&self) -> Option<WidgetTextPresentation<'_>> {
         self.text_info().map(|(text, font_size, color)| WidgetTextPresentation {
             text,
@@ -3940,399 +3920,282 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         })
     }
 
-    /// Disable painting for this widget (used when parent handles rendering)
-    /// Default implementation does nothing; Label overrides to skip paint
+    /// Requests suppression of this child's own paint when a parent owns that output.
+    /// The default ignores the request; supporting widgets such as Label store it.
+    /// This hook does not suppress layout or independently change input availability.
     fn set_paint_disabled(&mut self, _disabled: bool) {}
 
-    /// SPEC-HAL-035: Optional stable content key used by the widget diff optimizer.
-    ///
-    /// Semantics:
-    /// - Same key between frames ⇒ paint output is assumed identical
-    ///   for the same rect and layout constraints.
-    /// - Different key ⇒ paint may have changed.
-    ///
-    /// Defaults to None, which means "always treat as paint-dirty".
+    /// Returns an optional widget-authored paint-content key; the default is `None`.
+    /// Reuse an equal key only for unchanged paint content under the current retained
+    /// dependency contract. It does not replace geometry, resource, style or dirty tracking.
+    /// Absence omits this optional comparison; it is not an unconditional repaint request.
     fn content_key(&self) -> Option<WidgetContentKey> {
         None
     }
 
-    // ========================================================================
-    // SPEC-HAL-038 Stage 1: Focus System
-    // ========================================================================
+    // Focus, keyboard Capture and hover.
 
-    /// SPEC-HAL-038: Whether this widget can receive keyboard focus.
-    ///
-    /// Widgets that return true will:
-    /// - Receive focus when clicked (pointer-down)
-    /// - Receive keyboard events when focused
-    /// - Have on_focus/on_blur called on focus changes
-    ///
-    /// Default: false (most widgets are not focusable)
+    /// Declares static eligibility for framework focus; the default is `false`.
+    /// Focus ownership and delivery still follow the existing domain, availability and
+    /// `UiInteractionPolicy`. Focusability alone grants no keyboard authority.
     fn focusable(&self) -> bool {
         false
     }
 
-    /// SPEC-HAL-326: The layout axis of this container's children.
-    /// Returns None for leaf widgets or containers without
-    /// spatial ordering. Used by tree-structured focus navigation
-    /// to determine sibling traversal direction.
+    /// Reports the spatial ordering axis of this container's children, if any.
+    /// The default is `None`. Tree focus navigation uses this observation; the hook does
+    /// not arrange children or introduce another geometry owner.
     fn layout_axis(&self) -> Option<crate::core::layout::Axis> {
         None
     }
 
-    /// SPEC-HAL-101 Stage-4C: Whether this widget needs continuous animation frames.
-    ///
-    /// Widgets that return true will cause the engine to continue running
-    /// at full frame rate (via FrameReason::Animation) instead of throttling.
-    ///
-    /// Use cases:
-    /// - TextField: caret blinking while focused
-    /// - Animations: smooth transitions
-    /// - Continuously changing visual projections
-    ///
-    /// Default: false (widget does not need animation)
+    /// Reports live animation-frame demand to the existing scheduler; default `false`.
+    /// This is not a full-frame-rate or presentation guarantee. End the demand when the
+    /// owned effect settles; actual state and invalidation retain their existing owners.
     fn needs_animation(&self) -> bool {
         false
     }
 
-    /// SPEC-HAL-038: Called when this widget gains keyboard focus.
-    ///
-    /// Use this to update visual state (e.g., show focus ring, cursor).
-    /// Only called on widgets where focusable() returns true.
+    /// Receives the framework focus-gained lifecycle notification; default no-op.
+    /// This is distinct from keyboard Capture. Appearance consumes framework facts rather
+    /// than creating a competing local focus authority.
     fn on_focus(&mut self, _cx: &mut EventContext) {}
 
-    /// SPEC-HAL-038: Called when this widget loses keyboard focus.
-    ///
-    /// Use this to update visual state (e.g., hide focus ring, cursor).
-    /// Only called on widgets where focusable() returns true.
+    /// Receives the framework focus-lost lifecycle notification; default no-op.
+    /// Retire only the affected local presentation/work under its existing owner; the
+    /// notification does not manufacture another capture or activation lifetime.
     fn on_blur(&mut self, _cx: &mut EventContext) {}
 
-    /// Called when the widget enters keyboard Capture mode, either because:
-    /// - User pressed the ENTER_WIDGET key (e.g. `i`)
-    /// - Widget called request_keyboard_capture() (e.g. on click)
-    /// Default is no-op.
+    /// Receives entry into framework keyboard Capture, distinct from pointer capture.
+    /// The default does nothing. The existing lifecycle owner supplies the context and
+    /// required text capability; a request alone is not this notification.
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {}
 
-    /// Called when the widget loses keyboard Capture mode, either because:
-    /// - Focus moved to another widget
-    /// - Escape was pressed
-    /// - Window lost focus
-    /// Default is no-op.
+    /// Receives departure from framework keyboard Capture; default no-op.
+    /// Settle owned interaction work through its existing semantic and invalidation owners.
+    /// This notification does not recreate Capture; focus and other input lifetimes
+    /// retain their existing owners.
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {}
 
-    /// Clear transient read-only text selection owned by this widget.
-    ///
-    /// An explicit force-clear, independent of implicit outside-down retention.
+    /// Explicitly clears this widget's transient read-only text selection.
+    /// Return whether selection changed; the default is `false`. This force-clear is
+    /// separate from the implicit outside-down retention policy.
     fn clear_read_only_text_selection(&mut self) -> bool {
         false
     }
 
-    /// HAL328 §19/HAL390 §16.5: implicit primary outside-down selection policy.
-    /// Returns whether selection changed, never whether routing is consumed.
-    /// Existing widgets delegate exactly once to their original explicit clear.
+    /// Applies the existing implicit primary outside-down selection policy.
+    /// The default delegates once to [`Self::clear_read_only_text_selection`]. The returned
+    /// boolean reports selection change, never event consumption or focus transfer.
     fn clear_read_only_text_selection_on_outside_down(&mut self) -> bool {
         self.clear_read_only_text_selection()
     }
 
-    /// SPEC-HAL-328 §12.2: Geometry of the focus / capture indicator the
-    /// framework paints on this widget when it holds focus.
-    ///
-    /// Default returns the widget's own rect with no corner rounding. Widgets
-    /// with internal focus targets override this to return the sub-rect of
-    /// the actually-focused element:
-    ///
-    /// - SpinBox returns its embedded value-field rect.
-    /// - RadioGroup returns the focused member's circle rect.
-    /// - TabBar returns the active tab's rect.
-    /// - ListView returns the focused row's rect.
-    ///
-    /// The returned rect MUST be in the same coordinate space as `own_rect`
-    /// (scene-coordinate, post-layout).
-    ///
-    /// Geometry for the legacy framework indicator only. Complete SPEC-HAL-012/328
-    /// appearances supply their own coordinated projection and skip this pass.
+    /// Returns geometry for the legacy framework indicator in `own_rect`'s scene space.
+    /// The default uses the same rectangle with zero rounding. Composite implementations
+    /// may describe their already-authorized internal target; this creates no focus owner.
+    /// Complete appearances retain their own coordinated cue and do not gain another ring.
     fn focus_indicator_geometry(&self, own_rect: RectF) -> FocusIndicatorGeometry {
         FocusIndicatorGeometry::for_rect(own_rect)
     }
 
-    /// Whether the widget's paint path supplies its complete focus/capture
-    /// treatment. SPEC-HAL-012/328 consumers return true so the framework does
-    /// not append an independent default indicator. Unmigrated inline painters
-    /// also retain true during migration.
-    ///
-    /// Default returns `true` for the duration of the §12 migration. The
-    /// framework's focus paint pass skips widgets that return `true` and lets
-    /// them continue emitting their own focus visuals.
-    ///
-    /// Unmigrated widgets using the legacy framework indicator return false.
-    /// A complete appearance consumes framework facts, never a local focus or
-    /// keyboard-capture mirror.
+    /// Reports whether the widget paint path supplies its complete focus/Capture treatment.
+    /// The default is `true`, so the legacy framework indicator pass skips this widget.
+    /// A consumer using the legacy indicator returns `false`; this compatibility hook
+    /// does not require or authorize a second cue over a complete appearance.
     fn paints_own_focus_indicator(&self) -> bool {
         true
     }
 
-    // ========================================================================
-    // SPEC-HAL-038 Stage 3: Focus Scopes
-    // ========================================================================
-
-    /// SPEC-HAL-038 Stage 3: Whether this widget defines a focus scope.
-    ///
-    /// When true, this widget becomes a focus scope root. Tab navigation
-    /// will cycle only through focusable descendants of this widget, not
-    /// the entire application.
-    ///
-    /// Use cases:
-    /// - Modals/dialogs that should trap Tab focus
-    /// - Dropdown menus
-    /// - Action palettes
-    /// - Any overlay that needs contained keyboard navigation
-    ///
-    /// Default: false (widget does not define a scope)
+    /// Declares participation in the existing modal focus-scope candidate filter.
+    /// The default is `false`. Filtering preserves candidate order and observes extant
+    /// nodes; returning `true` does not itself push a scope or trap Tab navigation.
     fn is_focus_scope(&self) -> bool {
         false
     }
 
-    // ========================================================================
-    // SPEC-HAL-038 Stage 6: Keyboard Activation
-    // ========================================================================
-
-    /// SPEC-HAL-038 Stage 6: Whether this widget accepts keyboard activation.
-    ///
-    /// When true and the widget is focused, pressing Enter or Space will
-    /// trigger `on_keyboard_activate()`. This provides keyboard accessibility
-    /// for interactive widgets like buttons.
-    ///
-    /// Default: false (widget does not accept keyboard activation)
+    /// Declares static participation in admitted keyboard activation; default `false`.
+    /// Existing bindings, original key identity, availability, interaction policy and
+    /// focus/Capture routing decide delivery. This is not a universal Enter/Space handler.
     fn accepts_keyboard_activation(&self) -> bool {
         false
     }
 
-    /// SPEC-HAL-038 Stage 6: Called when widget is activated via keyboard.
-    ///
-    /// This is called when the widget is focused and the user presses
-    /// Enter or Space. The widget should perform the same action as
-    /// a pointer click.
-    ///
-    /// Only called on widgets where `accepts_keyboard_activation()` returns true.
+    /// Receives activation admitted by the existing keyboard/binding owner; default no-op.
+    /// Use the control's existing semantic operation and, when supplied, the original
+    /// activation-key fact in `EventContext`. The hook does not itself enter Capture.
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {}
 
-    /// HAL-328 §21: clear owned row-axis state after structural Navigation
-    /// Escape has declined. This does not receive a key or transfer focus/capture.
+    /// Clears owned row-axis selection after structural Navigation Escape has declined.
+    /// The default is `false`. Return whether owned state changed; this callback receives
+    /// no key and transfers neither focus nor capture.
     fn clear_row_selection_on_escape(&mut self, _cx: &mut EventContext<'_>) -> bool {
         false
     }
 
-    // ========================================================================
-    // SPEC-HAL-176: Keyboard Authority Declarations
-    // ========================================================================
-
-    /// SPEC-HAL-176: Whether this widget can enter Capture mode.
-    ///
-    /// Widgets that return true will transition the keyboard authority mode
-    /// from Navigation to Capture when activated via `enter_widget` action.
-    /// While in Capture, the widget owns all keyboard input.
-    ///
-    /// Typical capture-eligible widgets: TextField, TextArea, Slider, SpinBox,
-    /// ColorPicker, or any widget that consumes arbitrary keyboard input for mutation.
-    ///
-    /// Widgets that are NOT capture-eligible (Button, Checkbox, Label) receive
-    /// inline activation instead — Enter/Space fires their action without mode change.
-    ///
-    /// INV-176-CAPTURE-1: capture_eligible and defines_focus_scope are mutually exclusive.
-    ///
-    /// Default: false
+    /// Declares static eligibility for keyboard Capture; the default is `false`.
+    /// The existing binding, availability, domain and capture owners decide entry and
+    /// delivery. This declaration is distinct from focusability and scope participation
+    /// and does not itself transition the keyboard mode.
     fn capture_eligible(&self) -> bool {
         false
     }
 
-    /// Static opt-in to physical responses within the existing Capture authority.
-    /// Normal responses do not release Capture. Escape, Tab and focus laws remain.
+    /// Opts into observed physical responses within existing keyboard Capture.
+    /// The default is `false`. Escape, Tab and lifecycle rules remain controlling; this
+    /// declares neither OS observability nor automatic recapture after interruption.
     fn physical_keyboard_capture(&self) -> bool {
         false
     }
 
-    /// Settle uncommitted response work before an observed interruption releases
-    /// authority. This notification does not undo already committed values.
+    /// Settles pending response work before an observed interruption releases Capture.
+    /// The default does nothing. Already committed values remain intact; notification
+    /// cannot invent unobserved OS input, veto the owner or automatically re-enter Capture.
     fn on_keyboard_capture_interrupted(&mut self, _interruption: &crate::core::event::KeyboardCaptureInterruption, _cx: &mut EventContext) {}
 
-    /// SPEC-HAL-176: Whether this widget defines a focus scope boundary.
-    ///
-    /// Widgets that return true act as focus scope containers. When entered
-    /// via `enter_widget` action in Navigation mode, a new focus scope is
-    /// pushed and navigation is confined to this widget's focusable descendants.
-    /// Escape pops the scope and returns focus to the container.
-    ///
-    /// Typical scope containers: Panel, List, Tree, TabBar, SplitView.
-    ///
-    /// INV-176-CAPTURE-1: capture_eligible and defines_focus_scope are mutually exclusive.
-    ///
-    /// Default: false
+    /// Declares the separate scope-boundary role; the default is `false`.
+    /// The current EnterWidget router reads this declaration but has no scope-push branch
+    /// for it. Returning `true` alone therefore promises neither scope entry nor confined
+    /// navigation; existing scope and Capture owners remain controlling.
     fn defines_focus_scope(&self) -> bool {
         false
     }
 
-    // ========================================================================
-    // SPEC-HAL-038 Stage 7: Hover Lifecycle
-    // ========================================================================
-
-    /// SPEC-HAL-038 Stage 7: Called when the pointer enters this widget's bounds.
-    ///
-    /// Use this to update visual state (e.g., show hover effect).
-    /// This is a lifecycle method, not an event - it does not participate
-    /// in event capture/bubble phases.
+    /// Receives the owner-qualified hover-enter lifecycle notification; default no-op.
+    /// This is not a capture/target/bubble event and grants no press or capture ownership.
     fn on_hover_enter(&mut self, _cx: &mut EventContext) {}
 
-    /// SPEC-HAL-038 Stage 7: Called when the pointer leaves this widget's bounds.
-    ///
-    /// Use this to reset visual state (e.g., remove hover effect).
-    /// This is a lifecycle method, not an event - it does not participate
-    /// in event capture/bubble phases.
-    ///
-    /// Note: This is NOT called if the pointer leaves due to PointerDown on
-    /// this widget (pointer capture takes over). It IS called if the pointer
-    /// moves to a different widget or leaves the window.
+    /// Receives the owner-qualified hover-leave lifecycle notification; default no-op.
+    /// Pointer capture affects ordinary hover delivery. Retiring hover presentation does
+    /// not independently cancel a press, keyboard focus or capture.
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {}
 
-    // ========================================================================
-    // SPEC-HAL-128 Stage 8: Declarative Gesture Surfaces
-    // ========================================================================
+    // Touch and gesture lifetimes.
 
-    /// SPEC-HAL-128 Stage 8 INV-GS1: Static gesture surface declaration.
-    ///
-    /// Returns the gesture kinds this widget supports. This declaration:
-    /// - MUST be static (determinable without runtime input state)
-    /// - MUST NOT vary based on PointerType, focus, capture, or modifiers
-    /// - MUST NOT change between layout passes
-    ///
-    /// The system uses this declaration to:
-    /// 1. Register gesture candidates on pointer-down (INV-GS3)
-    /// 2. Filter via PointerType legality (Stage 7)
-    /// 3. Perform arbitration
-    ///
-    /// Widgets MUST NOT:
-    /// - Inspect PointerType (INV-GS4)
-    /// - Query other candidates (INV-GS3)
-    /// - Override arbitration (INV-GS2)
-    ///
-    /// Default: empty slice (widget does not participate in gestures)
+    /// Declares the static supported gesture kinds; the default slice is empty.
+    /// Keep this independent of pointer type, focus, capture and modifiers and stable
+    /// between layouts. The engine registers and arbitrates candidates; widgets do not
+    /// inspect other candidates or replace arbitration with local effective state.
     fn gesture_surface(&self) -> &'static [crate::core::event::GestureKind] {
         &[]
     }
 
-    /// Static admission for native touch pointer delivery through the input router.
+    /// Statically admits ordinary native touch pointer delivery; default `false`.
+    /// Typed Tap targeting and gesture-only Scroll participation are separate paths.
+    /// Opt-in does not synthesize Mouse input or override current availability.
     fn accepts_touch_pointer_input(&self) -> bool {
         false
     }
 
-    /// HAL-397 owner-local qualification of a tentative touch target.
+    /// Qualifies an owner-local typed touch target from the supplied hit.
+    /// The default is `None`. Returning a target does not commit a value or activate it;
+    /// the existing press, mount, revision and route owners still qualify Tap admission.
     fn touch_target(&self, _hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
         None
     }
 
-    /// Revalidation token for the owner-local touch target projection.
+    /// Returns an optional revalidation token for the current local touch-target mapping.
+    /// The default is `None`. This is not an application-wide revision or input authority.
     fn touch_target_revision(&self) -> Option<u64> {
         None
     }
 
-    /// Runs in the existing widget dispatch only after Tap admission.
+    /// Handles an engine-admitted typed Tap through the existing widget dispatch.
+    /// The default is `false`. Invoke the existing semantic operation only after admission;
+    /// do not replay a synthetic Mouse press/release or infer a commit from Touch Down.
     fn on_touch_tap(&mut self, _cx: &mut EventContext, _tap: crate::core::event::TouchTap) -> bool {
         false
     }
 
+    /// Offers a drag axis for the already-qualified typed target; default `None`.
+    /// The existing gesture owner still admits direct manipulation and arbitration.
     fn touch_drag_axis(&self, _target: crate::core::event::TouchTarget) -> Option<crate::core::event::GestureAxis> {
         None
     }
 
+    /// Receives qualified target drag motion through the existing widget dispatch.
+    /// The default does nothing. This callback neither declares target participation nor
+    /// replaces the engine's gesture/capture owner.
     fn on_touch_drag_motion(&mut self, _cx: &mut EventContext, _motion: crate::core::event::TouchDragMotion) {}
 
-    /// Static, gesture-only participation in HAL-396 content scrolling.
-    /// Ordinary pointer delivery still requires `accepts_touch_pointer_input`.
+    /// Statically admits gesture-only content Scroll participation (HAL396).
+    /// The default is `false`. Ordinary touch pointer delivery still requires its separate
+    /// declaration; this hook does not make every touch surface interactive.
     fn accepts_touch_scroll_gesture(&self) -> bool {
         false
     }
 
+    /// Requires Overlay origin for this candidate's original touch route when `true`.
+    /// The default is `false`. This is the existing candidate-route filter, not a choice
+    /// of global surface or permission to escape an overlay boundary.
     fn touch_scroll_requires_overlay(&self) -> bool {
         false
     }
 
-    /// Request the registered Scroll candidate for a qualified motion sample.
-    /// The router owns the movement threshold, axis choice and arbitration.
+    /// Requests the registered Scroll candidate for the qualified sample and axis.
+    /// The default is `false`. The router owns threshold recognition, axis selection,
+    /// availability and arbitration; a request is not winning capture.
     fn touch_scroll_intent(&self, _motion: crate::core::event::QualifiedTouchMotion, _axis: crate::core::event::GestureAxis) -> bool {
         false
     }
 
-    /// Apply a subsequent sample for the winning press, including final Up.
+    /// Receives subsequent motion, including final Up, for the winning Scroll press.
+    /// Read the qualified motion from `EventContext`; the initial accumulated sample
+    /// belongs to the commit callback. The default does nothing.
     fn on_touch_scroll_motion(&mut self, _cx: &mut EventContext) {}
 
-    /// A transient content surface can retire its committed gesture when its
-    /// own input geometry or current role is withdrawn.
+    /// Reports whether an existing committed Scroll remains live for this press.
+    /// The default is `true`. A transient owner may withdraw its role or input geometry;
+    /// this query neither revives a retired press nor grants a new gesture or capture.
     fn touch_scroll_is_live(&self, _press: crate::core::event::TouchPressIdentity) -> bool {
         true
     }
 
-    /// HAL-396 / HAL-425B unfinished discrete press. An exit-disarmed press
-    /// remains owned by its initiating pointer until release or cancellation.
+    /// Queries the same embedded discrete state for this pointer's unfinished press.
+    /// The default uses `DiscreteActivationState::owns_pointer`, or returns `false` when
+    /// state is absent. Exit-disarmed presses remain owned until release/cancellation;
+    /// a visual pressed flag alone does not establish this role.
     fn has_unfinished_touch_press(&self, pointer: crate::core::event::PointerId) -> bool {
         self.discrete_activation_state().is_some_and(|state| state.owns_pointer(pointer))
     }
 
-    /// Static motion representation for one declared gesture kind.
+    /// Declares the static motion representation for one supported gesture kind.
+    /// The default is `PointerMotionPolicy::Absolute`. RelativeLocked admission and
+    /// terminal handling remain with the existing pointer/gesture owners.
     fn pointer_motion_policy(&self, _kind: crate::core::event::GestureKind) -> crate::core::relative_pointer::PointerMotionPolicy {
         crate::core::relative_pointer::PointerMotionPolicy::Absolute
     }
 
-    /// Static, complete geometry domain for a primary Absolute Drag surface.
+    /// Declares the complete geometry domain for a primary Absolute Drag surface.
+    /// The default is `None`. A supplied viewport owner/reflow root describes the existing
+    /// dependency; it does not create geometry, capture or a repair path.
     fn absolute_drag_geometry_dependency(&self) -> Option<AbsoluteDragGeometryDependency> {
         None
     }
 
-    /// Settle only a revoked geometry-dependent capture's cached presentation.
+    /// Settles only cached presentation after geometry-dependent capture is revoked.
+    /// The default does nothing. Supplied facts remain framework-owned; this notification
+    /// cannot recreate input, recapture or change independent keyboard/focus state.
     fn settle_absolute_drag_geometry_appearance(&mut self, _facts: crate::core::appearance::FrameworkAppearanceFacts) {}
 
-    /// SPEC-HAL-128 Stage 8 INV-GS8: Called when a gesture is committed to this widget.
-    ///
-    /// The system calls this after arbitration when this widget wins.
-    /// The widget:
-    /// - MUST accept (cannot refuse or defer)
-    /// - MUST NOT delegate to another widget
-    /// - MAY now mutate state (side effects allowed after commit)
-    ///
-    /// This is the ONLY notification that a gesture was committed.
-    /// Pointer capture is already active when this is called.
-    ///
-    /// # Arguments
-    /// * `kind` - The gesture kind that was committed
+    /// Receives the existing arbiter's winning-gesture notification with capture active.
+    /// Accept the committed role without refusal or delegation and begin only its admitted
+    /// local interaction. The default does nothing; this hook is not another arbitration
+    /// or semantic-action owner.
     fn on_gesture_commit(&mut self, _cx: &mut EventContext, _kind: crate::core::event::GestureKind) {}
 
-    /// SPEC-HAL-128 Stage 8 INV-GS9: Called when a gesture candidate is cancelled.
-    ///
-    /// The system calls this when:
-    /// - Another gesture won arbitration (this widget lost)
-    /// - Escape was pressed during arbitration
-    /// - Session was cancelled for any reason
-    ///
-    /// The widget:
-    /// - MUST accept (cannot refuse or retry)
-    /// - MUST restore all state to pre-registration condition (INV-GS7)
-    /// - MUST NOT emit application activation or commitment events
-    /// - MUST release all tentative resources
-    ///
-    /// A capture owner may also receive on_pointer_capture_cancel for its
-    /// distinct role. Rollback must be idempotent across both notifications.
-    /// Changed paint-consumed state needs narrow invalidation unless the caller
-    /// already guarantees it before retained reuse (SPEC-HAL-354, SPEC-PM-018).
-    ///
-    /// # Arguments
-    /// * `kind` - The gesture kind that was cancelled
+    /// Retires a cancelled gesture candidate without activation or commitment.
+    /// Restore tentative local state and release its resources. Cleanup must be idempotent
+    /// with the distinct capture-owner cancellation when both roles apply. Changed
+    /// paint-consumed state needs narrow invalidation unless the caller guarantees it
+    /// before retained reuse. The default does nothing.
     fn on_gesture_cancel(&mut self, _cx: &mut EventContext, _kind: crate::core::event::GestureKind) {}
 
-    /// SPEC-HAL-128 INV-PC5: Terminal notification to the actual capture owner,
-    /// including owners with no gesture candidate. Capture is already revoked.
-    /// Restore pointer interaction state without activation, recapture, or changes
-    /// to independent keyboard/focus state. Timeline writes remain Update-owned.
-    /// Cleanup is idempotent with on_gesture_cancel when both roles are held.
-    /// SPEC-HAL-128 defines these distinct notifications; SPEC-HAL-354 and
-    /// SPEC-PM-018 govern invalidation of changed paint-consumed state.
+    /// Receives terminal notification for the actual pointer-capture owner after revocation,
+    /// including owners with no gesture candidate. Restore this role's interaction state
+    /// without activation, recapture or changes to independent keyboard/focus state.
+    /// Cleanup is idempotent with gesture cancellation and reports actual paint changes
+    /// through the existing invalidation owner. The default does nothing.
     fn on_pointer_capture_cancel(
         &mut self,
         _cx: &mut EventContext,
@@ -4341,7 +4204,9 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     ) {
     }
 
-    /// Owner-only terminal outcome for a RelativeLocked gesture.
+    /// Receives the owner-only terminal outcome for a RelativeLocked gesture.
+    /// The default forwards every non-Completed outcome to [`Self::on_gesture_cancel`];
+    /// completion does not run that cancellation fallback.
     fn on_relative_pointer_terminal(
         &mut self,
         cx: &mut EventContext,
@@ -4353,29 +4218,12 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         }
     }
 
-    // ========================================================================
-    // SPEC-HAL-131E: Projected Action Routing
-    // ========================================================================
+    // Logical actions, wiring and custom-render participation.
 
-    /// SPEC-HAL-131E: Handle a projected action for an unrealized item.
-    ///
-    /// Called when a virtualizing container receives an action for an item
-    /// that is not currently realized (no widget exists). The container
-    /// handles the action by updating its state based on logical identity.
-    ///
-    /// Invariants:
-    /// - INV-NO-IMPLICIT-REALIZE-1: This method MUST NOT trigger realization.
-    /// - INV-STATE-IDENTITY-1: Action targets logical identity, not widget.
-    ///
-    /// # Arguments
-    /// * `logical_id` - The stable logical identity of the target item
-    /// * `logical_index` - The index of the target item (convenience)
-    /// * `action` - The projected action to perform
-    ///
-    /// # Returns
-    /// `true` if the action was handled, `false` otherwise.
-    ///
-    /// Default: false (widget does not handle projected actions)
+    /// Handles an existing projected action by logical item identity and index.
+    /// The default is `false`; return whether the action was handled. An unrealized target
+    /// must remain unrealized: do not measure, create a widget or substitute a transient
+    /// visible position for its logical identity.
     fn handle_projected_action(
         &mut self,
         _cx: &mut EventContext,
@@ -4386,156 +4234,104 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
-    // ========================================================================
-    // SPEC-HAL-154: Deferred Wiring Access
-    // ========================================================================
-    //
-    // CONTRACT: If a widget returns Some(_) from deferred_wiring_mut,
-    // it MUST return Some(_) from deferred_wiring, referring to the same object.
-    // Violating this contract silently bypasses paint/event guards.
-    // ========================================================================
-
-    /// SPEC-HAL-154: Return mutable access to DeferredWiring if this widget uses deferred wiring.
-    ///
-    /// The engine uses this hook to:
-    /// - INV-SEAL-ENG-1: Verify wiring is complete before first layout
-    /// - INV-SEAL-ENG-2: Seal the widget exactly once, immediately before first layout
-    ///
-    /// Widgets that implement DeferredWiring MUST override this to return `Some(self)`.
-    /// Widgets MUST NOT call `seal()` themselves anymore (engine owns lifecycle).
-    ///
-    /// Default: None (widget does not use deferred wiring)
+    /// Exposes the actual deferred-wiring object; the default is `None`.
+    /// Return the same object through [`Self::deferred_wiring`]. The engine checks completion
+    /// and seals at the existing pre-layout boundary; obtaining this borrow does not seal
+    /// the object or authorize a widget-owned lifecycle shortcut.
     fn deferred_wiring_mut(&mut self) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
         None
     }
 
-    /// SPEC-HAL-154: Return immutable access to DeferredWiring for assertion checks.
-    ///
-    /// Used by paint/event guards to verify INV-SEAL-ENG-NO-PAINT-BEFORE-SEAL
-    /// and INV-SEAL-ENG-NO-EVENT-BEFORE-SEAL without requiring mutable access.
-    ///
-    /// Widgets that implement DeferredWiring MUST override this to return `Some(self)`.
-    /// Default: None (widget does not use deferred wiring)
+    /// Borrows the same deferred-wiring object used by the mutable accessor.
+    /// The default is `None`. Existing paint/event guards inspect completion and sealing
+    /// through this view; both accessors must agree on the underlying object.
     fn deferred_wiring(&self) -> Option<&dyn crate::core::deferred_wiring::DeferredWiring> {
         None
     }
 
-    // ========================================================================
-    // SPEC-HAL-266A: Custom Render Preparation Admission
-    // ========================================================================
-
-    /// Return the explicit SPEC-HAL-295A opt-in marker used for participant-index
-    /// maintenance. Implementing `CustomRenderParticipant` without this opaque
-    /// admission marker does not register the widget.
+    /// Returns the explicit HAL295A opt-in marker used by the participant index.
+    /// The default is `None`. A participant trait implementation alone does not register
+    /// this widget. The marker authenticates neither GPU resources nor device lifetime
+    /// and grants no renderer or final-presentation authority.
     fn custom_render_admission(&self) -> Option<&crate::renderer::CustomRenderAdmission> {
         None
     }
 
-    /// Return the participant-local GPU cache/lifecycle hook.
+    /// Exposes the participant-local offscreen cache/lifecycle hook, if supported.
+    /// The default is `None`. Registration still requires the separate admission marker
+    /// and existing custom-render path; a callback alone proves neither valid resources
+    /// nor current device/publication custody.
     fn custom_render_participant_mut(&mut self) -> Option<&mut dyn crate::renderer::CustomRenderParticipant> {
         None
     }
 
-    // ========================================================================
-    // SPEC-HAL-190: Authority Projection
-    // ========================================================================
-    //
-    // Widgets that own authority state (TabularSubstrate, SelectionSet, etc.)
-    // implement these methods to declare their authority ownership.
-    // ========================================================================
+    // Direct authority ownership.
 
-    /// SPEC-HAL-190: Return a type-erased reference to the authority this widget provides.
-    ///
-    /// Called by the engine during tree traversal to build the authority registry.
-    /// The registry maps NodeId to TypeId for efficient ancestor lookup.
-    ///
-    /// # Invariants
-    ///
-    /// - INV-AUTH-REGISTER-1: A widget MUST return the same TypeId for its lifetime.
-    /// - INV-AUTH-REGISTER-2: Only direct ownership is permitted.
-    ///
-    /// # Returns
-    ///
-    /// - `Some((authority_ref, type_id))` if this widget owns an authority
-    /// - `None` if this widget does not own any authority
-    ///
-    /// Default: None (widget does not provide authority)
+    /// Borrows a directly owned type-erased authority and its stable `TypeId`.
+    /// The default is `None`. Scoped context lookup uses the existing tree chain; do not
+    /// alias ancestor-owned state as this widget's authority or introduce a global store.
+    /// Keep the provided type stable for the widget's lifetime.
     fn provided_authority(&self) -> Option<(&dyn std::any::Any, std::any::TypeId)> {
         None
     }
 
-    /// SPEC-HAL-190: Return a mutable type-erased reference to the authority.
-    ///
-    /// Used by the deferred mutation phase to allow authority owners to mutate
-    /// their state after processing intents.
-    ///
-    /// # Returns
-    ///
-    /// - `Some((authority_ref_mut, type_id))` if this widget owns an authority
-    /// - `None` if this widget does not own any authority
-    ///
-    /// Default: None (widget does not provide authority)
+    /// Mutably borrows directly owned authority with the same type-stability contract.
+    /// The default is `None`. This accessor does not process queued intents; the existing
+    /// deferred drain dispatches through [`Self::as_authority_owner`].
     fn provided_authority_mut(&mut self) -> Option<(&mut dyn std::any::Any, std::any::TypeId)> {
         None
     }
 
-    /// SPEC-HAL-190: Return self as AuthorityOwner if this widget owns authority.
-    ///
-    /// This method enables mechanical enforcement of INV-AUTH-SINGLE-OWNER:
-    /// only widgets that implement AuthorityOwner can receive intents during
-    /// the deferred mutation phase.
+    /// Exposes this widget's actual `AuthorityOwner` to the existing deferred intent drain.
+    /// The default is `None`. The drain owns timing, eligible frame roots and disposal of
+    /// work for removed/ineligible owners; this query promises no unconditional per-frame
+    /// execution and does not process intents itself.
     ///
     /// # Implementation
     ///
-    /// Widgets that own authority and implement `AuthorityOwner` must override:
+    /// A widget directly owning authority and implementing `AuthorityOwner` may return itself:
     /// ```ignore
     /// fn as_authority_owner(&mut self) -> Option<&mut dyn AuthorityOwner> {
     ///     Some(self)
     /// }
     /// ```
-    ///
-    /// # Invariants
-    ///
-    /// - INV-AUTH-OWNER-MECHANICAL: Only AuthorityOwner implementors receive intents.
-    /// - INV-INTENT-PROCESS-1: Called exactly once per frame if buffer is non-empty.
-    ///
-    /// Default: None (widget does not own authority)
     fn as_authority_owner(&mut self) -> Option<&mut dyn AuthorityOwner> {
         None
     }
 
-    // ========================================================================
-    // SPEC-HAL-241: Drag and Drop
-    // ========================================================================
+    // Drag and drop.
 
-    /// Return drag payload if this widget supports being dragged.
-    /// Called on DragStart when this widget has pointer capture.
+    /// Supplies an owned payload for the existing drag-start path; default `None`.
+    /// Source admission, capture and drag-session lifetime remain with the input owner.
+    /// This hook describes the current payload mechanism, not a separate intent protocol.
     fn drag_payload(&self) -> Option<Box<dyn std::any::Any>> {
         None
     }
 
-    /// Paint a drag proxy ghost for this widget during an active drag.
-    /// Called each frame while this widget is the drag source.
-    ///
-    /// `rect` is positioned at the cursor (offset by a small amount) with
-    /// the widget's original layout size from when the drag started.
-    ///
-    /// Default: does nothing (no ghost). Override to provide visual feedback.
+    /// Emits an optional drag ghost when the existing transient owner rebuilds its source.
+    /// `_rect` carries the current ghost position and retained source dimensions; `_alpha`
+    /// is the supplied presentation alpha. The default does nothing. This is not an
+    /// unconditional per-frame callback or permission to change source geometry.
     fn paint_drag_proxy(&self, _cx: &mut PaintContext, _rect: RectF, _alpha: f32) {}
 
-    /// Check if this widget accepts a drop of the given payload type.
-    /// Called during DragUpdate to filter eligible targets.
+    /// Reports eligibility for the supplied payload type; the default is `false`.
+    /// The existing drag router combines this query with its actual target/session checks.
     fn accepts_drop(&self, _payload_type: std::any::TypeId) -> bool {
         false
     }
 
-    /// Called when a drag enters this widget's bounds (eligible target only).
+    /// Receives entry into the current eligible drag target; the default does nothing.
+    /// Any target-local feedback retains its existing state and invalidation owners.
     fn on_drag_enter(&mut self) {}
 
-    /// Called when a drag leaves this widget's bounds.
+    /// Receives departure from the current drag target; the default does nothing.
+    /// Retire only this drag feedback, without changing unrelated interaction lifetimes.
     fn on_drag_leave(&mut self) {}
 
-    /// Called when a drop occurs on this widget. Return true if consumed.
+    /// Receives ownership of the payload on the existing admitted drop path.
+    /// The default returns `false`. The current router ignores this return value, so it
+    /// does not control propagation or consumption; `false` does not return the payload
+    /// to its former owner or certify rollback.
     fn on_drop(&mut self, _payload: Box<dyn std::any::Any>) -> bool {
         false
     }
