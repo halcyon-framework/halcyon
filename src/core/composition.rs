@@ -1,11 +1,17 @@
 //! Consumed construction recipes for retained widgets, layouts, split panes, groups, scroll areas, tabular views, consoles and modal frames.
 //!
-//! This unreleased source API uses the existing tree installation and layout
-//! owners. Recipes own configuration until [`mount`] consumes it. Explicit
-//! capture creates typed mount handles. Dropping the output leaves the widgets
-//! mounted. Construct at an existing lawful structural
-//! boundary, such as [`Screen::mount`](crate::core::app::Screen::mount) or
-//! the compatible legacy [`Screen::build`](crate::core::app::Screen::build).
+//! HAL408's ordinary composition API consumes recipes through the existing
+//! WidgetTree installation and retained layout owners. Recipes hold configuration
+//! until [`mount`] consumes them; explicit capture returns concrete-mount metadata.
+//! Dropping framework outputs does not automatically unmount widgets. Call mounting
+//! operations at an existing lawful structural boundary, such as
+//! [`Screen::mount`](crate::core::app::Screen::mount) or the compatible legacy
+//! [`Screen::build`](crate::core::app::Screen::build).
+//!
+//! HAL414 form fields, HAL415 anchored bodies, HAL419 toolbar children and HAL420
+//! document strips retain their existing widget and application owners. Returned
+//! installation errors clean only the new candidate branch; invariant panics and
+//! arbitrary external effects are not rolled back.
 //!
 //! ```
 //! use halcyon::core::composition::{flex, mount, widget};
@@ -67,6 +73,7 @@ pub struct PanelRecipe<R: Mount> {
     params:       Option<FlexParams>,
     z_order:      i16,
 }
+
 /// Configure one real Panel and its sole content root. Returns the Panel's
 /// checked handle together with the content recipe's unchanged owned output.
 /// Padding and border retain Panel's constructor defaults; theme border paint
@@ -81,50 +88,74 @@ pub fn panel<R: Mount>(content: R) -> PanelRecipe<R> {
         z_order: 0,
     }
 }
+
 impl<R: Mount> PanelRecipe<R> {
+    /// Stores replacement `padding` for the Panel created at installation.
+    /// The content recipe and its output remain unchanged.
     pub fn with_padding(mut self, padding: crate::core::layout::Padding) -> Self {
         self.padding = padding;
         self
     }
+
+    /// Stores an explicit border `color` and `width`, replacing earlier values.
+    /// This selects explicit border paint instead of the recipe's theme-border option.
     pub fn with_border(mut self, color: Color, width: f32) -> Self {
         self.border = (color, width);
         self.theme_border = false;
         self
     }
+
+    /// Selects the Panel owner's theme-border paint on installation.
+    /// Stored padding and border metrics remain; a later `with_border` selects explicit paint.
     pub fn with_theme_border(mut self) -> Self {
         self.theme_border = true;
         self
     }
+
+    /// Replaces the Panel root's placement parameters, applied after insertion.
+    /// This leaves the content recipe's own placement and output unchanged.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
         self
     }
+
+    /// Replaces the Panel root's `i16` sibling order with `z`.
+    /// This is ordinary tree order, not a scene-layer selection.
     pub fn with_z_order(mut self, z: i16) -> Self {
         self.z_order = z;
         self
     }
 }
+
 impl<R: Mount> Mount for PanelRecipe<R> {
+    /// The installed Panel's checked handle paired with exactly `R::Output`.
+    /// The handle retains mount identity; the tree continues to own the widgets.
     type Output = (WidgetHandle<Panel>, R::Output);
 }
+
 impl<R: Mount> private::Sealed for PanelRecipe<R> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let reservation = cx.tree.reserve_composition_root();
         let child = reservation.node_id();
         let mut slot = Some(reservation);
+
+        // Construct the host only after reserving its required content identity.
         let mut panel = Panel::new(child).with_border(self.border.0, self.border.1);
         panel.padding = self.padding;
         if self.theme_border {
             panel = panel.with_theme_border();
         }
+
         let host = private::insert(&mut cx, panel, self.params, self.z_order);
         let content = self.content.install(private::Install::reserved(cx.tree, host, &mut slot));
+
         match content {
             Ok(content) => {
                 assert_eq!(content.node, child);
                 cx.tree
                     .set_control_subtree_order(host, &[child], ControlSubtreePlacement::Main { z_index: LAYER_CONTENT })
                     .expect("HAL-408: fresh panel body order");
+
                 let installed = private::Installed {
                     node:   host,
                     output: content.output,
@@ -141,6 +172,7 @@ impl<R: Mount> private::Sealed for PanelRecipe<R> {
         }
     }
 }
+
 use std::{borrow::Cow, cell::Cell, fmt, marker::PhantomData, rc::Rc};
 
 pub use crate::core::app::anchored_popover::{PopoverCloseReason, PopoverHandle, PopoverOpenError, PopoverStatus};
@@ -179,12 +211,17 @@ pub fn open_popover<W: Widget, R: Mount>(tree: &mut WidgetTree, anchor: &WidgetH
 /// This initial recipe vocabulary does not replace direct tree construction
 /// or the required-role wiring of specialized composite widgets.
 pub trait Mount: private::Sealed {
+    /// The owned result returned after this recipe installs successfully.
+    /// Capture is explicit; outputs add no automatic unmount-on-drop behavior.
     type Output;
 }
 
 /// Ordered children: a tuple of zero through eight [`Mount`] values, or a
 /// consumed [`build`] closure. Tuple outputs retain their exact shape.
 pub trait Children: private::SealedChildren {
+    /// The children construction's exact output shape.
+    /// An empty tuple yields `()`, recipe tuples yield their ordered output tuple,
+    /// and [`build`] yields its closure's application-defined result.
     type Output;
 }
 
@@ -308,16 +345,21 @@ pub fn form_field<R: Mount>(caption: impl Into<String>, control: R) -> FormField
 }
 
 impl<R: Mount> FormFieldRecipe<R> {
+    /// Stores help text for installation, replacing earlier help.
+    /// Only nonempty help creates the ordinary wrapping Help-role TextBlock.
     pub fn with_help(mut self, text: impl Into<String>) -> Self {
         self.help = Some(text.into());
         self
     }
 
+    /// Replaces spacing on the assembly's existing vertical Flex.
+    /// The supplied control recipe retains its own configuration.
     pub fn with_spacing(mut self, spacing: f32) -> Self {
         self.layout = self.layout.with_spacing(spacing);
         self
     }
 
+    /// Replaces cross-axis alignment on the assembly's existing vertical Flex.
     pub fn with_align_items(mut self, alignment: Alignment) -> Self {
         self.layout = self.layout.with_align_items(alignment);
         self
@@ -329,6 +371,9 @@ impl<R: Mount> FormFieldRecipe<R> {
         self
     }
 
+    /// Requests an Error-role TextBlock with `initial_error`, independent of help.
+    /// Mount output becomes `(R::Output, FormFieldFeedback)`. This stores display
+    /// content; the application still owns validation and error relevance.
     pub fn with_feedback(self, initial_error: impl Into<String>) -> FormFieldWithFeedbackRecipe<R> {
         FormFieldWithFeedbackRecipe {
             field:         self,
@@ -357,6 +402,7 @@ impl FormFieldFeedback {
             if changed {
                 effects.invalidate_layout();
             }
+
             changed
         })
     }
@@ -436,16 +482,19 @@ impl<S: DataSource + 'static> ListViewRecipe<S> {
         self.horizontal_scrollbar = enabled;
         self
     }
+
     /// Apply ordinary root placement after installation.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
         self
     }
+
     /// Forward existing sibling z_order unchanged; the last value wins.
     pub fn with_z_order(mut self, z_order: i16) -> Self {
         self.z_order = z_order;
         self
     }
+
     /// Capture the actual host and body only after complete assembly.
     pub fn capture(self) -> CapturedListViewRecipe<S> {
         CapturedListViewRecipe { recipe: self }
@@ -458,11 +507,13 @@ impl<S: DataSource + 'static> CapturedListViewRecipe<S> {
         self.recipe.horizontal_scrollbar = enabled;
         self
     }
+
     /// Apply ordinary root placement, preserving capture and scroll settings.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.recipe.params = Some(params);
         self
     }
+
     /// Forward existing sibling z_order unchanged, preserving capture.
     pub fn with_z_order(mut self, z_order: i16) -> Self {
         self.recipe.z_order = z_order;
@@ -922,18 +973,22 @@ impl<C: Children> CapturedToolbarGroupRecipe<C> {
 }
 
 impl<C: Children> Mount for ToolbarRecipe<C> {
+    /// Exactly the actual strip children's `C::Output`, with no implicit root handle.
     type Output = C::Output;
 }
 
 impl<C: Children> Mount for CapturedToolbarRecipe<C> {
+    /// The fully assembled Toolbar handle paired with the exact strip-child output.
     type Output = (WidgetHandle<Toolbar>, C::Output);
 }
 
 impl<C: Children> Mount for ToolbarGroupRecipe<C> {
+    /// Exactly the direct group children's `C::Output`, without an extra root handle.
     type Output = C::Output;
 }
 
 impl<C: Children> Mount for CapturedToolbarGroupRecipe<C> {
+    /// The installed ToolbarGroup handle paired with the exact direct-child output.
     type Output = (WidgetHandle<ToolbarGroup>, C::Output);
 }
 
@@ -1028,6 +1083,7 @@ impl<R: Mount> ButtonMountRecipe<R> {
 }
 
 impl<R: Mount> Mount for ButtonMountRecipe<R> {
+    /// Exactly the caption recipe's `R::Output`; the Button host is not implicitly captured.
     type Output = R::Output;
 }
 
@@ -1121,6 +1177,7 @@ impl<R: Mount> GroupBoxMountRecipe<R> {
 }
 
 impl<R: Mount> Mount for GroupBoxMountRecipe<R> {
+    /// Exactly the content recipe's `R::Output`, without an implicit GroupBox handle.
     type Output = R::Output;
 }
 
@@ -1130,9 +1187,11 @@ impl<R: Mount> private::Sealed for GroupBoxMountRecipe<R> {
         if let Some(padding) = self.padding {
             group = group.with_padding(padding);
         }
+
         if let Some(size) = self.label_size {
             group = group.with_label_size(size);
         }
+
         if let Some(color) = self.background {
             group = group.with_background(color);
         }
@@ -1195,36 +1254,64 @@ pub struct DocumentTabsRecipe {
     z_order: i16,
 }
 
+/// A document-strip preparation or checked projection refusal.
+/// The operation being called determines which variants it can produce;
+/// structural installation and application action-binding acceptance remain separate.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DocumentTabsError {
+    /// Carries an underlying composition mount refusal.
     Mount(MountError),
+
+    /// Checked strip access or capture of a new Close handle was refused.
     Access(WidgetAccessError),
+
+    /// The retained viewport, selector or Close-child topology no longer matches the assembly.
     InvalidTopology,
+
+    /// A supplied Close ID occurs more than once.
     DuplicateClose(TabId),
+
+    /// A supplied Close ID is absent from the corresponding TabBar entries.
     UnknownEntry(TabId),
+
+    /// Added Buttons do not exactly cover the requested new Close IDs, or contain duplicates.
     NewRolesMismatch,
 }
+
 impl fmt::Display for DocumentTabsError {
+    /// Formats the fixed document-strip refusal prefix followed by this value's Debug representation.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "document strip projection refused: {self:?}")
     }
 }
+
 impl std::error::Error for DocumentTabsError {}
 
 fn validate_close_keys(bar: &TabBar, keys: &[TabId]) -> Result<(), DocumentTabsError> {
+    // Close IDs form a unique subset of the supplied entries.
+    // Duplicate refusal precedes membership refusal for each requested ID.
     let mut seen = std::collections::HashSet::with_capacity(keys.len());
     for &id in keys {
         if !seen.insert(id) {
             return Err(DocumentTabsError::DuplicateClose(id));
         }
+
         if !bar.entries().iter().any(|entry| entry.id == id) {
             return Err(DocumentTabsError::UnknownEntry(id));
         }
     }
+
     Ok(())
 }
 
-/// Validate the complete Close set before any installation.
+/// Validates the supplied Close-ID set before preparing a document-strip recipe.
+/// Each ID must occur once and belong to `bar`; entries without a Close role are
+/// allowed. The supplied Buttons retain their configuration and callbacks.
+/// Construction installs no nodes or action bindings.
+///
+/// # Errors
+///
+/// Returns `DuplicateClose` or `UnknownEntry` in supplied Close order.
 pub fn document_tabs(bar: TabBar, closes: Vec<(TabId, Button)>) -> Result<DocumentTabsRecipe, DocumentTabsError> {
     validate_close_keys(&bar, &closes.iter().map(|(id, _)| *id).collect::<Vec<_>>())?;
     Ok(DocumentTabsRecipe {
@@ -1234,11 +1321,15 @@ pub fn document_tabs(bar: TabBar, closes: Vec<(TabId, Button)>) -> Result<Docume
         z_order: 0,
     })
 }
+
 impl DocumentTabsRecipe {
+    /// Replaces the outer viewport's parent-placement parameters; the last setting wins.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
         self
     }
+
+    /// Replaces the outer viewport's `i16` sibling order with `z`, without selecting a scene layer.
     pub fn with_z_order(mut self, z: i16) -> Self {
         self.z_order = z;
         self
@@ -1254,7 +1345,9 @@ pub struct MountedDocumentTabs {
 }
 
 impl MountedDocumentTabs {
-    /// The returned token must still be checked by its eventual receiving owner.
+    /// Clones the stored Close Button handle for `id`, or returns `None` when no
+    /// such role is retained. This lookup neither resolves the mount nor grants
+    /// action-binding authority; the eventual receiving owner must revalidate both.
     pub fn close_handle(&self, id: TabId) -> Option<WidgetHandle<Button>> {
         self.closes.iter().find(|(key, _)| *key == id).map(|(_, handle)| handle.clone())
     }
@@ -1262,15 +1355,18 @@ impl MountedDocumentTabs {
     fn qualify(&self, tree: &WidgetTree) -> Result<(NodeId, NodeId, Vec<(TabId, NodeId)>), DocumentTabsError> {
         let viewport = tree.resolve_widget_for_mutation(&self.viewport).map_err(DocumentTabsError::Access)?;
         let bar = tree.resolve_widget_for_mutation(&self.bar).map_err(DocumentTabsError::Access)?;
+
         let valid = tree
             .read_widget(&self.viewport, |area| area.content() == bar && area.document_strip_axis() == Some(self.axis))
             .map_err(DocumentTabsError::Access)?
             && tree
                 .read_widget(&self.bar, |bar| bar.is_composed() && bar.axis() == self.axis)
                 .map_err(DocumentTabsError::Access)?;
+
         if !valid || tree.parent(bar) != Some(viewport) || tree.children(viewport) != [bar] {
             return Err(DocumentTabsError::InvalidTopology);
         }
+
         let mut roles = Vec::with_capacity(self.closes.len());
         for (id, handle) in &self.closes {
             let node = tree.resolve_widget_for_mutation(handle).map_err(DocumentTabsError::Access)?;
@@ -1279,12 +1375,22 @@ impl MountedDocumentTabs {
             }
             roles.push((*id, node));
         }
+
+        // Reject extra or reordered direct children as well as missing roles.
         if tree.children(bar) != roles.iter().map(|(_, node)| *node).collect::<Vec<_>>() {
             return Err(DocumentTabsError::InvalidTopology);
         }
+
         Ok((viewport, bar, roles))
     }
 
+    /// Qualifies the retained viewport, selector and Close topology, then delegates
+    /// `active` to the existing TabBar setter and unconditionally reports local paint.
+    /// Domain activation and Close-action enrollment retain their application owners.
+    ///
+    /// # Errors
+    ///
+    /// Returns checked access or topology refusals before changing the selector.
     pub fn set_active_tab(&self, tree: &mut WidgetTree, active: Option<TabId>) -> Result<(), DocumentTabsError> {
         self.qualify(tree)?;
         tree.update_widget(&self.bar, |bar, effects| {
@@ -1294,9 +1400,28 @@ impl MountedDocumentTabs {
         .map_err(DocumentTabsError::Access)
     }
 
-    /// Retain existing roles and their action bindings. Return only newly
-    /// installed handles for enrollment in this same application owner update.
-    /// Binding failures have their own owner and are not structural rollback.
+    /// Projects a replacement entry/Close-role set into this exact retained strip.
+    /// `close_keys` must be unique members of `entries`; `added` must contain exactly
+    /// one Button for every requested Close ID not retained from the old role set.
+    /// Retained roles keep their original handles, widget configuration and bindings.
+    ///
+    /// The published roles follow entry order. Only handles for newly installed
+    /// Buttons are returned, in `added` order, for enrollment by this application's
+    /// existing owner. Publishing structure does not accept a domain action binding.
+    /// The selector receives its ordinary entries/roles update, retiring Close nodes
+    /// are removed, and the viewport reports layout dirtiness.
+    ///
+    /// # Errors
+    ///
+    /// Access/topology qualification, duplicate/unknown Close IDs and an incomplete
+    /// or duplicate `added` set refuse before publication. A returned preparation
+    /// failure removes only newly inserted candidates; external mounting effects
+    /// are not rolled back.
+    ///
+    /// # Panics
+    ///
+    /// Internal retained-selector or complete paint-order expectation failures during
+    /// publication retain their existing panic behavior.
     pub fn project(
         &mut self,
         tree: &mut WidgetTree,
@@ -1305,20 +1430,27 @@ impl MountedDocumentTabs {
         added: Vec<(TabId, Button)>,
     ) -> Result<Vec<(TabId, WidgetHandle<Button>)>, DocumentTabsError> {
         let (viewport, bar, old) = self.qualify(tree)?;
+
+        // Validate the requested Close set before inserting any candidate.
+        // IDs must be unique members of the replacement entries; other entries need no Close.
         let mut seen = std::collections::HashSet::with_capacity(close_keys.len());
         for &id in close_keys {
             if !seen.insert(id) {
                 return Err(DocumentTabsError::DuplicateClose(id));
             }
+
             if !entries.entries().iter().any(|entry| entry.id == id) {
                 return Err(DocumentTabsError::UnknownEntry(id));
             }
         }
+
         let required: std::collections::HashSet<_> = close_keys.iter().copied().filter(|id| !old.iter().any(|(key, _)| key == id)).collect();
         let supplied: std::collections::HashSet<_> = added.iter().map(|(id, _)| *id).collect();
+
         if supplied != required || supplied.len() != added.len() {
             return Err(DocumentTabsError::NewRolesMismatch);
         }
+
         let mut candidates = Vec::with_capacity(added.len());
         for (id, button) in added {
             let node = tree.add_child(bar, Box::new(button), None, 0);
@@ -1333,7 +1465,8 @@ impl MountedDocumentTabs {
                 }
             }
         }
-        // All fallible preparation has completed; publish only this complete set.
+
+        // Candidate capture is complete; qualify the full permutation before publication.
         let mut roles = Vec::with_capacity(close_keys.len());
         let mut handles = Vec::with_capacity(close_keys.len());
         for entry in entries.entries().iter().filter(|entry| seen.contains(&entry.id)) {
@@ -1346,43 +1479,53 @@ impl MountedDocumentTabs {
                 handles.push((entry.id, self.close_handle(entry.id).expect("retained handle")));
             }
         }
+
         // The complete permutation includes retiring roles until publication.
         let mut order: Vec<_> = roles.iter().map(|(_, node)| *node).collect();
         order.extend(old.iter().filter(|(id, _)| !seen.contains(id)).map(|(_, node)| *node));
+
         if tree.permute_direct_children(bar, &order).is_err() {
             for (_, node, _) in candidates {
                 tree.remove_node(node);
             }
             return Err(DocumentTabsError::InvalidTopology);
         }
+
         tree.update_widget(&self.bar, |bar, effects| {
             bar.set_entries(entries);
             bar.set_close_roles(roles);
             effects.invalidate_layout();
         })
         .expect("qualified retained selector");
+
         for (id, node) in old {
             if !seen.contains(&id) {
                 tree.remove_node(node);
             }
         }
+
         // PM-007 foreground order is separate from the real sibling permutation.
         // Ordinary Button paint must cover the selector face beneath its suffix.
         tree.set_control_subtree_order(bar, &tree.children(bar), ControlSubtreePlacement::Main { z_index: 16 })
             .expect("complete Close paint group");
         self.closes = handles;
         tree.mark_layout_dirty(viewport);
+
         Ok(candidates.into_iter().map(|(id, _, handle)| (id, handle)).collect())
     }
 }
 
 impl Mount for DocumentTabsRecipe {
+    /// The complete strip's retained viewport/selector/Close-role capability.
     type Output = MountedDocumentTabs;
 }
+
 impl private::Sealed for DocumentTabsRecipe {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<MountedDocumentTabs>, MountError> {
         let axis = self.bar.axis();
         let viewport = private::insert(&mut cx, ScrollArea::new_unwired().with_document_strip_sizing(axis), self.params, self.z_order);
+
+        // Assemble all structural roles before exposing their retained capability.
         let installed = (|| {
             let viewport_handle = cx.tree.widget_handle::<ScrollArea>(viewport).map_err(MountError::Access)?;
             let bar = cx.tree.add_child(viewport, Box::new(self.bar), None, 0);
@@ -1394,12 +1537,15 @@ impl private::Sealed for DocumentTabsRecipe {
                 closes.push((id, cx.tree.widget_handle::<Button>(node).map_err(MountError::Access)?));
                 roles.push((id, node));
             }
+
+            // Publish Close roles in entry order, independently of constructor argument order.
             let entries = cx
                 .tree
                 .read_widget(&bar_handle, |bar| bar.entries().iter().map(|entry| entry.id).collect::<Vec<_>>())
                 .map_err(MountError::Access)?;
             roles.sort_by_key(|(id, _)| entries.iter().position(|key| key == id).expect("validated role"));
             closes.sort_by_key(|(id, _)| entries.iter().position(|key| key == id).expect("validated role"));
+
             cx.tree
                 .permute_direct_children(bar, &roles.iter().map(|(_, node)| *node).collect::<Vec<_>>())
                 .expect("complete installed Close permutation");
@@ -1412,6 +1558,7 @@ impl private::Sealed for DocumentTabsRecipe {
             cx.tree
                 .update_widget(&viewport_handle, |area, _| area.wire_content(bar))
                 .map_err(MountError::Access)?;
+
             Ok(MountedDocumentTabs {
                 viewport: viewport_handle,
                 bar: bar_handle,
@@ -1419,6 +1566,7 @@ impl private::Sealed for DocumentTabsRecipe {
                 axis,
             })
         })();
+
         match installed {
             Ok(output) => Ok(private::Installed { node: viewport, output }),
             Err(error) => {
@@ -1453,6 +1601,7 @@ impl<R: Mount> ScrollAreaMountRecipe<R> {
 }
 
 impl<R: Mount> Mount for ScrollAreaMountRecipe<R> {
+    /// Exactly the wired content recipe's `R::Output`, without an implicit area handle.
     type Output = R::Output;
 }
 
@@ -1626,10 +1775,12 @@ impl<L: Mount, R: Mount> CapturedSplitPaneRecipe<L, R> {
 }
 
 impl<L: Mount, R: Mount> Mount for SplitPaneRecipe<L, R> {
+    /// The leading and trailing recipes' outputs in that order.
     type Output = (L::Output, R::Output);
 }
 
 impl<L: Mount, R: Mount> Mount for CapturedSplitPaneRecipe<L, R> {
+    /// The installed SplitPane handle paired with the ordered leading/trailing outputs.
     type Output = (WidgetHandle<SplitPane>, (L::Output, R::Output));
 }
 
@@ -1646,9 +1797,9 @@ impl<L: Mount, R: Mount> private::Sealed for CapturedSplitPaneRecipe<L, R> {
     }
 }
 
-/// A consumed ordinary modal card with one real body subtree (HAL-408 §14).
-/// It supplies appearance and layout; the existing Screen/modal owner still
-/// opens, dismisses and restores focus. This is an unreleased source API.
+/// A consumed ordinary modal card with one real body subtree (HAL408 section 14).
+/// It supplies the existing appearance/layout; the Screen/modal owner still
+/// opens, dismisses and restores focus. Mount returns only the body's output.
 pub struct ModalFrameRecipe<R: Mount> {
     title:  String,
     body:   R,
@@ -1678,10 +1829,13 @@ pub fn modal_frame<R: Mount>(title: impl Into<String>, body: R) -> ModalFrameRec
 }
 
 impl<R: Mount> ModalFrameRecipe<R> {
+    /// Stores the header `icon` for the ModalFrame created at installation.
     pub fn with_header_icon(mut self, icon: IconId) -> Self {
         self.icon = Some(icon);
         self
     }
+
+    /// Replaces only the modal-card root's parent-placement parameters.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
         self
@@ -1689,6 +1843,7 @@ impl<R: Mount> ModalFrameRecipe<R> {
 }
 
 impl<R: Mount> Mount for ModalFrameRecipe<R> {
+    /// Exactly the body recipe's `R::Output`; the frame is not implicitly captured.
     type Output = R::Output;
 }
 
@@ -1701,6 +1856,7 @@ impl<R: Mount> private::Sealed for ModalFrameRecipe<R> {
                 cx.tree
                     .set_control_subtree_order(host, &[body.node], ControlSubtreePlacement::Main { z_index: 16 })
                     .expect("HAL-408: fresh modal-frame body order");
+
                 Ok(private::Installed {
                     node:   host,
                     output: body.output,
@@ -1786,12 +1942,21 @@ impl<C: Children> CapturedFlexRecipe<C> {
 /// not roll back arbitrary on_mount side effects or catch invariant panics.
 #[derive(Debug, PartialEq, Eq)]
 pub enum MountError {
+    /// Installation was requested during Layout or Paint, before parent lookup or insertion.
     WrongPhase,
-    ParentMissing { parent: NodeId },
+
+    /// The supplied immediate parent is absent from the current tree.
+    ParentMissing {
+        /// The recyclable parent slot that was absent at admission.
+        parent: NodeId,
+    },
+
+    /// Carries a checked capture failure after cleanup of the newly installed candidate.
     Access(WidgetAccessError),
 }
 
 impl fmt::Display for MountError {
+    /// Formats the phase refusal, missing parent ID or wrapped capture error.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::WrongPhase => f.write_str("cannot mount during Layout or Paint"),
@@ -1802,6 +1967,7 @@ impl fmt::Display for MountError {
 }
 
 impl std::error::Error for MountError {
+    /// Returns the wrapped access error for `Access`, and `None` for admission refusals.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Access(error) => Some(error),
@@ -1818,7 +1984,10 @@ fn check_mount_phase() -> Result<(), MountError> {
 }
 
 fn check_mount_admission(tree: &WidgetTree, parent: NodeId) -> Result<(), MountError> {
+    // Preserve admission order: refuse Layout/Paint before consulting the parent.
+    // The supplied slot is then checked for current existence, not durable identity.
     check_mount_phase()?;
+
     if tree.node(parent).is_none() {
         return Err(MountError::ParentMissing { parent });
     }
@@ -1848,7 +2017,17 @@ pub fn remove_mounted_flex(tree: &mut WidgetTree, root: &WidgetHandle<Flex>) -> 
     Ok(())
 }
 
-/// Build an ordinary Flex with application-typed failure under HAL-408 section 25.
+/// Installs an ordinary Flex, then runs `body` synchronously with a temporary
+/// scope for that actual root and its checked handle (HAL408 section 25).
+/// The body returns application-defined `O`; no additional root handle is returned.
+///
+/// # Errors
+///
+/// Layout/Paint and missing-parent admission precede installation and the body.
+/// Mount refusals convert through `E::from`. A returned body error is preserved
+/// and ordinary removal retires this candidate root and its descendants. Handled
+/// child errors may be recovered inside the scope. Panics and arbitrary external
+/// effects are not caught or rolled back.
 pub fn try_mount_flex<O, E>(
     tree: &mut WidgetTree,
     parent: NodeId,
@@ -1891,22 +2070,32 @@ where
     E: From<MountError>,
 {
     let installed = private::Sealed::install(flex(layout, ()).capture(), private::Install::ordinary(tree, parent)).map_err(E::from)?;
+
+    // The body sees the actual installed root only after checked capture.
     let result = body(&mut MountScope { tree, parent: installed.node }, installed.output.0);
+
     if result.is_err() {
         tree.remove_node(installed.node);
     }
+
     result
 }
 
 /// A checked replacement refusal under HAL-408 section 24.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReplaceError {
+    /// An original owner, slot or previous-mount handle failed checked resolution.
     Access(WidgetAccessError),
+
+    /// The qualified owner/slot/child relationships do not form the required single-child slot.
     InvalidSlot,
+
+    /// Phase admission or installation of the replacement candidate was refused.
     Mount(MountError),
 }
 
 impl fmt::Display for ReplaceError {
+    /// Formats the access, invalid-slot or underlying candidate-installation refusal.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Access(error) => write!(f, "replacement access failed: {error}"),
@@ -1917,6 +2106,7 @@ impl fmt::Display for ReplaceError {
 }
 
 impl std::error::Error for ReplaceError {
+    /// Returns the wrapped access or mount error; `InvalidSlot` has no source.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Access(error) => Some(error),
@@ -1946,27 +2136,33 @@ pub fn replace_single_child<P: Widget, W: Widget, R: Mount>(
         return Err(ReplaceError::Mount(MountError::WrongPhase));
     }
 
+    // Re-resolve the original handles after mounting; recyclable slots alone are insufficient.
     let qualify = |tree: &WidgetTree| {
         let owner = tree.resolve_widget(owner).map_err(ReplaceError::Access)?;
         let slot = tree.resolve_widget(slot).map_err(ReplaceError::Access)?;
         let previous = tree.resolve_widget(previous).map_err(ReplaceError::Access)?;
+
         if tree.parent(slot) != Some(owner) || tree.parent(previous) != Some(slot) {
             return Err(ReplaceError::InvalidSlot);
         }
+
         Ok((slot, previous))
     };
     let (slot_node, previous_node) = qualify(tree)?;
+
     if tree.children(slot_node) != [previous_node] {
         return Err(ReplaceError::InvalidSlot);
     }
 
     let installed = recipe.install(private::Install::ordinary(tree, slot_node)).map_err(ReplaceError::Mount)?;
+
     let commit = qualify(tree).and_then(|(slot, previous)| {
         if slot != slot_node || previous != previous_node || tree.parent(installed.node) != Some(slot) || tree.children(slot) != [previous, installed.node] {
             return Err(ReplaceError::InvalidSlot);
         }
         Ok(previous)
     });
+
     match commit {
         Ok(previous) => {
             tree.remove_node(previous);
@@ -2018,6 +2214,7 @@ mod private {
                 Root::Ordinary => Root::Ordinary,
                 Root::Reserved(slot) => Root::Reserved(slot),
             };
+
             Install {
                 tree: self.tree,
                 parent: self.parent,
@@ -2052,9 +2249,11 @@ mod private {
                 cx.tree.add_child_in_composition_root(cx.parent, root, widget, z_order)
             }
         };
+
         if let Some(params) = params {
             cx.tree.set_flex(node, params);
         }
+
         node
     }
 
@@ -2086,24 +2285,31 @@ mod private {
             Axis::Horizontal => SplitPane::horizontal(leading_id, trailing_id),
             Axis::Vertical => SplitPane::vertical(leading_id, trailing_id),
         };
+        // Apply the authored reset before any independently validated preference pair.
         if let Some(ratio) = recipe.initial_ratio {
             split = split.initial_ratio(ratio);
         }
+
         if let Some(ratios) = recipe.preferred_ratios {
             split = split.with_preferred_ratios(ratios);
         }
+
         if let Some(min) = recipe.leading_min {
             split = split.leading_min(min);
         }
+
         if let Some(min) = recipe.trailing_min {
             split = split.trailing_min(min);
         }
+
         if let Some(policy) = recipe.interaction_policy {
             split = split.with_interaction_policy(policy);
         }
+
         if let Some(compact) = recipe.compact_gutter {
             split = split.with_compact_gutter(compact);
         }
+
         if let Some(callback) = recipe.on_ratio_changed {
             split.on_ratio_changed = Some(callback);
         }
@@ -2156,6 +2362,7 @@ mod private {
             .downcast_mut::<ScrollArea>()
             .expect("ListView ScrollArea type")
             .wire_content(body);
+
         Installed { node: root, output: body }
     }
 
@@ -2180,6 +2387,7 @@ mod private {
             .downcast_mut::<ScrollArea>()
             .expect("TreeView ScrollArea type")
             .wire_content(body);
+
         Installed { node: root, output: body }
     }
 
@@ -2204,6 +2412,7 @@ mod private {
             .downcast_mut::<ScrollArea>()
             .expect("PropertyEditor ScrollArea type")
             .wire_content(body);
+
         Installed { node: root, output: () }
     }
 
@@ -2232,32 +2441,48 @@ mod private {
             .downcast_mut::<Console>()
             .expect("Console host type")
             .set_scroll_area(scroll);
+
         Installed { node: root, output: () }
     }
 }
 
 impl<W: Widget> Mount for WidgetRecipe<W> {
+    /// Unit: this ordinary widget recipe requests no retained handle.
     type Output = ();
 }
+
 impl<W: Widget> Mount for CapturedWidgetRecipe<W> {
+    /// The successfully installed `W`'s checked concrete-mount handle.
     type Output = WidgetHandle<W>;
 }
+
 impl<C: Children> Mount for FlexRecipe<C> {
+    /// Exactly `C::Output`, retaining the children's ordered output shape.
     type Output = C::Output;
 }
+
 impl<C: Children> Mount for CapturedFlexRecipe<C> {
+    /// The installed Flex handle paired with the unchanged `C::Output`.
     type Output = (WidgetHandle<Flex>, C::Output);
 }
+
 impl<R: Mount> Mount for FormFieldRecipe<R> {
+    /// The supplied control recipe's exact `R::Output`; caption/help capture is not implicit.
     type Output = R::Output;
 }
+
 impl<R: Mount> Mount for FormFieldWithFeedbackRecipe<R> {
+    /// The control's output paired with metadata for the explicitly requested error message.
     type Output = (R::Output, FormFieldFeedback);
 }
+
 impl<S: DataSource + 'static> Mount for ListViewRecipe<S> {
+    /// Unit: the closed assembly installs without requesting host or body handles.
     type Output = ();
 }
+
 impl<S: DataSource + 'static> Mount for CapturedListViewRecipe<S> {
+    /// Checked host/body identity metadata for the completely installed ListView assembly.
     type Output = ListViewMount<S>;
 }
 
@@ -2274,11 +2499,13 @@ impl<S: DataSource + 'static> private::Sealed for ListViewRecipe<S> {
 impl<S: DataSource + 'static> private::Sealed for CapturedListViewRecipe<S> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let installed = private::install_list_view(&mut cx, self.recipe);
+
         let output = cx.tree.widget_handle::<ListView<S>>(installed.node).and_then(|host| {
             cx.tree
                 .widget_handle::<ListViewBody<S>>(installed.output)
                 .map(|body| ListViewMount { host, body })
         });
+
         match output {
             Ok(output) => Ok(private::Installed { node: installed.node, output }),
             Err(error) => {
@@ -2291,14 +2518,17 @@ impl<S: DataSource + 'static> private::Sealed for CapturedListViewRecipe<S> {
 }
 
 impl Mount for TreeViewRecipe {
+    /// Unit: the closed TreeView assembly requests no public handle capture.
     type Output = ();
 }
 
 impl Mount for CapturedTreeViewRecipe {
+    /// Only the completely installed TreeView host's checked handle.
     type Output = WidgetHandle<TreeView>;
 }
 
 impl Mount for CapturedTreeViewMountRecipe {
+    /// Checked host/body identity metadata for the completely installed TreeView assembly.
     type Output = TreeViewMount;
 }
 
@@ -2325,6 +2555,7 @@ impl private::Sealed for CapturedTreeViewRecipe {
 impl private::Sealed for CapturedTreeViewMountRecipe {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let installed = private::install_tree_view(&mut cx, self.recipe);
+
         let output = cx.tree.widget_handle::<TreeView>(installed.node).and_then(|host| {
             let body = cx.tree.widget_handle::<TreeViewBody>(installed.output)?;
             Ok(TreeViewMount { host, body })
@@ -2341,10 +2572,12 @@ impl private::Sealed for CapturedTreeViewMountRecipe {
 }
 
 impl Mount for PropertyEditorRecipe {
+    /// Unit: the closed editor assembly requests no host handle capture.
     type Output = ();
 }
 
 impl Mount for CapturedPropertyEditorRecipe {
+    /// The completely installed PropertyEditor host's checked handle.
     type Output = WidgetHandle<PropertyEditor>;
 }
 
@@ -2365,10 +2598,12 @@ impl private::Sealed for CapturedPropertyEditorRecipe {
 }
 
 impl Mount for ConsoleRecipe {
+    /// Unit: the ordinary Console/ScrollArea/body assembly requests no host handle.
     type Output = ();
 }
 
 impl Mount for CapturedConsoleRecipe {
+    /// The Console host's checked handle after both ordinary bindings are wired.
     type Output = WidgetHandle<Console>;
 }
 
@@ -2408,6 +2643,7 @@ impl<W: Widget> private::Sealed for CapturedWidgetRecipe<W> {
 impl<C: Children> private::Sealed for FlexRecipe<C> {
     fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
         let node = private::insert(&mut cx, self.layout, self.params, self.z_order);
+
         match self.children.install_children(private::Install::ordinary(cx.tree, node)) {
             Ok(output) => Ok(private::Installed { node, output }),
             Err(error) => {
@@ -2430,21 +2666,26 @@ fn install_form_field<R: Mount, O>(
         layout,
         params,
     } = field;
+
     let mut recipe = flex(
         layout,
         build(|scope| {
             scope.mount(widget(Label::new(caption)))?;
             let control = scope.mount(control)?;
+
             if let Some(help) = help.filter(|text| !text.is_empty()) {
                 scope.mount(widget(TextBlock::new(help).with_form_message_role(FormFieldMessageRole::Help)))?;
             }
+
             let feedback = feedback(scope)?;
             Ok((control, feedback))
         }),
     );
+
     if let Some(params) = params {
         recipe = recipe.with_flex(params);
     }
+
     private::Sealed::install(recipe, cx)
 }
 
@@ -2472,6 +2713,7 @@ impl<R: Mount> private::Sealed for FormFieldWithFeedbackRecipe<R> {
                 if let Some(size) = error_size {
                     message = message.with_size(size);
                 }
+
                 let message = scope.mount(widget(message).capture())?;
                 Ok(FormFieldFeedback { message })
             },
@@ -2488,6 +2730,7 @@ impl<C: Children> private::Sealed for CapturedFlexRecipe<C> {
 }
 
 impl Children for () {
+    /// No children produce unit output.
     type Output = ();
 }
 
@@ -2495,6 +2738,7 @@ impl<F, O> Children for BuildChildren<F, O>
 where
     F: FnOnce(&mut MountScope<'_>) -> Result<O, MountError>,
 {
+    /// The application-defined `O` returned by the consumed construction closure.
     type Output = O;
 }
 
@@ -2509,6 +2753,7 @@ where
         })
     }
 }
+
 impl private::SealedChildren for () {
     fn install_children(self, _: private::Install<'_>) -> Result<<Self as Children>::Output, MountError> {
         Ok(())
