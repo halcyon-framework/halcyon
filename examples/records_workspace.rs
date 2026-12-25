@@ -7,10 +7,9 @@ use records_framework::{
     core::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
         composition::{
-            BarCatalog, BarCatalogEntry, BarCustomization, BarCustomizationError, BarCustomizationOccurrence, BarItemAdmission, BarItemId,
-            BarPreferences, MountError, MountScope, MountedBarItems, MountedDocumentTabs, PopoverHandle, PopoverStatus, StatusBar,
-            bar_customization, bar_items, build, document_tabs, flex, mount, open_popover, panel, reconcile_bar_items, replace_single_child,
-            toolbar, toolbar_group, widget,
+            BarCatalog, BarCatalogEntry, BarCustomization, BarCustomizationError, BarCustomizationOccurrence, BarItemAdmission, BarItemId, BarPreferences,
+            MountError, MountScope, MountedBarItems, MountedDocumentTabs, PopoverHandle, PopoverStatus, StatusBar, bar_customization, bar_items, build,
+            document_tabs, flex, mount, open_popover, panel, reconcile_bar_items, replace_single_child, toolbar, toolbar_group, widget,
         },
         icon::IconId,
         layout::{Alignment, Axis, EdgeInsets, FlexParams},
@@ -32,7 +31,7 @@ use records_framework::{
     },
     widgets::{
         TabBar, TabDisplay, TabEntries, TabEntry, TabId,
-        button::ButtonPresentation,
+        button::{ButtonPresentation, ToolbarButtonTone},
         combo_box::ComboBox,
         dropdown_menu::DropdownMenu,
         segmented_control::{Segment, SegmentedControl},
@@ -168,17 +167,29 @@ pub(crate) const PIN_APPLY: BarItemId = BarItemId(6);
 pub(crate) const PIN_CLOSE: BarItemId = BarItemId(7);
 
 struct BarSettings {
-    catalog: BarCatalog,
+    catalog:     BarCatalog,
     preferences: BarPreferences,
-    end_item: Option<BarItemId>,
+    end_item:    Option<BarItemId>,
 }
 
 impl BarSettings {
     fn new(entries: &[(BarItemId, &str, BarItemAdmission)], end_item: Option<BarItemId>) -> Self {
-        let catalog = BarCatalog::new(entries.iter().map(|(id, name, admission)| BarCatalogEntry {
-            id: *id, name: (*name).into(), admission: *admission,
-        }).collect()).expect("authored unique bar identities");
-        Self { catalog, preferences: BarPreferences::default(), end_item }
+        let catalog = BarCatalog::new(
+            entries
+                .iter()
+                .map(|(id, name, admission)| BarCatalogEntry {
+                    id:        *id,
+                    name:      (*name).into(),
+                    admission: *admission,
+                })
+                .collect(),
+        )
+        .expect("authored unique bar identities");
+        Self {
+            catalog,
+            preferences: BarPreferences::default(),
+            end_item,
+        }
     }
 
     fn groups(&self, preferences: &BarPreferences) -> (Vec<BarItemId>, Vec<BarItemId>) {
@@ -193,7 +204,12 @@ enum WorkspaceBarItem {
 }
 
 impl WorkspaceBarItem {
-    fn enroll(&self, tree: &mut WidgetTree, app: &mut records_framework::core::app::AppContext, provider: &ActionProviderId) -> Result<(), BarCustomizationError> {
+    fn enroll(
+        &self,
+        tree: &mut WidgetTree,
+        app: &mut records_framework::core::app::AppContext,
+        provider: &ActionProviderId,
+    ) -> Result<(), BarCustomizationError> {
         if let Self::Action { button, key } = self {
             app.bind_action_button_handle(tree, button, RecordsWorkspace::current_exposure(provider, *key))
                 .map_err(|error| BarCustomizationError::Preparation(error.to_string()))?;
@@ -203,12 +219,12 @@ impl WorkspaceBarItem {
 }
 
 struct BarContent<'a> {
-    values: &'a Values,
-    palette: PaletteCategory,
-    tool: ToolMode,
-    status: String,
+    values:     &'a Values,
+    palette:    PaletteCategory,
+    tool:       ToolMode,
+    status:     String,
     inspection: String,
-    spacing: f32,
+    spacing:    f32,
 }
 
 impl BarContent<'_> {
@@ -219,15 +235,23 @@ impl BarContent<'_> {
             PALETTE | TOOL => {
                 let (name, control) = if id == PALETTE {
                     let writer = self.values.palette.writer();
-                    ("Palette", SegmentedControl::new(vec![Segment::new("Basic"), Segment::new("Extra")], self.palette.0)
-                        .on_change(move |index| writer.set(PaletteCategory(index))))
+                    (
+                        "Palette",
+                        SegmentedControl::new(vec![Segment::new("Basic"), Segment::new("Extra")], self.palette.0)
+                            .on_change(move |index| writer.set(PaletteCategory(index))),
+                    )
                 } else {
                     let writer = self.values.tool.writer();
-                    ("Tool", SegmentedControl::new(vec![Segment::new("Select"), Segment::new("Draw")], self.tool.0)
-                        .on_change(move |index| writer.set(ToolMode(index))))
+                    (
+                        "Tool",
+                        SegmentedControl::new(vec![Segment::new("Select"), Segment::new("Draw")], self.tool.0)
+                            .on_change(move |index| writer.set(ToolMode(index))),
+                    )
                 };
-                let ((), selector) = scope.mount(flex(Flex::row().with_spacing(self.spacing).with_align_items(Alignment::Center),
-                    (widget(Label::new(name)), widget(control).capture())))?;
+                let ((), selector) = scope.mount(flex(
+                    Flex::row().with_spacing(self.spacing).with_align_items(Alignment::Center),
+                    (widget(Label::new(name)), widget(control).capture()),
+                ))?;
                 WorkspaceBarItem::Selector(selector)
             }
             PIN_APPLY | STATUS_APPLY | PIN_CLOSE => {
@@ -236,8 +260,7 @@ impl BarContent<'_> {
                     STATUS_APPLY => ("Apply draft", APPLY_DRAFT, ButtonPresentation::Text),
                     _ => ("Close current", CLOSE, ButtonPresentation::Text),
                 };
-                let button = scope.mount(widget(Button::with_text(caption).try_with_presentation(presentation)
-                    .expect("named ordinary action")).capture())?;
+                let button = scope.mount(widget(Button::with_text(caption).try_with_presentation(presentation).expect("named ordinary action")).capture())?;
                 WorkspaceBarItem::Action { button, key }
             }
             _ => unreachable!("only the authored catalog is mounted"),
@@ -247,12 +270,12 @@ impl BarContent<'_> {
 }
 
 struct WorkspaceBar {
-    root: WidgetHandle<Flex>,
-    strip: WidgetHandle<Toolbar>,
-    start: MountedBarItems<WorkspaceBarItem>,
-    end: Option<MountedBarItems<WorkspaceBarItem>>,
+    root:          WidgetHandle<Flex>,
+    strip:         WidgetHandle<Toolbar>,
+    start:         MountedBarItems<WorkspaceBarItem>,
+    end:           Option<MountedBarItems<WorkspaceBarItem>>,
     customization: BarCustomization,
-    occurrence: Option<BarCustomizationOccurrence>,
+    occurrence:    Option<BarCustomizationOccurrence>,
 }
 
 impl WorkspaceBar {
@@ -270,7 +293,10 @@ impl WorkspaceBar {
 
     fn enroll(&self, tree: &mut WidgetTree, app: &mut records_framework::core::app::AppContext, provider: &ActionProviderId) {
         for id in self.start.ids().chain(self.end.iter().flat_map(|group| group.ids())) {
-            self.item(id).expect("mounted bar item").enroll(tree, app, provider).expect("new bar action enrolled once");
+            self.item(id)
+                .expect("mounted bar item")
+                .enroll(tree, app, provider)
+                .expect("new bar action enrolled once");
         }
     }
 
@@ -286,7 +312,9 @@ impl WorkspaceBar {
     }
 
     fn needs_settlement(&self) -> bool {
-        self.occurrence.as_ref().is_some_and(|body| body.has_request() || matches!(body.handle().status(), PopoverStatus::Closed(_)))
+        self.occurrence
+            .as_ref()
+            .is_some_and(|body| body.has_request() || matches!(body.handle().status(), PopoverStatus::Closed(_)))
     }
 
     fn project_preferences(
@@ -305,9 +333,7 @@ impl WorkspaceBar {
         }
         // These bars contain only passive readouts, immediate value selectors
         // and enrolled actions. The real record editor owns its separate draft.
-        reconcile_bar_items(tree, &mut groups, |_, _, _| true,
-            |id, scope| content.mount(id, scope),
-            |tree, _, item| item.enroll(tree, app, provider))?;
+        reconcile_bar_items(tree, &mut groups, |_, _, _| true, |id, scope| content.mount(id, scope), |tree, _, item| item.enroll(tree, app, provider))?;
         settings.preferences = proposed;
         Ok(())
     }
@@ -322,10 +348,13 @@ impl WorkspaceBar {
     ) {
         let Some(mut body) = self.occurrence.take() else { return };
         while let Some(request) = body.take_request() {
-            let result = self.customization.propose(tree, app, &settings.catalog, &settings.preferences, request).and_then(|proposed| {
-                let Some(proposed) = proposed else { return Ok(()) };
-                self.project_preferences(tree, app, provider, settings, content, proposed)
-            });
+            let result = self
+                .customization
+                .propose(tree, app, &settings.catalog, &settings.preferences, request)
+                .and_then(|proposed| {
+                    let Some(proposed) = proposed else { return Ok(()) };
+                    self.project_preferences(tree, app, provider, settings, content, proposed)
+                });
             if let Err(error) = result {
                 tracing::info!(target: "records_workspace", %error, "Bar preference refused");
             }
@@ -410,17 +439,23 @@ impl RecordsWorkspace {
             group_notes:       [String::new(), String::new()],
             details_intent:    IntentOwner::new(IntentCell::new(None)),
             group_details:     None,
-            status_settings: BarSettings::new(&[
-                (STATUS_READOUT, "Status", BarItemAdmission::Required),
-                (PALETTE, "Palette", BarItemAdmission::Optional { default_visible: true }),
-                (TOOL, "Tool", BarItemAdmission::Required),
-                (INSPECTION, "Inspection", BarItemAdmission::Optional { default_visible: true }),
-                (STATUS_APPLY, "Apply draft", BarItemAdmission::Required),
-            ], Some(STATUS_APPLY)),
-            pinned_settings: BarSettings::new(&[
-                (PIN_APPLY, "Apply draft", BarItemAdmission::Optional { default_visible: true }),
-                (PIN_CLOSE, "Close current", BarItemAdmission::Optional { default_visible: false }),
-            ], None),
+            status_settings:   BarSettings::new(
+                &[
+                    (STATUS_READOUT, "Status", BarItemAdmission::Required),
+                    (PALETTE, "Palette", BarItemAdmission::Optional { default_visible: true }),
+                    (TOOL, "Tool", BarItemAdmission::Required),
+                    (INSPECTION, "Inspection", BarItemAdmission::Optional { default_visible: true }),
+                    (STATUS_APPLY, "Apply draft", BarItemAdmission::Required),
+                ],
+                Some(STATUS_APPLY),
+            ),
+            pinned_settings:   BarSettings::new(
+                &[
+                    (PIN_APPLY, "Apply draft", BarItemAdmission::Optional { default_visible: true }),
+                    (PIN_CLOSE, "Close current", BarItemAdmission::Optional { default_visible: false }),
+                ],
+                None,
+            ),
             presets:           PresetBook::new(),
             root:              None,
             mounted:           None,
@@ -575,11 +610,18 @@ impl RecordsWorkspace {
                                         widget(Button::with_text("Apply draft")).capture(),
                                         widget(
                                             Button::with_text("Close current")
+                                                .with_toolbar_chrome(ToolbarButtonTone::Neutral)
+                                                .with_focus_cue_modality(records_framework::core::appearance::FocusCueModality::KeyboardOnly)
                                                 .try_with_presentation(ButtonPresentation::Text)
                                                 .expect("standalone Close"),
                                         )
                                         .capture(),
-                                        widget(Button::with_text("Group details")).capture(),
+                                        widget(
+                                            Button::with_text("Group details")
+                                                .with_toolbar_chrome(ToolbarButtonTone::Neutral)
+                                                .with_focus_cue_modality(records_framework::core::appearance::FocusCueModality::KeyboardOnly),
+                                        )
+                                        .capture(),
                                     ),
                                 ),
                             ),
@@ -604,6 +646,8 @@ impl RecordsWorkspace {
                                             (
                                                 widget(
                                                     Button::with_text("Apply draft")
+                                                        .with_toolbar_chrome(ToolbarButtonTone::Neutral)
+                                                        .with_focus_cue_modality(records_framework::core::appearance::FocusCueModality::KeyboardOnly)
                                                         .try_with_presentation(ButtonPresentation::Text)
                                                         .expect("standalone split default"),
                                                 )
@@ -694,8 +738,12 @@ impl RecordsWorkspace {
         let (pinned_items, _) = self.pinned_settings.groups(&self.pinned_settings.preferences);
         let (status_start, status_end) = self.status_settings.groups(&self.status_settings.preferences);
         let bar_content = BarContent {
-            values: &self.values, palette: self.palette_category, tool: self.tool_mode,
-            status: self.status_text(), inspection: self.inspection_text(), spacing,
+            values: &self.values,
+            palette: self.palette_category,
+            tool: self.tool_mode,
+            status: self.status_text(),
+            inspection: self.inspection_text(),
+            spacing,
         };
         let (application, _) = dropdown_menu_handle();
         let (preset_menu, preset_sink) = dropdown_menu_handle();
@@ -713,35 +761,48 @@ impl RecordsWorkspace {
             flex(
                 Flex::column().with_spacing(spacing).with_align_items(Alignment::Stretch),
                 build(move |scope| {
-                    let (header, (application, (), (), (pinned_root, ((pinned_strip, ((), pinned_items)), pinned_customization)), (), (preset_label, preset_menu))) = scope.mount(
+                    let (
+                        header,
+                        (application, (), (), (pinned_root, ((pinned_strip, ((), pinned_items)), pinned_customization)), (), (preset_label, preset_menu)),
+                    ) = scope.mount(
                         flex(
-                            Flex::row().with_spacing(spacing).with_padding(EdgeInsets::all(spacing)).with_align_items(Alignment::Center).with_wrap(),
+                            Flex::row()
+                                .with_spacing(spacing)
+                                .with_padding(EdgeInsets::all(spacing))
+                                .with_align_items(Alignment::Center)
+                                .with_wrap(),
                             (
                                 widget(DropdownMenu::new(application, "Application"))
                                     .with_flex(FlexParams::fixed(120.0))
                                     .capture(),
                                 widget(Button::with_text("Add").on_click(move || add.set(Command::Add))),
                                 widget(Button::with_text("Reopen").on_click(move || reopen.set(Command::Reopen))),
-                                flex(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
+                                flex(
+                                    Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
                                     (
                                         toolbar(
-                                            Toolbar::new().with_axis(Axis::Horizontal).with_padding(EdgeInsets::all(padding))
+                                            Toolbar::new()
+                                                .with_axis(Axis::Horizontal)
+                                                .with_padding(EdgeInsets::all(padding))
                                                 .with_group_spacing(spacing),
                                             (
                                                 widget(Label::new("Pinned")),
-                                                bar_items(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
-                                                    pinned_items, |id, scope| bar_content.mount(id, scope)).expect("authored pins"),
+                                                bar_items(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center), pinned_items, |id, scope| {
+                                                    bar_content.mount(id, scope)
+                                                })
+                                                .expect("authored pins"),
                                             ),
-                                        ).capture(),
+                                        )
+                                        .capture(),
                                         bar_customization("Customize pinned commands"),
                                     ),
                                 )
                                 .capture(),
                                 widget(Button::with_text("Light / Dark").on_click(move || theme.set(Command::Theme))),
-                                flex(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center), (
-                                    widget(Label::new(preset_name)).capture(),
-                                    widget(preset_menu).with_flex(FlexParams::fixed(96.0)).capture(),
-                                )),
+                                flex(
+                                    Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
+                                    (widget(Label::new(preset_name)).capture(), widget(preset_menu).with_flex(FlexParams::fixed(96.0)).capture()),
+                                ),
                             ),
                         )
                         .capture(),
@@ -763,16 +824,25 @@ impl RecordsWorkspace {
                         .capture(),
                     )?;
                     let documents = scope.mount(documents)?;
-                    let (split_slot, ()) = scope.mount(flex(Flex::column().with_align_items(Alignment::Stretch), ())
-                        .with_flex(FlexParams::flexible(1.0)).capture())?;
+                    let (split_slot, ()) = scope.mount(
+                        flex(Flex::column().with_align_items(Alignment::Stretch), ())
+                            .with_flex(FlexParams::flexible(1.0))
+                            .capture(),
+                    )?;
                     let status = scope.mount(
                         StatusBar::new(
-                            bar_items(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
-                                status_start, |id, scope| bar_content.mount(id, scope)).expect("authored status entries"),
-                            bar_items(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center),
-                                status_end, |id, scope| bar_content.mount(id, scope)).expect("authored status end"),
-                        ).with_spacing(spacing).with_padding(EdgeInsets::all(padding))
-                            .with_customization(bar_customization("Customize status")),
+                            bar_items(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center), status_start, |id, scope| {
+                                bar_content.mount(id, scope)
+                            })
+                            .expect("authored status entries"),
+                            bar_items(Flex::row().with_spacing(spacing).with_align_items(Alignment::Center), status_end, |id, scope| {
+                                bar_content.mount(id, scope)
+                            })
+                            .expect("authored status end"),
+                        )
+                        .with_spacing(spacing)
+                        .with_padding(EdgeInsets::all(padding))
+                        .with_customization(bar_customization("Customize status")),
                     )?;
                     Ok((
                         documents,
@@ -787,12 +857,20 @@ impl RecordsWorkspace {
                             controls: band_controls,
                         },
                         WorkspaceBar {
-                            root: pinned_root, strip: pinned_strip, start: pinned_items, end: None,
-                            customization: pinned_customization, occurrence: None,
+                            root:          pinned_root,
+                            strip:         pinned_strip,
+                            start:         pinned_items,
+                            end:           None,
+                            customization: pinned_customization,
+                            occurrence:    None,
                         },
                         WorkspaceBar {
-                            root: status.root, strip: status.strip, start: status.start, end: Some(status.end),
-                            customization: status.customization.0, occurrence: None,
+                            root:          status.root,
+                            strip:         status.strip,
+                            start:         status.start,
+                            end:           Some(status.end),
+                            customization: status.customization.0,
+                            occurrence:    None,
                         },
                         application,
                         header,
@@ -804,26 +882,34 @@ impl RecordsWorkspace {
             .capture(),
         )
         .expect("ordinary retained records composition");
-        let (
-            documents,
-            split_slot,
-            form_slot,
-            preset_label,
+        let (documents, split_slot, form_slot, preset_label, preset_menu, category, band_slot, band, pinned_bar, status_bar, application, header, deck) =
+            mounted;
+        let work_area = Self::stage_work_area(tree, &split_slot, &split_slot, pane, work_recipe).expect("authored initial working area");
+        let WorkArea {
+            branch: split_branch,
+            content:
+                WorkAreaContent {
+                    split,
+                    views,
+                    body,
+                    slot,
+                    editor,
+                    input,
+                    inspector,
+                },
+        } = work_area;
+        let switcher = MountedSwitcher::new(
             preset_menu,
-            category,
-            band_slot,
-            band,
-            pinned_bar,
-            status_bar,
-            application,
-            header,
-            deck,
-        ) = mounted;
-        let work_area = Self::stage_work_area(tree, &split_slot, &split_slot, pane, work_recipe)
-            .expect("authored initial working area");
-        let WorkArea { branch: split_branch, content: WorkAreaContent { split, views, body, slot, editor, input, inspector } } = work_area;
-        let switcher = MountedSwitcher::new(preset_menu, preset_label, form_slot, preset_sink, preset_intents,
-            WorkspaceTarget { root: owner_root, slot: split_slot.clone(), provider: provider.clone() });
+            preset_label,
+            form_slot,
+            preset_sink,
+            preset_intents,
+            WorkspaceTarget {
+                root:     owner_root,
+                slot:     split_slot.clone(),
+                provider: provider.clone(),
+            },
+        );
         let mounted = Mounted {
             header,
             deck,
@@ -1075,13 +1161,21 @@ impl RecordsWorkspace {
     }
 
     fn settle_bars(&mut self, cx: &mut ScreenContext<'_>) {
-        if self.mounted.as_ref().is_none_or(|mounted| !mounted.status_bar.needs_settlement() && !mounted.pinned_bar.needs_settlement()) {
+        if self
+            .mounted
+            .as_ref()
+            .is_none_or(|mounted| !mounted.status_bar.needs_settlement() && !mounted.pinned_bar.needs_settlement())
+        {
             return;
         }
         let Some(tree) = cx.tree.as_deref_mut() else { return };
         let content = BarContent {
-            values: &self.values, palette: self.palette_category, tool: self.tool_mode,
-            status: self.status_text(), inspection: self.inspection_text(), spacing: cx.app.theme.spacing.s,
+            values:     &self.values,
+            palette:    self.palette_category,
+            tool:       self.tool_mode,
+            status:     self.status_text(),
+            inspection: self.inspection_text(),
+            spacing:    cx.app.theme.spacing.s,
         };
         let mounted = self.mounted.as_mut().expect("mounted customization bars");
         let provider = self.provider.as_ref().expect("current action provider");
@@ -1127,8 +1221,8 @@ impl RecordsWorkspace {
             self.tabs_dirty = false;
         }
         if let Some(editor) = editor {
-            (mounted.editor, mounted.input) = replace_single_child(tree, &mounted.body, &mounted.slot, &mounted.editor, editor)
-                .expect("checked editor replacement");
+            (mounted.editor, mounted.input) =
+                replace_single_child(tree, &mounted.body, &mounted.slot, &mounted.editor, editor).expect("checked editor replacement");
             mounted
                 .views
                 .set_active_tab(

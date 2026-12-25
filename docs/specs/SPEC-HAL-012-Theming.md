@@ -2320,3 +2320,17 @@ committed/draft values and geometry, actual visible shell, border,
 footer and marker at DPR 1/1.25/2, plus ordinary inline/integrated
 paths at the nearest existing tests. Native/Web use the same material
 and ordinary rendering route. No new unrelated color-picker features.
+
+## Explicit quiet toolbar Button appearance - 2026-12-25
+
+**Status: Binding, scoped authoring extension.** HAL-405 section 15 defines the
+explicit neutral/destructive quiet profile of the existing ordinary Button,
+its owner-qualified product selection, finite Theme recipe and ordinary
+appearance-over-material precedence. It reuses this SPEC's existing metric,
+surface, border, content and independent focus roles and adds no rendering slot,
+material producer or global appearance cascade. Ordinary primary Buttons retain
+the existing configured material selection, including SDF; the Toolbar does not
+select or suppress their material. InlineChrome remains the separate compact
+inline profile under HAL-420 section 6. All unamended ownership, phase, instance
+precedence, resource and focus contracts remain controlling; no Proposed
+363/364 behavior is activated.

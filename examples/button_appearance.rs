@@ -9,8 +9,8 @@ use halcyon::{
         app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
         appearance::{
             AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy, AppearanceSelector, AppearanceStroke, AppearanceSurface,
-            ButtonAppearanceConfiguration, ButtonAppearanceContract, ButtonAppearanceDefinition, ButtonAppearanceMetrics, ButtonPaintValues,
-            PreparedButtonStyle, ProductAppearanceOwner,
+            ButtonAppearanceConfiguration, ButtonAppearanceContract, ButtonAppearanceDefinition, ButtonAppearanceMetrics, ButtonPaintValues, FocusCueModality,
+            PreparedButtonStyle, ProductAppearanceOwner, ProductSelectionFact,
         },
         layout::{EdgeInsets, FlexParams, Padding},
         paint::Color,
@@ -20,10 +20,15 @@ use halcyon::{
         },
         theme::Theme,
         widget::Widget,
-        widget_tree::{NodeId, WidgetTree},
+        widget_tree::{NodeId, WidgetHandle, WidgetTree},
     },
     utils::id::TreeWidgetId,
-    widgets::{button::Button, flex::Flex, label::Label},
+    widgets::{
+        button::{Button, ToolbarButtonTone},
+        flex::Flex,
+        label::Label,
+        toolbar::{Toolbar, ToolbarOverflow},
+    },
 };
 
 fn main() -> Result<(), String> {
@@ -32,7 +37,7 @@ fn main() -> Result<(), String> {
     let screen = AppearanceDemo::new(&theme)?;
     App::new(
         AppConfig::new("Button appearance — native acceptance")
-            .with_size(960.0, 660.0)
+            .with_size(960.0, 820.0)
             .with_theme(theme),
     )
     .run(screen);
@@ -81,9 +86,16 @@ fn product_style(theme: &Theme) -> Result<PreparedButtonStyle, String> {
         .map_err(|error| format!("Incomplete demo configuration: {error:?}"))
 }
 
+const TOOLBAR_MODE_OWNER: ProductAppearanceOwner = ProductAppearanceOwner(2);
+
+#[derive(Clone, Copy)]
 enum Action {
     ToggleSkin,
     ActivateTarget,
+    AddItem,
+    Refresh,
+    ToggleFilters,
+    RemoveItem,
 }
 
 #[derive(Clone, Copy)]
@@ -92,6 +104,12 @@ struct DemoNodes {
     target_id: TreeWidgetId,
     status:    NodeId,
     help:      [NodeId; 2],
+}
+
+struct ToolbarNodes {
+    filters: WidgetHandle<Button>,
+    remove:  WidgetHandle<Button>,
+    summary: WidgetHandle<Label>,
 }
 
 struct AppearanceDemo {
@@ -104,6 +122,10 @@ struct AppearanceDemo {
     sender:             Sender<Action>,
     presentation_cause: u64,
     presentation:       Option<PresentationTicket>,
+    toolbar:            Option<ToolbarNodes>,
+    items:              u64,
+    filters_active:     bool,
+    refreshes:          u64,
 }
 
 impl AppearanceDemo {
@@ -119,12 +141,35 @@ impl AppearanceDemo {
             sender,
             presentation_cause: 0,
             presentation: None,
+            toolbar: None,
+            items: 3,
+            filters_active: false,
+            refreshes: 0,
         })
     }
 
     fn status(&self, id: TreeWidgetId) -> String {
         let skin = if self.product_active { "Product" } else { "Framework" };
         format!("Target: {skin} | WidgetId: {} (unchanged) | Activations: {}", id.0, self.activations)
+    }
+
+    fn toolbar_summary(&self) -> String {
+        let filters = if self.filters_active { "on" } else { "off" };
+        format!("Items: {} | Filters: {filters} | Refreshes: {} | Remove is unavailable at zero.", self.items, self.refreshes)
+    }
+
+    fn toolbar_command(&self, caption: &str, action: Action, tone: Option<ToolbarButtonTone>) -> Button {
+        let sender = self.sender.clone();
+        let button = Button::with_text(caption).on_click(move || {
+            if let Err(error) = sender.send(action) {
+                tracing::error!(%error, "toolbar action receiver was dropped");
+            }
+        });
+
+        match tone {
+            Some(tone) => button.with_toolbar_chrome(tone).with_focus_cue_modality(FocusCueModality::KeyboardOnly),
+            None => button,
+        }
     }
 }
 
@@ -187,6 +232,41 @@ impl Screen for AppearanceDemo {
         let status = add_label(cx.tree, root, self.status(target_id), 7);
         let first_help = add_label(cx.tree, root, "Switch the target skin; its padding changes its size, not its identity or activation.", 8);
         let second_help = add_label(cx.tree, root, "Compare with the unchanged reference. Close the window to exit.", 9);
+        add_label(cx.tree, root, "Ordinary Toolbar / primary material, quiet commands and an owner-selected mode", 10);
+        let toolbar_host = cx.tree.add_child(root, Box::new(Flex::column()), None, 11);
+        let band = Toolbar::new().with_overflow(ToolbarOverflow::Wrap).mount(cx.tree, toolbar_host);
+        let add = self.toolbar_command("Add item", Action::AddItem, None);
+        cx.tree.add_child(band.content, Box::new(add), None, 0);
+        let refresh = self.toolbar_command("Refresh", Action::Refresh, Some(ToolbarButtonTone::Neutral));
+        cx.tree.add_child(band.content, Box::new(refresh), None, 1);
+        let mut filters = self.toolbar_command("Filters", Action::ToggleFilters, Some(ToolbarButtonTone::Neutral));
+        filters.set_toolbar_chrome(
+            ToolbarButtonTone::Neutral,
+            Some(ProductSelectionFact {
+                owner:    TOOLBAR_MODE_OWNER,
+                selected: self.filters_active,
+            }),
+        );
+        let filters = cx.tree.add_child(band.content, Box::new(filters), None, 2);
+        let remove = self.toolbar_command("Remove item", Action::RemoveItem, Some(ToolbarButtonTone::Destructive));
+        let remove = cx.tree.add_child(band.content, Box::new(remove), None, 3);
+        cx.tree.add_child(
+            band.content,
+            Box::new(
+                Button::with_text("Unavailable")
+                    .with_toolbar_chrome(ToolbarButtonTone::Neutral)
+                    .with_focus_cue_modality(FocusCueModality::KeyboardOnly)
+                    .with_enabled(false),
+            ),
+            None,
+            4,
+        );
+        let summary = add_label(cx.tree, root, self.toolbar_summary(), 12);
+        self.toolbar = Some(ToolbarNodes {
+            filters: cx.tree.widget_handle(filters).expect("mounted mode Button"),
+            remove:  cx.tree.widget_handle(remove).expect("mounted remove Button"),
+            summary: cx.tree.widget_handle(summary).expect("mounted toolbar summary"),
+        });
         self.nodes = Some(DemoNodes {
             target,
             target_id,
@@ -243,6 +323,7 @@ impl Screen for AppearanceDemo {
     fn update(&mut self, tree: &mut WidgetTree) {
         let Some(nodes) = self.nodes else { return };
         let mut changed = false;
+        let mut toolbar_changed = false;
         // Callbacks only enqueue actions. Existing screen update authority owns
         // value replacement; Button classifies its padding/paint invalidation.
         while let Ok(action) = self.actions.try_recv() {
@@ -290,6 +371,24 @@ impl Screen for AppearanceDemo {
                     self.product_active = !self.product_active;
                 }
                 Action::ActivateTarget => self.activations += 1,
+                Action::AddItem => {
+                    self.items += 1;
+                    toolbar_changed = true;
+                }
+                Action::Refresh => {
+                    self.refreshes += 1;
+                    toolbar_changed = true;
+                }
+                Action::ToggleFilters => {
+                    self.filters_active = !self.filters_active;
+                    toolbar_changed = true;
+                }
+                Action::RemoveItem => {
+                    if self.items > 0 {
+                        self.items -= 1;
+                        toolbar_changed = true;
+                    }
+                }
             }
             changed = true;
         }
@@ -303,6 +402,22 @@ impl Screen for AppearanceDemo {
                 label.set_text(status);
                 tree.mark_layout_dirty(nodes.status);
             }
+        }
+        if toolbar_changed {
+            let toolbar = self.toolbar.as_ref().expect("toolbar mounts with demo nodes");
+            tree.update_widget(&toolbar.filters, |button, _| {
+                button.set_toolbar_chrome(
+                    ToolbarButtonTone::Neutral,
+                    Some(ProductSelectionFact {
+                        owner:    TOOLBAR_MODE_OWNER,
+                        selected: self.filters_active,
+                    }),
+                );
+            })
+            .expect("retained mode Button");
+            tree.request_widget_enabled_handle(&toolbar.remove, self.items > 0)
+                .expect("ordinary remove availability");
+            tree.set_label_text(&toolbar.summary, self.toolbar_summary()).expect("retained toolbar summary");
         }
     }
 }

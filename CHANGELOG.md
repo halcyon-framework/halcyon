@@ -7,6 +7,11 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.291.0-beta] - 2026-12-25
+
+- Add explicit neutral/destructive quiet Toolbar chrome to ordinary Buttons, with owner-qualified selected-mode projection, independent focus and unchanged ordinary primary material selection including SDF.
+- Demonstrate the profile and real command/mode/availability state in Button Appearance; adopt quiet command exposures in Records Workspace while preserving its primary Apply and inline document Close.
+
 ## [0.290.0-beta] - 2026-12-25
 
 - Add checked retained content projections for StatusBadge and LabelValueReadout and a paint-only ProgressBar value projection, with effective-value no-ops that preserve retained storage and existing dirtiness.

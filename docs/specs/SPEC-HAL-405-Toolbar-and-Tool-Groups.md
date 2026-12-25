@@ -732,3 +732,154 @@ appearance and lifecycle. The direct Toolbar::mount entry and its public
 MountedToolbar output remain compatible. This is no new toolbar family,
 command registry or viewport. Whole-band checked replacement is supplied
 by HAL-408 section 24 after complete candidate construction.
+
+## 15. Explicit quiet Button chrome in toolbars - 2026-12-25
+
+**Status: Binding, additive appearance profile.** This section supplies a named
+quiet appearance for the existing ordinary Button. It does not create another
+interactive control or change the Toolbar's structural, action, focus, overflow
+or appearance ownership.
+
+### 15.1 Explicit selection and ordinary primary actions
+
+**INV-405-TOOLBAR-CHROME-OWNER.** A toolbar author may explicitly select quiet
+chrome on an ordinary Button. The same profile is usable outside a Toolbar.
+Parent type, ancestry, caption, icon, density, position and action identity never
+select it. Toolbar paints only its band and existing boundaries; it does not
+rewrite its children. Button remains the sole owner of its content, input,
+activation, focus, capture and actual mount. Application commands retain their
+existing owners and qualification.
+
+The public appearance discriminator is
+`core::appearance::ToolbarButtonTone::{Neutral, Destructive}`, also exported
+through the ordinary Button/widget exports. Tone is authored appearance intent,
+not an action policy or a declaration that an operation requires confirmation.
+The following ordinary Button methods are public:
+
+~~~rust
+pub fn with_toolbar_chrome(self, tone: ToolbarButtonTone) -> Self;
+
+pub fn set_toolbar_chrome(
+    &mut self,
+    tone: ToolbarButtonTone,
+    selection: Option<ProductSelectionFact>,
+) -> bool;
+~~~
+
+The builder records the requested tone with no product selection fact. The
+setter replaces the requested appearance and optional existing owner-qualified
+selection for the next ordinary Update. It returns true exactly when that
+requested input changed, false for an equal request. This is prospective input,
+not resolution, rendering or presentation success, and requests no frame.
+It does not replace the Button's content, bindings, callback, availability,
+material preference, explicit padding or focus-cue modality. Existing
+set_appearance and use_default_appearance retain their normal latest-request
+replacement/restoration semantics.
+
+**INV-405-TOOLBAR-CHROME-MATERIAL.** A primary action is composed as an ordinary
+Button using its existing configured material, including Theme-selected or
+explicit SDF. There is no separate primary Toolbar widget or primary-only
+activation path. No rule limits a band to one primary action or infers which
+command is primary. Quiet toolbar chrome, while explicitly installed, has the
+same appearance-over-material precedence as prepared/inline appearance and uses
+the existing ordinary finite paint path. It suppresses an effective SDF request
+without changing the stored material preference. Restoring default appearance
+restores the ordinary material selection. Toolbar itself never suppresses SDF.
+No new SDF producer/profile, configurable ghost SDF capability, or global material
+default is adopted. Existing InlineChrome and its compact inline metrics remain
+unchanged.
+
+### 15.2 Product selection and independent interaction facts
+
+**INV-405-TOOLBAR-CHROME-SELECTION.** Optional ProductSelectionFact retains its
+existing exact ProductAppearanceOwner identity. The Button's finite appearance
+contract declares that supplied owner and ordinary resolution validates the
+same fact. With no fact there is no product selection owner or selected mode.
+The profile stores only the requested projection, not the underlying mode.
+Click, hover, temporary press and focus never manufacture or toggle selection.
+An application or semantic operation owner publishes the actual mode at its
+lawful update boundary. A managed ActionMark remains the existing action-owned
+mark; this profile neither rewrites it nor infers a new mode from its glyph.
+
+Enabled, hovered, pressed, product selected and eligible framework focus remain
+independent. Existing paint-case precedence stays compatible. The finite recipe
+preserves the selected accent perimeter/tint through actual hover and press by
+preparing those paint values from the same selected input; no generic resolver
+precedence or universal state enum is changed. Disabled paint takes precedence
+without clearing the product fact. Re-enabling reveals its current selected
+projection again. Required eligible focus remains independent of tone, selected,
+hover and press; danger color is not a substitute focus indicator.
+
+### 15.3 Theme-owned metrics and finite paint recipe
+
+**INV-405-TOOLBAR-CHROME-METRICS.** The profile uses the current Theme's ordinary
+Button geometry padding, radius, text shaping, content mode and layout owner.
+An explicit Button padding override remains authoritative. State, selection,
+tone and focus do not change measurement or hit geometry. No 26/38-pixel control
+or band height, counter width, expanded hit region, zero-gap routing rule,
+paint-time inset repair or independent geometry schema is introduced. Actual
+Toolbar height still follows normal composition and density.
+
+**INV-405-TOOLBAR-CHROME-STATE.** The stock neutral profile is perimeter-reveal:
+rest is transparent and borderless, using typography.secondary; hover uses
+controls.background_hover, typography.primary and borders.default; press uses
+controls.background_pressed, typography.primary and borders.strong. All borders
+use the existing ordinary one-border-width token, and the face radius uses the
+current Button geometry radius. Optional underlay and overlay are absent.
+
+For Destructive, rest remains transparent and borderless. Its readable danger
+ink is semantic.error blended toward typography.primary by 0.35 using the
+existing linear Color interpolation. Hover/press ink uses the same blend at
+0.15. Hover face blends controls.background_hover toward semantic.error by 0.08;
+pressed face blends controls.background_pressed toward semantic.error by 0.14.
+The active danger perimeter blends semantic.error toward borders.default by
+0.35. This supplies a danger hint before pointer hover, including keyboard use;
+the authored operation name remains essential. It does not own confirmation or
+execution policy.
+
+For a true product-selected fact, selected rest uses accent.background and an
+accent.primary perimeter. Selected hover blends that background toward
+controls.background_hover by 0.20; selected press blends it toward
+controls.background_pressed by 0.30. Both preserve the accent perimeter. Neutral
+selected content uses typography.primary; destructive selected content retains
+the above danger ink for the corresponding interaction. This persistent mode
+face differs from an ordinary momentary pressed face. It uses existing surface,
+border and content slots, not a new bottom-edge primitive.
+
+For both tones, disabled uses a transparent face, typography.muted and no border,
+underlay or overlay. It cannot resemble an enabled raised action. The existing
+ordinary Theme Button focus stroke is consumed through the existing independent
+focus role and geometry. No focus offset/width API or new focus owner is added.
+Consumers that require keyboard-only cues explicitly use the already public
+FocusCueModality::KeyboardOnly; this profile does not silently replace an
+authored modality. Custom Theme values and explicit complete prepared appearance
+retain their normal ownership and precedence.
+
+### 15.4 Publication, use and qualification
+
+**INV-405-TOOLBAR-CHROME-QUIET.** Reuse the normal Button Update publication,
+immutable appearance result, metric comparison and effect collector. A color or
+state change with unchanged metrics is paint-only. A real Theme/density/padding
+change follows ordinary metric/layout invalidation. An equal request or settled
+unchanged projection introduces no invalidation, animation, frame demand,
+periodic discovery or second scheduler. Paint consumes the same admitted
+geometry and published appearance. No input or semantic callback is emitted by
+appearance installation, replacement, selection or restoration.
+
+Qualification includes public external use, retained mount/content and mode
+preservation, unchanged activation/release/cancellation, effective equal-input
+quiescence, paint-only state changes, real Theme/density replacement, explicit
+padding, both tones, selected hover/press, disabled boxless output, independent
+eligible keyboard focus and appearance/material replacement. Preserve ordinary
+default, prepared, inline and primary SDF behavior. Actual current rendered
+Light/Dark output must show the profile on a real ordinary Toolbar and a primary
+ordinary Button, with readable complete content and existing constrained-space
+behavior. Primitive tests or a concept image do not prove native visual quality.
+State the actual target, scale, source and observation scope; subjective maintainer
+acceptance remains separate.
+
+Existing examples may explicitly adopt this profile without changing their
+command, document, draft, overlay, customization or lifetime owners. Contextual
+selection bars remain application composition. Roving focus, menu tracking,
+automatic collapse, split-button semantics, new tooltip behavior and additional
+appearance slots are not adopted by this section.

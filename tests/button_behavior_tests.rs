@@ -22,6 +22,59 @@ use halcyon::{
 use std::{cell::RefCell, rc::Rc};
 
 #[test]
+fn button_toolbar_chrome_public_requests_preserve_release_cancel_and_availability() {
+    use halcyon::{
+        core::{
+            appearance::{FocusCueModality, ProductAppearanceOwner, ProductSelectionFact},
+            event::CancellationReason,
+        },
+        widgets::button::ToolbarButtonTone,
+    };
+    let exported: halcyon::prelude::ToolbarButtonTone = halcyon::widgets::ToolbarButtonTone::Neutral;
+    assert_eq!(exported, ToolbarButtonTone::Neutral);
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(TestContainer::new()), None, 0);
+    for tone in [ToolbarButtonTone::Neutral, ToolbarButtonTone::Destructive] {
+        let count = Rc::new(RefCell::new(0));
+        let clicks = count.clone();
+        let mut button = Button::with_text("Authored command")
+            .with_toolbar_chrome(tone)
+            .with_focus_cue_modality(FocusCueModality::KeyboardOnly)
+            .on_click(move || *clicks.borrow_mut() += 1);
+        button.layout_bounds = Size::new(100.0, 30.0);
+        assert!(!button.set_toolbar_chrome(tone, None));
+        let selection = Some(ProductSelectionFact {
+            owner:    ProductAppearanceOwner(40515),
+            selected: true,
+        });
+        assert!(button.set_toolbar_chrome(tone, selection));
+        assert!(!button.set_toolbar_chrome(tone, selection));
+        assert_eq!(*count.borrow(), 0);
+
+        let mut cx = get_event_context(&mut tree, root);
+        assert!(button.handle_event(&mut cx, &pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (10.0, 10.0)), EventPhase::Target));
+        assert_eq!(*count.borrow(), 0);
+        assert!(button.set_toolbar_chrome(tone, None), "projection does not cancel a legitimate press");
+        assert!(button.handle_event(&mut cx, &pointer_event(PointerEventKind::Up, Some(PointerButton::Primary), (10.0, 10.0)), EventPhase::Target));
+        assert_eq!(*count.borrow(), 1);
+
+        assert!(button.handle_event(&mut cx, &pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (10.0, 10.0)), EventPhase::Target));
+        button.on_pointer_capture_cancel(&mut cx, PointerId::MOUSE, CancellationReason::SystemCancel);
+        button.handle_event(&mut cx, &pointer_event(PointerEventKind::Up, Some(PointerButton::Primary), (10.0, 10.0)), EventPhase::Target);
+        assert_eq!(*count.borrow(), 1, "late release after cancellation cannot activate");
+        button = button.with_enabled(false);
+        assert!(button.set_toolbar_chrome(tone, selection));
+        assert!(!button.handle_event(&mut cx, &pointer_event(PointerEventKind::Down, Some(PointerButton::Primary), (10.0, 10.0)), EventPhase::Target));
+        assert_eq!(*count.borrow(), 1);
+        button = button.with_enabled(true);
+        assert!(!button.set_toolbar_chrome(tone, selection), "availability does not erase model selection");
+        button.use_default_appearance();
+        assert!(button.set_toolbar_chrome(tone, selection));
+        assert_eq!(*count.borrow(), 1);
+    }
+}
+
+#[test]
 fn button_presentations_check_standalone_names_and_preserve_release_input() {
     use halcyon::widgets::button::{ButtonPresentation as P, ButtonPresentationError as E};
     assert_eq!(P::default(), P::TextAndIcon);

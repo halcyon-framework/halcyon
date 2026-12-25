@@ -4,6 +4,8 @@ use crate::core::event::KeyCode;
 
 use std::cell::Cell;
 
+pub use crate::core::appearance::ToolbarButtonTone;
+
 use crate::{
     core::{
         animation::{Animation, AnimationSample, Easing, TransitionHandle},
@@ -81,6 +83,7 @@ pub enum ButtonPresentationError {
 enum RequestedButtonAppearance {
     Prepared(PreparedButtonStyle, Option<ProductSelectionFact>),
     InlineChrome,
+    ToolbarChrome(ToolbarButtonTone, Option<ProductSelectionFact>),
 }
 
 impl std::fmt::Display for ButtonPresentationError {
@@ -1008,6 +1011,7 @@ impl Button {
     /// surface return a typed error before replacing the request. Even equal
     /// requests recheck required image resources. Success records prospective
     /// input for Update; it is not resolution, submission or presentation success.
+    /// Acceptance replaces any inline or toolbar-chrome request.
     pub fn set_appearance(&mut self, style: PreparedButtonStyle, selection: Option<ProductSelectionFact>) -> Result<(), ButtonAppearanceError> {
         style.validate_selection(selection).map_err(ButtonAppearanceError::InvalidInput)?;
 
@@ -1053,13 +1057,49 @@ impl Button {
     /// Existing prepared appearance replacement and default restoration still apply.
     /// This records the inline choice for ordinary Update and takes priority over
     /// SDF material publication while installed.
+    /// This replaces any prepared or toolbar-chrome request.
     pub fn with_inline_chrome(mut self) -> Self {
         self.requested_appearance = Some(RequestedButtonAppearance::InlineChrome);
         self.appearance_pending = true;
         self
     }
 
-    /// Remove the prepared or inline override for the next ordinary Update.
+    /// Select quiet ordinary Button chrome without a product-selection fact.
+    ///
+    /// This records prospective input for ordinary Update, not a toolbar role or
+    /// a new activation path. See [`Self::set_toolbar_chrome`] for replacement,
+    /// metrics, focus and material ownership.
+    pub fn with_toolbar_chrome(mut self, tone: ToolbarButtonTone) -> Self {
+        self.set_toolbar_chrome(tone, None);
+        self
+    }
+
+    /// Replace the requested appearance with quiet Theme chrome and an optional
+    /// owner-qualified product-selection projection (HAL405 section 15).
+    ///
+    /// Returns `true` exactly when the requested tone/selection changed, `false`
+    /// for the same request. Publication occurs at ordinary Update; this is not
+    /// resolution or presentation success and emits no callback or frame request.
+    /// The supplied fact retains its exact owner and does not become a mode model.
+    ///
+    /// This replaces prepared/inline requests. Ordinary Theme Button metrics and
+    /// explicit padding remain authoritative. Content, bindings, availability and
+    /// focus-cue modality are unchanged; choose [`FocusCueModality::KeyboardOnly`]
+    /// explicitly when required. SDF publication is suppressed while this request
+    /// is installed, without changing its stored preference. [`Self::use_default_appearance`]
+    /// restores ordinary material selection.
+    pub fn set_toolbar_chrome(&mut self, tone: ToolbarButtonTone, selection: Option<ProductSelectionFact>) -> bool {
+        let request = RequestedButtonAppearance::ToolbarChrome(tone, selection);
+        if self.requested_appearance.as_ref() == Some(&request) {
+            return false;
+        }
+
+        self.requested_appearance = Some(request);
+        self.appearance_pending = true;
+        true
+    }
+
+    /// Remove the prepared, inline or toolbar override for the next ordinary Update.
     ///
     /// Material selection is unchanged; use [`Self::use_theme_material`] to
     /// restore the theme's material policy as well. The last published result
@@ -1074,8 +1114,8 @@ impl Button {
     }
 
     /// Select an explicit SDF profile for the next Update. Pass `None` to
-    /// withdraw the request and opt out of Theme material. Prepared styles
-    /// retain priority.
+    /// withdraw the request and opt out of Theme material. Prepared, inline and
+    /// toolbar appearance requests retain priority without replacing this preference.
     ///
     /// Revision exhaustion returns [`ButtonSdfRequestError::RevisionOverflow`]
     /// without replacing the existing request or material selection. Acceptance
@@ -1211,7 +1251,13 @@ impl Button {
         if let Some(RequestedButtonAppearance::Prepared(style, _)) = &self.requested_appearance {
             return style.clone().with_instance(instance).map_err(ButtonAppearanceError::InvalidInput);
         }
-        let contract = ButtonAppearanceContract::standard();
+        let contract = match &self.requested_appearance {
+            Some(RequestedButtonAppearance::ToolbarChrome(_, selection)) => {
+                ButtonAppearanceContract::new(vec![AppearanceSelector::button()], selection.map(|fact| fact.owner))
+                    .map_err(ButtonAppearanceError::InvalidInput)?
+            }
+            _ => ButtonAppearanceContract::standard(),
+        };
         let selector = AppearanceSelector::button();
         let configuration = ButtonAppearanceConfiguration::new(
             AppearanceConfigurationId {
@@ -1221,12 +1267,13 @@ impl Button {
             contract.clone(),
             vec![ButtonAppearanceDefinition {
                 selector: selector.clone(),
-                values:   if matches!(self.requested_appearance.as_ref(), Some(RequestedButtonAppearance::InlineChrome)) {
-                    theme.button_inline_appearance_values(&contract)
-                } else if material {
-                    theme.button_material_appearance_values(&contract)
-                } else {
-                    theme.button_appearance_values(&contract)
+                values:   match &self.requested_appearance {
+                    Some(RequestedButtonAppearance::InlineChrome) => theme.button_inline_appearance_values(&contract),
+                    Some(RequestedButtonAppearance::ToolbarChrome(tone, selection)) => {
+                        theme.button_toolbar_appearance_values(&contract, *tone, selection.is_some_and(|fact| fact.selected))
+                    }
+                    _ if material => theme.button_material_appearance_values(&contract),
+                    _ => theme.button_appearance_values(&contract),
                 },
             }],
             Vec::new(),
@@ -1336,7 +1383,7 @@ impl Widget for Button {
             style.and_then(|style| {
                 let framework = cx.appearance_facts().ok_or(ButtonAppearanceError::MissingFrameworkPublication)?;
                 let selection = self.requested_appearance.as_ref().and_then(|request| match request {
-                    RequestedButtonAppearance::Prepared(_, selection) => *selection,
+                    RequestedButtonAppearance::Prepared(_, selection) | RequestedButtonAppearance::ToolbarChrome(_, selection) => *selection,
                     RequestedButtonAppearance::InlineChrome => None,
                 });
                 let input = AppearanceResolutionInput::new(framework, self.appearance_facts(), selection).with_focus_cue_modality(self.focus_cue_modality);

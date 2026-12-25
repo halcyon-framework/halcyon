@@ -3199,10 +3199,15 @@ impl Theme {
             paint.content_color = Color::from_hex(if self.is_dark { 0x858587 } else { 0x949496 });
         }
         if let Some(focus) = &mut values.focus {
-            focus.color = Color::from_hex(if self.is_dark { 0xA8AAAC } else { 0x6C6E70 });
+            focus.color = self.button_focus_color();
         }
         values
     }
+
+    fn button_focus_color(&self) -> Color {
+        Color::from_hex(if self.is_dark { 0xA8AAAC } else { 0x6C6E70 })
+    }
+
     // Explicit material requests retain their existing companion chrome.
     pub(crate) fn button_inline_appearance_values(
         &self,
@@ -3236,6 +3241,83 @@ impl Theme {
             selected: contract.selection_owner().map(|_| active(self.colors.controls.background_pressed)),
             focus:    Some(AppearanceStroke {
                 color: self.colors.borders.focus,
+                width: self.focus_ring.focused_width,
+            }),
+        }
+    }
+
+    // Explicit toolbar chrome keeps ordinary Button metrics and focus. Product
+    // selection prepares hover/press values without changing resolver precedence.
+    pub(crate) fn button_toolbar_appearance_values(
+        &self,
+        contract: &crate::core::appearance::ButtonAppearanceContract,
+        tone: crate::core::appearance::ToolbarButtonTone,
+        selected: bool,
+    ) -> crate::core::appearance::ButtonAppearanceValues {
+        use crate::core::{
+            appearance::{AppearanceStroke, AppearanceSurface, ButtonAppearanceMetrics, ButtonAppearanceValues, ButtonPaintValues, ToolbarButtonTone},
+            layout::Padding,
+        };
+
+        let colors = &self.colors;
+        let destructive = tone == ToolbarButtonTone::Destructive;
+        let rest_ink = if destructive {
+            colors.semantic.error.lerp(colors.typography.primary, 0.35)
+        } else {
+            colors.typography.secondary
+        };
+        let active_ink = if destructive {
+            colors.semantic.error.lerp(colors.typography.primary, 0.15)
+        } else {
+            colors.typography.primary
+        };
+        let edge = |color| Some(AppearanceStroke { color, width: self.borders.b1 });
+        let paint = |surface, content_color, border| ButtonPaintValues {
+            surface: AppearanceSurface::Solid(surface),
+            radius: self.geometry.button.radius,
+            content_color,
+            underlay: None,
+            border,
+            overlay: None,
+        };
+        let danger_edge = colors.semantic.error.lerp(colors.borders.default, 0.35);
+        let hover_face = if selected {
+            colors.accents.background.lerp(colors.controls.background_hover, 0.20)
+        } else if destructive {
+            colors.controls.background_hover.lerp(colors.semantic.error, 0.08)
+        } else {
+            colors.controls.background_hover
+        };
+        let press_face = if selected {
+            colors.accents.background.lerp(colors.controls.background_pressed, 0.30)
+        } else if destructive {
+            colors.controls.background_pressed.lerp(colors.semantic.error, 0.14)
+        } else {
+            colors.controls.background_pressed
+        };
+        let active_edge = |neutral| {
+            if selected {
+                colors.accents.primary
+            } else if destructive {
+                danger_edge
+            } else {
+                neutral
+            }
+        };
+
+        ButtonAppearanceValues {
+            metrics:  Some(ButtonAppearanceMetrics {
+                padding: Padding::symmetric(self.geometry.button.padding_x, self.geometry.button.padding_y),
+            }),
+            resting:  Some(paint(Color::TRANSPARENT, rest_ink, None)),
+            hovered:  Some(paint(hover_face, active_ink, edge(active_edge(colors.borders.default)))),
+            pressed:  Some(paint(press_face, active_ink, edge(active_edge(colors.borders.strong)))),
+            disabled: Some(paint(Color::TRANSPARENT, colors.typography.muted, None)),
+            selected: contract
+                .selection_owner()
+                .map(|_| paint(colors.accents.background, if destructive { rest_ink } else { colors.typography.primary }, edge(colors.accents.primary))),
+            focus:    Some(AppearanceStroke {
+                color: self.button_focus_color(),
                 width: self.focus_ring.focused_width,
             }),
         }

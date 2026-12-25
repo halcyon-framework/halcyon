@@ -37,6 +37,20 @@ pub enum ButtonMaterialPolicy {
     SdfV3,
 }
 
+/// Explicit quiet appearance intent for an ordinary Button (HAL405 section 15).
+///
+/// Tone selects Theme paint values, not action policy, confirmation or product
+/// selection. It is never inferred from a parent, caption, icon or action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolbarButtonTone {
+    /// Transparent rest with neutral ink and a perimeter revealed on interaction.
+    Neutral,
+
+    /// Transparent rest with readable danger ink and a restrained danger perimeter.
+    /// The authored operation name and its execution policy remain caller-owned.
+    Destructive,
+}
+
 /// Immutable checked palette for one Switch's authored rounded track and thumb.
 ///
 /// HAL-012 admits four stored linear RGBA colors for OFF/ON presentation. This

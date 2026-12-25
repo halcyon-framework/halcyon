@@ -1,5 +1,381 @@
 use super::*;
 
+fn assert_toolbar_paint(f: &ButtonAppearanceFixture, frame: &crate::core::app::RetainedSceneTestFrame, surface: Color, ink: Color, border: Option<Color>) {
+    use crate::core::{appearance::*, scene::SceneNode};
+    let resolved = f.button().resolved_appearance().unwrap();
+    assert_eq!(resolved.radius(), f.theme.geometry.button.radius);
+    assert_eq!(resolved.content_color(), ink);
+    assert!(
+        resolved
+            .composition()
+            .iter()
+            .all(|layer| !matches!(layer.role, AppearanceRole::Underlay | AppearanceRole::Overlay))
+    );
+    assert!(resolved.composition().iter().any(|layer| {
+        layer.role == AppearanceRole::Surface && matches!(layer.primitive, AppearancePrimitive::Surface(AppearanceSurface::Solid(c)) if c == surface)
+    }));
+    let edges: Vec<_> = resolved.composition().iter().filter(|layer| layer.role == AppearanceRole::Border).collect();
+    assert_eq!(edges.len(), usize::from(border.is_some()));
+    if let Some(color) = border {
+        assert!(matches!(edges[0].primitive, AppearancePrimitive::Stroke(s) if s.color == color && s.width == f.theme.borders.b1));
+    }
+
+    let nodes = button_scene_nodes(frame);
+    assert!(nodes.iter().any(|node| matches!(node, SceneNode::Text(value) if value.color == ink.into())));
+    if surface.a > 0.0 {
+        assert!(
+            nodes.iter().any(
+                |node| matches!(node, SceneNode::RoundedRect(value) if value.z_index == crate::core::paint::LAYER_CONTENT && value.color == surface.into())
+            )
+        );
+    } else {
+        assert!(
+            !nodes
+                .iter()
+                .any(|node| matches!(node, SceneNode::RoundedRect(value) if value.z_index == crate::core::paint::LAYER_CONTENT && value.color.a > 0.0))
+        );
+    }
+    let scene_edges: Vec<_> = nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::BorderRect(value) if value.z_index == crate::core::paint::LAYER_CONTENT + 1 => Some(value),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scene_edges.len(), usize::from(border.is_some()));
+    if let Some(color) = border {
+        assert_eq!(scene_edges[0].border_color, color.into());
+    }
+}
+
+#[test]
+fn button_toolbar_chrome_retains_selected_perimeter_through_interaction_and_disable() {
+    use crate::core::{appearance::*, event::*, theme::DensityMode};
+    for theme in [
+        Theme::light_with_density(DensityMode::Regular),
+        Theme::dark_with_density(DensityMode::Regular),
+        Theme::light_with_density(DensityMode::Compact),
+        Theme::dark_with_density(DensityMode::Compact),
+    ] {
+        for tone in [ToolbarButtonTone::Neutral, ToolbarButtonTone::Destructive] {
+            let mut f = ButtonAppearanceFixture::new();
+            f.theme = theme.clone();
+            let initial = f.frame();
+            let owner = f.owner(1);
+            let bounds = f.tree.get_rect(f.nodes[1]).unwrap();
+            let epoch = f.tree.node(f.nodes[1]).unwrap().layout_epoch;
+            let previous = f.button().inspect_appearance();
+            assert!(f.button_mut().set_toolbar_chrome(tone, None));
+            assert_eq!(f.button().inspect_appearance(), previous, "request publishes only at Update");
+            let rest = f.frame();
+            assert_focus_appearance_recomposition(&initial, &rest, &[1]);
+            let rest_ink = if tone == ToolbarButtonTone::Destructive {
+                f.theme.colors.semantic.error.lerp(f.theme.colors.typography.primary, 0.35)
+            } else {
+                f.theme.colors.typography.secondary
+            };
+            assert_toolbar_paint(&f, &rest, Color::TRANSPARENT, rest_ink, None);
+            assert_eq!(f.button().resolved_appearance().unwrap().request().input.selection(), None);
+            assert!(!f.button_mut().set_toolbar_chrome(tone, None));
+            assert!(!f.frame().scene_built);
+
+            let active_ink = if tone == ToolbarButtonTone::Destructive {
+                f.theme.colors.semantic.error.lerp(f.theme.colors.typography.primary, 0.15)
+            } else {
+                f.theme.colors.typography.primary
+            };
+            let danger_edge = f.theme.colors.semantic.error.lerp(f.theme.colors.borders.default, 0.35);
+            let pointer = |kind| {
+                Event::Pointer(PointerEvent {
+                    id: PointerId::MOUSE,
+                    global_pos: (1.0, 1.0),
+                    local_pos: (1.0, 1.0),
+                    kind,
+                    button: Some(PointerButton::Primary),
+                    modifiers: Modifiers::default(),
+                    pointer_type: PointerType::Mouse,
+                })
+            };
+            f.event(|button, cx| button.on_hover_enter(cx));
+            let ordinary_hover = f.frame();
+            assert_focus_appearance_recomposition(&rest, &ordinary_hover, &[1]);
+            assert_toolbar_paint(
+                &f,
+                &ordinary_hover,
+                if tone == ToolbarButtonTone::Destructive {
+                    f.theme.colors.controls.background_hover.lerp(f.theme.colors.semantic.error, 0.08)
+                } else {
+                    f.theme.colors.controls.background_hover
+                },
+                active_ink,
+                Some(if tone == ToolbarButtonTone::Destructive { danger_edge } else { f.theme.colors.borders.default }),
+            );
+            f.event(|button, cx| assert!(button.handle_event(cx, &pointer(PointerEventKind::Down), EventPhase::Target)));
+            let ordinary_press = f.frame();
+            assert_focus_appearance_recomposition(&ordinary_hover, &ordinary_press, &[1]);
+            assert_toolbar_paint(
+                &f,
+                &ordinary_press,
+                if tone == ToolbarButtonTone::Destructive {
+                    f.theme.colors.controls.background_pressed.lerp(f.theme.colors.semantic.error, 0.14)
+                } else {
+                    f.theme.colors.controls.background_pressed
+                },
+                active_ink,
+                Some(if tone == ToolbarButtonTone::Destructive { danger_edge } else { f.theme.colors.borders.strong }),
+            );
+            assert_eq!(f.clicks.get(), 0);
+            f.event(|button, cx| assert!(button.handle_event(cx, &pointer(PointerEventKind::Up), EventPhase::Target)));
+            f.event(|button, cx| button.on_hover_leave(cx));
+            assert_eq!(f.clicks.get(), 1);
+            let rest = f.frame();
+            assert_toolbar_paint(&f, &rest, Color::TRANSPARENT, rest_ink, None);
+
+            let fact = Some(ProductSelectionFact {
+                owner:    ProductAppearanceOwner(40515),
+                selected: true,
+            });
+            assert!(f.button_mut().set_toolbar_chrome(tone, fact));
+            let selected = f.frame();
+            assert_focus_appearance_recomposition(&rest, &selected, &[1]);
+            let selected_ink = if tone == ToolbarButtonTone::Destructive { rest_ink } else { f.theme.colors.typography.primary };
+            assert_toolbar_paint(&f, &selected, f.theme.colors.accents.background, selected_ink, Some(f.theme.colors.accents.primary));
+            assert_eq!(f.button().resolved_appearance().unwrap().paint_case(), ButtonPaintCase::Selected);
+            assert_eq!(f.button().resolved_appearance().unwrap().request().input.selection(), fact);
+            assert_eq!(f.clicks.get(), 1, "selection projection is action-silent");
+
+            f.event(|button, cx| button.on_hover_enter(cx));
+            let hovered = f.frame();
+            assert_focus_appearance_recomposition(&selected, &hovered, &[1]);
+            assert_toolbar_paint(
+                &f,
+                &hovered,
+                f.theme.colors.accents.background.lerp(f.theme.colors.controls.background_hover, 0.20),
+                active_ink,
+                Some(f.theme.colors.accents.primary),
+            );
+            f.event(|button, cx| assert!(button.handle_event(cx, &pointer(PointerEventKind::Down), EventPhase::Target)));
+            let pressed = f.frame();
+            assert_focus_appearance_recomposition(&hovered, &pressed, &[1]);
+            assert_toolbar_paint(
+                &f,
+                &pressed,
+                f.theme.colors.accents.background.lerp(f.theme.colors.controls.background_pressed, 0.30),
+                active_ink,
+                Some(f.theme.colors.accents.primary),
+            );
+            assert_eq!(f.button().resolved_appearance().unwrap().request().input.selection(), fact);
+            assert_eq!(f.clicks.get(), 1);
+            f.event(|button, cx| assert!(button.handle_event(cx, &pointer(PointerEventKind::Up), EventPhase::Target)));
+            f.event(|button, cx| button.on_hover_leave(cx));
+            assert_eq!(f.clicks.get(), 2);
+            f.frame();
+
+            f.button_mut().apply_availability_policy(false);
+            let disabled = f.frame();
+            assert_eq!(f.button().resolved_appearance().unwrap().paint_case(), ButtonPaintCase::Disabled);
+            assert_eq!(f.button().resolved_appearance().unwrap().request().input.selection(), fact);
+            assert_toolbar_paint(&f, &disabled, Color::TRANSPARENT, f.theme.colors.typography.muted, None);
+            f.button_mut().apply_availability_policy(true);
+            f.frame();
+            assert_eq!(f.button().resolved_appearance().unwrap().paint_case(), ButtonPaintCase::Selected);
+            assert_eq!(f.button().resolved_appearance().unwrap().request().input.selection(), fact);
+            assert!(!f.button_mut().set_toolbar_chrome(tone, fact));
+            assert!(!f.frame().scene_built);
+            assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), bounds);
+            assert_eq!(f.tree.node(f.nodes[1]).unwrap().layout_epoch, epoch);
+            assert_eq!(f.layouts.get(), 1);
+            assert_eq!(f.owner(1), owner);
+            assert_eq!(f.clicks.get(), 2);
+        }
+    }
+}
+
+#[test]
+fn button_toolbar_chrome_unselected_danger_and_keyboard_focus_remain_independent() {
+    use crate::{
+        core::{appearance::*, event::*, event_router::EventRouter},
+        runtime::binding_registry::BindingRegistry,
+        widgets::button::Button,
+    };
+    use std::time::Instant;
+    let mut f = ButtonAppearanceFixture::new();
+    let clicks = f.clicks.clone();
+    f.tree.replace_widget_only(
+        f.nodes[1],
+        Box::new(
+            Button::with_text("Remove item")
+                .with_toolbar_chrome(ToolbarButtonTone::Destructive)
+                .with_focus_cue_modality(FocusCueModality::KeyboardOnly)
+                .on_click(move || clicks.set(clicks.get() + 1)),
+        ),
+    );
+    let rest = f.frame();
+    let colors = f.theme.colors;
+    assert_toolbar_paint(&f, &rest, Color::TRANSPARENT, colors.semantic.error.lerp(colors.typography.primary, 0.35), None);
+    f.event(|button, cx| button.on_hover_enter(cx));
+    let hover = f.frame();
+    assert_toolbar_paint(
+        &f,
+        &hover,
+        colors.controls.background_hover.lerp(colors.semantic.error, 0.08),
+        colors.semantic.error.lerp(colors.typography.primary, 0.15),
+        Some(colors.semantic.error.lerp(colors.borders.default, 0.35)),
+    );
+    f.event(|button, cx| button.on_hover_leave(cx));
+    let owner = f.owner(1);
+    let mut router = EventRouter::new();
+    let mut bindings = BindingRegistry::new();
+    router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+    let root = f.nodes[0];
+    router.route_input_event(
+        &mut f.tree,
+        FusedInputEvent::KeyDown {
+            window_id:    WindowId::PRIMARY,
+            time:         Instant::now(),
+            key_code:     KeyCode::Space,
+            physical_key: PhysicalKeyCode::Unknown,
+            reservation:  None,
+            modifiers:    Modifiers::default(),
+            repeat:       false,
+        },
+        Some(root),
+        &mut f.text,
+        None,
+        f.domains.primary_state_mut(),
+        &mut bindings,
+    );
+    let pressed = f.frame();
+    let resolved = f.button().resolved_appearance().unwrap();
+    assert!(!resolved.request().input.button().hovered);
+    assert!(resolved.request().input.framework().focused());
+    assert_eq!(resolved.composition().iter().filter(|layer| layer.role == AppearanceRole::FocusCue).count(), 1);
+    assert_toolbar_paint(
+        &f,
+        &pressed,
+        colors.controls.background_pressed.lerp(colors.semantic.error, 0.14),
+        colors.semantic.error.lerp(colors.typography.primary, 0.15),
+        Some(colors.semantic.error.lerp(colors.borders.default, 0.35)),
+    );
+    router.route_input_event(
+        &mut f.tree,
+        FusedInputEvent::KeyUp {
+            window_id:    WindowId::PRIMARY,
+            time:         Instant::now(),
+            key_code:     KeyCode::Space,
+            physical_key: PhysicalKeyCode::Unknown,
+            reservation:  None,
+            modifiers:    Modifiers::default(),
+        },
+        Some(root),
+        &mut f.text,
+        None,
+        f.domains.primary_state_mut(),
+        &mut bindings,
+    );
+    let focused = f.frame();
+    assert_eq!(f.clicks.get(), 1);
+    assert_toolbar_paint(&f, &focused, Color::TRANSPARENT, colors.semantic.error.lerp(colors.typography.primary, 0.35), None);
+    let focus = f.theme.button_appearance_values(&ButtonAppearanceContract::standard()).focus.unwrap();
+    assert!(
+        f.button()
+            .resolved_appearance()
+            .unwrap()
+            .composition()
+            .iter()
+            .any(|layer| { layer.role == AppearanceRole::FocusCue && matches!(layer.primitive, AppearancePrimitive::Stroke(stroke) if stroke == focus) })
+    );
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(f.layouts.get(), 1);
+    assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn button_toolbar_chrome_live_metrics_padding_and_appearance_material_replacement() {
+    use crate::{
+        core::{appearance::*, layout::Padding, theme::DensityMode},
+        widgets::button::{Button, ButtonSdfRestingProfile},
+    };
+    let mut f = ButtonAppearanceFixture::new();
+    f.tree.replace_widget_only(f.nodes[1], Box::new(Button::with_text("Run").with_inline_chrome()));
+    f.frame();
+    let owner = f.owner(1);
+    assert!(f.button_mut().set_toolbar_chrome(ToolbarButtonTone::Neutral, None));
+    f.frame();
+    assert_eq!(
+        f.button().resolved_appearance().unwrap().metrics().padding,
+        Padding::symmetric(f.theme.geometry.button.padding_x, f.theme.geometry.button.padding_y)
+    );
+    let regular = f.button().layout_bounds;
+    f.theme = Theme::dark_with_density(DensityMode::Compact);
+    let dark = f.frame();
+    assert!(dark.scene_built);
+    assert_eq!(f.owner(1), owner);
+    assert_ne!(f.button().layout_bounds, regular);
+    assert_eq!(
+        f.button().resolved_appearance().unwrap().metrics().padding,
+        Padding::symmetric(f.theme.geometry.button.padding_x, f.theme.geometry.button.padding_y)
+    );
+
+    f.button_mut().padding = Some(Padding::all(9.0));
+    f.frame();
+    let before_theme_layouts = f.layouts.get();
+    let bounds = f.tree.get_rect(f.nodes[1]).unwrap();
+    f.theme = Theme::light();
+    f.frame();
+    assert!(f.layouts.get() > before_theme_layouts, "the ordinary peer still consumes changed Theme/density metrics");
+    assert_eq!(f.button().resolved_appearance().unwrap().metrics().padding, Padding::all(9.0));
+    assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), bounds);
+    // Measure the following local replacements after genuine Theme/peer work settles.
+    let layouts = f.layouts.get();
+    let contract = ButtonAppearanceContract::standard();
+    let values = button_product_values(&contract, Padding::all(30.0));
+    f.button_mut()
+        .set_appearance(button_product_style(contract, values, 40515).unwrap(), None)
+        .unwrap();
+    f.frame();
+    assert_eq!(f.button().resolved_appearance().unwrap().metrics().padding, Padding::all(9.0));
+    assert_eq!(f.layouts.get(), layouts);
+    assert!(f.button_mut().set_toolbar_chrome(ToolbarButtonTone::Neutral, None));
+    let quiet = f.frame();
+    assert!(!f.button_mut().set_toolbar_chrome(ToolbarButtonTone::Neutral, None));
+    assert!(!f.frame().scene_built);
+    assert_eq!(f.layouts.get(), layouts);
+
+    f.button_mut().request_sdf_material(Some(ButtonSdfRestingProfile::LightV3)).unwrap();
+    f.tree
+        .node_mut(f.nodes[2])
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<Button>()
+        .unwrap()
+        .request_sdf_material(Some(ButtonSdfRestingProfile::LightV3))
+        .unwrap();
+    f.frame();
+    assert!(f.button().sdf_request_snapshot().is_none(), "quiet publication suppresses its stored SDF preference");
+    assert_eq!(
+        f.tree
+            .node(f.nodes[2])
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<Button>()
+            .unwrap()
+            .sdf_request_snapshot()
+            .unwrap()
+            .profile,
+        ButtonSdfRestingProfile::LightV3
+    );
+    f.button_mut().use_default_appearance();
+    f.frame();
+    assert_eq!(f.button().sdf_request_snapshot().unwrap().profile, ButtonSdfRestingProfile::LightV3);
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(f.layouts.get(), layouts);
+    assert!(quiet.scene_built);
+    assert_eq!(f.clicks.get(), 0, "all projection/replacement paths are action-silent");
+}
+
 fn button_presentation_projection(mark: crate::runtime::actions::ActionMark, label: &str, token: u64) -> crate::runtime::actions::ActionProjection {
     use crate::{core::icon::IconId, runtime::actions::*};
     let mut facts = ActionFacts::enabled();
