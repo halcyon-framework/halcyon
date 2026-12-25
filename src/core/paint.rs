@@ -521,16 +521,19 @@ impl PartialOrd for EffectivePaintOrder {
     }
 }
 
-// ============================================================================
 // LUMINOUS CONTOUR (SPEC-HAL-358)
-// ============================================================================
 
+/// Maximum number of authored points accepted by the ordinary luminous-contour sink.
 pub const MAX_LUMINOUS_CONTOUR_POINTS: usize = 16_385;
+
+/// Maximum number of static fronts stored in a [`LuminousContourFronts`] value.
 pub const MAX_LUMINOUS_CONTOUR_FRONTS: usize = 8;
 const LUMINOUS_CONTOUR_FRONT_KNOT_INTERVALS: usize = 8;
 const MAX_LUMINOUS_CONTOUR_SEGMENT_KNOTS: usize = 2 + MAX_LUMINOUS_CONTOUR_FRONTS * (LUMINOUS_CONTOUR_FRONT_KNOT_INTERVALS + 1);
 
-/// Checked screen-space halo appearance for a luminous contour.
+/// Checked core, inner-aura and outer-halo values for a luminous contour.
+/// Radii use logical pixels. This value contains no contour geometry, clock or animation;
+/// the caller supplies current front positions separately.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LuminousContourAppearance {
     core_luminance_lift:  f32,
@@ -543,10 +546,20 @@ pub struct LuminousContourAppearance {
 }
 
 impl LuminousContourAppearance {
+    /// Creates an outer halo with zero core lift, inner aura and front opacity boost.
+    ///
+    /// Returns an error unless all inputs are finite, `halo_radius` is in `0..=8`,
+    /// `halo_intensity` is in `0..=0.25` and `halo_falloff` is in `2..=8`.
     pub fn try_new(halo_radius: f32, halo_intensity: f32, halo_falloff: f32) -> Result<Self, LuminousContourError> {
         Self::try_new_zoned(0.0, 0.0, 0.0, halo_radius, halo_intensity, halo_falloff)
     }
 
+    /// Creates independently configured core, inner aura and outer halo zones.
+    ///
+    /// All inputs must be finite. Core lift and inner intensity accept `0..=0.75`, inner
+    /// radius `0..=4`, halo radius `0..=8`, halo intensity `0..=0.25` and falloff `2..=8`.
+    /// The inner radius must not exceed the halo radius. Returns the first corresponding
+    /// [`LuminousContourError`] on rejection; front opacity boost starts at zero.
     pub fn try_new_zoned(
         core_luminance_lift: f32,
         inner_aura_radius: f32,
@@ -555,27 +568,36 @@ impl LuminousContourAppearance {
         halo_intensity: f32,
         halo_falloff: f32,
     ) -> Result<Self, LuminousContourError> {
+        // Check finite per-zone bounds independently.
+        // Then require the inner radius not to exceed the outer halo radius.
         if !core_luminance_lift.is_finite() || !(0.0..=0.75).contains(&core_luminance_lift) {
             return Err(LuminousContourError::InvalidCoreLuminanceLift);
         }
+
         if !inner_aura_radius.is_finite() || !(0.0..=4.0).contains(&inner_aura_radius) {
             return Err(LuminousContourError::InvalidInnerAuraRadius);
         }
+
         if !inner_aura_intensity.is_finite() || !(0.0..=0.75).contains(&inner_aura_intensity) {
             return Err(LuminousContourError::InvalidInnerAuraIntensity);
         }
+
         if !halo_radius.is_finite() || !(0.0..=8.0).contains(&halo_radius) {
             return Err(LuminousContourError::InvalidHaloRadius);
         }
+
         if !halo_intensity.is_finite() || !(0.0..=0.25).contains(&halo_intensity) {
             return Err(LuminousContourError::InvalidHaloIntensity);
         }
+
         if !halo_falloff.is_finite() || !(2.0..=8.0).contains(&halo_falloff) {
             return Err(LuminousContourError::InvalidHaloFalloff);
         }
+
         if inner_aura_radius > halo_radius {
             return Err(LuminousContourError::InvalidAuraRadiusOrder);
         }
+
         Ok(Self {
             core_luminance_lift,
             inner_aura_radius,
@@ -587,48 +609,61 @@ impl LuminousContourAppearance {
         })
     }
 
-    /// Opt into localized source-alpha uplift at static contour fronts (HAL358 §12).
-    /// Zero preserves the original appearance; the source color is unchanged.
+    /// Returns a copy with localized source-alpha uplift at static fronts.
+    ///
+    /// Returns [`LuminousContourError::InvalidFrontOpacityBoost`] unless `boost` is finite
+    /// and in `0..=1`. Zero is stored as positive zero and preserves the original response;
+    /// the source color itself is unchanged.
     pub fn with_front_opacity_boost(self, boost: f32) -> Result<Self, LuminousContourError> {
         if !boost.is_finite() || !(0.0..=1.0).contains(&boost) {
             return Err(LuminousContourError::InvalidFrontOpacityBoost);
         }
+
         Ok(Self {
             front_opacity_boost: if boost == 0.0 { 0.0 } else { boost },
             ..self
         })
     }
 
+    /// Returns the source-alpha boost at fronts, in `0..=1`.
     pub const fn front_opacity_boost(self) -> f32 {
         self.front_opacity_boost
     }
 
+    /// Returns the core luminance lift, in `0..=0.75`.
     pub const fn core_luminance_lift(self) -> f32 {
         self.core_luminance_lift
     }
 
+    /// Returns the inner-aura radius in logical pixels.
     pub const fn inner_aura_radius(self) -> f32 {
         self.inner_aura_radius
     }
 
+    /// Returns the inner-aura intensity, in `0..=0.75`.
     pub const fn inner_aura_intensity(self) -> f32 {
         self.inner_aura_intensity
     }
 
+    /// Returns the outer-halo radius in logical pixels.
     pub const fn halo_radius(self) -> f32 {
         self.halo_radius
     }
 
+    /// Returns the outer-halo intensity, in `0..=0.25`.
     pub const fn halo_intensity(self) -> f32 {
         self.halo_intensity
     }
 
+    /// Returns the halo falloff exponent, in `2..=8`.
     pub const fn halo_falloff(self) -> f32 {
         self.halo_falloff
     }
 }
 
-/// One consumer-positioned visual energy range along a luminous contour.
+/// One caller-positioned static energy range along a luminous contour.
+/// Distance and half extent use logical arc-length units; the contour sink checks the
+/// front against the actual contour length and core width.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LuminousContourFront {
     distance:    f32,
@@ -637,16 +672,24 @@ pub struct LuminousContourFront {
 }
 
 impl LuminousContourFront {
+    /// Creates a finite front with nonnegative distance, half extent in `2..=32` logical
+    /// pixels and intensity in `0..=1`. Returns the corresponding field error otherwise.
+    /// The eventual contour's length and core width are checked when it is emitted.
     pub fn try_new(distance: f32, half_extent: f32, intensity: f32) -> Result<Self, LuminousContourError> {
+        // Check the front's own finite distance, extent and intensity bounds.
+        // Contour length and core-width constraints are deferred to emission.
         if !distance.is_finite() || distance < 0.0 {
             return Err(LuminousContourError::InvalidFrontDistance);
         }
+
         if !half_extent.is_finite() || !(2.0..=32.0).contains(&half_extent) {
             return Err(LuminousContourError::InvalidFrontHalfExtent);
         }
+
         if !intensity.is_finite() || !(0.0..=1.0).contains(&intensity) {
             return Err(LuminousContourError::InvalidFrontIntensity);
         }
+
         Ok(Self {
             distance,
             half_extent,
@@ -654,20 +697,24 @@ impl LuminousContourFront {
         })
     }
 
+    /// Returns the authored distance along the contour.
     pub const fn distance(self) -> f32 {
         self.distance
     }
 
+    /// Returns the authored half extent in logical pixels.
     pub const fn half_extent(self) -> f32 {
         self.half_extent
     }
 
+    /// Returns the front intensity, in `0..=1`.
     pub const fn intensity(self) -> f32 {
         self.intensity
     }
 }
 
-/// Inline bounded front set. Construction performs no heap allocation.
+/// Inline storage for up to [`MAX_LUMINOUS_CONTOUR_FRONTS`] static fronts.
+/// Construction copies values without allocating a heap buffer and retains caller order.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LuminousContourFronts {
     entries: [Option<LuminousContourFront>; MAX_LUMINOUS_CONTOUR_FRONTS],
@@ -675,6 +722,7 @@ pub struct LuminousContourFronts {
 }
 
 impl LuminousContourFronts {
+    /// Creates an empty front set.
     pub const fn empty() -> Self {
         Self {
             entries: [None; MAX_LUMINOUS_CONTOUR_FRONTS],
@@ -682,63 +730,112 @@ impl LuminousContourFronts {
         }
     }
 
+    /// Copies fronts in their supplied order.
+    /// Returns [`LuminousContourError::TooManyFronts`] if the slice exceeds the fixed capacity;
+    /// contour-relative distance and width checks remain with the paint sink.
     pub fn try_from_slice(fronts: &[LuminousContourFront]) -> Result<Self, LuminousContourError> {
         if fronts.len() > MAX_LUMINOUS_CONTOUR_FRONTS {
             return Err(LuminousContourError::TooManyFronts);
         }
+
         let mut result = Self::empty();
         for (index, front) in fronts.iter().copied().enumerate() {
             result.entries[index] = Some(front);
         }
         result.len = fronts.len() as u8;
+
         Ok(result)
     }
 
+    /// Returns the number of stored fronts.
     pub const fn len(self) -> usize {
         self.len as usize
     }
 
+    /// Returns whether the set contains no fronts.
     pub const fn is_empty(self) -> bool {
         self.len == 0
     }
 
+    /// Iterates over copied fronts in their original order.
     pub fn iter(&self) -> impl Iterator<Item = LuminousContourFront> + '_ {
         self.entries[..self.len()].iter().flatten().copied()
     }
 }
 
 impl Default for LuminousContourFronts {
+    /// Creates the same empty set as [`Self::empty`].
     fn default() -> Self {
         Self::empty()
     }
 }
 
-/// Typed rejection from the checked luminous-contour paint boundary.
+/// Rejection from luminous-contour value construction or ordinary scene emission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LuminousContourError {
+    /// Core lift is nonfinite or outside `0..=0.75`.
     InvalidCoreLuminanceLift,
+
+    /// Inner-aura radius is nonfinite or outside `0..=4` logical pixels.
     InvalidInnerAuraRadius,
+
+    /// Inner-aura intensity is nonfinite or outside `0..=0.75`.
     InvalidInnerAuraIntensity,
+
+    /// Inner-aura radius exceeds the outer-halo radius.
     InvalidAuraRadiusOrder,
+
+    /// Halo radius is nonfinite or outside `0..=8` logical pixels.
     InvalidHaloRadius,
+
+    /// Halo intensity is nonfinite or outside `0..=0.25`.
     InvalidHaloIntensity,
+
+    /// Halo falloff is nonfinite or outside `2..=8`.
     InvalidHaloFalloff,
+
+    /// Front opacity boost is nonfinite or outside `0..=1`.
     InvalidFrontOpacityBoost,
+
+    /// Front distance is nonfinite or negative.
     InvalidFrontDistance,
+
+    /// Front half extent is nonfinite or outside `2..=32` logical pixels.
     InvalidFrontHalfExtent,
+
+    /// Front intensity is nonfinite or outside `0..=1`.
     InvalidFrontIntensity,
+
+    /// The supplied set exceeds the inline front capacity.
     TooManyFronts,
+
+    /// The contour does not contain `2..=16385` points.
     InvalidPointCount,
+
+    /// A contour point has a nonfinite coordinate.
     NonFinitePoint,
+
+    /// An adjacent point pair has nonpositive or nonfinite length.
     DegenerateSegment,
+
+    /// The accumulated contour length is not positive and finite.
     NonFiniteTotalLength,
+
+    /// Core width is nonfinite or outside `0.25..=4` logical pixels.
     InvalidCoreWidth,
+
+    /// A straight linear RGBA channel is nonfinite or outside `0..=1`.
     InvalidColor,
+
+    /// A front distance exceeds the complete contour arc length.
     FrontBeyondContour,
+
+    /// A front half extent is smaller than the core width.
     FrontNarrowerThanCore,
 }
 
 impl fmt::Display for LuminousContourError {
+    /// Writes the concrete validation failure as a human-readable message.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
             Self::InvalidCoreLuminanceLift => "core luminance lift must be finite and in 0..=0.75",
@@ -762,6 +859,7 @@ impl fmt::Display for LuminousContourError {
             Self::FrontBeyondContour => "front distance exceeds the contour arc length",
             Self::FrontNarrowerThanCore => "front half extent must be at least the contour core width",
         };
+
         formatter.write_str(message)
     }
 }
@@ -786,6 +884,7 @@ struct ResolvedLuminousContourFront {
     intensity: f32,
 }
 
+// Resolve fronts against the whole contour before splitting individual segments.
 fn resolve_luminous_contour_fronts(total_length: f32, fronts: &LuminousContourFronts) -> [Option<ResolvedLuminousContourFront>; MAX_LUMINOUS_CONTOUR_FRONTS] {
     let mut resolved = [None; MAX_LUMINOUS_CONTOUR_FRONTS];
     for (index, front) in fronts.iter().enumerate() {
@@ -799,6 +898,7 @@ fn resolve_luminous_contour_fronts(total_length: f32, fronts: &LuminousContourFr
             intensity: front.intensity(),
         });
     }
+
     resolved
 }
 
@@ -820,9 +920,11 @@ fn luminous_contour_join_normal(incoming: Point, outgoing: Point) -> Point {
     let x = incoming.x + outgoing.x;
     let y = incoming.y + outgoing.y;
     let length_squared = x * x + y * y;
+
     if length_squared <= 1.0e-6 {
         return Point::new(0.0, 0.0);
     }
+
     let inverse_length = 1.0 / length_squared.sqrt();
     Point::new(x * inverse_length, y * inverse_length)
 }
@@ -854,6 +956,7 @@ pub(crate) fn visit_luminous_contour_regions(
         let source_end_distance = source_start_distance + source_length;
         let source_direction = luminous_contour_unit_direction(source_start, source_end);
 
+        // Adjacent source segments share ownership normals, including the closing join.
         let source_start_normal = if source_index > 0 {
             luminous_contour_join_normal(luminous_contour_unit_direction(points[source_index - 1], source_start), source_direction)
         } else if closed {
@@ -870,10 +973,12 @@ pub(crate) fn visit_luminous_contour_regions(
             Point::new(0.0, 0.0)
         };
 
+        // Split at front samples so region endpoints carry the same gain used by lowering.
         let mut knots = [0.0; MAX_LUMINOUS_CONTOUR_SEGMENT_KNOTS];
         knots[0] = source_start_distance;
         knots[1] = source_end_distance;
         let mut knot_count = 2usize;
+
         for front in resolved_fronts.iter().flatten() {
             for knot_index in 0..=LUMINOUS_CONTOUR_FRONT_KNOT_INTERVALS {
                 let t = knot_index as f32 / LUMINOUS_CONTOUR_FRONT_KNOT_INTERVALS as f32;
@@ -899,6 +1004,7 @@ pub(crate) fn visit_luminous_contour_regions(
             let end_distance = knots[region_index + 1];
             let start_t = (start_distance - source_start_distance) / source_length;
             let end_t = (end_distance - source_start_distance) / source_length;
+
             visitor(LuminousContourRegion {
                 start:                  luminous_contour_interpolate(source_start, source_end, start_t),
                 end:                    luminous_contour_interpolate(source_start, source_end, end_t),
@@ -912,101 +1018,128 @@ pub(crate) fn visit_luminous_contour_regions(
 
         source_start_distance = source_end_distance;
     }
+
     emitted
 }
 
-// ============================================================================
 // TRACK DISPLAY STYLE (SPEC-HAL-278)
-// ============================================================================
 
-/// SPEC-HAL-278: Display style for track-based widgets (Slider, RangeSlider, ProgressBar).
+/// Presentation choice for track-based widgets such as sliders and progress bars.
+/// The consuming widget owns value, input and geometry; selecting a style does not
+/// supply those behaviors or admit a renderer pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TrackDisplayStyle {
-    /// Thin track line with circle thumb(s). Classic slider look.
+    /// Thin track with circular thumb presentation; the default style.
     #[default]
     Track,
-    /// Filled rectangle with edge handles. Dense data UI look.
+
+    /// Filled rectangular bar presentation, with handles where the widget supplies them.
     Bar,
-    /// Thick bar with fully rounded ends (pill/capsule shape).
+
+    /// Thick bar with fully rounded ends.
     Pill,
-    /// Circular arc / ring gauge. Requires radial_gauge pipeline.
+
+    /// Circular arc or ring presentation using the radial-gauge path.
     Radial,
 }
 
-// ============================================================================
 // SHADOW MODE (owned by paint, not scene)
-// ============================================================================
 
-/// SPEC-R-013-v2: Shadow rendering mode (paint-layer definition).
-/// Used by widgets to specify shadow type when calling push_shadow.
+/// Paint-layer shadow shape requested through [`PaintSink::push_shadow`].
+/// A ring request describes paint; it does not acquire focus or decide focus eligibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum ShadowMode {
-    /// Gaussian falloff outside shape boundary (drop shadow)
+    /// Falloff outside the shape boundary for a drop shadow.
     Drop = 0,
-    /// Gaussian falloff inside shape boundary (inner shadow)
+
+    /// Falloff inside the shape boundary for an inner shadow.
     Inner = 1,
-    /// Gaussian band at fixed distance from shape boundary (focus ring)
+
+    /// A band at a fixed distance from the shape boundary.
     Ring = 2,
 }
 
-// ============================================================================
 // GRADIENT TYPES (owned by paint, not scene)
-// ============================================================================
 
-/// SPEC-R-012-v2: Gradient type.
+/// Gradient interpolation shape used by [`GradientDef`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum GradientKind {
-    /// Color interpolation along a direction vector
+    /// Interpolate along the axis from `p0` to `p1`.
     Linear = 0,
-    /// Color interpolation from center outward
+
+    /// Interpolate outward from center `p0` toward edge point `p1`.
     Radial = 1,
 }
 
-/// SPEC-R-012-v2: A single color stop in a gradient.
+/// One raw stop in a gradient definition.
+/// This record does not validate its offset or color; [`SurfaceGradient::new`] checks
+/// values when constructing the bounded immutable surface representation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorStop {
-    /// Position along gradient [0.0 .. 1.0]
+    /// Normalized position along the gradient, conventionally in `0..=1`.
     pub offset: f32,
-    /// Straight linear RGBA; premultiplied once before GPU interpolation.
-    pub color:  Color,
+
+    /// Straight linear RGBA; the GPU gradient path premultiplies before interpolation.
+    pub color: Color,
 }
 
-/// SPEC-R-012-v2: Gradient definition.
-/// Coordinates p0/p1 are in normalized rect-local space [0..1].
+/// Raw gradient shape, stops and normalized rectangle-local coordinates.
+/// Fields remain caller-editable and are not validated by this record. Use
+/// [`SurfaceGradient::new`] for checked immutable surface storage.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GradientDef {
-    /// Gradient type
-    pub kind:  GradientKind,
-    /// Color stops (minimum 2, maximum 8, ordered by offset)
+    /// Linear or radial interpolation shape.
+    pub kind: GradientKind,
+
+    /// Authored stops; checked surface gradients require two to eight in nondecreasing order.
     pub stops: Vec<ColorStop>,
-    /// Start point (linear) or center (radial), normalized [0..1]
-    pub p0:    (f32, f32),
-    /// End point (linear) or edge point (radial), normalized [0..1]
-    pub p1:    (f32, f32),
+
+    /// Normalized start point for a linear gradient or center for a radial gradient.
+    pub p0: (f32, f32),
+
+    /// Normalized end point for a linear gradient or edge point for a radial gradient.
+    pub p1: (f32, f32),
 }
 
-/// Immutable, bounded use of the existing linear/radial Gradient representation.
+/// Shared immutable, bounded linear or radial gradient definition.
+/// Construction checks values and allocates shared storage; it does not prepare GPU resources.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceGradient(std::sync::Arc<GradientDef>);
 
+/// Validation failure while constructing a [`SurfaceGradient`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvalidSurfaceGradient {
+    /// The definition has fewer than two or more than eight stops.
     StopCount,
+
+    /// A `p0` or `p1` coordinate is nonfinite or outside `0..=1`.
     Coordinates,
+
+    /// A stop offset or color channel is nonfinite/out of range, or offsets decrease.
     Stops,
 }
 
 impl SurfaceGradient {
+    /// Checks a raw definition and stores it in shared immutable storage.
+    ///
+    /// Requires two to eight stops, finite coordinates/offsets/straight RGBA in `0..=1`
+    /// and nondecreasing offsets; equal offsets are accepted. Returns [`InvalidSurfaceGradient`]
+    /// on failure. This constructor does not reject a degenerate axis.
     pub fn new(definition: GradientDef) -> Result<Self, InvalidSurfaceGradient> {
         let unit = |v: f32| v.is_finite() && (0.0..=1.0).contains(&v);
+
+        // Check stop count and finite unit coordinates, offsets and channels independently.
+        // The final stop check also requires nondecreasing offsets; equal offsets remain valid.
         if !(2..=8).contains(&definition.stops.len()) {
             return Err(InvalidSurfaceGradient::StopCount);
         }
+
         if ![definition.p0.0, definition.p0.1, definition.p1.0, definition.p1.1].into_iter().all(unit) {
             return Err(InvalidSurfaceGradient::Coordinates);
         }
+
         if !definition
             .stops
             .iter()
@@ -1015,59 +1148,89 @@ impl SurfaceGradient {
         {
             return Err(InvalidSurfaceGradient::Stops);
         }
+
         Ok(Self(std::sync::Arc::new(definition)))
     }
 
+    /// Borrows the validated definition without copying its stop vector.
     pub fn definition(&self) -> &GradientDef {
         &self.0
     }
 }
 
-/// R-004 §14: a linear gradient mapped in the authored path coordinate space.
+/// A checked linear gradient mapped in the path's authored coordinate space.
+/// The mapping remains independent of the path's eventual bounds; construction does
+/// not tessellate a stroke or establish paint-sink support.
 #[derive(Debug, Clone)]
 pub struct PathGradient {
     mapping_rect: RectF,
     gradient:     SurfaceGradient,
 }
 
+/// Validation or sink refusal for an authored-coordinate gradient stroke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PathGradientError {
+    /// The checked surface gradient is radial rather than linear.
     #[error("stroked paths support only linear gradients")]
     UnsupportedGradient,
+
+    /// The mapping rectangle lacks finite, strictly positive representable extents.
     #[error("the gradient mapping rectangle has no finite representable extent")]
     InvalidMappingRect,
+
+    /// The squared normalized axis length is at most `0.0001`.
     #[error("the normalized gradient axis is degenerate")]
     InvalidAxis,
+
+    /// The path cannot produce a valid stroke mesh.
     #[error("the path does not produce a valid stroke mesh")]
     StrokeUnavailable,
+
+    /// The sink has no gradient-stroke implementation.
     #[error("this paint sink does not support gradient strokes")]
     UnsupportedSink,
 }
 
 impl PathGradient {
+    /// Creates an authored-coordinate linear mapping.
+    ///
+    /// Returns [`PathGradientError`] for a non-linear gradient, nonfinite rectangle edges,
+    /// nonpositive representable extents or normalized axis squared length at most `0.0001`.
+    /// Path projection and stroke availability are checked by the consuming paint path.
     pub fn new(mapping_rect: RectF, gradient: SurfaceGradient) -> Result<Self, PathGradientError> {
         let definition = gradient.definition();
+
+        // Admit the linear interpolation kind before considering mapping geometry.
+        // Rectangle extents and normalized-axis length are checked separately below.
         if definition.kind != GradientKind::Linear {
             return Err(PathGradientError::UnsupportedGradient);
         }
+
         let right = mapping_rect.right();
         let bottom = mapping_rect.bottom();
+
+        // Finite edges must retain positive, representable extents.
         if ![mapping_rect.x, mapping_rect.y, right, bottom].into_iter().all(f32::is_finite) || right <= mapping_rect.x || bottom <= mapping_rect.y {
             return Err(PathGradientError::InvalidMappingRect);
         }
+
         let dx = definition.p1.0 - definition.p0.0;
         let dy = definition.p1.1 - definition.p0.1;
+
         // The same normalized-axis threshold used by the R-012 shader.
         if dx * dx + dy * dy <= 0.0001 {
             return Err(PathGradientError::InvalidAxis);
         }
+
         Ok(Self { mapping_rect, gradient })
     }
 
+    /// Returns the rectangle used to map authored path coordinates.
     pub fn mapping_rect(&self) -> RectF {
         self.mapping_rect
     }
 
+    /// Borrows the checked linear gradient.
     pub fn gradient(&self) -> &SurfaceGradient {
         &self.gradient
     }
@@ -1086,17 +1249,22 @@ impl PathGradient {
 }
 
 impl PartialEq for PathGradient {
+    /// Compares mapping coordinates, gradient axis and every stop by exact floating-point bits.
+    /// This includes signed-zero distinctions rather than approximate numeric equality.
     fn eq(&self, other: &Self) -> bool {
         let mapping = |rect: RectF| [rect.x, rect.y, rect.width, rect.height].map(f32::to_bits);
         let axis = |def: &GradientDef| [def.p0.0, def.p0.1, def.p1.0, def.p1.1].map(f32::to_bits);
         let stop = |s: &ColorStop| [s.offset, s.color.r, s.color.g, s.color.b, s.color.a].map(f32::to_bits);
         let a = self.gradient.definition();
         let b = other.gradient.definition();
+
         mapping(self.mapping_rect) == mapping(other.mapping_rect) && axis(a) == axis(b) && a.stops.iter().map(stop).eq(b.stops.iter().map(stop))
     }
 }
 
-/// HAL386/389: a finite, immutable light basis for the direct analytic face.
+/// A finite immutable light basis for analytic faces and optical coatings.
+/// Construction checks and normalizes direction/rotation; this value contains no scene
+/// light source, resource handle or animation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AnalyticSurfaceLight {
     direction: [f32; 3],
@@ -1107,18 +1275,35 @@ pub struct AnalyticSurfaceLight {
     rotation:  crate::core::math::Point,
 }
 
+/// Validation or sink refusal for an analytic surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalyticSurfaceError {
+    /// An input required to be finite is nonfinite.
     NonFiniteInput,
+
+    /// The smoked-glass base does not match the required opaque three-stop linear gradient.
     InvalidBaseGradient,
+
+    /// A light has invalid direction, rotation, color, strength, center or radii.
     InvalidLight,
+
+    /// A smoked-glass parameter or coupled bevel setting is out of range.
     InvalidParameters,
+
+    /// A rim value is invalid or an effective rim has no usable bevel.
     InvalidRim,
+
+    /// The destination rectangle, corner radii or expanded halo bounds are invalid.
     InvalidGeometry,
+
+    /// The paint sink does not implement analytic surfaces.
     UnsupportedPaintSink,
+
+    /// Bloom is selected with unsupported zero body opacity.
     UnsupportedBloomOpacity,
 }
 impl fmt::Display for AnalyticSurfaceError {
+    /// Writes the analytic-surface refusal category.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "HAL386 analytic surface refused: {self:?}")
     }
@@ -1130,6 +1315,12 @@ fn analytic_unit_color(c: Color) -> bool {
 }
 
 impl AnalyticSurfaceLight {
+    /// Creates a checked light basis and normalizes its direction and rotation.
+    ///
+    /// All components must be finite. Direction must have positive Z and squared length
+    /// within `0.0001` of one; rotation has the same unit-length tolerance. Color must be
+    /// opaque linear RGBA in `0..=1`, strength and center coordinates in `0..=1`, and UV
+    /// radii in `0.02..=2`. Returns [`AnalyticSurfaceError`] for the first failed check.
     pub fn try_new(
         direction: [f32; 3],
         color: Color,
@@ -1154,11 +1345,16 @@ impl AnalyticSurfaceLight {
             rotation_cos_sin.x,
             rotation_cos_sin.y,
         ];
+
+        // Check finite components before the independent color/lobe bounds.
+        // Direction and rotation must meet their unit-length tolerances before normalization.
         if !values.into_iter().all(f32::is_finite) {
             return Err(AnalyticSurfaceError::NonFiniteInput);
         }
+
         let length2 = direction.iter().map(|v| v * v).sum::<f32>();
         let rotation2 = rotation_cos_sin.x * rotation_cos_sin.x + rotation_cos_sin.y * rotation_cos_sin.y;
+
         if direction[2] <= 0.0
             || (length2 - 1.0).abs() > 0.0001
             || (rotation2 - 1.0).abs() > 0.0001
@@ -1172,8 +1368,11 @@ impl AnalyticSurfaceLight {
         {
             return Err(AnalyticSurfaceError::InvalidLight);
         }
+
+        // Normalize only admitted direction/rotation; retain the authored lobe coordinates.
         let length = length2.sqrt();
         let rotation_length = rotation2.sqrt();
+
         Ok(Self {
             direction: direction.map(|v| v / length),
             color,
@@ -1183,63 +1382,105 @@ impl AnalyticSurfaceLight {
             rotation: crate::core::math::Point::new(rotation_cos_sin.x / rotation_length, rotation_cos_sin.y / rotation_length),
         })
     }
+
+    /// Returns the normalized three-dimensional light direction.
     pub const fn direction(self) -> [f32; 3] {
         self.direction
     }
+
+    /// Returns the opaque linear light color.
     pub const fn color(self) -> Color {
         self.color
     }
+
+    /// Returns the light strength, in `0..=1`.
     pub const fn strength(self) -> f32 {
         self.strength
     }
+
+    /// Returns the normalized surface-local lobe center.
     pub const fn center_uv(self) -> crate::core::math::Point {
         self.center_uv
     }
+
+    /// Returns the surface-local lobe radii.
     pub const fn radii_uv(self) -> crate::core::math::Point {
         self.radii_uv
     }
+
+    /// Returns the normalized two-dimensional rotation as cosine and sine.
     pub const fn rotation_cos_sin(self) -> crate::core::math::Point {
         self.rotation
     }
 }
 
-/// Input record; only SurfaceAnalytic's checked constructor admits it.
+/// Raw inputs checked by [`SurfaceAnalytic::try_smoked_glass`].
+/// Creating or changing this record alone performs no validation or scene publication.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SmokedGlassParameters {
-    pub opacity:             f32,
-    pub bevel_width:         f32,
-    pub bevel_slope:         f32,
-    pub roughness:           f32,
-    pub ambient_strength:    f32,
-    pub diffuse_strength:    f32,
-    pub specular_strength:   f32,
+    /// Body opacity, admitted in `0..=1`.
+    pub opacity: f32,
+
+    /// Bevel width in logical pixels: zero or `0.5..=4`.
+    pub bevel_width: f32,
+
+    /// Bevel slope in `0..=0.9`; must be zero when bevel width is zero.
+    pub bevel_slope: f32,
+
+    /// Roughness, admitted in `0.04..=1`.
+    pub roughness: f32,
+
+    /// Ambient contribution strength, admitted in `0..=1`.
+    pub ambient_strength: f32,
+
+    /// Diffuse contribution strength, admitted in `0..=1`.
+    pub diffuse_strength: f32,
+
+    /// Specular contribution strength, admitted in `0..=1`.
+    pub specular_strength: f32,
+
+    /// Relative interior luminance uplift cap, admitted in `0..=0.25`.
     pub max_interior_uplift: f32,
 }
 
+/// Checked optional legacy rim tint and strength for a smoked-glass surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceRimLight {
     color:    Color,
     strength: f32,
 }
 impl SurfaceRimLight {
+    /// Creates a rim with finite linear RGBA channels in `0..=1` and strength in `0..=0.20`.
+    /// Returns [`AnalyticSurfaceError`] on rejection. A visible rim's bevel dependency is
+    /// checked when constructing its enclosing smoked-glass material.
     pub fn try_new(color: Color, strength: f32) -> Result<Self, AnalyticSurfaceError> {
+        // Check finite inputs before their independent unit-color and bounded strength ranges.
+        // The enclosing smoked-glass constructor checks compatibility with its bevel.
         if ![color.r, color.g, color.b, color.a, strength].into_iter().all(f32::is_finite) {
             return Err(AnalyticSurfaceError::NonFiniteInput);
         }
+
         if !analytic_unit_color(color) || !(0.0..=0.20).contains(&strength) {
             return Err(AnalyticSurfaceError::InvalidRim);
         }
+
         Ok(Self { color, strength })
     }
+
+    /// Returns the straight linear rim color.
     pub const fn color(self) -> Color {
         self.color
     }
+
+    /// Returns the rim strength, in `0..=0.20`.
     pub const fn strength(self) -> f32 {
         self.strength
     }
 }
 
-/// Checked stationary material-local texture (HAL387 §7), in reference encoded luminance.
+/// Checked stationary material-local micrograin.
+/// Amplitude is expressed in reference encoded luminance; it is an authoring value,
+/// not a monitor-calibration or physical-output guarantee.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceMicrograin {
     scale_px:       f32,
@@ -1247,14 +1488,21 @@ pub struct SurfaceMicrograin {
     seed:           u32,
 }
 
+/// Validation failure for a [`SurfaceMicrograin`] value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceMicrograinError {
+    /// Scale or amplitude is nonfinite.
     NonFiniteInput,
+
+    /// Scale is outside `0.75..=3` target pixels.
     ScaleOutOfRange,
+
+    /// Reference encoded-luminance amplitude is outside `0..=8/255`.
     AmplitudeOutOfRange,
 }
 
 impl std::fmt::Display for SurfaceMicrograinError {
+    /// Writes the failed micrograin constraint.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::NonFiniteInput => "micrograin inputs must be finite",
@@ -1266,59 +1514,96 @@ impl std::fmt::Display for SurfaceMicrograinError {
 impl std::error::Error for SurfaceMicrograinError {}
 
 impl SurfaceMicrograin {
+    /// Creates stationary micrograin with a caller-selected seed.
+    /// Returns [`SurfaceMicrograinError`] unless scale is finite and in `0.75..=3` target
+    /// pixels and amplitude is finite and in `0..=8/255`. The seed is stored unchanged.
     pub fn try_new(scale_px: f32, amplitude_srgb: f32, seed: u32) -> Result<Self, SurfaceMicrograinError> {
+        // Check finiteness before the independent target-pixel scale and reference amplitude bounds.
+        // The seed is retained unchanged and is not part of those scalar checks.
         if !scale_px.is_finite() || !amplitude_srgb.is_finite() {
             return Err(SurfaceMicrograinError::NonFiniteInput);
         }
+
         if !(0.75..=3.0).contains(&scale_px) {
             return Err(SurfaceMicrograinError::ScaleOutOfRange);
         }
+
         if !(0.0..=8.0 / 255.0).contains(&amplitude_srgb) {
             return Err(SurfaceMicrograinError::AmplitudeOutOfRange);
         }
+
         Ok(Self {
             scale_px,
             amplitude_srgb,
             seed,
         })
     }
+
+    /// Returns the micrograin scale in target pixels.
     pub const fn scale_px(self) -> f32 {
         self.scale_px
     }
+
+    /// Returns the reference encoded-luminance amplitude.
     pub const fn amplitude_srgb(self) -> f32 {
         self.amplitude_srgb
     }
+
+    /// Returns the stored deterministic grain seed.
     pub const fn seed(self) -> u32 {
         self.seed
     }
 }
 
-/// Inputs to the explicitly authored optical coating (HAL386 §11).
+/// Raw inputs to the checked optical coating in [`GlassSurfaceOptics::try_new`].
+/// These public fields do not validate or publish themselves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassSurfaceOpticsParameters {
-    pub bevel_width:         f32,
-    pub bevel_slope:         f32,
-    pub roughness:           f32,
-    pub normal_reflectance:  f32,
+    /// Bevel width in logical pixels: zero or `0.25..=32`.
+    pub bevel_width: f32,
+
+    /// Bevel slope in `0..=0.98`; zero is required when bevel width is zero.
+    pub bevel_slope: f32,
+
+    /// Roughness in `0.04..=1`.
+    pub roughness: f32,
+
+    /// Normal-incidence reflectance in `0..=1`.
+    pub normal_reflectance: f32,
+
+    /// Reflection strength in `0..=1`.
     pub reflection_strength: f32,
-    pub rim_strength:        f32,
-    pub rim_falloff:         f32,
+
+    /// Rim strength in `0..=1`; positive values require positive bevel width and slope.
+    pub rim_strength: f32,
+
+    /// Rim falloff exponent in `1..=8`.
+    pub rim_falloff: f32,
 }
 
+/// Validation failure for optical coating or thin-film inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlassSurfaceOpticsError {
+    /// A coating, tint or thin-film input is nonfinite.
     NonFiniteInput,
+
+    /// A parameter or coupled bevel/rim constraint is out of range.
     InvalidParameters,
+
+    /// A reflection or rim tint channel is outside `0..=1`.
     InvalidColor,
 }
 impl fmt::Display for GlassSurfaceOpticsError {
+    /// Writes the optical-coating refusal category.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "HAL386 glass surface optics refused: {self:?}")
     }
 }
 impl std::error::Error for GlassSurfaceOpticsError {}
 
-/// HAL395's checked local HDR extraction and SDR Bloom selection.
+/// Checked local HDR extraction and SDR bloom selection.
+/// These values select a material response; they do not allocate targets, schedule work
+/// or establish that the current render graph can admit the selection.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceBloom {
     gain:          f32,
@@ -1326,13 +1611,18 @@ pub struct SurfaceBloom {
     mix:           f32,
 }
 
+/// Validation failure for a [`SurfaceBloom`] selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceBloomError {
+    /// Gain, sigma or mix is nonfinite.
     NonFiniteInput,
+
+    /// Gain, sigma or mix is outside its supported range.
     InvalidParameters,
 }
 
 impl fmt::Display for SurfaceBloomError {
+    /// Writes the bloom refusal category.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "HAL395 surface Bloom refused: {self:?}")
     }
@@ -1341,22 +1631,34 @@ impl fmt::Display for SurfaceBloomError {
 impl std::error::Error for SurfaceBloomError {}
 
 impl SurfaceBloom {
+    /// Creates a finite bloom selection: gain in `0..=8`, sigma zero or `1..=16` logical
+    /// pixels, and mix in `0..=1`. Returns [`SurfaceBloomError`] otherwise. Zero gain, sigma
+    /// or mix is accepted here and removed by [`GlassSurfaceOptics::with_bloom`].
     pub fn try_new(gain: f32, sigma_logical: f32, mix: f32) -> Result<Self, SurfaceBloomError> {
+        // Exclude nonfinite scalars before the separate gain and mix bounds.
+        // Sigma admits exactly zero or a value within the active logical-pixel blur range.
         if ![gain, sigma_logical, mix].into_iter().all(f32::is_finite) {
             return Err(SurfaceBloomError::NonFiniteInput);
         }
+
         if !(0.0..=8.0).contains(&gain) || !(sigma_logical == 0.0 || (1.0..=16.0).contains(&sigma_logical)) || !(0.0..=1.0).contains(&mix) {
             return Err(SurfaceBloomError::InvalidParameters);
         }
+
         Ok(Self { gain, sigma_logical, mix })
     }
 
+    /// Returns the extraction gain.
     pub const fn gain(&self) -> f32 {
         self.gain
     }
+
+    /// Returns the blur sigma in logical pixels; zero disables the selection when attached.
     pub const fn sigma_logical(&self) -> f32 {
         self.sigma_logical
     }
+
+    /// Returns the bloom mix.
     pub const fn mix(&self) -> f32 {
         self.mix
     }
@@ -1366,7 +1668,8 @@ impl SurfaceBloom {
     }
 }
 
-/// Checked parameters for HAL394's angular thin-film RGB coating.
+/// Checked angular thin-film parameters for the three-wavelength RGB surrogate.
+/// This value is a bounded visual coating, not a spectral-accuracy claim.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThinFilmParams {
     strength:     f32,
@@ -1375,13 +1678,19 @@ pub struct ThinFilmParams {
 }
 
 impl ThinFilmParams {
+    /// Creates a finite film with strength in `0..=1`, thickness in `100..=900` nanometers
+    /// and refractive index in `1.2..=1.7`. Returns [`GlassSurfaceOpticsError`] on rejection.
     pub fn try_new(strength: f32, thickness_nm: f32, film_ior: f32) -> Result<Self, GlassSurfaceOpticsError> {
+        // Reject nonfinite scalars before their independent material-authoring ranges.
+        // Thickness and refractive index retain their own units and bounds.
         if ![strength, thickness_nm, film_ior].into_iter().all(f32::is_finite) {
             return Err(GlassSurfaceOpticsError::NonFiniteInput);
         }
+
         if !(0.0..=1.0).contains(&strength) || !(100.0..=900.0).contains(&thickness_nm) || !(1.2..=1.7).contains(&film_ior) {
             return Err(GlassSurfaceOpticsError::InvalidParameters);
         }
+
         Ok(Self {
             strength,
             thickness_nm,
@@ -1389,18 +1698,24 @@ impl ThinFilmParams {
         })
     }
 
+    /// Returns the film strength.
     pub const fn strength(&self) -> f32 {
         self.strength
     }
+
+    /// Returns the film thickness in nanometers.
     pub const fn thickness_nm(&self) -> f32 {
         self.thickness_nm
     }
+
+    /// Returns the film refractive index.
     pub const fn film_ior(&self) -> f32 {
         self.film_ior
     }
 }
 
-/// Immutable reflection and directional rim; no background, target or resource.
+/// Immutable reflection, directional rim and optional thin-film/bloom selection.
+/// The coating holds two checked lights and tints; it owns no backdrop, target or GPU resource.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassSurfaceOptics {
     parameters:      GlassSurfaceOpticsParameters,
@@ -1411,6 +1726,13 @@ pub struct GlassSurfaceOptics {
     bloom:           Option<SurfaceBloom>,
 }
 impl GlassSurfaceOptics {
+    /// Checks a coating's parameters and straight linear reflection/rim tints.
+    ///
+    /// All inputs inspected here must be finite, and tint channels must be in `0..=1`.
+    /// Bevel width is zero or `0.25..=32`, slope `0..=0.98`, roughness `0.04..=1`, the
+    /// normal reflectance and reflection/rim strengths `0..=1`, and rim falloff `1..=8`. Zero width requires
+    /// zero slope; positive rim strength requires both positive width and slope. Returns
+    /// [`GlassSurfaceOpticsError`] on failure. Thin film and bloom initially are absent.
     pub fn try_new(
         parameters: GlassSurfaceOpticsParameters,
         lights: [AnalyticSurfaceLight; 2],
@@ -1418,6 +1740,9 @@ impl GlassSurfaceOptics {
         rim_tint: Color,
     ) -> Result<Self, GlassSurfaceOpticsError> {
         let p = parameters;
+
+        // Check finite parameters and tints before their independent color/coefficient bounds.
+        // Coupled bevel constraints then ensure that any positive rim has a usable bevel.
         if ![
             p.bevel_width,
             p.bevel_slope,
@@ -1440,9 +1765,12 @@ impl GlassSurfaceOptics {
         {
             return Err(GlassSurfaceOpticsError::NonFiniteInput);
         }
+
         if !analytic_unit_color(reflection_tint) || !analytic_unit_color(rim_tint) {
             return Err(GlassSurfaceOpticsError::InvalidColor);
         }
+
+        // Bound coefficients, then require an actual bevel for a positive rim response.
         if !(p.bevel_width == 0.0 || (0.25..=32.0).contains(&p.bevel_width))
             || !(0.0..=0.98).contains(&p.bevel_slope)
             || (p.bevel_width == 0.0 && p.bevel_slope != 0.0)
@@ -1455,6 +1783,7 @@ impl GlassSurfaceOptics {
         {
             return Err(GlassSurfaceOpticsError::InvalidParameters);
         }
+
         Ok(Self {
             parameters,
             lights,
@@ -1464,34 +1793,47 @@ impl GlassSurfaceOptics {
             bloom: None,
         })
     }
-    /// Select a checked coating. Zero strength is identical to removing the film.
+
+    /// Selects an optional checked thin film, removing zero-strength selections.
+    /// The current implementation always returns `Ok`; it does not perform render admission.
     pub fn try_with_thin_film(mut self, thin_film: Option<ThinFilmParams>) -> Result<Self, GlassSurfaceOpticsError> {
         self.thin_film = thin_film.filter(|film| film.strength() > 0.0);
         Ok(self)
     }
 
+    /// Returns the checked coating parameter record.
     pub const fn parameters(&self) -> GlassSurfaceOpticsParameters {
         self.parameters
     }
+
+    /// Returns the two checked lights in their supplied order.
     pub const fn lights(&self) -> [AnalyticSurfaceLight; 2] {
         self.lights
     }
+
+    /// Returns the straight linear reflection tint.
     pub const fn reflection_tint(&self) -> Color {
         self.reflection_tint
     }
+
+    /// Returns the straight linear rim tint.
     pub const fn rim_tint(&self) -> Color {
         self.rim_tint
     }
+
+    /// Returns the selected nonzero-strength thin film, if any.
     pub const fn thin_film(&self) -> Option<ThinFilmParams> {
         self.thin_film
     }
 
-    /// Zero gain, radius or mix removes the optical selection.
+    /// Selects optional bloom, removing any selection with zero gain, sigma or mix.
+    /// This replaces only the stored selection and performs no render-graph work.
     pub fn with_bloom(mut self, bloom: Option<SurfaceBloom>) -> Self {
         self.bloom = bloom.filter(SurfaceBloom::is_effective);
         self
     }
 
+    /// Returns the effective bloom selection, if any.
     pub const fn bloom(&self) -> Option<SurfaceBloom> {
         self.bloom
     }
@@ -1509,39 +1851,75 @@ impl GlassSurfaceOptics {
     }
 }
 
-/// HAL388 §10: one source hue, independently controlled face, edge and halo.
+/// Raw face, edge and halo inputs checked by [`SurfaceEmission::try_new`].
+/// All strengths share one separately supplied source color; geometry and clipping stay
+/// with the material's eventual paint owner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceEmissionParameters {
-    pub face_strength:  f32,
-    pub edge_strength:  f32,
-    pub halo_strength:  f32,
-    pub edge_width:     f32,
-    pub halo_radius:    f32,
-    pub falloff:        f32,
+    /// Face contribution strength in `0..=1`.
+    pub face_strength: f32,
+
+    /// Edge contribution strength in `0..=1`.
+    pub edge_strength: f32,
+
+    /// Halo contribution strength in `0..=1`.
+    pub halo_strength: f32,
+
+    /// Edge width in `0.25..=32` logical pixels.
+    pub edge_width: f32,
+
+    /// Halo radius in `0..=96` logical pixels; must be positive for positive halo strength.
+    pub halo_radius: f32,
+
+    /// Falloff exponent in `1..=8`.
+    pub falloff: f32,
+
+    /// Directional response strength in `0..=1`.
     pub directionality: f32,
-    pub direction:      crate::core::math::Point,
+
+    /// Finite unit direction, checked with squared-length tolerance `0.0001` then normalized.
+    pub direction: crate::core::math::Point,
 }
+
+/// Validation failure for a checked local emission value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceEmissionError {
+    /// A color or emission parameter is nonfinite.
     NonFiniteInput,
+
+    /// A strength, width, radius, falloff or direction constraint is invalid.
     InvalidParameters,
+
+    /// A straight linear RGBA channel is outside `0..=1`.
     InvalidColor,
 }
 impl fmt::Display for SurfaceEmissionError {
+    /// Writes the surface-emission refusal category.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "HAL388 surface emission refused: {self:?}")
     }
 }
 impl std::error::Error for SurfaceEmissionError {}
 
+/// Checked static local emission sharing one straight linear source color.
+/// The value does not determine inherited clips or allocate a lighting/animation system.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceEmission {
     color:      Color,
     parameters: SurfaceEmissionParameters,
 }
 impl SurfaceEmission {
+    /// Checks source color and emission parameters, then normalizes the direction.
+    ///
+    /// Requires finite inputs, color channels and all strengths in `0..=1`, edge width
+    /// `0.25..=32`, halo radius `0..=96`, falloff `1..=8`, and unit direction within squared
+    /// length tolerance `0.0001`. Positive halo strength requires positive radius. Returns
+    /// [`SurfaceEmissionError`] otherwise; ineffective zero-color/strength values are accepted.
     pub fn try_new(color: Color, mut parameters: SurfaceEmissionParameters) -> Result<Self, SurfaceEmissionError> {
         let p = parameters;
+
+        // Reject nonfinite components before the independent unit-color check.
+        // Parameter bounds then cover the halo/radius and unit-direction constraints.
         if ![
             color.r,
             color.g,
@@ -1562,10 +1940,15 @@ impl SurfaceEmission {
         {
             return Err(SurfaceEmissionError::NonFiniteInput);
         }
+
         if !analytic_unit_color(color) {
             return Err(SurfaceEmissionError::InvalidColor);
         }
+
         let length2 = p.direction.x * p.direction.x + p.direction.y * p.direction.y;
+
+        // Check independent scalar bounds together with the material's geometry constraints.
+        // A positive halo needs positive radius; the direction must meet the unit-length tolerance.
         if ![p.face_strength, p.edge_strength, p.halo_strength, p.directionality]
             .into_iter()
             .all(|v| (0.0..=1.0).contains(&v))
@@ -1578,14 +1961,20 @@ impl SurfaceEmission {
         {
             return Err(SurfaceEmissionError::InvalidParameters);
         }
+
         let length = length2.sqrt();
         parameters.direction.x /= length;
         parameters.direction.y /= length;
+
         Ok(Self { color, parameters })
     }
+
+    /// Returns the straight linear emission color.
     pub const fn color(&self) -> Color {
         self.color
     }
+
+    /// Returns the checked parameters, including the normalized direction.
     pub const fn parameters(&self) -> SurfaceEmissionParameters {
         self.parameters
     }
@@ -1600,7 +1989,9 @@ impl SurfaceEmission {
     }
 }
 
-/// HAL386 sections8/11. Geometry, target, inherited clip and scheduling are not material state.
+/// Checked immutable direct smoked-glass material and optional local coatings.
+/// This material stores no backdrop, target, inherited clip or scheduling state; local
+/// geometry and subsequent scene/render admission are separate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceAnalytic {
     base:             SurfaceGradient,
@@ -1612,6 +2003,13 @@ pub struct SurfaceAnalytic {
     surface_emission: Option<SurfaceEmission>,
 }
 impl SurfaceAnalytic {
+    /// Checks an opaque three-stop linear base and smoked-glass parameters.
+    ///
+    /// The base must have offsets exactly `0`, `0.30` and `1`, opaque unit-range colors and
+    /// axis squared length greater than `0.0001`. Parameters must be finite and meet the
+    /// ranges documented on [`SmokedGlassParameters`]. A visible legacy rim also requires
+    /// positive bevel width and slope. Returns [`AnalyticSurfaceError`] on rejection.
+    /// Micrograin, glass optics and surface emission start absent; no scene is emitted.
     pub fn try_smoked_glass(
         base: SurfaceGradient,
         lights: [AnalyticSurfaceLight; 2],
@@ -1619,6 +2017,9 @@ impl SurfaceAnalytic {
         rim: Option<SurfaceRimLight>,
     ) -> Result<Self, AnalyticSurfaceError> {
         let d = base.definition();
+
+        // This direct material requires an opaque, ordered three-stop linear base.
+        // Validate that structure and its axis before admitting the scalar parameters.
         if d.kind != GradientKind::Linear
             || d.stops.len() != 3
             || d.stops
@@ -1629,7 +2030,11 @@ impl SurfaceAnalytic {
         {
             return Err(AnalyticSurfaceError::InvalidBaseGradient);
         }
+
         let p = parameters;
+
+        // Validate finite coefficients and their independent ranges first.
+        // Zero bevel width requires zero slope; a visible rim requires an actual bevel.
         if ![
             p.opacity,
             p.bevel_width,
@@ -1645,6 +2050,7 @@ impl SurfaceAnalytic {
         {
             return Err(AnalyticSurfaceError::NonFiniteInput);
         }
+
         if !(0.0..=1.0).contains(&p.opacity)
             || !(p.bevel_width == 0.0 || (0.5..=4.0).contains(&p.bevel_width))
             || !(0.0..=0.9).contains(&p.bevel_slope)
@@ -1657,9 +2063,11 @@ impl SurfaceAnalytic {
         {
             return Err(AnalyticSurfaceError::InvalidParameters);
         }
+
         if rim.is_some_and(|r| r.strength > 0.0 && r.color.a > 0.0) && (p.bevel_width == 0.0 || p.bevel_slope == 0.0) {
             return Err(AnalyticSurfaceError::InvalidRim);
         }
+
         Ok(Self {
             base,
             lights,
@@ -1670,39 +2078,57 @@ impl SurfaceAnalytic {
             surface_emission: None,
         })
     }
+
+    /// Borrows the checked opaque base gradient.
     pub fn base(&self) -> &SurfaceGradient {
         &self.base
     }
+
+    /// Returns the two supplied checked lights.
     pub const fn lights(&self) -> [AnalyticSurfaceLight; 2] {
         self.lights
     }
+
+    /// Returns the checked smoked-glass parameters.
     pub const fn parameters(&self) -> SmokedGlassParameters {
         self.parameters
     }
+
+    /// Returns the optional legacy rim selection.
     pub const fn rim(&self) -> Option<SurfaceRimLight> {
         self.rim
     }
 
-    /// HAL387 §7.2: zero amplitude has the same retained identity as absence.
+    /// Replaces micrograin, treating zero amplitude as absence for retained material identity.
     pub fn with_micrograin(mut self, grain: Option<SurfaceMicrograin>) -> Self {
         self.micrograin = grain.filter(|grain| grain.amplitude_srgb() > 0.0);
         self
     }
+
+    /// Returns the selected positive-amplitude micrograin, if any.
     pub const fn micrograin(&self) -> Option<SurfaceMicrograin> {
         self.micrograin
     }
 
+    /// Replaces the optional checked optical coating without filtering its contents.
     pub fn with_glass_optics(mut self, optics: Option<GlassSurfaceOptics>) -> Self {
         self.glass_optics = optics;
         self
     }
+
+    /// Borrows the stored optical coating, if any.
     pub const fn glass_optics(&self) -> Option<&GlassSurfaceOptics> {
         self.glass_optics.as_ref()
     }
+
+    /// Replaces local emission, removing values with zero alpha, no RGB energy or no
+    /// positive face/edge/halo strength. It does not emit paint or request a frame.
     pub fn with_surface_emission(mut self, emission: Option<SurfaceEmission>) -> Self {
         self.surface_emission = emission.filter(SurfaceEmission::is_effective);
         self
     }
+
+    /// Borrows the effective local emission selection, if any.
     pub const fn surface_emission(&self) -> Option<&SurfaceEmission> {
         self.surface_emission.as_ref()
     }
@@ -1711,10 +2137,12 @@ impl SurfaceAnalytic {
     }
 
     pub(crate) fn validate_geometry(&self, rect: RectF, corners: RoundedCorners) -> Result<bool, AnalyticSurfaceError> {
+        // Bloom refusal precedes the ordinary empty/transparent-body no-op.
         let has_bloom = self.glass_optics.as_ref().and_then(GlassSurfaceOptics::bloom).is_some();
         if has_bloom && self.parameters.opacity == 0.0 {
             return Err(AnalyticSurfaceError::UnsupportedBloomOpacity);
         }
+
         let values = [
             rect.x,
             rect.y,
@@ -1730,12 +2158,15 @@ impl SurfaceAnalytic {
         if !values.into_iter().all(f32::is_finite) {
             return Err(AnalyticSurfaceError::NonFiniteInput);
         }
+
         if values[..6].iter().any(|v| v.abs() > 1048576.0) || [corners.tl, corners.tr, corners.bl, corners.br].into_iter().any(|v| v < 0.0) {
             return Err(AnalyticSurfaceError::InvalidGeometry);
         }
+
         if rect.width <= 0.0 || rect.height <= 0.0 || (self.parameters.opacity == 0.0 && self.surface_emission.is_none()) {
             return if has_bloom { Err(AnalyticSurfaceError::InvalidGeometry) } else { Ok(false) };
         }
+
         let half = rect.width.min(rect.height) * 0.5;
         if rect.width < 1.0
             || rect.height < 1.0
@@ -1746,6 +2177,8 @@ impl SurfaceAnalytic {
         {
             return Err(AnalyticSurfaceError::InvalidGeometry);
         }
+
+        // Expanded emission coverage must fit the same finite coordinate domain.
         let halo = self.halo_extent();
         if [rect.x - halo, rect.y - halo, rect.x + rect.width + halo, rect.y + rect.height + halo]
             .into_iter()
@@ -1753,68 +2186,104 @@ impl SurfaceAnalytic {
         {
             return Err(AnalyticSurfaceError::InvalidGeometry);
         }
+
         Ok(true)
     }
 }
 
-/// Image fill value. The source type preserves the author's or resource owner's
-/// boundary; a registration number alone is not proof of live renderer admission.
+/// Raw rectangular image fill with an explicit source identity.
+/// The generic source preserves its author/resource-owner boundary. A registration number
+/// alone does not establish a live renderer resource; constructing this record performs no lookup.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceImage<Source = u64> {
-    pub source:  Source,
+    /// Caller/resource-owned image source; `u64` is the legacy registration identifier.
+    pub source: Source,
+
+    /// Selected source UV rectangle; this raw record performs no bounds validation.
     pub uv_rect: RectF,
-    /// Straight linear tint; the existing Image pipeline owns premultiplication.
-    pub tint:    Color,
+
+    /// Straight linear tint; the existing Image path owns premultiplication.
+    pub tint: Color,
 }
 
-/// Normalized source splits relative to a NinePatch's selected UV rectangle.
+/// Raw normalized source splits relative to a nine-patch's selected UV rectangle.
+/// Values are validated by [`SurfaceNinePatch::new`], not by these record constructors.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NinePatchSourceInsets {
-    pub top:    f32,
-    pub right:  f32,
+    /// Fraction of the selected UV height reserved for the top border.
+    pub top: f32,
+
+    /// Fraction of the selected UV width reserved for the right border.
+    pub right: f32,
+
+    /// Fraction of the selected UV height reserved for the bottom border.
     pub bottom: f32,
-    pub left:   f32,
+
+    /// Fraction of the selected UV width reserved for the left border.
+    pub left: f32,
 }
 
 impl NinePatchSourceInsets {
+    /// Stores top, right, bottom and left source fractions unchanged, without validation.
     pub const fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
         Self { top, right, bottom, left }
     }
 
+    /// Stores the same unchecked source fraction on every side.
     pub const fn all(value: f32) -> Self {
         Self::new(value, value, value, value)
     }
 }
 
-/// Logical paint extents; these borders do not supply layout padding or size.
+/// Raw logical destination border extents for stretch nine-patch painting.
+/// These values supply no layout padding or intrinsic size. Validation belongs to
+/// [`SurfaceNinePatch::new`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NinePatchDestinationInsets {
-    pub top:    f32,
-    pub right:  f32,
+    /// Top destination border extent in logical pixels.
+    pub top: f32,
+
+    /// Right destination border extent in logical pixels.
+    pub right: f32,
+
+    /// Bottom destination border extent in logical pixels.
     pub bottom: f32,
-    pub left:   f32,
+
+    /// Left destination border extent in logical pixels.
+    pub left: f32,
 }
 
 impl NinePatchDestinationInsets {
+    /// Stores top, right, bottom and left extents unchanged, without validation.
     pub const fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
         Self { top, right, bottom, left }
     }
 
+    /// Stores the same unchecked logical extent on every side.
     pub const fn all(value: f32) -> Self {
         Self::new(value, value, value, value)
     }
 }
 
+/// Validation failure for a checked stretch nine-patch material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvalidSurfaceNinePatch {
+    /// The selected UV rectangle is nonfinite, empty or outside the unit source domain.
     UvRect,
+
+    /// A source split is nonfinite/negative, or opposite fractions sum to at least one.
     SourceSplits,
+
+    /// A destination border extent is nonfinite or negative.
     DestinationInsets,
+
+    /// A straight linear tint channel is nonfinite or outside `0..=1`.
     Tint,
 }
 
-/// Immutable Stretch NinePatch material under SPEC-R-019. Source admission and
-/// lifetime remain with the existing Image owner; construction performs no lookup.
+/// Immutable checked stretch nine-patch using the existing Image material.
+/// Source admission and lifetime remain with the Image owner; construction performs no
+/// resource lookup. Oversized destination borders are proportionally reduced at emission.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceNinePatch<Source = u64> {
     source:             Source,
@@ -1825,6 +2294,13 @@ pub struct SurfaceNinePatch<Source = u64> {
 }
 
 impl<Source> SurfaceNinePatch<Source> {
+    /// Checks UV bounds, source splits, destination extents and straight linear tint.
+    ///
+    /// The UV rectangle must have positive finite extent entirely within `0..=1`. Each
+    /// source split must be finite and nonnegative, with each opposite pair summing to less
+    /// than one. Destination extents must be finite and nonnegative; tint channels finite
+    /// and in `0..=1`. Returns [`InvalidSurfaceNinePatch`] on failure. The source is stored
+    /// unchanged and is neither loaded nor admitted by this constructor.
     pub fn new(
         source: Source,
         uv_rect: RectF,
@@ -1834,6 +2310,9 @@ impl<Source> SurfaceNinePatch<Source> {
     ) -> Result<Self, InvalidSurfaceNinePatch> {
         let unit = |value: f32| value.is_finite() && (0.0..=1.0).contains(&value);
         let nonnegative = |value: f32| value.is_finite() && value >= 0.0;
+
+        // Validate the positive, contained UV domain before the relative source-border constraints.
+        // Destination extents need finite nonnegative values; tint has an independent unit range.
         if !unit(uv_rect.x)
             || !unit(uv_rect.y)
             || !uv_rect.width.is_finite()
@@ -1845,6 +2324,9 @@ impl<Source> SurfaceNinePatch<Source> {
         {
             return Err(InvalidSurfaceNinePatch::UvRect);
         }
+
+        // Opposite source borders must leave a positive source center.
+        // A destination too small for its borders may collapse its destination center at emission.
         if ![source_splits.top, source_splits.right, source_splits.bottom, source_splits.left]
             .into_iter()
             .all(nonnegative)
@@ -1853,6 +2335,7 @@ impl<Source> SurfaceNinePatch<Source> {
         {
             return Err(InvalidSurfaceNinePatch::SourceSplits);
         }
+
         if ![
             destination_insets.top,
             destination_insets.right,
@@ -1864,9 +2347,11 @@ impl<Source> SurfaceNinePatch<Source> {
         {
             return Err(InvalidSurfaceNinePatch::DestinationInsets);
         }
+
         if ![tint.r, tint.g, tint.b, tint.a].into_iter().all(unit) {
             return Err(InvalidSurfaceNinePatch::Tint);
         }
+
         Ok(Self {
             source,
             uv_rect,
@@ -1876,22 +2361,27 @@ impl<Source> SurfaceNinePatch<Source> {
         })
     }
 
+    /// Borrows the stored image source identity.
     pub const fn source(&self) -> &Source {
         &self.source
     }
 
+    /// Returns the selected source UV rectangle.
     pub const fn uv_rect(&self) -> RectF {
         self.uv_rect
     }
 
+    /// Returns the validated normalized source splits.
     pub const fn source_splits(&self) -> NinePatchSourceInsets {
         self.source_splits
     }
 
+    /// Returns the validated destination border extents in logical pixels.
     pub const fn destination_insets(&self) -> NinePatchDestinationInsets {
         self.destination_insets
     }
 
+    /// Returns the straight linear tint.
     pub const fn tint(&self) -> Color {
         self.tint
     }
@@ -1910,14 +2400,18 @@ impl<Source> SurfaceNinePatch<Source> {
         if rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
+
+        // Source splits stay normalized; destination borders shrink together when necessary.
         let x = nine_patch_destination_axis(rect.x, rect.width, self.destination_insets.left, self.destination_insets.right);
         let y = nine_patch_destination_axis(rect.y, rect.height, self.destination_insets.top, self.destination_insets.bottom);
         let u = nine_patch_source_axis(self.uv_rect.x, self.uv_rect.width, self.source_splits.left, self.source_splits.right);
         let v = nine_patch_source_axis(self.uv_rect.y, self.uv_rect.height, self.source_splits.top, self.source_splits.bottom);
+
         for row in 0..3 {
             for column in 0..3 {
                 let destination = RectF::new(x[column], y[row], x[column + 1] - x[column], y[row + 1] - y[row]);
                 let source = RectF::new(u[column], v[row], u[column + 1] - u[column], v[row + 1] - v[row]);
+
                 if destination.width > 0.0 && destination.height > 0.0 && source.width > 0.0 && source.height > 0.0 {
                     emit(destination, source);
                 }
@@ -1934,6 +2428,7 @@ fn nine_patch_destination_axis(origin: f32, length: f32, leading: f32, trailing:
     let trailing = f64::from(trailing);
     let sum = leading + trailing;
     let end = (p + length) as f32;
+
     if length <= sum {
         let border = if length == sum { leading } else { length * (leading / sum) };
         let shared = (p + border) as f32;
@@ -1954,21 +2449,27 @@ fn nine_patch_source_axis(origin: f32, length: f32, leading: f32, trailing: f32)
     ]
 }
 
-/// Rectangular fill value, independent of geometry, theme policy and resource
-/// loading. Optional material storage exists only in its selected variant.
+/// Rectangular fill choice independent of destination geometry, theme and resource loading.
+/// Only the selected variant stores material data; the sink chooses its supported emission path.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SurfaceFill<Source = u64> {
+    /// A solid color passed directly to the sink.
     Solid(Color),
+
+    /// A checked shared linear or radial gradient.
     Gradient(SurfaceGradient),
+
+    /// A raw image source, UV selection and tint.
     Image(SurfaceImage<Source>),
+
+    /// A checked stretch nine-patch emitted through the ordinary Image path.
     NinePatch(SurfaceNinePatch<Source>),
 }
 
-// ============================================================================
 // LOCAL AMBIENT GLOW (HAL-388)
-// ============================================================================
 
-/// HAL-388: a checked, static elliptical glow lobe in owner-local UV space.
+/// Checked static elliptical glow lobe with an owner-local UV center and logical radii.
+/// It describes local paint, not a scene light, layout contribution or temporal effect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalGlowLobe {
     center_uv:        Point,
@@ -1978,20 +2479,39 @@ pub struct LocalGlowLobe {
     intensity:        f32,
 }
 
+/// Validation or sink refusal for local ambient glow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalAmbientGlowError {
+    /// More than two lobes were supplied.
     TooManyLobes,
+
+    /// A lobe input is nonfinite.
     NonFiniteInput,
+
+    /// A normalized center coordinate is outside `0..=1`.
     CenterOutOfRange,
+
+    /// A logical radius is outside `0.5..=48`.
     RadiusOutOfRange,
+
+    /// The rotation squared length is outside `0.9999..=1.0001`.
     NonUnitRotation,
+
+    /// A straight linear RGBA channel is outside `0..=1`.
     ColorOutOfRange,
+
+    /// Intensity is outside `0..=1`.
     IntensityOutOfRange,
+
+    /// The owner rectangle is outside the finite coordinate domain.
     InvalidRect,
+
+    /// The paint sink does not implement local ambient glow.
     UnsupportedPaintSink,
 }
 
 impl fmt::Display for LocalAmbientGlowError {
+    /// Writes the local ambient glow refusal category.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "HAL-388 local ambient glow: {self:?}")
     }
@@ -1999,6 +2519,10 @@ impl fmt::Display for LocalAmbientGlowError {
 impl std::error::Error for LocalAmbientGlowError {}
 
 impl LocalGlowLobe {
+    /// Creates a finite lobe with center coordinates in `0..=1`, logical radii `0.5..=48`,
+    /// straight linear RGBA and intensity in `0..=1`, and rotation squared length in
+    /// `0.9999..=1.0001`. Returns [`LocalAmbientGlowError`] otherwise. Rotation is stored
+    /// as supplied; it is checked rather than normalized by this constructor.
     pub fn try_new(center_uv: Point, radii: Point, rotation_cos_sin: Point, color: Color, intensity: f32) -> Result<Self, LocalAmbientGlowError> {
         let values = [
             center_uv.x,
@@ -2013,25 +2537,37 @@ impl LocalGlowLobe {
             color.a,
             intensity,
         ];
+
+        // Check finite authored components before independent center/radius and color/intensity bounds.
+        // Rotation must meet its unit-length tolerance without normalization.
         if !values.into_iter().all(f32::is_finite) {
             return Err(LocalAmbientGlowError::NonFiniteInput);
         }
+
         if ![center_uv.x, center_uv.y].into_iter().all(|v| (0.0..=1.0).contains(&v)) {
             return Err(LocalAmbientGlowError::CenterOutOfRange);
         }
+
         if ![radii.x, radii.y].into_iter().all(|v| (0.5..=48.0).contains(&v)) {
             return Err(LocalAmbientGlowError::RadiusOutOfRange);
         }
+
+        // Check the supplied rotation without normalizing it.
         let norm = rotation_cos_sin.x * rotation_cos_sin.x + rotation_cos_sin.y * rotation_cos_sin.y;
+
         if !(0.9999..=1.0001).contains(&norm) {
             return Err(LocalAmbientGlowError::NonUnitRotation);
         }
+
+        // Color channels and intensity have independent unit ranges.
         if ![color.r, color.g, color.b, color.a].into_iter().all(|v| (0.0..=1.0).contains(&v)) {
             return Err(LocalAmbientGlowError::ColorOutOfRange);
         }
+
         if !(0.0..=1.0).contains(&intensity) {
             return Err(LocalAmbientGlowError::IntensityOutOfRange);
         }
+
         Ok(Self {
             center_uv,
             radii,
@@ -2040,18 +2576,28 @@ impl LocalGlowLobe {
             intensity,
         })
     }
+
+    /// Returns the owner-local normalized lobe center.
     pub const fn center_uv(self) -> Point {
         self.center_uv
     }
+
+    /// Returns the lobe's logical radii.
     pub const fn radii(self) -> Point {
         self.radii
     }
+
+    /// Returns the checked rotation as supplied cosine and sine.
     pub const fn rotation_cos_sin(self) -> Point {
         self.rotation_cos_sin
     }
+
+    /// Returns the straight linear lobe color.
     pub const fn color(self) -> Color {
         self.color
     }
+
+    /// Returns the lobe intensity.
     pub const fn intensity(self) -> f32 {
         self.intensity
     }
@@ -2060,7 +2606,9 @@ impl LocalGlowLobe {
     }
 }
 
-/// HAL-388: zero, one or two inline-owned lobes, independent of any widget skin.
+/// Zero, one or two inline-owned static glow lobes, independent of widget skin.
+/// The supplied order and even invisible lobes are retained; visibility and paint coverage
+/// are evaluated separately without creating layout or input authority.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalAmbientGlowAppearance {
     lobes: [LocalGlowLobe; 2],
@@ -2068,10 +2616,14 @@ pub struct LocalAmbientGlowAppearance {
 }
 
 impl LocalAmbientGlowAppearance {
+    /// Copies and rechecks at most two supplied lobes without heap allocation.
+    /// Returns [`LocalAmbientGlowError::TooManyLobes`] on capacity overflow or propagates
+    /// a lobe validation error. An empty slice creates an invisible appearance.
     pub fn try_new(lobes: &[LocalGlowLobe]) -> Result<Self, LocalAmbientGlowError> {
         if lobes.len() > 2 {
             return Err(LocalAmbientGlowError::TooManyLobes);
         }
+
         let empty = LocalGlowLobe {
             center_uv:        Point::new(0.0, 0.0),
             radii:            Point::new(1.0, 1.0),
@@ -2083,14 +2635,21 @@ impl LocalAmbientGlowAppearance {
             lobes: [empty; 2],
             count: lobes.len() as u8,
         };
+
         for (index, lobe) in lobes.iter().copied().enumerate() {
             result.lobes[index] = LocalGlowLobe::try_new(lobe.center_uv, lobe.radii, lobe.rotation_cos_sin, lobe.color, lobe.intensity)?;
         }
+
         Ok(result)
     }
+
+    /// Borrows stored lobes in supplied order, including invisible ones.
     pub fn lobes(&self) -> &[LocalGlowLobe] {
         &self.lobes[..usize::from(self.count)]
     }
+
+    /// Returns whether any stored lobe has both positive color alpha and positive intensity.
+    /// This does not test final clipping, visibility on a target or resource admission.
     pub fn is_visible(self) -> bool {
         self.lobes().iter().any(|l| l.visible())
     }
@@ -2101,9 +2660,11 @@ impl LocalAmbientGlowAppearance {
         if !coordinates.into_iter().all(|v| v.is_finite() && v.abs() <= 1_048_576.0) {
             return Err(LocalAmbientGlowError::InvalidRect);
         }
+
         if rect.width <= 0.0 || rect.height <= 0.0 {
             return Ok(None);
         }
+
         let mut bounds: Option<RectF> = None;
         for lobe in self.lobes().iter().copied().filter(|l| l.visible()) {
             let center = Point::new(rect.x + rect.width * lobe.center_uv.x, rect.y + rect.height * lobe.center_uv.y);
@@ -2121,6 +2682,7 @@ impl LocalAmbientGlowAppearance {
                 }
             });
         }
+
         Ok(bounds)
     }
 }
@@ -2534,7 +3096,9 @@ pub(crate) mod analytic_surface_tests {
     }
 }
 
-/// HAL385 §8.1: immutable optical data. It owns no source image or GPU handle.
+/// Immutable optical inputs for current-prefix frosted backdrop glass.
+/// The value owns no source image or GPU handle. Capturing the scene prefix, validating
+/// inherited clips and qualifying the actual backing target remain separate render work.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrostedGlassAppearance {
     sigma_logical:        f32,
@@ -2548,40 +3112,74 @@ pub struct FrostedGlassAppearance {
     surface_emission:     Option<SurfaceEmission>,
 }
 
+/// Validation or paint-sink refusal for frosted backdrop glass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrostedGlassError {
+    /// A required scalar or tint component is nonfinite.
     NonFiniteInput,
+
+    /// Blur sigma is outside `0..=24` logical pixels.
     InvalidSigma,
+
+    /// A straight linear tint channel is outside `0..=1`.
     InvalidTint,
+
+    /// Transmission is outside `0..=1`.
     InvalidTransmission,
+
+    /// Nonzero refraction has no optical coating with positive bevel width.
     InvalidOptics,
+
+    /// Refraction is outside `-32..=32` logical pixels.
     InvalidRefraction,
+
+    /// Coverage opacity is outside `0..=1`.
     InvalidOpacity,
+
+    /// Destination geometry, corner radii or expanded halo bounds are invalid.
     InvalidGeometry,
+
+    /// The paint sink does not implement frosted glass.
     UnsupportedPaintSink,
+
+    /// Bloom is selected with unsupported zero coverage opacity.
     UnsupportedBloomOpacity,
+
+    /// The inward feather width is outside `0..=32` logical pixels.
     InvalidEdgeFeather,
 }
 impl std::fmt::Display for FrostedGlassError {
+    /// Writes the frosted-glass refusal category.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "HAL385 Frosted Glass refused: {self:?}")
     }
 }
 impl std::error::Error for FrostedGlassError {}
 impl FrostedGlassAppearance {
+    /// Checks finite sigma in `0..=24` logical pixels, straight linear tint channels in
+    /// `0..=1`, and transmission in `0..=1`, returning [`FrostedGlassError`] on rejection.
+    ///
+    /// Starts with full coverage, zero refraction/edge feather, and no micrograin, optics
+    /// or emission. This constructs optical data without capturing a scene prefix.
     pub fn try_new(sigma_logical: f32, tint: Color, transmission: f32) -> Result<Self, FrostedGlassError> {
+        // Check finite optical inputs before the independent sigma, tint and transmission bounds.
+        // Only then install the default coverage and absent optional selections.
         if ![sigma_logical, tint.r, tint.g, tint.b, tint.a, transmission].into_iter().all(f32::is_finite) {
             return Err(FrostedGlassError::NonFiniteInput);
         }
+
         if !(0.0..=24.0).contains(&sigma_logical) {
             return Err(FrostedGlassError::InvalidSigma);
         }
+
         if ![tint.r, tint.g, tint.b, tint.a].into_iter().all(|v| (0.0..=1.0).contains(&v)) {
             return Err(FrostedGlassError::InvalidTint);
         }
+
         if !(0.0..=1.0).contains(&transmission) {
             return Err(FrostedGlassError::InvalidTransmission);
         }
+
         Ok(Self {
             sigma_logical,
             tint,
@@ -2594,73 +3192,116 @@ impl FrostedGlassAppearance {
             surface_emission: None,
         })
     }
+
+    /// Returns blur sigma in logical pixels.
     pub const fn sigma_logical(&self) -> f32 {
         self.sigma_logical
     }
+
+    /// Returns the straight linear tint.
     pub const fn tint(&self) -> Color {
         self.tint
     }
+
+    /// Returns the transmission factor.
     pub const fn transmission(&self) -> f32 {
         self.transmission
     }
+
+    /// Returns selected positive-amplitude micrograin, if any.
     pub const fn micrograin(&self) -> Option<SurfaceMicrograin> {
         self.micrograin
     }
+
+    /// Replaces micrograin, treating zero amplitude as absence.
     pub fn with_micrograin(mut self, grain: Option<SurfaceMicrograin>) -> Self {
         self.micrograin = grain.filter(|g| g.amplitude_srgb() > 0.0);
         self
     }
-    /// HAL385 §11. Coupled invalid input is refused before publishing any field.
+
+    /// Replaces optics, refraction and coverage together after checking their coupled inputs.
+    ///
+    /// Refraction must be finite and in `-32..=32` logical pixels; coverage must be finite
+    /// and in `0..=1`. Zero coverage with selected bloom is refused. Nonzero refraction
+    /// requires a coating with positive bevel width. Returns [`FrostedGlassError`] before
+    /// assigning fields on failure; this does not establish render admission.
     pub fn try_with_optics(mut self, optics: Option<GlassSurfaceOptics>, refraction_logical: f32, coverage_opacity: f32) -> Result<Self, FrostedGlassError> {
+        // Check finite refraction/coverage scalars and their independent ranges first.
+        // Then reject bloom with zero coverage and nonzero refraction without a positive bevel.
         if !refraction_logical.is_finite() || !coverage_opacity.is_finite() {
             return Err(FrostedGlassError::NonFiniteInput);
         }
+
         if !(-32.0..=32.0).contains(&refraction_logical) {
             return Err(FrostedGlassError::InvalidRefraction);
         }
+
         if !(0.0..=1.0).contains(&coverage_opacity) {
             return Err(FrostedGlassError::InvalidOpacity);
         }
+
         if coverage_opacity == 0.0 && optics.as_ref().and_then(GlassSurfaceOptics::bloom).is_some() {
             return Err(FrostedGlassError::UnsupportedBloomOpacity);
         }
+
         if refraction_logical != 0.0 && !optics.as_ref().is_some_and(|v| v.parameters.bevel_width > 0.0) {
             return Err(FrostedGlassError::InvalidOptics);
         }
+
         self.glass_optics = optics;
         self.refraction_logical = refraction_logical;
         self.coverage_opacity = coverage_opacity;
+
         Ok(self)
     }
+
+    /// Borrows the selected checked optical coating, if any.
     pub const fn glass_optics(&self) -> Option<&GlassSurfaceOptics> {
         self.glass_optics.as_ref()
     }
+
+    /// Returns the refraction displacement in logical pixels.
     pub const fn refraction_logical(&self) -> f32 {
         self.refraction_logical
     }
+
+    /// Returns coverage opacity.
     pub const fn coverage_opacity(&self) -> f32 {
         self.coverage_opacity
     }
-    /// Set the inward body feather in logical pixels (HAL-385 §12).
-    /// Accepts finite widths from 0 to 32. Zero uses the unfeathered material.
+
+    /// Replaces the inward body feather with a finite width in `0..=32` logical pixels.
+    /// Returns [`FrostedGlassError`] on rejection. Zero is stored as positive zero and selects
+    /// the unfeathered material.
     pub fn try_with_edge_feather(mut self, edge_feather_logical: f32) -> Result<Self, FrostedGlassError> {
+        // Check finite logical widths and their allowed range before modifying the value.
+        // Canonicalize zero only after admission, then return the updated material.
         if !edge_feather_logical.is_finite() {
             return Err(FrostedGlassError::NonFiniteInput);
         }
+
         if !(0.0..=32.0).contains(&edge_feather_logical) {
             return Err(FrostedGlassError::InvalidEdgeFeather);
         }
+
         self.edge_feather_logical = if edge_feather_logical == 0.0 { 0.0 } else { edge_feather_logical };
+
         Ok(self)
     }
-    /// The inward body feather width in logical pixels.
+
+    /// Returns the inward body feather width in logical pixels.
     pub const fn edge_feather_logical(&self) -> f32 {
         self.edge_feather_logical
     }
+
+    /// Replaces local emission, removing values with zero alpha, no RGB energy or no
+    /// positive face/edge/halo strength. It does not emit paint or request a frame.
     pub fn with_surface_emission(mut self, emission: Option<SurfaceEmission>) -> Self {
         self.surface_emission = emission.filter(SurfaceEmission::is_effective);
         self
     }
+
+    /// Borrows the effective local emission selection, if any.
     pub const fn surface_emission(&self) -> Option<&SurfaceEmission> {
         self.surface_emission.as_ref()
     }
@@ -2668,17 +3309,21 @@ impl FrostedGlassAppearance {
         self.surface_emission.as_ref().map_or(0.0, SurfaceEmission::halo_extent)
     }
     pub(crate) fn validate_geometry(&self, rect: RectF, c: RoundedCorners) -> Result<bool, FrostedGlassError> {
+        // Keep bloom admission distinct from an otherwise invisible glass body.
         let has_bloom = self.glass_optics.as_ref().and_then(GlassSurfaceOptics::bloom).is_some();
         if has_bloom && self.coverage_opacity == 0.0 {
             return Err(FrostedGlassError::UnsupportedBloomOpacity);
         }
+
         let fields = [rect.x, rect.y, rect.width, rect.height, rect.x + rect.width, rect.y + rect.height];
         if !fields.into_iter().all(|v| v.is_finite() && v.abs() <= 1_048_576.0) || ![c.tl, c.tr, c.bl, c.br].into_iter().all(|v| v.is_finite() && v >= 0.0) {
             return Err(FrostedGlassError::InvalidGeometry);
         }
+
         if rect.width <= 0.0 || rect.height <= 0.0 {
             return if has_bloom { Err(FrostedGlassError::InvalidGeometry) } else { Ok(false) };
         }
+
         let half = rect.width.min(rect.height) * 0.5;
         if rect.width < 1.0
             || rect.height < 1.0
@@ -2688,6 +3333,8 @@ impl FrostedGlassAppearance {
         {
             return Err(FrostedGlassError::InvalidGeometry);
         }
+
+        // Validate halo coverage as well as the frosted body.
         let halo = self.halo_extent();
         if [rect.x - halo, rect.y - halo, rect.x + rect.width + halo, rect.y + rect.height + halo]
             .into_iter()
@@ -2695,9 +3342,11 @@ impl FrostedGlassAppearance {
         {
             return Err(FrostedGlassError::InvalidGeometry);
         }
+
         if self.coverage_opacity == 0.0 && self.surface_emission.is_none() {
             return Ok(false);
         }
+
         Ok(has_bloom
             || self.sigma_logical != 0.0
             || self.transmission != 1.0
@@ -2707,12 +3356,19 @@ impl FrostedGlassAppearance {
     }
 }
 
-/// Scene-agnostic interface for widget painting operations.
-/// Widgets emit paint without depending directly on SceneBuilder.
-/// SceneBuilder implements this sink; unsupported sinks refuse glow explicitly.
+/// Scene-agnostic boundary through which widgets emit paint values and local geometry.
+/// The ordinary scene builder implements this interface. Layout, input and resource
+/// ownership remain with their existing owners; sink acceptance does not establish
+/// final presentation.
+///
+/// Required primitives are implemented by each sink. Optional methods document their
+/// default fallback, typed refusal or panic, so consumers must not infer support merely
+/// from the availability of the trait method. Clip and scroll scopes must be balanced.
 pub trait PaintSink {
-    /// HAL385 §8: a current-prefix request, not a captured image. Build qualifies
-    /// inherited clips/order; Compile qualifies the actual target and backing.
+    /// Requests current-prefix frosted backdrop glass without supplying a captured image.
+    /// Local geometry, inherited clips/order and actual target/backing are qualified by the
+    /// supporting scene/render stages. The default returns [`FrostedGlassError::UnsupportedPaintSink`]
+    /// without emitting fallback paint.
     fn push_frosted_glass(
         &mut self,
         _rect: RectF,
@@ -2723,7 +3379,11 @@ pub trait PaintSink {
     ) -> Result<(), FrostedGlassError> {
         Err(FrostedGlassError::UnsupportedPaintSink)
     }
-    /// HAL386: local geometry admission only; CPU Build qualifies final inherited clips.
+
+    /// Emits a checked analytic material at caller-supplied local geometry.
+    /// Supporting implementations perform local admission; final inherited clips remain
+    /// with scene building. The default returns [`AnalyticSurfaceError::UnsupportedPaintSink`]
+    /// without substituting another material.
     fn push_analytic_surface(
         &mut self,
         _rect: RectF,
@@ -2734,7 +3394,10 @@ pub trait PaintSink {
     ) -> Result<(), AnalyticSurfaceError> {
         Err(AnalyticSurfaceError::UnsupportedPaintSink)
     }
-    /// Local emission only. Final inherited-clip admission belongs to CPU Build.
+
+    /// Emits static local ambient glow; derived coverage does not change layout.
+    /// Final inherited-clip admission remains with scene building. The default returns
+    /// [`LocalAmbientGlowError::UnsupportedPaintSink`] without emitting paint.
     fn push_local_ambient_glow(
         &mut self,
         _rect: RectF,
@@ -2755,40 +3418,40 @@ pub trait PaintSink {
         panic!("SPEC-HAL-359: paint sink does not support closed control composition")
     }
 
-    // ========================================================================
     // Device Pixel Ratio (SPEC-HAL-266)
-    // ========================================================================
 
-    /// SPEC-HAL-266: Device pixel ratio for the current render target.
-    /// Widgets use this for DPR-aware snapping (icons, borders, etc.).
+    /// Returns the current render target's device pixel ratio for paint snapping.
+    /// This is target scale, not a density-mode selection or a request to change layout.
     fn scale_factor(&self) -> f32;
 
-    // ========================================================================
     // Clip/Scroll Stack Management
-    // ========================================================================
 
-    /// Begin a clip region. Must be paired with `end_clip`.
+    /// Begins an optionally rounded clip scope in the current paint coordinate space.
+    /// The caller must pair each scope with [`Self::end_clip`]; clipping does not allocate layout.
     fn begin_clip(&mut self, rect: RectF, rounded: Option<RoundedCorners>);
 
-    /// End the current clip region.
+    /// Ends the most recent clip scope begun by [`Self::begin_clip`].
     fn end_clip(&mut self);
 
-    /// Begin a scroll offset. Must be paired with `end_scroll`.
+    /// Begins a scroll-offset scope for subsequent paint.
+    /// The caller must pair it with [`Self::end_scroll`] and avoid applying the same offset twice.
     fn begin_scroll(&mut self, offset: (f32, f32));
 
-    /// End the current scroll offset.
+    /// Ends the most recent scroll-offset scope begun by [`Self::begin_scroll`].
     fn end_scroll(&mut self);
 
-    // ========================================================================
     // Primitive Drawing
-    // ========================================================================
 
-    /// Push a solid rectangle.
+    /// Emits a solid rectangle with caller-prepared geometry, color, layer and optional key.
     fn push_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// Emit a rectangular fill through existing primitives. Geometry and clips
-    /// belong to the caller; Image registrations must already be admitted by
-    /// their existing resource owner. This performs no lookup or preparation.
+    /// Dispatches a rectangular fill through existing primitive methods.
+    /// Geometry and clips belong to the caller; legacy Image registrations must already be
+    /// admitted by their resource owner. No lookup or resource preparation is performed.
+    ///
+    /// The default sends solid/gradient/image variants directly to their respective methods
+    /// (gradient radius zero). Nine-patch emits only positive-size cells, proportionally
+    /// reducing oversized destination borders and assigning the key to the first emitted cell.
     fn push_surface_fill(&mut self, rect: RectF, fill: &SurfaceFill, z_index: ZIndex, key: Option<SceneNodeKey>) {
         match fill {
             SurfaceFill::Solid(color) => self.push_rect(rect, *color, z_index, key),
@@ -2807,19 +3470,19 @@ pub trait PaintSink {
         }
     }
 
-    /// Push a border rectangle (outline only).
+    /// Emits a rectangular outline with the supplied border width, color, layer and key.
     fn push_border_rect(&mut self, rect: RectF, color: Color, border_width: f32, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// Push a rounded rectangle.
+    /// Emits a solid rectangle with independently supplied corner radii.
     fn push_rounded_rect(&mut self, rect: RectF, color: Color, corners: RoundedCorners, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// Push a rounded border rectangle (outline only, with corner radii).
-    ///
-    /// This is the rounded equivalent of `push_border_rect`. Uses 2-rect inset
-    /// technique: outer border rect + inner fill rect (transparent for outline-only).
+    /// Emits a rounded rectangular outline with caller-supplied border width and corners.
+    /// The sink owns lowering; this method does not choose focus policy or change hit geometry.
     fn push_border_rounded_rect(&mut self, rect: RectF, color: Color, border_width: f32, corners: RoundedCorners, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// SPEC-R-013-v2: Push an analytical shadow effect.
+    /// Emits an analytic shadow request with explicit shape, mode, offset, spread and blur.
+    /// Color, layer and optional identity are supplied by the caller; a ring mode alone
+    /// does not establish framework focus eligibility.
     fn push_shadow(
         &mut self,
         shape_rect: RectF,
@@ -2833,13 +3496,19 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
-    /// SPEC-R-012-v2: Push a gradient-filled rectangle.
+    /// Emits a gradient-filled rectangle with one corner radius.
+    /// The raw definition is borrowed as supplied; this trait method adds no validation or
+    /// resource-preparation wrapper around the sink implementation.
     fn push_gradient_rect(&mut self, rect: RectF, radius: f32, gradient: &GradientDef, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// SPEC-HAL-272: Push a color picker saturation/value area.
+    /// Emits a color-picker saturation/value area for the supplied hue and corner radius.
+    /// The caller supplies geometry and owns the selected color and input behavior.
     fn push_color_picker_sv(&mut self, rect: RectF, hue: f32, radius: f32, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// SPEC-HAL-278: Push a radial gauge (circular arc/ring).
+    /// Emits a radial gauge using the supplied normalized fill/origin, angular span,
+    /// track/positive/negative colors, zone entries and major/minor tick settings.
+    /// The caller supplies the raw mode/style selectors and counts for the consuming gauge
+    /// pipeline; this paint request does not update a widget's value or interaction state.
     fn push_radial_gauge(
         &mut self,
         rect: RectF,
@@ -2864,21 +3533,22 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
-    /// SPEC-R-003: Push a circle shape primitive.
+    /// Emits a solid circle at the supplied center and radius.
     fn push_circle(&mut self, center: crate::core::math::Point, radius: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// SPEC-R-003: Push an ellipse shape primitive.
+    /// Emits a solid ellipse with independently supplied horizontal and vertical radii.
     fn push_ellipse(&mut self, center: crate::core::math::Point, radii: crate::core::math::Point, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    // ========================================================================
     // Path / Icon Drawing
-    // ========================================================================
 
-    /// Push a filled path node.
+    /// Emits a filled path through the sink's ordinary fill behavior.
+    /// Use [`Self::push_path_with_fill_rule`] when a specific fill rule is required.
     fn push_path(&mut self, path: crate::renderer::path::Path, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// Emit a path with an explicit fill rule (SPEC-R-004 §13.3).
-    /// Success means the sink accepted the scene primitive.
+    /// Requests a path with an explicit fill rule.
+    /// The default delegates `NonZero` to [`Self::push_path`] and returns `Ok(())`;
+    /// `EvenOdd` returns `PathFillError::UnsupportedSink` without emission. Success means
+    /// acceptance by this sink, not final rasterization or presentation.
     fn push_path_with_fill_rule(
         &mut self,
         path: crate::renderer::path::Path,
@@ -2896,12 +3566,13 @@ pub trait PaintSink {
         }
     }
 
-    /// SPEC-R-004: Push a stroked path with explicit width, joins, and caps.
+    /// Emits a stroke with explicit width, joins and caps.
+    /// `PathCommand::Close` remains distinct from an open path whose last point repeats its
+    /// first: closed contours use joins rather than endpoint caps. Tessellation stays
+    /// behind the paint boundary.
     ///
-    /// `PathCommand::Close` remains distinct from an open polyline whose final
-    /// point repeats its first point, so closed contours receive joins instead
-    /// of endpoint caps. Stroke tessellation and mesh ownership stay behind the
-    /// paint boundary.
+    /// # Panics
+    /// The default panics because the sink has no stroked-path implementation.
     fn push_stroked_path(
         &mut self,
         _path: crate::renderer::path::Path,
@@ -2913,7 +3584,9 @@ pub trait PaintSink {
         panic!("SPEC-R-004: this PaintSink does not support stroked paths")
     }
 
-    /// Paint the ordinary stroke with a linear gradient in its authored coordinates.
+    /// Requests a stroke with a checked linear gradient in authored path coordinates.
+    /// The default returns [`PathGradientError::UnsupportedSink`] without emission.
+    /// Supporting implementations qualify projection and stroke mesh availability separately.
     fn push_gradient_stroked_path(
         &mut self,
         _path: crate::renderer::path::Path,
@@ -2925,28 +3598,26 @@ pub trait PaintSink {
         Err(PathGradientError::UnsupportedSink)
     }
 
-    /// Push an icon from its definition, scaled to `size` logical pixels and translated to `(x, y)`.
+    /// Emits an icon definition scaled to `size` logical pixels and translated to `(x, y)`.
+    /// The caller supplies the color and layer; this does not create an input target.
     fn push_icon(&mut self, definition: &crate::core::icon::IconDefinition, x: f32, y: f32, size: f32, color: Color, z_index: ZIndex);
 
-    // ========================================================================
     // Batched Drawing
-    // ========================================================================
 
-    /// Push multiple rects as a single batched draw call.
-    ///
-    /// Default implementation falls back to per-rect `push_rect` calls.
-    /// SceneBuilder overrides this to emit a single PathMesh for all rects.
+    /// Emits a collection of same-color rectangles.
+    /// The default calls [`Self::push_rect`] once per rectangle with no scene key. An
+    /// implementation may batch them; this interface does not guarantee one draw call.
     fn push_rect_mesh(&mut self, rects: &[RectF], color: Color, z_index: ZIndex) {
         for r in rects {
             self.push_rect(*r, color, z_index, None);
         }
     }
 
-    // ========================================================================
     // Text Drawing
-    // ========================================================================
 
-    /// Push text with background spans (for selection, caret, highlights).
+    /// Emits an already-shaped glyph run and supplied background spans at `(x, y)`.
+    /// Spans may represent selection, caret or highlights; shaping and editor/input state
+    /// remain with their existing owners rather than being inferred by the paint sink.
     fn push_text_with_backgrounds(
         &mut self,
         run: &GlyphRun,
@@ -2958,18 +3629,18 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
-    // ========================================================================
     // Image Drawing
-    // ========================================================================
 
-    /// SPEC-HAL-295: Push a textured image quad.
-    ///
-    /// Used for offscreen textures (Plot, custom render passes) and
-    /// any pre-rendered image content. The texture must be registered
-    /// via `WgpuRenderer::register_image_texture()` before use.
+    /// Emits an image quad for an existing legacy texture registration, selected UVs and tint.
+    /// The resource owner must register and keep the texture valid before use; this method
+    /// does not load an asset or turn an arbitrary number into a live resource.
     fn push_image(&mut self, rect: RectF, texture_id: u64, uv_rect: RectF, tint: Color, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// Preserve exact CPU admission identity through the existing Image path.
+    /// Emits an image while preserving its exact CPU admission binding.
+    /// The binding's resource lifetime remains with its owner; no legacy-ID fallback is implied.
+    ///
+    /// # Panics
+    /// The default panics because the sink does not support admitted Image identities.
     fn push_admitted_image(
         &mut self,
         _rect: RectF,
@@ -2982,6 +3653,13 @@ pub trait PaintSink {
         panic!("this PaintSink does not support admitted Image identities")
     }
 
+    /// Dispatches a fill whose image sources carry exact CPU admission bindings.
+    /// The default sends solid and gradient values through their ordinary methods and image
+    /// values through [`Self::push_admitted_image`]. Nine-patch uses that same admitted path
+    /// for positive-size cells, assigning the key only to the first emitted cell.
+    ///
+    /// # Panics
+    /// Image/nine-patch emission inherits the default admitted-image panic unless overridden.
     fn push_admitted_surface_fill(
         &mut self,
         rect: RectF,
@@ -3002,8 +3680,11 @@ pub trait PaintSink {
         }
     }
 
-    /// SPEC-HAL-266A: Push an admitted per-target Image identity. The actual
-    /// registered texture is resolved later for the renderer-owned SurfaceId.
+    /// Emits a per-target Image presentation identity, resolved later for the renderer-owned
+    /// surface. Admission and resource lifetime remain with the existing resource owner.
+    ///
+    /// # Panics
+    /// The default panics because the sink does not support target-bound Image identities.
     fn push_target_bound_image(
         &mut self,
         _rect: RectF,
@@ -3016,17 +3697,21 @@ pub trait PaintSink {
         panic!("SPEC-HAL-266A: this PaintSink does not support target-bound Image identities")
     }
 
-    // ========================================================================
     // Line Drawing
-    // ========================================================================
 
-    /// Push a line segment from point `a` to point `b`.
+    /// Emits a line segment between `a` and `b` with the supplied logical width and color.
     fn push_line(&mut self, a: crate::core::math::Point, b: crate::core::math::Point, width: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// Push a polyline (connected line segments) through the given points.
+    /// Emits connected line segments through the owned point vector.
+    /// The caller supplies width, color, layer and optional key; this request does not create input geometry.
     fn push_polyline(&mut self, points: Vec<crate::core::math::Point>, width: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>);
 
-    /// SPEC-HAL-358: Push a checked luminous line/polyline contour.
+    /// Emits a static luminous contour with checked appearance and caller-positioned fronts.
+    /// The ordinary scene sink requires `2..=MAX_LUMINOUS_CONTOUR_POINTS` finite points,
+    /// positive finite adjacent lengths and total arc length, core width `0.25..=4`, and
+    /// finite straight linear RGBA in `0..=1`. Each front must lie within the total length
+    /// and have half extent at least the core width. Returns [`LuminousContourError`] on
+    /// rejection. The caller owns any time evolution; success is not presentation evidence.
     fn push_luminous_contour(
         &mut self,
         points: Arc<[Point]>,
@@ -3038,24 +3723,19 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     ) -> Result<(), LuminousContourError>;
 
-    // ========================================================================
     // Debug/Identity Hooks
-    // ========================================================================
 
-    /// Set current painting widget for debug tracking.
+    /// Sets the current painting-widget identity used for attribution and debug tracking.
     fn set_current_painting_widget(&mut self, widget_id: u64);
 
-    /// Clear current painting widget.
+    /// Clears painting-widget attribution after the caller's paint scope.
     fn clear_current_painting_widget(&mut self);
 
-    // ========================================================================
     // Debug / Probe Drawing (debug-only)
-    // ========================================================================
 
-    /// Debug-only text probe for overlays, diagnostics, and instrumentation.
-    ///
-    /// This is the PaintSink equivalent of SceneBuilder::push_text_probe().
-    /// Available only in debug builds. Use for FPS counters, debug HUDs, etc.
+    /// Emits debug instrumentation text at a supplied logical position and font size.
+    /// Available only with `debug_assertions`; this is a paint probe, not an ordinary editor
+    /// or a source of input/focus authority.
     #[cfg(debug_assertions)]
     fn push_text_probe(&mut self, position: (f32, f32), text: &str, font_size: f32, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>);
 }
