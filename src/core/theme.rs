@@ -3510,6 +3510,7 @@ impl Theme {
         };
 
         let mut values = self.button_material_appearance_values(contract);
+
         let states = if self.is_dark {
             [
                 ([0x505050, 0x494949, 0x424242, 0x3C3C3C], [0x626262, 0x555555, 0x3D3D3D, 0x292929], 0x202020),
