@@ -1,6 +1,14 @@
 use super::*;
+use crate::core::appearance::ToolbarButtonTone;
 
-fn assert_toolbar_paint(f: &ButtonAppearanceFixture, frame: &crate::core::app::RetainedSceneTestFrame, surface: Color, ink: Color, border: Option<Color>) {
+fn assert_toolbar_paint(
+    f: &ButtonAppearanceFixture,
+    frame: &crate::core::app::RetainedSceneTestFrame,
+    tone: ToolbarButtonTone,
+    surface: Color,
+    ink: Color,
+    border: Option<Color>,
+) {
     use crate::core::{appearance::*, scene::SceneNode};
     let resolved = f.button().resolved_appearance().unwrap();
     assert_eq!(resolved.radius(), f.theme.geometry.button.radius);
@@ -11,9 +19,21 @@ fn assert_toolbar_paint(f: &ButtonAppearanceFixture, frame: &crate::core::app::R
             .iter()
             .all(|layer| !matches!(layer.role, AppearanceRole::Underlay | AppearanceRole::Overlay))
     );
-    assert!(resolved.composition().iter().any(|layer| {
-        layer.role == AppearanceRole::Surface && matches!(layer.primitive, AppearancePrimitive::Surface(AppearanceSurface::Solid(c)) if c == surface)
-    }));
+    let resolved_surface = resolved
+        .composition()
+        .iter()
+        .find_map(|layer| match layer.primitive {
+            AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) if layer.role == AppearanceRole::Surface => Some(color),
+            _ => None,
+        })
+        .expect("solid toolbar surface");
+    assert_eq!(resolved_surface, surface);
+    if tone == ToolbarButtonTone::Destructive && matches!(resolved.paint_case(), ButtonPaintCase::Hovered | ButtonPaintCase::Pressed) {
+        assert_eq!(resolved_surface.a, 1.0);
+        let ratio = contrast_ratio(resolved.content_color(), resolved_surface);
+        assert!(ratio >= 4.5, "destructive {:?} ink contrast was {ratio:.2}:1", resolved.paint_case());
+    }
+
     let edges: Vec<_> = resolved.composition().iter().filter(|layer| layer.role == AppearanceRole::Border).collect();
     assert_eq!(edges.len(), usize::from(border.is_some()));
     if let Some(color) = border {
@@ -74,13 +94,17 @@ fn button_toolbar_chrome_retains_selected_perimeter_through_interaction_and_disa
             } else {
                 f.theme.colors.typography.secondary
             };
-            assert_toolbar_paint(&f, &rest, Color::TRANSPARENT, rest_ink, None);
+            assert_toolbar_paint(&f, &rest, tone, Color::TRANSPARENT, rest_ink, None);
             assert_eq!(f.button().resolved_appearance().unwrap().request().input.selection(), None);
             assert!(!f.button_mut().set_toolbar_chrome(tone, None));
             assert!(!f.frame().scene_built);
 
             let active_ink = if tone == ToolbarButtonTone::Destructive {
-                f.theme.colors.semantic.error.lerp(f.theme.colors.typography.primary, 0.15)
+                f.theme
+                    .colors
+                    .semantic
+                    .error
+                    .lerp(f.theme.colors.typography.primary, if f.theme.is_dark() { 0.55 } else { 0.15 })
             } else {
                 f.theme.colors.typography.primary
             };
@@ -102,6 +126,7 @@ fn button_toolbar_chrome_retains_selected_perimeter_through_interaction_and_disa
             assert_toolbar_paint(
                 &f,
                 &ordinary_hover,
+                tone,
                 if tone == ToolbarButtonTone::Destructive {
                     f.theme.colors.controls.background_hover.lerp(f.theme.colors.semantic.error, 0.08)
                 } else {
@@ -116,6 +141,7 @@ fn button_toolbar_chrome_retains_selected_perimeter_through_interaction_and_disa
             assert_toolbar_paint(
                 &f,
                 &ordinary_press,
+                tone,
                 if tone == ToolbarButtonTone::Destructive {
                     f.theme.colors.controls.background_pressed.lerp(f.theme.colors.semantic.error, 0.14)
                 } else {
@@ -129,7 +155,7 @@ fn button_toolbar_chrome_retains_selected_perimeter_through_interaction_and_disa
             f.event(|button, cx| button.on_hover_leave(cx));
             assert_eq!(f.clicks.get(), 1);
             let rest = f.frame();
-            assert_toolbar_paint(&f, &rest, Color::TRANSPARENT, rest_ink, None);
+            assert_toolbar_paint(&f, &rest, tone, Color::TRANSPARENT, rest_ink, None);
 
             let fact = Some(ProductSelectionFact {
                 owner:    ProductAppearanceOwner(40515),
@@ -139,7 +165,7 @@ fn button_toolbar_chrome_retains_selected_perimeter_through_interaction_and_disa
             let selected = f.frame();
             assert_focus_appearance_recomposition(&rest, &selected, &[1]);
             let selected_ink = if tone == ToolbarButtonTone::Destructive { rest_ink } else { f.theme.colors.typography.primary };
-            assert_toolbar_paint(&f, &selected, f.theme.colors.accents.background, selected_ink, Some(f.theme.colors.accents.primary));
+            assert_toolbar_paint(&f, &selected, tone, f.theme.colors.accents.background, selected_ink, Some(f.theme.colors.accents.primary));
             assert_eq!(f.button().resolved_appearance().unwrap().paint_case(), ButtonPaintCase::Selected);
             assert_eq!(f.button().resolved_appearance().unwrap().request().input.selection(), fact);
             assert_eq!(f.clicks.get(), 1, "selection projection is action-silent");
@@ -150,6 +176,7 @@ fn button_toolbar_chrome_retains_selected_perimeter_through_interaction_and_disa
             assert_toolbar_paint(
                 &f,
                 &hovered,
+                tone,
                 f.theme.colors.accents.background.lerp(f.theme.colors.controls.background_hover, 0.20),
                 active_ink,
                 Some(f.theme.colors.accents.primary),
@@ -160,6 +187,7 @@ fn button_toolbar_chrome_retains_selected_perimeter_through_interaction_and_disa
             assert_toolbar_paint(
                 &f,
                 &pressed,
+                tone,
                 f.theme.colors.accents.background.lerp(f.theme.colors.controls.background_pressed, 0.30),
                 active_ink,
                 Some(f.theme.colors.accents.primary),
@@ -175,7 +203,7 @@ fn button_toolbar_chrome_retains_selected_perimeter_through_interaction_and_disa
             let disabled = f.frame();
             assert_eq!(f.button().resolved_appearance().unwrap().paint_case(), ButtonPaintCase::Disabled);
             assert_eq!(f.button().resolved_appearance().unwrap().request().input.selection(), fact);
-            assert_toolbar_paint(&f, &disabled, Color::TRANSPARENT, f.theme.colors.typography.muted, None);
+            assert_toolbar_paint(&f, &disabled, tone, Color::TRANSPARENT, f.theme.colors.typography.muted, None);
             f.button_mut().apply_availability_policy(true);
             f.frame();
             assert_eq!(f.button().resolved_appearance().unwrap().paint_case(), ButtonPaintCase::Selected);
@@ -201,23 +229,25 @@ fn button_toolbar_chrome_unselected_danger_and_keyboard_focus_remain_independent
     use std::time::Instant;
     let mut f = ButtonAppearanceFixture::new();
     let clicks = f.clicks.clone();
+    let tone = ToolbarButtonTone::Destructive;
     f.tree.replace_widget_only(
         f.nodes[1],
         Box::new(
             Button::with_text("Remove item")
-                .with_toolbar_chrome(ToolbarButtonTone::Destructive)
+                .with_toolbar_chrome(tone)
                 .with_focus_cue_modality(FocusCueModality::KeyboardOnly)
                 .on_click(move || clicks.set(clicks.get() + 1)),
         ),
     );
     let rest = f.frame();
     let colors = f.theme.colors;
-    assert_toolbar_paint(&f, &rest, Color::TRANSPARENT, colors.semantic.error.lerp(colors.typography.primary, 0.35), None);
+    assert_toolbar_paint(&f, &rest, tone, Color::TRANSPARENT, colors.semantic.error.lerp(colors.typography.primary, 0.35), None);
     f.event(|button, cx| button.on_hover_enter(cx));
     let hover = f.frame();
     assert_toolbar_paint(
         &f,
         &hover,
+        tone,
         colors.controls.background_hover.lerp(colors.semantic.error, 0.08),
         colors.semantic.error.lerp(colors.typography.primary, 0.15),
         Some(colors.semantic.error.lerp(colors.borders.default, 0.35)),
@@ -253,6 +283,7 @@ fn button_toolbar_chrome_unselected_danger_and_keyboard_focus_remain_independent
     assert_toolbar_paint(
         &f,
         &pressed,
+        tone,
         colors.controls.background_pressed.lerp(colors.semantic.error, 0.14),
         colors.semantic.error.lerp(colors.typography.primary, 0.15),
         Some(colors.semantic.error.lerp(colors.borders.default, 0.35)),
@@ -275,7 +306,7 @@ fn button_toolbar_chrome_unselected_danger_and_keyboard_focus_remain_independent
     );
     let focused = f.frame();
     assert_eq!(f.clicks.get(), 1);
-    assert_toolbar_paint(&f, &focused, Color::TRANSPARENT, colors.semantic.error.lerp(colors.typography.primary, 0.35), None);
+    assert_toolbar_paint(&f, &focused, tone, Color::TRANSPARENT, colors.semantic.error.lerp(colors.typography.primary, 0.35), None);
     let focus = f.theme.button_appearance_values(&ButtonAppearanceContract::standard()).focus.unwrap();
     assert!(
         f.button()

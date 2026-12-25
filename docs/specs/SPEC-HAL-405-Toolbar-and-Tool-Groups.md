@@ -829,8 +829,14 @@ current Button geometry radius. Optional underlay and overlay are absent.
 
 For Destructive, rest remains transparent and borderless. Its readable danger
 ink is semantic.error blended toward typography.primary by 0.35 using the
-existing linear Color interpolation. Hover/press ink uses the same blend at
-0.15. Hover face blends controls.background_hover toward semantic.error by 0.08;
+existing linear Color interpolation. Hover/press ink blends semantic.error
+toward typography.primary by 0.15 in Light and 0.55 in Dark. This also applies
+during selected hover and press. In both stock palettes, enabled destructive
+ink on each opaque hover and press face, with and without selection, must
+reach a contrast ratio of at least 4.5:1 using the existing linear RGB
+contrast calculation. This qualification does not override custom colors or
+add a runtime correction pass.
+Hover face blends controls.background_hover toward semantic.error by 0.08;
 pressed face blends controls.background_pressed toward semantic.error by 0.14.
 The active danger perimeter blends semantic.error toward borders.default by
 0.35. This supplies a danger hint before pointer hover, including keyboard use;

@@ -3267,7 +3267,7 @@ impl Theme {
             colors.typography.secondary
         };
         let active_ink = if destructive {
-            colors.semantic.error.lerp(colors.typography.primary, 0.15)
+            colors.semantic.error.lerp(colors.typography.primary, if self.is_dark() { 0.55 } else { 0.15 })
         } else {
             colors.typography.primary
         };
