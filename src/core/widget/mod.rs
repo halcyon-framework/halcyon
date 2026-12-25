@@ -4,6 +4,8 @@
 
 pub mod forbidden;
 pub mod guard;
+
+// Shared activation implementation remains private; its participation types are re-exported below.
 mod discrete_activation;
 
 // ============================================================================
@@ -36,66 +38,103 @@ use std::any::Any;
 // Public downcasting support for tree-owned Widget implementations
 // ============================================================================
 
-/// Private container for the publicly re-exported WidgetDowncast trait.
-/// The containing module does not restrict external Widget implementations.
+// Private storage does not seal the publicly re-exported downcast trait.
 mod sealed {
     use std::any::Any;
 
-    /// Downcasting support required by Widget.
-    /// External implementations provide both methods by returning self.
+    /// Explicit downcasting support required by [`crate::core::widget::Widget`].
+    /// External widgets implement both methods, ordinarily returning `self` as their
+    /// concrete [`Any`] view. The private containing module adds no blanket implementation
+    /// and does not prevent external implementations.
     pub trait WidgetDowncast {
+        /// Borrows this widget's concrete [`Any`] view for runtime downcasting.
         fn as_any(&self) -> &dyn Any;
+
+        /// Mutably borrows this widget's concrete [`Any`] view for runtime downcasting.
+        /// The borrow does not grant access beyond the widget reference already held.
         fn as_any_mut(&mut self) -> &mut dyn Any;
     }
 }
 
-/// Public downcasting support required by Widget implementations.
-/// External widgets explicitly implement both methods by returning self.
+// Keep explicit downcasting support available to external Widget implementations.
 pub use sealed::WidgetDowncast;
+
+// Availability and discrete activation participation.
 pub use crate::core::widget_availability::WidgetEnabledState;
 pub use discrete_activation::{DiscreteActivationRetirement, DiscreteActivationState, DiscretePointerTransition};
 
-/// SPEC-HAL-035: Stable, cheap key for widget paint/content state.
-/// Widgets that don't care can just return None from content_key().
+/// Caller-supplied content-state key used by the existing retained diffing path.
+/// The widget chooses the value under its `content_key` contract. Constructing a key
+/// neither observes state nor requests invalidation, and does not identify a live mount.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct WidgetContentKey(pub u64);
+pub struct WidgetContentKey(
+    /// Raw authored content-state value, stored without validation.
+    pub u64,
+);
 
-/// Ephemeral text presentation; the child remains the request owner.
+/// Borrowed text-presentation inputs for an existing child-owned request.
+/// The record does not shape text, validate style values or transfer the child's
+/// request/lifetime ownership.
 pub struct WidgetTextPresentation<'a> {
-    pub text:       &'a str,
-    pub font_size:  f32,
-    pub color:      Color,
+    /// Borrowed text content; no owned replacement is allocated by this record.
+    pub text: &'a str,
+
+    /// Authored font size, stored without validation or measurement.
+    pub font_size: f32,
+
+    /// Authored paint color, stored without normalization by this record.
+    pub color: Color,
+
+    /// Optional borrowed paragraph typography supplied to the consuming presentation path.
     pub typography: Option<&'a crate::core::paragraph::TextStyle>,
 }
 
-/// Complete conservative allocation and viewport dependency of an Absolute drag.
+/// Conservative allocation/viewport dependency reported for an Absolute drag.
+/// These raw node identifiers describe an existing dependency; the record does not
+/// validate nodes or acquire geometry, capture or gesture authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbsoluteDragGeometryDependency {
+    /// Viewport owner whose allocation participates in the drag dependency.
     pub viewport_owner: crate::core::widget_tree::NodeId,
-    pub reflow_root:    crate::core::widget_tree::NodeId,
+
+    /// Reflow root whose allocation participates in the drag dependency.
+    pub reflow_root: crate::core::widget_tree::NodeId,
 }
 
-/// How a changed ScrollArea sync affects a descendant widget.
+/// Invalidation class for a descendant's changed scroll-synchronized state.
+/// The existing scroll/tree owner applies the class; this value itself performs no work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollSyncInvalidation {
-    /// Scroll-synced state affects geometry, realization, or child layout.
+    /// Geometry, realization or child layout depends on the changed state.
     Layout,
-    /// Scroll-synced state affects only this widget's local paint output.
+
+    /// Only this widget's local paint output depends on the changed state.
     Paint,
 }
 
-/// Context provided during layout phase
+/// Borrowed services and traversal state used by ordinary widget layout.
+/// HAL141/HAL354 retain geometry and invalidation ownership. Public constructors only
+/// assemble references; the engine supplies the current node and optional scoped
+/// capabilities during lawful traversal.
 pub struct LayoutContext<'a> {
-    pub tree:                           &'a mut WidgetTree,
-    pub text_engine:                    &'a mut dyn TextEngine,
-    pub theme:                          &'a Theme,
+    /// Mutable tree borrowed for layout operations; existing phase and ownership rules still apply.
+    pub tree: &'a mut WidgetTree,
+
+    /// Borrowed text engine used by the current layout work.
+    pub text_engine: &'a mut dyn TextEngine,
+
+    /// Borrowed theme values for layout; changing a reference does not publish a theme.
+    pub theme: &'a Theme,
+
     /// SPEC-HAL-190: Current node being laid out, for authority lookup.
-    current_node:                       Option<crate::core::widget_tree::NodeId>,
+    current_node: Option<crate::core::widget_tree::NodeId>,
+
     content_owned_vertical_translation: Option<crate::core::widget_tree::NodeId>,
     control_parts_request:              Option<ControlPartsRequest>,
     control_parts_reply:                Option<ControlPartsRequirements>,
+
     /// SPEC-HAL-031: Signal store for reactive subscriptions.
-    signals:                            Option<&'a mut SignalStore>,
+    signals: Option<&'a mut SignalStore>,
 }
 
 impl<'a> LayoutContext<'a> {
@@ -105,6 +144,8 @@ impl<'a> LayoutContext<'a> {
             .map_or(Default::default(), |node| node.cell_editor_presentation)
     }
 
+    /// Assembles a low-level layout context with no current node, signals or control-part request.
+    /// This does not enter layout traversal, validate the supplied services or bind a mount.
     pub fn new(tree: &'a mut WidgetTree, text_engine: &'a mut dyn TextEngine, theme: &'a Theme) -> Self {
         Self {
             tree,
@@ -118,6 +159,9 @@ impl<'a> LayoutContext<'a> {
         }
     }
 
+    /// Assembles a context with an explicit borrowed signal store and no current node.
+    /// The caller must supply the original store for watched handles. This constructor does
+    /// not establish traversal, subscribe a widget or create a reactive application model.
     pub fn new_with_signals(tree: &'a mut WidgetTree, text_engine: &'a mut dyn TextEngine, theme: &'a Theme, signals: &'a mut SignalStore) -> Self {
         Self {
             tree,
@@ -155,8 +199,11 @@ impl<'a> LayoutContext<'a> {
         layout: impl FnOnce(&mut Self) -> LayoutResult,
     ) -> LayoutResult {
         let previous = self.content_owned_vertical_translation.replace(content);
+
         let result = layout(self);
+
         self.content_owned_vertical_translation = previous;
+
         result
     }
 
@@ -172,28 +219,23 @@ impl<'a> LayoutContext<'a> {
         }
     }
 
-    /// SPEC-HAL-328 §3.1: Defer focus to the current widget. Processed after
-    /// layout completes by the engine's `deferred_focus` handler — see
-    /// `src/core/app.rs` post-build_scene block, which calls
-    /// `request_focus_for_widget` and (if `capture_eligible`)
-    /// `enter_capture_for_widget`.
-    ///
-    /// This is the proper mechanism for programmatic Capture entry from
-    /// layout time. The framework fires `on_focus` and `on_capture_enter`
-    /// normally. Widgets MUST NOT set framework focus or capture state
-    /// directly (INV-FC-NO-PARALLEL-STATE).
-    ///
-    /// No-op if `current_node` is unset (which should not happen in normal
-    /// layout phase — the engine sets it before invoking `widget.layout()`).
+    /// Records deferred focus for the current layout node, if one is bound.
+    /// The normal framework owner later qualifies focus/capture and lifecycle effects; this
+    /// method changes neither authority immediately. It is a no-op without a current node.
     pub fn defer_focus_to_self(&mut self) {
         if let Some(node_id) = self.current_node {
             self.tree.deferred_focus = Some(node_id);
         }
     }
 
-    /// SPEC-HAL-031: Subscribe to a signal and get its current value.
-    /// The current widget node is automatically subscribed to receive
-    /// targeted invalidation when the signal value changes.
+    /// Subscribes the current node through the supplied store, then clones the current value.
+    /// Use a handle from that original store. Store membership is inserted before its type
+    /// check and user `Clone`; a failed read need not undo membership. Changed values collect
+    /// dirty-node work for the existing frame owner, without directly waking or mutating UI.
+    ///
+    /// # Panics
+    /// Panics without a current traversal node or wired store, or for a missing/mistyped
+    /// signal. User `Clone` behavior propagates without panic containment.
     pub fn watch<T: 'static + Clone>(&mut self, signal: SignalHandle<T>) -> T {
         let node_id = self.current_node.expect("watch() called outside layout traversal (no current node)");
         self.signals
@@ -202,32 +244,31 @@ impl<'a> LayoutContext<'a> {
             .watch(signal, node_id)
     }
 
-    /// SPEC-HAL-190: Look up authority from the nearest ancestor.
-    ///
-    /// Returns a Projection to the authority if an ancestor provides it.
-    ///
-    /// # Type Parameters
-    ///
-    /// - `A`: The authority type to look up. Must implement `Authority`.
-    ///
-    /// # Returns
-    ///
-    /// - `Some(Projection<A>)` if an ancestor provides authority A
-    /// - `None` if no ancestor provides authority A or current node not set
+    /// Looks up authority starting at the current node, then walking its parent chain.
+    /// Returns the nearest matching projection, including the node itself, or `None` when
+    /// the node or provider is unavailable. The lookup does not transfer mutation authority.
     pub fn authority<A: crate::core::authority::Authority + 'static>(&self) -> Option<crate::core::authority::Projection<'_, A>> {
         let node_id = self.current_node?;
         self.tree.lookup_authority::<A>(node_id)
     }
 
-    /// Scoped request for this owner. Ordinary descendants do not inherit it.
+    /// Returns this invocation's scoped control-part request; ordinary descendants do not inherit it.
     pub fn control_parts_request(&self) -> Option<ControlPartsRequest> {
         self.control_parts_request
     }
 
-    /// Reports owned natural metrics during Measure, without borrowing foreign state.
+    /// Validates and records natural control-part metrics for a scoped Measure request.
+    ///
+    /// # Panics
+    /// Panics unless Measure is active, if metric validation fails, or if a reply was already
+    /// stored. Duplicate detection follows replacement of the stored reply; it is not rollback.
     pub fn report_control_parts(&mut self, requirements: ControlPartsRequirements) {
+        // A reply requires scoped Measure and valid local metrics before storage.
+        // Duplicate detection follows replacement of the slot, so it is not rollback.
         assert_eq!(self.control_parts_request, Some(ControlPartsRequest::Measure), "parts reply requires scoped Measure");
+
         requirements.validate();
+
         assert!(self.control_parts_reply.replace(requirements).is_none(), "duplicate parts reply");
     }
 
@@ -238,12 +279,16 @@ impl<'a> LayoutContext<'a> {
         request: ControlPartsRequest,
     ) -> (LayoutResult, Option<ControlPartsRequirements>) {
         let mut reply = None;
+
         let result = self.layout_child_full_with(child, constraints, |widget, cx, children| {
             cx.control_parts_request = Some(request);
             let result = widget.layout(cx, constraints, children);
+
             reply = cx.control_parts_reply.take();
+
             result
         });
+
         (result, reply)
     }
 
@@ -257,12 +302,15 @@ impl<'a> LayoutContext<'a> {
         {
             return result;
         }
+
         let result = self.layout_child_full(child, Constraints::unbounded());
+
         let node = self.tree.node_mut(child).unwrap();
         let owner = node.widget.id();
         let cache = node.control_parts_cache.get_or_insert_with(Default::default);
         cache.owner = Some(owner);
         cache.ordinary_natural = Some(result);
+
         result
     }
 
@@ -276,13 +324,17 @@ impl<'a> LayoutContext<'a> {
         {
             return req;
         }
+
         let (_, reply) = self.dispatch_control_parts(child, Constraints::unbounded(), ControlPartsRequest::Measure);
+
         let req = reply.expect("explicit control alignment member did not report natural parts");
         let node = self.tree.node_mut(child).unwrap();
         let owner = node.widget.id();
         let cache = node.control_parts_cache.get_or_insert_with(Default::default);
+
         cache.owner = Some(owner);
         cache.natural = Some(req);
+
         req
     }
 
@@ -303,16 +355,27 @@ impl<'a> LayoutContext<'a> {
                 return result;
             }
         }
+
         let result = self.dispatch_control_parts(child, constraints, ControlPartsRequest::Arrange(columns)).0;
+
         let node = self.tree.node_mut(child).unwrap();
         let owner = node.widget.id();
         let cache = node.control_parts_cache.get_or_insert_with(Default::default);
+
         cache.owner = Some(owner);
         cache.arranged = Some((constraints, columns, result));
+
         result
     }
 
-    /// Forwards only an explicitly admitted identity single-child layout boundary.
+    /// Forwards an existing identity single-child control-alignment boundary.
+    /// Measure obtains/reports natural parts and returns their fitted size; Arrange dispatches
+    /// the supplied columns; an absent request uses full ordinary child layout. The caller
+    /// must supply a lawful child boundary; this method does not establish one by itself.
+    ///
+    /// # Panics
+    /// Child-layout failures and missing/duplicate Measure replies retain the existing
+    /// layout/reporting panics.
     pub fn forward_control_parts(&mut self, child: crate::core::widget_tree::NodeId, constraints: Constraints) -> LayoutResult {
         match self.control_parts_request {
             Some(ControlPartsRequest::Measure) => {
@@ -325,13 +388,18 @@ impl<'a> LayoutContext<'a> {
         }
     }
 
-    /// Layout a child widget with given constraints
-    /// Returns the size the child wants to be
-    /// SPEC-HAL-026: Honors dirty flags - skips re-layout if child is clean and constraints unchanged
-    /// SPEC-HAL-086 Stage 2: Internally uses LayoutResult, returns .size for compatibility
+    /// Lays out a child, returning its size and updating ordinary tree bookkeeping.
+    /// A clean child with equal previous constraints, available cached size and no arranged
+    /// control-part result may return from cache without running its callbacks. Otherwise
+    /// this runs pre-layout/deferred wiring, scopes the current node for layout, restores the
+    /// widget on normal return, and records size/content/scroll output plus paint dirtiness.
+    ///
+    /// # Panics
+    /// Panics if the child cannot be taken from the tree; child callbacks or wiring checks may
+    /// also panic. Temporary widget/traversal restoration is not a panic-unwind guard.
     pub fn layout_child(&mut self, child_id: crate::core::widget_tree::NodeId, constraints: Constraints) -> Size {
-        // SPEC-HAL-026: Check if we can skip layout (clean widget with same constraints)
-        // SPEC-HAL-141: Use getter for private geometry field
+        // Cached sizes bypass callbacks only for clean, constraint-matching ordinary layout.
+        // An arranged control-parts result excludes that shortcut.
         let skip_result = self.tree.node(child_id).and_then(|node| {
             if !node.dirty_layout && node.control_parts_cache.as_ref().is_none_or(|c| c.arranged.is_none()) {
                 if let Some(last) = node.last_constraints {
@@ -340,8 +408,10 @@ impl<'a> LayoutContext<'a> {
                     }
                 }
             }
+
             None
         });
+
         if let Some(cached_size) = skip_result {
             return cached_size;
         }
@@ -353,9 +423,7 @@ impl<'a> LayoutContext<'a> {
         let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
             Some(data) => data,
             None => {
-                // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
-                // Missing child node is a layout error, not an intentional zero.
-                // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
+                // Keep the existing missing-child failure instead of fabricating an empty measurement.
                 panic!(
                     "\n\
                     ╔══════════════════════════════════════════════════════════════════════╗\n\
@@ -397,6 +465,7 @@ impl<'a> LayoutContext<'a> {
         if let Some((hal_pass_name, hal_pass_t)) = hal_pass_probe {
             crate::core::app::hal_pass_probe::record(hal_pass_name, hal_pass_t.elapsed().as_micros() as u64);
         }
+
         let size = result.size;
 
         // Detect leftover dirty children after parent layout (SPEC-HAL-026 §8).
@@ -431,9 +500,10 @@ impl<'a> LayoutContext<'a> {
             }
         }
 
-        // SPEC-HAL-190: Restore previous current node.
+        // Normal-return cleanup only; a callback panic is not caught by this helper.
         self.current_node = prev_node;
         (self.control_parts_request, self.control_parts_reply) = previous_parts;
+
         if let Some(cache) = self.tree.node_mut(child_id).and_then(|n| n.control_parts_cache.as_mut()) {
             cache.arranged = None;
         }
@@ -447,7 +517,7 @@ impl<'a> LayoutContext<'a> {
         self.tree.set_cached_size(child_id, size);
         // Store content_size for scroll extent aggregation by parent widgets
         self.tree.set_content_size(child_id, result.content_size);
-        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
+
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
@@ -457,18 +527,22 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
+
+        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
 
         size
     }
 
-    /// SPEC-HAL-134: Layout a child widget, returning the full LayoutResult.
+    /// Runs the current child's full layout dispatch and returns its complete `LayoutResult`.
+    /// Unlike [`Self::layout_child`], this helper does not take the clean-child size-cache
+    /// shortcut. It runs pre-layout/deferred wiring and records the same ordinary tree
+    /// bookkeeping. Descendant helpers retain their own cache behavior.
     ///
-    /// Like `layout_child()` but returns the full LayoutResult instead of just Size.
-    /// Used by ScrollArea to access `content_size` for virtualized scroll extent.
-    ///
-    /// INV-PHASE-TRANSITION-1: pre_layout() is called by this helper, not by the caller.
+    /// # Panics
+    /// Panics if the child cannot be taken, and propagates callback/wiring panics without
+    /// transactional restoration.
     pub fn layout_child_full(&mut self, child_id: crate::core::widget_tree::NodeId, constraints: Constraints) -> LayoutResult {
         self.layout_child_full_with(child_id, constraints, |widget, cx, children| widget.layout(cx, constraints, children))
     }
@@ -483,16 +557,24 @@ impl<'a> LayoutContext<'a> {
             let mut admitted_extent = None;
             let result = {
                 let mut settle_once = |extent: Size| {
+                    // Settle at most once using a finite, nonnegative logical extent.
+                    // The recorded snapshot is the one the completed result must preserve.
                     assert!(admitted_extent.is_none(), "INIT-OWNER-SETTLES-ONCE: second settlement invocation");
                     assert!(
                         extent.width.is_finite() && extent.width >= 0.0 && extent.height.is_finite() && extent.height >= 0.0,
                         "INIT-SNAPSHOT-COHERENCE: invalid logical content extent"
                     );
+
                     admitted_extent = Some(extent);
+
                     settle(extent)
                 };
+
                 widget.layout_scroll_content(cx, constraints, children, &mut settle_once)
             };
+
+            // A declined path must not settle; a completed path must settle exactly once.
+            // Its returned content extent must match the admitted snapshot.
             match (result, admitted_extent) {
                 (None, None) => widget.layout(cx, constraints, children),
                 (Some(result), Some(extent)) => {
@@ -522,9 +604,7 @@ impl<'a> LayoutContext<'a> {
         let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
             Some(data) => data,
             None => {
-                // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
-                // Missing child node is a layout error, not an intentional zero.
-                // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
+                // Keep the existing missing-child failure instead of fabricating an empty measurement.
                 panic!(
                     "\n\
                     ╔══════════════════════════════════════════════════════════════════════╗\n\
@@ -558,9 +638,10 @@ impl<'a> LayoutContext<'a> {
         // Call layout on child, returns full LayoutResult
         let result = layout(widget.as_mut(), self, &children);
 
-        // SPEC-HAL-190: Restore previous current node.
+        // Normal-return cleanup only; a callback panic is not caught by this helper.
         self.current_node = prev_node;
         (self.control_parts_request, self.control_parts_reply) = previous_parts;
+
         if let Some(cache) = self.tree.node_mut(child_id).and_then(|n| n.control_parts_cache.as_mut()) {
             cache.arranged = None;
         }
@@ -574,7 +655,7 @@ impl<'a> LayoutContext<'a> {
         self.tree.set_cached_size(child_id, result.size);
         // Store content_size for scroll extent aggregation by parent widgets
         self.tree.set_content_size(child_id, result.content_size);
-        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
+
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
@@ -584,22 +665,24 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
+
+        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
 
         result
     }
 
-    /// Set the rect for a child (called after Flex determines positions)
+    /// Stores the child's canonical layout rectangle through the existing tree geometry owner.
+    /// The caller supplies the lawful allocation; existing tree geometry checks still apply.
     pub fn set_child_rect(&mut self, child_id: crate::core::widget_tree::NodeId, rect: RectF) {
         self.tree.set_rect(child_id, rect);
     }
 
-    /// Re-layout a child with tight constraints matching its final rect size
-    /// Used for two-pass layout: pass 1 measures, pass 2 re-layouts with final sizes
-    /// This preserves x/y position, only recomputes internal layout of child
-    /// SPEC-HAL-026: Updates cache after relayout
-    /// SPEC-HAL-086 Stage 2: Internally uses LayoutResult
+    /// Re-lays out a child with tight constraints for the supplied final size.
+    /// Preserves the old x/y, stores the supplied size in its rect/cache, and records the
+    /// returned content and scroll output. Missing old geometry or a widget that cannot be
+    /// taken causes an early no-op. Normal traversal restoration is not panic containment.
     pub fn relayout_child_with_size(&mut self, child_id: crate::core::widget_tree::NodeId, size: crate::core::math::Size) {
         // HAL_PROFILE_RESIZE: Count relayout calls
         crate::core::app::profiler_inc_relayout_child_call();
@@ -633,9 +716,10 @@ impl<'a> LayoutContext<'a> {
         let constraints = Constraints::tight(size);
         let result = widget.layout(self, constraints, &children);
 
-        // SPEC-HAL-190: Restore previous current node.
+        // Restore the ordinary traversal scope after the callback returns normally.
         self.current_node = prev_node;
         (self.control_parts_request, self.control_parts_reply) = previous_parts;
+
         if let Some(cache) = self.tree.node_mut(child_id).and_then(|n| n.control_parts_cache.as_mut()) {
             cache.arranged = None;
         }
@@ -649,7 +733,7 @@ impl<'a> LayoutContext<'a> {
         self.tree.set_cached_size(child_id, size);
         // Store content_size for scroll extent aggregation by parent widgets
         self.tree.set_content_size(child_id, result.content_size);
-        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
+
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
@@ -659,15 +743,16 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
+
+        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
     }
 
-    /// Re-layout a child with custom constraints
-    /// Used for Flex v2 pass 2: tight width, loose height so child can compute own height
-    /// This preserves x/y position from the old rect
-    /// SPEC-HAL-026: Updates cache after relayout
-    /// SPEC-HAL-086 Stage 2: Internally uses LayoutResult
+    /// Re-lays out a child under supplied constraints while preserving its old x/y.
+    /// The returned size updates its rect/cache; returned content and scroll output are also
+    /// recorded. Missing old geometry or an unavailable widget causes an early no-op.
+    /// Callbacks and deferred wiring retain ordinary panic behavior.
     pub fn relayout_child_with_constraints(&mut self, child_id: crate::core::widget_tree::NodeId, constraints: Constraints) {
         // HAL_PROFILE_RESIZE: Count relayout calls
         crate::core::app::profiler_inc_relayout_child_call();
@@ -701,9 +786,10 @@ impl<'a> LayoutContext<'a> {
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
 
-        // SPEC-HAL-190: Restore previous current node.
+        // Restore the ordinary traversal scope after the callback returns normally.
         self.current_node = prev_node;
         (self.control_parts_request, self.control_parts_reply) = previous_parts;
+
         if let Some(cache) = self.tree.node_mut(child_id).and_then(|n| n.control_parts_cache.as_mut()) {
             cache.arranged = None;
         }
@@ -717,7 +803,7 @@ impl<'a> LayoutContext<'a> {
         self.tree.set_cached_size(child_id, size);
         // Store content_size for scroll extent aggregation by parent widgets
         self.tree.set_content_size(child_id, result.content_size);
-        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
+
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
@@ -727,12 +813,15 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
+
+        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
     }
 
-    /// SPEC-HAL-026: Mark this widget as needing layout, propagating up to ancestors
-    /// NOTE: Takes TreeWidgetId, not WidgetInternalId. Widgets should use EventContext::invalidate_layout().
+    /// Marks layout dirty through the tree using a `TreeWidgetId`, with ordinary upward
+    /// dependencies. Missing identities are ignored by that owner. This does not perform
+    /// layout or request a frame.
     pub fn invalidate_layout(&mut self, widget_id: TreeWidgetId) {
         self.tree.mark_layout_dirty_by_widget_id(widget_id);
     }
@@ -741,10 +830,12 @@ impl<'a> LayoutContext<'a> {
 /// Engine-owned CPU projection; no GPU handle or resource preparation capability.
 #[derive(Clone, PartialEq)]
 pub(crate) struct ButtonSdfPaintInput {
-    pub(crate) key:                crate::renderer::sdf_material_status::SdfMaterialKey,
+    pub(crate) key: crate::renderer::sdf_material_status::SdfMaterialKey,
+
     /// Current prospective input; key still names the actual committed material.
     pub(crate) requested_revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
-    pub(crate) image:              Option<ButtonSdfPaintImage>,
+
+    pub(crate) image: Option<ButtonSdfPaintImage>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -764,8 +855,9 @@ pub(crate) struct ListViewRowCursor {
     bounds: RectF,
     scroll: (f32, f32),
     scale:  f32,
+
     // Top, bottom, left, right. Corners belong to the horizontal strokes.
-    sides:  [Vec<RectF>; 4],
+    sides: [Vec<RectF>; 4],
 }
 
 impl ListViewRowCursor {
@@ -774,6 +866,7 @@ impl ListViewRowCursor {
             let Some(overlap) = strokes[index].intersection(&cut) else {
                 continue;
             };
+
             let rect = strokes.swap_remove(index);
             strokes.extend(
                 [
@@ -794,6 +887,7 @@ impl ListViewRowCursor {
             Some(clip) => stroke.intersection(&clip)?,
             None => stroke,
         };
+
         let (offset, limits, first_side) = if horizontal {
             (self.scroll.1, [self.bounds.y, self.bounds.bottom()], 0)
         } else {
@@ -801,6 +895,7 @@ impl ListViewRowCursor {
         };
         let fixed = snap_to_physical(fixed - offset, self.scale) + offset;
         let coincident = limits.iter().position(|edge| (*edge - fixed).abs() < 0.0001).map(|side| first_side + side);
+
         // Coincident shared edges may be drawn on opposite sides of the same
         // grid line. Resolve them once even when the two strokes do not overlap.
         let project = |span: RectF, target: RectF| {
@@ -810,11 +905,13 @@ impl ListViewRowCursor {
                 RectF::new(target.x, span.y, target.width, span.height)
             }
         };
+
         if active {
             for (side, strips) in self.sides.iter_mut().enumerate() {
                 let cut = if coincident == Some(side) { project(visible, self.bounds) } else { visible };
                 Self::subtract(strips, cut);
             }
+
             return None;
         }
 
@@ -827,28 +924,46 @@ impl ListViewRowCursor {
                 }
             }
         }
+
         pieces
     }
 }
 
-/// Context provided during paint phase
+/// Borrowed services and snapshots used by ordinary widget painting.
+/// Paint reads layout/input facts and emits through the supplied sink; those owners and
+/// resource/presentation ownership remain unchanged. Low-level construction does not
+/// bind a current node, install appearance facts or establish a paint phase.
 pub struct PaintContext<'a> {
-    pub tree:            &'a WidgetTree,
-    pub scene:           &'a mut dyn PaintSink,
-    pub theme:           &'a Theme,
-    pub text_engine:     &'a mut dyn TextEngine,
-    pub icon_registry:   &'a IconRegistry,
+    /// Immutable tree view for reading existing geometry and widget state.
+    pub tree: &'a WidgetTree,
+
+    /// Borrowed sink receiving paint; support and later render admission remain with its owner.
+    pub scene: &'a mut dyn PaintSink,
+
+    /// Borrowed theme values for this paint invocation.
+    pub theme: &'a Theme,
+
+    /// Borrowed text engine for the existing text-paint path.
+    pub text_engine: &'a mut dyn TextEngine,
+
+    /// Borrowed icon definitions available to this paint invocation.
+    pub icon_registry: &'a IconRegistry,
+
     /// SPEC-HAL-101 Stage-4C: Frame time in milliseconds for caret blinking
-    frame_time_ms:       u64,
+    frame_time_ms: u64,
+
     /// SPEC-HAL-021: Animation timeline for reading interpolated values
-    timeline:            &'a crate::core::animation::Timeline,
+    timeline: &'a crate::core::animation::Timeline,
+
     /// SPEC-HAL-145: Pre-computed interpolated rects from the transition phase.
     /// Computed under TransitionAuthority BEFORE paint begins.
     /// LT-INV-31: Interpolation is paint-only (read-only access here).
-    interpolated_rects:  &'a crate::core::layout_transition::InterpolatedVisualRects,
+    interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
+
     /// Overlay hit regions collected during paint (scrollbars, etc.)
     /// Widgets register these directly instead of extracting from scene.
     overlay_hit_regions: OverlayHitOutput<'a>,
+
     // ========================================================================
     // SPEC-HAL-083 Phase-2/10: Identity Plumbing (FROZEN)
     //
@@ -857,35 +972,48 @@ pub struct PaintContext<'a> {
     //
     // - Identity is WIDGET-OWNED ONLY. PaintContext just passes it through.
     // - PaintSink NEVER invents identity.
-    // - `scene_key == None` means ephemeral nodes (recreated every frame).
+    // - A missing scene_key leaves the local primitive unkeyed; fragment
+    //   retention stays with the existing scene/tree owner.
     // - Phase-10: Identity scopes must not be nested or cross-widget.
     // ========================================================================
-    /// SPEC-HAL-083: Current scene node key for identity plumbing.
-    /// Set by widgets via `with_scene_key`, default is `None`.
-    pub scene_key:       Option<SceneNodeKey>,
+    /// Current optional caller-authored primitive identity; defaults to `None`.
+    /// Use [`Self::with_scene_key`] for ordinary scoped replacement and obey the existing
+    /// single-key emission contract.
+    pub scene_key: Option<SceneNodeKey>,
+
     /// SPEC-HAL-083 Phase-10: Guard against nested `with_scene_key` calls (debug-only).
     #[cfg(debug_assertions)]
-    scene_key_active:    bool,
+    scene_key_active: bool,
+
     /// SPEC-HAL-190: Current node being painted, for authority lookup.
-    current_node:        Option<crate::core::widget_tree::NodeId>,
+    current_node: Option<crate::core::widget_tree::NodeId>,
+
     /// SPEC-HAL-226A: Tooltip trigger regions registered during this paint frame.
-    tooltip_triggers:    &'a mut Vec<TooltipTrigger>,
-    /// SPEC-HAL-093 v3: Display DPI scale factor (1.0 = 100%, 1.5 = 150%, 2.0 = 200%).
-    /// Used by widgets to snap paint rects to the physical pixel grid.
-    pub scale_factor:    f32,
+    tooltip_triggers: &'a mut Vec<TooltipTrigger>,
+
+    /// Stored target scale used by paint helpers. The constructor stores it unchanged;
+    /// callers must supply the appropriate valid target factor.
+    pub scale_factor: f32,
+
     /// SPEC-HAL-328 §12.6: TreeWidgetId of the focused widget at paint time,
     /// as projected by the engine from `FocusManager::focused()`. None when no
     /// widget is focused. Consumed by `PaintContext::is_focused`.
-    focused_widget:      Option<TreeWidgetId>,
+    focused_widget: Option<TreeWidgetId>,
+
     /// SPEC-HAL-328 §12.6: Keyboard authority mode at paint time, projected by
     /// the engine from `InteractionDomainState::keyboard_mode`. Consumed by
     /// `PaintContext::has_capture`.
-    keyboard_mode:       KeyboardAuthorityMode,
+    keyboard_mode: KeyboardAuthorityMode,
+
     appearance:          Option<&'a FrameworkAppearanceSnapshot>,
     button_sdf_material: Option<&'a ButtonSdfPaintInput>,
 }
 
 impl<'a> PaintContext<'a> {
+    /// Assembles a low-level paint context from caller-supplied services and snapshots.
+    /// It starts without a current node, appearance publication or material projection.
+    /// The supplied scale/time/focus facts are stored without validating their consistency;
+    /// construction does not enter a framework phase or qualify resources.
     pub fn new(
         tree: &'a WidgetTree,
         scene: &'a mut dyn PaintSink,
@@ -975,8 +1103,9 @@ impl<'a> PaintContext<'a> {
         (input.key.owner() == owner && input.requested_revision == revision && self.tree.is_live_mount(input.key.tree_lifetime(), owner)).then_some(input)
     }
 
-    /// SPEC-HAL-078B §7: Clipping uses completed layout geometry, without
-    /// presentation interpolation. Unbound low-level contexts return `None`.
+    /// Returns the current node's completed absolute paint rectangle, without interpolation.
+    /// Returns `None` for an unbound context or unavailable geometry; the rectangle remains
+    /// layout-owned rather than a new paint allocation.
     pub fn authoritative_rect_for_paint(&self) -> Option<RectF> {
         self.tree.get_absolute_paint_rect(self.current_node?)
     }
@@ -993,16 +1122,20 @@ impl<'a> PaintContext<'a> {
     ) -> Option<OwnedWidgetPresentationGeometry> {
         let geometry = tree.own_presentation_geometry(node, scale_factor)?;
         let mut ancestor = Some(node);
+
         while let Some(id) = ancestor {
             let current = tree.node(id)?;
+
             if interpolated_rects
                 .get(&current.id)
                 .is_some_and(|visual| Some(*visual) != tree.get_absolute_paint_rect(id))
             {
                 return None;
             }
+
             ancestor = current.parent;
         }
+
         Some(geometry)
     }
 
@@ -1010,8 +1143,9 @@ impl<'a> PaintContext<'a> {
         self.current_node.map(|node| self.tree.cumulative_scroll_offset(node)).unwrap_or((0.0, 0.0))
     }
 
-    /// Framework facts for the current consumer, from the same publication
-    /// supplied to update. Reading does not mutate input authority.
+    /// Reads the current owner's facts from the supplied frame appearance publication.
+    /// Returns `None` without a current owner or publication. Reading these facts does not
+    /// change input authority or manufacture a snapshot for a raw context.
     pub fn appearance_facts(&self) -> Option<FrameworkAppearanceFacts> {
         let owner = self.tree.widget_id_for_node(self.current_node?)?;
         Some(self.appearance?.for_owner(owner))
@@ -1583,44 +1717,35 @@ impl<'a> PaintContext<'a> {
         self.appearance = appearance;
     }
 
-    /// SPEC-HAL-328 §12.6: Whether the widget currently being painted holds
-    /// focus, per the framework's `FocusManager`.
-    ///
-    /// Returns false when no widget is focused, when this method is called
-    /// outside an active widget paint (current_node unset), or when the
-    /// current node's `TreeWidgetId` does not match the focused widget.
-    ///
-    /// INV-FC-NO-PARALLEL-STATE: This is the SOLE permitted source of
-    /// paint-time focus state. Widgets MUST NOT mirror this in local fields.
+    /// Reports whether the bound current node matches the stored focused widget ID.
+    /// Returns false without either fact or if the node is unavailable. The engine normally
+    /// projects these focus facts; a raw context does not create them.
     pub fn is_focused(&self) -> bool {
         let Some(node_id) = self.current_node else {
             return false;
         };
+
         let Some(focused) = self.focused_widget else {
             return false;
         };
+
         self.tree.node(node_id).map(|n| n.id == focused).unwrap_or(false)
     }
 
-    /// SPEC-HAL-328 §12.6: Whether the widget currently being painted is
-    /// focused AND the keyboard authority mode is `Capture`.
-    ///
-    /// Equivalent to `self.is_focused() && keyboard_mode == Capture`. Use this
-    /// where the widget's visual differs by capture state (caret visibility,
-    /// editing chrome, etc.).
-    ///
-    /// INV-FC-NO-PARALLEL-STATE: This is the SOLE permitted source of
-    /// paint-time capture state. Widgets MUST NOT mirror `in_capture` /
-    /// `editing` flags for paint.
+    /// Reports [`Self::is_focused`] together with stored keyboard mode `Capture`.
+    /// This observes keyboard capture presentation, not pointer capture or a new request.
     pub fn has_capture(&self) -> bool {
         self.is_focused() && self.keyboard_mode == KeyboardAuthorityMode::Capture
     }
 
-    /// Whether the current focus has an eligible navigation or actual Capture cue.
+    /// Returns published focus-cue visibility for the current owner when available.
+    /// The legacy fallback is [`Self::is_focused`]; this getter does not set focus or capture.
     pub fn has_focus_cue(&self) -> bool {
         self.appearance_facts().map_or_else(|| self.is_focused(), |facts| facts.focus_cue_visible())
     }
 
+    /// Returns the current owner's published navigation-cue eligibility, or `true` when
+    /// appearance facts are absent. That fallback alone does not establish focus eligibility.
     pub fn navigation_cue_eligible(&self) -> bool {
         self.appearance_facts().is_none_or(|facts| facts.navigation_cue_eligible())
     }
@@ -1636,69 +1761,54 @@ impl<'a> PaintContext<'a> {
         let extent = rect.width.min(rect.height);
         let limit = (extent * 0.5).min(glyph_clearance);
         let pixel = self.one_px();
+
         if limit < pixel {
             return;
         }
+
         let color = self.theme.control_focus_color(captured);
         let width = if captured && limit >= 2.0 * pixel { 2.0 * pixel } else { pixel };
         let corners = crate::core::paint::RoundedCorners::uniform(radius.min(extent * 0.5));
+
         self.scene.begin_clip(rect, None);
         self.scene.push_border_rounded_rect(rect, color, width, corners, layer, None);
         self.scene.end_clip();
     }
 
-    /// SPEC-HAL-328 §12: Framework-owned focus and capture indicator paint pass.
-    ///
-    /// Called from inside `paint_node` immediately after `widget.paint(...)`
-    /// completes, for every widget. Emits the indicator only when
-    /// `widget_id == self.focused_widget` and the widget does not opt out via
-    /// `paints_own_focus_indicator() == true`.
-    ///
-    /// Must be invoked from inside `paint_node` (NOT from outside the paint
-    /// recursion) so the scene-graph `begin_scroll` / `begin_clip` wrappings
-    /// established by ancestor scroll containers also wrap the indicator
-    /// primitive. Calling this from outside the recursion would emit the ring
-    /// at the unscrolled `absolute_paint_rect` while the widget itself sits at
-    /// its scrolled visual position — the bug this signature exists to prevent.
-    ///
-    /// `visual_rect` is the absolute pre-scroll rect that `widget.paint` was
-    /// called with (same value passed by `paint_node`). Default
-    /// `focus_indicator_geometry` returns `for_rect(visual_rect)`; widgets
-    /// that override may return a cached sub-rect (also in absolute pre-scroll
-    /// coords).
-    ///
-    /// Invariants enforced here:
-    /// - INV-FC-SINGLETON: at most one indicator emitted per frame (caller
-    ///   contract — only `paint_node` invokes this, and only the focused
-    ///   widget's invocation emits).
-    /// - INV-FC-WIDTHS: width comes from `theme.focus_ring.focused_width` or
-    ///   `captured_width`, never from a widget.
-    /// - INV-FC-COLOR: color is `theme.colors.borders.focus` for both states.
+    // Published cue facts, when present, and existing widget opt-outs gate this legacy pass.
+    // Keep this traversal entry inside the current clip and scroll scopes.
     pub(crate) fn paint_focus_indicator_for(&mut self, widget_id: crate::utils::id::TreeWidgetId, visual_rect: crate::core::math::RectF) {
         if self.focused_widget != Some(widget_id) {
             return;
         }
+
         if self.appearance.is_some_and(|snapshot| !snapshot.for_owner(widget_id).focus_cue_visible()) {
             return;
         }
+
         let Some(node_id) = self.tree.find_node_by_widget_id(widget_id) else {
             return;
         };
+
         let Some(node) = self.tree.node(node_id) else {
             return;
         };
+
         if node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated {
             return;
         }
+
         if node.widget.paints_own_focus_indicator() {
             return;
         }
+
         let geom = node.widget.focus_indicator_geometry(visual_rect);
         let width = match self.keyboard_mode {
             KeyboardAuthorityMode::Capture => self.theme.focus_ring.captured_width,
             KeyboardAuthorityMode::Navigation => self.theme.focus_ring.focused_width,
         };
         let color = self.theme.colors.borders.focus;
+
         if geom.radius > 0.0 {
             let corners = crate::core::paint::RoundedCorners::uniform(geom.radius);
             self.scene
@@ -1708,45 +1818,37 @@ impl<'a> PaintContext<'a> {
         }
     }
 
-    /// SPEC-HAL-093 v3: Logical size of exactly 1 physical pixel at the current
-    /// display scale. Use as the thickness for crisp 1-device-pixel borders.
+    /// Returns `1.0 / scale_factor` using the stored factor unchanged.
+    /// For a valid target scale this is one physical pixel in logical units. This helper
+    /// adds no finiteness/positivity check, density selection or layout policy.
     #[inline]
     pub fn one_px(&self) -> f32 {
         1.0 / self.scale_factor
     }
 
-    /// Root viewport size (window content area, in logical pixels).
-    /// Falls back to (0.0, 0.0) if the tree has no root rect yet.
+    /// Returns the allocated host's logical size when a host is selected, otherwise the
+    /// root's size. Returns `(0, 0)` when that selected rectangle is unavailable; this does
+    /// not allocate a viewport or repair geometry.
     pub fn viewport_size(&self) -> (f32, f32) {
         if let Some(root_id) = self.current_node.and_then(|node| self.tree.allocated_host(node)).or(self.tree.root) {
             if let Some(rect) = self.tree.get_rect(root_id) {
                 return (rect.width, rect.height);
             }
         }
+
         (0.0, 0.0)
     }
 
-    /// SPEC-HAL-190: Look up authority from the nearest ancestor.
-    ///
-    /// Returns a Projection to the authority if an ancestor provides it.
-    ///
-    /// # Type Parameters
-    ///
-    /// - `A`: The authority type to look up. Must implement `Authority`.
-    ///
-    /// # Returns
-    ///
-    /// - `Some(Projection<A>)` if an ancestor provides authority A
-    /// - `None` if no ancestor provides authority A or current node not set
+    /// Looks up authority at the bound current node, then along its parent chain.
+    /// Returns the nearest matching projection, including self, or `None` without a node/provider.
     pub fn authority<A: crate::core::authority::Authority + 'static>(&self) -> Option<crate::core::authority::Projection<'_, A>> {
         let node_id = self.current_node?;
         self.tree.lookup_authority::<A>(node_id)
     }
 
-    /// Register an overlay hit region (scrollbars, etc.) during paint.
-    ///
-    /// Widgets call this to register hit-testable overlays directly,
-    /// avoiding scene→widget_tree backflow.
+    /// Appends an overlay hit region to the invocation's existing output collection.
+    /// Regions belonging to a document-tab passive node are ignored. This records supplied
+    /// geometry for the input owner; it performs no scene extraction or input admission.
     pub fn register_overlay_hit_region(&mut self, region: OverlayHitRegion) {
         if self
             .tree
@@ -1755,6 +1857,7 @@ impl<'a> PaintContext<'a> {
         {
             return;
         }
+
         match &mut self.overlay_hit_regions {
             OverlayHitOutput::Regions(regions) => regions.push(region),
             OverlayHitOutput::Retained(entries) => entries.push(region.into()),
@@ -1763,6 +1866,7 @@ impl<'a> PaintContext<'a> {
 
     pub(crate) fn register_combo_popup_hit(&mut self, region: OverlayHitRegion, popup_revision: u64, geometry: ComboPopupInputGeometry) {
         let viewport = self.viewport_size();
+
         match &mut self.overlay_hit_regions {
             OverlayHitOutput::Regions(regions) => regions.push(region),
             OverlayHitOutput::Retained(entries) => entries.push(self.tree.combo_popup_hit_entry(region, popup_revision, viewport, self.scale_factor, geometry)),
@@ -1810,34 +1914,19 @@ impl<'a> PaintContext<'a> {
         }
     }
 
-    /// SPEC-HAL-083: Temporarily set a scene node key for all push_* calls within `f`.
-    /// Restores the previous key after `f` completes.
+    /// Runs `f` with the supplied scene key, restoring the prior key on ordinary return.
+    /// The caller owns key identity and the existing single-keyed-primitive contract: use
+    /// `None` on additional sub-primitives. This helper does not count emitted primitives
+    /// or establish cross-widget ownership.
     ///
-    /// This is the ONLY way to set identity. PaintContext never invents keys.
-    ///
-    /// ## SPEC-HAL-083 Phase-9 Invariant
-    ///
-    /// **A widget may emit many primitives, but at most one may carry a `SceneNodeKey` per frame.**
-    ///
-    /// Inside the closure, `cx.scene_key` is set to `Some(key)`. If you call multiple push_*
-    /// methods, only ONE should use `cx.scene_key`. All sub-primitives (borders, overlays,
-    /// focus rings, shadows, etc.) must use `None` to avoid duplicate key emissions.
-    ///
-    /// Debug builds panic if a widget emits more than one keyed primitive per frame.
-    ///
-    /// ## SPEC-HAL-083 Phase-10 Invariant
-    ///
-    /// **A `SceneNodeKey` identifies the widget's visual root for the frame.
-    /// It must not be nested, stacked, or reused for subtrees.**
-    ///
-    /// - `with_scene_key` may only be called once per widget paint.
-    /// - Nested calls panic in debug builds.
-    /// - Cross-widget key scopes are structurally prevented.
+    /// # Panics
+    /// Debug builds reject a nested active scope. A panic in `f` propagates without restoring
+    /// the prior key/guard; this is not an unwind-restoration guard.
     pub fn with_scene_key<F, R>(&mut self, key: SceneNodeKey, f: F) -> R
     where
         F: FnOnce(&mut PaintContext) -> R,
     {
-        // SPEC-HAL-083 Phase-10: Prevent nested identity scopes
+        // The debug guard rejects nesting; cleanup below is only the normal-return path.
         #[cfg(debug_assertions)]
         {
             assert!(
@@ -1850,10 +1939,12 @@ impl<'a> PaintContext<'a> {
 
         let prev_key = self.scene_key;
         self.scene_key = Some(key);
+
         let result = f(self);
+
         self.scene_key = prev_key;
 
-        // SPEC-HAL-083 Phase-10: Restore guard state
+        // Clear the active-scope guard after normal completion.
         #[cfg(debug_assertions)]
         {
             self.scene_key_active = false;
@@ -1862,20 +1953,19 @@ impl<'a> PaintContext<'a> {
         result
     }
 
-    /// SPEC-HAL-101 Stage-4C: Get frame time in milliseconds for animations.
+    /// Returns the supplied frame timestamp in milliseconds; this getter does not read a clock.
     pub fn frame_time_ms(&self) -> u64 {
         self.frame_time_ms
     }
 
-    /// SPEC-HAL-021: Get an animation value from the timeline.
-    ///
-    /// Returns the current interpolated value for the given handle, or None
-    /// if the animation has completed or was cancelled.
+    /// Reads a typed value through the supplied timeline's `get` operation.
+    /// Returns `None` when no matching typed value is available; lifecycle/fill behavior
+    /// remains with the timeline rather than being inferred from this optional result.
     pub fn get_animation<T: crate::core::animation::Interpolatable>(&self, handle: crate::core::animation::TransitionHandle) -> Option<T> {
         self.timeline.get(handle)
     }
 
-    /// Sample animation value and lifecycle state without mutation.
+    /// Reads value and lifecycle state through the supplied timeline without advancing time.
     pub fn sample_animation<T: crate::core::animation::Interpolatable>(
         &self,
         handle: crate::core::animation::TransitionHandle,
@@ -1901,8 +1991,8 @@ impl<'a> PaintContext<'a> {
         interpolated.unwrap_or(authoritative_rect)
     }
 
-    /// SPEC-R-013-v2: Emit a drop shadow behind a rect/rounded rect.
-    /// Shadow is drawn at z_index - 1 (below the shape).
+    /// Emits a drop shadow with zero spread at fixed layer `1` and no scene key.
+    /// The caller supplies geometry/color; the helper does not derive a layer from a casting shape.
     pub fn paint_drop_shadow(&mut self, shape_rect: RectF, shape_radius: f32, offset: (f32, f32), blur_radius: f32, color: crate::core::paint::Color) {
         use crate::core::paint::ShadowMode;
         // z_index 1 = below typical widget content (z=2+)
@@ -1910,7 +2000,7 @@ impl<'a> PaintContext<'a> {
             .push_shadow(shape_rect, shape_radius, ShadowMode::Drop, offset, 0.0, blur_radius, color, 1, None);
     }
 
-    /// SPEC-R-013-v2: Emit a drop shadow with spread.
+    /// Emits a drop shadow with the supplied spread and exact supplied layer, without a scene key.
     pub fn paint_drop_shadow_spread(
         &mut self,
         shape_rect: RectF,
@@ -1926,7 +2016,7 @@ impl<'a> PaintContext<'a> {
             .push_shadow(shape_rect, shape_radius, ShadowMode::Drop, offset, spread, blur_radius, color, z_index, None);
     }
 
-    /// SPEC-R-013-v2: Emit an inner shadow inside a rect.
+    /// Emits an inner shadow at the supplied layer, with zero offset/spread and no scene key.
     pub fn paint_inner_shadow(
         &mut self,
         shape_rect: RectF,
@@ -1940,7 +2030,9 @@ impl<'a> PaintContext<'a> {
             .push_shadow(shape_rect, shape_radius, ShadowMode::Inner, (0.0, 0.0), 0.0, blur_radius, color, z_index, None);
     }
 
-    /// SPEC-R-012-v2: Emit a linear gradient rectangle.
+    /// Copies supplied stops into a temporary linear-gradient definition and emits it with
+    /// raw normalized `from`/`to` coordinates, the supplied layer and no scene key.
+    /// This helper does not construct a checked `SurfaceGradient`; sink validation stays unchanged.
     pub fn paint_linear_gradient(
         &mut self,
         rect: RectF,
@@ -1965,7 +2057,8 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// SPEC-R-012-v2: Emit a vertical gradient (top color to bottom color).
+    /// Emits a two-stop vertical linear gradient from normalized `(0, 0)` to `(0, 1)`.
+    /// Uses the supplied colors, layer and explicit scene key; the helper allocates its stop vector.
     pub fn paint_vertical_gradient(
         &mut self,
         rect: RectF,
@@ -1990,7 +2083,9 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// SPEC-R-012-v2: Emit a radial gradient rectangle.
+    /// Copies supplied stops into a temporary radial-gradient definition and emits it with
+    /// the supplied normalized center/edge, layer and no scene key. Raw gradient validation
+    /// remains with the consuming path.
     pub fn paint_radial_gradient(
         &mut self,
         rect: RectF,
@@ -2015,23 +2110,15 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// SPEC-HAL-272: Emit a color picker saturation/value area.
+    /// Emits a saturation/value area with the supplied hue, geometry and layer, using the
+    /// current scene key. The helper does not change a selected color or input state.
     pub fn paint_color_picker_sv(&mut self, rect: RectF, hue: f32, radius: f32, z_index: crate::core::paint::ZIndex) {
         self.scene.push_color_picker_sv(rect, hue, radius, z_index, self.scene_key);
     }
 
-    /// SPEC-R-013-v2: Emit a multi-layered elevation shadow.
-    ///
-    /// Stacks 2-3 shadow layers for natural-looking elevation:
-    /// - Near layer: sharp, higher alpha, small offset (edge definition)
-    /// - Far layer: soft, lower alpha, larger offset (ambient depth)
-    ///
-    /// `level` controls intensity (0-4 scale matching shadow catalog):
-    /// - 0: no shadow
-    /// - 1: toolbar (barely visible)
-    /// - 2: dropdown / popup
-    /// - 3: dialog / modal
-    /// - 4: floating panel (maximum)
+    /// Emits the theme catalog's near and far elevation shadows for levels `1..=4`.
+    /// Level zero or greater than four is a no-op. Both separate layers use z `0`, no key,
+    /// and the existing premultiplied OVER composition; no widget geometry is changed.
     pub fn paint_elevation_shadow(&mut self, shape_rect: RectF, shape_radius: f32, level: u32) {
         use crate::core::paint::ShadowMode;
 
@@ -2054,7 +2141,7 @@ impl<'a> PaintContext<'a> {
             None,
         );
 
-        // Far layer (z=0, same layer — blends additively via premultiplied alpha)
+        // The far layer follows the near layer through the existing premultiplied OVER path.
         self.scene.push_shadow(
             shape_rect,
             shape_radius,
@@ -2068,14 +2155,9 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// SPEC-R-013-v2: Emit a shadow color-matched to the surface it falls on.
-    ///
-    /// Instead of pure black shadows, derives a darker, more saturated version
-    /// of the background color. This makes shadows look integrated into the
-    /// surface rather than painted on top.
-    ///
-    /// `bg_color`: the color of the surface the shadow falls ON (not the casting shape)
-    /// `alpha`: shadow opacity (0.0 to 1.0)
+    /// Emits a surface-tinted drop shadow at fixed layer `1`, zero spread and no key.
+    /// The shadow's linear RGB is the supplied background RGB multiplied by `0.4`; the
+    /// supplied alpha is passed to the existing color constructor.
     pub fn paint_surface_shadow(
         &mut self,
         shape_rect: RectF,
@@ -2087,36 +2169,34 @@ impl<'a> PaintContext<'a> {
     ) {
         use crate::core::paint::ShadowMode;
 
-        // Darken the background color by 60% and increase saturation slightly
-        // This produces a shadow that "belongs" to the surface
         let shadow_color = crate::core::paint::Color::from_linear(bg_color.r * 0.4, bg_color.g * 0.4, bg_color.b * 0.4, alpha);
 
         self.scene
             .push_shadow(shape_rect, shape_radius, ShadowMode::Drop, offset, 0.0, blur_radius, shadow_color, 1, None);
     }
 
-    /// Paint a standard focus ring around a rect.
-    /// Uses borders.focus color at LAYER_FOCUS.
-    /// Call from any widget's paint() when focus_t > 0.
+    /// Emits the legacy focus-ring helper using the theme's focus color.
+    /// The caller must already qualify cue eligibility/suppression; this helper does not
+    /// consult framework appearance facts or acquire focus. See [`Self::paint_focus_ring_colored`].
     pub fn paint_focus_ring(&mut self, rect: RectF, focus_t: f32, radius: f32) {
         let color = self.theme.colors.borders.focus;
         self.paint_focus_ring_colored(rect, focus_t, radius, color);
     }
 
-    /// Like `paint_focus_ring`, but with an explicit ring color. For controls
-    /// whose fill can equal `borders.focus` (e.g. a checked Checkbox, whose box
-    /// fills with `accents.primary` — identical to `borders.focus` in the dark
-    /// theme), where the default ring would be invisible against the fill.
+    /// Emits the legacy ring with explicit color after skipping `focus_t < 0.001`.
+    /// Applies `focus_t` through `Color::with_alpha`, uses width `2.0 / scale_factor`, and
+    /// emits a rounded or square border at `LAYER_FOCUS` with no key. Caller-supplied geometry,
+    /// valid scale and lawful cue qualification remain the caller's existing obligations.
     pub fn paint_focus_ring_colored(&mut self, rect: RectF, focus_t: f32, radius: f32, color: crate::core::paint::Color) {
         if focus_t < 0.001 {
             return;
         }
+
         let color = color.with_alpha(focus_t);
         let two_px = 2.0 / self.scale_factor;
-        // 2-physical-pixel border at LAYER_FOCUS (z=5). Honor the caller's corner
-        // radius so the ring matches the control's shape: the radio group passes
-        // circle_size/2 for a full circle; rounded controls pass their corner
-        // radius. Mirrors paint_focus_indicator_for.
+
+        // Retain the existing 2.0 / scale_factor stroke recipe at the focus layer.
+        // Corner selection follows the caller; cue eligibility stays with its existing owner.
         if radius > 0.0 {
             let corners = crate::core::paint::RoundedCorners::uniform(radius);
             self.scene
@@ -2127,8 +2207,7 @@ impl<'a> PaintContext<'a> {
     }
 }
 
-/// Context provided during event handling (SPEC-HAL-009)
-/// Allows widgets to request pointer capture and keyboard focus
+// Requests collected from one dispatch, later merged by the existing routing owner.
 #[derive(Clone, Copy)]
 pub(crate) struct EventContextEffects {
     pub(crate) capture_requested:                  Option<crate::core::event::PointerButton>,
@@ -2164,57 +2243,82 @@ impl EventContextEffects {
     }
 
     pub(crate) fn merge(&mut self, other: Self) {
+        // Optional target values retain the latest supplied request; boolean bits accumulate.
+        // Merging requests does not apply the corresponding input-authority transitions.
         if other.capture_requested.is_some() {
             self.capture_requested = other.capture_requested;
             self.capture_mode = other.capture_mode;
         }
+
         self.focus_requested |= other.focus_requested;
+
         if other.focus_redirect.is_some() {
             self.focus_redirect = other.focus_redirect;
         }
+
         self.keyboard_capture_requested |= other.keyboard_capture_requested;
         self.keyboard_capture_release_requested |= other.keyboard_capture_release_requested;
         self.release_capture |= other.release_capture;
+
         if other.retire_descendant_pointer_capture.is_some() {
             self.retire_descendant_pointer_capture = other.retire_descendant_pointer_capture;
         }
+
         self.gesture_commit |= other.gesture_commit;
         self.continuous_frames |= other.continuous_frames;
+
         if other.cursor.is_some() {
             self.cursor = other.cursor;
         }
+
         if other.tab_strip_reveal.is_some() {
             self.tab_strip_reveal = other.tab_strip_reveal;
         }
     }
 }
 
+/// Ephemeral event-dispatch services, projected facts and buffered requests.
+/// Capture, focus, gestures and actions retain their framework owners; setting request
+/// flags is not successful admission or execution. Tree/clipboard access uses raw pointers
+/// whose valid scoped lifetimes and borrow discipline must be upheld by the constructor's
+/// caller. Some methods require a non-null tree rather than treating its absence as optional.
 pub struct EventContext<'a> {
-    tab_strip_reveal:                   Option<crate::widgets::tab_bar::TabId>,
-    composite_request:                  Option<crate::core::composite_text_edit::CompositeEditRequest>,
-    composite_authority:                Option<crate::core::composite_text_edit::CompositeEditorId>,
-    composite_origin:                   Option<crate::core::composite_text_edit::CompositeEditOrigin>,
-    composite_host_capture:             bool,
-    composite_local_position:           Option<(f32, f32)>,
-    availability_transition:            bool,
-    availability_owner:                 TreeWidgetId,
-    pub widget_id:                      TreeWidgetId,
-    capture_requested:                  Option<crate::core::event::PointerButton>,
+    tab_strip_reveal:         Option<crate::widgets::tab_bar::TabId>,
+    composite_request:        Option<crate::core::composite_text_edit::CompositeEditRequest>,
+    composite_authority:      Option<crate::core::composite_text_edit::CompositeEditorId>,
+    composite_origin:         Option<crate::core::composite_text_edit::CompositeEditOrigin>,
+    composite_host_capture:   bool,
+    composite_local_position: Option<(f32, f32)>,
+    availability_transition:  bool,
+    availability_owner:       TreeWidgetId,
+
+    /// Current dispatch widget identity used by the existing helpers.
+    /// Mutating this public value does not retarget the original availability owner or grant
+    /// access to another widget/mount.
+    pub widget_id: TreeWidgetId,
+
+    capture_requested: Option<crate::core::event::PointerButton>,
+
     /// SPEC-HAL-079: Capture mode for requested capture.
     /// Defaults to Hard if not specified.
-    capture_mode_requested:             crate::core::event::CaptureMode,
-    focus_requested:                    bool,
+    capture_mode_requested: crate::core::event::CaptureMode,
+
+    focus_requested: bool,
+
     /// Focus redirect: transfer focus to a different widget.
     /// Processed by dispatch_to_widget post-dispatch instead of
     /// setting focus to self.
-    focus_redirect:                     Option<TreeWidgetId>,
+    focus_redirect: Option<TreeWidgetId>,
+
     keyboard_capture_requested:         bool,
     keyboard_capture_release_requested: bool,
     release_capture:                    bool,
     retire_descendant_pointer_capture:  Option<(crate::core::event::PointerId, TreeWidgetId)>,
+
     /// SPEC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
-    tree:                               *mut WidgetTree,
-    _phantom:                           std::marker::PhantomData<&'a ()>,
+    tree: *mut WidgetTree,
+
+    _phantom: std::marker::PhantomData<&'a ()>,
 
     /// SPEC-HAL-101 Stage-4: Frame time in milliseconds from EngineTicker
     frame_time_ms: u64,
@@ -2247,7 +2351,8 @@ pub struct EventContext<'a> {
     /// Engine-resolved provenance for the pointer event currently being routed.
     /// Overlay routes remain logically parented in the widget tree, but ancestors
     /// must not reinterpret their coordinates as underlay interaction.
-    pointer_route_origin:     crate::core::event::PointerRouteOrigin,
+    pointer_route_origin: crate::core::event::PointerRouteOrigin,
+
     combo_popup_hit:          Option<ComboPopupInputGeometry>,
     scrollbar_rail_point:     Option<crate::core::math::Point>,
     touch_gesture_press:      Option<crate::core::event::TouchPressIdentity>,
@@ -2268,14 +2373,15 @@ pub struct EventContext<'a> {
     /// INV-CURSOR-EPHEMERAL: Cursor requests are per-event, not persistent.
     /// Widgets set this during hover to show resize/text/pointer cursors.
     /// The event router collects the last request and applies it after dispatch.
-    cursor_requested:       Option<crate::core::event::CursorIcon>,
+    cursor_requested: Option<crate::core::event::CursorIcon>,
+
     /// SPEC-HAL-268: True when Ctrl was double-tapped and is held
     ctrl_double_tap_active: bool,
-    /// SPEC-HAL-176: Current keyboard authority mode.
-    /// Widgets check this to decide whether arrow keys should
-    /// change values (Capture) or be ignored for navigation
-    /// (Navigation).
-    pub keyboard_mode:      crate::core::event::KeyboardAuthorityMode,
+
+    /// Stored keyboard authority mode supplied by the routing owner.
+    /// Changing this field alone does not enter or leave framework keyboard capture.
+    pub keyboard_mode: crate::core::event::KeyboardAuthorityMode,
+
     keyboard_activation_key: Option<crate::core::event::KeyEvent>,
 
     /// SPEC-HAL-326 §12.x INV-F9: When focus is changing via directional
@@ -2291,6 +2397,13 @@ pub struct EventContext<'a> {
 }
 
 impl<'a> EventContext<'a> {
+    /// Assembles a low-level context from supplied pointers, optional capabilities and facts.
+    /// The original widget ID is separately retained as availability owner. Requests start
+    /// empty, capture mode starts Hard, and activation-key/directional-entry facts start absent.
+    ///
+    /// The caller must keep non-null tree/clipboard pointers valid and correctly borrowed for
+    /// all uses of this context. Construction does not check pointer provenance, enter event
+    /// routing or establish capture/focus, text-engine availability or animation authority.
     pub fn new(
         widget_id: TreeWidgetId,
         tree: *mut WidgetTree,
@@ -2350,8 +2463,9 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// The original nonrepeat key admitted to this keyboard activation
-    /// callback. Legacy and non-key activation calls have no raw key fact.
+    /// Borrows the admitted nonrepeat key projected for a keyboard-activation callback.
+    /// Legacy/non-key calls and raw construction have no key fact. This observation does not
+    /// itself admit an event or execute an activation.
     pub fn keyboard_activation_key(&self) -> Option<&crate::core::event::KeyEvent> {
         self.keyboard_activation_key.as_ref()
     }
@@ -2360,7 +2474,7 @@ impl<'a> EventContext<'a> {
         self.keyboard_activation_key = key.cloned();
     }
 
-    /// Request pointer capture for drag operations (hard capture by default)
+    // A competing request or delegated authority makes this edit request reentrant.
     pub(crate) fn request_composite_edit(
         &mut self,
         operation: crate::core::composite_text_edit::CompositeEditOperation,
@@ -2369,7 +2483,9 @@ impl<'a> EventContext<'a> {
         if self.composite_request.is_some() || self.composite_authority.is_some() {
             return Err(crate::core::composite_text_edit::CompositeEditOutcome::Reentrant);
         }
+
         self.composite_request = Some(crate::core::composite_text_edit::CompositeEditRequest { operation, continuation });
+
         Ok(())
     }
 
@@ -2432,26 +2548,28 @@ impl<'a> EventContext<'a> {
         self.composite_local_position
     }
 
-    /// Request pointer capture for drag operations (hard capture by default)
+    /// Records a pointer-capture request for `button` with mode Hard.
+    /// The routing/capture owner later qualifies it; neither the request nor its mode proves
+    /// that pointer capture was acquired.
     pub fn capture_pointer(&mut self, button: crate::core::event::PointerButton) {
         self.capture_requested = Some(button);
         self.capture_mode_requested = crate::core::event::CaptureMode::Hard;
     }
 
-    /// SPEC-HAL-079: Request pointer capture with explicit mode.
-    ///
-    /// INV-PC-MODE-EXPLICIT: Capture mode is explicitly specified.
+    /// Records a pointer-capture request with an explicit mode, replacing the requested
+    /// button/mode pair. Existing routing and capture arbitration still decide admission.
     pub fn capture_pointer_with_mode(&mut self, button: crate::core::event::PointerButton, mode: crate::core::event::CaptureMode) {
         self.capture_requested = Some(button);
         self.capture_mode_requested = mode;
     }
 
-    /// SPEC-HAL-079: Get the requested capture mode.
+    /// Returns the stored requested mode, initially Hard even without a capture request.
+    /// Use [`Self::is_capture_requested`] to distinguish an actual pending request.
     pub fn capture_mode_requested(&self) -> crate::core::event::CaptureMode {
         self.capture_mode_requested
     }
 
-    /// Release pointer capture
+    /// Records pointer-capture release for the routing owner; it does not release immediately.
     pub fn release_pointer(&mut self) {
         self.release_capture = true;
     }
@@ -2462,20 +2580,14 @@ impl<'a> EventContext<'a> {
         self.retire_descendant_pointer_capture = Some((pointer, capture_owner));
     }
 
-    /// Request keyboard focus
+    /// Sets the focus-request flag for normal post-dispatch processing, without moving focus here.
     pub fn request_focus(&mut self) {
         self.focus_requested = true;
     }
 
-    /// Transfer focus to a different widget.
-    ///
-    /// Unlike request_focus (which focuses self), this focuses
-    /// an arbitrary widget by TreeWidgetId. The event router
-    /// processes this immediately in the post-dispatch block —
-    /// same frame, no deferral.
-    ///
-    /// If the target is capture-eligible, Capture mode is
-    /// entered and on_capture_enter is called.
+    /// Stores a focus-redirect target for post-dispatch qualification, replacing any earlier
+    /// target in this context. This setter does not locate the target, transfer focus or
+    /// promise keyboard Capture entry.
     pub fn redirect_focus(&mut self, target: TreeWidgetId) {
         self.focus_redirect = Some(target);
     }
@@ -2490,13 +2602,14 @@ impl<'a> EventContext<'a> {
         true
     }
 
+    /// Returns the stored redirect request, not the current focused widget.
     pub fn focus_redirect(&self) -> Option<TreeWidgetId> {
         self.focus_redirect
     }
 
-    /// Request keyboard focus AND immediate Capture mode entry.
-    /// Use for widgets that become fully keyboard-operable on click
-    /// without requiring the user to press `i` (ENTER_WIDGET).
+    /// Records both focus and keyboard-capture requests.
+    /// The framework's current eligibility and lifecycle processing still determine whether
+    /// capture is entered; the method does not perform that transition.
     pub fn request_keyboard_capture(&mut self) {
         self.focus_requested = true;
         self.keyboard_capture_requested = true;
@@ -2510,35 +2623,46 @@ impl<'a> EventContext<'a> {
         self.availability_transition = true;
     }
 
+    /// Delegates an enabled-state request for the original context availability owner.
+    /// Changing public `widget_id` does not change that owner. Returns `TreeUnavailable` for
+    /// a null tree pointer and propagates the existing availability owner's other errors;
+    /// a successful request is not a new input or action authority.
     pub fn request_enabled(&mut self, enabled: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         if self.tree.is_null() {
             return Err(crate::core::widget_tree::WidgetAvailabilityError::TreeUnavailable);
         }
-        // The existing event context owns only an ephemeral self-qualified tree access.
+
+        // The dispatch/constructor owner must uphold this scoped raw-pointer access.
         let tree = unsafe { &mut *self.tree };
         tree.request_owner_availability(self.availability_owner, Some(enabled), None)
     }
 
+    /// Delegates a read-only-state request for the original context availability owner.
+    /// Returns `TreeUnavailable` for a null tree and propagates existing qualification errors.
+    /// The mutable public widget ID does not retarget this request.
     pub fn request_read_only(&mut self, read_only: bool) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
         if self.tree.is_null() {
             return Err(crate::core::widget_tree::WidgetAvailabilityError::TreeUnavailable);
         }
+
         let tree = unsafe { &mut *self.tree };
         tree.request_owner_availability(self.availability_owner, None, Some(read_only))
     }
 
+    /// Returns whether keyboard capture was requested in this context, not whether it is held.
     pub fn is_keyboard_capture_requested(&self) -> bool {
         self.keyboard_capture_requested
     }
 
-    /// Release keyboard Capture mode while retaining focus.
-    /// Widget stays focused in Navigation mode.
+    /// Records a keyboard-capture release request without changing focus-request flags.
+    /// Normal routing settlement owns the eventual Capture/Navigation transition.
     pub fn release_keyboard_capture(&mut self) {
         self.keyboard_capture_release_requested = true;
     }
 
-    /// Root viewport size (window content area, in logical pixels).
-    /// Falls back to (0.0, 0.0) if the tree has no root rect yet.
+    /// Reads the selected allocated host's logical size, falling back to the root when no
+    /// host is selected. Returns `(0, 0)` without a tree/selected rectangle. Requires valid
+    /// scoped pointer access and performs no layout or allocation.
     pub fn viewport_size(&self) -> (f32, f32) {
         // Safety: tree pointer is valid for duration of event dispatch.
         unsafe {
@@ -2550,77 +2674,76 @@ impl<'a> EventContext<'a> {
                 }
             }
         }
+
         (0.0, 0.0)
     }
 
-    /// Dispatch an event to a child widget by TreeWidgetId.
+    /// Directly forwards to a child callback using this same parent context and supplied phase.
+    /// Returns false when the target/node is missing. A handled callback additionally marks
+    /// the child's layout dirty, since context-local invalidations still use the parent's ID.
     ///
-    /// Temporarily takes the widget out of the tree (same pattern as
-    /// layout_child), calls handle_event with the current EventContext,
-    /// then restores the widget. The child uses the parent's cx for
-    /// text_engine, invalidation, etc. — same as ComboBox→TextField.
-    ///
-    /// Used by container widgets that keep focus but need to forward
-    /// key/text events to an active child editor.
+    /// Requires a valid non-null exclusively accessible tree pointer and lawful event/phase.
+    /// This convenience path does not reroute the event or rebind context ownership; callback
+    /// panics propagate without transactional restoration.
     pub fn dispatch_to_child(&mut self, target_id: TreeWidgetId, event: &Event, phase: EventPhase) -> bool {
         let tree = unsafe { &mut *self.tree };
+
         let node_id = match tree.find_node_by_widget_id(target_id) {
             Some(id) => id,
             None => return false,
         };
+
         // Scope the node borrow so we can call mark_layout_dirty after.
         let handled = if let Some(node) = tree.node_mut(node_id) {
             node.widget.handle_event(self, event, phase)
         } else {
             return false;
         };
+
         if handled {
             // Child's cx.invalidate_layout() marked the PARENT dirty
             // (because cx.widget_id is the parent). Also mark the child's
             // own tree node dirty so layout_child doesn't skip it.
             tree.mark_layout_dirty(node_id);
         }
+
         handled
     }
 
-    /// Set deferred focus to a widget by TreeWidgetId.
-    ///
-    /// The focus transfer happens after layout completes
-    /// (processed by app.rs deferred_focus handler).
-    /// Used by container widgets to programmatically focus
-    /// sibling widgets (e.g., PropertyEditor → filter TextField).
+    /// Records deferred focus for an existing target node; a missing target is ignored.
+    /// Requires a valid non-null tree pointer. The existing deferred-focus owner qualifies
+    /// and applies any later focus/capture transition.
     pub fn defer_focus(&mut self, target_id: TreeWidgetId) {
         let tree = unsafe { &mut *self.tree };
+
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
             tree.deferred_focus = Some(node_id);
         }
     }
 
+    /// Returns the recorded keyboard-capture release flag.
     pub fn is_keyboard_capture_release_requested(&self) -> bool {
         self.keyboard_capture_release_requested
     }
 
-    /// Check if capture was requested
+    /// Returns the requested pointer button, if any; it is separate from actual capture state.
     pub fn is_capture_requested(&self) -> Option<crate::core::event::PointerButton> {
         self.capture_requested
     }
 
-    /// Check if focus was requested
+    /// Returns the focus-request flag, not current focus.
     pub fn is_focus_requested(&self) -> bool {
         self.focus_requested
     }
 
-    /// Check if release was requested
+    /// Returns the pointer-release request flag, not confirmation of release.
     pub fn is_release_requested(&self) -> bool {
         self.release_capture
     }
 
-    /// SPEC-HAL-038 / INV-INTERACTION-STATE-5: Check if this widget has pointer capture.
-    ///
-    /// Widgets MUST check this before consuming scroll input. A widget that does not
-    /// have capture MUST NOT consume scroll events.
-    ///
-    /// Scrollbar drag establishes capture (via capture_pointer()). Wheel scroll does not.
+    /// Returns the actual pointer-capture snapshot supplied to this dispatch context.
+    /// Recording capture/release requests does not change this snapshot. Existing input
+    /// rules still govern which scroll or gesture work that captured owner may consume.
     pub fn has_pointer_capture(&self) -> bool {
         self.has_pointer_capture
     }
@@ -2654,13 +2777,14 @@ impl<'a> EventContext<'a> {
         self.scrollbar_rail_point
     }
 
-    /// The qualified press for this gesture lifecycle notification (HAL-396).
+    /// Returns the framework-projected press identity for the current gesture notification, if any.
     pub fn touch_gesture_press(&self) -> Option<crate::core::event::TouchPressIdentity> {
         self.touch_gesture_press
     }
 
-    /// Motion belonging to a winning content scroll. At commit this is the
-    /// first, accumulated sample and is delivered only in the commit callback.
+    /// Returns motion for a winning content scroll, if projected.
+    /// At commit, the accumulated first sample belongs to the commit callback; this getter
+    /// does not start scrolling or admit a competing gesture.
     pub fn touch_scroll_motion(&self) -> Option<crate::core::event::TouchScrollMotion> {
         self.touch_scroll_motion
     }
@@ -2682,7 +2806,7 @@ impl<'a> EventContext<'a> {
         self.kinetic_scroll_requested
     }
 
-    /// SPEC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
+    /// Returns the supplied Ctrl-double-tap/held snapshot used by the existing proximity-scroll path.
     pub fn ctrl_double_tap_active(&self) -> bool {
         self.ctrl_double_tap_active
     }
@@ -2692,25 +2816,10 @@ impl<'a> EventContext<'a> {
     // SPEC-HAL-128 Stage 8: Direct registration removed (INV-GS3)
     // ========================================================================
 
-    /// SPEC-HAL-128 Stage 3/8: Request to commit this widget's gesture.
-    ///
-    /// An ordinary Absolute Drag handle records tentative facts on Down and
-    /// requests commitment on framework DragStart, after InputFusion recognizes
-    /// the threshold. DragStart uses the original Down position, re-hit-tested
-    /// when uncaptured; it does not retain a target ID across relayout.
-    /// This request is not commitment: visible preview begins only in
-    /// on_gesture_commit, after framework capture. Other accepted gesture
-    /// consumers retain their governing commitment contracts.
-    ///
-    /// INV-GA5: Commit only happens when explicitly requested.
-    /// INV-GA6: On successful commit, pointer is captured for this widget.
-    /// INV-GA7: Losing candidates are cancelled.
-    ///
-    /// SPEC-HAL-128 Stage 8: The system registers candidates based on the widget's
-    /// `gesture_surface()` declaration. Widgets no longer register directly.
-    /// After commit resolution:
-    /// - Winner receives `on_gesture_commit()` callback
-    /// - Losers receive `on_gesture_cancel()` callback
+    /// Records a gesture-commit request for the existing arbitration owner (HAL128).
+    /// For the ordinary Absolute profile, a handle requests this on qualified DragStart;
+    /// preview belongs to the later commit callback after capture. This flag itself does
+    /// not select a winner, capture a pointer or cancel other candidates.
     pub fn request_gesture_commit(&mut self) {
         self.pending_gesture_commit = true;
     }
@@ -2723,10 +2832,9 @@ impl<'a> EventContext<'a> {
         std::mem::take(&mut self.pending_gesture_commit)
     }
 
-    /// Click count for the classified pointer kind delivered to this widget.
-    ///
-    /// Returns 1 for `Down`, 2 for `DoubleClick`, and 3 for `TripleClick`.
-    /// Other events and contexts return 1.
+    /// Returns the router-projected click count, defaulting to one when absent.
+    /// The normal classified Down/DoubleClick/TripleClick paths project one/two/three; this
+    /// method reads that stored classification without reclassifying input.
     pub fn click_count(&self) -> u32 {
         self.fused_click_count.unwrap_or(1)
     }
@@ -2742,46 +2850,30 @@ impl<'a> EventContext<'a> {
         };
     }
 
-    /// SPEC-HAL-101 Stage-4: Get frame time in milliseconds from EngineTicker.
-    /// Used for caret blinking and other time-based widget state.
+    /// Returns the supplied dispatch frame timestamp in milliseconds, without reading a clock.
     pub fn frame_time_ms(&self) -> u64 {
         self.frame_time_ms
     }
 
-    /// SPEC-HAL-326 §12.x INV-F9: Get the direction from which focus is
-    /// arriving, if any. Set by the framework on directional keyboard
-    /// navigation; None for Tab, programmatic, click, or non-directional
-    /// focus changes.
-    ///
-    /// Composite widgets read this in `on_focus` to choose internal
-    /// entry point. For RadioGroup: Up → bottommost member; Down →
-    /// topmost; Left/Right → selected-or-first (default).
+    /// Returns the stored directional-focus-entry hint, if any.
+    /// The normal router supplies this for directional navigation; this value does not
+    /// itself move focus or choose a composite widget's internal target.
     pub fn focus_entry_direction(&self) -> Option<crate::core::event::Direction> {
         self.focus_entry_direction
     }
 
-    /// Framework-only: set the directional entry tag for the next
-    /// `on_focus` call. Called by `EventRouter::request_focus_for_widget`
-    /// after constructing the EventContext but before dispatching
-    /// `on_focus`. Not intended for widget use.
+    /// Replaces the context-local directional-entry hint, normally while the router prepares
+    /// a focus callback. Public availability of this setter does not grant focus or input authority.
     pub fn set_focus_entry_direction(&mut self, direction: Option<crate::core::event::Direction>) {
         self.focus_entry_direction = direction;
     }
 
-    /// INV-TEXT-GEOM-PHASE: Get mutable text engine for synchronous layout cache rebuild.
-    ///
-    /// Widgets that manage text layout (TextField, TextArea) can use this to rebuild
-    /// their layout cache during event handling when cross-event staleness would
-    /// otherwise cause geometry read panics.
+    /// Borrows the text engine capability supplied for this event/lifecycle path.
+    /// Callers must use it within their existing text/geometry ownership; this accessor does
+    /// not add a deferred rebuild or alter the lawful phase.
     ///
     /// # Panics
-    /// Panics if called from an event handler that doesn't have text_engine available
-    /// (e.g., on_focus/on_blur callbacks). This is intentional - text widgets should
-    /// only need layout rebuild during input events routed through route_input_event.
-    ///
-    /// # Panics
-    /// Panics if called from an event not routed through route_input_event
-    /// (e.g., lifecycle callbacks like on_focus/on_blur).
+    /// Panics with the existing diagnostic when no text-engine capability is available.
     pub fn text_engine(&mut self) -> &mut dyn TextEngine {
         self.text_engine.as_deref_mut().expect(
             "INV-TEXT-GEOM-PHASE: text_engine not available. \
@@ -2789,21 +2881,16 @@ impl<'a> EventContext<'a> {
         )
     }
 
-    /// Non-panicking accessor for callers that may run from lifecycle
-    /// callbacks (e.g., `on_capture_enter`) where text_engine may not be
-    /// available. Returns None instead of panicking; callers should defer
-    /// any layout-cache rebuild to the next paint/layout pass.
+    /// Borrows the optional text engine, returning `None` when unavailable.
+    /// The caller must handle absence at its existing lawful boundary; no rebuild, callback
+    /// or later frame is automatically scheduled.
     pub fn try_text_engine(&mut self) -> Option<&mut (dyn TextEngine + 'a)> {
         self.text_engine.as_deref_mut()
     }
 
-    /// SPEC-HAL-021 Stage 2.5: Start an animation on the timeline.
-    ///
-    /// Returns a TransitionHandle that can be used to query the animated value.
-    /// The widget should store this handle and the current value in its state.
-    ///
-    /// Returns `None` if animation capability is not available (e.g., in tests
-    /// or layout-only paths). Widgets should handle this gracefully.
+    /// Starts an ordinary Once animation through [`Self::try_start_animation`].
+    /// Returns a handle when admitted, `None` when capability/owner is unavailable, and logs
+    /// an admission error before returning `None`. It does not inject a missing capability.
     pub fn start_animation<T: crate::core::animation::Interpolatable>(
         &mut self,
         animation: crate::core::animation::Animation<T>,
@@ -2817,8 +2904,11 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// Start a `Once` animation while preserving admission failure separately
-    /// from an unavailable animation capability.
+    /// Starts a Once animation, distinguishing typed admission failure from unavailability.
+    /// Returns `Ok(None)` when no start owner/capability can be resolved. A routed tree uses
+    /// the original availability owner's live animation mount; a null-tree low-level context
+    /// with a capability retains the existing numeric widget-owner fallback. Timeline errors
+    /// are returned as `Err` rather than logged here.
     pub fn try_start_animation<T: crate::core::animation::Interpolatable>(
         &mut self,
         animation: crate::core::animation::Animation<T>,
@@ -2826,10 +2916,14 @@ impl<'a> EventContext<'a> {
         let Some(owner) = self.animation_owner_for_start() else {
             return Ok(None);
         };
+
         self.animation.as_mut().map(|ctx| ctx.start_for_owner(owner, animation)).transpose()
     }
 
-    /// Start an animation with explicit Once/Loop/Alternate playback.
+    /// Starts an explicit playback descriptor through the same EventContext owner path as
+    /// [`Self::try_start_animation`]. Returns `Ok(Some(handle))` on admission,
+    /// `Ok(None)` when capability or owner is unavailable, and `Err(error)` for timeline
+    /// admission failure. A request is not presentation evidence.
     pub fn start_animation_descriptor<T: crate::core::animation::Interpolatable>(
         &mut self,
         descriptor: crate::core::animation::AnimationDescriptor<T>,
@@ -2837,14 +2931,19 @@ impl<'a> EventContext<'a> {
         let Some(owner) = self.animation_owner_for_start() else {
             return Ok(None);
         };
+
         self.animation.as_mut().map(|ctx| ctx.start_descriptor_for_owner(owner, descriptor)).transpose()
     }
 
     fn animation_owner_for_start(&self) -> Option<crate::core::animation::AnimationOwnerId> {
         self.animation.as_ref()?;
+
+        // A context without a tree keeps the existing numeric-owner fallback.
+        // A routed context instead observes the original availability owner's mount.
         if self.tree.is_null() {
             return Some(crate::core::animation::AnimationOwnerId::new(self.widget_id.0));
         }
+
         // The existing routed context owns this scoped tree access. Only the
         // current concrete instance's disjoint lifetime metadata is observed.
         unsafe { &*self.tree }
@@ -2852,22 +2951,21 @@ impl<'a> EventContext<'a> {
             .map(|mount| crate::core::animation::AnimationOwnerId::mounted(mount.token()))
     }
 
-    /// Cancel an in-flight animation by handle.
+    /// Delegates handle cancellation to the available animation capability; no-op when absent.
     pub fn cancel_animation(&mut self, handle: crate::core::animation::TransitionHandle) {
         if let Some(ctx) = self.animation.as_mut() {
             ctx.cancel(handle);
         }
     }
 
-    /// SPEC-HAL-021 Stage 5: Check if animation capability is available.
-    ///
-    /// Returns true if this EventContext has animation capability injected.
+    /// Returns whether an animation capability was supplied.
+    /// This does not prove that the current widget has a live start owner or an admissible animation.
     pub fn has_animation(&self) -> bool {
         self.animation.is_some()
     }
 
-    /// SPEC-HAL-026: Mark this widget as needing layout from event handler
-    /// Propagates dirty flag up to ancestors
+    /// Marks layout dirty through the available tree using current `widget_id`, including
+    /// ordinary upward dependencies. A null tree is a no-op; this does not run layout.
     pub fn invalidate_layout(&mut self) {
         // Safety: tree pointer is valid for duration of event dispatch
         unsafe {
@@ -2877,7 +2975,8 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// Mark the nearest ancestor whose layout observes this widget's scroll input.
+    /// Marks the nearest ancestor whose layout observes this widget's descendant-scroll input.
+    /// Delegates the parent-chain search to the tree; unavailable tree/node/provider is a no-op.
     pub fn invalidate_scroll_dependent_ancestor_layout(&mut self) {
         unsafe {
             if let Some(tree) = self.tree.as_mut() {
@@ -2886,11 +2985,8 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// SPEC-HAL-026: Mark a specific widget as needing layout by its TreeWidgetId.
-    /// Propagates dirty flag up to ancestors.
-    ///
-    /// Use when a widget needs to invalidate a descendant (e.g., ListView invalidating Body
-    /// when column widths change). For marking self dirty, use `invalidate_layout()` instead.
+    /// Marks layout dirty for the supplied tree widget identity, with ordinary upward
+    /// dependencies. A missing tree or identity is a no-op; this does not perform layout.
     pub fn invalidate_layout_by_id(&mut self, widget_id: TreeWidgetId) {
         // Safety: tree pointer is valid for duration of event dispatch
         unsafe {
@@ -2900,7 +2996,8 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// SPEC-HAL-354: Regenerate this widget's paint fragment without layout.
+    /// Marks the current widget's local retained paint dirty through the available tree.
+    /// Preserves ordinary layout state; it does not paint or request a frame by itself.
     pub fn invalidate_paint(&mut self) {
         unsafe {
             if let Some(tree) = self.tree.as_mut() {
@@ -2929,7 +3026,8 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// SPEC-HAL-354: Regenerate a specific widget's paint fragment without layout.
+    /// Marks the supplied widget's local retained paint dirty through the available tree.
+    /// Missing identities/tree are ignored; geometry and frame scheduling retain their owners.
     pub fn invalidate_paint_by_id(&mut self, widget_id: TreeWidgetId) {
         unsafe {
             if let Some(tree) = self.tree.as_mut() {
@@ -2938,20 +3036,9 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// SPEC-HAL-026: Mark this widget dirty, plus its ancestors (upward) and
-    /// all its descendants (downward).
-    ///
-    /// Use when an event changes state that affects the geometry of descendant
-    /// widgets (e.g., row height changes inside a virtualized list body that
-    /// is a grandchild via an intermediate ScrollArea).
-    ///
-    /// Both directions are required:
-    ///   - Upward: ensures the layout traversal (starting at root) reaches this
-    ///     node. Without ancestor propagation, `layout_node` short-circuits at
-    ///     a clean ancestor and never visits the subtree.
-    ///   - Downward: ensures descendants do not short-circuit on unchanged
-    ///     constraints when the traversal reaches them. `invalidate_layout()`
-    ///     alone cannot do this — it only propagates upward.
+    /// Marks current layout with upward propagation and marks its subtree dirty downward.
+    /// This prevents clean ancestors or descendants from bypassing the needed layout work.
+    /// Missing tree/current node is a no-op; no traversal or frame is run here.
     pub fn invalidate_subtree(&mut self) {
         // Safety: tree pointer is valid for duration of event dispatch
         unsafe {
@@ -2969,13 +3056,8 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// Stage 42G: Request continuous frame updates.
-    ///
-    /// INV-42G-3 (Active Resize Frame Pump): While continuous frames are requested,
-    /// the app MUST schedule frames independent of further input events.
-    ///
-    /// Use this when a widget needs frame-driven updates (e.g., during resize).
-    /// The request is checked by the event router after event dispatch.
+    /// Sets this context's continuous-frame request flag for the existing routing/frame owner.
+    /// The method records demand; it does not itself schedule, render or establish a new frame phase.
     pub fn request_continuous_frames(&mut self) {
         self.request_continuous_frames = true;
     }
@@ -2987,17 +3069,9 @@ impl<'a> EventContext<'a> {
         self.request_continuous_frames
     }
 
-    /// Request a cursor icon for this event.
-    ///
-    /// Widgets call this during hover detection to show appropriate cursors
-    /// (e.g., ColResize when hovering a column separator).
-    ///
-    /// INV-CURSOR-EPHEMERAL: Cursor requests are per-event. The last widget
-    /// to request a cursor during event dispatch wins. If no cursor is
-    /// requested, the default arrow cursor is used.
-    ///
-    /// INV-CURSOR-NO-CAPTURE: Requesting a cursor does NOT capture the pointer.
-    /// INV-CURSOR-NO-DRAG: Cursor request is visual-only, no drag arming.
+    /// Replaces this context's cursor request for the current event; the last assignment here wins.
+    /// The router owns final cursor policy/application. This visual request does not capture
+    /// the pointer, arm a drag or guarantee an OS cursor change.
     pub fn request_cursor(&mut self, cursor: crate::core::event::CursorIcon) {
         self.cursor_requested = Some(cursor);
     }
@@ -3009,13 +3083,9 @@ impl<'a> EventContext<'a> {
         self.cursor_requested
     }
 
-    /// SPEC-HAL-086 Stage 10: Get the widget's global rect (absolute_paint_rect).
-    ///
-    /// Returns the canonical global coordinates for this widget, computed during
-    /// `compute_absolute_paint_rects()` after layout. Use this for coordinate
-    /// transformations that need the widget's true screen position.
-    ///
-    /// Returns None if the widget node cannot be found.
+    /// Reads the current identity's canonical absolute paint rectangle from the tree.
+    /// Returns `None` without a tree/node/rectangle. This is post-layout geometry, not an
+    /// interpolated visual, a native-screen coordinate conversion or a new allocation.
     pub fn widget_global_rect(&self) -> Option<RectF> {
         // Safety: tree pointer is valid for duration of event dispatch
         // SPEC-HAL-141: Use getter for private geometry field
@@ -3050,17 +3120,17 @@ impl<'a> EventContext<'a> {
         unsafe { self.tree.as_ref() }.is_some_and(|tree| tree.tab_strip_visible_at(self.widget_id, local))
     }
 
-    /// SPEC-HAL-056: Get text from clipboard.
-    ///
-    /// Returns None if clipboard is empty, unavailable, or contains non-text data.
+    /// Delegates a text read to the optional clipboard adapter.
+    /// Returns `None` when the pointer is null or the adapter returns no text. It adds no
+    /// empty-string filtering or stronger OS-success guarantee.
     pub fn clipboard_get_text(&mut self) -> Option<String> {
         // Safety: clipboard pointer is valid for duration of event dispatch
         unsafe { self.clipboard.as_mut().and_then(|c| c.get_text()) }
     }
 
-    /// SPEC-HAL-056: Set text to clipboard.
-    ///
-    /// Returns true if successful, false otherwise.
+    /// Delegates a text write to the optional clipboard adapter, returning its boolean result.
+    /// Returns false for a null pointer. The caller must uphold the adapter pointer's scoped
+    /// validity; this adds no stronger platform guarantee.
     pub fn clipboard_set_text(&mut self, text: &str) -> bool {
         // Safety: clipboard pointer is valid for duration of event dispatch
         unsafe { self.clipboard.as_mut().map(|c| c.set_text(text)).unwrap_or(false) }
@@ -3070,18 +3140,9 @@ impl<'a> EventContext<'a> {
     // SPEC-HAL-190: Authority Projection
     // ========================================================================
 
-    /// SPEC-HAL-190: Look up authority from the nearest ancestor.
-    ///
-    /// Returns a Projection to the authority if an ancestor provides it.
-    ///
-    /// # Type Parameters
-    ///
-    /// - `A`: The authority type to look up. Must implement `Authority`.
-    ///
-    /// # Returns
-    ///
-    /// - `Some(Projection<A>)` if an ancestor provides authority A
-    /// - `None` if no ancestor provides authority A
+    /// Looks up authority at current `widget_id` and then along its parent chain, including self.
+    /// Returns the nearest matching projection, or `None` without a tree/node/provider.
+    /// The projection does not grant arbitrary tree mutation or action execution.
     pub fn authority<A: crate::core::authority::Authority + 'static>(&self) -> Option<crate::core::authority::Projection<'_, A>> {
         // Safety: tree pointer is valid for duration of event dispatch
         unsafe {
@@ -3105,11 +3166,20 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// Request a command after this component's existing routed key admission.
+    /// Queues a component action exposure through the current identity's existing provider.
+    /// Returns true only when the tree/provider path queued it, false when unavailable.
+    /// The caller supplies lawful routed admission; the action owner later resolves and
+    /// requalifies execution. This is not a permission check or completed semantic action.
     pub fn request_local_action(&mut self, request: crate::runtime::actions::ActionRequest, subject: crate::runtime::actions::ActionSubject) -> bool {
         unsafe { self.tree.as_mut() }.is_some_and(|tree| tree.queue_component_action(self.widget_id, request, subject))
     }
 
+    /// Requests action-provider invalidation through the current identity's live provider mount.
+    /// Unavailable tree/node/mount is ignored; the tree owns the revision and pending
+    /// invalidation record. No action is executed.
+    ///
+    /// # Panics
+    /// The tree's checked action-revision increment panics on exhaustion.
     pub fn invalidate_actions(&mut self) {
         if let Some(tree) = unsafe { self.tree.as_mut() } {
             if let Some(node) = tree.find_node_by_widget_id(self.widget_id) {
@@ -3118,24 +3188,10 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// SPEC-HAL-190: Emit an intent to the nearest ancestor authority owner of type A.
-    ///
-    /// The intent is buffered; the owner processes it during deferred mutation phase.
-    ///
-    /// # Type Parameters
-    ///
-    /// - `A`: The authority type to target. Must implement `Authority`.
-    /// - `I`: The intent type. Must implement `Intent`.
-    ///
-    /// # Returns
-    ///
-    /// - `true` if the intent was pushed to a buffer (owner found)
-    /// - `false` if no ancestor provides authority A
-    ///
-    /// # Invariants
-    ///
-    /// - INV-INTENT-EMIT-1: May only be called during event handling phase.
-    /// - INV-INTENT-EMIT-2: Child has no visibility into buffer contents or owner identity.
+    /// Moves an intent into the nearest authority owner's buffer, searching from the current
+    /// node and then its parents. Returns false without a tree/node/owner and true after
+    /// buffering. The existing deferred owner interprets it later; success certifies neither
+    /// semantic acceptance nor execution.
     pub fn emit_intent<A: crate::core::authority::Authority + 'static, I: crate::core::authority::Intent + 'static>(&mut self, intent: I) -> bool {
         // Safety: tree pointer is valid for duration of event dispatch
         unsafe {
@@ -3154,6 +3210,7 @@ impl<'a> EventContext<'a> {
 
             // Push to the owner's intent buffer
             tree.intent_buffers_mut().buffer_for(owner_id).push(Box::new(intent));
+
             true
         }
     }
@@ -3163,26 +3220,28 @@ impl<'a> EventContext<'a> {
 // UpdateContext (SPEC-HAL-146: Update Phase Animation Capability)
 // ============================================================================
 
-/// Context available to widgets during the update phase.
-///
-/// SPEC-HAL-146: The update phase is the only legal time
-/// for visual state mutations. This context provides
-/// animation capability so widgets can start transitions
-/// in response to detected state changes.
 pub(crate) use crate::core::widget_tree::OwnedWidgetPresentationGeometry;
 
+/// Optional services and effect flags for an ordinary widget Update.
+/// HAL354 retains the engine's bounded publication/invalidation cut. This context records
+/// local/layout/subtree work for that owner rather than directly mutating a WidgetTree.
+/// Raw construction supplies no theme, framework appearance facts, mounted owner or flat-transfer authority.
 pub struct UpdateContext<'a> {
-    composite_delegation:      Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
+    composite_delegation: Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
+
     /// Animation capability — start/cancel transitions.
-    animation:                 Option<crate::core::animation::AnimationContext<'a>>,
+    animation: Option<crate::core::animation::AnimationContext<'a>>,
+
     animation_owner:           Option<crate::core::animation::AnimationOwnerId>,
     animation_mount:           Option<crate::core::widget_tree::WidgetAnimationMount<'a>>,
     own_geometry:              Option<OwnedWidgetPresentationGeometry>,
     flat_viewport3d_transfers: Option<&'a mut crate::three_d::transfer::FlatViewport3DTransfers>,
     flat_viewport3d_owner:     Option<TreeWidgetId>,
     flat_viewport3d_source:    Option<crate::core::widget_tree::WidgetMountToken>,
+
     /// Active theme for this frame. Present for engine-driven updates.
-    theme:                     Option<&'a Theme>,
+    theme: Option<&'a Theme>,
+
     appearance:                Option<FrameworkAppearanceFacts>,
     paint_invalidated:         bool,
     subtree_paint_invalidated: bool,
@@ -3190,6 +3249,9 @@ pub struct UpdateContext<'a> {
 }
 
 impl<'a> UpdateContext<'a> {
+    /// Creates an update context with the supplied optional animation capability and clear
+    /// effect flags. Theme, appearance, mount/owner, geometry and flat-transfer fields start
+    /// absent; construction does not enter Update or inject any missing service.
     pub fn new(animation: Option<crate::core::animation::AnimationContext<'a>>) -> Self {
         Self {
             composite_delegation: None,
@@ -3284,11 +3346,11 @@ impl<'a> UpdateContext<'a> {
             .and_then(|_| tree.concrete_mount(owner));
     }
 
-    /// Publish one complete owned immutable flat request during this Widget's
-    /// own engine-timed Update only (HAL-354 G1). Acceptance means pending cutoff,
-    /// not setter success, target preparation, GPU commit or presentation.
-    /// A link handle grants no peer Widget/tree access. Duplicate candidates and
-    /// unconsumed results are explicitly refused without overwriting prior work.
+    /// Publishes one complete immutable flat Viewport3D request at the existing engine Update cut.
+    /// Requires the engine-projected owner and transfer capability, returning existing typed
+    /// errors when unavailable or when transfer admission fails. Success means pending cutoff,
+    /// not target preparation, GPU commit or presentation. The link gives no peer widget access;
+    /// duplicate/unconsumed work retains the transfer owner's refusal semantics.
     #[allow(clippy::too_many_arguments)]
     pub fn publish_flat_viewport3d_request(
         &mut self,
@@ -3300,20 +3362,24 @@ impl<'a> UpdateContext<'a> {
         model: crate::three_d::ModelState,
         sample_count: crate::three_d::SampleCount3D,
     ) -> Result<crate::three_d::FlatViewport3DPublicationStatus, crate::three_d::FlatViewport3DTransferError> {
+        // The existing Update projection supplies owner and transfer capability separately.
+        // Both must be present before the transfer owner's publication checks run.
         let owner = self.flat_viewport3d_owner.ok_or(crate::three_d::FlatViewport3DTransferError::NotEngineUpdate)?;
         let transfers = self
             .flat_viewport3d_transfers
             .as_deref_mut()
             .ok_or(crate::three_d::FlatViewport3DTransferError::Disabled)?;
+
         transfers.publish(owner, self.flat_viewport3d_source.as_ref(), link, correlation, view_revision, view, snapshot, model, sample_count)
     }
 
-    /// Active application theme for engine-driven updates.
+    /// Borrows the active theme when supplied for this update; raw [`Self::new`] contexts return `None`.
     pub fn theme(&self) -> Option<&Theme> {
         self.theme
     }
 
-    /// Framework facts for this update consumer, copied from the frame publication.
+    /// Returns this consumer's optional framework appearance facts copied from the frame publication.
+    /// A raw constructor leaves them absent; reading does not create input authority.
     pub fn appearance_facts(&self) -> Option<FrameworkAppearanceFacts> {
         self.appearance
     }
@@ -3322,8 +3388,9 @@ impl<'a> UpdateContext<'a> {
         self.appearance = facts;
     }
 
-    /// Start an animation. Returns handle for later consumption
-    /// in paint(). Returns None if animation system unavailable.
+    /// Starts an ordinary Once animation through [`Self::try_start_animation`].
+    /// Returns `None` for an unavailable capability and logs typed admission errors before
+    /// returning `None`. The supplied capability retains its existing scheduling/owner behavior.
     pub fn start_animation<T: crate::core::animation::Interpolatable + Copy + 'static>(
         &mut self,
         anim: crate::core::animation::Animation<T>,
@@ -3337,11 +3404,16 @@ impl<'a> UpdateContext<'a> {
         }
     }
 
+    /// Starts a Once animation, preserving typed failure separately from unavailable capability.
+    /// A projected mount/owner uses the owner-qualified path; when no scoped owner was supplied,
+    /// the existing capability's `start` path remains the fallback. Without a capability this
+    /// returns `Ok(None)`. This differs from EventContext's tree/mount lookup path.
     pub fn try_start_animation<T: crate::core::animation::Interpolatable + Copy + 'static>(
         &mut self,
         animation: crate::core::animation::Animation<T>,
     ) -> Result<Option<crate::core::animation::TransitionHandle>, crate::core::animation::AnimationStartError> {
         let owner = self.animation.as_ref().and_then(|_| self.animation_owner_for_start());
+
         self.animation
             .as_mut()
             .map(|ctx| match owner {
@@ -3351,11 +3423,15 @@ impl<'a> UpdateContext<'a> {
             .transpose()
     }
 
+    /// Starts an explicit playback descriptor with the same Update owner/fallback selection as
+    /// [`Self::try_start_animation`]. Returns `Ok(None)` without a capability and propagates
+    /// its typed admission error; no mount or phase authority is manufactured.
     pub fn start_animation_descriptor<T: crate::core::animation::Interpolatable + Copy + 'static>(
         &mut self,
         descriptor: crate::core::animation::AnimationDescriptor<T>,
     ) -> Result<Option<crate::core::animation::TransitionHandle>, crate::core::animation::AnimationStartError> {
         let owner = self.animation.as_ref().and_then(|_| self.animation_owner_for_start());
+
         self.animation
             .as_mut()
             .map(|ctx| match owner {
@@ -3365,14 +3441,16 @@ impl<'a> UpdateContext<'a> {
             .transpose()
     }
 
-    /// Cancel an animation owned by this update consumer.
+    /// Delegates cancellation to the supplied animation capability; no-op when absent.
     pub fn cancel_animation(&mut self, handle: crate::core::animation::TransitionHandle) {
         if let Some(ctx) = self.animation.as_mut() {
             ctx.cancel(handle);
         }
     }
 
-    /// Read the frame-stable sample established by the pre-routing advance.
+    /// Reads the supplied capability's frame-stable value/lifecycle sample without advancing it.
+    /// The outer `None` means no capability was supplied; the inner sample retains the
+    /// timeline's own value/lifecycle distinction.
     pub fn sample_animation<T: crate::core::animation::Interpolatable + Copy + 'static>(
         &self,
         handle: crate::core::animation::TransitionHandle,
@@ -3384,21 +3462,22 @@ impl<'a> UpdateContext<'a> {
         self.animation.as_ref().and_then(|ctx| ctx.frame_timestamp_secs())
     }
 
-    /// SPEC-HAL-354: Request local paint regeneration after this update.
+    /// Records local paint invalidation for application by the existing owner after Update.
+    /// This sets a flag rather than immediately mutating a tree or requesting a frame.
     pub fn invalidate_paint(&mut self) {
         self.paint_invalidated = true;
     }
 
-    /// SPEC-HAL-354: Regenerate this widget's retained paint subtree without layout.
-    ///
-    /// Use when update-owned shared presentation state is consumed by descendant
-    /// widgets while their completed geometry remains valid.
+    /// Records subtree and local paint invalidation without setting the layout flag.
+    /// Use when the existing presentation owner changed descendant paint inputs while their
+    /// completed geometry remains valid; the engine applies these flags after Update.
     pub fn invalidate_paint_subtree(&mut self) {
         self.subtree_paint_invalidated = true;
         self.paint_invalidated = true;
     }
 
-    /// SPEC-HAL-354: Request layout and paint regeneration after this update.
+    /// Records both layout and local paint invalidation for the existing post-Update owner.
+    /// This does not run layout, emit paint or schedule a frame directly.
     pub fn invalidate_layout(&mut self) {
         self.layout_invalidated = true;
         self.paint_invalidated = true;
@@ -3432,9 +3511,11 @@ impl<'a> UpdateContext<'a> {
 
     pub(crate) fn take_widget_invalidations(&mut self) -> (bool, bool, bool) {
         let invalidations = (self.paint_invalidated, self.subtree_paint_invalidated, self.layout_invalidated);
+
         self.paint_invalidated = false;
         self.subtree_paint_invalidated = false;
         self.layout_invalidated = false;
+
         invalidations
     }
 }
@@ -3443,32 +3524,21 @@ impl<'a> UpdateContext<'a> {
 // FocusIndicatorGeometry (SPEC-HAL-328 §12.2)
 // ============================================================================
 
-/// SPEC-HAL-328 §12.2: Widget-supplied geometry for the framework's focus
-/// and capture indicator paint pass.
-///
-/// Widgets express the rect to outline and its corner radius. The framework
-/// owns the color, width, animation, and z-order per §12.1 — these fields
-/// describe only the target shape.
-///
-/// The default returned by `Widget::focus_indicator_geometry` is the widget's
-/// own rect with radius 0. Composite widgets and embedded controls override
-/// the trait method to return a sub-rect: SpinBox returns its embedded
-/// value-field rect; RadioGroup returns the focused member's circle rect;
-/// TabBar returns the active tab's rect; ListView returns the focused row's
-/// rect.
+/// Widget-supplied shape for the existing legacy framework focus-indicator pass.
+/// The rect/radius do not choose eligibility, capture, color, width, cue modality or a
+/// complete prepared appearance. The ordinary indicator owner decides whether and how
+/// to consume this shape.
 #[derive(Debug, Clone, Copy)]
 pub struct FocusIndicatorGeometry {
-    /// Rect to outline, in the same coordinate space as the widget's paint
-    /// rect (scene-coordinate, post-layout).
-    pub rect:   RectF,
-    /// Corner radius applied to the indicator. 0.0 for square corners.
+    /// Rectangle to outline in the same scene-coordinate basis as the widget's paint rect.
+    pub rect: RectF,
+
+    /// Authored corner radius; zero selects square geometry. This field is not self-validating.
     pub radius: f32,
 }
 
 impl FocusIndicatorGeometry {
-    /// Construct geometry covering the widget's own rect with no rounding.
-    /// Used by the default `Widget::focus_indicator_geometry` implementation
-    /// and by simple widgets that want the default visual.
+    /// Stores the supplied rectangle with radius zero, without validation or focus acquisition.
     pub fn for_rect(rect: RectF) -> Self {
         Self { rect, radius: 0.0 }
     }
