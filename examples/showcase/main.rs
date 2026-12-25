@@ -698,11 +698,7 @@ impl ShowcaseScreen {
         // Update progress bars
         let status_values = [(self.engine.beta.value / 100.0) as f32, (self.engine.omega.value / 100.0) as f32];
         for (handle, value) in self.status_bars.iter().zip(status_values) {
-            tree.update_widget(handle, |bar, effects| {
-                bar.set_value(value);
-                effects.invalidate_paint();
-            })
-            .expect("current System Status progress bar mount");
+            tree.set_progress_value(handle, value).expect("current System Status progress bar mount");
         }
     }
 

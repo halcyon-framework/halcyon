@@ -1,5 +1,16 @@
 //! HAL-407: scoped application access to the existing concrete mount owner.
 //! Handles retain identity metadata only; WidgetTree still owns every Widget.
+//!
+//! Checked retained-property projections (HAL-407 sections 15–16) admit the exact
+//! mount before conversion, compare the effective property and collect its effect.
+//! The application owns formatting and projection time; these operations neither
+//! fabricate input nor request a frame.
+//!
+//! Existing [`WidgetTree::set_label_text`], [`WidgetTree::set_text_field_text`] and
+//! [`WidgetTree::set_image_view_content`] keep their property policies. Compact
+//! readouts add [`WidgetTree::set_status_badge_text`], [`WidgetTree::set_readout_label`]
+//! and [`WidgetTree::set_readout_value`]; [`WidgetTree::set_progress_value`] handles
+//! determinate progress. Their effect table is public on [`WidgetTree`].
 
 use super::{NodeId, WidgetMountToken, WidgetNode, WidgetTree};
 use crate::{
@@ -7,6 +18,8 @@ use crate::{
     widgets::{
         image_view::{ContentChange, ImageContent, ImageView},
         label::Label,
+        progress_bar::ProgressBar,
+        readout::{LabelValueReadout, StatusBadge},
         split_pane::{SplitPane, SplitPanePlacement, SplitPanePlacementError},
         text_field::TextField,
     },
@@ -315,6 +328,18 @@ impl PendingSplitPanePlacement {
     }
 }
 
+/// Property-specific retained projections compare effective values after checked
+/// admission (HAL-407 sections 15–16). Other scoped access methods retain their
+/// own explicit-effect contracts.
+///
+/// | Property | Checked operation | Changed-value effect |
+/// | --- | --- | --- |
+/// | Label text | [`Self::set_label_text`] | Local layout |
+/// | TextField document | [`Self::set_text_field_text`] | Local layout |
+/// | ImageView content | [`Self::set_image_view_content`] | Resource/intrinsic-size classification |
+/// | StatusBadge text | [`Self::set_status_badge_text`] | Local layout |
+/// | Readout label/value | [`Self::set_readout_label`], [`Self::set_readout_value`] | Local layout |
+/// | ProgressBar scalar | [`Self::set_progress_value`] | Local paint |
 impl WidgetTree {
     /// Request a new placement for the same two mounted panes (HAL-267 §18).
     ///
@@ -546,6 +571,117 @@ impl WidgetTree {
             if changed {
                 effects.invalidate_layout();
             }
+            changed
+        })
+    }
+
+    /// Projects exact UTF-8 bytes into one mounted StatusBadge (HAL-407 §16).
+    ///
+    /// Converts borrowed or owned input once after checked admission. Equal bytes
+    /// return `Ok(false)` without replacing storage or reporting effects. Changed
+    /// bytes move owned text through the ordinary setter, report local layout
+    /// (including paint/upward geometry dependencies) and return `Ok(true)`.
+    /// No action, selection, availability or appearance is changed; no frame request is produced.
+    ///
+    /// # Errors
+    ///
+    /// Uses [`Self::update_widget`]'s phase, tree, concrete mount, temporary lease,
+    /// owner-role and type checks before conversion, including for equal input.
+    /// Refusal performs no conversion, mutation or invalidation.
+    pub fn set_status_badge_text<'a>(&mut self, handle: &WidgetHandle<StatusBadge>, text: impl Into<Cow<'a, str>>) -> Result<bool, WidgetAccessError> {
+        self.update_widget(handle, |badge, effects| {
+            let text = text.into();
+
+            if badge.text() == text.as_ref() {
+                return false;
+            }
+
+            badge.set_text(text.into_owned());
+            effects.invalidate_layout();
+
+            true
+        })
+    }
+
+    /// Projects exact UTF-8 label bytes into one mounted LabelValueReadout (HAL-407 §16).
+    ///
+    /// Converts borrowed or owned input once after admission. Equal bytes return
+    /// `Ok(false)` without replacement or effects; changed text uses the ordinary
+    /// setter once and returns `Ok(true)` with local layout, paint and upward
+    /// geometry dependencies. Borrowed text is copied only on change; owned text
+    /// moves without a second copy. An empty label retains the label region.
+    /// No input/action callback, selection, availability, appearance or frame
+    /// request is produced.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::update_widget`]'s checked phase/tree/mount/lease/role/type
+    /// refusal before input conversion or property access, even for equal text.
+    pub fn set_readout_label<'a>(&mut self, handle: &WidgetHandle<LabelValueReadout>, label: impl Into<Cow<'a, str>>) -> Result<bool, WidgetAccessError> {
+        self.update_widget(handle, |readout, effects| {
+            let label = label.into();
+
+            if readout.label() == label.as_ref() {
+                return false;
+            }
+
+            readout.set_label(label.into_owned());
+            effects.invalidate_layout();
+
+            true
+        })
+    }
+
+    /// Projects exact UTF-8 value bytes into one mounted LabelValueReadout (HAL-407 §16).
+    ///
+    /// Converts borrowed or owned input once after admission. Equal bytes return
+    /// `Ok(false)` without replacing storage or reporting effects. Changed text
+    /// moves through the ordinary setter once and returns `Ok(true)` with local
+    /// layout, paint and upward geometry dependencies. Ordinary borrowed text is
+    /// copied only on change; owned text moves without a second copy.
+    /// No parsing, action, selection, availability, appearance or frame request
+    /// is introduced; existing dirty work is retained on either path.
+    ///
+    /// # Errors
+    ///
+    /// Uses [`Self::update_widget`]'s existing phase/tree/mount/lease/role/type
+    /// admission before conversion, including when the supplied value is equal.
+    pub fn set_readout_value<'a>(&mut self, handle: &WidgetHandle<LabelValueReadout>, value: impl Into<Cow<'a, str>>) -> Result<bool, WidgetAccessError> {
+        self.update_widget(handle, |readout, effects| {
+            let value = value.into();
+
+            if readout.value() == value.as_ref() {
+                return false;
+            }
+
+            readout.set_value(value.into_owned());
+            effects.invalidate_layout();
+
+            true
+        })
+    }
+
+    /// Projects a determinate value using the ProgressBar owner's clamp (HAL-407 §16).
+    ///
+    /// After admission, compares `value.clamp(0.0, 1.0)` with the stored scalar
+    /// using `f32 ==`. Equal effective values, including signed zeros and equal
+    /// clamped endpoints, return `Ok(false)` without effects. NaN compares unequal;
+    /// no finiteness validation or altered legacy NaN behavior is added.
+    /// A replacement returns `Ok(true)` and reports local paint only, preserving
+    /// layout, label, style and availability. No callback, task/completion
+    /// inference, smoothing, input or frame request is produced.
+    ///
+    /// # Errors
+    ///
+    /// Uses [`Self::update_widget`]'s existing phase/tree/mount/lease/role/type
+    /// admission before comparing or mutating the scalar, even for equal input.
+    pub fn set_progress_value(&mut self, handle: &WidgetHandle<ProgressBar>, value: f32) -> Result<bool, WidgetAccessError> {
+        self.update_widget(handle, |progress, effects| {
+            let changed = progress.set_value_if_changed(value);
+            if changed {
+                effects.invalidate_paint();
+            }
+
             changed
         })
     }

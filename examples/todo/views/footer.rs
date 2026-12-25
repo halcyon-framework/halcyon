@@ -90,24 +90,12 @@ impl FooterView {
         for (handle, value) in self.counts.iter().zip([counts.total, counts.today, counts.overdue, counts.completed]) {
             let value = value.to_string();
 
-            tree.update_widget(handle, |readout, effects| {
-                if readout.value() != value {
-                    readout.set_value(value);
-                    effects.invalidate_layout();
-                }
-            })
-            .expect("current TODO footer readout mount");
+            tree.set_readout_value(handle, value).expect("current TODO footer readout mount");
         }
 
         let fraction = counts.progress();
 
-        tree.update_widget(&self.progress, |progress, effects| {
-            if progress.value() != fraction {
-                progress.set_value(fraction);
-                effects.invalidate_paint();
-            }
-        })
-        .expect("current TODO footer progress mount");
+        tree.set_progress_value(&self.progress, fraction).expect("current TODO footer progress mount");
 
         let mut selection = if selected == 1 { "1 task selected".into() } else { format!("{selected} tasks selected") };
         if !status.is_empty() {

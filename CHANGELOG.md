@@ -7,6 +7,11 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.290.0-beta] - 2026-12-25
+
+- Add checked retained content projections for StatusBadge and LabelValueReadout and a paint-only ProgressBar value projection, with effective-value no-ops that preserve retained storage and existing dirtiness.
+- Adopt the checked readout/progress operations in the existing TODO footer and Showcase System Status progress updates, retaining ordinary mounted identity and application-owned values.
+
 ## [0.289.7-beta] - 2026-12-22
 
 - Show enabled DateTimePicker's actual working selection with a compact `*` unsaved marker instead of repeating the committed date or prepared application caption; preserve settled and disabled captions and explicit Apply/Cancel semantics.

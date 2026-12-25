@@ -892,3 +892,16 @@ requires implementation and qualification; this cross-reference asserts neither.
 **Status: Binding; limited to HAL420 section 7.1.** Existing RetainedFragmentNode composition may carry a crate-private finite paint translation for the current declared Close subtrees of one active horizontal DocumentTabs reorder. It refers to the same current canonical child fragment, never a generation captured at gesture start. Child paint/resource changes retain their ordinary owner and invalidate the normal ancestor composition; pose changes invalidate only the relevant host composition and host-owned visual paint, not otherwise-clean Close paint or Layout. Preview identity and pose participate in any applicable composition/cache comparison. Fresh and retained scene construction consume the same qualified current projection.
 
 This metadata is consumed by ordinary scene flattening before the existing immutable draw schedule. Every admitted ordinary leaf and descendant clip in that current fragment receives the same translation exactly once; ancestor clips and the actual scroll offset retain their own authority. It does not change canonical geometry, source keys, Image/SDF binding generations, resource leases, local primitive Z, surface, actual widget identity or model state. There is one current occurrence. No extra render pass, snapshot resource, public presentation API, fabricated scroll or additional input owner follows. Existing unrelated closed-profile exporters/copy paths must preserve lawful metadata or explicitly refuse an unadmitted translated fragment; they must never silently erase it or expand their admission profile. Ending the active preview removes this metadata and restores the ordinary composition without remounting.
+
+## Checked retained-property projection - 2026-12-25
+
+**Status: Binding, additive integration.**
+[HAL407 sections 15-16](SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md)
+apply the existing invalidation contract to explicitly checked property
+operations. The concrete operation classifies its effective-value change;
+WidgetTree applies the declared effects after its scoped widget borrow.
+Equal values preserve existing dirtiness and retained caches; known paint-only
+progress changes do not become layout changes. Intrinsic compact-readout
+text changes use ordinary local layout dependencies. No new dirty-state,
+dependency, frame or scene authority is introduced, and no Proposed
+HAL363/364 clause is adopted.

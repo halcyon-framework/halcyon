@@ -81,7 +81,7 @@ impl ProgressBar {
     ///
     /// No finiteness validation, smoothing, or task/completion inference is performed.
     pub fn with_value(mut self, value: f32) -> Self {
-        self.value = value.clamp(0.0, 1.0);
+        self.value = Self::clamp_value(value);
         self
     }
 
@@ -90,7 +90,25 @@ impl ProgressBar {
     /// This does not validate finiteness, emit a change, invalidate mounted
     /// geometry/paint, or request a new frame.
     pub fn set_value(&mut self, value: f32) {
-        self.value = value.clamp(0.0, 1.0);
+        self.value = Self::clamp_value(value);
+    }
+
+    fn clamp_value(value: f32) -> f32 {
+        value.clamp(0.0, 1.0)
+    }
+
+    // Checked projection shares the legacy clamp; NaN remains unequal and signed
+    // zeros remain numerically equal. Only WidgetTree owns mounted invalidation.
+    pub(crate) fn set_value_if_changed(&mut self, value: f32) -> bool {
+        let value = Self::clamp_value(value);
+
+        if self.value == value {
+            return false;
+        }
+
+        self.value = value;
+
+        true
     }
 
     /// Takes ownership of visual text placed to the right of the style's visual region.

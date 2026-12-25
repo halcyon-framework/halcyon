@@ -677,3 +677,149 @@ scratch storage, service authority, focus/IME rules and published-schema
 replacement in their existing owners. Qualify equal clamped UTF-8,
 changed clamped text, direct-setter compatibility, retained effects,
 silent programmatic updates and the checked refusal boundaries.
+
+## 15. Common contract for checked retained-property projection - 2026-12-25
+
+**Status: Binding, additive operation-family contract.** This section governs
+operations explicitly specified as checked retained-property projections here
+or in a widget's adopted contract. It does not reinterpret arbitrary existing
+methods merely because their names begin with set_.
+
+A checked projection installs an application-selected property in one exact
+ordinary mounted widget. The application owns the value, domain meaning,
+formatting and lawful projection time. WidgetTree owns access admission and
+effect application. The concrete property operation owns effective-value
+comparison and the dependency class of its change. WidgetTree remains the sole
+widget owner; no property store, observation graph or second binding authority
+is introduced.
+
+**INV-407-PROPERTY-ADMISSION.** Reuse update_widget exactly once. Its existing
+phase, tree lifetime, concrete mount, temporary lease, owner-role and concrete
+type checks precede input conversion, property comparison and mutation, even
+for an equal value. Error variants and validation order remain those of
+section 6. Refusal performs no input conversion, mutation or invalidation.
+Equal content never authorizes use of an invalid mount or a protected child.
+
+**INV-407-PROPERTY-EFFECTIVE.** Compare the property's effective input under
+its existing owner-defined policy. Examples are the admitted UTF-8 prefix for
+TextField and the documented scalar clamp for ProgressBar. Reuse that policy
+rather than invent a second normalization. Whole-widget equality, arbitrary
+Widget-byte comparison, method-name inspection and inferred dependency effects
+are forbidden. Each operation documents its exact equality and effect.
+
+**INV-407-PROPERTY-QUIET.** An equal effective value returns Ok(false) without
+calling the replacement setter, replacing retained storage, allocating a
+replacement for ordinary borrowed text, changing interaction or editor state,
+or reporting invalidation. It preserves any pre-existing dirtiness; equality
+must not clear work belonging to another operation. Input conversions supplied
+by a caller retain their own ordinary Rust costs and behavior.
+
+**INV-407-PROPERTY-EFFECT.** A changed effective value uses the existing
+property owner's replacement path and reports only its declared necessary
+local or inherited effect through the existing collector. Intrinsic text
+measurement dependencies require local layout including paint and ordinary
+upward geometry invalidation. A known paint-only value change must not dirty
+layout. No operation requests a frame, runs layout or paint, changes topology,
+or dirties unrelated fragments.
+
+**INV-407-PROPERTY-RESULT.** The public operation returns
+Result<bool, WidgetAccessError>: false means its declared effective property
+was already installed; true means it installed the changed property and
+reported its declared effect. Neither result certifies presentation, resource
+readiness or application request relevance. No transaction, rollback, retry or
+multi-widget atomicity is added.
+
+**INV-407-PROPERTY-OWNER.** Programmatic projection does not fabricate input,
+emit user-edit/action callbacks, commit a draft, bind application data, or
+acquire focus, capture, availability, frame or editor-session authority.
+Protected composite children still require their existing owning context.
+Existing ordinary legacy setters retain their compatibility and semantics;
+update_widget remains available for operations whose effects the caller owns.
+
+The existing Label, TextField and ImageView projections retain sections 13,
+14 and HAL416 respectively. In particular, ImageView keeps its resource and
+intrinsic-size effect classification. This common contract does not replace
+those operation-specific decisions or retroactively qualify implementation.
+
+Applications may use their own existing revision domains to avoid pure
+preparation work. Such caching belongs to the actual data/view owner and must
+not treat an attempted or refused projection as successful, reuse a cache for
+a different concrete mount, merge independent revision domains, or substitute
+a hash for exact property equality. No framework RevisionGate or global
+application revision follows from this contract.
+
+## 16. Checked compact-readout content and determinate progress - 2026-12-25
+
+**Status: Binding, additive operations.** These operations extend section 15
+to the existing HAL350 compact readouts and HAL211 determinate ProgressBar.
+They are ordinary public WidgetTree methods:
+
+~~~rust
+pub fn set_status_badge_text<'a>(
+    &mut self,
+    handle: &WidgetHandle<StatusBadge>,
+    text: impl Into<Cow<'a, str>>,
+) -> Result<bool, WidgetAccessError>;
+
+pub fn set_readout_label<'a>(
+    &mut self,
+    handle: &WidgetHandle<LabelValueReadout>,
+    label: impl Into<Cow<'a, str>>,
+) -> Result<bool, WidgetAccessError>;
+
+pub fn set_readout_value<'a>(
+    &mut self,
+    handle: &WidgetHandle<LabelValueReadout>,
+    value: impl Into<Cow<'a, str>>,
+) -> Result<bool, WidgetAccessError>;
+
+pub fn set_progress_value(
+    &mut self,
+    handle: &WidgetHandle<ProgressBar>,
+    value: f32,
+) -> Result<bool, WidgetAccessError>;
+~~~
+
+The types are the existing widgets::readout::{StatusBadge,
+LabelValueReadout}, widgets::progress_bar::ProgressBar and
+std::borrow::Cow. No replacement widget type or new public trait is required.
+
+| Operation | Effective comparison after admission | Changed-value effect |
+| --- | --- | --- |
+| set_status_badge_text | Exact UTF-8 bytes against StatusBadge::text() | Local layout and its existing paint/upward dependencies |
+| set_readout_label | Exact UTF-8 bytes against LabelValueReadout::label() | Local layout and its existing paint/upward dependencies |
+| set_readout_value | Exact UTF-8 bytes against LabelValueReadout::value() | Local layout and its existing paint/upward dependencies |
+| set_progress_value | Existing ProgressBar clamp to 0.0..=1.0, followed by f32 == against the stored value | Local paint only |
+
+Text conversion occurs once after access admission. For ordinary borrowed
+input, obtain owned text only after observing changed bytes. For an owned
+String, move its buffer into the existing setter on change without a second
+copy. Changed text invokes the corresponding ordinary setter once; preserve
+its existing local bookkeeping. LabelValueReadout retains its present label
+region even for an empty label. No string formatting, parsing, trimming,
+status inference, severity change or appearance change is introduced.
+
+Progress normalization and replacement belong to ProgressBar. Its checked
+projection and ordinary construction/setter paths share the existing clamp
+policy in that owner. WidgetTree must not maintain a second clamp rule.
+An out-of-range request whose clamped value is already stored is a no-op.
+Numeric equality treats signed zeros as equal. This addition introduces no
+finiteness validator or altered legacy NaN behavior: f32 == remains false
+for NaN, so a NaN request is not an equal-value no-op. No additional guarantee
+about rendering nonfinite values is made. Value projection changes neither
+the optional label nor the chosen Track, Bar, Pill or Radial presentation,
+and owns no timing, smoothing, task or completion semantics.
+
+Qualification must establish the common admission/no-op contract and these
+different geometry effects through existing owner-local fixtures. Equal text
+preserves retained buffers; changed text becomes visible in the ordinary next
+scene with correct geometry dependencies. Changed determinate progress changes
+its retained paint while preserving completed layout and clean sibling local
+fragments; equality after clamp remains quiescent. Old handles must refuse
+after removal/replacement even when the new occupant has identical content,
+and a deliberately captured successor must accept its first projection.
+A public external consumer must use the operations without private access,
+caller-written downcasts or manual invalidation. Existing TODO and Showcase
+consumers use the new checked operations at their original lawful boundaries,
+without acquiring application-specific framework behavior. Source, retained
+scene and consumer proof are separate from physical presentation acceptance.

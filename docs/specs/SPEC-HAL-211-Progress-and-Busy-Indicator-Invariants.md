@@ -292,3 +292,20 @@ Those are layered concerns.
 - Visual motion is never semantic
 
 This SPEC locks them as **honest observers**, not actors.
+
+## 4. Checked determinate value projection - 2026-12-25
+
+**Status: Binding, additive integration.**
+[HAL407 sections 15-16](SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md)
+specify WidgetTree::set_progress_value for an ordinary mounted ProgressBar.
+It validates the exact target before accessing the property, compares the
+effective value under ProgressBar's existing clamp/equality policy, and
+reports local paint only when that value changes. Equivalent clamped requests
+preserve completed layout and retained paint. Ordinary construction and
+set_value retain their existing behavior.
+
+This operation changes neither task/progress authority nor frame admission.
+It adds no callback, binding, timing, smoothing, completion inference or
+implicit busy/determinate transition. Optional label, geometry and display
+style remain unchanged; BusyIndicator gains no value setter. Retained
+paint-only, no-op and mount-lifetime proof is required under HAL407.

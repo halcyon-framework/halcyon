@@ -106,3 +106,22 @@ Verify real 24 logical px TODO rows and readouts, actual four visible values (in
 ## 10. Common control baseline correction — 2026-11-29
 
 JC observes that the current compact split readout text sits too low. The existing private compact implementation derives the shared baseline from run.height minus ascent and omits the canonical theme baseline correction. Apply HAL-092 §8A and HAL-092A, not a new optical law: use the actual admitted content-independent styled font metrics for each present text region at its configured size/weight (existing metrics_styled path), common ascent = maximum ascent and common descent = maximum descent; derive one shared baseline through compute_control_text_baseline_y over the common vertical content interval [outer.y + max(present region top paddings), outer.bottom() - max(present region bottom paddings)], applying the existing theme typography.baseline_offset exactly once in the canonical helper. Each actual drawn run receives text-top = common baseline minus that run's ascent, including ellipsis; preserve common baseline and individual horizontal allocation. Do not substitute line height or run.height, current glyph-ink union, per-caption/number correction, new platform correction or magic offset. Icons retain their independent content-rect centering. Preserve the existing 24px default split height, typography hierarchy, explicit custom metrics and ordinary constrained clipping behavior; correct natural size only where required by actual configured metrics and existing geometry rules. The same canonical shared machinery applies to a single-region badge. Verify actual Light/Dark native and WASM text, common baseline with labels containing descenders and changing values (including digit count changes), finite constrained bounds, custom metrics, current platform/theme offset and stable baseline under content-only change at unchanged font configuration. Do not change global typography or older readout families. If existing canonical correction still yields visible misalignment, report the measured residual; no invented optical correction.
+
+## 11. Checked retained content projection - 2026-12-25
+
+**Status: Binding, additive integration.** The existing StatusBadge text and
+LabelValueReadout label/value content can be projected through the checked
+WidgetTree operations specified in
+[HAL407 sections 15-16](SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md).
+They reuse the existing ordinary setters, concrete mount admission and
+retained invalidation. Equal UTF-8 content preserves storage and state; changed
+content reports local layout because intrinsic text measurement may change.
+The compact readout remains one retained surface and one interaction owner.
+
+The application still supplies content, severity and selected state
+independently. These operations do not change appearance, metrics, icons,
+actions, activation, enabled state, label-region presence or baseline policy.
+They emit no action and introduce no data binding, observation or frame
+request. The existing ordinary setters and older dense readout families retain
+their prior contracts. Qualification belongs to HAL407's checked-operation
+proof and does not claim new visual acceptance of the existing palette.
