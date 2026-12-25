@@ -8,385 +8,487 @@ use crate::{
     platform::font_manager::FontWeight,
 };
 
-// ============================================================================
-// Canonical Theme System
-// Single source of truth for ALL spacing, radii, typography, colors, density.
-// ============================================================================
-//
-// GEOMETRY-AUDIT-STATUS: CLOSED
-// All framework geometry values are either:
-//   - theme-authoritative (defined in Theme structs)
-//   - runtime-synced from theme (cached in layout(), consumed elsewhere)
-//   - explicitly invariant (documented with INV-* comments)
-// Demo/test widgets are exempt (see widgets/list/demo.rs).
-// Future geometry changes require SPEC process.
-//
-// ============================================================================
+// Density recipes supply configured logical dimensions to the existing
+// widget layout owners.
 
-/// Density mode drives all geometry calculations.
+/// Explicit preset for density-dependent geometry.
 ///
-/// # EnterpriseGrid Anchor
-///
-/// `Compact` is the **canonical EnterpriseGrid mode** — the visual calibration
-/// anchor for Halcyon. Other modes are defined relative to it, not independently.
-///
-/// EnterpriseGrid is optimized for:
-/// - Dense grids and data tables
-/// - Trading terminals
-/// - IDE / professional desktop software
-///
-/// It is explicitly **not** a touch mode and **not** web-comfort spacing.
-///
-/// # Mode Invariants
-///
-/// Each mode locks a closed set of parameters:
-/// - control_height
-/// - font_size
-/// - line_height
-/// - padding_x / padding_y
-/// - radius
-/// - baseline_offset
-///
-/// **Changing any parameter without switching modes is architecturally invalid.**
-/// Widgets MUST NOT override individual geometry values — they consume the
-/// resolved mode as a whole.
+/// [`GeometrySpec::for_density`] combines this choice with the supplied
+/// [`TypographySpec::line_height`]. [`Regular`](Self::Regular) is the default.
+/// Density selection and UI scale have separate owners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DensityMode {
-    /// EnterpriseGrid anchor: 24px controls, 13px text, 2px radius.
-    /// Maximum density for power users and data-heavy layouts.
+    /// Dense preset with vertical control padding of 2 logical units and a nominal
+    /// height of 24 at the default line height.
     Compact,
-    /// Balanced desktop: 28px controls, 13px text, 2px radius.
-    /// General-purpose desktop use.
+
+    /// Default preset with vertical control padding of 4 logical units and a nominal
+    /// height of 28 at the default line height.
     #[default]
     Regular,
-    /// Relaxed spacing: 32px controls.
-    /// Accessibility-friendly, touch-compatible.
+
+    /// Roomier preset with vertical control padding of 6 logical units and a nominal
+    /// height of 32 at the default line height.
     Comfortable,
-    /// JC-authorized 30px trial (SPEC-HAL-091A).
+
+    /// Explicit experimental preset with vertical control padding of 5 logical units
+    /// and a nominal height of 30 at the default line height.
     Intermediate30,
 }
 
-// ============================================================================
-// GeometrySpec: Per-widget geometry values driven by density
-// ============================================================================
-
-/// TextField geometry values
+/// Raw TextField geometry inputs in logical layout units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextFieldGeometry {
-    pub height:       f32,
-    pub padding_x:    f32,
-    pub padding_y:    f32,
-    pub radius:       f32,
-    pub icon_size:    f32,
+    /// Nominal field height.
+    pub height: f32,
+
+    /// Horizontal content padding on each side.
+    pub padding_x: f32,
+
+    /// Vertical content padding on each side.
+    pub padding_y: f32,
+
+    /// Corner radius of the field.
+    pub radius: f32,
+
+    /// Nominal extent of an input icon.
+    pub icon_size: f32,
+
+    /// Configured minimum hit extent used by the consuming field.
     pub min_hit_size: f32,
 }
 
-/// Button geometry values
+/// Raw Button geometry inputs in logical layout units.
+///
+/// The consuming Button retains its explicit instance configuration and layout
+/// precedence.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ButtonGeometry {
-    pub height:    f32,
+    /// Nominal control height.
+    pub height: f32,
+
+    /// Horizontal content padding on each side.
     pub padding_x: f32,
+
+    /// Vertical content padding on each side.
     pub padding_y: f32,
-    pub radius:    f32,
+
+    /// Corner radius supplied to the Button appearance.
+    pub radius: f32,
 }
 
-/// Checkbox geometry values
+/// Raw indicator, checkmark and label geometry for Checkbox.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CheckboxGeometry {
-    pub size:                 f32,
-    pub radius:               f32,
-    pub border_thickness:     f32,
+    /// Nominal width and height of the indicator.
+    pub size: f32,
+
+    /// Indicator corner radius.
+    pub radius: f32,
+
+    /// Width of the indicator border.
+    pub border_thickness: f32,
+
+    /// Width of the focus ring stroke.
     pub focus_ring_thickness: f32,
-    pub focus_ring_padding:   f32,
-    pub checkmark_inset:      f32,
-    pub checkmark_thickness:  f32,
-    pub checkmark_leg_ratio:  f32,
-    /// SPEC-HAL-208: Horizontal gap between indicator and label text.
-    /// Used by Checkbox and RadioButton when labels are present.
-    pub label_gap:            f32,
+
+    /// Spacing between the indicator and its focus ring.
+    pub focus_ring_padding: f32,
+
+    /// Inset of the checkmark within the indicator.
+    pub checkmark_inset: f32,
+
+    /// Width of the checkmark stroke.
+    pub checkmark_thickness: f32,
+
+    /// Horizontal fraction of the checkmark span used to locate its lower joint.
+    pub checkmark_leg_ratio: f32,
+
+    /// Horizontal gap from the indicator to a Checkbox or RadioButton label.
+    pub label_gap: f32,
 }
 
-/// Icon geometry values
+/// Raw nominal icon extents in logical layout units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IconGeometry {
-    pub size_small:   f32,
+    /// Small icon extent.
+    pub size_small: f32,
+
+    /// Regular icon extent.
     pub size_regular: f32,
-    pub size_large:   f32,
+
+    /// Large icon extent.
+    pub size_large: f32,
 }
 
-/// Palette (command palette, action palette) geometry values
+/// Raw preferred extents for command and action palettes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PaletteGeometry {
-    pub width:  f32,
+    /// Preferred palette width in logical units.
+    pub width: f32,
+
+    /// Preferred palette height in logical units.
     pub height: f32,
 }
 
-/// TextArea geometry values
+/// Raw TextArea sizing input in logical layout units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextAreaGeometry {
+    /// Configured minimum height.
     pub min_height: f32,
 }
 
-/// ComboBox geometry values
+/// Raw ComboBox affordance and corner geometry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ComboBoxGeometry {
+    /// Width reserved for the dropdown affordance.
     pub affordance_width: f32,
-    pub radius:           f32,
+
+    /// Corner radius of the trigger field.
+    pub radius: f32,
 }
 
-/// Switch / Toggle geometry values (SPEC-HAL-209)
+/// Raw Switch track, thumb and label dimensions in logical units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwitchGeometry {
-    pub track_width:      f32,
-    pub track_height:     f32,
-    pub thumb_diameter:   f32,
-    pub thumb_inset:      f32,
+    /// Nominal track width.
+    pub track_width: f32,
+
+    /// Nominal track height.
+    pub track_height: f32,
+
+    /// Diameter of the moving thumb.
+    pub thumb_diameter: f32,
+
+    /// Thumb inset within the track.
+    pub thumb_inset: f32,
+
+    /// Width of the track border.
     pub border_thickness: f32,
-    /// SPEC-HAL-208: Horizontal gap between track and label text.
-    pub label_gap:        f32,
+
+    /// Horizontal gap between the track and its label.
+    pub label_gap: f32,
 }
 
-/// Slider geometry values (SPEC-HAL-210)
+/// Raw Slider track, thumb and value-label geometry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SliderGeometry {
-    pub track_length:     f32,
-    pub track_thickness:  f32,
-    pub thumb_diameter:   f32,
+    /// Nominal track length.
+    pub track_length: f32,
+
+    /// Thickness of the track.
+    pub track_thickness: f32,
+
+    /// Diameter of the thumb.
+    pub thumb_diameter: f32,
+
+    /// Border stroke width.
     pub border_thickness: f32,
-    /// Horizontal gap between slider and value label text.
-    pub label_gap:        f32,
+
+    /// Horizontal gap between the slider and its value label.
+    pub label_gap: f32,
 }
 
-/// ProgressBar geometry values (SPEC-HAL-211)
+/// Raw ProgressBar track and label geometry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProgressBarGeometry {
-    pub track_length:     f32,
-    pub track_thickness:  f32,
+    /// Nominal track length.
+    pub track_length: f32,
+
+    /// Thickness of the track.
+    pub track_thickness: f32,
+
+    /// Width of the track border.
     pub border_thickness: f32,
-    pub radius:           f32,
-    /// Horizontal gap between track and label text.
-    pub label_gap:        f32,
+
+    /// Track corner radius.
+    pub radius: f32,
+
+    /// Horizontal gap between the track and its label.
+    pub label_gap: f32,
 }
 
-/// BusyIndicator geometry values (SPEC-HAL-211)
+/// Raw BusyIndicator track geometry and indicator fraction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BusyIndicatorGeometry {
-    pub track_length:     f32,
-    pub track_thickness:  f32,
+    /// Nominal track length.
+    pub track_length: f32,
+
+    /// Thickness of the track.
+    pub track_thickness: f32,
+
+    /// Width of the track border.
     pub border_thickness: f32,
-    pub radius:           f32,
-    /// Fraction of track_length occupied by the sliding indicator (0.0..1.0).
-    pub indicator_ratio:  f32,
-    /// Horizontal gap between track and label text.
-    pub label_gap:        f32,
+
+    /// Track corner radius.
+    pub radius: f32,
+
+    /// Fraction of the track length occupied by the sliding indicator.
+    /// This field stores the supplied value without range validation.
+    pub indicator_ratio: f32,
+
+    /// Horizontal gap between the track and its label.
+    pub label_gap: f32,
 }
 
-/// SpinBox geometry values (SPEC-HAL-212)
+/// Raw SpinBox value-region, step-button and label geometry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpinBoxGeometry {
-    pub height:           f32,
-    pub value_width:      f32,
-    pub button_width:     f32,
+    /// Nominal control height.
+    pub height: f32,
+
+    /// Width of the numeric value region.
+    pub value_width: f32,
+
+    /// Width of a step-button compartment.
+    pub button_width: f32,
+
+    /// Width of the control border.
     pub border_thickness: f32,
-    pub radius:           f32,
-    /// Horizontal gap between control and label text.
-    pub label_gap:        f32,
+
+    /// Control corner radius.
+    pub radius: f32,
+
+    /// Horizontal gap between the control and its label.
+    pub label_gap: f32,
 }
 
-/// Divider geometry values (SPEC-HAL-213)
+/// Raw Divider stroke geometry in logical units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DividerGeometry {
+    /// Divider stroke width.
     pub thickness: f32,
 }
 
+/// Raw dimensions for the color picker, popup and trigger swatch.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorPickerGeometry {
-    /// Width of the SV (saturation/value) square.
-    pub sv_size:          f32,
+    /// Side length of the saturation/value square.
+    pub sv_size: f32,
+
     /// Height of the hue strip.
     pub hue_strip_height: f32,
-    /// Gap between SV square and hue strip.
-    pub strip_gap:        f32,
-    /// Width of the hex input field inside the picker.
-    pub hex_field_width:  f32,
-    /// Height of the trigger swatch rect (in ColorPickerField).
-    pub swatch_height:    f32,
-    /// Width of the trigger swatch rect.
-    pub swatch_width:     f32,
-    /// Corner radius for the SV square and hue strip.
-    pub radius:           f32,
+
+    /// Gap between the saturation/value square and hue strip.
+    pub strip_gap: f32,
+
+    /// Width of the hexadecimal input field inside the picker.
+    pub hex_field_width: f32,
+
+    /// Height of the ColorPickerField trigger swatch.
+    pub swatch_height: f32,
+
+    /// Width of the trigger swatch.
+    pub swatch_width: f32,
+
+    /// Corner radius for the saturation/value square and hue strip.
+    pub radius: f32,
+
     /// Corner radius for the trigger swatch.
-    pub swatch_radius:    f32,
-    /// Padding inside the popup around picker contents.
-    pub popup_padding:    f32,
+    pub swatch_radius: f32,
+
+    /// Padding around the picker contents inside the popup.
+    pub popup_padding: f32,
 }
 
-/// SegmentedControl geometry values (SPEC-HAL-274)
+/// Raw SegmentedControl sizing and separator geometry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SegmentedControlGeometry {
-    /// Height of the control.
-    pub height:            f32,
-    /// Minimum segment width (content may expand it).
+    /// Nominal control height.
+    pub height: f32,
+
+    /// Minimum segment width before accommodating wider content.
     pub min_segment_width: f32,
+
     /// Horizontal padding inside each segment.
-    pub padding_x:         f32,
-    /// Corner radius for the outer bar.
-    pub radius:            f32,
-    /// Width of separator lines between segments.
-    pub separator_width:   f32,
+    pub padding_x: f32,
+
+    /// Corner radius of the outer bar.
+    pub radius: f32,
+
+    /// Width of the separators between segments.
+    pub separator_width: f32,
 }
 
-/// TimePicker geometry values (SPEC-HAL-273)
+/// Raw geometry for the time columns, trigger and popup.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimePickerGeometry {
-    /// Width of each time column (hour, minute).
-    pub column_width:    f32,
-    /// Height of each column (visible row count * row height).
-    pub column_height:   f32,
-    /// Width of AM/PM toggle column.
-    pub ampm_width:      f32,
-    /// Width of colon separator.
+    /// Width of each hour or minute column.
+    pub column_width: f32,
+
+    /// Height offered to each time column.
+    pub column_height: f32,
+
+    /// Width of the AM/PM column.
+    pub ampm_width: f32,
+
+    /// Width reserved for the colon separator.
     pub separator_width: f32,
-    /// Corner radius for the picker background.
-    pub radius:          f32,
-    /// Trigger field height.
-    pub field_height:    f32,
-    /// Horizontal padding inside trigger field.
+
+    /// Corner radius of the picker background.
+    pub radius: f32,
+
+    /// Height of the trigger field.
+    pub field_height: f32,
+
+    /// Horizontal padding inside the trigger field.
     pub field_padding_x: f32,
-    /// Padding inside popup around the picker.
-    pub popup_padding:   f32,
+
+    /// Padding around the picker inside its popup.
+    pub popup_padding: f32,
 }
 
-/// SPEC-HAL-278: Bar-style track widget geometry.
+/// Raw bar and edge-handle dimensions for TrackBar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackBarGeometry {
-    /// Height of the bar (vertical extent).
-    pub bar_height:          f32,
-    /// Width of the edge handle hit zone (logical pixels).
-    pub handle_hit_width:    f32,
-    /// Visual handle indicator width (the visible grab line).
+    /// Vertical extent of the bar.
+    pub bar_height: f32,
+
+    /// Logical width of the edge handle's hit zone.
+    pub handle_hit_width: f32,
+
+    /// Width of the visible grab indicator.
     pub handle_visual_width: f32,
-    /// Corner radius for the bar.
-    pub radius:              f32,
+
+    /// Corner radius of the bar.
+    pub radius: f32,
 }
 
-/// SPEC-HAL-276: TagInput widget geometry.
+/// Raw TagInput chip, popup-indicator and field geometry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TagInputGeometry {
-    pub chip_height:            f32,
-    pub chip_padding_x:         f32,
-    pub chip_gap:               f32,
-    pub chip_radius:            f32,
-    pub chip_close_size:        f32,
-    pub checkbox_size:          f32,
-    pub checkbox_gap:           f32,
+    /// Nominal height of a value chip.
+    pub chip_height: f32,
+
+    /// Horizontal padding inside a chip.
+    pub chip_padding_x: f32,
+
+    /// Spacing between chips.
+    pub chip_gap: f32,
+
+    /// Corner radius of a chip.
+    pub chip_radius: f32,
+
+    /// Nominal extent of the chip close mark.
+    pub chip_close_size: f32,
+
+    /// Extent of a popup item's selection indicator.
+    pub checkbox_size: f32,
+
+    /// Gap between the popup selection indicator and item text.
+    pub checkbox_gap: f32,
+
+    /// Maximum visible item-row count configured for the popup.
     pub popup_max_visible_rows: usize,
-    pub radius:                 f32,
+
+    /// Corner radius of the input field.
+    pub radius: f32,
 }
 
-/// Master geometry specification holding all widget geometries
+/// Configured geometry inputs for the framework's ordinary widgets.
+///
+/// Dimensions are raw logical layout values. [`Self::for_density`] supplies the
+/// four current presets. Consumers retain constraint handling, explicit instance
+/// precedence and the existing layout and invalidation responsibilities.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GeometrySpec {
-    pub text_field:        TextFieldGeometry,
-    pub button:            ButtonGeometry,
-    pub checkbox:          CheckboxGeometry,
-    pub icon:              IconGeometry,
-    pub palette:           PaletteGeometry,
-    pub text_area:         TextAreaGeometry,
-    pub combo_box:         ComboBoxGeometry,
-    pub switch:            SwitchGeometry,
-    pub slider:            SliderGeometry,
-    pub progress_bar:      ProgressBarGeometry,
-    pub busy_indicator:    BusyIndicatorGeometry,
-    pub spin_box:          SpinBoxGeometry,
-    pub divider:           DividerGeometry,
-    pub color_picker:      ColorPickerGeometry,
+    /// TextField sizing, padding and icon inputs.
+    pub text_field: TextFieldGeometry,
+
+    /// Button sizing, padding and corner inputs.
+    pub button: ButtonGeometry,
+
+    /// Checkbox indicator, mark and label inputs.
+    pub checkbox: CheckboxGeometry,
+
+    /// Nominal small, regular and large icon extents.
+    pub icon: IconGeometry,
+
+    /// Preferred command and action palette extents.
+    pub palette: PaletteGeometry,
+
+    /// TextArea minimum sizing input.
+    pub text_area: TextAreaGeometry,
+
+    /// ComboBox trigger affordance and corner inputs.
+    pub combo_box: ComboBoxGeometry,
+
+    /// Switch track, thumb and label inputs.
+    pub switch: SwitchGeometry,
+
+    /// Slider track, thumb and value-label inputs.
+    pub slider: SliderGeometry,
+
+    /// ProgressBar track and label inputs.
+    pub progress_bar: ProgressBarGeometry,
+
+    /// BusyIndicator track and moving-segment inputs.
+    pub busy_indicator: BusyIndicatorGeometry,
+
+    /// SpinBox value region, step compartments and label inputs.
+    pub spin_box: SpinBoxGeometry,
+
+    /// Divider stroke input.
+    pub divider: DividerGeometry,
+
+    /// Color picker content, popup and swatch inputs.
+    pub color_picker: ColorPickerGeometry,
+
+    /// SegmentedControl sizing and separator inputs.
     pub segmented_control: SegmentedControlGeometry,
-    pub time_picker:       TimePickerGeometry,
-    pub tag_input:         TagInputGeometry,
-    pub track_bar:         TrackBarGeometry,
-    // =========================================================================
-    // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
-    // =========================================================================
-    //
-    // `root_inset` is a CONTENT PADDING token, NOT a layout offset.
-    //
-    // OWNERSHIP:
-    //   - SOLE CONSUMER: ScrollArea (consumes in layout to inset content)
-    //   - FORBIDDEN: ScreenHost, widgets, demos, any container/layout widget
-    //
-    // SEMANTICS:
-    //   - Content is positioned at (root_inset, root_inset) inside ScrollArea
-    //   - Scrollbars use container rect (full allocation), unaffected by inset
-    //   - Window edges, container allocation, layout constraints NEVER see inset
-    //
-    // NON-SCROLLAREA ROOT CONTENT:
-    //   - If root widget is NOT a ScrollArea (e.g., Flex, Label), NO inset is applied
-    //   - This is intentional: root_inset only affects scrollable content areas
-    //   - Screens with non-scrollable root content render edge-to-edge
-    //   - Do NOT add fallback padding or special-case handling
-    //
-    // ANTI-PATTERNS (FORBIDDEN):
-    //   - ScreenHost applying inset to constraints or child positioning
-    //   - Widgets reading root_inset to self-inset
-    //   - Multiple consumers applying inset (double-inset bug)
-    //   - Using root_inset as container margin
-    //   - Adding fallback inset for non-ScrollArea roots
-    //
-    // GUARD: ScreenHost has a debug_assert preventing root_inset access.
-    // Future attempts to consume root_inset outside ScrollArea must be reviewed.
-    //
-    // See: INV-ROOT-INSET-CONTENT, INV-SCREENHOST-NO-INSET
-    // =========================================================================
-    /// Root content inset — CONTENT PADDING consumed only by ScrollArea.
-    /// Density-scoped: tighter in Compact, roomier in Comfortable.
-    /// See INV-ROOT-INSET-CONTRACT above for ownership rules.
-    pub root_inset:        f32,
+
+    /// Time columns, trigger and popup inputs.
+    pub time_picker: TimePickerGeometry,
+
+    /// TagInput chip, popup-indicator and field inputs.
+    pub tag_input: TagInputGeometry,
+
+    /// TrackBar bar and edge-handle inputs.
+    pub track_bar: TrackBarGeometry,
+
+    /// ScrollArea content padding under `INV-ROOT-INSET-CONTRACT`.
+    ///
+    /// Scrollbars retain the full container rectangle. Other roots and containers
+    /// keep their ordinary allocation and padding without applying this token.
+    pub root_inset: f32,
 }
 
 impl GeometrySpec {
-    /// Factory method: create geometry spec for a given density mode and typography.
+    /// Construct the preset geometry from the supplied line-height value.
     ///
-    /// # Control Height Contract (SPEC-HAL-092)
-    ///
-    /// Control heights are DERIVED from typography, not hardcoded:
+    /// TextField height and minimum hit size, Button height, SpinBox height and
+    /// ColorPicker swatch height use each preset's vertical padding in this formula.
     /// ```text
     /// control_height = ceil(line_height + 2 * padding_y)
     /// ```
     ///
-    /// This guarantees the invariant:
+    /// With the default line height of 20, the current nominal values are
+    ///
+    /// | Preset | Vertical padding | Derived height |
+    /// | --- | ---: | ---: |
+    /// | Compact | 2 | 24 |
+    /// | Regular | 4 | 28 |
+    /// | Comfortable | 6 | 32 |
+    /// | Intermediate30 | 5 | 30 |
+    ///
+    /// Callers and consuming text owners must provide a line height and actual
+    /// control bounds that contain the shaped font metrics and padding.
     /// ```text
     /// control_height >= ascent + descent + 2 * padding_y
     /// ```
     ///
-    /// Without this contract, vertical centering is mathematically impossible.
+    /// This factory reads only [`TypographySpec::line_height`] and performs no font
+    /// measurement or input validation. The other recipe entries retain their fixed
+    /// values. Actual glyph placement uses the text owner's measured ascent and
+    /// descent. Theme publication and invalidation use their existing owners.
     pub fn for_density(d: DensityMode, typography: &TypographySpec) -> Self {
-        // Control height = line_height + vertical padding
-        // line_height already contains ascent + descent + line_gap
         let line_height = typography.line_height;
 
         match d {
-            // =================================================================
-            // ENTERPRISEGRID MODE (Compact)
-            // =================================================================
-            // Canonical dense desktop density. All values are LOCKED as a set.
-            // Do NOT tune individual parameters — switch modes instead.
-            //
-            // Derived: control_height = ceil(line_height + 2×padding_y)
-            //        = ceil(20 + 4) = 24px
-            //
-            // This mode is optimized for:
-            //   - Dense grids and data tables
-            //   - Trading terminals
-            //   - IDE / professional desktop software
-            // This is NOT a touch mode. This is NOT web-comfort spacing.
-            // =================================================================
             DensityMode::Compact => {
-                // SPEC-HAL-093 v3: Was 4.0. Produces 24px control height
-                // (professional desktop density — VS Properties / classic
-                // desktop).
                 let padding_y = 2.0;
                 let control_height = (line_height + 2.0 * padding_y).ceil();
+
                 Self {
                     text_field:        TextFieldGeometry {
                         height: control_height,
@@ -397,8 +499,8 @@ impl GeometrySpec {
                         min_hit_size: control_height,
                     },
                     button:            ButtonGeometry {
-                        height: control_height, // 28px — LOCKED (do not override)
-                        padding_x: 6.0,         // SPEC-HAL-094: P-S
+                        height: control_height,
+                        padding_x: 6.0, // SPEC-HAL-094: P-S
                         padding_y,
                         radius: 0.0, // SPEC-HAL-093 v3: R-0 for all controls
                     },
@@ -514,6 +616,7 @@ impl GeometrySpec {
             DensityMode::Regular => {
                 let padding_y = 4.0;
                 let control_height = (line_height + 2.0 * padding_y).ceil();
+
                 Self {
                     text_field:        TextFieldGeometry {
                         height: control_height,
@@ -641,6 +744,7 @@ impl GeometrySpec {
             DensityMode::Comfortable => {
                 let padding_y = 6.0;
                 let control_height = (line_height + 2.0 * padding_y).ceil();
+
                 Self {
                     text_field:        TextFieldGeometry {
                         height: control_height,
@@ -768,6 +872,7 @@ impl GeometrySpec {
             DensityMode::Intermediate30 => {
                 let padding_y = 5.0;
                 let control_height = (line_height + 2.0 * padding_y).ceil();
+
                 Self {
                     text_field:        TextFieldGeometry {
                         height: control_height,
@@ -896,41 +1001,57 @@ impl GeometrySpec {
     }
 }
 
-// ============================================================================
-// TypographySpec: Font sizes, line heights, baseline offsets
-// ============================================================================
-
-/// Typography specification
+/// Raw typography and editing-paint inputs supplied by a Theme.
+///
+/// Font measurement, shaping, bounded text placement, caret and selection geometry
+/// remain with their existing consumers. Fields store their configured values
+/// without validation here.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypographySpec {
-    pub font_size:                  f32,
-    /// Editable values; captions and surrounding labels keep `font_size`.
-    pub input_font_size:            f32,
-    pub line_height:                f32,
-    pub baseline_offset:            f32,
-    pub placeholder_opacity:        f32,
-    pub caret_thickness:            f32,
-    /// Margin around caret for scroll visibility (keeps caret from edge)
-    pub caret_margin:               f32,
-    /// Selection rectangle Y offset from text baseline (visual alignment tweak)
-    pub selection_y_offset:         f32,
-    /// Width of selection indicator for empty lines (visual minimum)
+    /// Default size for ordinary text and surrounding captions.
+    pub font_size: f32,
+
+    /// Size for editable values. Surrounding captions use [`Self::font_size`].
+    pub input_font_size: f32,
+
+    /// Configured line-box height used for spacing and nominal control sizing.
+    /// Bounded controls place glyphs using measured font metrics.
+    pub line_height: f32,
+
+    /// Signed logical offset for metric-based control text placement, positive downward.
+    ///
+    /// Defaults to `0.0` on wasm32 and `-1.0` on native targets. Editable consumers
+    /// keep caret and selection paint on their existing shared placement anchor.
+    /// The renderer's raster-only optical adjustment has separate ownership.
+    pub baseline_offset: f32,
+
+    /// Configured alpha for placeholder text.
+    /// The stock editor recipe uses alpha `0.90` while this value and the muted text
+    /// color equal their stock defaults.
+    pub placeholder_opacity: f32,
+
+    /// Width of an editor caret in logical units.
+    pub caret_thickness: f32,
+
+    /// Visibility margin used to keep the caret away from a scroll viewport edge.
+    pub caret_margin: f32,
+
+    /// Vertical offset applied by the text-selection paint owner.
+    pub selection_y_offset: f32,
+
+    /// Visible selection width used for an empty line.
     pub empty_line_selection_width: f32,
-    /// Selection highlight alpha (text field/area selection overlay)
-    pub selection_alpha:            f32,
+
+    /// Alpha supplied for the text-selection highlight.
+    pub selection_alpha: f32,
 }
 
 impl Default for TypographySpec {
+    /// Return stock text sizes and editor-paint inputs.
+    ///
+    /// Ordinary text uses size 13, editable values use 14, and line height is 20.
+    /// The signed baseline offset is 0 on wasm32 and -1 on native targets.
     fn default() -> Self {
-        // =====================================================================
-        // ENTERPRISEGRID TYPOGRAPHY BASELINE (SPEC-HAL-092 + SPEC-HAL-092A)
-        // =====================================================================
-        // This is the canonical typography configuration for dense desktop UI.
-        // These values are LOCKED as a set — do not tune individually.
-        //
-        // Target: Trading terminals, IDE inspectors, data-heavy grids
-        // Anti-target: Touch UI, web comfort spacing
-        // =====================================================================
         Self {
             font_size:                  13.0, // T-M token (SPEC-HAL-092 §4)
             input_font_size:            14.0,
@@ -947,304 +1068,431 @@ impl Default for TypographySpec {
     }
 }
 
-// ============================================================================
-// ColorSpec: SPEC-HAL-096 Hierarchical Semantic Color Tokens
-// ============================================================================
-
-/// Surface colors — background layers per SPEC-HAL-096 Section 2
+/// Raw colors for the application chrome, canvas and layered surfaces.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceColors {
-    /// Window frame, title bar, toolbar backgrounds
-    pub chrome:  Color,
-    /// Main canvas background (root)
-    pub base0:   Color,
-    /// Text fields, lists, table cells, editable regions
+    /// Window frame, title bar and toolbar surface color.
+    pub chrome: Color,
+
+    /// Main application canvas color.
+    pub base0: Color,
+
+    /// Content surface color for inputs, lists and data regions.
     pub content: Color,
-    /// Sidebars, panels, inspectors
-    pub level1:  Color,
-    /// Hover states, selected rows, elevated surfaces
-    pub level2:  Color,
-    /// Dropdowns, popovers, tooltips, modal overlays
-    pub level3:  Color,
-    /// Elevated card / container surface — between base0 and content.
-    /// Subtle lift: perceptible against canvas, not white.
-    pub card:    Color,
+
+    /// Panel, sidebar and inspector surface color.
+    pub level1: Color,
+
+    /// Surface color available for hover, selection and elevation treatments.
+    pub level2: Color,
+
+    /// Floating popup, tooltip and overlay surface color.
+    pub level3: Color,
+
+    /// Elevated card or container surface color.
+    pub card: Color,
 }
 
-/// Text colors — typography per SPEC-HAL-096 Section 3.1
+/// Raw text colors grouped by semantic role.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextColors {
-    /// Body text, data, labels
-    pub primary:   Color,
-    /// Hints, metadata, descriptions
+    /// Primary text, data and label color.
+    pub primary: Color,
+
+    /// Secondary text, hints and metadata color.
     pub secondary: Color,
-    /// Disabled text, placeholders
-    pub muted:     Color,
-    /// Text on accent backgrounds
-    pub inverse:   Color,
+
+    /// Muted text and placeholder color.
+    pub muted: Color,
+
+    /// Text color intended for contrasting accent-backed content.
+    pub inverse: Color,
 }
 
-/// Icon colors — per SPEC-HAL-096 Section 3.2
+/// Raw icon colors grouped by presentation role.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IconColors {
-    /// Default icon color
-    pub primary:   Color,
-    /// De-emphasized icons
+    /// Default icon color.
+    pub primary: Color,
+
+    /// De-emphasized icon color.
     pub secondary: Color,
-    /// Disabled icons
-    pub muted:     Color,
-    /// Active/selected state icons
-    pub accent:    Color,
-    /// Folder icon base color (warm amber/orange)
-    pub folder:    Color,
-    /// File icon base color (cool steel blue)
-    pub file:      Color,
+
+    /// Muted icon color.
+    pub muted: Color,
+
+    /// Accent color for active or selected icons.
+    pub accent: Color,
+
+    /// Base color for folder icons.
+    pub folder: Color,
+
+    /// Base color for file icons.
+    pub file: Color,
 }
 
-/// Border colors — per SPEC-HAL-096 Section 3.3
+/// Raw perimeter, separator and sculpted-edge colors.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BorderColors {
-    /// Panel dividers, inactive separators
-    pub subtle:    Color,
-    /// Input fields, buttons, containers
-    pub default:   Color,
-    /// High-contrast borders, active containers
-    pub strong:    Color,
-    /// Keyboard focus indicator
-    pub focus:     Color,
-    /// SPEC-HAL-093 v3: Bright side of sculpted edge (lighter than surface)
+    /// Subtle separator or inactive perimeter color.
+    pub subtle: Color,
+
+    /// Default perimeter color.
+    pub default: Color,
+
+    /// Emphasized perimeter color.
+    pub strong: Color,
+
+    /// Color available to qualified focus-cue consumers.
+    pub focus: Color,
+
+    /// Light side of a sculpted edge.
     pub highlight: Color,
-    /// SPEC-HAL-093 v3: Dark side of sculpted edge (darker than surface)
-    pub shadow:    Color,
+
+    /// Dark side of a sculpted edge.
+    pub shadow: Color,
 }
 
-/// Accent colors — per SPEC-HAL-096 Section 3.4
+/// Raw accent colors for action and selection presentation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AccentColors {
-    /// Primary actions, active selections
-    pub primary:    Color,
-    /// Hover state on primary actions
-    pub hover:      Color,
-    /// Subtle selection backgrounds
-    pub muted:      Color,
-    /// Tinted surface for selected regions
+    /// Primary accent for actions and active selections.
+    pub primary: Color,
+
+    /// Accent for hovered primary actions.
+    pub hover: Color,
+
+    /// Muted accent value.
+    pub muted: Color,
+
+    /// Accent-tinted surface for selected regions.
     pub background: Color,
 }
 
-/// Semantic state colors — per SPEC-HAL-096 Section 3.5
+/// Raw colors for consumer-owned semantic state presentation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SemanticColors {
-    /// Confirmations, valid states
+    /// Color for success or valid-state presentation.
     pub success: Color,
-    /// Thresholds, caution
+
+    /// Color for caution or threshold presentation.
     pub warning: Color,
-    /// Failed states, invalid input
-    pub error:   Color,
-    /// Neutral information
-    pub info:    Color,
+
+    /// Color for errors and invalid-state presentation.
+    pub error: Color,
+
+    /// Color for informational presentation.
+    pub info: Color,
 }
 
-/// Scrollbar colors — per SPEC-HAL-096 Section 8
+/// Raw colors for scrollbar track and thumb presentation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollbarColors {
-    /// Scrollbar background
-    pub track:       Color,
-    /// Draggable thumb
-    pub thumb:       Color,
-    /// Thumb on hover
+    /// Scrollbar track color.
+    pub track: Color,
+
+    /// Resting thumb color.
+    pub thumb: Color,
+
+    /// Hovered thumb color.
     pub thumb_hover: Color,
 }
 
-/// Control colors — dedicated tokens for interactive controls (buttons, etc.)
-/// These provide proper contrast against surfaces without using accent colors.
+/// Raw face, perimeter and text colors for ordinary controls.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ControlColors {
-    /// Default control background (clearly visible against base0/level1)
-    pub background:         Color,
-    /// Hover state background (subtle lift)
-    pub background_hover:   Color,
-    /// Pressed state background (subtle press)
+    /// Resting control face color.
+    pub background: Color,
+
+    /// Hovered control face color.
+    pub background_hover: Color,
+
+    /// Pressed control face color.
     pub background_pressed: Color,
-    /// Control border (visible but quiet)
-    pub border:             Color,
-    /// Control border on hover
-    pub border_hover:       Color,
-    /// Control text (high-contrast neutral)
-    pub text:               Color,
+
+    /// Resting control perimeter color.
+    pub border: Color,
+
+    /// Hovered or pressed perimeter color.
+    pub border_hover: Color,
+
+    /// Control content color.
+    pub text: Color,
 }
 
-/// List widget colors — neutral grayscale for information-dense displays.
+/// Raw list, tree and property-row presentation colors.
 ///
-/// Lists are structural data views, not decorative UI. Selection is expressed
-/// by luminance/value contrast only — no accent hues, no brand colors.
+/// Band and data-row roles remain distinct. The stock selected-row palette includes
+/// blue accents, while focus overlays modulate the existing row or band surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ListColors {
-    /// Header and footer background (distinct from content rows). Used for
-    /// the top-level Section row archetype in PropertyEditor v2 per
-    /// SPEC-HAL-260A §14.3 pass 2.
-    pub header_background:     Color,
-    /// Sub-header background (subdued band, distinct from header). Used
-    /// for the nested SubSection row archetype in PropertyEditor v2 per
-    /// SPEC-HAL-260A §5.5.1 + §14.3 pass 2. Visually subordinate to
-    /// `header_background` but still clearly a band — sits between
-    /// Section prominence and row content.
-    pub subheader_background:  Color,
-    /// Translucent overlay painted on top of `header_background` /
-    /// `subheader_background` when the pointer hovers a band row.
-    /// Monochrome modulation (lighten in dark themes, darken in light),
-    /// distinct from the data-row `row_hover` which uses cell-level
-    /// solid replacement. Shared between Section and SubSection
-    /// archetypes (the difference is the base color underneath).
-    pub band_hover_overlay:    Color,
-    /// Translucent overlay painted on top of `header_background` /
-    /// `subheader_background` when the band row holds PE focus
-    /// (`PeFocus::Band` targets this row AND PE Outer has focus). More
-    /// pronounced than `band_hover_overlay`. Distinct from data-row
-    /// `row_selected` (blue) — bands use monochrome modulation so their
-    /// active state reads as "cursor on band" without conflating with
-    /// row selection (bands are non-selectable per §10.2).
-    pub band_focused_overlay:  Color,
-    /// Translucent overlay painted on top of `row_background`,
-    /// `row_background_alt`, or `row_selected[_inactive]` when a Data
-    /// row holds PE focus (`PeFocus::Cell` targets this row AND PE
-    /// Outer has focus). Monochrome modulation matching the band
-    /// pattern — gentler than `band_focused_overlay` because Data
-    /// rows already carry the per-cell focus border at LAYER_FOCUS as
-    /// the precise focus signal; this overlay is the supplementary
-    /// row-axis affordance for keyboard-navigation orientation.
-    pub row_focused_overlay:   Color,
-    /// Default row background (alternates with row_background_alt for zebra)
-    pub row_background:        Color,
-    /// Alternate row background for zebra striping (odd rows)
-    pub row_background_alt:    Color,
-    /// Hovered row background (weaker than selection)
-    pub row_hover:             Color,
-    /// Selected row background (value contrast, no hue)
-    pub row_selected:          Color,
-    /// Selected row when list is unfocused (subdued but visible)
+    /// Header, footer and PropertyEditor section-band background.
+    pub header_background: Color,
+
+    /// Background for nested PropertyEditor subsection bands.
+    pub subheader_background: Color,
+
+    /// Translucent overlay for a hovered section or subsection band.
+    pub band_hover_overlay: Color,
+
+    /// Translucent band overlay when the PropertyEditor owns focus on that band.
+    pub band_focused_overlay: Color,
+
+    /// Translucent row overlay supplementing a focused data cell's perimeter.
+    pub row_focused_overlay: Color,
+
+    /// Default data-row background.
+    pub row_background: Color,
+
+    /// Alternate background used for zebra striping.
+    pub row_background_alt: Color,
+
+    /// Hovered data-row background.
+    pub row_hover: Color,
+
+    /// Selected data-row background.
+    pub row_selected: Color,
+
+    /// Selected data-row background when its view lacks focus.
     pub row_selected_inactive: Color,
-    /// Default row text color
-    pub text:                  Color,
-    /// Text color on selected rows (may invert for contrast)
-    pub text_selected:         Color,
-    /// Left-edge indicator stripe for active selection (neutral grayscale)
-    pub selection_indicator:   Color,
-    /// Pinned column background tint (transparent overlay for visual distinction)
-    pub pinned_tint:           Color,
+
+    /// Default row text color.
+    pub text: Color,
+
+    /// Text color on selected rows.
+    pub text_selected: Color,
+
+    /// Edge indicator color for active selection.
+    pub selection_indicator: Color,
+
+    /// Transparent tint for pinned-column backgrounds.
+    pub pinned_tint: Color,
 }
 
-/// ComboBox input background colors — ambient state signaling.
-///
-/// Subtle background tints that communicate interaction state
-/// without text messages, icons, or intrusive indicators.
+/// Raw input tints for the ComboBox owner's projected state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ComboBoxInputColors {
-    /// Suggestions active or list item selected
+    /// Tint while suggestions are active or a listed item is selected.
     pub browsing: Color,
-    /// Custom (non-matching) value is valid
-    pub custom:   Color,
-    /// No matches exist and custom values not allowed
+
+    /// Tint for a non-empty query with no suggested items when custom input is allowed.
+    ///
+    /// Application acceptance and commitment remain with their existing owners.
+    pub custom: Color,
+
+    /// Tint when the query has no accepted match and custom values are unavailable.
     pub no_match: Color,
-    /// Async search pending — subtle neutral tint indicating "working"
-    pub loading:  Color,
+
+    /// Tint while an asynchronous search is pending.
+    pub loading: Color,
 }
 
+/// Raw default colors for Gauge track, fill and scale presentation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GaugeColors {
-    /// Track background (unfilled bar / arc).
-    pub track:      Color,
-    /// Default fill color when consumer doesn't specify.
-    pub fill:       Color,
-    /// Needle / pointer indicator color.
-    pub needle:     Color,
-    /// Tick mark color.
-    pub tick:       Color,
-    /// Tick label text color.
+    /// Color of the unfilled track or arc.
+    pub track: Color,
+
+    /// Default fill color when the consumer supplies no override.
+    pub fill: Color,
+
+    /// Needle or pointer color.
+    pub needle: Color,
+
+    /// Tick-mark color.
+    pub tick: Color,
+
+    /// Tick-label text color.
     pub tick_label: Color,
 }
 
-/// Plot-specific semantic colors.
+/// Raw colors for Plot-owned chrome and built-in series defaults.
 ///
-/// These tokens cover Plot-owned chrome and the default appearance of built-in
-/// series. Consumer-provided Plot schemes, series styles, and per-point colors
-/// remain authoritative.
+/// The consuming Plot retains its scheme, series-style and per-point color
+/// precedence.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlotColors {
-    pub background:                 Color,
-    pub grid:                       Color,
-    pub crosshair:                  Color,
-    pub synced_crosshair:           Color,
-    pub label_text:                 Color,
-    pub label_background:           Color,
-    pub info_title:                 Color,
-    pub info_data:                  Color,
-    pub info_label:                 Color,
-    pub crosshair_label_text:       Color,
+    /// Plot content background.
+    pub background: Color,
+
+    /// Grid-line color.
+    pub grid: Color,
+
+    /// Local crosshair color.
+    pub crosshair: Color,
+
+    /// Synchronized crosshair color.
+    pub synced_crosshair: Color,
+
+    /// Axis and plot-label text color.
+    pub label_text: Color,
+
+    /// Background behind plot labels.
+    pub label_background: Color,
+
+    /// Information-panel title color.
+    pub info_title: Color,
+
+    /// Information-panel data color.
+    pub info_data: Color,
+
+    /// Information-panel label color.
+    pub info_label: Color,
+
+    /// Crosshair readout text color.
+    pub crosshair_label_text: Color,
+
+    /// Crosshair readout background.
     pub crosshair_label_background: Color,
-    pub selection_fill:             Color,
-    pub selection_border:           Color,
-    pub box_selection_border:       Color,
-    pub tool:                       Color,
-    pub ghost_line:                 Color,
-    pub tool_overlay:               Color,
-    pub tool_guide:                 Color,
-    pub tool_horizontal_line:       Color,
-    pub tool_preview_fill:          Color,
-    pub tool_preview_border:        Color,
-    pub candle_up:                  Color,
-    pub candle_down:                Color,
-    pub bar:                        Color,
-    pub line:                       Color,
-    pub marker_fill:                Color,
-    pub marker_border:              Color,
-    pub area_fill:                  Color,
-    pub area_line:                  Color,
-    pub histogram_positive:         Color,
-    pub histogram_negative:         Color,
-    pub depth_bid:                  Color,
-    pub depth_ask:                  Color,
-    pub volume_bearish:             Color,
-    pub volume_neutral_bearish:     Color,
-    pub volume_neutral_bullish:     Color,
-    pub volume_bullish:             Color,
-    pub volume_scrim:               Color,
-    pub annotation_neutral:         Color,
-    pub annotation_line:            Color,
-    pub annotation_fill:            Color,
-    pub annotation_text:            Color,
-    pub info_up:                    Color,
-    pub info_down:                  Color,
+
+    /// Fill for the selected plot region.
+    pub selection_fill: Color,
+
+    /// Perimeter for the selected plot region.
+    pub selection_border: Color,
+
+    /// Perimeter for a box-selection preview.
+    pub box_selection_border: Color,
+
+    /// Default drawing-tool color.
+    pub tool: Color,
+
+    /// Color of a temporary ghost line.
+    pub ghost_line: Color,
+
+    /// Overlay color for drawing tools.
+    pub tool_overlay: Color,
+
+    /// Drawing-tool guide color.
+    pub tool_guide: Color,
+
+    /// Drawing-tool horizontal reference-line color.
+    pub tool_horizontal_line: Color,
+
+    /// Fill for a drawing-tool preview.
+    pub tool_preview_fill: Color,
+
+    /// Perimeter for a drawing-tool preview.
+    pub tool_preview_border: Color,
+
+    /// Rising-candle color.
+    pub candle_up: Color,
+
+    /// Falling-candle color.
+    pub candle_down: Color,
+
+    /// Default bar-series color.
+    pub bar: Color,
+
+    /// Default line-series color.
+    pub line: Color,
+
+    /// Marker fill color.
+    pub marker_fill: Color,
+
+    /// Marker perimeter color.
+    pub marker_border: Color,
+
+    /// Area-series fill color.
+    pub area_fill: Color,
+
+    /// Area-series line color.
+    pub area_line: Color,
+
+    /// Positive histogram color.
+    pub histogram_positive: Color,
+
+    /// Negative histogram color.
+    pub histogram_negative: Color,
+
+    /// Bid-side depth color.
+    pub depth_bid: Color,
+
+    /// Ask-side depth color.
+    pub depth_ask: Color,
+
+    /// Bearish volume color.
+    pub volume_bearish: Color,
+
+    /// Neutral-bearish volume color.
+    pub volume_neutral_bearish: Color,
+
+    /// Neutral-bullish volume color.
+    pub volume_neutral_bullish: Color,
+
+    /// Bullish volume color.
+    pub volume_bullish: Color,
+
+    /// Overlay color for the volume scrim.
+    pub volume_scrim: Color,
+
+    /// Neutral annotation color.
+    pub annotation_neutral: Color,
+
+    /// Annotation-line color.
+    pub annotation_line: Color,
+
+    /// Annotation fill color.
+    pub annotation_fill: Color,
+
+    /// Annotation text color.
+    pub annotation_text: Color,
+
+    /// Color of increasing values in the information panel.
+    pub info_up: Color,
+
+    /// Color of decreasing values in the information panel.
+    pub info_down: Color,
 }
 
-/// SPEC-HAL-096 compliant hierarchical color specification.
+/// Owned palette values grouped by surface, content and semantic role.
 ///
-/// Colors are organized by semantic role using plural-named groups:
-/// - **surfaces**: Background layers (chrome, base0, content, level1-3)
-/// - **typography**: Text colors (primary, secondary, muted, inverse)
-/// - **icons**: Iconography (primary, secondary, muted, accent)
-/// - **borders**: Outlines (subtle, default, strong, focus)
-/// - **accents**: Interactive highlights (primary, hover, muted, background)
-/// - **controls**: Interactive control surfaces (background, hover, pressed, border, text)
-/// - **semantic**: States (success, warning, error, info)
-/// - **scrollbars**: Scrollbar theming (track, thumb, thumb_hover)
+/// [`Self::light`] and [`Self::dark`] return the current stock palettes. Consumers
+/// select and combine these raw colors under their existing appearance contracts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorSpec {
-    pub surfaces:        SurfaceColors,
-    pub typography:      TextColors,
-    pub icons:           IconColors,
-    pub borders:         BorderColors,
-    pub accents:         AccentColors,
-    pub controls:        ControlColors,
-    pub list:            ListColors,
-    pub semantic:        SemanticColors,
-    pub scrollbars:      ScrollbarColors,
+    /// Chrome, canvas, content and layered-surface colors.
+    pub surfaces: SurfaceColors,
+
+    /// Text colors by role.
+    pub typography: TextColors,
+
+    /// Icon colors by role.
+    pub icons: IconColors,
+
+    /// Perimeter and sculpted-edge colors.
+    pub borders: BorderColors,
+
+    /// Action and selection accent colors.
+    pub accents: AccentColors,
+
+    /// Control face, perimeter and text colors.
+    pub controls: ControlColors,
+
+    /// List, tree and property-row colors.
+    pub list: ListColors,
+
+    /// Success, warning, error and information colors.
+    pub semantic: SemanticColors,
+
+    /// Scrollbar track and thumb colors.
+    pub scrollbars: ScrollbarColors,
+
+    /// ComboBox input-state tints.
     pub combo_box_input: ComboBoxInputColors,
-    pub gauge:           GaugeColors,
-    pub plot:            PlotColors,
+
+    /// Gauge default colors.
+    pub gauge: GaugeColors,
+
+    /// Plot chrome and series-default colors.
+    pub plot: PlotColors,
 }
 
 impl ColorSpec {
-    /// Dark theme color spec — Halcyon Dark (SPEC-HAL-096 Section 9)
+    /// Construct the complete current stock Dark palette.
+    ///
+    /// Values are returned as owned color records. Applying them to a live theme
+    /// uses the application's existing publication and invalidation path.
     pub fn dark() -> Self {
         // Achromatic desktop surfaces; accent and semantic roles remain distinct.
         let surfaces = SurfaceColors {
@@ -1256,12 +1504,14 @@ impl ColorSpec {
             level3:  Color::from_hex(0x343434), // Dropdowns, popovers
             card:    Color::from_hex(0x2D2D2D), // Elevated surface above the canvas
         };
+
         let typography = TextColors {
             primary:   Color::from_hex(0xDCDCDE), // Body text — warm white
             secondary: Color::from_hex(0x8E8E94), // Hints, metadata
             muted:     Color::from_hex(0x52525A), // Disabled, placeholders
             inverse:   Color::from_hex(0x111113), // Text on accent backgrounds
         };
+
         let icons = IconColors {
             primary:   Color::from_hex(0xDCDCDE),
             secondary: Color::from_hex(0x8E8E94),
@@ -1270,6 +1520,7 @@ impl ColorSpec {
             folder:    Color::from_srgb(0.92, 0.65, 0.22, 1.0), // Deep warm amber
             file:      Color::from_srgb(0.82, 0.81, 0.78, 1.0), // Muted paper
         };
+
         let borders = BorderColors {
             subtle:    Color::from_hex(0x414141), // Quiet section dividers
             default:   Color::from_hex(0x535353), // Standard borders
@@ -1278,23 +1529,27 @@ impl ColorSpec {
             highlight: Color::from_hex(0x5B5B5B), // SPEC-093 v3: bright side (dark theme)
             shadow:    Color::from_hex(0x1C1C1C), // Was 0x111316. Slightly lighter for subtlety
         };
+
         let accents = AccentColors {
             primary:    Color::from_hex(0x91A2A9), // Muted slate
             hover:      Color::from_hex(0xA5B4BA), // Lift on hover
             muted:      Color::from_hex(0x91A2A9), // Selection tint
             background: Color::from_hex(0x2B3337), // Subdued accent wash
         };
+
         let semantic = SemanticColors {
             success: Color::from_hex(0x3DAA5C), // Clear but not neon green
             warning: Color::from_hex(0xD9A530), // Warm amber — readable, not glaring
             error:   Color::from_hex(0xD04848), // Firm red — unmistakable, not screaming
             info:    Color::from_hex(0x4888C8), // Informational blue
         };
+
         let scrollbars = ScrollbarColors {
             track:       Color::from_hex(0x1B1B1B), // Darker than base0
             thumb:       Color::from_hex(0x555555), // Quiet resting thumb
             thumb_hover: Color::from_hex(0x6B6B6B),
         };
+
         let controls = ControlColors {
             background:         Color::from_hex(0x383838), // Raised, visible
             background_hover:   Color::from_hex(0x424242), // Clear hover lift
@@ -1303,34 +1558,19 @@ impl ColorSpec {
             border_hover:       Color::from_hex(0x7A7A7A),
             text:               Color::from_hex(0xDCDCDE), // Same as typography.primary
         };
-        // List colors. SPEC-HAL-332 Principles 2-4 + SPEC-HAL-332A §4:
-        // refined dark-theme palette addressing five defects observed
-        // across framework demos (PE v2, List, TreeView, ListView):
-        // (1) `row_selected` is accent-blended over `row_background`
-        //     (~25% accent), eliminating the navy-slab read of the
-        //     prior 0x1C3454. Cleaner blue chroma (B>>R, balanced G),
-        //     not the Win2000 teal-navy.
-        // (2) Band backgrounds carry a cool cast (B > G > R) to
-        //     eliminate the warm-brown read of equal-channel grays.
-        //     Pro dark themes (Resolve, Houdini, IDA) lean cool.
-        // (3) Zebra at 9-level differential — perceptible without
-        //     dominating; previous 6-level was borderline.
-        // (4) Subheader band 10 levels above rows, 6 below header —
-        //     SubSection reads as a distinct gentler band.
-        // (5) Section band 16 levels above rows with cool cast —
-        //     clearly distinct band, no longer reads warm.
-        // Direction preserved: bands BRIGHTER than rows; header more
-        // prominent than subheader; selection cleanly accent-tinted.
+
+        // Bands use hover/focus overlays. Selected data rows have separate
+        // active and inactive backgrounds.
         let list = ListColors {
-            header_background:     Color::from_hex(0x282A30), // PE Section band (~42 lum, cool cast). 16 levels above rows.
-            subheader_background:  Color::from_hex(0x222428), // PE SubSection band (~36 lum, cool cast). 10 levels above rows, 6 below header.
+            header_background:     Color::from_hex(0x282A30),                  // Section band.
+            subheader_background:  Color::from_hex(0x222428),                  // Nested subsection band.
             band_hover_overlay:    Color::from_hex(0xFFFFFF).with_alpha(0.06), // Lighten on hover (dark theme — overlay over dark band base)
             band_focused_overlay:  Color::from_hex(0xFFFFFF).with_alpha(0.12), // More pronounced lighten when band holds focus
             row_focused_overlay:   Color::from_hex(0xFFFFFF).with_alpha(0.08), // Data-row focus overlay — gentler than band; supplements per-cell focus border
-            row_background:        Color::from_hex(0x19191C), // Data row (~26 lum). Same as surfaces.content.
-            row_background_alt:    Color::from_hex(0x111114), // Zebra stripe (~17 lum). 9 levels below row — clearly perceptible.
+            row_background:        Color::from_hex(0x19191C),                  // Data row.
+            row_background_alt:    Color::from_hex(0x111114),                  // Alternate data row.
             row_hover:             Color::from_hex(0x232328),
-            row_selected:          Color::from_hex(0x253547), // Selection (~52 lum). ~25% accent over row_background — cleaner blue, less teal-navy slab. Refined pro-tool selection.
+            row_selected:          Color::from_hex(0x253547), // Active selection.
             row_selected_inactive: Color::from_hex(0x182840), // Unfocused selection — subdued, established semantic preserved.
             text:                  Color::from_hex(0xDCDCDE),
             text_selected:         Color::from_hex(0xFFFFFF),
@@ -1352,6 +1592,7 @@ impl ColorSpec {
             tick:       Color::from_hex(0x58585E),
             tick_label: Color::from_hex(0x8A8A90),
         };
+
         let plot = PlotColors {
             background:                 Color::BLACK,
             grid:                       Color::from_srgb(0.25, 0.25, 0.25, 0.08),
@@ -1415,7 +1656,10 @@ impl ColorSpec {
         }
     }
 
-    /// Light theme color spec — Halcyon Light (SPEC-HAL-096 Section 10)
+    /// Construct the complete current stock Light palette.
+    ///
+    /// The result includes the stored list, Gauge and Plot defaults alongside the
+    /// ordinary surface and semantic roles.
     pub fn light() -> Self {
         // Achromatic desktop surfaces keep hierarchy in luminance,
         // with a separate restrained accent and unchanged semantic roles.
@@ -1428,12 +1672,14 @@ impl ColorSpec {
             level3:  Color::from_hex(0xFAFAFA), // Dropdowns, popovers, tooltips
             card:    Color::from_hex(0xFFFFFF), // Elevated card surface
         };
+
         let typography = TextColors {
             primary:   Color::from_hex(0x1A1A1A), // Body text, data, labels
             secondary: Color::from_hex(0x555555), // Hints, metadata, descriptions
             muted:     Color::from_hex(0x999999), // Disabled text, placeholders
             inverse:   Color::from_hex(0xFFFFFF), // Text on accent backgrounds
         };
+
         let icons = IconColors {
             primary:   Color::from_hex(0x1A1A1A),
             secondary: Color::from_hex(0x555555),
@@ -1442,6 +1688,7 @@ impl ColorSpec {
             folder:    Color::from_srgb(0.95, 0.68, 0.25, 1.0), // Bright warm orange
             file:      Color::from_srgb(0.88, 0.87, 0.84, 1.0), // Warm off-white/cream paper
         };
+
         let borders = BorderColors {
             subtle:    Color::from_hex(0xD5D5D5),
             default:   Color::from_hex(0xB9B9B9),
@@ -1450,18 +1697,21 @@ impl ColorSpec {
             highlight: Color::from_hex(0xFFFFFF), // SPEC-093 v3: bright side of sculpted edge
             shadow:    Color::from_hex(0xC6C6C6), // Subtle chassis shadow edge
         };
+
         let accents = AccentColors {
             primary:    Color::from_hex(0x647781),
             hover:      Color::from_hex(0x536670),
             muted:      Color::from_hex(0x647781),
             background: Color::from_hex(0xE5EAEC),
         };
+
         let semantic = SemanticColors {
             success: Color::from_hex(0x228B22),
             warning: Color::from_hex(0xD97706),
             error:   Color::from_hex(0xC00000),
             info:    Color::from_hex(0x0066CC),
         };
+
         let scrollbars = ScrollbarColors {
             track:       Color::from_hex(0xF0F0F0),
             // SPEC-HAL-093 v3: scrollbar thumb is subtle, not dominant.
@@ -1469,6 +1719,7 @@ impl ColorSpec {
             thumb:       Color::from_hex(0xB9B9B9),
             thumb_hover: Color::from_hex(0x999999),
         };
+
         // Control surfaces: clearly visible against base0/level1, neutral (no accent)
         let controls = ControlColors {
             background:         Color::from_hex(0xEAEAEA), // Raised control surface
@@ -1478,13 +1729,8 @@ impl ColorSpec {
             border_hover:       Color::from_hex(0x909090), // Hover edge emphasis
             text:               Color::from_hex(0x1A1A1A), // High-contrast dark
         };
-        // List colors. SPEC-HAL-332 + SPEC-HAL-332A: band-to-row
-        // contrast must satisfy charter Principle 4 (hierarchy readable
-        // without squinting). Light-theme convention: bands DARKER than
-        // rows (weighted/sunken pattern — Bloomberg / spreadsheet
-        // tradition). Band-to-row differential: 35 luminance levels for
-        // Section (header), 24 for SubSection (subheader). Previous
-        // values gave only 19 levels for Section, below readability.
+
+        // Darker section bands distinguish the hierarchy above the data rows.
         let list = ListColors {
             header_background:     Color::from_hex(0xDFDFDF),                  // PE Section band.
             subheader_background:  Color::from_hex(0xEAEAEA),                  // PE SubSection band.
@@ -1516,6 +1762,7 @@ impl ColorSpec {
             tick:       Color::from_hex(0xB5B5B5),
             tick_label: Color::from_hex(0x555555),
         };
+
         let plot = PlotColors {
             background:                 Color::from_hex(0xFAFBFC),
             grid:                       Color::from_hex(0xAEB7C2).with_alpha(0.32),
@@ -1580,36 +1827,39 @@ impl ColorSpec {
     }
 }
 
-// ============================================================================
-// SpacingSpec: SPEC-HAL-090 Spacing Tokens
-// ============================================================================
-
-/// SPEC-HAL-090 spacing tokens.
+/// Raw spacing tokens in logical layout units.
 ///
-/// All values in logical pixels (1U = 1px @ 96 DPI).
-/// Widgets MUST use these tokens instead of hardcoding pixel values.
-///
-/// SPEC-HAL-091 defines density scaling for XS through XL. XXS and 2XL have no
-/// density rows in the spec, so they remain at their SPEC-HAL-090 base values.
+/// [`Self::for_density`] supplies the four preset tables. [`Default`] selects
+/// [`DensityMode::Regular`]. Legacy spacing aliases read the stored values.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpacingSpec {
-    /// XXS = 2U — Micro gaps, gutter spacing, tight internal margins
+    /// Extra-extra-small spacing token.
     pub xxs: f32,
-    /// XS = 4U — Minimal gaps, icon-to-text, tight groups
-    pub xs:  f32,
-    /// S = 6U — Inner padding, label→input separation
-    pub s:   f32,
-    /// M = 8U — Standard gaps, panel padding
-    pub m:   f32,
-    /// L = 10U — Section separation
-    pub l:   f32,
-    /// XL = 12U — Major section breaks
-    pub xl:  f32,
-    /// 2XL = 16U — Extra-large section breaks
+
+    /// Extra-small spacing token.
+    pub xs: f32,
+
+    /// Small spacing token.
+    pub s: f32,
+
+    /// Medium spacing token.
+    pub m: f32,
+
+    /// Large spacing token.
+    pub l: f32,
+
+    /// Extra-large spacing token.
+    pub xl: f32,
+
+    /// Double-extra-large spacing token.
     pub x2l: f32,
 }
 
 impl SpacingSpec {
+    /// Construct the current spacing table for an explicit density.
+    ///
+    /// All tokens are raw logical values. Compact, Regular, Comfortable and
+    /// Intermediate30 retain separate preset tables.
     pub fn for_density(d: DensityMode) -> Self {
         match d {
             DensityMode::Compact => Self {
@@ -1651,32 +1901,27 @@ impl SpacingSpec {
         }
     }
 
-    // =========================================================================
-    // SPEC-HAL-094 Spacing Aliases
-    // =========================================================================
-    // SPEC-HAL-094 uses S-XS/S-S/S-M/S-L naming. These are pure aliases to
-    // SPEC-HAL-090 tokens with NO new numeric values.
+    // Legacy aliases read the selected density's stored tokens.
 
-    /// SPEC-HAL-094 S-XS = SPEC-HAL-090 XS (4U)
+    /// Return the stored [`Self::xs`] value through its legacy spacing alias.
     #[inline]
     pub fn s_xs(&self) -> f32 {
         self.xs
     }
 
-    /// SPEC-HAL-094 S-S = SPEC-HAL-090 S (6U)
+    /// Return the stored [`Self::s`] value through its legacy spacing alias.
     #[inline]
     pub fn s_s(&self) -> f32 {
         self.s
     }
 
-    /// SPEC-HAL-094 S-M = SPEC-HAL-090 M (8U)
+    /// Return the stored [`Self::m`] value through its legacy spacing alias.
     #[inline]
     pub fn s_m(&self) -> f32 {
         self.m
     }
 
-    /// SPEC-HAL-094 S-L = SPEC-HAL-090 XL (12U)
-    /// Note: SPEC-HAL-094's S-L is 12U, which corresponds to SPEC-HAL-090's XL.
+    /// Return the stored [`Self::xl`] value through the legacy S-L alias.
     #[inline]
     pub fn s_l(&self) -> f32 {
         self.xl
@@ -1684,32 +1929,30 @@ impl SpacingSpec {
 }
 
 impl Default for SpacingSpec {
+    /// Return the Regular density spacing table.
     fn default() -> Self {
         Self::for_density(DensityMode::Regular)
     }
 }
 
-// ============================================================================
-// PaddingSpec: SPEC-HAL-090 Padding Tokens
-// ============================================================================
-
-/// SPEC-HAL-090 padding tokens.
-///
-/// Padding is specialized spacing for internal element boundaries.
-/// All values in logical pixels (1U = 1px @ 96 DPI).
+/// Raw logical padding tokens for control and container interiors.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PaddingSpec {
-    /// P-XS = 4U — Vertical padding in controls
+    /// Extra-small internal padding.
     pub xs: f32,
-    /// P-S = 6U — Horizontal padding in controls
-    pub s:  f32,
-    /// P-M = 8U — Panel internal padding
-    pub m:  f32,
-    /// P-L = 10U — Section padding, dialog padding
-    pub l:  f32,
+
+    /// Small internal padding.
+    pub s: f32,
+
+    /// Medium internal padding.
+    pub m: f32,
+
+    /// Large internal padding.
+    pub l: f32,
 }
 
 impl Default for PaddingSpec {
+    /// Return stock padding tokens of 4, 6, 8 and 10 logical units.
     fn default() -> Self {
         // SPEC-HAL-090 Section 4: Padding tokens
         Self {
@@ -1721,26 +1964,21 @@ impl Default for PaddingSpec {
     }
 }
 
-// ============================================================================
-// BorderSpec: SPEC-HAL-093 Border Thickness Tokens
-// ============================================================================
-
-/// SPEC-HAL-093 border thickness tokens.
-///
-/// Border thicknesses for controls and containers.
-/// B-0/B-1/B-2 as defined in SPEC-HAL-093.
+/// Raw logical stroke-width tokens for borders.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BorderSpec {
-    /// B-0 = 0px — No border
+    /// Zero-width border token.
     pub b0: f32,
-    /// B-1 = 1px — Standard control border
+
+    /// Ordinary border-width token.
     pub b1: f32,
-    /// B-2 = 2px — Heavy/emphasized border
+
+    /// Emphasized border-width token.
     pub b2: f32,
 }
 
 impl BorderSpec {
-    /// Deprecated alias for b1. Prefer `borders.b1` in new code.
+    /// Return the stored [`Self::b1`] value through its legacy name.
     #[inline]
     pub fn standard(&self) -> f32 {
         self.b1
@@ -1748,69 +1986,66 @@ impl BorderSpec {
 }
 
 impl Default for BorderSpec {
+    /// Return stock border-width tokens of 0, 1 and 2 logical units.
     fn default() -> Self {
         // SPEC-HAL-093 border thickness tokens
         Self { b0: 0.0, b1: 1.0, b2: 2.0 }
     }
 }
 
-// ============================================================================
-// RadiusSpec: SPEC-HAL-093 Corner Radius Tokens
-// ============================================================================
-
-/// SPEC-HAL-093 corner radius tokens.
+/// Raw logical corner-radius tokens.
 ///
-/// R-0 through R-L as defined in SPEC-HAL-093.
+/// The stock defaults are 0, 2, 3, 4 and 4 for `r0`, `xs`, `s`, `m` and `l`.
+/// Consumers retain their own admitted geometry and instance precedence.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RadiusSpec {
-    /// R-0 = 0px — No rounding (sharp corners)
+    /// Unrounded corner token.
     pub r0: f32,
-    /// R-XS = 2px — Inputs, toolbar buttons
+
+    /// Extra-small corner-radius token.
     pub xs: f32,
-    /// R-S = 3px — Buttons, dropdowns, tags
-    pub s:  f32,
-    /// R-M = 4px — Containers, dialog bodies
-    pub m:  f32,
-    /// R-L = 6px — Popovers, floating panels
-    pub l:  f32,
+
+    /// Small corner-radius token.
+    pub s: f32,
+
+    /// Medium corner-radius token.
+    pub m: f32,
+
+    /// Large corner-radius token, whose current default is 4.
+    pub l: f32,
 }
 
 impl Default for RadiusSpec {
+    /// Return stock radius tokens of 0, 2, 3, 4 and 4 logical units.
     fn default() -> Self {
-        // SPEC-HAL-093 v3: sharp corners are the default
-        // R-0 covers 90%+ of Halcyon (buttons, inputs, panels, tables)
-        // Rounded corners reserved for floating/overlay elements only
         Self {
             r0: 0.0,
             xs: 2.0, // Tooltips, dropdown menus
             s:  3.0, // Popovers, dialog bodies
-            m:  4.0, // Maximum: modal dialogs only
-            l:  4.0, // Capped at R-M (no large radii in Halcyon)
+            m:  4.0,
+            l:  4.0,
         }
     }
 }
 
-// ============================================================================
-// ScrollbarGeometrySpec: SPEC-HAL-094 Scrollbar Geometry Tokens
-// ============================================================================
-
-/// Scrollbar geometry values.
-///
-/// Default values match existing literals exactly (visual output unchanged).
+/// Raw scrollbar sizing and hit-expansion inputs in logical units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollbarGeometrySpec {
-    /// Scrollbar track thickness (width for vertical, height for horizontal)
-    pub thickness:      f32,
-    /// Minimum thumb size (never smaller than this)
+    /// Track width for a vertical scrollbar or height for a horizontal one.
+    pub thickness: f32,
+
+    /// Configured minimum thumb length.
     pub min_thumb_size: f32,
-    /// Corner radius for rounded thumb ends
-    pub corner_radius:  f32,
-    /// Hit area expansion for easier clicking (SPEC-HAL-096D)
-    /// Extends hit-test region beyond visual bounds; does NOT affect layout or paint
-    pub hit_expansion:  f32,
+
+    /// Thumb corner radius.
+    pub corner_radius: f32,
+
+    /// Expansion supplied to the hit-region owner around the visual scrollbar.
+    pub hit_expansion: f32,
 }
 
 impl Default for ScrollbarGeometrySpec {
+    /// Return thickness 10, minimum thumb length 22, corner radius 5 and hit expansion 6.
     fn default() -> Self {
         Self {
             thickness:      10.0, // Matches ScrollbarConfig::default().thickness
@@ -1821,31 +2056,31 @@ impl Default for ScrollbarGeometrySpec {
     }
 }
 
-// ============================================================================
-// ListGeometrySpec: SPEC-HAL-094 List Item Geometry Tokens
-// ============================================================================
-
-/// List item geometry values.
+/// Raw density-dependent row height and padding inputs.
 ///
-/// Density-aware geometry for native desktop list density.
-/// Compact mode matches Win32/Qt/Cocoa native list spacing.
+/// The standalone [`Default`] uses Compact. Theme constructors explicitly select
+/// their requested density through [`Self::for_density`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ListGeometrySpec {
-    /// Minimum row height for list items (fallback when no child content)
+    /// Configured minimum or fallback row height.
     pub row_height_min: f32,
-    /// Canonical row height for fixed-height lists
-    pub row_height:     f32,
-    /// Horizontal content padding (text inset from row edge)
-    pub padding_x:      f32,
+
+    /// Nominal fixed row height.
+    pub row_height: f32,
+
+    /// Horizontal content inset from a row edge.
+    pub padding_x: f32,
 }
 
 impl ListGeometrySpec {
-    /// Create list geometry for a given density mode.
+    /// Construct row geometry for an explicit density.
     ///
-    /// Values are tuned for native desktop density:
-    /// - Compact: 24px rows, 6px padding (Win32/Qt-like)
-    /// - Regular: 28px rows, 8px padding
-    /// - Comfortable: 32px rows, 12px padding (touch-friendly)
+    /// | Preset | Minimum height | Row height | Horizontal padding |
+    /// | --- | ---: | ---: | ---: |
+    /// | Compact | 20 | 24 | 6 |
+    /// | Regular | 24 | 28 | 8 |
+    /// | Comfortable | 28 | 32 | 12 |
+    /// | Intermediate30 | 26 | 30 | 10 |
     pub fn for_density(d: DensityMode) -> Self {
         match d {
             DensityMode::Compact => Self {
@@ -1873,28 +2108,31 @@ impl ListGeometrySpec {
 }
 
 impl Default for ListGeometrySpec {
+    /// Return the Compact list recipe, with row height 24 and horizontal padding 6.
     fn default() -> Self {
-        // Lists ALWAYS default to compact density for information-dense display.
-        // Lists are data views, not touch controls — density favors readability.
-        // To use Regular/Comfortable, explicitly call for_density().
         Self::for_density(DensityMode::Compact)
     }
 }
 
-// ============================================================================
-// InteractionSpec: Timing values for caret blink, clicks, hover, etc.
-// ============================================================================
-
-/// Interaction timing specification
+/// Raw timing and movement thresholds consumed by interaction owners.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractionSpec {
-    pub caret_blink_ms:    u16,
+    /// Caret blink interval in milliseconds.
+    pub caret_blink_ms: u16,
+
+    /// Click-interval threshold in milliseconds.
     pub click_interval_ms: u16,
-    pub hover_delay_ms:    u16,
-    pub press_slop_px:     f32,
+
+    /// Hover-delay threshold in milliseconds.
+    pub hover_delay_ms: u16,
+
+    /// Pointer-movement tolerance supplied to press handling.
+    pub press_slop_px: f32,
 }
 
 impl Default for InteractionSpec {
+    /// Return stock intervals of 530 ms for caret blinking, 280 ms for clicks and
+    /// 40 ms for hover, with a press slop of 3.
     fn default() -> Self {
         Self {
             caret_blink_ms:    530,
@@ -1905,53 +2143,95 @@ impl Default for InteractionSpec {
     }
 }
 
-// ============================================================================
-// ShadowSpec + FocusRingSpec: Theme-owned shadow and focus ring constants
-// ============================================================================
-
-/// SPEC-R-013-v2: Shadow elevation parameters.
-/// Each elevation level defines near (sharp) and far (soft) layer params.
+/// Raw near and far shadow-layer parameters for one elevation level.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ElevationLevel {
-    pub near_blur:     f32,
+    /// Near-layer blur radius.
+    pub near_blur: f32,
+
+    /// Near-layer vertical offset.
     pub near_offset_y: f32,
-    pub near_alpha:    f32,
-    pub far_blur:      f32,
-    pub far_offset_y:  f32,
-    pub far_alpha:     f32,
+
+    /// Near-layer opacity.
+    pub near_alpha: f32,
+
+    /// Far-layer blur radius.
+    pub far_blur: f32,
+
+    /// Far-layer vertical offset.
+    pub far_offset_y: f32,
+
+    /// Far-layer opacity.
+    pub far_alpha: f32,
 }
 
-/// SPEC-R-013-v2: Shadow configuration.
+/// Raw elevation and control-shadow parameters.
+///
+/// Consumers decide when and where to emit the corresponding paint.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShadowSpec {
-    /// Elevation levels 0-4 (0 = no shadow)
-    pub elevation:            [ElevationLevel; 5],
-    /// Inner shadow for text input fields
-    pub input_inner_blur:     f32,
-    pub input_inner_alpha:    f32,
-    /// Inner shadow for text areas
-    pub textarea_inner_blur:  f32,
+    /// Five elevation records indexed from 0 through 4.
+    /// The stock default has zero blur, offset and alpha at level 0.
+    pub elevation: [ElevationLevel; 5],
+
+    /// Inner-shadow blur radius for text inputs.
+    pub input_inner_blur: f32,
+
+    /// Inner-shadow opacity for text inputs.
+    pub input_inner_alpha: f32,
+
+    /// Inner-shadow blur radius for text areas.
+    pub textarea_inner_blur: f32,
+
+    /// Inner-shadow opacity for text areas.
     pub textarea_inner_alpha: f32,
-    /// Popup shadow (menu, dropdown, context menu)
-    pub popup_blur:           f32,
-    pub popup_offset_y:       f32,
-    pub popup_alpha:          f32,
-    /// Tooltip shadow
-    pub tooltip_blur:         f32,
-    pub tooltip_offset_y:     f32,
-    pub tooltip_alpha:        f32,
+
+    /// Popup-shadow blur radius.
+    pub popup_blur: f32,
+
+    /// Popup-shadow vertical offset.
+    pub popup_offset_y: f32,
+
+    /// Popup-shadow opacity.
+    pub popup_alpha: f32,
+
+    /// Tooltip-shadow blur radius.
+    pub tooltip_blur: f32,
+
+    /// Tooltip-shadow vertical offset.
+    pub tooltip_offset_y: f32,
+
+    /// Tooltip-shadow opacity.
+    pub tooltip_alpha: f32,
 }
 
-/// SPEC-HAL-226A: Tooltip timing and gap configuration.
+/// Tooltip timing and gap inputs copied by the ordinary tooltip owner.
+///
+/// These fields configure the existing externally advanced timing path.
+/// Construction of this value creates no timer or theme subscription.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TooltipSpec {
-    pub show_delay_ms:    u32,
-    pub hide_delay_ms:    u32,
+    /// Initial show-wait threshold in milliseconds.
+    pub show_delay_ms: u32,
+
+    /// Leave-wait threshold in milliseconds.
+    ///
+    /// Zero dismisses directly. A nonzero wait is already non-visible under the
+    /// current tooltip manager's visibility query.
+    pub hide_delay_ms: u32,
+
+    /// Window in milliseconds for comparison with the retained dismissal marker.
+    ///
+    /// A matching marker prefills the show wait. Immediate dismissal can reset the
+    /// marker, so quick reshow depends on the manager's actual retained state.
     pub reshow_window_ms: u32,
-    pub gap:              f32,
+
+    /// Logical gap between the tooltip trigger and its surface.
+    pub gap: f32,
 }
 
 impl Default for TooltipSpec {
+    /// Return show, hide and reshow thresholds of 500, 0 and 100 ms, with a gap of 4.
     fn default() -> Self {
         Self {
             show_delay_ms:    500,
@@ -1963,6 +2243,8 @@ impl Default for TooltipSpec {
 }
 
 impl Default for ShadowSpec {
+    /// Return the five stock elevation presets and the input, popup and tooltip
+    /// shadow parameters. Elevation 0 is empty.
     fn default() -> Self {
         Self {
             elevation:            [
@@ -2021,22 +2303,34 @@ impl Default for ShadowSpec {
     }
 }
 
-/// SPEC-R-015-v2: Focus ring configuration.
+/// Raw cue color, width and softness inputs for focus presentation.
+///
+/// The consuming widget and framework focus owner qualify actual eligibility and
+/// complete cue geometry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusRingSpec {
-    pub spread:         f32,
-    pub softness:       f32,
-    pub alpha:          f32,
-    pub capture_color:  Color,
-    /// SPEC-HAL-328 §12.3: Indicator width when the widget is focused but
-    /// not captured (Navigation mode). Logical pixels.
-    pub focused_width:  f32,
-    /// SPEC-HAL-328 §12.3: Indicator width when the widget is focused and
-    /// captured (Capture mode). Logical pixels.
+    /// Distance configured between a shape and its ring.
+    pub spread: f32,
+
+    /// Softness configured for the ring.
+    pub softness: f32,
+
+    /// Ring opacity.
+    pub alpha: f32,
+
+    /// Color available to the owning control's capture presentation.
+    pub capture_color: Color,
+
+    /// Logical indicator width for the consumer's focused state.
+    pub focused_width: f32,
+
+    /// Logical indicator width for the consumer's captured state.
     pub captured_width: f32,
 }
 
 impl Default for FocusRingSpec {
+    /// Return stock spread 1, softness 0.8, alpha 0.35 and indicator widths of 1.
+    /// The stored capture color is `0x4B9AFF`.
     fn default() -> Self {
         Self {
             spread:         1.0,
@@ -2062,80 +2356,121 @@ impl FocusRingSpec {
     }
 }
 
-// ============================================================================
-// ControlChrome: SPEC-HAL-332 shared control chrome contract (scaffolding)
-// ============================================================================
-//
-// A single shared vocabulary for control fill / border / radius / focus,
-// consumed by all interactive controls so chrome is defined once rather than
-// re-derived per widget. This phase (Phase 1) adds the types and the selector
-// methods only; no widget consumes them yet.
-
-/// The chrome archetype a control belongs to. Selects fill family, border
-/// idiom, radius cap, and the legal focus treatment.
+/// Consumer-selected category for the shared chrome value adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlChromeCategory {
-    /// Buttons, spin-box stepper buttons, segmented selected segment, chips.
+    /// Raised action-like surfaces, including Buttons and step controls.
     RaisedClickable,
-    /// Text fields, text areas, combo-box trigger, spin-box value field.
+
+    /// Recessed editable fields and value regions.
     RecessedEditable,
-    /// Checkbox, radio, switch, segmented control.
+
+    /// Binary selection controls and their indicators.
     BinarySelector,
-    /// Slider, range slider, progress/busy track, track-bar.
+
+    /// Tracks, ranges, sliders and related value indicators.
     TrackRange,
-    /// GroupBox, Panel, Container, section bands.
+
+    /// Section and container surfaces.
     SectionContainer,
 }
 
-/// Interaction state, orthogonal to validation (see `ControlValidationState`).
+/// State supplied by a consumer to the chrome value adapter.
+///
+/// The consuming input owner projects its actual state into this vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlChromeState {
+    /// Resting state.
     Idle,
+
+    /// Pointer-hovered state.
     Hovered,
+
+    /// Pressed state.
     Pressed,
+
+    /// Focused-state presentation.
     Focused,
+
+    /// Capture or armed-press presentation selected by the consuming control.
     Captured,
+
+    /// Disabled-state presentation.
     Disabled,
+
+    /// Selected-state presentation.
     Selected,
 }
 
-/// Validation overlay applied on top of a `ControlChromeState`. Maps to
-/// `SemanticColors`; `Neutral` leaves the state's normal border in place.
+/// Validation presentation supplied independently of the chrome state.
+///
+/// [`Theme::control_chrome`] maps this choice to a perimeter color. The consumer
+/// retains ownership of validation results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlValidationState {
+    /// Keep the perimeter color selected by the chrome state.
     Neutral,
+
+    /// Use the semantic error perimeter color.
     Error,
+
+    /// Use the semantic warning perimeter color.
     Warning,
+
+    /// Use the semantic success perimeter color.
     Success,
 }
 
-/// How focus is expressed. No glow, ever (SPEC-HAL-332 Principle 8).
+/// Local vocabulary for a chrome consumer's focus-cue treatment.
+///
+/// The consumer applies its actual eligibility, geometry and rendering contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlFocusStyle {
-    /// No focus affordance painted by the contract.
+    /// Omit the adapter's focus decoration.
     None,
-    /// 1px hairline border in `borders.focus` following the control radius.
+
+    /// Use a perimeter ring following the control's corners.
     HairlineRing,
-    /// The control's resting border color-shifts to `borders.focus`.
+
+    /// Express the cue by changing the resting perimeter color.
     BorderShift,
-    /// 1px `borders.focus` stroke around a round indicator/thumb.
+
+    /// Use a stroke around an indicator or thumb.
     IndicatorStroke,
-    /// Accent left-edge stripe (reserved for list rows).
+
+    /// Use an edge stripe for row-style presentation.
     EdgeStripe,
 }
 
-/// The resolved style a widget paints from. Returned by
-/// [`Theme::control_chrome`].
+/// Raw chrome adapter values returned by [`Theme::control_chrome`].
+///
+/// The consuming control retains its actual state, focus eligibility and paint
+/// ownership.
 #[derive(Debug, Clone, Copy)]
 pub struct ControlChromeSpec {
-    pub fill:          Option<Color>,
-    pub border_color:  Color,
-    pub border_width:  f32,
-    pub radius:        f32,
+    /// Optional face color.
+    pub fill: Option<Color>,
+
+    /// Perimeter color after applying validation.
+    pub border_color: Color,
+
+    /// Perimeter stroke width.
+    pub border_width: f32,
+
+    /// Corner radius returned by the adapter.
+    pub radius: f32,
+
+    /// Control content color.
     pub content_color: Color,
-    pub focus_style:   ControlFocusStyle,
-    pub focus_color:   Color,
-    pub focus_width:   f32,
+
+    /// Local vocabulary for the cue's presentation.
+    pub focus_style: ControlFocusStyle,
+
+    /// Cue color supplied by the adapter.
+    pub focus_color: Color,
+
+    /// Cue stroke width supplied by the adapter.
+    pub focus_width: f32,
 }
 
 /// Solid TextField/ComboBox appearance under SPEC-HAL-012; no metric inputs.
@@ -2227,43 +2562,63 @@ pub(crate) struct SliderTrackRecipe {
 // Theme: The single authoritative theme struct
 // ============================================================================
 
-/// Canonical theme with density-driven geometry
+/// Owned configuration values supplied to retained layout and paint consumers.
 ///
-/// This is the single source of truth for ALL spacing, radii, typography,
-/// colors, and interaction timing. Widgets MUST NOT hardcode these values.
-///
-/// Immutable during layout/paint. Stored globally in App, exposed through
-/// LayoutContext and PaintContext.
+/// Construction and mutation operate on this value. The application and existing
+/// framework phase and invalidation owners publish changes to a live widget tree.
+/// The public fields retain their ordinary explicit configuration precedence.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
-    pub density:                DensityMode,
+    /// Selected density preset.
+    pub density: DensityMode,
+
+    /// Theme material preference for Buttons that inherit it.
     pub button_material_policy: ButtonMaterialPolicy,
-    pub geometry:               GeometrySpec,
-    pub typography:             TypographySpec,
-    pub colors:                 ColorSpec,
-    pub interaction:            InteractionSpec,
-    /// SPEC-HAL-096A: Style primitives defaults
-    pub styles:                 StyleSpec,
-    /// SPEC-HAL-090: Spacing tokens (XS/S/M/L/XL/2XL)
-    pub spacing:                SpacingSpec,
-    /// SPEC-HAL-090: Padding tokens (P-XS/P-S/P-M/P-L)
-    pub padding:                PaddingSpec,
-    /// SPEC-HAL-093: Border thickness tokens (B-0/B-1/B-2)
-    pub borders:                BorderSpec,
-    /// SPEC-HAL-093: Corner radius tokens (R-0/R-XS/R-S/R-M/R-L)
-    pub radii:                  RadiusSpec,
-    /// SPEC-HAL-094: Scrollbar geometry tokens
-    pub scrollbar_geom:         ScrollbarGeometrySpec,
-    /// SPEC-HAL-094: List item geometry tokens
-    pub list_geom:              ListGeometrySpec,
-    /// SPEC-R-013-v2: Shadow parameters
-    pub shadows:                ShadowSpec,
-    /// SPEC-R-015-v2: Focus ring parameters
-    pub focus_ring:             FocusRingSpec,
-    /// SPEC-HAL-226A: Tooltip timing and gap
-    pub tooltip:                TooltipSpec,
-    /// Track whether this is a dark theme (for toggle logic)
-    is_dark:                    bool,
+
+    /// Configured widget geometry inputs.
+    pub geometry: GeometrySpec,
+
+    /// Configured typography and editor-paint inputs.
+    pub typography: TypographySpec,
+
+    /// Surface and semantic palette values.
+    pub colors: ColorSpec,
+
+    /// Interaction timing and movement thresholds.
+    pub interaction: InteractionSpec,
+
+    /// Defaults for ordinary style primitives.
+    pub styles: StyleSpec,
+
+    /// Density-dependent spacing tokens.
+    pub spacing: SpacingSpec,
+
+    /// Internal padding tokens.
+    pub padding: PaddingSpec,
+
+    /// Border-width tokens.
+    pub borders: BorderSpec,
+
+    /// Corner-radius tokens.
+    pub radii: RadiusSpec,
+
+    /// Scrollbar geometry and hit-expansion inputs.
+    pub scrollbar_geom: ScrollbarGeometrySpec,
+
+    /// Density-dependent list-row geometry.
+    pub list_geom: ListGeometrySpec,
+
+    /// Shadow and elevation parameters.
+    pub shadows: ShadowSpec,
+
+    /// Cue color, width and softness inputs.
+    pub focus_ring: FocusRingSpec,
+
+    /// Tooltip timing and gap inputs.
+    pub tooltip: TooltipSpec,
+
+    // Stock palette identity used by is_dark and toggle.
+    is_dark: bool,
 }
 
 impl Theme {
@@ -3140,7 +3495,14 @@ impl Theme {
         style
     }
 
-    /// Default Button paint recipe; density and semantic owners stay unchanged.
+    /// Build owned, unprepared Button paint values from this Theme.
+    ///
+    /// The stock recipe supplies face and bevel gradients for resting, hovered,
+    /// pressed and disabled paint, with ordinary Button padding and focus values.
+    /// The contract's selection owner controls whether selected paint is included.
+    ///
+    /// Selector qualification, explicit instance padding and material or resource
+    /// admission remain with the appearance and consuming Button owners.
     pub fn button_appearance_values(&self, contract: &crate::core::appearance::ButtonAppearanceContract) -> crate::core::appearance::ButtonAppearanceValues {
         use crate::core::{
             appearance::{AppearanceStroke, AppearanceSurface},
@@ -3163,6 +3525,7 @@ impl Theme {
                 ([0xE6E6E6, 0xE3E3E3, 0xDFDFDF, 0xDCDCDC], [0xEFEFEF, 0xE9E9E9, 0xD3D3D3, 0xC6C6C6], 0xB7B7B7),
             ]
         };
+
         let gradient = |colors: [u32; 4]| {
             AppearanceSurface::Gradient(
                 SurfaceGradient::new(GradientDef {
@@ -3181,6 +3544,7 @@ impl Theme {
                 .expect("default Button gradient is valid"),
             )
         };
+
         for (paint, (face, bevel, edge)) in [&mut values.resting, &mut values.hovered, &mut values.pressed, &mut values.disabled]
             .into_iter()
             .zip(states)
@@ -3195,12 +3559,17 @@ impl Theme {
                 });
             }
         }
+
+        // Project disabled content independently of the face gradients.
         if let Some(paint) = &mut values.disabled {
             paint.content_color = Color::from_hex(if self.is_dark { 0x858587 } else { 0x949496 });
         }
+
+        // Use the shared ordinary Button color for the independent focus cue.
         if let Some(focus) = &mut values.focus {
             focus.color = self.button_focus_color();
         }
+
         values
     }
 
@@ -3389,14 +3758,19 @@ impl Theme {
         }
     }
 
-    /// Create a dark theme with the given density
+    /// Construct the stock Dark theme with [`DensityMode::Regular`].
     pub fn dark() -> Self {
         Self::dark_with_density(DensityMode::Regular)
     }
 
-    /// Create a dark theme with specific density
+    /// Construct the stock Dark theme for an explicit density.
+    ///
+    /// Geometry uses the default typography. Spacing and list geometry use the
+    /// requested density. Button material defaults to Standard, and the other
+    /// fields use their stock values.
     pub fn dark_with_density(density: DensityMode) -> Self {
         let typography = TypographySpec::default();
+
         Self {
             density,
             button_material_policy: ButtonMaterialPolicy::Standard,
@@ -3418,14 +3792,19 @@ impl Theme {
         }
     }
 
-    /// Create a light theme with the given density
+    /// Construct the stock Light theme with [`DensityMode::Regular`].
     pub fn light() -> Self {
         Self::light_with_density(DensityMode::Regular)
     }
 
-    /// Create a light theme with specific density
+    /// Construct the stock Light theme for an explicit density.
+    ///
+    /// Geometry uses the default typography. Spacing and list geometry use the
+    /// requested density. Button material defaults to Standard, and the other
+    /// fields use their stock values.
     pub fn light_with_density(density: DensityMode) -> Self {
         let typography = TypographySpec::default();
+
         Self {
             density,
             button_material_policy: ButtonMaterialPolicy::Standard,
@@ -3447,20 +3826,31 @@ impl Theme {
         }
     }
 
-    /// Check if this is a dark theme
+    /// Return the stored palette flag used by stock construction and toggling.
+    ///
+    /// Changing public color fields does not recompute this flag.
     pub fn is_dark(&self) -> bool {
         self.is_dark
     }
 
-    /// Toggle between dark and light themes, preserving density and Button material policy.
+    /// Rebuild this value with the opposite stock palette.
+    ///
+    /// Preserves the selected density and Button material policy. All other fields
+    /// are recreated by the stock constructor, including typography and colors.
+    /// The application retains live publication and invalidation responsibility.
     pub fn toggle(&mut self) {
         let density = self.density;
         let button_material_policy = self.button_material_policy;
+
         *self = if self.is_dark { Self::light_with_density(density) } else { Self::dark_with_density(density) };
         self.button_material_policy = button_material_policy;
     }
 
-    /// Change density and recompute geometry
+    /// Store the density and rebuild geometry, spacing and list geometry.
+    ///
+    /// Geometry uses the current typography. Other fields retain their stored
+    /// values. The application applies these changed inputs through its existing
+    /// publication and invalidation path.
     pub fn set_density(&mut self, density: DensityMode) {
         self.density = density;
         self.geometry = GeometrySpec::for_density(density, &self.typography);
@@ -3468,10 +3858,11 @@ impl Theme {
         self.list_geom = ListGeometrySpec::for_density(density);
     }
 
-    /// Default bordered-input adapter under SPEC-HAL-328 §12.4/§12.8.
-    /// Capture uses `capture_color`; Navigation uses `borders.focus`.
-    /// Configured widths and error-border precedence are preserved. The
-    /// consuming widget still owns its complete focus/capture projection.
+    /// Select an input perimeter color and width from the supplied flags.
+    ///
+    /// Error takes precedence and uses width 1. Capture uses the configured capture
+    /// color and width, followed by focus and then the default border at width 1.
+    /// The caller supplies state from its actual focus and capture owner.
     pub fn control_border(&self, focused: bool, captured: bool, error: bool) -> (Color, f32) {
         if error {
             (self.colors.semantic.error, 1.0)
@@ -3484,25 +3875,23 @@ impl Theme {
         }
     }
 
-    /// SPEC-HAL-332 Control Chrome (Phase 1 scaffolding — no callers yet).
+    /// Return the requested radius for a round shape, or `requested.min(2.0)` otherwise.
     ///
-    /// Clamp a requested corner radius to the charter cap for `category`.
-    /// Round indicators/thumbs (`is_round == true`) are returned unchanged
-    /// (a circle is a deliberate semantic, not a rounded rectangle). All
-    /// functional categories — including `SectionContainer` — clamp to
-    /// `requested.min(2.0)` per SPEC-HAL-332 Principle 6. Geometry tokens
-    /// are not mutated here.
+    /// The current helper applies the same cap for every supplied category.
     pub fn chrome_radius(&self, category: ControlChromeCategory, requested: f32, is_round: bool) -> f32 {
         let _ = category;
         if is_round { requested } else { requested.min(2.0) }
     }
 
-    /// SPEC-HAL-332 Control Chrome (Phase 1 scaffolding — no callers yet).
+    /// Build chrome values for the supplied category, state and validation result.
     ///
-    /// Resolve the shared chrome style for a control archetype in a given
-    /// interaction state, with a validation overlay. Uses existing tokens
-    /// only; consumes no shadow/glow parameters (Principle 8). Focus is a
-    /// hairline / stroke / border-shift — never a glow.
+    /// Validation replaces the perimeter color. Focused and captured states use the
+    /// corresponding configured widths, while other states use `borders.b1`. The
+    /// returned corner radius is `radii.r0`.
+    ///
+    /// Recessed editable capture uses `focus_ring.capture_color` for its cue color.
+    /// Other cue colors use `colors.borders.focus`. The consumer supplies qualified
+    /// state and paints the values under its existing input and rendering ownership.
     pub fn control_chrome(&self, category: ControlChromeCategory, state: ControlChromeState, validation: ControlValidationState) -> ControlChromeSpec {
         let co = self.colors.controls;
         let su = self.colors.surfaces;
@@ -3518,8 +3907,8 @@ impl Theme {
             _ => bo.focus,
         };
 
-        // Width follows focus state: captured/focused use the focus-ring
-        // widths, every other state uses the standard 1px border token.
+        // Focused and captured states use their configured cue widths.
+        // Other states use the configured ordinary border width.
         let width = match state {
             ControlChromeState::Captured => self.focus_ring.captured_width,
             ControlChromeState::Focused => self.focus_ring.focused_width,
@@ -3580,8 +3969,7 @@ impl Theme {
             }
         };
 
-        // Validation overlay (SPEC-HAL-332 §4 P3): overrides the border color
-        // only; precedence Error > Warning > Success > Neutral.
+        // Validation replaces only the perimeter color.
         let border_color = match validation {
             ControlValidationState::Error => self.colors.semantic.error,
             ControlValidationState::Warning => self.colors.semantic.warning,
@@ -3603,8 +3991,8 @@ impl Theme {
 }
 
 impl Default for Theme {
+    /// Return the stock Light theme at Regular density with Standard Button material.
     fn default() -> Self {
-        // The framework default theme is light.
         Self::light()
     }
 }
