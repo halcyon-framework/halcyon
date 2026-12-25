@@ -1,5 +1,9 @@
-//! HAL-422 local retained bar composition. Values and saved preferences belong
-//! to the application; the ordinary controls and Popover retain their owners.
+//! HAL422 local retained bar composition and occurrence-qualified customization.
+//!
+//! Catalogs resolve authored order and preferences without consulting live mounts.
+//! Applications accept proposals, protect drafts and publish preferences with their
+//! retained projection. Controls, group lifetimes and the HAL415 popup retain their
+//! existing owners; no persistence or reactive observer is installed.
 use super::{
     Children, Mount, MountError, MountScope, PopoverHandle, PopoverOpenError, PopoverStatus, build, check_mount_phase, flex, mount, open_popover, panel,
     private, scroll_area, toolbar, toolbar_group, widget,
@@ -11,7 +15,13 @@ use crate::{
         paint::Color,
         widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
-    widgets::{button::Button, checkbox::Checkbox, flex::Flex, label::Label, toolbar::{Toolbar, ToolbarGroup}},
+    widgets::{
+        button::Button,
+        checkbox::Checkbox,
+        flex::Flex,
+        label::Label,
+        toolbar::{Toolbar, ToolbarGroup},
+    },
 };
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -19,91 +29,156 @@ use std::{
     rc::Rc,
 };
 
-/// A presentation identity local to one explicitly owned bar.
+/// A raw presentation identity local to one explicitly owned bar.
+/// It is not a command, mount handle or authority for another bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BarItemId(pub u64);
+pub struct BarItemId(
+    /// The caller-chosen bar-local numeric identity; uniqueness is checked by the consuming catalog or recipe.
+    pub u64,
+);
 
+/// Authored membership policy, independent of action availability and runtime width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarItemAdmission {
+    /// Always included by catalog resolution; saved visibility overrides do not hide it.
     Required,
-    Optional { default_visible: bool },
+
+    /// Resolved from an offered item's saved override, or its authored default when absent.
+    Optional {
+        /// Visibility used when no override exists for this currently offered optional item.
+        default_visible: bool,
+    },
 }
 
+/// One named bar presentation in authored order.
+/// Public fields describe a value; a checked `BarCatalog` validates identity uniqueness and nonblank names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BarCatalogEntry {
+    /// The stable bar-local presentation identity.
     pub id: BarItemId,
+
+    /// The customization label, retained verbatim after nonblank validation.
     pub name: String,
+
+    /// Required or optional membership, separate from the represented control's enabled state.
     pub admission: BarItemAdmission,
 }
 
+/// Application-owned visibility overrides, including keys absent from the current catalog.
+/// Default is an empty map. This value provides no storage, observation or automatic live projection.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BarPreferences {
     overrides: BTreeMap<BarItemId, bool>,
 }
 
 impl BarPreferences {
+    /// Stores the supplied map unchanged, including unknown and required-item keys.
+    /// Current catalog resolution decides which overrides affect live optional items.
     pub fn new(overrides: BTreeMap<BarItemId, bool>) -> Self {
         Self { overrides }
     }
 
-    /// Includes saved identities that are not offered by the current catalog.
+    /// Borrows the saved map, including identities not offered by the current catalog.
     pub fn overrides(&self) -> &BTreeMap<BarItemId, bool> {
         &self.overrides
     }
 }
 
+/// A requested local preference edit, not an accepted preference or live projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarCustomizationIntent {
-    SetVisible { item: BarItemId, visible: bool },
+    /// Requests visibility for one currently offered optional presentation.
+    SetVisible {
+        /// The bar-local presentation to edit, not a command or mounted-control identity.
+        item: BarItemId,
+
+        /// The requested visibility; acceptance and live projection remain application-owned.
+        visible: bool,
+    },
+
+    /// Requests removal of overrides for currently offered optional items only; unknown keys remain.
     RestoreDefaults,
 }
 
+/// A catalog, request, preparation, topology or popup-opening refusal.
+/// These errors do not imply that arbitrary callback or external effects were rolled back.
 #[derive(Debug, thiserror::Error)]
 pub enum BarCustomizationError {
+    /// A catalog or supplied current/desired item set repeats a bar-local identity.
     #[error("duplicate bar item {0:?}")]
     DuplicateItem(BarItemId),
+
+    /// A catalog entry has a whitespace-only name.
     #[error("bar item {0:?} has no name")]
     EmptyName(BarItemId),
+
+    /// A pure visibility proposal targets a missing or required catalog entry.
     #[error("bar item {0:?} is not offered for customization")]
     NotOptional(BarItemId),
+
+    /// The original trigger, offered catalog snapshot or popup/control admission no longer qualifies.
     #[error("the original bar customization request is no longer admitted")]
     StaleRequest,
+
+    /// A retained group lost its exact direct children, or an item was requested across groups.
     #[error("bar group no longer owns its exact direct children")]
     InvalidTopology,
+
+    /// The application's removal guard refused retirement of this presentation.
     #[error("removing bar item {0:?} would discard a live draft")]
     LiveDraft(BarItemId),
+
+    /// An application-supplied preparation refusal with its owned explanation.
     #[error("bar item preparation refused: {0}")]
     Preparation(String),
+
+    /// Opening received a nonfinite or nonpositive width or maximum height.
     #[error("customization width and height must be finite and positive")]
     InvalidBounds,
+
+    /// Ordinary phase admission or candidate installation was refused.
     #[error(transparent)]
     Mount(#[from] MountError),
+
+    /// Checked resolution or access to an original mount was refused.
     #[error(transparent)]
     Access(#[from] WidgetAccessError),
+
+    /// The existing anchored-popover owner refused opening.
     #[error(transparent)]
     Open(#[from] PopoverOpenError),
 }
 
-/// Authored order and admission, independent of geometry and command enablement.
+/// A validated ordered catalog, independent of geometry, current mounts and command enablement.
+/// Required/default/override resolution is pure; application preferences and their publication remain external.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BarCatalog {
     entries: Vec<BarCatalogEntry>,
 }
 
 impl BarCatalog {
+    /// Validates unique identities and nonblank names in supplied order, then stores entries unchanged.
+    /// An empty catalog is allowed. No controls or saved preferences are created.
+    ///
+    /// # Errors
+    ///
+    /// For each entry, duplicate identity refusal precedes blank-name refusal.
     pub fn new(entries: Vec<BarCatalogEntry>) -> Result<Self, BarCustomizationError> {
         let mut ids = HashSet::with_capacity(entries.len());
         for entry in &entries {
             if !ids.insert(entry.id) {
                 return Err(BarCustomizationError::DuplicateItem(entry.id));
             }
+
             if entry.name.trim().is_empty() {
                 return Err(BarCustomizationError::EmptyName(entry.id));
             }
         }
+
         Ok(Self { entries })
     }
 
+    /// Borrows the validated entries in authored order without consulting mounts or preferences.
     pub fn entries(&self) -> &[BarCatalogEntry] {
         &self.entries
     }
@@ -115,6 +190,9 @@ impl BarCatalog {
         }
     }
 
+    /// Returns visible offered IDs in authored order without changing preferences.
+    /// Required items always remain; optional items use saved overrides or authored defaults.
+    /// Unknown saved keys produce no live item and remain in the saved map.
     pub fn resolve(&self, preferences: &BarPreferences) -> Vec<BarItemId> {
         self.entries
             .iter()
@@ -123,7 +201,15 @@ impl BarCatalog {
             .collect()
     }
 
-    /// Prepare a saved preference edit without publishing it or consulting mounts.
+    /// Prepares a preference value without publishing it or consulting mounts.
+    /// `SetVisible` returns `None` when effective visibility already matches. Restore Defaults
+    /// removes overrides for currently offered optional entries, preserving unknown/required
+    /// keys; it returns `None` only when the stored map is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotOptional` for a missing or required SetVisible target. The caller still
+    /// owns request qualification, draft refusal and accepted preference/live publication.
     pub fn propose(&self, preferences: &BarPreferences, intent: BarCustomizationIntent) -> Result<Option<BarPreferences>, BarCustomizationError> {
         let mut proposed = preferences.clone();
         match intent {
@@ -134,9 +220,11 @@ impl BarCatalog {
                     .find(|entry| entry.id == item)
                     .filter(|entry| matches!(entry.admission, BarItemAdmission::Optional { .. }))
                     .ok_or(BarCustomizationError::NotOptional(item))?;
+
                 if Self::visible(entry, preferences) == visible {
                     return Ok(None);
                 }
+
                 proposed.overrides.insert(item, visible);
             }
             BarCustomizationIntent::RestoreDefaults => {
@@ -147,36 +235,42 @@ impl BarCatalog {
                 }
             }
         }
+
         Ok((proposed != *preferences).then_some(proposed))
     }
 }
 
-/// One real ordered group. The application supplies the item recipes and
-/// receives their typed outputs. Every item has its own ordinary ToolbarGroup root.
+/// One retained ordered group with application-defined item outputs.
+/// Each item has an ordinary ToolbarGroup root. Dropping this metadata does not
+/// automatically unmount widgets; the tree and application keep their existing owners.
 pub struct MountedBarItems<T> {
-    root: WidgetHandle<Flex>,
+    root:  WidgetHandle<Flex>,
     items: Vec<BarItem<T>>,
 }
 
 struct BarItem<T> {
-    id: BarItemId,
-    root: WidgetHandle<ToolbarGroup>,
+    id:     BarItemId,
+    root:   WidgetHandle<ToolbarGroup>,
     output: T,
 }
 
 impl<T> MountedBarItems<T> {
+    /// Borrows the original Flex group handle; it does not resolve its current mount.
     pub fn root(&self) -> &WidgetHandle<Flex> {
         &self.root
     }
 
+    /// Iterates the stored live item identities in current group order.
     pub fn ids(&self) -> impl Iterator<Item = BarItemId> + '_ {
         self.items.iter().map(|item| item.id)
     }
 
+    /// Borrows the stored output for `id`, or returns `None`, without admitting its mounts or domain actions.
     pub fn get(&self, id: BarItemId) -> Option<&T> {
         self.items.iter().find(|item| item.id == id).map(|item| &item.output)
     }
 
+    /// Borrows the item's original ToolbarGroup handle, or returns `None`; no successor lookup occurs.
     pub fn item_root(&self, id: BarItemId) -> Option<&WidgetHandle<ToolbarGroup>> {
         self.items.iter().find(|item| item.id == id).map(|item| &item.root)
     }
@@ -184,23 +278,33 @@ impl<T> MountedBarItems<T> {
     fn qualify(&self, tree: &WidgetTree) -> Result<(NodeId, Vec<NodeId>), BarCustomizationError> {
         let parent = tree.resolve_widget(&self.root)?;
         let children = self.items.iter().map(|item| tree.resolve_widget(&item.root)).collect::<Result<Vec<_>, _>>()?;
+
         if tree.children(parent) != children {
             return Err(BarCustomizationError::InvalidTopology);
         }
+
         Ok((parent, children))
     }
 }
 
+/// A consumed ordered-group recipe whose factory creates real item subtrees.
+/// It retains the supplied Flex, desired IDs and application factory until mounting.
 pub struct BarItemsRecipe<F, T> {
-    layout: Flex,
+    layout:  Flex,
     visible: Vec<BarItemId>,
     factory: F,
-    params: Option<FlexParams>,
-    output: std::marker::PhantomData<fn() -> T>,
+    params:  Option<FlexParams>,
+    output:  std::marker::PhantomData<fn() -> T>,
 }
 
-/// Mount actual item recipes in authored order. Use the catalog's resolved
-/// identities for each group; inactive items have no child or input target.
+/// Prepares real item recipes in supplied order, usually from a catalog's resolved IDs.
+/// The factory runs during mounting inside each item's ordinary ToolbarGroup scope.
+/// Unlisted items get no child or input target. This constructor does not consult a
+/// catalog, mount nodes or invoke the factory.
+///
+/// # Errors
+///
+/// Rejects duplicate supplied IDs before returning the recipe.
 pub fn bar_items<F, T>(layout: Flex, visible: Vec<BarItemId>, factory: F) -> Result<BarItemsRecipe<F, T>, BarCustomizationError>
 where
     F: FnMut(BarItemId, &mut MountScope<'_>) -> Result<T, MountError>,
@@ -222,10 +326,12 @@ fn unique_ids(ids: impl IntoIterator<Item = BarItemId>) -> Result<(), BarCustomi
             return Err(BarCustomizationError::DuplicateItem(id));
         }
     }
+
     Ok(())
 }
 
 impl<F, T> BarItemsRecipe<F, T> {
+    /// Replaces parent-placement parameters for the outer group root.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
         self
@@ -247,6 +353,7 @@ impl<F, T> Mount for BarItemsRecipe<F, T>
 where
     F: FnMut(BarItemId, &mut MountScope<'_>) -> Result<T, MountError>,
 {
+    /// The installed Flex group, each item root and the factory's exact application-defined `T` outputs.
     type Output = MountedBarItems<T>;
 }
 
@@ -263,25 +370,36 @@ where
                     let (root, output) = scope.mount(item_recipe(id, &mut self.factory))?;
                     items.push(BarItem { id, root, output });
                 }
+
                 Ok(items)
             }),
         );
+
         if let Some(params) = self.params {
             recipe = recipe.with_flex(params);
         }
+
         let installed = recipe.capture().install(cx)?;
         let (root, items) = installed.output;
+
         Ok(private::Installed {
-            node: installed.node,
+            node:   installed.node,
             output: MountedBarItems { root, items },
         })
     }
 }
 
-/// Synchronously project a proposed resolved set across the bar's local groups.
-/// The application checks draft retirement and prepares all new exposures before
-/// any old mount retires. On error the candidates alone are removed. Publish the
-/// corresponding saved preference only after this operation succeeds.
+/// Synchronously projects desired IDs/order across the supplied retained local groups.
+/// Reuses the checked preparation/publication path of [`reconcile_bar_items_with`]
+/// with a successful unit companion. `can_remove` guards removed items; `factory`
+/// builds new exposures and `prepare` qualifies their outputs before any old retirement.
+/// Returns whether group identity/order changed. Publish saved preferences only after success.
+///
+/// # Errors
+///
+/// Propagates phase, identity, topology, live-draft and candidate preparation refusals.
+/// Only new candidates are cleaned on returned preparation failure; arbitrary callback
+/// or external effects are not rolled back.
 pub fn reconcile_bar_items<T>(
     tree: &mut WidgetTree,
     groups: &mut [(&mut MountedBarItems<T>, &[BarItemId])],
@@ -292,9 +410,31 @@ pub fn reconcile_bar_items<T>(
     reconcile_bar_items_with(tree, groups, can_remove, factory, prepare, |_| Ok(())).map(|(changed, ())| changed)
 }
 
-/// INV-HAL422-PREPARED-PARTICIPANT: prepare a disjoint ordinary branch after
-/// all bar candidates and child orders qualify, before retiring any old item.
-/// The companion cleans up its own candidates on error and owns no bar mutation.
+/// Projects desired IDs/order and runs one synchronous disjoint companion preparation.
+/// Current and desired IDs must each be unique across all supplied groups. Moving an
+/// existing ID between groups is refused. Original roots/direct-child order qualify
+/// before candidates are built; removal guards run before any old item retires.
+///
+/// After new item factories, `prepare` calls and complete child-order qualification,
+/// `after_bar_prepared` runs exactly once, including when groups are unchanged. An
+/// earlier refusal does not invoke it. It may prepare only its own disjoint ordinary
+/// branch: it must not alter qualified bars, run layout/input, invoke unrelated
+/// callbacks or publish external effects. It owns cleanup of its own candidates on error.
+///
+/// Success publishes group order, retains unchanged item mounts and retires only removed
+/// items, returning `(changed, companion_output)`. The caller owns simultaneous accepted
+/// preference publication. No callback borrow, plan or second tree authority is returned.
+///
+/// # Errors
+///
+/// Phase admission, duplicate sets, changed topology, cross-group moves, live-draft guards
+/// and factory/preparation/companion errors refuse. Returned preparation errors clean only
+/// new bar candidates; arbitrary effects are not rolled back.
+///
+/// # Panics
+///
+/// The existing qualified publication expects complete child orders and resolvable
+/// retiring mounts. Callbacks must preserve these qualified bar relationships.
 pub fn reconcile_bar_items_with<T, O>(
     tree: &mut WidgetTree,
     groups: &mut [(&mut MountedBarItems<T>, &[BarItemId])],
@@ -306,6 +446,8 @@ pub fn reconcile_bar_items_with<T, O>(
     check_mount_phase()?;
     unique_ids(groups.iter().flat_map(|(group, _)| group.ids()))?;
     unique_ids(groups.iter().flat_map(|(_, desired)| desired.iter().copied()))?;
+
+    // Keep identities in their original group, then consult draft-retirement admission.
     let mut old = Vec::with_capacity(groups.len());
     for (group, desired) in groups.iter() {
         old.push(group.qualify(tree)?);
@@ -313,14 +455,18 @@ pub fn reconcile_bar_items_with<T, O>(
             if !desired.contains(&item.id) && groups.iter().any(|(_, other)| other.contains(&item.id)) {
                 return Err(BarCustomizationError::InvalidTopology);
             }
+
             if !desired.contains(&item.id) && !can_remove(tree, item.id, &item.output) {
                 return Err(BarCustomizationError::LiveDraft(item.id));
             }
         }
     }
+
+    // An unchanged group set still participates in the synchronous companion preparation.
     if groups.iter().all(|(group, desired)| group.ids().eq(desired.iter().copied())) {
         return after_bar_prepared(tree).map(|output| (false, output));
     }
+
     let mut candidates: Vec<Vec<BarItem<T>>> = (0..groups.len()).map(|_| Vec::new()).collect();
     let preparation = (|| {
         for (index, (group, desired)) in groups.iter().enumerate() {
@@ -331,11 +477,13 @@ pub fn reconcile_bar_items_with<T, O>(
                 }
             }
         }
+
         for items in &candidates {
             for item in items {
                 prepare(tree, item.id, &item.output)?;
             }
         }
+
         // Check the whole direct-child relation before any irreversible removal.
         let mut orders = Vec::with_capacity(groups.len());
         for (index, (group, desired)) in groups.iter().enumerate() {
@@ -343,12 +491,14 @@ pub fn reconcile_bar_items_with<T, O>(
             if tree.resolve_widget(&group.root)? != *parent {
                 return Err(BarCustomizationError::InvalidTopology);
             }
+
             let mut nodes = BTreeMap::new();
             for item in group.items.iter().chain(&candidates[index]) {
                 nodes.insert(item.id, tree.resolve_widget(&item.root)?);
             }
             let mut order = desired.iter().map(|id| nodes[id]).collect::<Vec<_>>();
             order.extend(group.items.iter().filter(|item| !desired.contains(&item.id)).map(|item| nodes[&item.id]));
+
             if order.len() != tree.children(*parent).len()
                 || order.iter().any(|node| tree.parent(*node) != Some(*parent))
                 || group.items.iter().zip(children).any(|(item, node)| nodes[&item.id] != *node)
@@ -357,8 +507,10 @@ pub fn reconcile_bar_items_with<T, O>(
             }
             orders.push(order);
         }
+
         Ok((orders, after_bar_prepared(tree)?))
     })();
+
     let (orders, companion) = match preparation {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -370,43 +522,63 @@ pub fn reconcile_bar_items_with<T, O>(
             return Err(error);
         }
     };
+
+    // The companion must preserve these qualified bar relationships through publication.
     for (index, ((group, desired), new_items)) in groups.iter_mut().zip(candidates).enumerate() {
         tree.permute_direct_children(old[index].0, &orders[index])
             .expect("qualified complete bar child order");
+
         let mut items: BTreeMap<_, _> = std::mem::take(&mut group.items)
             .into_iter()
             .chain(new_items)
             .map(|item| (item.id, item))
             .collect();
+
         group.items = desired.iter().map(|id| items.remove(id).expect("prepared visible item")).collect();
+
         for (_, retired) in items {
             let node = tree.resolve_widget(&retired.root).expect("qualified retired bar item");
             tree.remove_node(node);
         }
     }
+
     Ok((true, companion))
 }
 
-/// Ordinary start/end groups within a local horizontal Toolbar scroll owner.
-/// The optional customization trigger is a sibling of that viewport.
+/// Ordinary start/end content within a local horizontal Toolbar scroll owner.
+/// An explicitly supplied customization trigger is a sibling outside that viewport.
+/// The application retains values and preferences; this recipe supplies no polling or persistence.
 pub struct StatusBar<S: Mount, E: Mount, C: Children = ()> {
-    start: S,
-    end: E,
+    start:         S,
+    end:           E,
     customization: C,
-    spacing: f32,
-    padding: EdgeInsets,
-    params: Option<FlexParams>,
+    spacing:       f32,
+    padding:       EdgeInsets,
+    params:        Option<FlexParams>,
 }
 
+/// Outputs of the completed status-bar assembly; the widget tree retains the real children.
+/// Metadata does not add automatic unmounting or application value ownership.
 pub struct MountedStatusBar<S, E, C> {
+    /// The outer row Flex handle containing the Toolbar and any independent customization children.
     pub root: WidgetHandle<Flex>,
+
+    /// The outer Toolbar handle, not its internal content strip or ScrollArea handle.
     pub strip: WidgetHandle<Toolbar>,
+
+    /// The start recipe's exact output, within the Toolbar's growing start group.
     pub start: S,
+
+    /// The end recipe's exact output, within the Toolbar's natural-size end group.
     pub end: E,
+
+    /// The customization children construction's exact output, outside the Toolbar viewport.
     pub customization: C,
 }
 
 impl<S: Mount, E: Mount> StatusBar<S, E> {
+    /// Stores start/end recipes with spacing `4.0`, padding `4.0` on every side and no customization.
+    /// It mounts nothing and leaves parent-placement parameters unset.
     pub fn new(start: S, end: E) -> Self {
         Self {
             start,
@@ -418,29 +590,34 @@ impl<S: Mount, E: Mount> StatusBar<S, E> {
         }
     }
 
+    /// Adds one customization trigger recipe as an independent sibling of the Toolbar viewport.
+    /// Start/end recipes, spacing, padding and parent-placement parameters are preserved.
     pub fn with_customization(self, trigger: BarCustomizationRecipe) -> StatusBar<S, E, (BarCustomizationRecipe,)> {
         StatusBar {
-            start: self.start,
-            end: self.end,
+            start:         self.start,
+            end:           self.end,
             customization: (trigger,),
-            spacing: self.spacing,
-            padding: self.padding,
-            params: self.params,
+            spacing:       self.spacing,
+            padding:       self.padding,
+            params:        self.params,
         }
     }
 }
 
 impl<S: Mount, E: Mount, C: Children> StatusBar<S, E, C> {
+    /// Stores raw spacing for the outer row and Toolbar group spacing; the last value wins.
     pub fn with_spacing(mut self, spacing: f32) -> Self {
         self.spacing = spacing;
         self
     }
 
+    /// Stores raw insets for the Toolbar content, without changing the outer row's placement.
     pub fn with_padding(mut self, padding: EdgeInsets) -> Self {
         self.padding = padding;
         self
     }
 
+    /// Replaces parent-placement parameters on the outer status-bar Flex.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
         self
@@ -448,6 +625,7 @@ impl<S: Mount, E: Mount, C: Children> StatusBar<S, E, C> {
 }
 
 impl<S: Mount, E: Mount, C: Children> Mount for StatusBar<S, E, C> {
+    /// The actual outer Flex/Toolbar handles and unchanged start, end and customization outputs.
     type Output = MountedStatusBar<S::Output, E::Output, C::Output>;
 }
 
@@ -474,13 +652,16 @@ impl<S: Mount, E: Mount, C: Children> private::Sealed for StatusBar<S, E, C> {
                 Ok((strip, start, end, customization))
             }),
         );
+
         if let Some(params) = self.params {
             recipe = recipe.with_flex(params);
         }
+
         let installed = recipe.capture().install(cx)?;
         let (root, (strip, start, end, customization)) = installed.output;
+
         Ok(private::Installed {
-            node: installed.node,
+            node:   installed.node,
             output: MountedStatusBar {
                 root,
                 strip,
@@ -497,16 +678,18 @@ enum RequestControl {
     Restore(WidgetHandle<Button>),
 }
 
-/// An original, once-taken activation. It carries no preference writer.
+/// A once-taken activation retaining its original trigger, occurrence, control and offered catalog.
+/// It carries no preference writer. Reading or receiving it is not current request admission.
 pub struct BarCustomizationRequest {
-    bar: WidgetHandle<Button>,
+    bar:        WidgetHandle<Button>,
     occurrence: PopoverHandle,
-    control: RequestControl,
-    intent: BarCustomizationIntent,
-    offered: Rc<BarCatalog>,
+    control:    RequestControl,
+    intent:     BarCustomizationIntent,
+    offered:    Rc<BarCatalog>,
 }
 
 impl BarCustomizationRequest {
+    /// Copies the requested edit without qualifying the original control or accepting preferences.
     pub fn intent(&self) -> BarCustomizationIntent {
         self.intent
     }
@@ -514,41 +697,54 @@ impl BarCustomizationRequest {
 
 type Requests = VecDeque<BarCustomizationRequest>;
 
+/// One ordinary customization popup, its controls, offered catalog snapshot and request receiver.
+/// Callbacks hold weak receivers. Dropping this output does not unmount the popup or
+/// publish preferences, but later activations cannot retain the discarded receiver.
 pub struct BarCustomizationOccurrence {
-    handle: PopoverHandle,
+    handle:   PopoverHandle,
     requests: Rc<RefCell<Requests>>,
-    checks: Vec<(BarItemId, WidgetHandle<Checkbox>)>,
-    restore: WidgetHandle<Button>,
-    offered: Rc<BarCatalog>,
+    checks:   Vec<(BarItemId, WidgetHandle<Checkbox>)>,
+    restore:  WidgetHandle<Button>,
+    offered:  Rc<BarCatalog>,
 }
 
 impl BarCustomizationOccurrence {
+    /// Borrows this exact popup capability; status belongs to the existing popup lifecycle.
     pub fn handle(&self) -> &PopoverHandle {
         &self.handle
     }
 
+    /// Borrows the original optional-item Checkbox handle, or returns `None`.
+    /// Required items have labels instead; this lookup does not resolve or admit controls.
     pub fn checkbox(&self, id: BarItemId) -> Option<&WidgetHandle<Checkbox>> {
         self.checks.iter().find(|(item, _)| *item == id).map(|(_, handle)| handle)
     }
 
+    /// Borrows the original Restore Defaults Button handle without admitting it.
     pub fn restore_button(&self) -> &WidgetHandle<Button> {
         &self.restore
     }
 
+    /// Removes the oldest queued request once, or returns `None`; no admission or preference write occurs.
     pub fn take_request(&mut self) -> Option<BarCustomizationRequest> {
         self.requests.borrow_mut().pop_front()
     }
 
+    /// Reports whether the receiver currently contains a request, without taking or admitting it.
     pub fn has_request(&self) -> bool {
         !self.requests.borrow().is_empty()
     }
 
-    /// Apply the accepted preference projection to the ordinary checkboxes,
-    /// including after a refused activation. Programmatic updates emit no intent.
+    /// Projects accepted preferences onto this occurrence's ordinary optional-item checkboxes,
+    /// including after refusal. It skips a `Closed` occurrence; otherwise each original handle
+    /// is checked independently and individual access failures are ignored. Only changed
+    /// checked states report local paint. There is no complete-success result, callback,
+    /// intent emission or preference write.
     pub fn sync_accepted(&self, tree: &mut WidgetTree, preferences: &BarPreferences) {
         if matches!(self.handle.status(), PopoverStatus::Closed(_)) {
             return;
         }
+
         for (id, handle) in &self.checks {
             let entry = self.offered.entries.iter().find(|entry| entry.id == *id).expect("captured optional item");
             let checked = BarCatalog::visible(entry, preferences);
@@ -562,25 +758,31 @@ impl BarCustomizationOccurrence {
     }
 }
 
-/// Exact retained local trigger and ordinary deferred open requests.
+/// An exact retained local trigger and deferred open-request counter.
+/// It qualifies received requests but does not own accepted preferences, storage or domain commands.
 pub struct BarCustomization {
-    trigger: WidgetHandle<Button>,
+    trigger:       WidgetHandle<Button>,
     open_requests: Rc<Cell<usize>>,
 }
 
+/// A consumed recipe for one ordinary local customization trigger.
+/// The trigger remains independent of the editable collection; mounting does not open its popup.
 pub struct BarCustomizationRecipe {
     caption: String,
-    params: FlexParams,
+    params:  FlexParams,
 }
 
+/// Stores a customization-trigger caption with fixed natural parent sizing.
+/// No catalog, controls, popup or saved preference is created until its existing owner acts.
 pub fn bar_customization(caption: impl Into<String>) -> BarCustomizationRecipe {
     BarCustomizationRecipe {
         caption: caption.into(),
-        params: FlexParams::new(0.0, 0.0, 0.0),
+        params:  FlexParams::new(0.0, 0.0, 0.0),
     }
 }
 
 impl BarCustomizationRecipe {
+    /// Replaces the trigger's parent-placement parameters for installation.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = params;
         self
@@ -588,6 +790,7 @@ impl BarCustomizationRecipe {
 }
 
 impl Mount for BarCustomizationRecipe {
+    /// The mounted trigger handle and its deferred open-request receiver.
     type Output = BarCustomization;
 }
 
@@ -603,8 +806,9 @@ impl private::Sealed for BarCustomizationRecipe {
         .with_flex(self.params)
         .capture()
         .install(cx)?;
+
         Ok(private::Installed {
-            node: installed.node,
+            node:   installed.node,
             output: BarCustomization {
                 trigger: installed.output,
                 open_requests,
@@ -614,22 +818,33 @@ impl private::Sealed for BarCustomizationRecipe {
 }
 
 impl BarCustomization {
+    /// Borrows the actual trigger Button handle for checked access to that mount.
     pub fn trigger(&self) -> &WidgetHandle<Button> {
         &self.trigger
     }
 
+    /// Consumes one pending trigger activation, returning `false` when the count is zero.
+    /// Receipt neither opens nor admits a popup. Trigger callbacks panic on request-counter overflow.
     pub fn take_open_request(&self) -> bool {
         let count = self.open_requests.get();
         if count == 0 {
             return false;
         }
+
         self.open_requests.set(count - 1);
         true
     }
 
-    /// Qualify the original mount, bar and occurrence in the attached native
-    /// primary base Screen's reducer, then prepare a pure edit.
-    /// The caller still owns draft refusal and simultaneous preference/mount publication.
+    /// Consumes an original request in the attached native primary base Screen's bar reducer.
+    /// Requires the same trigger, a currently resolvable trigger mount, exact offered catalog
+    /// value equality and current original popup/control admission. It then delegates to
+    /// [`BarCatalog::propose`] without writing preferences or changing live groups.
+    /// The caller owns draft refusal and simultaneous preference/mount publication.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StaleRequest` when origin/snapshot/admission fails, otherwise the pure
+    /// catalog proposal's errors. An accepted proposal alone is not completed publication.
     pub fn propose(
         &self,
         tree: &WidgetTree,
@@ -641,17 +856,29 @@ impl BarCustomization {
         if request.bar != self.trigger || tree.resolve_widget(&self.trigger).is_err() || request.offered.as_ref() != catalog {
             return Err(BarCustomizationError::StaleRequest);
         }
+
         let admitted = match &request.control {
             RequestControl::Checkbox(handle) => request.occurrence.admits_bar_control(tree, app, handle),
             RequestControl::Restore(handle) => request.occurrence.admits_bar_control(tree, app, handle),
         };
+
         if !admitted {
             return Err(BarCustomizationError::StaleRequest);
         }
+
         catalog.propose(preferences, request.intent)
     }
 
-    /// Open with the existing native primary base Screen update owner.
+    /// Opens the offered catalog with the existing native primary base Screen update owner.
+    /// Required items become passive labels, optional items named ordinary checkboxes seeded
+    /// from accepted preferences, and Restore Defaults an ordinary Button. The framed
+    /// bounded ScrollArea and independent trigger retain their existing owners. Requests
+    /// do not publish preferences or automatically close this occurrence.
+    ///
+    /// # Errors
+    ///
+    /// Rejects nonfinite or nonpositive `width`/`max_height` before construction and propagates
+    /// ordinary anchored opening refusals.
     pub fn open(
         &self,
         tree: &mut WidgetTree,
@@ -663,13 +890,16 @@ impl BarCustomization {
         if !width.is_finite() || width <= 0.0 || !max_height.is_finite() || max_height <= 0.0 {
             return Err(BarCustomizationError::InvalidBounds);
         }
+
         const ROW_HEIGHT: f32 = 32.0;
         const ROW_SPACING: f32 = 4.0;
         let height = ((ROW_HEIGHT + ROW_SPACING) * (catalog.entries.len() + 1) as f32 - ROW_SPACING).min(max_height);
         let padding = Padding::all(6.0);
+
         let requests = Rc::new(RefCell::new(VecDeque::new()));
         let occurrence = Rc::new(OnceCell::<PopoverHandle>::new());
         let offered = Rc::new(catalog.clone());
+
         let rows = flex(
             Flex::column()
                 .with_spacing(ROW_SPACING)
@@ -682,6 +912,7 @@ impl BarCustomization {
                         scope.mount(widget(Label::new(format!("{} (required)", entry.name))))?;
                         continue;
                     }
+
                     let item = entry.id;
                     let origin = Rc::new(OnceCell::<WidgetHandle<Checkbox>>::new());
                     let control = origin.clone();
@@ -698,11 +929,11 @@ impl BarCustomization {
                                         && occurrence.status() == PopoverStatus::Open
                                     {
                                         sender.borrow_mut().push_back(BarCustomizationRequest {
-                                            bar: bar.clone(),
+                                            bar:        bar.clone(),
                                             occurrence: occurrence.clone(),
-                                            control: RequestControl::Checkbox(handle.clone()),
-                                            intent: BarCustomizationIntent::SetVisible { item, visible },
-                                            offered: offered.clone(),
+                                            control:    RequestControl::Checkbox(handle.clone()),
+                                            intent:     BarCustomizationIntent::SetVisible { item, visible },
+                                            offered:    offered.clone(),
                                         });
                                     }
                                 }),
@@ -712,6 +943,7 @@ impl BarCustomization {
                     assert!(origin.set(handle.clone()).is_ok());
                     checks.push((item, handle));
                 }
+
                 let origin = Rc::new(OnceCell::<WidgetHandle<Button>>::new());
                 let control = origin.clone();
                 let sender = Rc::downgrade(&requests);
@@ -724,11 +956,11 @@ impl BarCustomization {
                             && occurrence.status() == PopoverStatus::Open
                         {
                             sender.borrow_mut().push_back(BarCustomizationRequest {
-                                bar: bar.clone(),
+                                bar:        bar.clone(),
                                 occurrence: occurrence.clone(),
-                                control: RequestControl::Restore(handle.clone()),
-                                intent: BarCustomizationIntent::RestoreDefaults,
-                                offered: offered.clone(),
+                                control:    RequestControl::Restore(handle.clone()),
+                                intent:     BarCustomizationIntent::RestoreDefaults,
+                                offered:    offered.clone(),
                             });
                         }
                     }))
@@ -738,6 +970,7 @@ impl BarCustomization {
                 Ok((checks, restore))
             }),
         );
+
         let body = flex(
             Flex::row().with_align_items(Alignment::Start),
             (panel(flex(Flex::column().with_align_items(Alignment::Stretch), (scroll_area(rows).with_flex(FlexParams::new(0.0, 1.0, height)),)))
@@ -747,8 +980,10 @@ impl BarCustomization {
                 .with_flex(FlexParams::new(0.0, 1.0, width)),),
         )
         .with_flex(FlexParams::new(0.0, 1.0, height + padding.vertical() + 2.0));
+
         let (handle, ((_, ((checks, restore),)),)) = open_popover(tree, &self.trigger, body)?;
         assert!(occurrence.set(handle.clone()).is_ok());
+
         Ok(BarCustomizationOccurrence {
             handle,
             requests,
