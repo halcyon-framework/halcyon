@@ -849,8 +849,20 @@ fn cursor_compound_inputs_exclude_affordances_buttons_track_labels_and_disabled_
     let owner = f.tree.widget_id_for_node(editable).unwrap();
     let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
     let option = Point::new(trigger.x + popup.rows.x + popup.rows.width * 0.25, trigger.y + popup.rows.y + 4.0);
-    let rail = popup.drawn_scrollbar().unwrap().hit_rect;
-    let rail = Point::new(rail.x + rail.width * 0.5 - popup.scroll_offset.0, rail.y + rail.height * 0.5 - popup.scroll_offset.1);
+    let root_rect = f.tree.get_rect(f.root).expect("fixture root geometry");
+    let viewport = RectF::new(0.0, 0.0, root_rect.width, root_rect.height);
+
+    // The published rail is in scene space; only its visible window intersection receives input.
+    let full_rail = popup
+        .drawn_scrollbar()
+        .expect("drawn overflow scrollbar")
+        .hit_rect
+        .translate(-popup.scroll_offset.0, -popup.scroll_offset.1);
+    let rail = full_rail.intersection(&viewport).expect("visible scrollbar rail").center();
+    let clipped = full_rail.center();
+    assert!(!viewport.contains_point(clipped.x, clipped.y), "the former full-rail midpoint must be clipped");
+    assert!(f.tree.hit_test_for_routing(clipped.x, clipped.y).is_none());
+
     for point in [option, rail] {
         let (hit, origin) = f.tree.hit_test_for_routing(point.x, point.y).unwrap();
         assert_eq!(hit.widget_id, owner);
@@ -994,7 +1006,7 @@ fn composite_editor_public_owner_scope_is_postroute_and_needs_no_user_capture() 
 fn numeric_editor_surface_uses_canonical_textfield_chrome() {
     use crate::{
         core::{
-            paint::{TrackDisplayStyle, ZIndex},
+            paint::{Color as PaintColor, LAYER_FOCUS, TrackDisplayStyle, ZIndex},
             scene::{Color, SceneNode},
         },
         widgets::{ControlAlignmentGroup, groupbox::GroupBox},
@@ -1071,6 +1083,27 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
     }
     for dark in [false, true] {
         let theme = if dark { Theme::dark() } else { Theme::light() };
+
+        // Only writable standalone editors refine the shared face.
+        let numeric_face = if dark { [0x272829, 0x1d1f20] } else { [0xfafafa, 0xe8e9ea] };
+        let stops = |[top, bottom]: [u32; 2]| [(0.0, top), (1.0, bottom)].map(|(offset, hex)| (offset, Color::from(PaintColor::from_hex(hex))));
+        let numeric_reference = |plain: &Fixture, rect, captured| {
+            let mut expected = surface(plain, plain.root, rect);
+            assert_eq!(expected.len(), 3);
+            let face = &mut expected[2];
+            assert_eq!(face.3, 5, "the input face is the top content layer");
+            let plain_face = match (dark, captured) {
+                (false, false) => [0xffffff, 0xf2f4f5],
+                (false, true) => [0xffffff; 2],
+                (true, false) => numeric_face,
+                (true, true) => [0x323536, 0x292b2d],
+            };
+            assert_eq!(face.1.as_slice(), &stops(plain_face), "writable TextField face must match its actual state");
+            face.1.copy_from_slice(&stops(numeric_face));
+
+            expected
+        };
+
         // Both the Calibration alignment path and direct GroupBox stretch
         // must give the real editor and the host painter the same region.
         let cases: Vec<(Box<dyn Widget>, bool, bool)> = vec![
@@ -1128,8 +1161,8 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
             render(&mut f, &theme, constraints);
             let mut field = f.tree.get_absolute_paint_rect(child).unwrap();
             let mut bounds = f.tree.get_absolute_paint_rect(control).unwrap();
-            let unified_spin = !dark && f.tree.node(control).unwrap().widget().as_any().is::<SpinBox>();
-            let surface_rect = |field, bounds| if unified_spin { bounds } else { field };
+            let stock_spin = f.tree.node(control).unwrap().widget().as_any().is::<SpinBox>();
+            let surface_rect = |field, bounds| if stock_spin { bounds } else { field };
             if !grouped {
                 assert_eq!(bounds.width, 300.0 - 2.0 * bounds.x, "GroupBox must pass its final stretched width through child Layout");
             }
@@ -1138,10 +1171,13 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
             let field_constraints = Constraints::tight(Size::new(physical_field.width, physical_field.height));
             render(&mut plain, &theme, field_constraints);
             let reference = plain.rect();
-            let baseline = surface(&plain, plain.root, reference);
-            assert_eq!(baseline.len(), 3);
+            let baseline = numeric_reference(&plain, reference, false);
             assert!(baseline.first().unwrap().3 > 1, "input stays above GroupBox panel fill");
-            assert_eq!(surface(&f, control, surface_rect(field, bounds)), baseline, "idle numeric region must use the actual ordinary TextField recipe");
+            assert_eq!(
+                surface(&f, control, surface_rect(field, bounds)),
+                baseline,
+                "idle numeric region shares the input shell and keeps the stock numeric face"
+            );
             f.retained.frame_with_appearance(
                 &mut f.tree,
                 f.root,
@@ -1161,24 +1197,36 @@ fn numeric_editor_surface_uses_canonical_textfield_chrome() {
             assert_ne!(id.child(), host);
             render(&mut f, &theme, constraints);
             click(&mut plain, reference);
+            assert_eq!(plain.domains.primary_state().focus_manager.focused(), plain.tree.widget_id_for_node(plain.root));
+            assert_eq!(plain.domains.primary_state().keyboard_mode, crate::core::event::KeyboardAuthorityMode::Capture);
             render(&mut plain, &theme, field_constraints);
-            let captured_surface = if unified_spin {
+            let captured_reference = numeric_reference(&plain, reference, true);
+
+            let captured_surface = if stock_spin {
                 let local = f.retained.local_fragment(host).unwrap();
                 assert_eq!(local.iter().filter(|node| matches!(node, SceneNode::Shadow(_))).count(), 1);
-                assert!(local.iter().any(|node| matches!(node, SceneNode::Rect(cue)
-                        if cue.z_index == crate::core::paint::LAYER_FOCUS + 1
-                            && cue.color == crate::core::paint::Color::from_hex(0x55585b).into()
-                            && cue.rect.x > field.x && cue.rect.right() < field.right()
-                            && cue.rect.bottom() <= field.bottom())));
+                let mut cues = local.iter().filter_map(|node| match node {
+                    SceneNode::Rect(cue) if cue.z_index == LAYER_FOCUS + 1 => Some(cue),
+                    _ => None,
+                });
+                let cue = cues.next().expect("a stock SpinBox has an inset value-region cue");
+                assert!(cues.next().is_none(), "neither step compartment receives a separate cue");
+                assert_eq!(cue.color, PaintColor::from_hex(if dark { 0xbcc2c4 } else { 0x55585b }).into());
+                assert!(cue.rect.x > field.x && cue.rect.right() < field.right() && cue.rect.y > field.y && cue.rect.bottom() < field.bottom());
+
                 baseline
             } else {
-                surface(&plain, plain.root, reference)
+                captured_reference
             };
-            assert_eq!(surface(&f, control, surface_rect(field, bounds)), captured_surface, "captured numeric region must keep the canonical surface");
+            assert_eq!(
+                surface(&f, control, surface_rect(field, bounds)),
+                captured_surface,
+                "capture keeps the stock SpinBox shell or the Slider captured shell with its numeric face"
+            );
             assert_eq!(f.tree.get_absolute_paint_rect(child), Some(field));
             assert_eq!(f.tree.get_absolute_paint_rect(control), Some(bounds));
 
-            // The shared palette is presentation only: real paired input
+            // The shared shell is presentation only. Real paired input
             // edits the selected child draft without committing its numeric value.
             let time = Instant::now();
             f.batch(vec![
