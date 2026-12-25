@@ -8316,7 +8316,7 @@ pub struct ChildWindowPaintContext<'a> {
     pub action_regions: &'a mut Vec<ChildWindowActionRegion>,
 }
 
-/// HAL373: a send-only notification for the canonical native App event loop.
+/// A cloneable, send-only notification handle for one canonical native App loop.
 ///
 /// Publish producer-owned completion state before calling [`Self::wake`]. The
 /// notification carries no payload and grants no UI, source or resource access.
@@ -8332,32 +8332,46 @@ pub struct UiWakeHandle {
     proxy: Arc<crate::platform::window::AppWakeProxy>,
 }
 
-/// The native loop no longer accepts wake notifications.
+/// Failure to enqueue a native App wake notification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum UiWakeError {
+    /// The native event loop no longer accepts wake notifications.
     #[error("the native UI event loop is closed")]
     EventLoopClosed,
 }
 
 impl UiWakeHandle {
-    /// Queue the existing external wake on this App's native event loop.
+    /// Queues a wake notification on this App's native event loop.
     ///
-    /// `Ok(())` reports enqueueing only, not a frame, result installation or
-    /// presentation. Hidden-window retention and redraw stay with `App::run`;
-    /// consumers retain responsibility for mount/source eligibility on UI.
+    /// `Ok(())` reports enqueueing, without certifying a frame, completion installation
+    /// or presentation. Publish completion state first and revalidate source/mount
+    /// eligibility when consuming it on UI. Hidden-window retention and redraw remain
+    /// with the native runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UiWakeError::EventLoopClosed`] when the native loop no longer accepts
+    /// the notification.
     pub fn wake(&self) -> Result<(), UiWakeError> {
         self.proxy.send_event(()).map_err(|_| UiWakeError::EventLoopClosed)
     }
 }
 
-/// A Light/Dark color-scheme fact observed from the primary platform window.
+/// A light/dark appearance fact observed from the primary platform window.
+///
+/// This selects between application-authored themes only when System following is
+/// enabled; it is not itself a complete [`Theme`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemColorScheme {
+    /// The platform reports its light appearance.
     Light,
+
+    /// The platform reports its dark appearance.
     Dark,
 }
 
 impl From<winit::window::Theme> for SystemColorScheme {
+    /// Converts the platform's light/dark enum without selecting or publishing a theme.
     fn from(theme: winit::window::Theme) -> Self {
         match theme {
             winit::window::Theme::Light => Self::Light,
@@ -8366,52 +8380,69 @@ impl From<winit::window::Theme> for SystemColorScheme {
     }
 }
 
-/// SPEC-HAL-018: Global application context.
+/// Application-local services, selected theme and deferred runtime requests.
 ///
-/// Owns the effective theme, optional System appearance policy, navigation and
-/// shared application services. Screens retain their ordinary model owners.
+/// Unqualified navigation and Screen invalidation on this context target the
+/// legacy primary composition. Bound [`ScreenContext`] helpers retain their
+/// originating attachment for local navigation and rebuild requests. Other services
+/// keep their existing application/runtime owners. Manually constructing a context
+/// creates neither an App loop nor a native wake sender. Screens retain their
+/// ordinary model owners. Use [`Self::set_theme`] or [`Self::follow_system_theme`]
+/// for live theme requests; writing the public theme field alone does not set the
+/// publication flag.
 pub struct AppContext {
-    pub theme:                                Theme,
-    observed_color_scheme:                    Option<SystemColorScheme>,
-    system_themes:                            Option<(Theme, Theme)>,
-    developer_shortcuts_enabled:              bool,
-    ui_waker:                                 Option<UiWakeHandle>,
-    pub(crate) local_commands:                Rc<local_commands::CommandRegistry>,
-    ui_scale:                                 UiScaleState,
-    ui_scale_runtime:                         bool,
-    /// SPEC-HAL-018 Stage 9: Queue of navigation commands to be processed by AppRoot.
-    nav_queue:                                Vec<NavCommand>,
+    /// The selected complete theme. Use [`Self::set_theme`] for live publication;
+    /// direct field assignment does not set the pending-theme flag.
+    pub theme:                   Theme,
+    observed_color_scheme:       Option<SystemColorScheme>,
+    system_themes:               Option<(Theme, Theme)>,
+    developer_shortcuts_enabled: bool,
+    ui_waker:                    Option<UiWakeHandle>,
+    pub(crate) local_commands:   Rc<local_commands::CommandRegistry>,
+    ui_scale:                    UiScaleState,
+    ui_scale_runtime:            bool,
+    // Deferred commands drained at the existing AppRoot navigation boundary.
+    nav_queue:                   Vec<NavCommand>,
     #[cfg(target_arch = "wasm32")]
-    web_navigation:                           Option<web_navigation::WebNavigationBinding>,
-    /// SPEC-HAL-020 Stage 1: Action registry (placeholder, not yet used in event routing).
-    pub registry:                             ActionRegistry,
-    semantic_actions:                         SemanticActions,
-    pub(crate) action_palette_projection:     Vec<crate::runtime::actions::ActionProjection>,
-    /// SPEC-HAL-031: Reactive signals for targeted widget invalidation.
-    pub signals:                              SignalStore,
-    /// SPEC-HAL-161: Main-loop-owned bus for cross-window/domain signal delivery.
-    pub signal_bus:                           crate::core::signal_bus::SignalBus,
-    /// SPEC-HAL-269: Shared toast manager for non-modal notifications.
-    pub toast_manager:                        Rc<RefCell<ToastManager>>,
-    /// SPEC-HAL-270: Persistent notification log.
-    pub notification_manager:                 Rc<RefCell<NotificationManager>>,
-    /// SPEC-HAL-333 INV-G1: application-supplied menu model. None = no app menu.
-    menu_model:                               Option<crate::model::menu_model::MenuModel>,
-    /// SPEC-HAL-333 INV-G1: cleared by set_menu_model; AppRoot installs once.
-    menu_model_installed:                     bool,
+    web_navigation:              Option<web_navigation::WebNavigationBinding>,
+
+    /// Application action definitions used by the existing action-resolution path.
+    /// A raw action ID does not substitute for context-qualified activation.
+    pub registry:                         ActionRegistry,
+    semantic_actions:                     SemanticActions,
+    pub(crate) action_palette_projection: Vec<crate::runtime::actions::ActionProjection>,
+
+    /// Application-local signal values used by the existing targeted invalidation path.
+    pub signals: SignalStore,
+
+    /// Main-loop-owned delivery bus for cross-window and domain signals.
+    pub signal_bus: crate::core::signal_bus::SignalBus,
+
+    /// Shared manager for ephemeral toasts; clones share this same `RefCell`.
+    pub toast_manager: Rc<RefCell<ToastManager>>,
+
+    /// Shared persistent notification log; clones share this same `RefCell`.
+    pub notification_manager: Rc<RefCell<NotificationManager>>,
+    // Application-owned menu state; replacement requires a fresh host install.
+    menu_model:               Option<crate::model::menu_model::MenuModel>,
+    menu_model_installed:     bool,
+
     /// Exit request flag - when true, App::run will exit the event loop.
-    exit_requested:                           bool,
+    exit_requested: bool,
+
     /// Theme changed flag - when true, engine syncs theme and marks tree dirty.
-    theme_changed:                            bool,
+    theme_changed: bool,
+
     /// Screen invalidation requested during handle_input/flush (deferred because entry is popped).
-    screen_invalidate_requested:              bool,
+    screen_invalidate_requested: bool,
+
     /// Runtime child OS windows requested by screens. App::run owns creation.
-    pending_child_windows:                    Vec<ChildWindowRequest>,
+    pending_child_windows: Vec<ChildWindowRequest>,
+
     /// Monotonic runtime window ID allocator. WindowId::PRIMARY remains 0.
     next_runtime_window_id:                   u64,
     window_views:                             window_views::WindowViews,
-    /// SPEC-HAL-295: GPU resources for widgets that perform custom rendering.
-    /// None until the renderer is created (populated by App::run).
+    // Installed GPU resources are separate from optional frame observation.
     gpu_resources:                            Option<crate::renderer::wgpu_renderer::GpuResources>,
     frame_realization_observer:               Option<AppFrameObserver>,
     // INV-354-G1-RESULT-OWNER: only the application owns link/result reservations.
@@ -8420,6 +8451,8 @@ pub struct AppContext {
 }
 
 impl Drop for AppContext {
+    /// Shuts down this context's admitted flat-viewport transfer owner, if present.
+    /// Final in-process shutdown ends its pending/result lifetime.
     fn drop(&mut self) {
         if let Some(owner) = self.flat_viewport3d_transfers.as_deref_mut() {
             owner.shutdown();
@@ -8428,6 +8461,11 @@ impl Drop for AppContext {
 }
 
 impl AppContext {
+    /// Creates application-local services with the supplied theme and empty requests.
+    ///
+    /// Starts at [`UiScale::ONE`] without native scale admission, a wake sender, GPU
+    /// resources, frame observation or flat-viewport transfer reservations. It does not
+    /// start an event loop or mount a Screen.
     pub fn new(theme: Theme) -> Self {
         Self {
             theme,
@@ -8469,15 +8507,24 @@ impl AppContext {
         context
     }
 
-    /// The canonical native App's wake-only capability, when one is attached.
-    /// Manually constructed contexts and AppRoots have no native sender.
+    /// Clones the canonical native App's send-only wake handle, when attached.
+    ///
+    /// Manually constructed contexts and AppRoots return `None`; cloning a handle does
+    /// not create another event loop or transfer UI mutation authority.
     pub fn ui_waker(&self) -> Option<UiWakeHandle> {
         self.ui_waker.clone()
     }
 
-    /// Explicit finite G1 admission for a manually constructed AppRoot.
-    /// Standard App::run uses the equivalent AppConfig builder. HAL-354 G1
-    /// reservations have no numeric default and are disabled in AppContext::new.
+    /// Creates a manual context with an explicit finite flat-viewport transfer bound.
+    ///
+    /// The nonzero capacity reserves application-owned slots for pending publications
+    /// and unconsumed results. Ordinary [`Self::new`] disables these reservations;
+    /// canonical App startup uses [`AppConfig::with_flat_viewport3d_transfer_capacity`].
+    /// This constructor does not start a native runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns the transfer owner's allocation/admission error if storage cannot be reserved.
     pub fn new_with_flat_viewport3d_transfer_capacity(
         theme: Theme,
         capacity: std::num::NonZeroUsize,
@@ -8485,6 +8532,7 @@ impl AppContext {
         let owner = crate::three_d::transfer::FlatViewport3DTransfers::new(capacity)?;
         let mut app = Self::new(theme);
         app.flat_viewport3d_transfers = Some(Box::new(owner));
+
         Ok(app)
     }
 
@@ -8494,15 +8542,24 @@ impl AppContext {
         if let Some(error) = &self.flat_viewport3d_transfer_admission_error {
             return Err(error.clone());
         }
+
         self.flat_viewport3d_transfers
             .as_deref_mut()
             .ok_or(crate::three_d::FlatViewport3DTransferError::Disabled)
     }
 
-    /// Declare one exact separately mounted producer and ordinary flat recipient.
-    /// HAL-354 G1 admits only the current concrete mounts, one writer and one
-    /// reserved application-owned result slot; this operation borrows no peer
-    /// into either Widget and transfers no semantic authority.
+    /// Admits an explicit producer-to-flat-viewport relation in the supplied tree.
+    ///
+    /// Resolves the current concrete mounts, claims the target's exclusive request
+    /// writer and reserves one application-owned link/result slot. Neither endpoint
+    /// borrows its peer, and successful admission is not a request transfer or output.
+    /// Call at the existing mutation-legal tree boundary.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when transfers are disabled, capacity/identity is
+    /// exhausted, an endpoint is missing or incompatible, or target writer ownership
+    /// conflicts.
     pub fn admit_flat_viewport3d_link(
         &mut self,
         tree: &mut WidgetTree,
@@ -8512,16 +8569,29 @@ impl AppContext {
         self.flat_viewport3d_transfer_owner()?.admit(tree, source, target)
     }
 
-    /// Retire the exact link without erasing an unconsumed terminal receipt.
-    /// A successor mount requires a new explicit admission.
+    /// Retires the exact admitted link without erasing its unconsumed terminal result.
+    ///
+    /// Pending work settles with the retirement cause. A retired result keeps its
+    /// reservation until consumed; a successor mount needs a new admission.
+    ///
+    /// # Errors
+    ///
+    /// Returns the existing disabled, foreign, unknown, stale or already-retired link
+    /// refusal when the supplied identity cannot be retired.
     pub fn retire_flat_viewport3d_link(&mut self, link: &crate::three_d::FlatViewport3DLinkId) -> Result<(), crate::three_d::FlatViewport3DTransferError> {
         self.flat_viewport3d_transfer_owner()?.retire(link)
     }
 
-    /// Clone an owned G1 mechanical result without consuming it.
-    /// The application retains this source-qualified receipt after both Widgets
-    /// and the originating Screen disappear. Prepared renderer status is a
-    /// separate historical observation through ordinary scoped tree access.
+    /// Clones the current mechanical result for this exact link without consuming it.
+    ///
+    /// Returns `None` when no candidate/result exists. Pending work is reported as
+    /// `AcceptedForCutoff`, not transfer success. Terminal results survive endpoint and
+    /// Screen removal until consumed. Prepared renderer status remains a separate
+    /// historical observation through ordinary scoped tree access.
+    ///
+    /// # Errors
+    ///
+    /// Returns the existing transfer-owner or link-identity refusal.
     pub fn flat_viewport3d_link_result(
         &mut self,
         link: &crate::three_d::FlatViewport3DLinkId,
@@ -8529,8 +8599,15 @@ impl AppContext {
         self.flat_viewport3d_transfer_owner()?.result(link)
     }
 
-    /// Consume one terminal G1 receipt, reopening a live link or releasing a
-    /// retired reservation. A pending AcceptedForCutoff candidate is not consumed.
+    /// Consumes this link's terminal result, freeing its result slot for lawful reuse.
+    ///
+    /// A live link can then accept another candidate; a retired reservation can be
+    /// released. Returns `None` when no terminal result exists and does not consume an
+    /// `AcceptedForCutoff` candidate.
+    ///
+    /// # Errors
+    ///
+    /// Returns the existing transfer-owner or link-identity refusal.
     pub fn take_flat_viewport3d_link_result(
         &mut self,
         link: &crate::three_d::FlatViewport3DLinkId,
@@ -8538,61 +8615,91 @@ impl AppContext {
         self.flat_viewport3d_transfer_owner()?.take_result(link)
     }
 
-    /// Read the latest completed canonical App attempt from an ordinary callback.
-    /// None unless configured with `AppConfig::with_frame_realization_observer`.
+    /// Borrows the configured latest-attempt observer, or returns `None` when disabled.
+    ///
+    /// Enable it through [`AppConfig::with_frame_realization_observer`]. Reading it
+    /// does not request a frame or certify current resource/display validity.
     pub fn frame_realization_observer(&self) -> Option<&AppFrameObserver> {
         self.frame_realization_observer.as_ref()
     }
 
-    /// SPEC-HAL-024 E.3: queue scale for the post-input App checkpoint.
-    /// Non-default requests require canonical `App::run`; dedicated UI threads stay at 1.
+    /// Queues an App-local logical scale request for the post-input runtime checkpoint.
+    ///
+    /// A queued receipt does not apply the scale inline or certify target output.
+    /// Without a pending request, an equal value is an unchanged no-op. Canonical
+    /// `App::run` owns non-default admission; manual contexts and dedicated UI loops
+    /// reject non-default requests.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UiScaleRejection::UnsupportedRuntime`] without runtime support, or the
+    /// existing pending-request/identity refusal. Deferred target-metrics rejection is
+    /// reported on [`Self::ui_scale_status`].
     pub fn request_ui_scale(&mut self, scale: UiScale) -> Result<UiScaleReceipt, UiScaleRejection> {
         if !self.ui_scale_runtime && scale != UiScale::ONE {
             return Err(UiScaleRejection::UnsupportedRuntime);
         }
+
         self.ui_scale.request(scale)
     }
 
-    /// SPEC-HAL-024 E.3: read requested, admitted and selected target scale state.
-    /// `Submitted` reports submission, without promising synchronized scanout.
+    /// Copies the latest request/outcome, admitted scale and optional target readback.
+    ///
+    /// `None` omits target lookup. An unknown surface returns explicit unavailable
+    /// status. Effective metrics, submission and physical presentation are distinct;
+    /// `Submitted` does not promise GPU completion or synchronized scanout.
     pub fn ui_scale_status(&self, surface: Option<SurfaceId>) -> UiScaleStatus {
         self.ui_scale.status(surface)
     }
 
-    /// Select an explicit theme, leaving System following. Existing mounts are
-    /// retained while the ordinary pre-layout boundary updates their appearance.
+    /// Selects an explicit complete theme and leaves System following.
+    ///
+    /// Sets the pending-theme flag and attempts an attached native wake. The ordinary
+    /// pre-layout publication boundary compares the final value with the published
+    /// theme and invalidates actual changes while retaining mounts. Wake failure is
+    /// not returned by this setter.
     pub fn set_theme(&mut self, theme: Theme) {
         self.system_themes = None;
         self.theme = theme;
         self.theme_changed = true;
+
         if let Some(wake) = &self.ui_waker {
             let _ = wake.wake();
         }
     }
 
-    /// Follow the primary window's observed color scheme with complete authored
-    /// themes. With no observation, preserve the current Light/Dark class.
+    /// Enables System following using the two supplied complete authored themes.
+    ///
+    /// Uses the latest primary-window appearance observation, or the current theme's
+    /// light/dark class when no observation exists. Selects that slot, sets the pending
+    /// flag and attempts an attached native wake. Publication remains deferred to the
+    /// ordinary pre-layout boundary.
     pub fn follow_system_theme(&mut self, light: Theme, dark: Theme) {
         let scheme = self
             .observed_color_scheme
             .unwrap_or(if self.theme.is_dark() { SystemColorScheme::Dark } else { SystemColorScheme::Light });
+
         self.theme = match scheme {
             SystemColorScheme::Light => light.clone(),
             SystemColorScheme::Dark => dark.clone(),
         };
+
         self.system_themes = Some((light, dark));
         self.theme_changed = true;
+
         if let Some(wake) = &self.ui_waker {
             let _ = wake.wake();
         }
     }
 
-    /// Whether System following, independently of the current effective palette.
+    /// Returns whether System following is enabled, independently of the selected palette.
     pub fn is_system_theme(&self) -> bool {
         self.system_themes.is_some()
     }
 
-    /// Latest actual primary-window observation; absence is not a Light fact.
+    /// Copies the latest primary-window appearance observation.
+    ///
+    /// `None` means no observation, rather than a light-appearance fact.
     pub fn system_color_scheme(&self) -> Option<SystemColorScheme> {
         self.observed_color_scheme
     }
@@ -8601,28 +8708,36 @@ impl AppContext {
         if self.observed_color_scheme == Some(scheme) {
             return false;
         }
+
+        // Record new platform facts even while explicit theme selection is active.
         self.observed_color_scheme = Some(scheme);
         let Some((light, dark)) = &self.system_themes else { return false };
+
         let next = match scheme {
             SystemColorScheme::Light => light.clone(),
             SystemColorScheme::Dark => dark.clone(),
         };
+
         if self.theme == next {
             return false;
         }
+
         self.theme = next;
         self.theme_changed = true;
+
         true
     }
 
-    /// Check and clear the pending Theme-selection flag. A pending selection
-    /// may still equal the runtime's last published value.
+    /// Takes and clears the pending theme-selection flag.
+    ///
+    /// A pending selection can still equal the last published value. This flag alone
+    /// is not proof of visual change; the runtime's publication boundary owns comparison.
     pub fn take_theme_changed(&mut self) -> bool {
         std::mem::take(&mut self.theme_changed)
     }
 
-    /// Settle the final requested value at the existing pre-layout cutoff.
-    /// INV-425E-EQUIVALENCE: policy changes and request churn are not visual changes.
+    // Settle the final requested value at the existing pre-layout cutoff.
+    // INV-425E-EQUIVALENCE: policy changes and request churn are not visual changes.
     fn publish_pending_theme(&mut self, published: &mut Theme, tree: &mut WidgetTree, root: NodeId) -> bool {
         if !self.take_theme_changed() || *published == self.theme {
             return false;
@@ -8635,34 +8750,54 @@ impl AppContext {
         true
     }
 
-    /// SPEC-HAL-295: Get GPU resources for custom widget rendering.
+    /// Borrows the installed GPU-resource bundle, or returns `None` before installation.
     ///
-    /// Returns None if the renderer hasn't been created yet (headless mode).
+    /// Canonical startup installs it after renderer creation; a manual context can
+    /// remain without a bundle.
     pub fn gpu_resources(&self) -> Option<&crate::renderer::wgpu_renderer::GpuResources> {
         self.gpu_resources.as_ref()
     }
 
-    /// SPEC-HAL-295: Set GPU resources (called by App::run after renderer creation).
+    /// Replaces the stored GPU-resource bundle.
+    ///
+    /// Canonical App startup calls this after renderer creation. Storing a bundle does
+    /// not itself create a renderer, request a frame or publish widget resources.
     pub fn set_gpu_resources(&mut self, gpu: crate::renderer::wgpu_renderer::GpuResources) {
         self.gpu_resources = Some(gpu);
     }
 
-    /// Request screen rebuild. Works even when screen entry is popped.
+    /// Sets the legacy primary-composition deferred Screen invalidation flag.
+    ///
+    /// Works while an entry is temporarily borrowed out; the primary AppRoot consumes
+    /// it at the existing Screen boundary without rebuilding inline. For a retained
+    /// attachment's local rebuild, use its bound [`ScreenContext`] helpers.
     pub fn request_invalidate(&mut self) {
         self.screen_invalidate_requested = true;
     }
 
-    /// Check and clear the invalidate flag.
+    /// Takes and clears the legacy primary-composition Screen invalidation flag.
+    ///
+    /// Ordinary runtime consumption belongs to the primary AppRoot. Bound
+    /// [`ScreenContext`] rebuild requests retain their own attachment locality.
     pub fn take_invalidate_requested(&mut self) -> bool {
         std::mem::take(&mut self.screen_invalidate_requested)
     }
 
+    /// Queues a native child-window request and returns its new runtime window ID.
+    ///
+    /// Stores the supplied parent, title, raw dimensions and initial value. App runtime
+    /// owns actual creation; returning an ID is not a created-window guarantee.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the checked runtime window-ID allocator is exhausted.
     pub fn request_child_window(&mut self, parent: WindowId, title: impl Into<String>, width: u32, height: u32, initial_value: impl Into<String>) -> WindowId {
         let id = WindowId(self.next_runtime_window_id);
         self.next_runtime_window_id = self
             .next_runtime_window_id
             .checked_add(1)
             .expect("INV-411-ID: native window identity exhausted");
+
         self.pending_child_windows.push(ChildWindowRequest {
             id,
             parent,
@@ -8671,48 +8806,66 @@ impl AppContext {
             height,
             initial_value: initial_value.into(),
         });
+
         id
     }
 
+    /// Takes all queued child-window requests in insertion order.
+    ///
+    /// Draining does not create windows; the native runtime owns their realization.
     pub fn take_child_window_requests(&mut self) -> Vec<ChildWindowRequest> {
         std::mem::take(&mut self.pending_child_windows)
     }
 
-    /// SPEC-HAL-018 Stage 9: Queue a navigation command for processing.
+    /// Appends an unqualified navigation command for primary application composition.
     ///
-    /// Called by ScreenContext helpers (nav_push_screen, nav_pop_screen, etc.).
-    /// Commands are processed by AppRoot::process_nav_queue() once per frame.
+    /// The primary AppRoot processes this legacy queue at its ordinary boundary.
+    /// Bound [`ScreenContext`] helpers instead retain their originating attachment for
+    /// local navigation. Does not navigate inline or grant action/domain execution permission.
     pub fn queue_nav(&mut self, cmd: NavCommand) {
         self.nav_queue.push(cmd);
     }
 
-    /// SPEC-HAL-018 Stage 9: Take all queued navigation commands.
+    /// Takes the legacy primary-composition navigation queue in insertion order.
     ///
-    /// Called by AppRoot::process_nav_queue() to drain the queue.
+    /// The primary AppRoot drains this queue; bound [`ScreenContext`] local requests
+    /// retain their separate attachment-qualified settlement.
     pub fn take_nav_queue(&mut self) -> Vec<NavCommand> {
         std::mem::take(&mut self.nav_queue)
     }
 
-    /// Request application exit.
+    /// Sets the application-exit request flag for the runtime to consume.
     ///
-    /// Sets a flag that App::run checks each frame. When true, the event loop
-    /// will exit cleanly. Use this from Screen::handle_input for "Escape to exit"
-    /// or similar functionality.
+    /// Does not synchronously close windows or terminate the process.
     pub fn request_exit(&mut self) {
         self.exit_requested = true;
     }
 
-    /// Check if exit has been requested.
+    /// Returns the application-exit request flag without clearing it.
     pub fn exit_requested(&self) -> bool {
         self.exit_requested
     }
 
-    /// SPEC-HAL-269: Push a toast notification.
+    /// Adds a message, duration and optional action to the shared toast manager.
+    ///
+    /// Returns that manager's handle; UI observation and lifecycle updates remain with
+    /// the existing runtime/widget path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the manager is already borrowed incompatibly through its `RefCell`.
     pub fn push_toast(&mut self, message: impl Into<String>, duration_ms: u64, action: Option<ToastAction>) -> ToastHandle {
         self.toast_manager.borrow_mut().push(message, duration_ms, action)
     }
 
-    /// SPEC-HAL-270: Push a persistent notification to the log.
+    /// Adds a persistent notification with the supplied passive metadata and action.
+    ///
+    /// Delegates storage and handle identity to the shared notification manager; it
+    /// does not execute the action or invent a timestamp.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the manager is already borrowed incompatibly through its `RefCell`.
     pub fn push_notification(
         &mut self,
         level: NotificationLevel,
@@ -8724,17 +8877,20 @@ impl AppContext {
         self.notification_manager.borrow_mut().push(level, message, title, action, timestamp_ms)
     }
 
-    /// SPEC-HAL-333 INV-G1: supply or replace the application menu model.
-    /// AppRoot installs it on the active host on the next frame.
+    /// Replaces the application menu model and resets its semantic-action bindings.
+    ///
+    /// Clears the install-once flag so AppRoot installs the model on the active host
+    /// at its ordinary flush boundary. The setter does not mount a bar or dispatch an action.
     pub fn set_menu_model(&mut self, model: crate::model::menu_model::MenuModel) {
         self.menu_model = Some(model);
         self.menu_model_installed = false;
         self.reset_menu_actions();
     }
 
-    /// SPEC-HAL-333 INV-A5: runtime mutation access to the menu model.
-    /// Dirty item ids accumulate in the model and are mirrored to the host
-    /// each frame by AppRoot.
+    /// Borrows the stored application menu model for runtime state edits, if present.
+    ///
+    /// Model mutation methods accumulate dirty item IDs for AppRoot to mirror to the
+    /// host at its ordinary flush boundary. No host/tree access is granted.
     pub fn menu_model_mut(&mut self) -> Option<&mut crate::model::menu_model::MenuModel> {
         self.menu_model.as_mut()
     }
@@ -9349,34 +9505,53 @@ mod window_attachment_tests;
 // SPEC-HAL-018 Stage 16: App Facade for Simplified Example Setup
 // ============================================================================
 
-/// SPEC-HAL-018 Stage 16: Configuration for the App facade.
+/// Startup values for the ordinary App facade.
 ///
-/// Allows customizing window title, windowed size, startup fullscreen, and theme.
+/// Public fields and consuming builders store configuration; editing them does not
+/// reconfigure an already running App. Defaults select an 800-by-600 windowed
+/// `Halcyon App`, native chrome/geometry, unit UI scale and the default theme.
+/// Optional observation and flat-viewport transfer storage require explicit opt-in.
+///
+/// Custom `window_chrome` and framework-managed `window_geometry` declarations
+/// retain the bounded HAL424 investigation scope. These declarations do not
+/// establish production adoption or platform parity.
 pub struct AppConfig {
     #[cfg(target_arch = "wasm32")]
-    web_navigation:                      Option<WebNavigation>,
+    web_navigation:           Option<WebNavigation>,
     #[cfg(target_arch = "wasm32")]
-    web_context_menu_enabled:            bool,
-    /// Application input policy; keyboard navigation and Capture remain the default.
-    pub ui_interaction_policy:           crate::core::event::UiInteractionPolicy,
-    developer_shortcuts_enabled:         bool,
-    /// App-local logical UI scale, independent of the OS device pixel ratio.
-    pub ui_scale:                        UiScale,
-    /// Immutable application faces admitted before the first Screen is measured.
-    pub font_assets:                     Vec<crate::platform::font_manager::FontAsset>,
-    /// Window title
-    pub title:                           String,
-    /// Requested windowed width in logical pixels
-    pub width:                           f32,
-    /// Requested windowed height in logical pixels
-    pub height:                          f32,
-    /// Request native fullscreen at initial window creation; default is windowed.
-    pub fullscreen:                      bool,
-    /// Explicit retained window decoration declaration (HAL-424 investigation).
-    pub window_chrome:                   WindowChrome,
-    /// Select native or framework-managed geometry independently of chrome.
-    pub window_geometry:                 WindowGeometry,
-    /// Theme for widget rendering
+    web_context_menu_enabled: bool,
+
+    /// Application input policy; the default retains keyboard navigation and Capture.
+    pub ui_interaction_policy:   crate::core::event::UiInteractionPolicy,
+    developer_shortcuts_enabled: bool,
+
+    /// Initial App-local logical scale, independent of platform density and requested OS window size.
+    pub ui_scale: UiScale,
+
+    /// Application font assets to admit before the initial Screen is entered or measured.
+    pub font_assets: Vec<crate::platform::font_manager::FontAsset>,
+
+    /// Requested primary-window title.
+    pub title: String,
+
+    /// Requested windowed width in OS-logical units, stored without validation here.
+    pub width: f32,
+
+    /// Requested windowed height in OS-logical units, stored without validation here.
+    pub height: f32,
+
+    /// Whether initial native window creation requests fullscreen; default is `false`.
+    pub fullscreen: bool,
+
+    /// Explicit window-decoration declaration for the bounded HAL424 investigation,
+    /// stored independently of geometry policy.
+    pub window_chrome: WindowChrome,
+
+    /// Native or framework-managed geometry declaration in the bounded HAL424
+    /// investigation, independent of the chrome declaration.
+    pub window_geometry: WindowGeometry,
+
+    /// Initial complete theme used to construct the application context.
     pub theme:                           Theme,
     #[cfg(target_os = "ios")]
     ios_window_binding:                  Option<fn(&winit::window::Window)>,
@@ -9387,6 +9562,9 @@ pub struct AppConfig {
 }
 
 impl Default for AppConfig {
+    /// Creates the default windowed configuration with native chrome/geometry,
+    /// unit scale, default input policy/theme, no extra fonts, no frame observer and
+    /// no flat-viewport transfer reservations.
     fn default() -> Self {
         Self {
             title:                                                                                  "Halcyon App".to_string(),
@@ -9415,11 +9593,13 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Stores the window-decoration declaration without changing geometry selection.
     pub fn with_window_chrome(mut self, chrome: WindowChrome) -> Self {
         self.window_chrome = chrome;
         self
     }
 
+    /// Stores the window-geometry policy without changing the chrome declaration.
     pub fn with_window_geometry(mut self, geometry: WindowGeometry) -> Self {
         self.window_geometry = geometry;
         self
@@ -9445,37 +9625,43 @@ impl AppConfig {
         InteractionDomains::with_ui_interaction_policy(self.ui_interaction_policy)
     }
 
-    /// Enable the HAL-354 G1 flat viewport transfer with an explicit finite
-    /// application-wide reservation bound. Default configuration admits no links.
-    /// Allocation failure remains a typed admission error at AppContext.
+    /// Opts into a finite application-wide flat-viewport link/result reservation bound.
+    ///
+    /// The default admits no links. Startup creates the bounded owner; allocation
+    /// failure remains its typed admission error, rather than a builder-time allocation.
     pub fn with_flat_viewport3d_transfer_capacity(mut self, capacity: std::num::NonZeroUsize) -> Self {
         self.flat_viewport3d_transfer_capacity = Some(capacity);
         self
     }
 
+    /// Stores the application input policy for startup interaction-domain construction.
     pub fn with_ui_interaction_policy(mut self, policy: crate::core::event::UiInteractionPolicy) -> Self {
         self.ui_interaction_policy = policy;
         self
     }
 
-    /// Opt in to the F9 Blueprint snapshot shortcut with `true`.
-    /// By default, F9 follows the app's ordinary input routing.
+    /// Enables the F9 Blueprint snapshot shortcut when `enabled` is `true`.
+    ///
+    /// By default F9 follows ordinary application input routing.
     pub fn with_developer_shortcuts_enabled(mut self, enabled: bool) -> Self {
         self.developer_shortcuts_enabled = enabled;
         self
     }
 
+    /// Stores the initial App-local logical scale for canonical App startup.
+    ///
+    /// Does not change platform density or multiply the requested windowed size.
     pub fn with_ui_scale(mut self, scale: UiScale) -> Self {
         self.ui_scale = scale;
         self
     }
 
-    /// Admit these immutable application fonts before entering or mounting the initial Screen.
+    /// Stores application fonts for admission before the initial Screen is entered or mounted.
     ///
-    /// The catalog is published only if every asset is admitted. A returned
-    /// admission failure refuses startup; [`App::run_with_startup_error_handler`]
-    /// exposes its original [`crate::core::text_engine::TextInputError`].
-    /// [`App::run`] reports it through the default startup diagnostic.
+    /// The catalog is published only if every asset is admitted. Admission failure
+    /// refuses startup; [`App::run_with_startup_error_handler`] exposes the original
+    /// [`crate::core::text_engine::TextInputError`], while [`App::run`] uses its default
+    /// diagnostic.
     pub fn with_font_assets(mut self, assets: Vec<crate::platform::font_manager::FontAsset>) -> Self {
         self.font_assets = assets;
         self
@@ -9487,7 +9673,7 @@ impl AppConfig {
         self
     }
 
-    /// Create a new AppConfig with a title
+    /// Creates a default configuration with the supplied title.
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -9495,20 +9681,22 @@ impl AppConfig {
         }
     }
 
-    /// Set the requested windowed size in logical pixels.
+    /// Stores the requested windowed width and height in OS-logical units.
+    ///
+    /// Values are stored raw; this builder neither validates them nor resizes a live window.
     pub fn with_size(mut self, width: f32, height: f32) -> Self {
         self.width = width;
         self.height = height;
         self
     }
 
-    /// Request native fullscreen once at startup, preserving the windowed size.
+    /// Stores the initial native fullscreen request, preserving the windowed size.
     pub fn with_fullscreen(mut self, fullscreen: bool) -> Self {
         self.fullscreen = fullscreen;
         self
     }
 
-    /// Set theme
+    /// Stores the initial complete theme; it does not select a live runtime theme.
     pub fn with_theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
         self
@@ -9522,8 +9710,11 @@ impl AppConfig {
         self
     }
 
-    /// Observe immutable results of canonical App attempts, retaining only the
-    /// latest snapshot. Does not create an event queue or request frames.
+    /// Enables latest-only observation of canonical App render attempts.
+    ///
+    /// Returns the configuration and a clone of its new observer. Replaces any prior
+    /// configured observer; existing handles keep their own shared storage. Does not
+    /// request frames or create an event queue, and startup has no snapshot.
     pub fn with_frame_realization_observer(mut self) -> (Self, AppFrameObserver) {
         let observer = AppFrameObserver::new();
         self.frame_realization_observer = Some(observer.clone());

@@ -1,37 +1,55 @@
-//! SPEC-HAL-024 Layer E: bounded App-local scale requests and target readback.
-//! App checkpoints own admission; existing target owners supply effective metrics
-//! and submission evidence. This state performs no layout, GPU work or preference IO.
+//! App-local scale values, request readback and target output observations (HAL024).
+//!
+//! App checkpoints own admission; target owners supply effective metrics and
+//! submission facts. These records perform no layout, GPU work or preference IO.
 
 use crate::compositor::SurfaceId;
 use std::collections::HashMap;
 
-/// App-local logical UI scale, independent of platform density.
+/// A finite positive App-local logical scale, independent of platform density.
+///
+/// Construct with [`TryFrom<f32>`]; [`Self::ONE`] is the default. The value alone
+/// does not resize windows, apply scale to a runtime or persist a preference.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiScale(f32);
 
 impl UiScale {
+    /// Unit logical scale (`1.0`), preserving the unscaled App convention.
     pub const ONE: Self = Self(1.0);
 
+    /// Returns the validated finite positive scalar.
     pub fn get(self) -> f32 {
         self.0
     }
 }
 
 impl Default for UiScale {
+    /// Returns [`Self::ONE`].
     fn default() -> Self {
         Self::ONE
     }
 }
 
+/// Why a raw value cannot become a [`UiScale`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiScaleValueError {
+    /// The value is NaN or infinite.
     NonFinite,
+
+    /// The finite value is zero or negative.
     NonPositive,
 }
 
 impl TryFrom<f32> for UiScale {
+    /// The validation error returned for a nonfinite or nonpositive value.
     type Error = UiScaleValueError;
 
+    /// Validates finiteness first, then strict positivity, without clamping the value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UiScaleValueError::NonFinite`] for NaN/infinity, or
+    /// [`UiScaleValueError::NonPositive`] for finite values at or below zero.
     fn try_from(value: f32) -> Result<Self, Self::Error> {
         if !value.is_finite() {
             Err(UiScaleValueError::NonFinite)
@@ -43,75 +61,170 @@ impl TryFrom<f32> for UiScale {
     }
 }
 
+/// Immediate acceptance of a scale request, distinct from its deferred outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiScaleReceipt {
-    Queued { request_id: u64 },
-    Unchanged { admitted_revision: u64 },
+    /// A changed request occupies the single pending slot; admission is deferred.
+    Queued {
+        /// Checked App-local identity of the queued request.
+        request_id: u64,
+    },
+
+    /// No request was pending and the supplied value already equals the admitted scale.
+    Unchanged {
+        /// The unchanged App scale revision.
+        admitted_revision: u64,
+    },
 }
 
+/// Immediate or deferred refusal of a scale request.
+///
+/// A refusal does not itself roll back independent target lifecycle changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiScaleRejection {
+    /// This runtime does not admit non-default logical scale requests.
     UnsupportedRuntime,
+
+    /// The single pending slot is already occupied; the earlier request is retained.
     PendingRequest,
-    InvalidTargetMetrics { surface: SurfaceId },
+
+    /// The candidate cannot be admitted with the required target's current metrics.
+    InvalidTargetMetrics {
+        /// The affected target identity.
+        surface: SurfaceId,
+    },
+
+    /// A new request ID or its next admission revision cannot be represented.
     RequestIdentityExhausted,
 }
 
+/// Current outcome of the latest stored request; later requests replace this history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiScaleRequestOutcome {
+    /// Awaiting the App-owned admission checkpoint.
     Queued,
-    Admitted { revision: u64 },
+
+    /// The App accepted the value; individual targets can still have pending/unavailable output.
+    Admitted {
+        /// The App scale revision assigned at admission.
+        revision: u64,
+    },
+
+    /// The request was refused with the stored reason.
     Rejected(UiScaleRejection),
 }
 
+/// Copied readback of one App-local request and its current outcome.
+///
+/// Its public fields are descriptive values; editing a copy does not enqueue or
+/// settle a request.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiScaleRequestStatus {
+    /// Checked App-local request identity.
     pub request_id: u64,
-    pub value:      UiScale,
-    pub outcome:    UiScaleRequestOutcome,
+
+    /// The requested logical scale.
+    pub value: UiScale,
+
+    /// Whether this request is queued, admitted or rejected.
+    pub outcome: UiScaleRequestOutcome,
 }
 
+/// Why a selected target has no qualifying scale output status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiScaleTargetFailure {
+    /// No target status is registered for the requested identity.
     UnknownTarget,
+
+    /// The target's current metrics cannot support an effective scale snapshot.
     InvalidMetrics,
+
+    /// No qualifying target output was produced for the recorded state.
     OutputNotProduced,
+
+    /// The target was lost or became unavailable through its existing lifecycle.
     TargetLost,
 }
 
+/// Target output state, separate from App scale admission and effective metrics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiScaleTargetOutput {
+    /// Awaiting output under the current admitted scale/target metrics.
     Pending,
+
+    /// The target's existing output path issued submission; not GPU or display completion.
     Submitted,
+
+    /// Output is unavailable for the supplied reason.
     Unavailable(UiScaleTargetFailure),
+
+    /// The target is inactive and supplies no active output claim.
     Inactive,
 }
 
+/// A copied effective scale/extent basis reported for one target.
+///
+/// The runtime assigns a metrics revision when its compared basis changes. Public
+/// fields are raw descriptive values, not renderer readiness, currentness or
+/// output capabilities; constructing a copy performs no validation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiScaleEffectiveSnapshot {
-    pub admitted_revision:      u64,
-    pub metrics_revision:       u64,
-    pub surface:                SurfaceId,
-    pub platform_density:       f32,
-    pub physical_size:          (u32, u32),
+    /// The App scale revision associated with this target basis.
+    pub admitted_revision: u64,
+
+    /// Checked App-local target-metrics identity, retained when all compared basis values are equal.
+    pub metrics_revision: u64,
+
+    /// The exact target whose metrics are described.
+    pub surface: SurfaceId,
+
+    /// The target's platform density, independent of the App's logical scale.
+    pub platform_density: f32,
+
+    /// Physical client width and height in pixels for this basis.
+    pub physical_size: (u32, u32),
+
+    /// Effective physical pixels per canonical logical unit for this target.
     pub effective_scale_factor: f32,
 }
 
+/// Copied status of one selected target, including optional effective metrics.
+///
+/// Metrics and output are separate facts; a stored metrics snapshot need not imply
+/// that output was produced or submitted.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiScaleTargetStatus {
-    pub surface:   SurfaceId,
+    /// The selected target identity.
+    pub surface: SurfaceId,
+
+    /// Its retained effective metrics, or `None` when no snapshot is available.
     pub effective: Option<UiScaleEffectiveSnapshot>,
-    pub output:    UiScaleTargetOutput,
+
+    /// The target's pending, submitted, unavailable or inactive output state.
+    pub output: UiScaleTargetOutput,
 }
 
+/// Immutable readback separating requested, admitted and selected-target scale state.
+///
+/// Contains the latest request only, without an event history, observer or preference
+/// IO. Mutating this copied record does not change runtime state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiScaleStatus {
-    pub requested:         Option<UiScaleRequestStatus>,
-    pub admitted:          UiScale,
+    /// The latest queued/settled request, or `None` before any changed request.
+    pub requested: Option<UiScaleRequestStatus>,
+
+    /// The App's currently admitted logical scale.
+    pub admitted: UiScale,
+
+    /// Checked App-local scale admission revision; initial state uses zero.
     pub admitted_revision: u64,
-    pub target:            Option<UiScaleTargetStatus>,
+
+    /// Selected target status, or `None` when target lookup was not requested.
+    pub target: Option<UiScaleTargetStatus>,
 }
 
+// One pending request and latest outcome; target metrics have their own checked
+// identity counter. Readback copies this state without observing other owners.
 pub(crate) struct UiScaleState {
     admitted:              UiScale,
     revision:              u64,
@@ -134,25 +247,32 @@ impl UiScaleState {
     }
 
     pub(crate) fn request(&mut self, value: UiScale) -> Result<UiScaleReceipt, UiScaleRejection> {
+        // An occupied slot wins over equality; never replace the earlier request.
         if self.pending().is_some() {
             return Err(UiScaleRejection::PendingRequest);
         }
+
+        // Equal admitted values need no request identity or revision.
         if value == self.admitted {
             return Ok(UiScaleReceipt::Unchanged {
                 admitted_revision: self.revision,
             });
         }
+
+        // Reserve both request identity and the next admission revision before mutation.
         let request_id = self
             .last_request_id
             .checked_add(1)
             .filter(|_| self.revision.checked_add(1).is_some())
             .ok_or(UiScaleRejection::RequestIdentityExhausted)?;
+
         self.last_request_id = request_id;
         self.requested = Some(UiScaleRequestStatus {
             request_id,
             value,
             outcome: UiScaleRequestOutcome::Queued,
         });
+
         Ok(UiScaleReceipt::Queued { request_id })
     }
 
@@ -173,15 +293,19 @@ impl UiScaleState {
         let Some(value) = self.pending() else {
             return false;
         };
+
+        // Admission changes the App basis once; existing submitted targets need new output.
         let revision = self.revision.checked_add(1).expect("queued UI scale request reserved its next revision");
         self.admitted = value;
         self.revision = revision;
         self.requested.as_mut().unwrap().outcome = UiScaleRequestOutcome::Admitted { revision };
+
         for target in self.targets.values_mut() {
             if target.output == UiScaleTargetOutput::Submitted {
                 target.output = UiScaleTargetOutput::Pending;
             }
         }
+
         true
     }
 
@@ -212,6 +336,7 @@ impl UiScaleState {
         effective_scale_factor: f32,
         output: UiScaleTargetOutput,
     ) {
+        // Reuse a target's metrics identity only for the same complete compared basis.
         let previous = self.targets.get(&surface).and_then(|target| target.effective);
         let (metrics_revision, metrics_changed) = match previous {
             Some(previous)
@@ -230,6 +355,8 @@ impl UiScaleState {
                 (self.last_metrics_revision, true)
             }
         };
+
+        // Changed metrics cannot inherit an old Submitted status.
         self.targets.insert(
             surface,
             UiScaleTargetStatus {

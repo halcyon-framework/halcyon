@@ -1,4 +1,11 @@
-//! Immutable observation of canonical application render attempts (SPEC-HAL-361).
+//! Immutable observations of canonical App render attempts (HAL361).
+//!
+//! Enable [`AppFrameObserver`] through
+//! [`AppConfig::with_frame_realization_observer`](crate::core::app::AppConfig::with_frame_realization_observer).
+//! Each latest-only snapshot associates an exact attempt and surface with Compile,
+//! text preparation and output/submission/present-call facts. It is not GPU/display
+//! completion or continuing resource validity, and reading it requests no frame.
+//! Required-text diagnostics remain active independently of optional observation.
 
 use crate::{
     compositor::SurfaceId,
@@ -13,10 +20,10 @@ use std::{
     },
 };
 
-/// An opaque application-run identity and non-wrapping attempt sequence.
+/// Opaque application-run identity plus a checked, non-wrapping attempt sequence.
 ///
-/// Equality is meaningful across handles; sequence ordering is meaningful only
-/// within one application run. This is neither a renderer epoch nor completion.
+/// Equality distinguishes application runs. Sequence ordering is meaningful only
+/// within the same run; it is neither a renderer epoch nor completion evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AppFrameAttemptId {
     run:      u64,
@@ -24,25 +31,45 @@ pub struct AppFrameAttemptId {
 }
 
 impl AppFrameAttemptId {
-    /// One-based sequence within this application run. Gaps can indicate missed
-    /// observations; the observer retains no intermediate history.
+    /// Returns the one-based sequence within this application run.
+    ///
+    /// Gaps can reveal missed observations but do not identify their cause. The
+    /// observer retains no intermediate history.
     pub const fn sequence(self) -> u64 {
         self.sequence
     }
 }
 
-/// Whether this application attempt reached ordinary renderer compilation.
+/// How far this App attempt reached ordinary renderer compilation.
+///
+/// Skip, pending and failure outcomes do not imply successful text preparation or
+/// output. Pending preparation retains its exact opaque identity when resumed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppFrameCompileOutcome {
+    /// Ordinary renderer compilation completed; per-surface preparation/output remain separate facts.
     Compiled,
+
+    /// No new compilation was needed for the unchanged scene.
     SceneUnchanged,
+
+    /// Layout was deferred, so this attempt did not compile a new plan.
     LayoutDeferred,
+
+    /// No targets were available for ordinary compilation.
     NoTargets,
+
+    /// Compilation awaits the exact renderer preparation named by the payload.
     Pending(crate::renderer::RendererPreparationIdentity),
+
+    /// Compilation failed with the supplied renderer error.
     Failed(crate::renderer::RendererCompileError),
 }
 
-/// Mechanical preparation and output facts for one exact surface.
+/// Historical preparation and output facts for one exact surface in an App attempt.
+///
+/// Text preparation can be complete, unavailable or degraded as actually reported.
+/// Prepared degraded output is not complete recovery. Output production, submission
+/// and a present call are distinct; none certifies physical display completion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppSurfaceRealization {
     surface_id:                SurfaceId,
@@ -57,30 +84,37 @@ pub struct AppSurfaceRealization {
 }
 
 impl AppSurfaceRealization {
+    /// Returns the exact surface described by this record.
     pub const fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
-    /// Historical Compile evidence, including its exact renderer FrameEpoch.
+    /// Borrows the copied Compile text result, including its exact renderer `FrameEpoch`.
+    ///
+    /// Returns `None` when no result was recorded. This historical result grants no
+    /// continuing glyph/resource validity.
     pub const fn text_realization(&self) -> Option<&SurfaceTextRealization> {
         self.text_realization.as_ref()
     }
 
-    /// Whether `render_multi` returned an actual output for this surface.
+    /// Returns whether rendering produced an actual output for this surface.
+    ///
+    /// Prepared text alone does not imply output acquisition or encoding succeeded.
     pub const fn output_produced(&self) -> bool {
         self.output_produced
     }
 
-    /// Whether Queue submission was issued for that output; not GPU completion.
+    /// Returns whether Queue submission was issued for this output, without claiming GPU completion.
     pub const fn submitted(&self) -> bool {
         self.submitted
     }
 
-    /// Whether `Queue::present` was called; not display completion.
+    /// Returns whether the output's present operation was called, without claiming display completion.
     pub const fn presented_called(&self) -> bool {
         self.presented_called
     }
 
+    /// Returns the optional spatial-HUD visibility count recorded by the test harness.
     #[cfg(feature = "test-harness")]
     pub fn visible_spatial_hud_pairs_for_test_harness(&self) -> Option<u32> {
         self.visible_spatial_hud_pairs
@@ -93,7 +127,11 @@ impl AppSurfaceRealization {
     }
 }
 
-/// The immutable result of one application render attempt.
+/// An immutable snapshot of one exact application render attempt.
+///
+/// Pending and resumed observations can share an attempt identity while remaining
+/// separate immutable snapshots. Match both attempt and surface to application-owned
+/// candidate state; another attempt cannot certify that candidate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppFrameRealization {
     attempt_id:      AppFrameAttemptId,
@@ -102,36 +140,52 @@ pub struct AppFrameRealization {
 }
 
 impl AppFrameRealization {
+    /// Copies this snapshot's application-run-qualified attempt identity.
     pub const fn attempt_id(&self) -> AppFrameAttemptId {
         self.attempt_id
     }
 
+    /// Borrows this attempt's Compile, skip, pending or failure outcome.
     pub const fn compile_outcome(&self) -> &AppFrameCompileOutcome {
         &self.compile_outcome
     }
 
-    /// One record per surface, in the attempt's compositor order.
+    /// Borrows surface records in the attempt's compositor order.
     pub fn surfaces(&self) -> &[AppSurfaceRealization] {
         &self.surfaces
     }
 
+    /// Finds the record for the exact supplied surface, or returns `None`.
+    ///
+    /// Does not substitute another target or refresh the historical snapshot.
     pub fn surface(&self, surface_id: SurfaceId) -> Option<&AppSurfaceRealization> {
         self.surfaces.iter().find(|surface| surface.surface_id == surface_id)
     }
 }
 
-/// Cloneable read-only access to the latest application-attempt observation.
+/// Cloneable read-only access to the latest published canonical App snapshot.
 ///
-/// Obtain this through `AppConfig::with_frame_realization_observer` or the
-/// configured `AppContext`. Startup returns None. Publication replaces the prior
-/// snapshot, including an explicit pending preparation; there is no queue or history guarantee. Explicitly retained Arc
-/// snapshots remain immutable and belong to the retaining consumer.
+/// Obtain through
+/// [`AppConfig::with_frame_realization_observer`](crate::core::app::AppConfig::with_frame_realization_observer)
+/// or the configured [`AppContext`](crate::core::app::AppContext). Startup has no
+/// snapshot. Publication replaces the latest value, including explicit pending
+/// preparation; there is no queue or intermediate-delivery guarantee. Consumer-held
+/// [`Arc`] snapshots remain immutable after replacement. Observation does not
+/// schedule frames or gate the independent required-text diagnostic guard.
 #[derive(Debug, Clone)]
 pub struct AppFrameObserver {
     latest: Arc<Mutex<Option<Arc<AppFrameRealization>>>>,
 }
 
 impl AppFrameObserver {
+    /// Clones the latest immutable snapshot's [`Arc`], or returns `None` before publication.
+    ///
+    /// Cloned observer handles share the same latest slot. Holding a snapshot keeps
+    /// that value alive after later publication, without making its facts current.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the shared observation mutex has been poisoned.
     pub fn latest(&self) -> Option<Arc<AppFrameRealization>> {
         self.latest.lock().expect("frame observer lock poisoned").clone()
     }
@@ -144,6 +198,8 @@ impl AppFrameObserver {
 
     pub(crate) fn publish(&self, receipt: AppFrameRealization) {
         assert!(!crate::core::app::in_frame_critical_section(), "SPEC-HAL-361: receipt publication must follow the frame critical section");
+
+        // Diagnostics and immutable publication occur after the frame critical section.
         if tracing::enabled!(target: "halcyon::native_geometry", tracing::Level::DEBUG) {
             for surface in receipt.surfaces() {
                 tracing::debug!(target: "halcyon::native_geometry",
@@ -154,11 +210,13 @@ impl AppFrameObserver {
                     "ordinary frame observation after output settlement");
             }
         }
+
         let snapshot = Arc::new(receipt);
         *self.latest.lock().expect("frame observer lock poisoned") = Some(snapshot);
     }
 }
 
+// Only one unresolved required-text fault is retained per live surface.
 #[derive(Clone, Copy)]
 enum TextFaultNotice {
     First,
@@ -178,8 +236,8 @@ struct RequiredTextFault {
     notice:                Option<TextFaultNotice>,
 }
 
-/// SPEC-HAL-361 §6: bounded ordinary-path refusal state, independent of observation.
-/// Entries exist only for unresolved failures; no text or rendering resources survive here.
+// Bounded ordinary-path refusal state, independent of optional observation.
+// Entries retain failure metadata, not text or rendering resources.
 #[derive(Default)]
 pub(crate) struct RequiredTextFaultGuard {
     faults: HashMap<SurfaceId, RequiredTextFault>,
@@ -206,6 +264,8 @@ impl RequiredTextFaultGuard {
                     } => (first_failure, missing_cluster_count),
                     _ => unreachable!(),
                 };
+
+                // Degraded preparation can allow output while retaining the unresolved fault.
                 let degraded_prepared = text.is_prepared_for_output();
                 // INV-361-TEXT-FAULT-EXPLICIT: first allocation follows an actual refusal.
                 let fault = self.faults.entry(text.surface_id()).or_insert(RequiredTextFault {
@@ -219,12 +279,15 @@ impl RequiredTextFaultGuard {
                     complete: None,
                     notice: Some(TextFaultNotice::First),
                 });
+
+                // Only changed signatures create another notice; repeated failures retain the first identity.
                 if fault.failure != failure || fault.missing_cluster_count != missing_cluster_count || fault.degraded_prepared != degraded_prepared {
                     fault.failure = failure;
                     fault.missing_cluster_count = missing_cluster_count;
                     fault.degraded_prepared = degraded_prepared;
                     fault.notice = Some(TextFaultNotice::Changed);
                 }
+
                 fault.failed_attempt = attempt;
                 fault.failed_epoch = text.frame_epoch();
                 fault.complete = None;
@@ -250,6 +313,7 @@ impl RequiredTextFaultGuard {
 
     pub(crate) fn submitted_and_presented(&mut self, attempt: AppFrameAttemptId, surface: SurfaceId) {
         self.assert_output_allowed(attempt, surface);
+
         if let Some(fault) = self.faults.get_mut(&surface) {
             if let Some((complete_attempt, epoch)) = fault.complete.filter(|(id, _)| *id == attempt) {
                 fault.notice = Some(TextFaultNotice::Recovered(complete_attempt, epoch));
@@ -275,14 +339,18 @@ impl RequiredTextFaultGuard {
 
     pub(crate) fn write_diagnostics(&mut self, writer: &mut impl Write) -> io::Result<()> {
         assert!(!crate::core::app::in_frame_critical_section(), "INV-361-TEXT-FAULT-EXPLICIT: diagnostic must follow the frame critical section");
+
+        // Consume each notice once; recovery removes its fault after the write attempt.
         let mut result = Ok(());
         self.faults.retain(|surface, fault| {
             let Some(notice) = fault.notice.take() else { return true; };
+
             let (event, attempt, epoch) = match notice {
                 TextFaultNotice::First => ("first", fault.failed_attempt, fault.failed_epoch),
                 TextFaultNotice::Changed => ("changed", fault.failed_attempt, fault.failed_epoch),
                 TextFaultNotice::Recovered(attempt, epoch) => ("recovered", attempt, epoch),
             };
+
             // No formatted history or per-frame buffer; even a closed stderr cannot cause retries.
             let written = writeln!(writer,
                 "INV-361-TEXT-FAULT-EXPLICIT event={event} attempt={attempt:?} surface={surface:?} epoch={epoch:?} first_attempt={:?} first_epoch={:?} primitive={} glyph={:?} reason={:?} disposition={} missing_clusters={}",
@@ -290,8 +358,10 @@ impl RequiredTextFaultGuard {
                 fault.failure.glyph_index, fault.failure.reason,
                 if fault.degraded_prepared {"Degraded"} else {"Unavailable"}, fault.missing_cluster_count);
             if result.is_ok() { result = written; }
+
             !matches!(notice, TextFaultNotice::Recovered(..))
         });
+
         result
     }
 }
@@ -307,6 +377,7 @@ impl AppFrameAttempts {
         let run = NEXT_RUN
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| next.checked_add(1))
             .expect("SPEC-HAL-361: application run identity exhausted");
+
         Self { run, sequence: 0 }
     }
 
@@ -315,6 +386,7 @@ impl AppFrameAttempts {
             .sequence
             .checked_add(1)
             .expect("SPEC-HAL-361: application frame attempt identity exhausted");
+
         AppFrameAttemptId {
             run:      self.run,
             sequence: self.sequence,
@@ -322,7 +394,7 @@ impl AppFrameAttempts {
     }
 }
 
-/// Exists only while an opted-in canonical attempt is being observed.
+// Allocated only for opted-in canonical observation; required faults have their own guard.
 pub(crate) struct AppFrameRecorder {
     receipt:     AppFrameRealization,
     #[cfg(feature = "test-harness")]
@@ -333,6 +405,7 @@ impl AppFrameRecorder {
     pub(crate) fn snapshot(&self) -> AppFrameRealization {
         self.receipt.clone()
     }
+
     pub(crate) fn new(attempt_id: AppFrameAttemptId, surfaces: impl Iterator<Item = SurfaceId>) -> Self {
         Self {
             #[cfg(feature = "test-harness")]
@@ -359,6 +432,8 @@ impl AppFrameRecorder {
 
     pub(crate) fn compiled(&mut self, compiled: &MultiTargetDrawPlan) {
         self.receipt.compile_outcome = AppFrameCompileOutcome::Compiled;
+
+        // Copy each surface's exact Compile result before output consumes the plan.
         for surface in &mut self.receipt.surfaces {
             surface.text_realization = compiled.text_realization(surface.surface_id).copied();
             #[cfg(feature = "test-harness")]
@@ -390,6 +465,7 @@ impl AppFrameRecorder {
         if self.spatial_hud.is_empty() {
             return;
         }
+
         let gpu = renderer.gpu_resources();
         for (id, work) in self.spatial_hud.drain(..) {
             let surface = self.receipt.surfaces.iter_mut().find(|surface| surface.surface_id == id).unwrap();
@@ -411,7 +487,9 @@ impl AppFrameRecorder {
             .iter_mut()
             .find(|surface| surface.surface_id == surface_id)
             .expect("SPEC-HAL-361: output surface absent from attempt");
+
         assert!(surface.text_realization.is_some_and(|text| text.is_prepared_for_output()), "SPEC-HAL-361: output requires qualified surface text preparation");
+
         surface.output_produced = true;
     }
 
@@ -422,7 +500,9 @@ impl AppFrameRecorder {
             .iter_mut()
             .find(|surface| surface.surface_id == surface_id)
             .expect("SPEC-HAL-361: submitted surface absent from attempt");
+
         assert!(surface.output_produced, "SPEC-HAL-361: submission requires an actual output");
+
         surface.submitted = true;
         surface.presented_called = true;
     }
