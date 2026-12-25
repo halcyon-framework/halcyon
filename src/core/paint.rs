@@ -26,13 +26,16 @@ use std::{fmt, sync::Arc};
 // COLOR (owned by paint, not scene)
 // ============================================================================
 
-/// Convert a single channel from sRGB to linear space.
+/// Converts one encoded sRGB RGB channel through the existing piecewise transfer.
+/// Uses the `0.04045` boundary and runtime `powf` branch; input is not clamped or validated.
+/// Alpha is a separate quantity and is not transformed by the Color constructors.
 #[inline]
 pub fn srgb_to_linear(s: f32) -> f32 {
     if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
 }
 
-/// Decode hex value to sRGB floats [0-1].
+/// Decodes the low 24 bits of `0xRRGGBB` to encoded sRGB floats in `[0, 1]`.
+/// Upper bits are ignored. This returns RGB only, without linearization or alpha decoding.
 #[inline]
 pub const fn decode_hex_srgb(hex: u32) -> [f32; 3] {
     [
@@ -101,27 +104,37 @@ mod srgb_hex_tests {
     }
 }
 
-/// Color in LINEAR RGBA format (0.0-1.0 range)
-///
-/// **COLOR SPACE CONTRACT**: All Color values are stored in LINEAR space.
-/// Use `from_hex` or `from_srgb` for UI/theme colors (they convert from sRGB).
+/// Raw RGBA value with RGB interpreted in linear space and alpha stored independently.
+/// Encoded RGB enters through explicit sRGB conversion. Public fields and constructors
+/// do not enforce unit range, finiteness or straight/premultiplied association;
+/// supported rendering domains remain the consuming pipeline's contract.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
+    /// Raw linear red component.
     pub r: f32,
+
+    /// Raw linear green component.
     pub g: f32,
+
+    /// Raw linear blue component.
     pub b: f32,
+
+    /// Raw alpha component, independent of RGB transfer and not automatically clamped.
     pub a: f32,
 }
 
 impl Color {
-    /// Create color from hex value (interpreted as sRGB, converted to linear).
+    /// Converts the low `0xRRGGBB` bytes through the fixed 256-entry linear binary32 table,
+    /// ignoring upper bits and storing alpha `1.0`. This is not a call to the runtime
+    /// `powf` transfer; identical rounding with `from_srgb` is not promised.
     #[inline]
     pub fn from_hex(hex: u32) -> Self {
         let [r, g, b] = decode_hex_linear(hex);
         Self { r, g, b, a: 1.0 }
     }
 
-    /// Create color from sRGB components (converted to linear).
+    /// Converts the three encoded RGB inputs through `srgb_to_linear` and stores `a` unchanged.
+    /// No component is clamped, validated or automatically premultiplied.
     #[inline]
     pub fn from_srgb(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self {
@@ -132,13 +145,13 @@ impl Color {
         }
     }
 
-    /// Create color from linear RGBA components (no conversion).
+    /// Stores the supplied linear RGB and alpha components unchanged, with no conversion or validation.
     #[inline]
     pub const fn from_linear(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self { r, g, b, a }
     }
 
-    /// Create a fully transparent color.
+    /// Zero RGB with alpha `0.0`.
     pub const TRANSPARENT: Self = Self {
         r: 0.0,
         g: 0.0,
@@ -146,7 +159,7 @@ impl Color {
         a: 0.0,
     };
 
-    /// Create a fully opaque white.
+    /// Unit linear RGB with alpha `1.0`.
     pub const WHITE: Self = Self {
         r: 1.0,
         g: 1.0,
@@ -154,7 +167,7 @@ impl Color {
         a: 1.0,
     };
 
-    /// Create a fully opaque black.
+    /// Zero linear RGB with alpha `1.0`.
     pub const BLACK: Self = Self {
         r: 0.0,
         g: 0.0,
@@ -162,13 +175,15 @@ impl Color {
         a: 1.0,
     };
 
-    /// Return a copy with modified alpha.
+    /// Copies the color with raw replacement alpha, leaving RGB unchanged.
+    /// It performs no reassociation, conversion or clamping.
     #[inline]
     pub fn with_alpha(self, a: f32) -> Self {
         Self { a, ..self }
     }
 
-    /// Premultiply alpha into RGB channels.
+    /// Multiplies each RGB component by the stored alpha and preserves that alpha.
+    /// This explicit arithmetic performs no transfer conversion, range validation or implicit undo.
     #[inline]
     pub fn premultiply(self) -> Self {
         Self {
@@ -179,7 +194,9 @@ impl Color {
         }
     }
 
-    /// Linear interpolation between two colors in linear space.
+    /// Interpolates each stored RGBA component with the raw factor `t`.
+    /// The factor is not clamped, so extrapolation is possible; this is component interpolation,
+    /// not alpha compositing or a new color-space conversion.
     #[inline]
     pub fn lerp(self, other: Self, t: f32) -> Self {
         Self {
@@ -190,8 +207,8 @@ impl Color {
         }
     }
 
-    /// Lighten by blending toward white. `amount` in [0.0, 1.0].
-    /// Preserves alpha.
+    /// Moves RGB toward linear white using raw `amount`, preserving alpha.
+    /// The amount and result are not clamped; values outside `[0, 1]` extrapolate.
     #[inline]
     pub fn lighten(self, amount: f32) -> Self {
         Self {
@@ -202,8 +219,8 @@ impl Color {
         }
     }
 
-    /// Darken by blending toward black. `amount` in [0.0, 1.0].
-    /// Preserves alpha.
+    /// Multiplies RGB by `1.0 - amount`, preserving alpha.
+    /// The raw amount and result are not clamped.
     #[inline]
     pub fn darken(self, amount: f32) -> Self {
         Self {
@@ -214,8 +231,8 @@ impl Color {
         }
     }
 
-    /// Extract as [r, g, b, a] array (linear space).
-    /// Use at the GPU boundary when packing vertex data.
+    /// Copies stored components as `[r, g, b, a]` without transfer conversion or premultiplication.
+    /// Packing and association requirements remain with the actual consumer.
     #[inline]
     pub fn to_array(self) -> [f32; 4] {
         [self.r, self.g, self.b, self.a]
@@ -223,26 +240,31 @@ impl Color {
 }
 
 impl Default for Color {
+    /// Returns `TRANSPARENT`, without conversion or allocation.
     fn default() -> Self {
         Self::TRANSPARENT
     }
 }
 
-// ============================================================================
-// ROUNDED CORNERS (owned by paint, not scene)
-// ============================================================================
-
-/// Rounded corner radii for rectangles.
+/// Raw per-corner logical radii with independent public storage.
+/// Construction does not validate sign, finiteness or fit against a rectangle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RoundedCorners {
-    pub tl: f32, // top-left
-    pub tr: f32, // top-right
-    pub bl: f32, // bottom-left
-    pub br: f32, // bottom-right
+    /// Top-left logical radius.
+    pub tl: f32,
+
+    /// Top-right logical radius.
+    pub tr: f32,
+
+    /// Bottom-left logical radius.
+    pub bl: f32,
+
+    /// Bottom-right logical radius.
+    pub br: f32,
 }
 
 impl RoundedCorners {
-    /// Create uniform rounded corners (all corners same radius).
+    /// Copies the supplied raw radius to all four corners.
     pub fn uniform(radius: f32) -> Self {
         Self {
             tl: radius,
@@ -252,28 +274,28 @@ impl RoundedCorners {
         }
     }
 
-    /// Create rounded corners with individual radii.
+    /// Stores raw radii in argument order `tl`, `tr`, `bl`, `br`, without validation or normalization.
     pub fn new(tl: f32, tr: f32, bl: f32, br: f32) -> Self {
         Self { tl, tr, bl, br }
     }
 
-    /// Check if all corners are zero (no rounding).
+    /// Tests every radius with numeric `== 0.0`; no tolerance or validity check is applied.
     pub fn is_zero(&self) -> bool {
         self.tl == 0.0 && self.tr == 0.0 && self.bl == 0.0 && self.br == 0.0
     }
 
-    /// Check if all corners have the same radius (uniform).
+    /// Tests adjacent stored radii with numeric equality, without tolerance or finiteness validation.
     pub fn is_uniform(&self) -> bool {
         self.tl == self.tr && self.tr == self.bl && self.bl == self.br
     }
 
-    /// Get the uniform radius if all corners are the same, else None.
+    /// Copies `tl` as `Some` when the existing equality test is uniform, otherwise returns `None`.
     pub fn uniform_radius(&self) -> Option<f32> {
         if self.is_uniform() { Some(self.tl) } else { None }
     }
 
-    /// Apply inset to all corners (for 2-rect border technique).
-    /// Each corner radius is reduced by `inset`, clamped to 0.
+    /// Subtracts `inset` from each radius using the existing `max(0.0)` arithmetic.
+    /// A negative inset can increase radii; this changes no rectangle or layout geometry.
     pub fn inset(&self, inset: f32) -> Self {
         Self {
             tl: (self.tl - inset).max(0.0),
@@ -283,7 +305,7 @@ impl RoundedCorners {
         }
     }
 
-    /// Maximum radius among all corners.
+    /// Returns the existing chained `f32::max` result over the four stored radii.
     pub fn max_radius(&self) -> f32 {
         self.tl.max(self.tr).max(self.bl).max(self.br)
     }
@@ -295,6 +317,7 @@ impl RoundedCorners {
 }
 
 impl Default for RoundedCorners {
+    /// Returns four zero radii.
     fn default() -> Self {
         Self {
             tl: 0.0,
@@ -305,21 +328,25 @@ impl Default for RoundedCorners {
     }
 }
 
-// ============================================================================
-// BORDER WIDTHS (per-side border thickness)
-// ============================================================================
-
-/// SPEC-R-015-v2: Per-side border widths.
+/// Raw per-side logical border widths, ordered top/right/bottom/left.
+/// This value supplies metrics; it validates no geometry and selects no border-rendering path.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BorderWidths {
-    pub top:    f32,
-    pub right:  f32,
+    /// Raw logical top width.
+    pub top: f32,
+
+    /// Raw logical right width.
+    pub right: f32,
+
+    /// Raw logical bottom width.
     pub bottom: f32,
-    pub left:   f32,
+
+    /// Raw logical left width.
+    pub left: f32,
 }
 
 impl BorderWidths {
-    /// All sides equal.
+    /// Copies raw `w` to all four sides without checking sign or finiteness.
     pub fn uniform(w: f32) -> Self {
         Self {
             top:    w,
@@ -329,7 +356,7 @@ impl BorderWidths {
         }
     }
 
-    /// All sides zero.
+    /// Returns zero widths on all four sides.
     pub fn zero() -> Self {
         Self {
             top:    0.0,
@@ -339,66 +366,63 @@ impl BorderWidths {
         }
     }
 
-    /// True if all sides are equal (within epsilon).
+    /// Requires each adjacent absolute difference (top/right, right/bottom, bottom/left)
+    /// to be strictly less than `0.001`. It does not compare every side directly with top
+    /// or normalize widths.
     pub fn is_uniform(&self) -> bool {
         (self.top - self.right).abs() < 0.001 && (self.right - self.bottom).abs() < 0.001 && (self.bottom - self.left).abs() < 0.001
     }
 
-    /// Total horizontal border (left + right).
+    /// Returns raw `left + right` without clamping.
     pub fn horizontal(&self) -> f32 {
         self.left + self.right
     }
 
-    /// Total vertical border (top + bottom).
+    /// Returns raw `top + bottom` without clamping.
     pub fn vertical(&self) -> f32 {
         self.top + self.bottom
     }
 }
 
-// ============================================================================
-// TEXT BACKGROUND SPAN (owned by paint, not scene)
-// ============================================================================
-
-/// Background span for text rendering (selection, highlights, etc.)
+/// A raw logical background rectangle relative to a text position, with its supplied color.
+/// The data does not create selection, hit geometry, layout ownership or a paint operation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextBackgroundSpan {
-    /// X offset from text position (logical pixels)
+    /// Logical horizontal offset from the text position.
     pub x_offset: f32,
-    /// Y offset from text position (logical pixels)
+
+    /// Logical vertical offset from the text position.
     pub y_offset: f32,
-    /// Width of background span (logical pixels)
-    pub width:    f32,
-    /// Height of background span (logical pixels)
-    pub height:   f32,
-    /// Background color
-    pub color:    Color,
+
+    /// Raw logical span width; no nonnegative constraint is enforced by this value.
+    pub width: f32,
+
+    /// Raw logical span height; no nonnegative constraint is enforced by this value.
+    pub height: f32,
+
+    /// The background's supplied Color value.
+    pub color: Color,
 }
 
-// ============================================================================
-// Z-INDEX (owned by paint, not scene)
-// ============================================================================
-
-/// Z-ordering index for paint operations.
+/// Unsigned scalar paint-order component, not complete global ordering authority.
+/// The engine's `EffectivePaintOrder` also qualifies surface-local modal/composition
+/// membership. A scalar alone grants no clip, subtree or surface escape.
 pub type ZIndex = u32;
 
-// ============================================================================
-// LAYER CONSTANTS (owned by paint, not scene)
-// ============================================================================
-
-/// Layer for normal content (widgets, backgrounds).
+/// Conventional local scalar layer `2` for ordinary content/background primitives.
 pub const LAYER_CONTENT: ZIndex = 2;
 
-/// Layer for focus rings (above content).
+/// Conventional local focus-cue layer `5`; cue eligibility and complete order retain their framework owners.
 pub const LAYER_FOCUS: ZIndex = 5;
 
-/// Engine-owned closed decorative channel above content, below enclosing chrome.
+/// Engine-owned closed decorative affordance channel `6`; explicit composition enrollment remains required.
 pub const LAYER_MAIN_AFFORDANCE: ZIndex = 6;
 
-/// Layer for scrollbars (above focus rings).
+/// Conventional local scrollbar scalar layer `7`, within the existing composition scope.
 pub const LAYER_SCROLLBAR: ZIndex = 7;
 
-/// Layer for overlays rendered AFTER text (caret, tooltips, modals, dropdowns).
-/// Value 1000 ensures overlay rects are drawn after all other content including text.
+/// Existing overlay-channel scalar threshold `1000`, not a guarantee of global topmost output.
+/// Actual modal/subtree/text ordering and clip/surface boundaries remain engine-owned.
 pub const LAYER_OVERLAY: ZIndex = 1000;
 
 /// Engine-owned membership of one closed ordinary-control composition interval.
