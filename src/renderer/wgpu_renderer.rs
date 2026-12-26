@@ -6133,9 +6133,13 @@ impl WgpuRenderer {
     ) -> Result<(), ImageBatchRefusal> {
         let id = batch.key.texture_id.ok_or(ImageBatchRefusal::Unavailable)?;
         let entry = self.image_textures.get(&id).ok_or(ImageBatchRefusal::Unavailable)?;
+
+        // A changed private presence view has its own refusal.
         if !self.loading_presence_view_matches(id, &entry.view) {
             return Err(ImageBatchRefusal::PresenceChanged);
         }
+
+        // Protected SDF textures also require generation-specific custody for this surface.
         if batch.key.image_generation.is_some_and(|generation| generation != entry.generation)
             || entry
                 .admission
@@ -6158,8 +6162,11 @@ impl WgpuRenderer {
         texture_id: u64,
     ) -> Option<crate::renderer::image_binding::ImageBindingIdentity> {
         use crate::renderer::{batcher::PipelineId, compiled_draw_plan::SurfaceDrawCommand};
+
         let entry = self.image_textures.get(&texture_id)?;
         let data = compiled.surface_data.get(&surface)?;
+
+        // Find a nonempty ordinary Image command that still passes admission.
         data.draw_commands
             .iter()
             .any(|draw| {
@@ -6195,13 +6202,10 @@ impl WgpuRenderer {
         };
         use std::collections::HashMap;
 
-        // SPEC-HAL-082A: Focus gating removed from renderer (sovereignty fix).
+        // Start a new preparation by invalidating the previous one.
         self.invalidate_compile_preparation();
-        // The renderer is execution-only; "should we render" decisions belong
-        // in the App layer where InteractionDomains / focus events live.
 
-        // SPEC-HAL-081B: Ensure globals slab can hold all targets from snapshot.
-        // No fixed upper bound - grows dynamically to any size until alloc fails.
+        // Bloom requires an active configured extent for each selected visible target.
         for visible in draw_plan
             .surface_stack
             .iter()
@@ -6211,11 +6215,14 @@ impl WgpuRenderer {
                 if self.multi_targets.configured_size_px(visible.id).is_none() {
                     return Err(bloom.error(crate::renderer::BloomCompileRefusal::TargetUnavailable));
                 }
+
                 if !self.multi_targets.has_active_extent(visible.id) {
                     return Err(bloom.error(crate::renderer::BloomCompileRefusal::InvalidTarget));
                 }
             }
         }
+
+        // Keep the compositor order and omit targets with a configured but inactive extent.
         let output_surfaces: Vec<_> = draw_plan
             .surface_stack
             .iter()
@@ -6224,6 +6231,8 @@ impl WgpuRenderer {
             .filter(|surface| self.multi_targets.configured_size_px(surface.id).is_none() || self.multi_targets.has_active_extent(surface.id))
             .collect();
         let required_slots = output_surfaces.len();
+
+        // FrostedGlass in this target set also requires a configured extent.
         for surface in &output_surfaces {
             if draw_plan
                 .surface_data
@@ -6234,10 +6243,10 @@ impl WgpuRenderer {
                 return Err(crate::renderer::frosted_glass::error(surface.id, None, crate::renderer::FrostedGlassCompileRefusal::TargetUnavailable));
             }
         }
+
         self.ensure_globals_slab_capacity(required_slots);
-        // SPEC-HAL-081B / INV-PATH-CLIPS: size each per-target clip slot to the
-        // frame's largest clip count (1 fullscreen + that target's path clips) so
-        // no target overruns its slot into the next. Grows on demand; never capped.
+
+        // INV-PATH-CLIPS: Size each aligned slot from the largest clip list, including its fullscreen entry.
         let frame_max_clips = output_surfaces
             .iter()
             .filter_map(|d| draw_plan.surface_data.get(&d.id))
@@ -6251,16 +6260,17 @@ impl WgpuRenderer {
         };
         self.ensure_path_clips_slab_capacity(required_slots, required_clip_stride);
 
-        // SPEC-HAL-084: Track compile_multi() invocation for phase ordering enforcement
+        // Record this Compile's epoch for the debug phase checks (SPEC-HAL-084).
         #[cfg(debug_assertions)]
         {
             self.last_compile_epoch.set(Some(self.frame_epoch.value()));
             self.compile_consumed.set(false);
         }
 
-        // INV-TEXT-RESIDENCY: All atlas admission precedes final UV lowering.
         let preparation = Arc::new(());
         self.current_preparation = Some(preparation.clone());
+
+        // Gather text demand per target and collect a capped Gradient table keyed by hash.
         let mut text_demands = HashMap::new();
         let mut gradient_preparations = HashMap::new();
         let mut gradient_params = HashMap::new();
@@ -6286,10 +6296,13 @@ impl WgpuRenderer {
             };
             text_demands.insert(surface.id, demand);
         }
-        // Every target refers to the same immutable frame-wide parameter table.
+
+        // Sort the shared Gradient table by hash before its single upload.
         let mut gradient_params: Vec<_> = gradient_params.into_iter().collect();
         gradient_params.sort_unstable_by_key(|(hash, _)| *hash);
         let gradient_params_offsets = self.upload_gradient_params(&gradient_params);
+
+        // INV-TEXT-RESIDENCY: Admit all required text into one protected set before lowering final UVs.
         let mut protected = std::collections::HashSet::new();
         for surface in output_surfaces.iter().copied() {
             let scale = self.multi_targets.scale_factor(surface.id).unwrap_or(1.0);
@@ -6308,48 +6321,33 @@ impl WgpuRenderer {
             #[cfg(not(debug_assertions))]
             let _ = rasterizations;
         }
+
+        // Optional work sees the completed required demand and the same protection set.
         let optional_working_set = after_required_text(self, &text_demands, &mut protected);
+
         if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
             self.pipeline_generation += 1;
             self.last_atlas_texture_id = self.glyph_atlas.texture_id;
         }
 
-        // SPEC-HAL-163: Build per-surface compiled data
         let mut surface_data: HashMap<SurfaceId, SurfaceCompiledData> = HashMap::new();
         let mut prepared_clip_bytes = Vec::new();
 
-        // Build target descriptors for each base surface in the snapshot.
-        // INV-MT-003: Only base surfaces are in the snapshot - enforced by type system
-        // (SurfaceStackSnapshot<MultiSurfaceContract> iterates SurfaceDescriptor<BaseSurfaceTag>)
-        //
-        // NOTE: No texture acquisition here. Acquisition is an execution-time concern
-        // handled exclusively by render_multi(). compile_multi() produces purely
-        // declarative GPU work descriptions.
-        //
-        // NOTE: TargetDescriptor is built from compositor snapshot (logical bounds)
-        // and registry (physical size). Registry lookups for contains() are debug-only.
-        // INV-SCISSOR-001: Physical size comes from authoritative REGISTRY storage
-        // (the value passed to Surface::configure()), NOT from compositor snapshot,
-        // and NOT derived from bounds × scale_factor (which causes float drift).
         let mut target_descriptors = Vec::new();
 
-        // SPEC-HAL-163: Track vertex/index offsets for shared buffer accumulation
+        // Track the frame-wide stream offsets used to rebase each surface's geometry.
         let mut global_vertex_offset: u32 = 0;
         let mut global_index_offset: u32 = 0;
-        // SPEC-HAL-263: Per-pipeline offset tracking for image buffer
         let mut global_image_vertex_offset: u32 = 0;
         let mut global_image_index_offset: u32 = 0;
         let mut all_vertices: Vec<RectVertex> = Vec::new();
         let mut all_indices: Vec<u16> = Vec::new();
-        // SPEC-HAL-263: Separate image vertex/index accumulation
         let mut all_image_vertices: Vec<ImageVertex> = Vec::new();
         let mut all_image_indices: Vec<u16> = Vec::new();
-        // SPEC-R-013-v2: Separate shadow vertex/index accumulation
         let mut global_shadow_vertex_offset: u32 = 0;
         let mut global_shadow_index_offset: u32 = 0;
         let mut all_shadow_vertices: Vec<ShadowVertex> = Vec::new();
         let mut all_shadow_indices: Vec<u16> = Vec::new();
-        // SPEC-R-012-v2: Separate gradient vertex/index accumulation
         let mut global_gradient_vertex_offset: u32 = 0;
         let mut global_gradient_index_offset: u32 = 0;
         let mut all_gradient_vertices: Vec<GradientVertex> = Vec::new();
@@ -6357,36 +6355,31 @@ impl WgpuRenderer {
         let mut all_analytic_vertices: Vec<GradientVertex> = Vec::new();
         let mut all_analytic_indices: Vec<u16> = Vec::new();
         let mut all_analytic_params = Vec::new();
-        // SPEC-R-022: Separate SDF rect vertex/index accumulation
         let mut global_sdf_rect_vertex_offset: u32 = 0;
         let mut global_sdf_rect_index_offset: u32 = 0;
         let mut all_sdf_rect_vertices: Vec<SdfRectVertex> = Vec::new();
         let mut all_sdf_rect_indices: Vec<u16> = Vec::new();
-        // SPEC-HAL-272: Separate ColorPicker SV vertex/index accumulation
         let mut global_color_picker_sv_vertex_offset: u32 = 0;
         let mut global_color_picker_sv_index_offset: u32 = 0;
         let mut all_color_picker_sv_vertices: Vec<ColorPickerSvVertex> = Vec::new();
         let mut all_color_picker_sv_indices: Vec<u32> = Vec::new();
         let mut color_picker_sv_param_count: u32 = 0;
-        // SPEC-HAL-278: Separate RadialGauge vertex/index accumulation
         let mut global_radial_gauge_vertex_offset: u32 = 0;
         let mut global_radial_gauge_index_offset: u32 = 0;
         let mut all_radial_gauge_vertices: Vec<RadialGaugeVertex> = Vec::new();
         let mut all_radial_gauge_indices: Vec<u32> = Vec::new();
-        // SPEC-R-003 Stage 2B: Separate shape vertex/index accumulation
         let mut global_shape_vertex_offset: u32 = 0;
         let mut global_shape_index_offset: u32 = 0;
         let mut all_shape_vertices: Vec<ShapeVertex> = Vec::new();
         let mut all_shape_indices: Vec<u32> = Vec::new();
+
         let mut global_text_quad_offset: u32 = 0;
         let mut global_path_draw_offset: usize = 0;
 
         for surface_desc in output_surfaces.iter().copied() {
             let surface_id = surface_desc.id;
 
-            // Debug-only: verify target is registered
-            // In release builds, no registry access - we trust compositor snapshot validity.
-            // If a target is missing, render_multi() will handle it via acquire() error.
+            // Check target registration in debug builds.
             #[cfg(debug_assertions)]
             {
                 if !self.multi_targets.contains(surface_id) {
@@ -6398,18 +6391,13 @@ impl WgpuRenderer {
                 }
             }
 
-            // Build sizes from compositor snapshot data only (no registry.get())
-            // Logical size comes from compositor surface bounds
+            // Keep the compositor's logical size on the target descriptor.
             let logical_w = surface_desc.bounds.width;
             let logical_h = surface_desc.bounds.height;
             let logical_size = (logical_w, logical_h);
 
-            // INV-SCISSOR-001: Physical size from authoritative REGISTRY storage.
-            // This is the exact (u32, u32) last passed to Surface::configure().
-            // FORBIDDEN: deriving physical size from bounds × scale_factor (causes float drift).
-            // The registry is the single source of truth because it calls Surface::configure().
+            // INV-SCISSOR-001: Use the configured physical extent from the target registry.
             let physical_size = self.multi_targets.configured_size_px(surface_id).unwrap_or_else(|| {
-                // This should never happen if register_render_target was called.
                 debug_assert!(
                     false,
                     "INV-SCISSOR-001: configured_size_px not available for surface {:?}. \
@@ -6419,10 +6407,8 @@ impl WgpuRenderer {
                 (0, 0)
             });
 
-            // Debug-only invariants for compile_multi (INV-CM-001 through INV-CM-004)
             #[cfg(debug_assertions)]
             {
-                // INV-CM-001: physical_size must be non-zero
                 debug_assert!(
                     physical_size.0 > 0 && physical_size.1 > 0,
                     "INV-CM-001: physical_size must be non-zero for surface {:?}, got ({}, {})",
@@ -6431,7 +6417,6 @@ impl WgpuRenderer {
                     physical_size.1
                 );
 
-                // INV-CM-002: logical_size must be non-zero
                 debug_assert!(
                     logical_w > 0.0 && logical_h > 0.0,
                     "INV-CM-002: logical_size must be non-zero for surface {:?}, got ({}, {})",
@@ -6440,8 +6425,6 @@ impl WgpuRenderer {
                     logical_h
                 );
 
-                // INV-CM-003: physical_size must match registry (already guaranteed by configured_size_px)
-                // This is a sanity check that the value we got is the same if re-fetched
                 let re_fetched = self.multi_targets.configured_size_px(surface_id);
                 debug_assert!(
                     re_fetched == Some(physical_size),
@@ -6451,16 +6434,14 @@ impl WgpuRenderer {
                     re_fetched
                 );
 
-                // INV-CM-004: scale_factor must be positive
                 let sf = self.multi_targets.scale_factor(surface_id).unwrap_or(1.0);
                 debug_assert!(sf > 0.0, "INV-CM-004: scale_factor must be positive for surface {:?}, got {}", surface_id, sf);
             }
 
-            // INV-SCALE-001: Use per-target scale factor from registry
+            // INV-SCALE-001: Use the registry's per-target scale for projection.
             let scale_factor = self.multi_targets.scale_factor(surface_id).unwrap_or(1.0);
 
-            // SPEC-HAL-081B: Compute offset for this target's globals in the slab buffer
-            // Capacity was ensured above via ensure_globals_slab_capacity()
+            // Index the prepared Globals slab by the target's descriptor slot.
             let target_index = target_descriptors.len();
             let globals_offset = (target_index as u64 * GLOBALS_UNIFORM_ALIGNMENT) as u32;
 
@@ -6485,24 +6466,19 @@ impl WgpuRenderer {
                 );
             }
 
-            // SPEC-HAL-081B: Upload this target's globals to its distinct offset
-            // This must happen during compile, not render, because all command buffers
-            // will be submitted together and must reference different buffer regions.
+            // Projection dimensions come from the configured physical extent divided by scale.
             let proj_logical_w = physical_size.0 as f32 / scale_factor;
             let proj_logical_h = physical_size.1 as f32 / scale_factor;
             let globals = Globals::new(proj_logical_w, proj_logical_h, physical_size.0 as f32, physical_size.1 as f32, self.gpu_rounded_clips_enabled);
-            // Pad to GLOBALS_UNIFORM_ALIGNMENT bytes
+            // Stage Rect and Path Globals at the same offset in their respective slabs.
             let mut globals_data = [0u8; GLOBALS_UNIFORM_ALIGNMENT as usize];
             globals_data[..std::mem::size_of::<Globals>()].copy_from_slice(bytemuck::bytes_of(&globals));
             self.stage_buffer_upload(self.rect_globals_buffer.clone(), globals_offset as u64, &globals_data);
-
-            // SPEC-HAL-081B: Upload path globals at same offset (both use Globals struct)
             self.upload_path_globals(globals_offset, proj_logical_w, proj_logical_h, physical_size.0 as f32, physical_size.1 as f32);
 
-            // SPEC-HAL-163: Get this surface's scene data (INV-SCENE-001: surface-scoped)
             let surface_scene = draw_plan.surface_data.get(&surface_id);
 
-            // SPEC-HAL-081B: Upload path clips for this target at its slot offset
+            // Path clips use their own slot stride and the target's physical extent.
             let path_clips_offset = (target_index as u64 * self.path_clips_slot_stride) as u32;
             if let Some(scene) = surface_scene {
                 self.upload_path_clips_at_offset(path_clips_offset as u64, &scene.path_clips, physical_size.0 as f32, physical_size.1 as f32, scale_factor);
@@ -6517,20 +6493,24 @@ impl WgpuRenderer {
                 path_clips_offset,
             });
 
-            // SPEC-HAL-163: Build per-surface vertices/indices and adjust batch ranges
+            // INV-SCENE-001: Build and rebase geometry from this surface's scene.
             if let Some(scene) = surface_scene {
                 let analytic_vertex_offset = all_analytic_vertices.len() as u32;
                 let analytic_index_offset = all_analytic_indices.len() as u32;
                 let mut analytic_surface_params_offsets = HashMap::new();
+
+                // Create analytic resources on demand when the scene contains analytic batches.
                 if scene
                     .batches
                     .iter()
                     .any(|b| b.key.pipeline == crate::renderer::batcher::PipelineId::AnalyticSurface)
                 {
                     use crate::renderer::pipelines::analytic_surface::{AnalyticSurfaceParams, AnalyticSurfacePipeline, CAPACITY};
+
                     if self.analytic_surface.is_none() {
                         self.analytic_surface = Some(AnalyticSurfacePipeline::try_new(&self.device, self.surface_format, &self.rect_globals_layout)?);
                     }
+
                     let stride = self.analytic_surface.as_ref().unwrap().stride;
                     for primitive in &scene.primitives {
                         let PrimitiveData::AnalyticSurface {
@@ -6544,13 +6524,16 @@ impl WgpuRenderer {
                         else {
                             continue;
                         };
+
                         if all_analytic_params.len() == CAPACITY {
                             return Err(crate::renderer::RendererSurfaceError::OutOfMemory.into());
                         }
+
                         let slot = all_analytic_params.len() as u32;
                         let previous = analytic_surface_params_offsets.insert(*ordinal, slot * stride);
                         assert!(previous.is_none(), "HAL386: duplicate surface-local analytic ordinal");
                         all_analytic_params.push(AnalyticSurfaceParams::new(*rect, *corners, material, *ancestor, self.rounded_clip_aa_radius));
+
                         let margin = material.halo_extent() + 2.0 / scale_factor;
                         let [x0, y0, x1, y1] = [rect.x - margin, rect.y - margin, rect.x + rect.width + margin, rect.y + rect.height + margin];
                         let vertex = u16::try_from(all_analytic_vertices.len()).map_err(|_| crate::renderer::RendererSurfaceError::OutOfMemory)?;
@@ -6558,11 +6541,10 @@ impl WgpuRenderer {
                         all_analytic_indices.extend([vertex, vertex + 1, vertex + 2, vertex, vertex + 2, vertex + 3]);
                     }
                 }
-                // Build vertices/indices from this surface's primitives
+
                 let (surf_vertices, surf_indices) = self.build_buffers_from_surface_primitives(&scene.primitives, scale_factor);
 
-                // Adjust batch ranges for global buffer offset and clone
-                // SPEC-HAL-263: Per-pipeline offset adjustment
+                // Image and CanonicalOverNeutral use the same stream when rebasing batch ranges.
                 let mut adjusted_batches = scene.batches.clone();
                 for batch in &mut adjusted_batches {
                     match batch.key.pipeline {
@@ -6605,13 +6587,11 @@ impl WgpuRenderer {
                     }
                 }
 
-                // Compute overlay_start_batch_idx for this surface
                 let overlay_start_batch_idx = adjusted_batches
                     .iter()
                     .position(|b| b.key.z_layer >= crate::core::paint::LAYER_OVERLAY)
                     .unwrap_or(adjusted_batches.len());
 
-                // Build FrameBatches for this surface
                 let frame_batches = FrameBatches {
                     batches: adjusted_batches,
                     total_vertices: scene.total_vertices,
@@ -6623,6 +6603,7 @@ impl WgpuRenderer {
                     overlay_start_batch_idx,
                 };
 
+                // A lowering failure belongs to this surface's demand and leaves its text geometry empty.
                 let demand = text_demands.get_mut(&surface_id).unwrap();
                 let (text_quads, text_draw_commands) = match self.build_text_quads_from_surface_primitives(&scene.primitives, demand, scale_factor) {
                     Ok(prepared) => {
@@ -6634,13 +6615,13 @@ impl WgpuRenderer {
                         (Vec::new(), Vec::new())
                     }
                 };
+
                 let text_realization = demand.realization(surface_id, self.frame_epoch);
                 let text_quad_offset = global_text_quad_offset;
                 let text_quad_count = text_quads.len() as u32;
                 let path_draw_offset = global_path_draw_offset;
                 let path_draw_count = frame_batches.paths.iter().filter(|path| path.is_drawable()).count();
 
-                // Convert clear color
                 let clear_color = wgpu::Color {
                     r: scene.clear_color.r as f64,
                     g: scene.clear_color.g as f64,
@@ -6648,21 +6629,18 @@ impl WgpuRenderer {
                     a: scene.clear_color.a as f64,
                 };
 
-                // Accumulate into global buffers. Batch ranges were shifted above;
-                // index values must be rebased too or later surfaces draw surface 0 geometry.
+                // Rebase index values as well as batch ranges when appending geometry.
                 let surf_vertex_count = surf_vertices.len() as u32;
                 let surf_index_count = surf_indices.len() as u32;
                 all_vertices.extend(surf_vertices);
                 Self::extend_rebased_u16_indices(&mut all_indices, surf_indices, global_vertex_offset);
 
-                // SPEC-HAL-263: Build and accumulate image vertices for this surface
                 let (surf_image_verts, surf_image_idxs) = Self::build_image_buffers_from_surface_primitives(&scene.primitives);
                 let surf_image_vertex_count = surf_image_verts.len() as u32;
                 let surf_image_index_count = surf_image_idxs.len() as u32;
                 all_image_vertices.extend(surf_image_verts);
                 Self::extend_rebased_u16_indices(&mut all_image_indices, surf_image_idxs, global_image_vertex_offset);
 
-                // SPEC-R-013-v2: Build and accumulate shadow vertices for this surface
                 let (surf_shadow_verts, surf_shadow_idxs, surf_shadow_params) = Self::build_shadow_buffers_from_surface_primitives(&scene.primitives);
                 let shadow_params_offsets = self.upload_shadow_params(&surf_shadow_params);
                 let surf_shadow_vertex_count = surf_shadow_verts.len() as u32;
@@ -6670,7 +6648,7 @@ impl WgpuRenderer {
                 all_shadow_vertices.extend(surf_shadow_verts);
                 Self::extend_rebased_u16_indices(&mut all_shadow_indices, surf_shadow_idxs, global_shadow_vertex_offset);
 
-                // SPEC-R-012-v2: Build and accumulate gradient vertices for this surface
+                // Resolve this surface's Gradient hashes against the shared frame table.
                 let (surf_gradient_verts, surf_gradient_idxs, surf_gradient_hashes) = gradient_preparations.remove(&surface_id).unwrap_or_default();
                 let surface_gradient_params_offsets = surf_gradient_hashes.into_iter().map(|hash| (hash, gradient_params_offsets[&hash])).collect();
                 let surf_gradient_vertex_count = surf_gradient_verts.len() as u32;
@@ -6678,13 +6656,15 @@ impl WgpuRenderer {
                 all_gradient_vertices.extend(surf_gradient_verts);
                 Self::extend_rebased_u16_indices(&mut all_gradient_indices, surf_gradient_idxs, global_gradient_vertex_offset);
 
-                // SPEC-HAL-272: Build and accumulate color picker SV vertices for this surface
+                // SV uses the next base slot in its shared parameter buffer.
                 let (surf_cp_sv_verts, surf_cp_sv_idxs, surf_cp_sv_params) =
                     Self::build_color_picker_sv_buffers_from_surface_primitives(&scene.primitives, scale_factor);
                 let next_param_count = color_picker_sv_param_count + surf_cp_sv_params.len() as u32;
+
                 if next_param_count as usize > MAX_COLOR_PICKER_SV_PARAMS_PER_FRAME {
                     return Err(crate::renderer::RendererSurfaceError::OutOfMemory.into());
                 }
+
                 let color_picker_sv_params_offsets = self.upload_color_picker_sv_params(&surf_cp_sv_params, color_picker_sv_param_count);
                 color_picker_sv_param_count = next_param_count;
                 let surf_cp_sv_vertex_count = surf_cp_sv_verts.len() as u32;
@@ -6692,7 +6672,6 @@ impl WgpuRenderer {
                 all_color_picker_sv_vertices.extend(surf_cp_sv_verts);
                 Self::extend_rebased_u32_indices(&mut all_color_picker_sv_indices, surf_cp_sv_idxs, global_color_picker_sv_vertex_offset);
 
-                // SPEC-HAL-278: Build and accumulate radial gauge vertices for this surface
                 let (surf_rg_verts, surf_rg_idxs, surf_rg_params) = Self::build_radial_gauge_buffers_from_surface_primitives(&scene.primitives, scale_factor);
                 let radial_gauge_params_offsets = self.upload_radial_gauge_params(&surf_rg_params);
                 let surf_rg_vertex_count = surf_rg_verts.len() as u32;
@@ -6700,14 +6679,12 @@ impl WgpuRenderer {
                 all_radial_gauge_vertices.extend(surf_rg_verts);
                 Self::extend_rebased_u32_indices(&mut all_radial_gauge_indices, surf_rg_idxs, global_radial_gauge_vertex_offset);
 
-                // SPEC-R-022: Build and accumulate SDF rect vertices for this surface
                 let (surf_sdf_verts, surf_sdf_idxs) = Self::build_sdf_rect_buffers_from_surface_primitives(&scene.primitives);
                 let surf_sdf_vertex_count = surf_sdf_verts.len() as u32;
                 let surf_sdf_index_count = surf_sdf_idxs.len() as u32;
                 all_sdf_rect_vertices.extend(surf_sdf_verts);
                 Self::extend_rebased_u16_indices(&mut all_sdf_rect_indices, surf_sdf_idxs, global_sdf_rect_vertex_offset);
 
-                // SPEC-R-003 Stage 2B: Build and accumulate shape SDF vertices for this surface
                 let (surf_shape_verts, surf_shape_idxs) = Self::build_shape_buffers_from_surface_primitives(&scene.primitives);
                 let surf_shape_vertex_count = surf_shape_verts.len() as u32;
                 let surf_shape_index_count = surf_shape_idxs.len() as u32;
@@ -6734,7 +6711,6 @@ impl WgpuRenderer {
                 global_text_quad_offset += text_quad_count;
                 global_path_draw_offset += path_draw_count;
 
-                // Store per-surface compiled data
                 surface_data.insert(
                     surface_id,
                     SurfaceCompiledData {
@@ -6792,6 +6768,7 @@ impl WgpuRenderer {
             return Ok(None);
         }
 
+        // Build the Main and Overlay topology before final Image admission.
         let mut render_graph_builder = RenderGraphBuilder::new();
         let render_graph_output = render_graph_builder.declare_attachment(AttachmentDesc {
             label:       "RenderGraph Output Attachment",
@@ -6815,13 +6792,9 @@ impl WgpuRenderer {
             .build(draw_plan)
             .expect("SPEC-HAL-084: renderer-owned RenderGraph topology must be valid");
 
-        // SPEC-HAL-040 Stage 7: Validate pipelines before buffer operations
+        // Revalidate pipeline bindings before checking the final registrations (INV-IMG-005).
         self.validate_pipelines();
 
-        // SPEC-HAL-263B / INV-IMG-005: Validate the final executable state,
-        // after same-compile pipeline and bind-group revalidation. In release,
-        // remove rejected image batches rather than leaving Execute to discover
-        // an unavailable registration or obsolete admitted generation.
         for target in &target_descriptors {
             let Some(surface_compiled) = surface_data.get_mut(&target.surface_id) else {
                 continue;
@@ -6834,6 +6807,7 @@ impl WgpuRenderer {
                     .map(|p| p.key.effective_order())
                     .max()
             });
+
             let mut incomplete_prefix = false;
             surface_compiled.frame_batches.batches.retain(|batch| {
                 if !matches!(batch.key.pipeline, PipelineId::Image | PipelineId::CanonicalOverNeutral) {
@@ -6841,12 +6815,14 @@ impl WgpuRenderer {
                 }
 
                 let texture_id = batch.key.texture_id;
+                // An inadmissible Image before the last FrostedGlass makes the prefix incomplete.
                 if last_frost.as_ref().is_some_and(|last| batch.key.effective_order() < *last)
                     && self.validate_image_batch(batch, target.surface_id, sdf_custody).is_err()
                 {
                     incomplete_prefix = true;
                     return false;
                 }
+
                 match self.validate_image_batch(batch, target.surface_id, sdf_custody) {
                     Ok(()) => return true,
                     Err(ImageBatchRefusal::PresenceChanged) => {
@@ -6873,9 +6849,11 @@ impl WgpuRenderer {
                     false
                 }
             });
+
             if incomplete_prefix {
                 return Err(crate::renderer::frosted_glass::error(target.surface_id, None, crate::renderer::FrostedGlassCompileRefusal::IncompletePrefix));
             }
+
             surface_compiled.rounded_clip_offsets =
                 self.prepare_rounded_clips(&surface_compiled.frame_batches, target.logical_size, &mut prepared_clip_bytes)?;
             surface_compiled.frame_batches.overlay_start_batch_idx = surface_compiled
@@ -6885,18 +6863,14 @@ impl WgpuRenderer {
                 .position(|batch| batch.key.z_layer >= crate::core::paint::LAYER_OVERLAY)
                 .unwrap_or(surface_compiled.frame_batches.batches.len());
 
-            // SPEC-HAL-359: Compile one immutable per-surface execution schedule
-            // after every admission/revalidation step that can remove a batch.
-            // Equal-Z ordering deliberately preserves the historical broad
-            // family order; semantic overlap requires distinct Z values.
+            // Compile the surface schedule from surviving batches and text commands (SPEC-HAL-359).
             let text_commands = std::mem::take(&mut surface_compiled.draw_commands);
             surface_compiled.draw_commands = build_surface_draw_commands(&surface_compiled.frame_batches, text_commands);
             surface_compiled.draw_ranges = crate::renderer::compiled_draw_plan::SurfaceDrawRanges::compile(&surface_compiled.draw_commands);
         }
+
         self.stage_rounded_clips(&prepared_clip_bytes);
 
-        // Close every optical topology and the combined plan budget before
-        // reserving any shared HAL385/395 physical backing.
         use crate::renderer::{
             BloomCompileRefusal,
             bloom::BloomPlan,
@@ -6906,6 +6880,8 @@ impl WgpuRenderer {
         let mut prefix_actions = HashMap::new();
         let mut optical_device_observed = self.frosted_glass.maintain_observed_device();
         let mut optical_bytes = 0_u64;
+
+        // Qualify FrostedGlass and Bloom against the admitted surface before reserving backing.
         for target in &target_descriptors {
             let id = target.surface_id;
             let Some(scene) = draw_plan.surface_data.get(&id) else { continue };
@@ -6913,6 +6889,7 @@ impl WgpuRenderer {
             if !has_frost && scene.bloom.is_none() {
                 continue;
             }
+
             let surface = surface_data.get_mut(&id).expect("current compiled surface");
             if !surface.text_realization().is_prepared_for_output() {
                 return Err(if has_frost {
@@ -6921,11 +6898,13 @@ impl WgpuRenderer {
                     scene.bloom.as_ref().unwrap().error(BloomCompileRefusal::MissingCompiledSource)
                 });
             }
+
             let mut occurrences = Vec::new();
             if has_frost {
                 if !frosted_glass::parameters::supported_format(self.surface_format) {
                     return Err(frosted_glass::error(id, None, Refusal::UnsupportedFormat));
                 }
+
                 let features = self.adapter.get_texture_format_features(self.surface_format);
                 let half = self.adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float);
                 let sampled_attachment = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
@@ -6936,12 +6915,14 @@ impl WgpuRenderer {
                 {
                     return Err(frosted_glass::error(id, None, Refusal::UnsupportedFormat));
                 }
+
                 let clear = surface.clear_color;
                 if ![clear.r, clear.g, clear.b, clear.a].into_iter().all(|v| (0.0..=1.0).contains(&v))
                     || [clear.r, clear.g, clear.b].into_iter().any(|v| v > clear.a)
                 {
                     return Err(frosted_glass::error(id, None, Refusal::NonPremultipliedClear));
                 }
+
                 for p in &scene.primitives {
                     let node_key = match &p.data {
                         PrimitiveData::FrostedGlass { node_key, .. } => *node_key,
@@ -6953,13 +6934,16 @@ impl WgpuRenderer {
                         occurrences.push(o);
                     }
                 }
+
                 surface.draw_commands.retain(|cmd| match cmd {
                     SurfaceDrawCommand::FrostedGlass { ordinal, .. } => occurrences.iter().any(|o| o.ordinal == *ordinal),
                     _ => true,
                 });
             }
-            // Ineffective markers have now been removed: close the actual final schedule.
+
+            // Recompile the ranges after removing ineffective FrostedGlass markers.
             surface.draw_ranges = crate::renderer::compiled_draw_plan::SurfaceDrawRanges::compile(&surface.draw_commands);
+
             let bloom = if let Some(source) = &scene.bloom {
                 Some(
                     BloomPlan::qualify(source, scene, surface, target, self.surface_format, &self.adapter, &self.device.limits(), self.rounded_clip_aa_radius)
@@ -6968,14 +6952,17 @@ impl WgpuRenderer {
             } else {
                 None
             };
+
             if occurrences.is_empty() && bloom.is_none() {
                 continue;
             }
+
             if !optical_device_observed {
                 let device_lifetime = self.gpu_resources().observe_device_lifetime();
                 self.frosted_glass.observe_device(device_lifetime);
                 optical_device_observed = true;
             }
+
             let optical_error = |reason| {
                 if let Some(source) = &scene.bloom {
                     match reason {
@@ -6988,8 +6975,11 @@ impl WgpuRenderer {
                 }
                 frosted_glass::error(id, None, reason)
             };
+
             let plan = frosted_glass::FrostedSurfacePlan::new(draw_plan, &surface.draw_commands, occurrences, bloom, target.physical_size, self.surface_format)
                 .map_err(&optical_error)?;
+
+            // Witness the prefix against this schedule and its prepared geometry.
             let scene_key = draw_plan.surface_stack.iter().find(|s| s.id == id).map(|s| s.scene_key).unwrap_or(0);
             let witness = self.optical_prefix_witness(
                 scene_key,
@@ -7010,14 +7000,16 @@ impl WgpuRenderer {
                     gradient_params:  &gradient_params,
                 },
             );
+
             if let Some(action) = self.frosted_glass.select_prefix(id, witness) {
                 prefix_actions.insert(id, action);
             }
             frosted_surfaces.insert(id, plan);
         }
+
         self.frosted_glass.close_prefix_selection(&frosted_surfaces.keys().copied().collect::<Vec<_>>());
-        // Keep every ordinary plan/minimum until the optional replacement has
-        // passed both complete-plan and actual resident-custody admission.
+
+        // Charge every ordinary plan's minimum backing before considering optional prefixes.
         use frosted_glass::prefix::PrefixAction;
         for target in &target_descriptors {
             let id = target.surface_id;
@@ -7042,16 +7034,17 @@ impl WgpuRenderer {
                 ));
             }
         }
+
         let mut backing_minimum = optical_bytes;
         let mut checkpoint_bytes = 0_u64;
         let mut selected_prefixes = Vec::new();
+
+        // An admitted and activated restore can replace the ordinary plan.
         for target in &target_descriptors {
             let id = target.surface_id;
             if let Some(action @ PrefixAction::Restore(_)) = prefix_actions.get(&id).copied() {
                 let surface = &surface_data[&id];
-                // Registered windows are configured by this renderer. Encode uses
-                // the same single-sample attachment format, including the explicit
-                // sRGB view over linear canvas storage on WebGPU.
+                // Direct restore requires an active extent and a prefix that can seed this target.
                 let plan = if self.multi_targets.has_active_extent(id) && self.frosted_glass.prefix_can_seed(id, target.physical_size, self.surface_format) {
                     frosted_glass::FrostedSurfacePlan::restore_direct(
                         draw_plan,
@@ -7072,6 +7065,7 @@ impl WgpuRenderer {
                     )
                 }
                 .map_err(|reason| frosted_glass::error(id, None, reason))?;
+
                 let proposed_backing = backing_minimum - frosted_surfaces[&id].minimum_bytes + plan.minimum_bytes;
                 let proposed_checkpoints = checkpoint_bytes + self.frosted_glass.prefix_charge(id);
                 selected_prefixes.push(id);
@@ -7086,6 +7080,8 @@ impl WgpuRenderer {
                 }
             }
         }
+
+        // Check capture charges against the selected backing and resident floor.
         for target in &target_descriptors {
             let id = target.surface_id;
             if let Some(action @ PrefixAction::Capture(_)) = prefix_actions.get(&id).copied() {
@@ -7097,6 +7093,7 @@ impl WgpuRenderer {
                     self.frosted_glass.decline_prefix(id);
                     continue;
                 }
+
                 let old = &frosted_surfaces[&id];
                 let surface = &surface_data[&id];
                 let plan = frosted_glass::FrostedSurfacePlan::with_prefix(
@@ -7109,6 +7106,7 @@ impl WgpuRenderer {
                     Some(action),
                 )
                 .map_err(|reason| frosted_glass::error(id, None, reason))?;
+
                 if self.frosted_glass.activate_prefix(id, action) {
                     frosted_surfaces.insert(id, plan);
                     checkpoint_bytes += charge;
@@ -7118,13 +7116,14 @@ impl WgpuRenderer {
                 }
             }
         }
+
         optical_bytes = backing_minimum + checkpoint_bytes;
         #[cfg(target_arch = "wasm32")]
         if !frosted_surfaces.is_empty() {
             self.preparation_gate = Some(crate::renderer::RendererPreparationIdentity::new(preparation.clone()));
         }
-        // Each selection may spend only the capacity left beyond all other
-        // targets' required backing and the headroom already committed.
+
+        // Keep the remaining minimum for other targets while spending shared headroom.
         let mut optical_headroom = frosted_glass::PLAN_BUDGET - optical_bytes;
         let mut remaining_optical_minimum = backing_minimum;
         for target in &target_descriptors {
@@ -7148,39 +7147,15 @@ impl WgpuRenderer {
                 }
             }
         }
+
         self.frosted_glass.reserve_prefix_candidates(&self.device, optical_headroom);
 
-        // ========================================================================
-        // SPEC-HAL-163: TRANSITIONAL COMPATIBILITY LAYER
-        // ========================================================================
-        //
-        // This combined FrameBatches exists ONLY to feed the legacy GPU buffer
-        // update path (`build_gpu_update` / `apply_gpu_update`), which expects
-        // a single FrameBatches for the entire frame.
-        //
-        // **This is explicitly transitional.**
-        //
-        // Semantic limitations of combined batches:
-        // - `overlay_start_batch_idx = 0` is NOT meaningful globally; overlay
-        //   ordering is per-surface, computed in SurfaceCompiledData.
-        // - Batch ordering across surfaces is now implicit (HashMap iteration
-        //   order). Per-surface ordering is preserved within each surface.
-        // - Path clip indices are surface-local; combined clips may have
-        //   duplicates across surfaces.
-        //
-        // Future: GPU buffer management should be refactored to be per-surface
-        // or explicitly multi-surface aware. This combined path is a bridge.
-        // ========================================================================
+        // The frame aggregate feeds Rect buffer selection and Path preparation.
         let mut combined_batches = Vec::new();
         let mut combined_paths = Vec::new();
         let mut combined_path_clips = Vec::new();
-        // ====================================================================
-        // SPEC-HAL-163 (INV-SCENE-004): DETERMINISTIC ITERATION REQUIRED
-        // ====================================================================
-        // MUST iterate in surface_stack order, NOT HashMap::values().
-        // HashMap iteration is nondeterministic and violates INV-SCENE-004.
-        // Reverting to `surface_data.values()` is an invariant violation.
-        // ====================================================================
+
+        // INV-SCENE-004: Accumulate prepared surfaces in compositor surface_stack order.
         for surface_desc in draw_plan.surface_stack.iter() {
             if let Some(surface_compiled) = surface_data.get(&surface_desc.id) {
                 combined_batches.extend(surface_compiled.frame_batches.batches.clone());
@@ -7188,6 +7163,7 @@ impl WgpuRenderer {
                 combined_path_clips.extend(surface_compiled.frame_batches.path_clips.clone());
             }
         }
+
         let combined_frame_batches = FrameBatches {
             batches:                 combined_batches,
             total_vertices:          global_vertex_offset,
@@ -7196,8 +7172,7 @@ impl WgpuRenderer {
             total_image_indices:     global_image_index_offset,
             paths:                   combined_paths,
             path_clips:              combined_path_clips,
-            // TRANSITIONAL: Not meaningful for combined batches; per-surface
-            // overlay ordering is in SurfaceCompiledData.frame_batches
+            // Overlay cutoffs live in each compiled surface's batches.
             overlay_start_batch_idx: 0,
         };
 
@@ -7209,6 +7184,7 @@ impl WgpuRenderer {
                         .path_renderer
                         .clips_bind_group(&self.device, &self.path_clips_buffer, self.path_clips_slot_stride);
                 }
+
                 self.stage_buffer_upload(upload.buffer, 0, &upload.bytes);
             }
             Ok(None) => {}
@@ -7218,18 +7194,15 @@ impl WgpuRenderer {
             }
         }
 
-        // SPEC-HAL-039: Update GPU buffers with combined data
+        // Prepare the Rect stream from the current and previous batch layouts.
         let update = self.build_gpu_update(self.last_batches.as_ref(), &combined_frame_batches, all_vertices, all_indices);
         self.apply_gpu_update(update);
 
-        // SPEC-HAL-263: Upload image geometry to dedicated GPU buffers
         self.update_image_gpu_buffers(&all_image_vertices, &all_image_indices);
-
-        // SPEC-R-013-v2: Upload shadow geometry to dedicated GPU buffers
         self.update_shadow_gpu_buffers(&all_shadow_vertices, &all_shadow_indices);
-
-        // SPEC-R-012-v2: Upload gradient geometry to dedicated GPU buffers
         self.update_gradient_gpu_buffers(&all_gradient_vertices, &all_gradient_indices);
+
+        // Pack each admitted analytic parameter into a zero-padded slot.
         if !all_analytic_params.is_empty() {
             let resources = self.analytic_surface.as_ref().expect("HAL386: admitted analytic resources");
             let (params, vertices, indices, stride) =
@@ -7244,30 +7217,23 @@ impl WgpuRenderer {
             self.stage_buffer_upload(indices, 0, bytemuck::cast_slice(&all_analytic_indices));
         }
 
-        // SPEC-HAL-272: Upload ColorPicker SV geometry to dedicated GPU buffers
         self.update_color_picker_sv_gpu_buffers(&all_color_picker_sv_vertices, &all_color_picker_sv_indices);
-
-        // SPEC-HAL-278: Upload RadialGauge geometry to dedicated GPU buffers
         self.update_radial_gauge_gpu_buffers(&all_radial_gauge_vertices, &all_radial_gauge_indices);
-
-        // SPEC-R-022: Upload SDF rect geometry to dedicated GPU buffers
         self.update_sdf_rect_gpu_buffers(&all_sdf_rect_vertices, &all_sdf_rect_indices);
-
-        // SPEC-R-003 Stage 2B: Upload analytic shape geometry to dedicated GPU buffers
         self.update_shape_gpu_buffers(&all_shape_vertices, &all_shape_indices);
 
-        // SPEC-HAL-163 / SPEC-HAL-266: Text vertices are still uploaded through
-        // one legacy GPU buffer, but each surface's quads must be converted using
-        // that surface's physical size and scale factor before concatenation.
+        // Lower text with each target's physical size and scale before combining the streams.
         let mut text_vertices = Vec::new();
         let mut text_indices = Vec::new();
         for surface_desc in draw_plan.surface_stack.iter() {
             let Some(surface_compiled) = surface_data.get(&surface_desc.id) else {
                 continue;
             };
+
             if surface_compiled.text_quads.is_empty() {
                 continue;
             }
+
             let Some(target) = target_descriptors.iter().find(|target| target.surface_id == surface_desc.id) else {
                 continue;
             };
@@ -7279,10 +7245,9 @@ impl WgpuRenderer {
             Self::extend_rebased_u32_indices(&mut text_indices, surface_text_indices, vertex_base);
         }
 
-        // Build and upload text vertex/index buffers
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
-        // SPEC-R-004: Prepare path batch (clips already uploaded per-target above)
+        // Stage the path batch using separate borrows of its upload resources.
         self.build_path_batch_from_frame(&combined_frame_batches);
         {
             let device = self.device.as_ref();
@@ -7309,9 +7274,10 @@ impl WgpuRenderer {
             });
         }
 
+        // Flush the staged uploads before returning the prepared plan.
         self.flush_staging_uploads()?;
 
-        // Remember batch layout for next frame diff
+        // Keep the batch layout for the next Rect update.
         self.last_batches = Some(combined_frame_batches);
 
         let presence = self.loading_presence_frame_uses(&surface_data);
