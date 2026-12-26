@@ -11,6 +11,7 @@ pub enum PopupWidthPolicy {
     /// Keep the owner's preferred content width, at least as wide as the trigger.
     #[default]
     Content,
+
     /// Use the exact allocated trigger width, including its existing text clip.
     MatchTrigger,
 }
@@ -19,10 +20,17 @@ pub enum PopupWidthPolicy {
 /// its anchor, viewport placement, input routing and resolver transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PopupInteractionPolicy {
+    /// Width rule used for the supplied trigger and preferred content widths.
+    /// Defaults to [`PopupWidthPolicy::Content`].
     pub width: PopupWidthPolicy,
 }
 
 impl PopupInteractionPolicy {
+    /// Select a popup width from the supplied values.
+    ///
+    /// [`PopupWidthPolicy::Content`] returns
+    /// `trigger_width.max(preferred_content_width)`.
+    /// [`PopupWidthPolicy::MatchTrigger`] returns `trigger_width` exactly.
     pub fn resolve_width(self, trigger_width: f32, preferred_content_width: f32) -> f32 {
         match self.width {
             PopupWidthPolicy::Content => trigger_width.max(preferred_content_width),
@@ -31,17 +39,22 @@ impl PopupInteractionPolicy {
     }
 }
 
-/// Compute the best popup position given an anchor rect,
-/// popup size, and available viewport bounds.
+/// Place a popup relative to an anchor in a viewport with origin `(0, 0)`.
 ///
-/// The popup tries to appear below-right of the anchor.
-/// If it doesn't fit, it shifts:
-/// - Vertically: above the anchor if no room below
-/// - Horizontally: left-aligned to fit within viewport
+/// Supply the anchor and both sizes in the same coordinate space. Choose
+/// below the anchor if the popup's bottom is at most `viewport_h`. Otherwise,
+/// choose above if the popup's top is at least zero. If neither check passes,
+/// choose below when its available gap is at least the gap above, and above
+/// otherwise.
 ///
-/// Returns: (popup_rect, opened_above)
+/// Start at `anchor.x`. If the right edge exceeds `viewport_w`, set x to
+/// `(viewport_w - popup_w).max(0.0)`. Then clamp a negative x to zero.
+///
+/// Returns `(rect, opened_above)`. The rectangle uses the supplied dimensions
+/// and the y position of the chosen side, so it can extend beyond the viewport.
+/// `opened_above` is true exactly when the above branch was chosen.
 pub fn compute_popup_rect(anchor: RectF, popup_w: f32, popup_h: f32, viewport_w: f32, viewport_h: f32) -> (RectF, bool) {
-    // Vertical: prefer below, fall back to above
+    // Test the anchor-aligned vertical positions before comparing the gaps.
     let below_y = anchor.y + anchor.height;
     let above_y = anchor.y - popup_h;
     let fits_below = below_y + popup_h <= viewport_h;
@@ -56,12 +69,14 @@ pub fn compute_popup_rect(anchor: RectF, popup_w: f32, popup_h: f32, viewport_w:
         if (viewport_h - below_y) >= anchor.y { (below_y, false) } else { (above_y, true) }
     };
 
-    // Horizontal: prefer left-aligned with anchor, shift if clips right edge
     let mut x = anchor.x;
+
+    // Right overflow uses a right-aligned position with a zero floor.
     if x + popup_w > viewport_w {
-        // Shift left so popup's right edge aligns with viewport right
         x = (viewport_w - popup_w).max(0.0);
     }
+
+    // Clamp a negative x even when the right edge fits.
     if x < 0.0 {
         x = 0.0;
     }
