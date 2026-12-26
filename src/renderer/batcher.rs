@@ -1103,38 +1103,7 @@ impl Batcher {
         }
     }
 
-    /// Clear state for a new frame and set the compositor scene_key.
-    ///
-    /// # SPEC-HAL-081A: Mandatory SceneKey by Construction
-    ///
-    /// The `scene_key` parameter is required - there is no way to begin a frame
-    /// without providing a valid SceneKey from the compositor snapshot.
-    /// This makes "unset scene key" unrepresentable at the type level.
-    ///
-    /// # SPEC-HAL-163: Surface Isolation Guarantee
-    ///
-    /// This method performs a **total reset** of all batcher state. This is critical
-    /// for SPEC-HAL-163 surface-scoped scene partitioning: when processing multiple
-    /// surfaces, `DrawPlanBuilder` calls `begin_frame()` once per surface. The total
-    /// reset ensures **zero cross-surface state leakage**.
-    ///
-    /// **Invariant (INV-BATCHER-RESET):** After `begin_frame()` returns, all mutable
-    /// state is equivalent to a freshly constructed `Batcher`. Specifically:
-    /// - `primitives` is empty
-    /// - `clip_stack` is empty, `current_clip_state` is `ClipState::none()`
-    /// - `scroll_offset_stack` is empty, `current_scroll_offset` is `(0.0, 0.0)`
-    /// - `next_batch_id`, `next_order_key`, `next_path_order` are all `0`
-    /// - `path_draws`, `path_clip_registry`, `path_clip_rects` are all empty
-    ///
-    /// **WARNING:** Adding new fields to `Batcher` requires updating this method
-    /// to reset them. Failure to do so violates INV-BATCHER-RESET and will cause
-    /// cross-surface contamination.
-    ///
-    /// # SPEC-HAL-081A Visibility
-    ///
-    /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
-    /// (within the renderer module) can drive the batcher lifecycle.
-    /// External code must go through the compositor → DrawPlanBuilder path.
+    // Start the renderer's per-surface collection with the caller's scene key.
     pub(super) fn begin_frame(&mut self, scene_key: SceneKey) {
         self.has_bloom = false;
         self.bloom_refusal = None;
@@ -1143,25 +1112,27 @@ impl Batcher {
         self.analytic_surface_refusal = None;
         self.analytic_surface_count = 0;
         self.local_ambient_glow_refusal = None;
+
+        // Clear inherited traversal state and collected primitives.
         self.control_subtree_order = None;
         self.modal_band = None;
         self.primitives.clear();
         self.clip_stack.clear();
         self.current_clip_state = ClipState::none();
-        // SPEC-HAL-086 Stage 7: Clear scroll offset state
         self.scroll_offset_stack.clear();
         self.current_scroll_offset = (0.0, 0.0);
         self.current_paint_translation = (0.0, 0.0);
+
         self.next_batch_id = 0;
         self.next_order_key = 0;
         self.next_path_order = 0;
         self.path_draws.clear();
         self.path_clip_registry.clear();
         self.path_clip_rects.clear();
-        // SPEC-HAL-081A: Scene key is mandatory - set from compositor snapshot
+
         self.current_scene_key = scene_key;
 
-        // SPEC-HAL-163: Debug assertion guarding INV-BATCHER-RESET
+        // Check the cleared collections for INV-BATCHER-RESET.
         debug_assert!(self.primitives.is_empty(), "INV-BATCHER-RESET violated: primitives not cleared");
         debug_assert!(self.clip_stack.is_empty(), "INV-BATCHER-RESET violated: clip_stack not cleared");
         debug_assert!(self.scroll_offset_stack.is_empty(), "INV-BATCHER-RESET violated: scroll_offset_stack not cleared");
@@ -1170,10 +1141,7 @@ impl Batcher {
         debug_assert!(self.path_clip_rects.is_empty(), "INV-BATCHER-RESET violated: path_clip_rects not cleared");
     }
 
-    /// SPEC-HAL-081A: Get the current compositor surface scene_key.
-    ///
-    /// The scene_key is always valid - it's set during `begin_frame()` and
-    /// there is no "unset" state by construction.
+    // Read the stored key, which starts at BASE before the first frame.
     pub(super) fn current_scene_key(&self) -> SceneKey {
         self.current_scene_key
     }
@@ -1269,22 +1237,22 @@ impl Batcher {
         self.current_scroll_offset
     }
 
-    /// SPEC-HAL-086 Stage 7: Apply scroll offset to a rectangle.
-    /// Content is shifted by -offset (scroll moves content up/left).
+    // Subtract scroll and add paint translation to the origin, preserving the extent.
     fn apply_scroll_to_rect(&self, rect: RectF) -> RectF {
         let (scroll_x, scroll_y) = self.current_scroll_offset;
         if self.current_paint_translation == (0.0, 0.0) {
             return RectF::new(rect.x - scroll_x, rect.y - scroll_y, rect.width, rect.height);
         }
+
         RectF::new(rect.x - scroll_x + self.current_paint_translation.0, rect.y - scroll_y + self.current_paint_translation.1, rect.width, rect.height)
     }
 
-    /// SPEC-HAL-086 Stage 7: Apply scroll offset to a point.
     fn apply_scroll_to_point(&self, point: Point) -> Point {
         let (scroll_x, scroll_y) = self.current_scroll_offset;
         if self.current_paint_translation == (0.0, 0.0) {
             return Point::new(point.x - scroll_x, point.y - scroll_y);
         }
+
         Point::new(point.x - scroll_x + self.current_paint_translation.0, point.y - scroll_y + self.current_paint_translation.1)
     }
 
@@ -1305,31 +1273,22 @@ impl Batcher {
         self.current_clip_state.hash
     }
 
-    /// SPEC-R-002: Get the next order key and increment the counter.
     fn next_order_key(&mut self) -> u32 {
         let key = self.next_order_key;
         self.next_order_key += 1;
         key
     }
 
-    /// SPEC-R-001: Update the clip state from the current stack.
-    ///
-    /// Hash computation is deterministic:
-    /// - Depends only on stack depth and each rect's exact f32 bit patterns
-    /// - SPEC-R-020 Stage 3: Also hashes rounded corner values if present
-    /// - Uses DefaultHasher for cross-platform consistency
+    // Snapshot the top clip and the stack digest used for batching.
     fn update_clip_state(&mut self) {
         if self.clip_stack.is_empty() {
             self.current_clip_state = ClipState::none();
             return;
         }
 
+        // Hash the depth and exact effective rectangle bits in stack order.
         let mut hasher = DefaultHasher::new();
-
-        // Hash stack depth first (ensures different depths produce different hashes)
         self.clip_stack.len().hash(&mut hasher);
-
-        // Hash each rect's components using bit representation for exact matching
         for entry in &self.clip_stack {
             entry.rect.x.to_bits().hash(&mut hasher);
             entry.rect.y.to_bits().hash(&mut hasher);
@@ -1337,10 +1296,9 @@ impl Batcher {
             entry.rect.height.to_bits().hash(&mut hasher);
         }
 
-        // SPEC-R-020 Stage 3: Hash rounded corners of the topmost clip
+        // Only the top clip's radii contribute to the digest and snapshot.
         let top_entry = self.clip_stack.last().unwrap();
         if let Some(rounded) = top_entry.rounded {
-            // Hash each corner radius
             rounded.tl.to_bits().hash(&mut hasher);
             rounded.tr.to_bits().hash(&mut hasher);
             rounded.bl.to_bits().hash(&mut hasher);
@@ -1477,29 +1435,29 @@ impl Batcher {
         self.add_sdf_rect(rect, fill_color, border_color, border_width, [radius; 4], z_index);
     }
 
-    /// One ordinary occurrence, shared by scalar and admitted per-corner inputs.
+    // Share the SDF payload for scalar and per-corner inputs.
     fn add_sdf_rect(&mut self, rect: RectF, fill_color: Color, border_color: Color, border_width: f32, radii: [f32; 4], z_index: ZIndex) {
         if fill_color.a < 0.001 && (border_color.a < 0.001 || border_width <= 0.0) {
             return;
         }
+
         let scrolled_rect = self.apply_scroll_to_rect(rect);
 
-        // Expand quad by 1px for AA + border outer edge
+        // Expand the quad by one logical unit for AA coverage.
         let expand = 1.0;
         let quad_rect = RectF::new(scrolled_rect.x - expand, scrolled_rect.y - expand, scrolled_rect.width + expand * 2.0, scrolled_rect.height + expand * 2.0);
-
         let cx = scrolled_rect.x + scrolled_rect.width / 2.0;
         let cy = scrolled_rect.y + scrolled_rect.height / 2.0;
         let hx = scrolled_rect.width / 2.0;
         let hy = scrolled_rect.height / 2.0;
 
-        // Premultiply colors
         let fill_premul = Color::premul(fill_color.r, fill_color.g, fill_color.b, fill_color.a);
         let border_premul = Color::premul(border_color.r, border_color.g, border_color.b, border_color.a);
 
         let clip_state = self.clip_state();
         let key = DrawBatchKey::sdf_rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
+
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::SdfRect {
@@ -1545,10 +1503,11 @@ impl Batcher {
         binding: Option<crate::core::text_engine::TextBinding>,
     ) {
         let scrolled_position = self.apply_scroll_to_point(position);
-        // Text uses a fixed texture_id of 0 for now (glyph atlas)
         let clip_state = self.clip_state();
+        // Text uses zero in the batch key's texture slot.
         let key = DrawBatchKey::text(clip_state.hash, 0, z_index);
         let order_key = self.next_order_key();
+
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Text {
@@ -1592,6 +1551,7 @@ impl Batcher {
         });
     }
 
+    // Attach the admitted generation to the image just appended by add_image.
     fn add_admitted_image(
         &mut self,
         rect: RectF,
@@ -1758,7 +1718,7 @@ impl Batcher {
         });
     }
 
-    /// Final composed-clip refusal, scoped to this surface's current flatten.
+    // Read the first glow clip refusal for this flatten.
     pub(super) fn local_ambient_glow_refusal(&self) -> Option<LocalAmbientGlowClipRefusal> {
         self.local_ambient_glow_refusal
     }
@@ -1767,6 +1727,9 @@ impl Batcher {
         if !node.appearance().is_visible() {
             return;
         }
+
+        // A positive rounded ancestor refuses the glow. Record the first
+        // refusal at its one-based depth in the full clip stack.
         if let Some(index) = self
             .clip_stack
             .iter()
@@ -1778,10 +1741,12 @@ impl Batcher {
             });
             return;
         }
+
         let clip_state = self.clip_state();
         let order_key = self.next_order_key();
         let rect = self.apply_scroll_to_rect(node.rect());
         let bounds = self.apply_scroll_to_rect(node.bounds());
+
         self.primitives.push(FlatPrimitive {
             key: DrawBatchKey::shape(clip_state.hash, ShapeType::LocalAmbientGlow as u8, node.z_index()),
             data: PrimitiveData::LocalAmbientGlow {
@@ -1797,21 +1762,28 @@ impl Batcher {
     pub(super) fn analytic_surface_refusal(&self) -> Option<AnalyticSurfaceRefusal> {
         self.analytic_surface_refusal
     }
+
     pub(super) fn analytic_surface_count(&self) -> usize {
         self.analytic_surface_count
     }
 
-    // Capture the same original ancestor for normal glass and the optional optical source.
+    // Validate original projected clips and keep the single positive rounded ancestor.
     fn optical_ancestor(&self, check_rectangular: bool) -> Result<Option<(RectF, [f32; 4])>, crate::renderer::BloomBuildRefusal> {
         use crate::renderer::BloomBuildRefusal;
+
         let mut ancestor = None;
+        // Depths still address the full stack when entries without rounded metadata are skipped.
         for (i, entry) in self.clip_stack.iter().enumerate() {
             if !check_rectangular && entry.rounded.is_none() {
                 continue;
             }
+
             let raw = entry.source_rect;
             let radii = entry.rounded.map(|r| [r.tl, r.tr, r.bl, r.br]).unwrap_or([0.0; 4]);
             let positive = radii.iter().any(|r| *r > 0.0);
+
+            // Bound the rect and require finite, nonnegative radii. Positive
+            // radii also need positive area and room within half the shorter side.
             if ![raw.x, raw.y, raw.width, raw.height, raw.right(), raw.bottom()]
                 .into_iter()
                 .all(|v| v.is_finite() && v.abs() <= 1_048_576.0)
@@ -1820,13 +1792,16 @@ impl Batcher {
             {
                 return Err(BloomBuildRefusal::InvalidClip { depth: i + 1 });
             }
+
             if positive && ancestor.replace((raw, radii)).is_some() {
                 return Err(BloomBuildRefusal::UnsupportedClip { depth: i + 1 });
             }
         }
+
         Ok(ancestor)
     }
 
+    // Report the collected refusal before attempting Bloom admission for this surface.
     pub(super) fn bloom_admission(
         &self,
         surface: crate::compositor::SurfaceId,
@@ -1835,22 +1810,28 @@ impl Batcher {
         if let Some(ref refusal) = self.bloom_refusal {
             return Err(refusal.clone());
         }
+
         if !self.has_bloom {
             return Ok(None);
         }
+
         crate::renderer::bloom::admit(surface, scale, &self.primitives, &self.path_draws, &self.path_clip_rects)
     }
 
     fn add_analytic_surface(&mut self, node: &crate::core::scene::AnalyticSurfaceNode, scale: f32) {
         use crate::renderer::BloomBuildRefusal as Bloom;
+
         let key = node.key();
         let rect = self.apply_scroll_to_rect(node.rect());
         let has_bloom = node.material().glass_optics().and_then(|o| o.bloom()).is_some();
         self.has_bloom |= has_bloom;
+
         let geometry = node.material().validate_geometry(rect, node.corners());
         if geometry == Ok(false) {
             return;
         }
+
+        // Include the halo and scale-dependent margin in the target bounds check.
         let margin = node.material().halo_extent() + 2.0 / scale;
         let invalid_target = !scale.is_finite()
             || !(0.25..=8.0).contains(&scale)
@@ -1858,6 +1839,8 @@ impl Batcher {
             || [rect.x - margin, rect.y - margin, rect.right() + margin, rect.bottom() + margin]
                 .into_iter()
                 .any(|v| !v.is_finite() || v.abs() > 1_048_576.0);
+
+        // Retain the first refusal for the selected Bloom or analytic path.
         if invalid_target {
             if has_bloom {
                 let reason = if geometry == Err(crate::core::paint::AnalyticSurfaceError::UnsupportedBloomOpacity) {
@@ -1872,6 +1855,7 @@ impl Batcher {
             }
             return;
         }
+
         let ancestor = match self.optical_ancestor(has_bloom) {
             Ok(ancestor) => ancestor,
             Err(reason) if has_bloom => {
@@ -1887,23 +1871,29 @@ impl Batcher {
                 return;
             }
         };
+
+        // Check the effective intersection after validating the original ancestors.
         if self.current_clip().is_some_and(|c| c.width <= 0.0 || c.height <= 0.0) {
             if has_bloom {
                 self.bloom_refusal.get_or_insert((key, Bloom::InvalidGeometry));
             }
             return;
         }
-        // Bound both the ordinal and counter even while rejecting a larger scene.
+
+        // Keep 513 as the overflow count while limiting inserted ordinals to 512.
         if self.analytic_surface_count > 512 {
             return;
         }
+
         self.analytic_surface_count += 1;
         if self.analytic_surface_count > 512 {
             return;
         }
+
         let ordinal = self.analytic_surface_count as u64;
         let clip_state = self.clip_state();
         let order_key = self.next_order_key();
+
         self.primitives.push(FlatPrimitive {
             key: DrawBatchKey::new(PipelineId::AnalyticSurface, clip_state.hash, Some(ordinal), node.z_index()),
             data: PrimitiveData::AnalyticSurface {
@@ -1921,14 +1911,18 @@ impl Batcher {
 
     fn add_frosted_glass(&mut self, node: &crate::core::scene::FrostedGlassNode) {
         use crate::renderer::{BloomBuildRefusal as Bloom, draw_plan_builder::FrostedGlassBuildRefusal as Refusal};
+
         let rect = self.apply_scroll_to_rect(node.rect());
         let key = node.key();
         let has_bloom = node.appearance().glass_optics().and_then(|o| o.bloom()).is_some();
         self.has_bloom |= has_bloom;
+
         let geometry = node.appearance().validate_geometry(rect, node.corners());
         if geometry == Ok(false) {
             return;
         }
+
+        // Record geometry failures in the appropriate Bloom or FrostedGlass latch.
         if geometry.is_err() {
             if has_bloom {
                 let reason = if geometry == Err(crate::core::paint::FrostedGlassError::UnsupportedBloomOpacity) {
@@ -1942,6 +1936,8 @@ impl Batcher {
             }
             return;
         }
+
+        // FrostedGlass also validates entries without rounded metadata.
         let ancestor = match self.optical_ancestor(true) {
             Ok(ancestor) => ancestor,
             Err(reason) if has_bloom => {
@@ -1960,19 +1956,24 @@ impl Batcher {
                 return;
             }
         };
+
         if self.current_clip().is_some_and(|r| r.width <= 0.0 || r.height <= 0.0) {
             if has_bloom {
                 self.bloom_refusal.get_or_insert((key, Bloom::InvalidGeometry));
             }
             return;
         }
+
+        // Keep 17 as the bounded overflow count for the 16-marker limit.
         self.frosted_glass_count = self.frosted_glass_count.saturating_add(1).min(17);
         if self.frosted_glass_count > 16 {
             return;
         }
+
         let ordinal = self.frosted_glass_count as u64;
         let clip_state = self.clip_state();
         let order_key = self.next_order_key();
+
         self.primitives.push(FlatPrimitive {
             key: DrawBatchKey::new(PipelineId::FrostedGlass, clip_state.hash, Some(ordinal), node.z_index()),
             data: PrimitiveData::FrostedGlass {
@@ -1992,13 +1993,17 @@ impl Batcher {
         &self,
     ) -> Result<usize, (Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal)> {
         use crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal;
+
         if let Some(ref error) = self.frosted_glass_refusal {
             return Err(error.clone());
         }
-        // INV-385-ORDER: no same-effective-order item can move across a marker.
+
+        // INV-385-ORDER refuses a marker that shares effective order with
+        // another flat primitive or a nonempty path.
         for (index, p) in self.primitives.iter().enumerate() {
             let PrimitiveData::FrostedGlass { node_key, .. } = &p.data else { continue };
             let order = p.key.effective_order();
+
             if self
                 .primitives
                 .iter()
@@ -2012,6 +2017,7 @@ impl Batcher {
                 return Err((*node_key, FrostedGlassBuildRefusal::AmbiguousOrder));
             }
         }
+
         Ok(self.frosted_glass_count)
     }
 
@@ -2277,32 +2283,18 @@ impl Batcher {
         });
     }
 
-    /// SPEC-R-004 Stage 13: Get or create a clip_id for the current clip state.
-    ///
-    /// - If no clip is active (ClipState::is_none()), returns 0 (fullscreen).
-    /// - If the clip hash is already registered, returns the existing clip_id.
-    /// - Otherwise, registers the clip rect and returns a new clip_id.
-    ///
-    /// GPU buffer layout:
-    /// - Index 0: Fullscreen clip (always present, uploaded by renderer)
-    /// - Index 1..N: Registered clip rects from path_clip_rects[0..N-1]
-    ///
-    /// So clip_id = 1 + path_clip_rects_index.
+    // ID 0 marks an unclipped path. An ID n > 0 addresses path_clip_rects[n - 1].
     fn get_or_create_path_clip_id(&mut self) -> u32 {
         let clip_state = self.clip_state();
 
-        // No clip active → return 0 (fullscreen placeholder)
         if clip_state.is_none() {
             return 0;
         }
 
-        // Check if this clip hash is already registered
         if let Some(&clip_id) = self.path_clip_registry.get(&clip_state.hash) {
             return clip_id;
         }
 
-        // Register new clip rect
-        // clip_id starts at 1 because index 0 is reserved for fullscreen
         let clip_id = (self.path_clip_rects.len() + 1) as u32;
         self.path_clip_registry.insert(clip_state.hash, clip_id);
         self.path_clip_rects.push(clip_state.rect);
