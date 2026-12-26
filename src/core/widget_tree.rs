@@ -2012,16 +2012,21 @@ impl WidgetTree {
     pub(crate) fn take_deferred_focus_requests_in_root(&mut self, root: NodeId) -> Vec<NodeId> {
         let all = self.take_deferred_focus_requests();
         let mut current = Vec::new();
+
+        // Discard requests for missing slots. Keep this root's requests and
+        // put requests for other roots back in the sequence in encounter order.
         for node in all {
             if self.node(node).is_none() {
                 continue;
             }
+
             if self.is_descendant_or_same(node, root) {
                 current.push(node);
             } else {
                 self.deferred_focus_sequence.push(node);
             }
         }
+
         current
     }
 
@@ -3558,12 +3563,14 @@ impl WidgetTree {
     /// Used by focus scope logic to check if focused widget is inside a scope.
     pub fn is_descendant(&self, node_id: NodeId, ancestor_id: NodeId) -> bool {
         let mut current = self.parent(node_id);
+
         while let Some(cid) = current {
             if cid == ancestor_id {
                 return true;
             }
             current = self.parent(cid);
         }
+
         false
     }
 
@@ -3577,22 +3584,22 @@ impl WidgetTree {
         let Some(node_id) = self.find_node_by_widget_id(widget_id) else {
             return false;
         };
-        // Check if node itself is the ancestor
+
+        // Include equality before following the strict parent chain.
         if node_id == ancestor_id {
             return true;
         }
-        // Check if node is a descendant
+
         self.is_descendant(node_id, ancestor_id)
     }
 
-    /// SPEC-HAL-038 Stage 4: Filter nodes to only those that are focus scopes.
+    /// Keep input IDs whose widgets return `true` from `is_focus_scope` (HAL-038).
     ///
-    /// Returns NodeIds from the input that have widgets returning `is_focus_scope() == true`.
-    /// Preserves input order. Skips nodes that don't exist or aren't mounted.
-    ///
-    /// Used by EventRouter::sync_focus_scopes to filter modal nodes to actual scopes.
+    /// Skips missing slots and preserves the original order and duplicates of
+    /// matching entries. The router determines which scopes become active.
     pub fn filter_focus_scopes(&self, nodes: &[NodeId]) -> Vec<NodeId> {
         let mut result = Vec::new();
+
         for &node_id in nodes {
             if let Some(node) = self.node(node_id) {
                 if node.widget.is_focus_scope() {
@@ -3600,6 +3607,7 @@ impl WidgetTree {
                 }
             }
         }
+
         result
     }
 
