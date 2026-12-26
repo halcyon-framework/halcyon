@@ -1,30 +1,36 @@
-//! SPEC-HAL-065: Unified Text Shaping via rustybuzz
+//! Shape a UTF-8 string with one font face and one horizontal direction using rustybuzz.
 //!
-//! Platform-agnostic text shaping engine that provides:
-//! - Complete Unicode-correct shaping
-//! - RTL/LTR direction handling
-//! - Ligatures and contextual forms
-//! - Cluster mapping
-//! - Complex scripts (Arabic, Hebrew, Indic, Thai, etc.)
-//! - Emoji sequences (ZWJ)
+//! [`TextShaper::shape`] returns glyph offsets and advances in physical pixels.
+//! [`TextShaper::shape_with_gap`] also checks the inputs, spaces adjacent
+//! source clusters and reports their logical positions and total width.
 //!
-//! This module is the ONLY shaping engine in Halcyon. Native backends
-//! (DirectWrite, CoreText, FreeType) perform rasterization only.
+//! The caller selects the font and arranges for the same face to be used
+//! when rasterizing the glyphs.
 
 use rustybuzz::{Direction, Face, GlyphBuffer, UnicodeBuffer};
 use std::sync::Arc;
 
+/// Extra space in logical pixels between consecutive clusters in glyph order.
+///
+/// The default is zero. Glyphs within a cluster stay together and the final
+/// cluster receives no trailing gap.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ClusterGap(f32);
 
 impl ClusterGap {
+    /// Store a finite, nonnegative gap. Both signs of zero become positive zero.
+    ///
+    /// Returns [`TextInputError::InvalidClusterGap`] for negative or nonfinite values.
     pub fn new(value: f32) -> Result<Self, TextInputError> {
         if !value.is_finite() || value < 0.0 {
             return Err(TextInputError::InvalidClusterGap);
         }
+
+        // Equal zeros must have the same bit pattern for hashing.
         Ok(Self(if value == 0.0 { 0.0 } else { value }))
     }
 
+    /// Return the gap in logical pixels.
     pub fn value(self) -> f32 {
         self.0
     }
@@ -38,13 +44,26 @@ impl std::hash::Hash for ClusterGap {
     }
 }
 
+/// Input, font availability and operation errors shared by checked text APIs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextInputError {
+    /// The cluster gap is negative or nonfinite.
     InvalidClusterGap,
+
+    /// The font size is nonfinite, zero or negative.
     InvalidFontSize,
+
+    /// The device scale is nonfinite, zero or negative.
     InvalidScale,
+
+    /// A position cannot be represented in physical or logical pixels, or a
+    /// size or scale conversion falls outside the accepted range.
     PositionOverflow,
+
+    /// A required font binding is missing or its face data cannot be read.
     FontUnavailable,
+
+    /// The text engine does not support the requested typography operation.
     UnsupportedTypography,
 }
 
@@ -56,36 +75,62 @@ impl std::fmt::Display for TextInputError {
 
 impl std::error::Error for TextInputError {}
 
-/// Ephemeral source mapping in visual order; positions exclude a terminal gap.
+/// The source range and logical bounds of consecutive glyphs with the same
+/// cluster offset.
+///
+/// Groups follow the shaper's glyph order. Their source offsets can therefore
+/// occur out of byte order, as in right-to-left text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceCluster {
-    pub source:    std::ops::Range<usize>,
-    pub x_start:   f32,
-    pub x_end:     f32,
+    /// UTF-8 byte range in the string passed to the shaping call. It ends at
+    /// the next greater cluster offset or the end of that string.
+    pub source: std::ops::Range<usize>,
+
+    /// Pen position in logical pixels before the group's first glyph.
+    pub x_start: f32,
+
+    /// Pen position in logical pixels after the group's advances and before
+    /// any gap to the next group.
+    pub x_end: f32,
+
+    /// Horizontal direction used for the entire shaping call.
     pub direction: TextDirection,
 }
 
+/// Glyphs, source ranges and width returned by [`TextShaper::shape_with_gap`].
+///
+/// With valid inputs, empty text produces two empty vectors and zero width.
 #[derive(Debug)]
 pub struct SpacedShape {
-    pub glyphs:   Vec<ShapedCluster>,
+    /// Glyphs in shaping order with physical offsets and advances, including
+    /// each gap in the preceding group's last advance.
+    pub glyphs: Vec<ShapedCluster>,
+
+    /// Source groups in glyph order with horizontal bounds in logical pixels.
     pub clusters: Vec<SourceCluster>,
-    pub width:    f32,
+
+    /// Total advance in logical pixels, including gaps only between groups.
+    pub width: f32,
 }
 
-/// Text direction for shaping.
-///
-/// Per SPEC-HAL-065, we only support horizontal text (no TTB).
+/// Horizontal direction applied to all text in a single shaping call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextDirection {
+    /// Shape from left to right. This is the default.
     #[default]
     LeftToRight,
+
+    /// Shape from right to left.
     RightToLeft,
 }
 
 impl TextDirection {
-    /// Detect direction from the first strong directional character in text.
+    /// Use the first character recognized by a limited range-based heuristic.
     ///
-    /// Arabic/Hebrew → RTL, Latin/Cyrillic/Greek → LTR
+    /// Selected Latin, Greek and Cyrillic ranges give left-to-right direction.
+    /// Entire Hebrew and Arabic ranges in the classifier give right-to-left
+    /// direction. Other characters are skipped, with left-to-right as the
+    /// fallback. This does not implement the Unicode bidirectional algorithm.
     pub fn detect(text: &str) -> Self {
         for ch in text.chars() {
             match unicode_bidi_class(ch) {
@@ -94,6 +139,7 @@ impl TextDirection {
                 _ => continue,
             }
         }
+
         TextDirection::LeftToRight
     }
 }
@@ -131,45 +177,47 @@ fn unicode_bidi_class(ch: char) -> BidiClass {
     }
 }
 
-/// A shaped cluster output from the shaper.
+/// One output glyph and the byte offset of its source cluster.
 ///
-/// Represents a single glyph with its position in physical pixel coordinates.
-/// Multiple codepoints may map to a single cluster (ligatures) or a single
-/// codepoint may produce multiple glyphs (decomposition).
-///
-/// All values are in physical pixels as f32 to preserve subpixel precision.
-/// Integer truncation caused horizontal quantization artifacts (staircase pattern).
+/// Several glyphs can share a cluster offset, and a single glyph can represent
+/// multiple characters. The shaper scales offsets and advances from design
+/// units to physical pixels by `(font_size * device_scale) / units_per_em`.
 #[derive(Debug, Clone, Copy)]
 pub struct ShapedCluster {
-    /// Glyph ID from the font (for rasterization)
-    pub glyph_id:      u32,
-    /// X offset from pen position in physical pixels (raw from HarfBuzz)
+    /// Glyph identifier in the font used for shaping.
+    pub glyph_id: u32,
+
+    /// Horizontal offset from the current pen position in physical pixels.
     pub x_offset_phys: f32,
-    /// Y offset from baseline in physical pixels (raw from HarfBuzz)
+
+    /// Vertical offset from the baseline in physical pixels.
     pub y_offset_phys: f32,
-    /// Horizontal advance to next glyph in physical pixels (raw from HarfBuzz)
-    pub advance_phys:  f32,
-    /// Original cluster index (byte offset in source text)
-    pub cluster:       u32,
-    /// X offset in physical pixels (f32 to preserve subpixel precision)
-    pub x_offset_px:   f32,
-    /// Y offset in physical pixels (f32 to preserve subpixel precision)
-    pub y_offset_px:   f32,
-    /// Advance in physical pixels (f32 to preserve subpixel precision)
-    pub advance_px:    f32,
+
+    /// Horizontal pen advance in physical pixels, including any gap added
+    /// after this glyph.
+    pub advance_phys: f32,
+
+    /// UTF-8 byte offset of the cluster in the input string.
+    pub cluster: u32,
+
+    /// Floating-point copy of `x_offset_phys` with no pixel rounding.
+    pub x_offset_px: f32,
+
+    /// Floating-point copy of `y_offset_phys` with no pixel rounding.
+    pub y_offset_px: f32,
+
+    /// Floating-point copy of `advance_phys`, updated with it when spacing is applied.
+    pub advance_px: f32,
 }
 
-/// Unified text shaper using rustybuzz.
+/// A rustybuzz shaper for face index `0` of a shared font buffer.
 ///
-/// Constructed from font data (the same bytes used by rasterizers).
-/// Thread-safe via `Send + Sync` (Face is lifetime-bound to owned data).
+/// The shaper retains the font bytes for the lifetime of the face. Each call
+/// uses that face alone, without font fallback.
 pub struct TextShaper {
-    /// The rustybuzz Face for shaping.
-    /// Lifetime is 'static because we own the font data via Arc.
+    // The face borrows the allocation retained by _font_data.
     face:         Face<'static>,
-    /// Font units per em (for converting design units to pixels)
     units_per_em: u16,
-    /// Owned font data (keeps Face valid)
     _font_data:   Arc<Vec<u8>>,
 }
 
@@ -180,14 +228,10 @@ impl std::fmt::Debug for TextShaper {
 }
 
 impl TextShaper {
-    /// Create a new TextShaper from font data.
+    /// Open face index `0`, returning `None` if rustybuzz cannot construct it.
     ///
-    /// # Arguments
-    /// - `font_data`: Raw font file bytes (TTF/OTF)
-    /// - `units_per_em`: Font's design units per em (from font metrics)
-    ///
-    /// # Returns
-    /// `Some(TextShaper)` if the font data is valid, `None` otherwise.
+    /// The supplied `units_per_em` is stored without checking it against the
+    /// font. Use [`Self::from_data`] to read the value from the face.
     pub fn new(font_data: Arc<Vec<u8>>, units_per_em: u16) -> Option<Self> {
         // SAFETY: We keep _font_data alive for the lifetime of TextShaper,
         // so the Face reference remains valid.
@@ -202,16 +246,15 @@ impl TextShaper {
         })
     }
 
-    /// Create a TextShaper from font data, inferring units_per_em from the font.
-    ///
-    /// Uses ttf-parser to read units_per_em from the font's head table.
+    /// Read units per em from face index `0` with `ttf-parser` and pass them to
+    /// [`Self::new`]. Returns `None` if either step fails.
     pub fn from_data(font_data: Arc<Vec<u8>>) -> Option<Self> {
         let face_info = ttf_parser::Face::parse(&font_data, 0).ok()?;
         let units_per_em = face_info.units_per_em();
         Self::new(font_data, units_per_em)
     }
 
-    /// Get the font's units per em.
+    /// Return the stored number of design units per em used to scale glyph positions.
     pub fn units_per_em(&self) -> u16 {
         self.units_per_em
     }
@@ -220,28 +263,20 @@ impl TextShaper {
         self._font_data.clone()
     }
 
-    /// Shape text into positioned glyph clusters.
+    /// Shape `text` in the supplied direction and return glyphs in rustybuzz order.
     ///
-    /// # Arguments
-    /// - `text`: UTF-8 text to shape
-    /// - `font_size`: Desired font size in logical pixels
-    /// - `device_scale`: Device scale factor (e.g., 2.0 for Retina)
-    /// - `direction`: Text direction (LTR or RTL)
+    /// Empty text returns an empty vector immediately. Otherwise the shaper
+    /// processes the whole string once with no extra features. It converts
+    /// `font_size` from logical to physical pixels using `device_scale` and
+    /// scales the glyph offsets and advances by the resulting size per design unit.
     ///
-    /// # Returns
-    /// Vector of `ShapedCluster` with positions in physical pixels.
-    ///
-    /// # Coordinate System
-    /// Positions are relative to the text run origin on the baseline:
-    /// - `x_offset_phys`: horizontal offset from current pen position
-    /// - `y_offset_phys`: vertical offset from baseline (positive = up)
-    /// - `advance_phys`: horizontal distance to move pen after this glyph
+    /// This raw operation does not validate the size, scale or stored units
+    /// per em. Use [`Self::shape_with_gap`] for checked size and scale inputs.
     pub fn shape(&self, text: &str, font_size: f32, device_scale: f32, direction: TextDirection) -> Vec<ShapedCluster> {
         if text.is_empty() {
             return Vec::new();
         }
 
-        // Build Unicode buffer with direction
         let mut buffer = UnicodeBuffer::new();
         buffer.set_direction(match direction {
             TextDirection::LeftToRight => Direction::LeftToRight,
@@ -249,26 +284,20 @@ impl TextShaper {
         });
         buffer.push_str(text);
 
-        // Run shaping
         let glyph_buffer: GlyphBuffer = rustybuzz::shape(&self.face, &[], buffer);
 
-        // Conversion factor: design units → physical pixels
-        // scale = (font_size * device_scale) / units_per_em
+        // Convert only the positions. Glyph IDs and source byte offsets pass through unchanged.
         let scale = (font_size * device_scale) / self.units_per_em as f32;
-
-        // Convert glyph info to ShapedClusters
         let glyph_infos = glyph_buffer.glyph_infos();
         let glyph_positions = glyph_buffer.glyph_positions();
-
         let mut clusters = Vec::with_capacity(glyph_infos.len());
 
         for (info, pos) in glyph_infos.iter().zip(glyph_positions.iter()) {
-            // Float values from HarfBuzz - keep as f32 to preserve subpixel precision
             let x_offset_phys = pos.x_offset as f32 * scale;
             let y_offset_phys = pos.y_offset as f32 * scale;
             let advance_phys = pos.x_advance as f32 * scale;
 
-            // Keep as f32 - no integer truncation to avoid horizontal quantization
+            // Both field sets preserve subpixel precision.
             let x_offset_px = x_offset_phys;
             let y_offset_px = y_offset_phys;
             let advance_px = advance_phys;
@@ -288,20 +317,36 @@ impl TextShaper {
         clusters
     }
 
-    /// Shape text with automatic direction detection.
-    ///
-    /// Convenience method that detects direction from the text content.
+    /// Choose a direction with [`TextDirection::detect`] and call [`Self::shape`]
+    /// with the same unchecked size and scale.
     pub fn shape_auto(&self, text: &str, font_size: f32, device_scale: f32) -> Vec<ShapedCluster> {
         let direction = TextDirection::detect(text);
         self.shape(text, font_size, device_scale, direction)
     }
 
-    /// Shape the whole string, then space consecutive visual source groups.
+    /// Detect one direction with [`TextDirection::detect`], shape the string
+    /// once and add `gap` between consecutive source groups in glyph order.
+    ///
+    /// Adjacent glyphs with the same cluster offset form one group. Only the
+    /// last glyph of each nonfinal group receives the gap in its physical
+    /// advance. The logical bounds of that group exclude the following gap.
+    /// The logical width includes all intervening gaps.
+    ///
+    /// # Errors
+    ///
+    /// The call checks `font_size` and `device_scale` even for empty text.
+    /// Each must be finite and positive. Invalid values produce
+    /// [`TextInputError::InvalidFontSize`] or [`TextInputError::InvalidScale`],
+    /// respectively.
+    ///
+    /// Returns [`TextInputError::PositionOverflow`] if the scaled size or gap
+    /// is nonfinite, if `font_size * 100.0` or `device_scale * 1000.0` exceeds
+    /// `u32::MAX as f32`, or if a checked glyph or pen position is nonfinite.
     pub fn shape_with_gap(&self, text: &str, font_size: f32, device_scale: f32, gap: ClusterGap) -> Result<SpacedShape, TextInputError> {
         self.shape_with_gap_direction(text, font_size, device_scale, gap, TextDirection::detect(text))
     }
 
-    /// The paragraph owner preserves its original span direction across face runs.
+    // Paragraph layout can keep the original span direction across face runs.
     pub(crate) fn shape_with_gap_direction(
         &self,
         text: &str,
@@ -310,12 +355,16 @@ impl TextShaper {
         gap: ClusterGap,
         direction: TextDirection,
     ) -> Result<SpacedShape, TextInputError> {
+        // Check size and scale before shaping, including for an empty string.
+        // Keep size and scale failures distinct from overflow in their conversions.
         if !font_size.is_finite() || font_size <= 0.0 {
             return Err(TextInputError::InvalidFontSize);
         }
+
         if !device_scale.is_finite() || device_scale <= 0.0 {
             return Err(TextInputError::InvalidScale);
         }
+
         if !(font_size * device_scale).is_finite()
             || !(gap.value() * device_scale).is_finite()
             || font_size * 100.0 > u32::MAX as f32
@@ -323,19 +372,28 @@ impl TextShaper {
         {
             return Err(TextInputError::PositionOverflow);
         }
+
+        // Keep glyphs in visual order. Sorted byte offsets give each group's
+        // source end even when the next visual group starts earlier in the text.
         let mut glyphs = self.shape(text, font_size, device_scale, direction);
         let starts: std::collections::BTreeSet<usize> = glyphs.iter().map(|glyph| glyph.cluster as usize).collect();
+
         let mut clusters = Vec::new();
         let mut pen = 0.0_f32;
         let mut first = 0;
+
         while first < glyphs.len() {
             let source_start = glyphs[first].cluster as usize;
             let mut end = first + 1;
+
             while end < glyphs.len() && glyphs[end].cluster == glyphs[first].cluster {
                 end += 1;
             }
+
             let source_end = starts.range((source_start + 1)..).next().copied().unwrap_or(text.len());
             let x_start = pen / device_scale;
+
+            // Accumulate the original physical advances before adding any gap.
             for glyph in &glyphs[first..end] {
                 if ![glyph.advance_phys, glyph.x_offset_phys, glyph.y_offset_phys, pen + glyph.x_offset_phys]
                     .iter()
@@ -343,25 +401,33 @@ impl TextShaper {
                 {
                     return Err(TextInputError::PositionOverflow);
                 }
+
                 pen += glyph.advance_phys;
             }
+
             clusters.push(SourceCluster {
                 source: source_start..source_end,
                 x_start,
                 x_end: pen / device_scale,
                 direction,
             });
+
+            // The gap moves the next group without extending this group's bounds.
             if end < glyphs.len() {
                 let physical_gap = gap.value() * device_scale;
                 glyphs[end - 1].advance_phys += physical_gap;
                 glyphs[end - 1].advance_px += physical_gap;
                 pen += physical_gap;
             }
+
+            // A finite physical pen can still overflow in logical pixels.
             if !pen.is_finite() || !(pen / device_scale).is_finite() {
                 return Err(TextInputError::PositionOverflow);
             }
+
             first = end;
         }
+
         Ok(SpacedShape {
             glyphs,
             clusters,
@@ -369,7 +435,8 @@ impl TextShaper {
         })
     }
 
-    /// Calculate the total advance width of shaped text in physical pixels.
+    /// Sum the physical advances returned by [`Self::shape_auto`] without
+    /// adding cluster gaps. The result is in physical pixels.
     pub fn measure_width(&self, text: &str, font_size: f32, device_scale: f32) -> f32 {
         let clusters = self.shape_auto(text, font_size, device_scale);
         clusters.iter().map(|c| c.advance_phys).sum()
