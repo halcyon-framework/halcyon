@@ -605,16 +605,16 @@ enum ImageBatchRefusal {
 struct ImageTextureEntry {
     // Only the private CPU upload ingress owns texels without an external writer.
     private_cpu_upload: bool,
-    /// Owned texture handle. Some when renderer owns the texture
-    /// (register_image_texture / register_image_rgba8_srgb).
-    /// None when texture is externally owned (register_image_from_view).
+
+    // Owned registrations retain a texture handle here. View registrations leave it empty.
     #[allow(dead_code)]
-    _texture:           Option<wgpu::Texture>,
-    view:               wgpu::TextureView,
-    sampling:           ImageSampling,
-    bind_group:         wgpu::BindGroup,
-    generation:         std::num::NonZeroU64,
-    admission:          Option<Arc<crate::renderer::image_binding::ImageBindingState>>,
+    _texture: Option<wgpu::Texture>,
+
+    view:       wgpu::TextureView,
+    sampling:   ImageSampling,
+    bind_group: wgpu::BindGroup,
+    generation: std::num::NonZeroU64,
+    admission:  Option<Arc<crate::renderer::image_binding::ImageBindingState>>,
 }
 
 impl ImageTextureEntry {
@@ -655,8 +655,8 @@ pub struct PendingImageUnregistration {
     pub retained_textures: Vec<wgpu::Texture>,
 }
 
-// Private R-027 custody. The public pending entry stays source-compatible. All
-// association/state changes below occur while pending_unregistrations is locked.
+// Private R-027 custody for the final texture pair and its reserved charge.
+// Association and state changes hold the pending_unregistrations lock.
 pub(crate) struct HdrFinalCustody {
     texture_id: u64,
     _charge:    Box<crate::renderer::gpu_custody::GpuCharge>,
@@ -690,11 +690,12 @@ struct PendingImageRgba8Registration {
 
 #[derive(Default)]
 struct PendingImageRgba8Registrations {
-    pending:         std::sync::Mutex<PendingImageRgba8Entries>,
-    has_items:       std::sync::atomic::AtomicBool,
-    // This existing shared Image-ingress owner hosts the lazy private custody;
-    // no HDR map/allocation exists for ordinary RGBA8/legacy callers.
-    hdr_finals:      std::sync::OnceLock<std::sync::Mutex<HdrFinalCustodies>>,
+    pending:   std::sync::Mutex<PendingImageRgba8Entries>,
+    has_items: std::sync::atomic::AtomicBool,
+
+    // Final-pair reservation initializes the HDR custody map on demand.
+    hdr_finals: std::sync::OnceLock<std::sync::Mutex<HdrFinalCustodies>>,
+
     presence:        std::sync::OnceLock<std::sync::Mutex<loading_presence_output::PresenceIngress>>,
     presence_layout: std::sync::OnceLock<loading_presence_output::PresenceImageLayout>,
 }
@@ -832,6 +833,8 @@ impl GpuResources {
         if !self.renderer_device_matches() {
             return false;
         }
+
+        // Serialize the ingress liveness check with removal and teardown.
         let _removals = self.pending_unregistrations.lock().unwrap_or_else(|e| e.into_inner());
         !self.pending_rgba8_registrations.pending.lock().unwrap_or_else(|e| e.into_inner()).closed
     }
@@ -842,23 +845,29 @@ impl GpuResources {
         charge: Box<crate::renderer::gpu_custody::GpuCharge>,
         textures: [wgpu::Texture; 2],
     ) -> Result<Arc<HdrFinalCustody>, &'static str> {
+        // Hold the removal lock through ingress validation and custody insertion.
         let _removals = self.pending_unregistrations.lock().unwrap_or_else(|e| e.into_inner());
         if self.pending_rgba8_registrations.pending.lock().unwrap_or_else(|e| e.into_inner()).closed {
             return Err("renderer retired");
         }
+
         let mut state = self
             .pending_rgba8_registrations
             .hdr_finals
             .get_or_init(Default::default)
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+
         if state.closed {
             return Err("renderer retired");
         }
+
         if state.entries.contains_key(&texture_id) {
             return Err("duplicate HDR target identity");
         }
+
         state.entries.try_reserve(1).map_err(|_| "HDR retirement custody capacity")?;
+
         let custody = Arc::new(HdrFinalCustody { texture_id, _charge: charge });
         state.entries.insert(
             texture_id,
@@ -883,7 +892,7 @@ impl GpuResources {
         })
     }
 
-    // The caller holds the SAME removal-queue guard used by the renderer drain.
+    // The caller holds the removal-queue lock used by the renderer drain.
     pub(crate) fn queue_hdr_final_removal(&self, removals: &mut Vec<PendingImageUnregistration>, custody: &Arc<HdrFinalCustody>, textures: Vec<wgpu::Texture>) {
         let mut state = self
             .pending_rgba8_registrations
@@ -892,6 +901,7 @@ impl GpuResources {
             .expect("HDR custody was reserved")
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+
         if state.closed {
             // The renderer already removed its registry and retained its custody
             // through queue completion. A still-live pass retains its own charge.
@@ -899,10 +909,12 @@ impl GpuResources {
             crate::renderer::on_submitted_work_done(&self.queue, move || drop((textures, custody)));
             return;
         }
+
         let entry = state.entries.get_mut(&custody.texture_id).expect("qualified HDR target");
         assert!(Arc::ptr_eq(&entry.custody, custody) && !entry.pending, "one HDR retirement per target");
         assert!(entry.matches_textures(&textures), "exact HDR final pair accompanies its retirement");
         assert!(!removals.iter().any(|entry| entry.texture_id == custody.texture_id), "unmatched HDR removal");
+
         removals.push(PendingImageUnregistration {
             texture_id:        custody.texture_id,
             retained_textures: textures,
@@ -4825,6 +4837,8 @@ impl WgpuRenderer {
 
     fn insert_image_entry(&mut self, texture_id: u64, entry: ImageTextureEntry) {
         self.assert_unprotected_image_mutation(texture_id, "image entry insertion");
+
+        // Invalidate prefix reuse for this ID before installing the entry.
         self.frosted_glass.invalidate_prefix_image(texture_id);
         if let Some(previous) = self.image_textures.insert(texture_id, entry) {
             self.invalidate_compile_preparation();
@@ -4937,6 +4951,7 @@ impl WgpuRenderer {
     /// duplicate HDR-final removals.
     pub fn drain_pending_image_registrations(&mut self) {
         self.drain_loading_presence();
+
         // Validate one locked mutation batch before taking any entries. In
         // particular, a rejected removal must keep its front textures queued.
         let (removals, entries, rgba8_entries) = {
@@ -4947,6 +4962,7 @@ impl WgpuRenderer {
                 .get()
                 .filter(|queue| queue.has_items.load(std::sync::atomic::Ordering::Acquire));
             let mut rgba8_pending = rgba8_queue.map(|queue| queue.pending.lock().unwrap_or_else(|error| error.into_inner()));
+
             let conflict = removals
                 .iter()
                 .find(|entry| self.protected_sdf_texture_ids.contains(&entry.texture_id))
@@ -4972,6 +4988,8 @@ impl WgpuRenderer {
                 drop(removals);
                 panic!("protected SDF texture ID {texture_id}: unauthenticated {operation}");
             }
+
+            // Require one exact-pair removal for a pending HDR record and zero for other HDR records.
             let hdr = self
                 .pending_rgba8_registrations
                 .get()
@@ -4996,6 +5014,7 @@ impl WgpuRenderer {
                 drop(removals);
                 panic!("unmatched/duplicate HDR final removal {id}");
             }
+
             let removals = std::mem::take(&mut *removals);
             let entries = std::mem::take(&mut *entries);
             let rgba8_entries = rgba8_pending
@@ -5011,8 +5030,8 @@ impl WgpuRenderer {
         for removal in removals {
             let PendingImageUnregistration { texture_id, retained_textures } = removal;
             self.unregister_image(texture_id);
-            // Move the already-reserved custody only AFTER actual removal. This
-            // requires no second map allocation in the retirement path.
+
+            // Unregister the image before taking its already-reserved HDR custody.
             let custody = self
                 .pending_rgba8_registrations
                 .get()
@@ -5026,12 +5045,14 @@ impl WgpuRenderer {
                         .is_some_and(|record| record.pending && record.matches_textures(&retained_textures));
                     if matches { state.entries.remove(&texture_id) } else { None }
                 });
+
             if let Some(custody) = custody {
                 crate::renderer::on_submitted_work_done(&self.queue, move || drop((retained_textures, custody)));
             } else {
                 drop(retained_textures);
             }
         }
+
         for entry in entries {
             if entry.nearest {
                 self.register_image_from_view_nearest(entry.texture_id, entry.view);
@@ -5039,6 +5060,8 @@ impl WgpuRenderer {
                 self.register_image_from_view(entry.texture_id, entry.view);
             }
         }
+
+        // Take the waiting requests before processing the decoded entries and their admissions.
         let requests = self.image_admission.get().map(|mailbox| mailbox.take()).unwrap_or_default();
         let mut delivered = false;
         for entry in rgba8_entries {
@@ -5048,18 +5071,21 @@ impl WgpuRenderer {
             let result = self.admit_image(texture_id);
             delivered |= entry.admission.sender.send(result).is_ok();
         }
+
         for mut request in requests {
             if let Some((entry, current)) = request.plot_front.take() {
                 if !current.load(std::sync::atomic::Ordering::Acquire) {
                     delivered |= request.sender.send(Err(super::image_binding::ImageAdmissionError::RequestCancelled)).is_ok();
                     continue;
                 }
+
                 if entry.nearest {
                     self.register_image_from_view_nearest(entry.texture_id, entry.view);
                 } else {
                     self.register_image_from_view(entry.texture_id, entry.view);
                 }
             }
+
             let result = if request
                 .expected_view
                 .as_ref()
@@ -5071,6 +5097,7 @@ impl WgpuRenderer {
             };
             delivered |= request.sender.send(result).is_ok();
         }
+
         if delivered {
             self.image_admission.get().expect("requested Image admission mailbox").notify();
         }
@@ -5165,11 +5192,13 @@ impl WgpuRenderer {
                 normalized.extend_from_slice(&[0, 0, 0, 0]);
                 continue;
             }
+
             if alpha_byte == u8::MAX {
                 normalized.extend_from_slice(texel);
                 continue;
             }
 
+            // Decode to linear light, premultiply once, and encode the result as sRGB.
             let alpha = f64::from(alpha_byte) / 255.0;
             for channel in &texel[..3] {
                 let srgb = f64::from(*channel) / 255.0;
@@ -5184,6 +5213,7 @@ impl WgpuRenderer {
             }
             normalized.push(alpha_byte);
         }
+
         normalized
     }
 
