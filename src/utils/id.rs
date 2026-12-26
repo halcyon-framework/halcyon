@@ -29,7 +29,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Allocated ONLY by `WidgetTree::alloc_widget_id()`.
 /// Never constructed directly by widgets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TreeWidgetId(pub u64);
+pub struct TreeWidgetId(
+    /// Raw numeric value. The widget tree owns allocation and node membership.
+    pub u64,
+);
 
 impl TreeWidgetId {
     /// Create from raw value (internal use by WidgetTree only)
@@ -51,10 +54,16 @@ impl TreeWidgetId {
 ///
 /// Allocated via `WidgetInternalId::new()` in widget constructors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct WidgetInternalId(pub u64);
+pub struct WidgetInternalId(
+    /// Raw numeric value for widget-internal bookkeeping.
+    pub u64,
+);
 
 impl WidgetInternalId {
-    /// Create a new unique WidgetInternalId (for widget-internal use)
+    /// Allocate an ID for widget-internal bookkeeping.
+    ///
+    /// A relaxed atomic increment returns the previous value of the counter
+    /// shared by calls to this constructor. The counter starts at one.
     pub fn new() -> Self {
         static COUNTER: AtomicU64 = AtomicU64::new(1);
         WidgetInternalId(COUNTER.fetch_add(1, Ordering::Relaxed))

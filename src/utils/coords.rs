@@ -17,62 +17,73 @@ pub(crate) enum ScaleConversionError {
     InvalidLogicalExtent,
 }
 
-/// Compose the admitted App and platform factors once at their boundary.
+// Validate the platform and App UI factors before composing the effective scale.
 pub(crate) fn effective_scale_factor(platform_scale: f32, ui_scale: f32) -> Result<f32, ScaleConversionError> {
+    // Require a finite, positive platform factor.
     if !platform_scale.is_finite() || platform_scale <= 0.0 {
         return Err(ScaleConversionError::InvalidPlatformScale);
     }
+
+    // Require a finite, positive UI factor.
     if !ui_scale.is_finite() || ui_scale <= 0.0 {
         return Err(ScaleConversionError::InvalidUiScale);
     }
+
     let effective_scale = platform_scale * ui_scale;
+
+    // The product must also be finite and positive.
     if !effective_scale.is_finite() || effective_scale <= 0.0 {
         return Err(ScaleConversionError::InvalidEffectiveScale);
     }
+
     Ok(effective_scale)
 }
 
-/// Normalize the obtained physical client extent without rounding logical edges.
+// Convert the physical client extent without rounding logical edges to whole pixels.
 pub(crate) fn checked_logical_viewport(width: u32, height: u32, effective_scale: f32) -> Result<RectF, ScaleConversionError> {
+    // A zero physical dimension denotes an inactive target.
     if width == 0 || height == 0 {
         return Err(ScaleConversionError::InactiveTarget);
     }
+
+    // Require a finite, positive effective scale before division.
     if !effective_scale.is_finite() || effective_scale <= 0.0 {
         return Err(ScaleConversionError::InvalidEffectiveScale);
     }
+
     let viewport = physical_rect_to_logical(RectF::new(0.0, 0.0, width as f32, height as f32), DpiScale::uniform(effective_scale));
+
+    // Both logical dimensions must be finite and positive after conversion.
     if !viewport.width.is_finite() || !viewport.height.is_finite() || viewport.width <= 0.0 || viewport.height <= 0.0 {
         return Err(ScaleConversionError::InvalidLogicalExtent);
     }
+
     Ok(viewport)
 }
 
-/// DPI scale factors for converting between logical and physical coordinates.
+/// Per-axis ratios of physical pixels to logical pixels.
 ///
-/// The scale factors represent the ratio of physical pixels to logical pixels:
-/// - `physical = logical * dpi`
-/// - `logical = physical / dpi`
-///
-/// Most displays have uniform scaling (x == y), but non-uniform scaling is supported
-/// for edge cases.
+/// Convert logical coordinates to physical coordinates by multiplying by the
+/// corresponding factor. Convert physical coordinates to logical coordinates
+/// by dividing by it. The constructors store the supplied factors directly.
+/// The caller is responsible for admitting the factors for its target.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DpiScale {
     /// Horizontal scale factor (physical / logical)
     pub x: f32,
+
     /// Vertical scale factor (physical / logical)
     pub y: f32,
 }
 
 impl DpiScale {
-    /// Create a new DPI scale with separate x and y factors.
+    /// Store the supplied horizontal and vertical factors as-is.
     #[inline]
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
 
-    /// Create a uniform DPI scale (same factor for both axes).
-    ///
-    /// This is the common case for most displays.
+    /// Store the supplied factor on both axes.
     #[inline]
     pub const fn uniform(scale: f32) -> Self {
         Self { x: scale, y: scale }
@@ -115,18 +126,11 @@ pub fn physical_point_to_logical(point: Point, dpi: DpiScale) -> Point {
     Point::new(point.x / dpi.x, point.y / dpi.y)
 }
 
-/// Convert physical (x, y) coordinates to a logical Point.
+/// Convert physical pointer coordinates to a logical point.
 ///
-/// SPEC-HAL-024 Stage 5: This is the canonical helper for converting winit
-/// physical pointer positions to absolute logical coordinates at the platform
-/// boundary. All pointer coordinate conversion should go through this function.
-///
-/// # Arguments
-/// - `x`, `y`: Physical coordinates (e.g., from winit `PhysicalPosition`)
-/// - `scale_factor`: The admitted target physical/logical ratio
-///
-/// # Returns
-/// A `Point` in absolute logical coordinates, suitable for `hit_test` and event routing.
+/// Supply the target's admitted ratio of physical pixels to logical pixels.
+/// The helper casts `x`, `y`, and `scale_factor` to `f32` first, then divides
+/// the cast coordinates by the cast scale.
 #[inline]
 pub fn physical_xy_to_logical_point(x: f64, y: f64, scale_factor: f64) -> Point {
     let dpi = DpiScale::uniform(scale_factor as f32);
