@@ -52,6 +52,11 @@ impl<'a, T> Iterator for SlidingWindowIterRev<'a, T> {
     }
 }
 
+/// A fixed-capacity circular buffer of the most recently pushed elements.
+///
+/// The head is the newest retained element and the tail is the oldest.
+/// Forward lookup and iteration start at the tail. Reverse lookup and
+/// iteration start at the head.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd)]
 pub struct SlidingWindow<T> {
     buffer:   Box<[Option<T>]>,
@@ -64,6 +69,9 @@ impl<T> SlidingWindow<T>
 where
     T: std::fmt::Debug + Clone,
 {
+    /// Creates an empty window with the given capacity.
+    ///
+    /// Zero capacity is allowed. [`Self::push`] panics at that capacity.
     pub fn new(capacity: usize) -> Self {
         SlidingWindow {
             buffer: vec![None; capacity].into_boxed_slice(),
@@ -73,20 +81,32 @@ where
         }
     }
 
+    /// Returns `true` when the window has no retained elements.
     pub fn is_empty(&self) -> bool {
         self.size == 0
     }
 
+    /// Returns the maximum number of elements the window can retain.
     pub fn capacity(&self) -> usize {
         self.capacity
     }
 
+    /// Returns the number of retained elements.
     pub fn len(&self) -> usize {
         self.size
     }
 
+    /// Pushes an element at the head.
+    ///
+    /// At capacity, replaces and returns the oldest element. With room
+    /// available, returns `None`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the window has zero capacity.
     #[inline]
     pub fn push(&mut self, item: T) -> Option<T> {
+        // At capacity, the insertion index wraps to the oldest slot.
         let idx = (self.head + self.size) % self.capacity;
         let replaced_value = self.buffer[idx].replace(item);
 
@@ -99,6 +119,7 @@ where
         replaced_value
     }
 
+    /// Removes and returns the newest element, or `None` if the window is empty.
     #[inline]
     pub fn pop(&mut self) -> Option<T> {
         if self.size == 0 {
@@ -110,6 +131,7 @@ where
         }
     }
 
+    /// Borrows the newest element, or returns `None` if the window is empty.
     #[inline]
     pub fn head(&self) -> Option<&T> {
         if self.is_empty() {
@@ -120,6 +142,7 @@ where
         }
     }
 
+    /// Mutably borrows the newest element, or returns `None` if the window is empty.
     #[inline]
     pub fn head_mut(&mut self) -> Option<&mut T> {
         if self.is_empty() {
@@ -130,6 +153,7 @@ where
         }
     }
 
+    /// Borrows the second-newest element, or returns `None` if fewer than two are retained.
     #[inline]
     pub fn prev(&self) -> Option<&T> {
         if self.size < 2 {
@@ -140,11 +164,14 @@ where
         }
     }
 
+    /// Borrows the oldest element, or returns `None` if the window is empty.
     #[inline]
     pub fn tail(&self) -> Option<&T> {
         if self.is_empty() { None } else { self.buffer[self.head].as_ref() }
     }
 
+    /// Borrows an element by oldest-first index, with index `0` at the tail.
+    /// Returns `None` if the index is at or beyond the current length.
     #[inline]
     pub fn get(&self, index: usize) -> Option<&T> {
         if index >= self.size {
@@ -155,7 +182,8 @@ where
         }
     }
 
-    /// Returns a reference to the element at the given reverse index.
+    /// Borrows an element by newest-first index, with index `0` at the head.
+    /// Returns `None` if the index is at or beyond the current length.
     pub fn get_rev(&self, reverse_index: usize) -> Option<&T> {
         if reverse_index >= self.size {
             None
@@ -165,6 +193,8 @@ where
         }
     }
 
+    /// Mutably borrows an element by newest-first index, with index `0` at the head.
+    /// Returns `None` if the index is at or beyond the current length.
     pub fn get_rev_mut(&mut self, reverse_index: usize) -> Option<&mut T> {
         if reverse_index >= self.size {
             None
@@ -174,6 +204,7 @@ where
         }
     }
 
+    /// Iterates over retained elements from oldest to newest.
     pub fn iter(&self) -> impl Iterator<Item = &T> + '_ {
         let mut index = 0;
         std::iter::from_fn(move || {
@@ -188,6 +219,7 @@ where
         })
     }
 
+    /// Iterates mutably over retained elements from oldest to newest.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> + '_ {
         let mut index = 0;
         let capacity = self.capacity;
@@ -210,6 +242,7 @@ where
         })
     }
 
+    /// Iterates over retained elements from newest to oldest.
     pub fn iter_rev(&self) -> impl Iterator<Item = &T> + '_ {
         let mut index = 0;
         std::iter::from_fn(move || {
@@ -224,6 +257,7 @@ where
         })
     }
 
+    /// Iterates mutably over retained elements from newest to oldest.
     pub fn iter_rev_mut(&mut self) -> impl Iterator<Item = &mut T> + '_ {
         let mut index = 0;
         let capacity = self.capacity;

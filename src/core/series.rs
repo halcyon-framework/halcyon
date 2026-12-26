@@ -1,6 +1,14 @@
 use super::sliding_window::SlidingWindow;
 use std::ops::{Index, IndexMut};
 
+/// A fixed-capacity series backed by a [`SlidingWindow`].
+///
+/// Index `0` is the newest retained element, also called the head. The tail
+/// is the oldest. Ordinary iteration starts at the head, and reverse
+/// iteration starts at the tail.
+///
+/// Reading or writing through bracket indexing panics at or beyond the
+/// current length. Use [`Self::get`] or [`Self::get_mut`] for optional access.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Series<T>(SlidingWindow<T>);
 
@@ -28,70 +36,95 @@ impl<T> Series<T>
 where
     T: std::fmt::Debug + Clone,
 {
+    /// Creates an empty series with the given capacity.
+    ///
+    /// Zero capacity is allowed. [`Self::push`] panics at that capacity.
     pub fn new(capacity: usize) -> Self {
         Series(SlidingWindow::new(capacity))
     }
 
+    /// Returns `true` when the series has no retained elements.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
+    /// Returns the number of retained elements.
     #[inline]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    /// Returns the maximum number of elements the series can retain.
     #[inline]
     pub fn capacity(&self) -> usize {
         self.0.capacity()
     }
 
+    /// Pushes an element at the head.
+    ///
+    /// At capacity, replaces and returns the oldest element. With room
+    /// available, returns `None`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the series has zero capacity.
     #[inline]
     pub fn push(&mut self, item: T) -> Option<T> {
         self.0.push(item)
     }
 
+    /// Borrows the newest element, or returns `None` if the series is empty.
     #[inline]
     pub fn head(&self) -> Option<&T> {
         self.0.head()
     }
 
+    /// Mutably borrows the newest element, or returns `None` if the series is empty.
     #[inline]
     pub fn head_mut(&mut self) -> Option<&mut T> {
         self.0.head_mut()
     }
 
+    /// Borrows the oldest element, or returns `None` if the series is empty.
     #[inline]
     pub fn tail(&self) -> Option<&T> {
         self.0.tail()
     }
 
+    /// Borrows an element by newest-first index, with index `0` at the head.
+    /// Returns `None` if the index is at or beyond the current length.
     #[inline]
     pub fn get(&self, index: usize) -> Option<&T> {
         self.0.get_rev(index)
     }
 
+    /// Mutably borrows an element by newest-first index, with index `0` at the head.
+    /// Returns `None` if the index is at or beyond the current length.
     #[inline]
     pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
         self.0.get_rev_mut(index)
     }
 
+    /// Iterates over retained elements from newest to oldest.
     #[inline]
     pub fn iter(&self) -> impl Iterator<Item = &T> + '_ {
         self.0.iter_rev()
     }
 
+    /// Iterates mutably over retained elements from newest to oldest.
     #[inline]
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> + '_ {
         self.0.iter_rev_mut()
     }
 
+    /// Iterates over retained elements from oldest to newest.
     #[inline]
     pub fn iter_rev(&self) -> impl Iterator<Item = &T> + '_ {
         self.0.iter()
     }
 
+    /// Iterates mutably over retained elements from oldest to newest.
     #[inline]
     pub fn iter_rev_mut(&mut self) -> impl Iterator<Item = &mut T> + '_ {
         self.0.iter_mut()
