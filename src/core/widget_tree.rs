@@ -3339,32 +3339,21 @@ impl WidgetTree {
     // SPEC-HAL-190: Authority Projection Lookup
     // ========================================================================
 
-    /// SPEC-HAL-190: Look up authority by walking the ancestor chain.
+    /// Look up a borrowed, read-only projection of authority type `A` (HAL-190).
     ///
-    /// Returns a Projection to the nearest ancestor that provides authority of type A.
+    /// Checks `from_node` first, then follows its stored parent links. Each
+    /// registry match must resolve to an occupied node whose `provided_authority`
+    /// reference downcasts to `A`. A failed check continues through the next
+    /// parent link, if any.
     ///
-    /// # Type Parameters
-    ///
-    /// - `A`: The authority type to look up. Must implement `Authority`.
-    ///
-    /// # Invariants
-    ///
-    /// - INV-AUTH-LOOKUP-1: Authority lookup is O(depth).
-    /// - INV-AUTH-LOOKUP-2: If multiple ancestors provide the same type, nearest wins.
-    /// - INV-AUTH-ANCESTOR-ONLY: Only walks ancestor chain, never siblings.
-    ///
-    /// # Returns
-    ///
-    /// - `Some(Projection<A>)` if an ancestor provides authority A
-    /// - `None` if no ancestor provides authority A
+    /// Returns the first successful projection, or `None` if there is no match.
     pub fn lookup_authority<'a, A: Authority + 'static>(&'a self, from_node: NodeId) -> Option<Projection<'a, A>> {
         let type_id = TypeId::of::<A>();
         let mut current = Some(from_node);
 
-        // Walk ancestor chain (INV-AUTH-ANCESTOR-ONLY)
+        // Consult the registry before asking the widget for its value.
         while let Some(node_id) = current {
             if self.authority_registry.provides(node_id, type_id) {
-                // Found a provider - get the authority reference
                 if let Some(node) = self.node(node_id) {
                     if let Some((any_ref, _)) = node.widget.provided_authority() {
                         if let Some(authority) = any_ref.downcast_ref::<A>() {
@@ -3373,31 +3362,34 @@ impl WidgetTree {
                     }
                 }
             }
-            // Move to parent
+
+            // Follow only the stored parent link (INV-AUTH-ANCESTOR-ONLY).
             current = self.parent(node_id);
         }
 
-        None // No ancestor provides this authority type
+        None
     }
 
-    /// SPEC-HAL-190: Find the authority owner (TreeWidgetId) for a given authority type.
+    /// Find the first occupied node registered for authority type `A` (HAL-190).
     ///
-    /// Used by emit_intent to find which owner's buffer to push to.
+    /// Checks `from_node` before following its stored parent links. Returns the
+    /// matching node's `TreeWidgetId`, or `None` if there is no match.
     ///
-    /// # Returns
-    ///
-    /// - `Some(TreeWidgetId)` if an ancestor provides authority A
-    /// - `None` if no ancestor provides authority A
+    /// This registry query supplies an owner ID for deferred intents.
+    /// [`Self::lookup_authority`] calls the provider and downcasts its reference
+    /// to obtain a projection.
     pub fn find_authority_owner<A: Authority + 'static>(&self, from_node: NodeId) -> Option<TreeWidgetId> {
         let type_id = TypeId::of::<A>();
         let mut current = Some(from_node);
 
+        // Registry membership and slot occupancy identify the intent-buffer owner.
         while let Some(node_id) = current {
             if self.authority_registry.provides(node_id, type_id) {
                 if let Some(node) = self.node(node_id) {
                     return Some(node.id);
                 }
             }
+
             current = self.parent(node_id);
         }
 
