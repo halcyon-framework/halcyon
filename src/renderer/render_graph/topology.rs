@@ -1,48 +1,42 @@
-//! SPEC-HAL-084: RenderGraph Topology
+//! CPU topology produced in the render graph Build phase (SPEC-HAL-084).
 //!
-//! The Build phase output. Contains sorted passes and resource descriptors.
-//! Immutable after construction.
+//! Compilation takes this topology alongside caller-provided attachment views.
 
 use super::{
     pass::{RenderPassNode, RenderPassNodeId},
     resources::ResourceDescriptor,
 };
 
-/// The output of RenderGraphBuilder::build().
+/// Registered passes and logical resource descriptors collected by the builder.
 ///
-/// Contains:
-/// - All registered passes
-/// - Topologically sorted execution order
-/// - All declared resource descriptors
-///
-/// This is the Build phase output, consumed by Compile phase.
+/// Pass records stay in registration order and are indexed by pass ID.
+/// A separate list of IDs records execution order.
 pub struct RenderGraphTopology {
-    /// All passes in the graph (unsorted, indexed by RenderPassNodeId).
     pub(crate) passes:       Vec<RenderPassNode>,
-    /// Topologically sorted pass execution order.
     pub(crate) sorted_order: Vec<RenderPassNodeId>,
-    /// All declared resource descriptors.
     #[allow(dead_code, reason = "HAL-084 D.1 requires complete Build resource declarations")]
     pub(crate) resources:    Vec<ResourceDescriptor>,
 }
 
 impl RenderGraphTopology {
-    /// Get the number of passes in the graph.
+    /// Returns the number of registered pass records.
     pub fn pass_count(&self) -> usize {
         self.passes.len()
     }
 
-    /// Get the sorted execution order.
+    /// Borrows the stored execution order as a slice of pass IDs.
     pub fn execution_order(&self) -> &[RenderPassNodeId] {
         &self.sorted_order
     }
 
-    /// Get a pass by ID.
+    /// Borrows the pass record at the numeric index in `id`, or returns `None`
+    /// when that index is out of range.
     pub fn get_pass(&self, id: RenderPassNodeId) -> Option<&RenderPassNode> {
         self.passes.get(id.0 as usize)
     }
 
-    /// Iterate over passes in execution order.
+    /// Returns a lazy iterator over borrowed passes in the stored execution
+    /// order, skipping any ID without a corresponding pass record.
     pub fn passes_in_order(&self) -> impl Iterator<Item = &RenderPassNode> {
         self.sorted_order.iter().filter_map(|id| self.passes.get(id.0 as usize))
     }
