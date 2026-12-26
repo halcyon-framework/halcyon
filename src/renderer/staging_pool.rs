@@ -1,9 +1,8 @@
-// ============================================================================
-// SPEC-HAL-040 Stage 4: Staging Buffer Pool
-//
-// Reusable pool for CPU→GPU upload staging buffers. Replaces ad-hoc
-// allocations with a single pool that recycles buffers across frames.
-// ============================================================================
+//! Staging buffer reuse for CPU-to-GPU copies (SPEC-HAL-040).
+//!
+//! The pool holds free handles. The renderer tracks completion of the original
+//! submission, then requests a write remap. It returns the handle after a
+//! successful remap.
 
 use super::{
     FrameEpoch,
@@ -20,36 +19,23 @@ fn size_class(value: u64) -> u64 {
     aligned.checked_next_power_of_two().unwrap_or(aligned)
 }
 
-/// A handle to a staging buffer from the pool.
-///
-/// Contains the arena ID for lifetime tracking, the actual wgpu buffer,
-/// and the buffer's size in bytes.
+/// A staging allocation handed out by the pool and returned explicitly for reuse.
 #[derive(Debug)]
 pub struct StagingBufferHandle {
-    /// Arena ID for this buffer (used for lifetime tracking).
-    pub id:     GpuResourceId,
-    /// The actual wgpu buffer.
+    /// Registration ID for the buffer in the arena that issued it.
+    pub id: GpuResourceId,
+
+    /// Backing buffer for mapped staging writes and copy-source use.
     pub buffer: wgpu::Buffer,
-    /// Buffer size in bytes.
-    pub size:   u64,
+
+    /// Allocation capacity in bytes.
+    pub size: u64,
 }
 
-/// Pool of reusable staging buffers for CPU→GPU uploads.
+/// Free staging handles available for size-based reuse.
 ///
-/// Instead of creating and destroying staging buffers every frame,
-/// this pool recycles them. Buffers are returned to the pool after
-/// use and can be reused in subsequent frames.
-///
-/// ## Usage
-///
-/// 1. Call `alloc()` to get a staging buffer with at least the requested size
-/// 2. Write data to the buffer and use it for uploads
-/// 3. Call `recycle()` to return the buffer to the pool for reuse
-///
-/// ## Note
-///
-/// This stage does NOT implement eviction or destruction scheduling.
-/// Buffers remain in the pool until explicitly removed (future stages).
+/// [`Self::alloc`] reuses a fitting buffer or creates one. The caller returns
+/// buffers through [`Self::recycle`] when they are ready for mapped writes.
 pub struct StagingBufferPool {
     /// Pool of free buffers ready for reuse.
     free:        Vec<StagingBufferHandle>,
@@ -58,7 +44,7 @@ pub struct StagingBufferPool {
 }
 
 impl StagingBufferPool {
-    /// Create a new, empty staging buffer pool.
+    /// Starts with an empty free list and zero allocated bytes.
     pub fn new() -> Self {
         Self {
             free:        Vec::new(),
@@ -66,17 +52,17 @@ impl StagingBufferPool {
         }
     }
 
-    /// Get a staging buffer with capacity at least `min_size` bytes.
+    /// Acquires a staging buffer for the requested byte capacity.
     ///
-    /// If a suitable buffer is available in the pool, reuses it.
-    /// Otherwise, creates a new buffer and registers it in the arena.
+    /// The size class raises `min_size` to at least `wgpu::MAP_ALIGNMENT` and
+    /// aligns it to a multiple of that value. It uses the next power of two
+    /// when representable, or the aligned size otherwise.
     ///
-    /// ## Arguments
+    /// The smallest free buffer that fits the class is returned as supplied,
+    /// retaining its capacity, arena registration and mapping state.
     ///
-    /// * `device` - wgpu device for buffer creation
-    /// * `arena` - GPU resource arena for lifetime tracking
-    /// * `epoch` - Current frame epoch
-    /// * `min_size` - Minimum required buffer size in bytes
+    /// If no buffer fits, the pool creates a `COPY_SRC | MAP_WRITE` buffer
+    /// of that size class, mapped at creation, and registers it at `epoch`.
     pub fn alloc(&mut self, device: &wgpu::Device, arena: &mut GpuResourceArena, epoch: FrameEpoch, min_size: u64) -> StagingBufferHandle {
         let min_size = size_class(min_size);
 
@@ -94,7 +80,6 @@ impl StagingBufferPool {
             return self.free.swap_remove(idx);
         }
 
-        // No suitable buffer found - create a new one
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Staging Buffer"),
             size:               min_size,
@@ -108,10 +93,11 @@ impl StagingBufferPool {
         StagingBufferHandle { id, buffer, size: min_size }
     }
 
-    /// Return a staging buffer to the pool for reuse.
+    /// Adds the supplied handle to the free list.
     ///
-    /// The buffer is NOT destroyed; it becomes available for
-    /// subsequent `alloc()` calls.
+    /// The caller supplies a handle compatible with the device and arena
+    /// after any submitted GPU use has completed. The buffer must already
+    /// be mapped and ready for writes.
     pub fn recycle(&mut self, handle: StagingBufferHandle) {
         self.free.push(handle);
     }
@@ -130,6 +116,7 @@ impl StagingBufferPool {
 }
 
 impl Default for StagingBufferPool {
+    /// Creates the empty pool returned by [`StagingBufferPool::new`].
     fn default() -> Self {
         Self::new()
     }
