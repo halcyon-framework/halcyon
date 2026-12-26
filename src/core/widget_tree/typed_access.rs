@@ -288,12 +288,14 @@ struct WidgetUpdate<'a> {
 impl Drop for WidgetUpdate<'_> {
     fn drop(&mut self) {
         // INV-407-EFFECT: the selected widget borrow has ended before these calls.
+        // Subtree layout takes precedence. Local layout can pair with subtree paint.
         if self.effects.layout_subtree {
             self.tree.mark_subtree_dirty(self.node);
         } else {
             if self.effects.layout {
                 self.tree.mark_layout_dirty(self.node);
             }
+
             if self.effects.paint_subtree {
                 self.tree.mark_subtree_paint_dirty(self.node);
             } else if self.effects.paint && !self.effects.layout {
@@ -320,10 +322,13 @@ impl PendingSplitPanePlacement {
         if root.is_some_and(|root| !tree.is_descendant_or_same(split, root)) {
             return None;
         }
+
+        // Read the current roles and placement, then check the captured child mounts.
         let (primary, auxiliary, placement) = tree.read_widget(&self.split, |pane| (pane.leading, pane.trailing, pane.placement())).ok()?;
         if tree.resolve_widget(&self.primary).ok()? != primary || tree.resolve_widget(&self.auxiliary).ok()? != auxiliary {
             return None;
         }
+
         (tree.parent(primary) == Some(split) && tree.parent(auxiliary) == Some(split)).then_some((split, auxiliary, placement))
     }
 }
@@ -348,14 +353,18 @@ impl WidgetTree {
     /// request cannot follow a child or the SplitPane to a replacement mount.
     pub fn request_split_pane_placement(&mut self, handle: &WidgetHandle<SplitPane>, placement: SplitPanePlacement) -> Result<(), SplitPanePlacementError> {
         use SplitPanePlacementError::{Access, InvalidChildren};
+
         if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
             return Err(Access(WidgetAccessError::WrongPhase));
         }
+
         let split = self.resolve_widget(handle).map_err(Access)?;
         let (primary, auxiliary) = self.read_widget(handle, |pane| (pane.leading, pane.trailing)).map_err(Access)?;
         if primary == auxiliary || self.parent(primary) != Some(split) || self.parent(auxiliary) != Some(split) {
             return Err(InvalidChildren);
         }
+
+        // Queue the request with the exact child mounts seen at submission.
         let primary = self.any_widget_handle(primary).map_err(Access)?;
         let auxiliary = self.any_widget_handle(auxiliary).map_err(Access)?;
         self.pending_split_pane_placements.push(PendingSplitPanePlacement {
@@ -421,16 +430,21 @@ impl WidgetTree {
         if !self.owns_mount_tree(mount) {
             return Err(WidgetAccessError::WrongTree);
         }
+
         if !mount.is_live() {
             return Err(WidgetAccessError::RetiredMount);
         }
+
+        // Match the indexed installation to the captured mount before testing its lease.
         let node = self.find_by_id(mount.owner()).ok_or(WidgetAccessError::RetiredMount)?;
         if self.concrete_mount(mount.owner()).as_ref() != Some(mount) {
             return Err(WidgetAccessError::RetiredMount);
         }
+
         if self.node(node).expect("validated concrete mount").widget_layout_lease {
             return Err(WidgetAccessError::TemporarilyUnavailable);
         }
+
         Ok(node)
     }
 
@@ -445,6 +459,7 @@ impl WidgetTree {
         let node = self.resolve_widget(handle)?;
         let current = self.node(node).expect("validated widget node");
         Self::check_widget_access::<W>(current)?;
+
         let widget = current
             .widget
             .as_any()
@@ -457,6 +472,7 @@ impl WidgetTree {
         if crate::core::rect_authority::is_layout_authority_active() || crate::core::rect_authority::is_paint_phase_active() {
             return Err(WidgetAccessError::WrongPhase);
         }
+
         let node = self.resolve_widget(handle)?;
         let current = self.node(node).expect("validated widget node");
         Self::check_widget_access::<W>(current)?;
@@ -483,6 +499,7 @@ impl WidgetTree {
         let node = self.resolve_widget_for_mutation(handle)?;
         let current = self.node(node).expect("validated widget node");
         let mismatch = Self::widget_type_error::<W>(current);
+
         self.update_widget_with_effects(node, |widget, effects| {
             let widget = widget.as_any_mut().downcast_mut::<W>().ok_or(mismatch)?;
             Ok(update(widget, effects))
@@ -497,9 +514,12 @@ impl WidgetTree {
             node,
             effects: WidgetInvalidation::empty(),
         };
+
         // Direct owner access avoids node_mut's unconditional hit-test eviction.
         let current = operation.tree.nodes[node.0].as_mut().expect("validated widget node");
         let result = update(current.widget.as_mut(), &mut operation.effects);
+
+        // Apply the reported effects before returning the callback result.
         drop(operation);
         result
     }
@@ -523,9 +543,11 @@ impl WidgetTree {
     pub fn set_label_text<'a>(&mut self, handle: &WidgetHandle<Label>, text: impl Into<Cow<'a, str>>) -> Result<bool, WidgetAccessError> {
         self.update_widget(handle, |label, effects| {
             let text = text.into();
+
             if label.text.as_str() == text.as_ref() {
                 return false;
             }
+
             label.set_text(text.into_owned());
             effects.invalidate_layout();
             true
@@ -598,7 +620,6 @@ impl WidgetTree {
 
             badge.set_text(text.into_owned());
             effects.invalidate_layout();
-
             true
         })
     }
@@ -627,7 +648,6 @@ impl WidgetTree {
 
             readout.set_label(label.into_owned());
             effects.invalidate_layout();
-
             true
         })
     }
@@ -656,7 +676,6 @@ impl WidgetTree {
 
             readout.set_value(value.into_owned());
             effects.invalidate_layout();
-
             true
         })
     }
@@ -681,7 +700,6 @@ impl WidgetTree {
             if changed {
                 effects.invalidate_paint();
             }
-
             changed
         })
     }
