@@ -1,9 +1,10 @@
-//! SPEC-HAL-066: Glyph Quad Builder
+//! Geometry for drawing shaped glyphs from the atlas.
 //!
-//! Converts shaped text runs into positioned glyph quads for GPU rendering.
-//! This module is the bridge between shaping (SPEC-065) and the renderer.
+//! [`build_quad_from_glyph`] combines logical glyph positions with atlas raster
+//! metrics at the resolved target scale (SPEC-HAL-024).
 //!
-//! Pipeline: ShapedCluster → GlyphAtlas lookup → GlyphQuad → GPU vertices
+//! Shaping supplies glyphs upstream (SPEC-HAL-050). Renderer Compile manages
+//! atlas admission and current texture coordinates (SPEC-HAL-066 and SPEC-HAL-360).
 
 use crate::core::scene::Color;
 
@@ -49,37 +50,49 @@ use crate::{
     renderer::glyph_atlas::AtlasEntry,
 };
 
-/// A positioned glyph quad ready for GPU rendering.
+/// A numeric glyph quad with atlas UVs, color and a sampling offset.
 ///
-/// Per SPEC-HAL-066, this is the output of the run→quad builder.
-/// Positions are in absolute logical space per SPEC-HAL-024.
+/// [`build_quad_from_glyph`] returns position and size in absolute logical
+/// coordinates. The renderer owns the atlas allocation and residency that
+/// make the copied UVs usable.
 #[derive(Debug, Clone, Copy)]
 pub struct GlyphQuad {
-    /// Top-left X position in logical pixels
-    pub x:            f32,
-    /// Top-left Y position in logical pixels
-    pub y:            f32,
-    /// Width in logical pixels
-    pub width:        f32,
-    /// Height in logical pixels
-    pub height:       f32,
-    /// UV min coordinates in atlas space (0..1)
-    pub uv_min:       [f32; 2],
-    /// UV max coordinates in atlas space (0..1)
-    pub uv_max:       [f32; 2],
-    /// Text color (RGBA, 0.0-1.0)
-    pub color:        [f32; 4],
-    /// R-010B FIX: Per-glyph downsample offset in UV space
+    /// X coordinate of the left edge, in logical pixels for ordinary quads.
+    pub x: f32,
+
+    /// Y coordinate of the top edge, in logical pixels for ordinary quads.
+    pub y: f32,
+
+    /// Width of the padded quad, in logical pixels for ordinary quads.
+    pub width: f32,
+
+    /// Height of the padded quad, in logical pixels for ordinary quads.
+    pub height: f32,
+
+    /// Lower U and V bounds in normalized atlas coordinates.
+    pub uv_min: [f32; 2],
+
+    /// Upper U and V bounds in normalized atlas coordinates.
+    pub uv_max: [f32; 2],
+
+    /// Text color components in red, green, blue and alpha order.
+    pub color: [f32; 4],
+
+    /// Horizontal downsampling offset in normalized atlas U coordinates.
     pub downsample_u: f32,
 }
 
 impl GlyphQuad {
-    /// Create a new GlyphQuad from position, atlas entry, and color.
-    /// R-010B: Accounts for oversample factor when computing display size.
+    /// Copies `x` and `y` and derives the display size from the atlas entry.
+    ///
+    /// The padded raster dimensions are divided by `entry.oversample`.
+    /// UVs use the bounds of `entry.uv_rect`, the color is copied as RGBA
+    /// components, and the U offset is
+    /// `(entry.uv_rect.width / entry.size.width) * 0.25`.
+    /// Use [`build_quad_from_glyph`] for target-aware placement of a shaped glyph.
     pub fn new(x: f32, y: f32, entry: &AtlasEntry, color: Color) -> Self {
-        // R-010B FIX: Compute per-glyph UV texel width for downsample kernel
         let glyph_texel_u = entry.uv_rect.width / entry.size.width;
-        let downsample_offset_u = glyph_texel_u * 0.25; // 0.5 subpixel / oversample(=2)
+        let downsample_offset_u = glyph_texel_u * 0.25;
 
         Self {
             x,
@@ -194,103 +207,78 @@ pub fn build_quad_from_cluster(cluster: &ShapedCluster, entry: &AtlasEntry, para
     })
 }
 
-/// Parameters for building glyph quads from a Glyph.
+/// Renderer-resolved inputs for [`build_quad_from_glyph`].
 ///
-/// Used by the renderer when working with Glyph from BackendTextEngine.
-/// Origins are physical pixels. The run baseline is snapped before bitmap bearings.
+/// The physical text origin anchors the logical shaped positions and font
+/// metrics at the effective scale of the render target.
 #[derive(Debug, Clone)]
 pub struct GlyphToQuadParams {
-    /// Text origin X in physical pixels (already snapped by renderer)
+    /// Renderer-supplied X coordinate of the text origin in physical pixels.
     pub origin_phys_x: f32,
-    /// Text origin Y in physical pixels, before baseline snapping
+
+    /// Physical Y coordinate of the text origin before adding ascent and
+    /// rounding the run baseline.
     pub origin_phys_y: f32,
-    /// Font metrics for baseline calculation
-    pub metrics:       TextMetrics,
-    /// Device scale factor (logical → physical)
-    pub scale_factor:  f32,
-    /// Text color
-    pub color:         Color,
+
+    /// Font metrics in logical pixels. Ascent contributes to the run baseline.
+    pub metrics: TextMetrics,
+
+    /// Effective physical pixels per logical pixel at the render target.
+    /// In App-owned UI, this is SPEC-HAL-024's `E = D * S`, combining surface
+    /// device pixel ratio `D` with admitted UI scale `S`.
+    pub scale_factor: f32,
+
+    /// Text color whose RGBA components are copied to the quad.
+    pub color: Color,
 }
 
-/// Build a glyph quad from a Glyph and atlas entry.
+/// Places a shaped glyph's atlas bitmap in absolute logical coordinates.
 ///
-/// SPEC-HAL-104: Pixel-stable text rendering.
+/// The run shares a baseline rounded in physical pixels after adding scaled
+/// logical ascent to the physical Y origin. The builder applies the glyph's
+/// scaled offsets and converted raster bearings after that rounding, preserving
+/// fractional bitmap placement. The existing raster-only Y adjustment applies
+/// before conversion back to logical pixels.
 ///
-/// Snap one physical baseline for the run, then preserve each shaped vertical
-/// offset and oversampled bitmap bearing. Cropped glyphs can have different
-/// bearing parity, so rounding their bitmap tops would split that baseline.
-///
-/// # Arguments
-/// * `glyph` - Glyph with logical-pixel position (from shape_with_keys)
-/// * `entry` - Atlas entry with UVs and metrics
-/// * `params` - Physical origins, logical font metrics, and target scale
-///
-/// # Returns
-/// A positioned GlyphQuad in logical coordinates, or None for empty glyphs.
+/// The bitmap dimensions are divided by the oversample factor for display
+/// size. The effective target scale then converts position and size to
+/// logical pixels. Returns `None` if either atlas entry dimension is zero.
 pub fn build_quad_from_glyph(glyph: &Glyph, entry: &AtlasEntry, params: &GlyphToQuadParams) -> Option<GlyphQuad> {
-    // Skip empty glyphs (spaces)
     if entry.size.width == 0.0 || entry.size.height == 0.0 {
         return None;
     }
 
     let scale = params.scale_factor;
-    // R-010B: Account for oversample factor - size is at oversample resolution
     let oversample = entry.oversample;
 
-    // =======================================================================
-    // UNIT CONTRACT: All intermediate values in this function are PHYSICAL PIXELS
-    // (display resolution, NOT oversample resolution).
-    //
-    // Inputs that need scaling:
-    //   - metrics.ascent/descent: LOGICAL → multiply by scale
-    //   - glyph.x/y: LOGICAL → multiply by scale
-    //   - entry.bearing_x/y: OVERSAMPLE → divide by oversample
-    //   - entry.size: OVERSAMPLE → divide by oversample
-    //
-    // Inputs already in physical:
-    //   - origin_phys_x/y: already scaled by renderer
-    // =======================================================================
-
-    // Convert metrics from LOGICAL to PHYSICAL
+    // Round the run baseline in display pixels before per-glyph placement.
     let ascent_phys = params.metrics.ascent * scale;
-
-    // Round the common anchor before applying any glyph-specific geometry.
     let baseline_phys = (params.origin_phys_y + ascent_phys).round();
 
-    // Glyph origin in physical pixels
-    // glyph.x/y are LOGICAL → multiply by scale
+    // Place the shaped offsets relative to the resolved origin and baseline.
     let gx_phys = params.origin_phys_x + glyph.x * scale;
     let gy_phys = baseline_phys + glyph.y * scale;
 
-    // entry.bearing_x/y are at OVERSAMPLE resolution → divide by oversample
+    // Convert the oversampled bearings before placing the bitmap in display pixels.
     let bearing_x_phys = entry.bearing_x / oversample;
     let bearing_y_phys = entry.bearing_y / oversample;
-
-    // Ideal bitmap position in physical pixels (before snapping)
     let ideal_x_phys = gx_phys + bearing_x_phys;
     let ideal_y_phys = gy_phys - bearing_y_phys;
-
-    // Preserve bearing fractions and legitimate shaping offsets around the
-    // shared baseline. X retains the existing subpixel placement.
     let snapped_x_phys = ideal_x_phys;
     let snapped_y_phys = ideal_y_phys + optical_y_bias_phys();
 
-    // SPEC-HAL-104: Use integer bitmap dimensions from atlas
-    // R-010B: entry.size is at oversample resolution, divide by oversample for display size
+    // Convert padded raster size to display pixels, then form the logical bounds.
     let w_phys = entry.size.width / oversample;
     let h_phys = entry.size.height / oversample;
 
-    // Convert to logical pixels for GlyphQuad (renderer expects logical coords)
     let x_logical = snapped_x_phys / scale;
     let y_logical = snapped_y_phys / scale;
     let w_logical = w_phys / scale;
     let h_logical = h_phys / scale;
 
-    // R-010B FIX: Compute per-glyph UV texel width for downsample kernel
     let glyph_texel_u = entry.uv_rect.width / entry.size.width;
-    let downsample_offset_u = glyph_texel_u * 0.25; // 0.5 subpixel / oversample(=2)
+    let downsample_offset_u = glyph_texel_u * 0.25;
 
-    // Debug assertions for sanity checking
     debug_assert!(w_logical >= 0.0, "Quad width must be non-negative");
     debug_assert!(h_logical >= 0.0, "Quad height must be non-negative");
 
