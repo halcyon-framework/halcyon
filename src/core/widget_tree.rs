@@ -237,12 +237,16 @@ pub enum OverflowMode {
 pub enum WidgetDirty {
     /// Widget + subtree unchanged since last frame.
     Unchanged,
+
     /// Layout changed (constraints or rect), paint implicitly dirty.
     LayoutOnly,
+
     /// Layout same, but paint affected (content/key/state changed).
     PaintOnly,
+
     /// Both layout and paint must be recomputed.
     LayoutAndPaint,
+
     /// Widget replaced (type/key mismatch vs snapshot).
     Replaced,
 }
@@ -250,11 +254,20 @@ pub enum WidgetDirty {
 /// SPEC-HAL-035: Snapshot of widget-related state used by the diff optimizer.
 #[derive(Debug, Clone)]
 pub struct NodeSnapshot {
-    pub rect:               RectF,
+    /// Recorded parent-relative logical rect for layout comparison.
+    pub rect: RectF,
+
+    /// Recorded layout constraints, using unbounded constraints if none were stored.
     pub layout_constraints: Constraints,
-    pub widget_type_id:     std::any::TypeId,
-    pub widget_key:         Option<WidgetKey>,
-    pub content_key:        Option<WidgetContentKey>,
+
+    /// Recorded widget type ID used to classify replacements.
+    pub widget_type_id: std::any::TypeId,
+
+    /// Stored optional semantic key used to classify replacements.
+    pub widget_key: Option<WidgetKey>,
+
+    /// Optional content key supplied by the widget for paint comparison.
+    pub content_key: Option<WidgetContentKey>,
 }
 
 /// A reusable storage index local to one widget tree.
@@ -4110,7 +4123,7 @@ impl WidgetTree {
     // SPEC-HAL-035: Widget Diff Optimizer
     // ========================================================================
 
-    /// Build a snapshot of the current state for a node (for diffing).
+    // Capture the comparison values from an occupied node slot.
     fn build_snapshot_for_node(&self, node_id: NodeId) -> Option<NodeSnapshot> {
         let node = self.nodes.get(node_id.0)?.as_ref()?;
         let widget_type_id = (&*node.widget).type_id();
@@ -4125,21 +4138,20 @@ impl WidgetTree {
         })
     }
 
-    /// Compute dirty flags by comparing old snapshot to new snapshot.
+    // Classify the differences between the previous and current snapshots.
     fn compute_dirty_flags(old: Option<&NodeSnapshot>, new: &NodeSnapshot) -> WidgetDirty {
         match old {
             None => {
-                // First frame: we know nothing → fully dirty.
+                // A first snapshot is classified as both layout and paint.
                 WidgetDirty::LayoutAndPaint
             }
             Some(old_snap) => {
-                // Type or key change → widget replaced.
+                // Compare widget type and semantic key before layout and content.
                 if old_snap.widget_type_id != new.widget_type_id || old_snap.widget_key != new.widget_key {
                     return WidgetDirty::Replaced;
                 }
 
                 let layout_changed = old_snap.layout_constraints != new.layout_constraints || old_snap.rect != new.rect;
-
                 let content_changed = old_snap.content_key != new.content_key;
 
                 match (layout_changed, content_changed) {
@@ -4159,8 +4171,7 @@ impl WidgetTree {
     ///
     /// Must be called once per frame, before paint.
     pub fn recompute_dirty_flags(&mut self) {
-        // First pass: build new snapshots and compute dirty flags
-        // We need to collect snapshots first because we can't mutate while iterating
+        // Collect snapshots and classifications before changing node metadata.
         let mut updates: Vec<(usize, NodeSnapshot, WidgetDirty)> = Vec::new();
 
         for (idx, slot) in self.nodes.iter().enumerate() {
@@ -4172,7 +4183,7 @@ impl WidgetTree {
             }
         }
 
-        // Second pass: apply updates
+        // Publish each snapshot and classification to its still-occupied slot.
         for (idx, snapshot, dirty) in updates {
             if let Some(node) = self.nodes.get_mut(idx).and_then(|n| n.as_mut()) {
                 node.last_snapshot = Some(snapshot);
