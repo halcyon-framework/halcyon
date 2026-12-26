@@ -54,12 +54,15 @@ pub(crate) struct PhysicalGesturePress {
 pub struct TouchPressIdentity {
     /// Framework pointer identity assigned to this contact.
     pub pointer: PointerId,
+
     /// Gesture session associated with the original contact press.
     pub session: GestureSessionId,
+
     /// Native window to which the contact belongs.
-    pub window:  WindowId,
+    pub window: WindowId,
+
     /// Interaction domain that admitted the contact press.
-    pub domain:  InteractionDomainId,
+    pub domain: InteractionDomainId,
 }
 
 impl PhysicalGesturePress {
@@ -86,24 +89,32 @@ impl PhysicalGesturePress {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QualifiedTouchMotion {
     /// Identity of the original admitted contact press.
-    pub press:          TouchPressIdentity,
+    pub press: TouchPressIdentity,
+
     /// Native contact identifier carried by this sample.
     pub native_contact: u64,
+
     /// Original Down position in window-logical coordinates.
-    pub origin:         Point,
+    pub origin: Point,
+
     /// Previous contact position in window-logical coordinates.
-    pub previous:       Point,
+    pub previous: Point,
+
     /// Current contact position in window-logical coordinates.
-    pub position:       Point,
+    pub position: Point,
+
     /// Whether this contact started with no other active contact in its window.
     /// This press-level flag is retained across samples; it is not a first-sample flag.
-    pub first_contact:  bool,
+    pub first_contact: bool,
+
     /// Observation time of the original contact Down.
-    pub origin_time:    Instant,
+    pub origin_time: Instant,
+
     /// Observation time associated with the previous contact position.
-    pub previous_time:  Instant,
+    pub previous_time: Instant,
+
     /// Observation time associated with the current contact position.
-    pub time:           Instant,
+    pub time: Instant,
 }
 
 /// Motion delivered to the winning touch Scroll candidate.
@@ -114,16 +125,20 @@ pub struct QualifiedTouchMotion {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TouchScrollMotion {
     /// Identity of the contact press that owns this touch-scroll delivery.
-    pub press:      TouchPressIdentity,
+    pub press: TouchPressIdentity,
+
     /// Axis selected for the winning touch-scroll interaction.
-    pub axis:       GestureAxis,
+    pub axis: GestureAxis,
+
     /// Window-logical contact displacement for this delivery.
     /// The first displacement is from Down; subsequent displacements are incremental.
-    pub delta:      Point,
+    pub delta: Point,
+
     /// Whether this delivery carries the contact's release sample.
     pub is_release: bool,
+
     /// Original position, identity and time observations for this routed sample.
-    pub sample:     QualifiedTouchMotion,
+    pub sample: QualifiedTouchMotion,
 }
 
 /// Semantic part of a control hit by a tentative touch (HAL-397).
@@ -134,19 +149,25 @@ pub struct TouchScrollMotion {
 pub enum TouchTarget {
     /// Primary control surface.
     Control,
+
     /// Editable value or text surface.
     Editor,
+
     /// Track surface used by a value control.
     Track,
+
     /// Increment affordance of a value control.
     Increment,
+
     /// Decrement affordance of a value control.
     Decrement,
+
     /// Widget-defined item target.
     Item(
         /// Item key supplied and interpreted by the receiving widget.
         u64,
     ),
+
     /// Popup-dismissal target.
     DismissPopup,
 }
@@ -158,9 +179,12 @@ pub enum TouchTarget {
 #[derive(Debug, Clone, Copy)]
 pub struct TouchHit {
     /// Hit position in the current owner's local logical coordinates.
-    pub local_position:  Point,
+    pub local_position: Point,
+
     /// Current hit owner's logical allocation size.
-    pub size:            crate::core::math::Size,
+    pub size: crate::core::math::Size,
+
+    // Internal routing facts remain with the engine.
     pub(crate) position: Point,
     pub(crate) origin:   PointerRouteOrigin,
     pub(crate) popup:    Option<crate::core::widget_tree::ComboPopupInputGeometry>,
@@ -172,9 +196,11 @@ pub struct TouchHit {
 #[derive(Debug, Clone, Copy)]
 pub struct TouchTap {
     /// Original admitted contact press associated with this Tap.
-    pub press:          TouchPressIdentity,
+    pub press: TouchPressIdentity,
+
     /// Revalidated semantic target interpreted by the receiving widget.
-    pub target:         TouchTarget,
+    pub target: TouchTarget,
+
     /// Tap position in the receiving owner's local logical coordinates.
     pub local_position: Point,
 }
@@ -186,11 +212,13 @@ pub struct TouchTap {
 #[derive(Debug, Clone, Copy)]
 pub struct TouchDragMotion {
     /// Original admitted contact press associated with the winning Drag.
-    pub press:          TouchPressIdentity,
+    pub press: TouchPressIdentity,
+
     /// Current absolute position in the receiving owner's local logical coordinates.
     pub local_position: Point,
+
     /// Whether this delivery is the contact's release sample.
-    pub is_release:     bool,
+    pub is_release: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2486,8 +2514,9 @@ pub struct GestureSessionId(
 pub struct GestureCandidateId {
     /// Registry session to which the candidate belongs.
     pub session: GestureSessionId,
+
     /// Registry-assigned counter within that session.
-    pub local:   u32,
+    pub local: u32,
 }
 
 /// Declared kind of a gesture candidate (HAL-128, INV-GA1).
@@ -2498,18 +2527,25 @@ pub struct GestureCandidateId {
 pub enum GestureKind {
     /// Drag candidate, such as content dragging or row reordering.
     Drag,
+
     /// Resize candidate, legal only for Mouse input.
     Resize,
+
     /// Scroll or pan candidate.
     Scroll,
+
     /// Widget-specific candidate, legal only for Mouse input.
     Custom,
+
     /// Selection candidate, legal for Mouse or Pen input.
     Select,
+
     /// Pinch candidate, legal only for Touch input.
     Pinch,
+
     /// Swipe candidate, legal only for Touch input.
     Swipe,
+
     /// Drawing candidate, legal only for Pen input.
     Draw,
 }
@@ -2521,8 +2557,10 @@ pub enum GestureKind {
 pub enum GestureAxis {
     /// Horizontal movement constraint.
     Horizontal,
+
     /// Vertical movement constraint.
     Vertical,
+
     /// Movement in either direction.
     Any,
 }
@@ -2535,15 +2573,20 @@ pub enum GestureAxis {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GestureCandidate {
     /// Session-scoped key assigned to this candidate.
-    pub candidate_id:  GestureCandidateId,
+    pub candidate_id: GestureCandidateId,
+
     /// Widget requesting this gesture.
-    pub widget_id:     TreeWidgetId,
+    pub widget_id: TreeWidgetId,
+
     /// Declared gesture kind checked against the session's pointer type.
-    pub kind:          GestureKind,
+    pub kind: GestureKind,
+
     /// Static motion representation requested by this candidate.
     pub motion_policy: PointerMotionPolicy,
+
     /// Optional movement-axis constraint supplied with the request.
-    pub axis:          Option<GestureAxis>,
+    pub axis: Option<GestureAxis>,
+
     /// Stored compatibility hint initialized to `0` by both constructors.
     /// The current arbiter selects by pointer type and gesture kind; it does not read
     /// this field.
