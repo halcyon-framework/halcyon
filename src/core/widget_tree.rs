@@ -3843,22 +3843,44 @@ impl WidgetTree {
         self.node(node_id).map(|n| n.content_size)
     }
 
-    /// Find NodeId by TreeWidgetId (for event routing)
+    /// Return the stored node ID for `widget_id`, or `None` if it has no mapping.
+    ///
+    /// The result identifies a slot in this tree. Concrete mount qualification
+    /// and availability are separate checks.
     pub fn find_node_by_widget_id(&self, widget_id: TreeWidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()
     }
 
-    /// SPEC-HAL-241: Query drag payload from a widget (read-only).
+    /// Ask the widget at `node_id` for its drag payload.
+    ///
+    /// Returns the owned box supplied by the widget, or `None` when the slot is
+    /// empty or the widget supplies no payload. The input owner starts the drag.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `node_id` is outside this tree's node storage.
     pub fn query_drag_payload(&self, node_id: NodeId) -> Option<Box<dyn std::any::Any>> {
         self.nodes[node_id.0].as_ref()?.widget.drag_payload()
     }
 
-    /// SPEC-HAL-241: Check if widget accepts a drop of the given payload type.
+    /// Return the widget's declared acceptance of the supplied payload `TypeId`.
+    ///
+    /// Returns `false` for an empty slot. The input owner determines eligibility
+    /// for an actual drop and handles delivery.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `node_id` is outside this tree's node storage.
     pub fn query_accepts_drop(&self, node_id: NodeId, payload_type: std::any::TypeId) -> bool {
         self.nodes[node_id.0].as_ref().map(|n| n.widget.accepts_drop(payload_type)).unwrap_or(false)
     }
 
-    /// SPEC-HAL-241: Get TreeWidgetId for a node.
+    /// Return the tree-assigned `TreeWidgetId` for the node in this slot,
+    /// or `None` if the slot is empty.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `node_id` is outside this tree's node storage.
     pub fn widget_id_for_node(&self, node_id: NodeId) -> Option<TreeWidgetId> {
         self.nodes[node_id.0].as_ref().map(|n| n.id)
     }
@@ -3983,10 +4005,9 @@ impl WidgetTree {
         let mut offset = (0.0_f32, 0.0_f32);
         let mut current = Some(node_id);
 
-        // Walk up to root, checking each ancestor for scroll offset
+        // Read scroll from parents because a widget's own offset affects its descendants.
         while let Some(nid) = current {
             if let Some(node) = self.node(nid) {
-                // Check if parent is a scroll container (scroll affects children)
                 if let Some(parent_id) = node.parent {
                     if let Some(parent) = self.node(parent_id) {
                         if let Some((sx, sy)) = parent.widget.scroll_offset() {
@@ -3995,6 +4016,7 @@ impl WidgetTree {
                         }
                     }
                 }
+
                 current = node.parent;
             } else {
                 break;
@@ -5008,12 +5030,18 @@ impl WidgetTree {
     // SPEC-HAL-024: Absolute Coordinate Computation
     // ========================================================================
 
-    /// Compute absolute bounds for a widget by walking up to root
-    /// This mirrors the traversal logic in paint/hit-test
+    /// Derive absolute logical bounds from the widget's stored layout rectangles.
+    ///
+    /// Follows parent links until the chain ends or a slot is missing. In
+    /// ancestor-to-target order, adds the stored rectangle origins and subtracts
+    /// each ancestor's declared scroll offset once. The returned size comes from
+    /// the target rectangle.
+    ///
+    /// Returns `None` when `widget_id` has no mapping or the target slot is absent.
     pub fn compute_absolute_bounds(&self, widget_id: TreeWidgetId) -> Option<RectF> {
         let node_id = self.find_node_by_widget_id(widget_id)?;
 
-        // Walk up to root, collecting relative rects and scroll offsets
+        // Collect the available ancestry, even if a parent slot is missing.
         let mut path_to_root = Vec::new();
         let mut current_id = Some(node_id);
 
@@ -5026,19 +5054,16 @@ impl WidgetTree {
             }
         }
 
-        // Reverse to go root -> target
         path_to_root.reverse();
 
-        // Compute absolute coordinates by accumulating offsets
         let mut abs_x = 0.0;
         let mut abs_y = 0.0;
 
         for (i, (id, rect, _parent)) in path_to_root.iter().enumerate() {
-            // Current widget's absolute position
             abs_x += rect.x;
             abs_y += rect.y;
 
-            // If this is not the target widget, apply scroll offset for next level
+            // Apply this offset only to later descendants in the path.
             if i < path_to_root.len() - 1 {
                 if let Some(node) = self.node(*id) {
                     if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
@@ -5049,8 +5074,8 @@ impl WidgetTree {
             }
         }
 
-        // Get the target widget's rect
         let node = self.node(node_id)?;
+
         Some(RectF::new(abs_x, abs_y, node.rect.width, node.rect.height))
     }
 
