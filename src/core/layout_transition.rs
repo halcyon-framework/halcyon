@@ -204,29 +204,32 @@ pub fn authorize_candidate(candidate: &LayoutTransitionCandidate, ctx: &Authoriz
         }
     }
 
-    // Require both recorded entries for the same ID before comparing endpoints.
+    // Require a previous buffer entry for this exact ID.
     if ctx.store.get_previous(candidate.id).is_none() {
         return AuthorizationDecision::Denied(DenialReason::IdentityNotInPrevious);
     }
 
+    // Require a current buffer entry for the same ID.
     if ctx.store.get_current(candidate.id).is_none() {
         return AuthorizationDecision::Denied(DenialReason::IdentityNotInCurrent);
     }
 
-    // Match each endpoint to its own buffer's recorded rectangle.
+    // The starting endpoint must match the previous record.
     if let Some(stored_from) = ctx.store.get_previous(candidate.id) {
         if stored_from != candidate.from {
             return AuthorizationDecision::Denied(DenialReason::FromRectInvalid);
         }
     }
 
+    // The destination endpoint must match the current record.
     if let Some(stored_to) = ctx.store.get_current(candidate.id) {
         if stored_to != candidate.to {
             return AuthorizationDecision::Denied(DenialReason::ToRectInvalid);
         }
     }
 
-    // Apply the HAL-078A exclusions in order using the caller's policy sets.
+    // HAL-078A uses the caller's sets to exclude a changed parent path,
+    // active input capture and geometry owned by virtualization, in that order.
     if ctx.reparented_ids.contains(&candidate.id) {
         return AuthorizationDecision::Denied(DenialReason::ReparentedWidget);
     }
@@ -560,9 +563,9 @@ const fn dominant_system_name(rule: ConflictRuleId) -> &'static str {
 #[cfg(debug_assertions)]
 const MAX_NESTED_CANDIDATES: usize = 128;
 
-/// SPEC-HAL-078B CONFLICT-COND-1: NodeId mapping for nested transition detection.
+/// A map from tree-managed widget IDs to tree-local node IDs.
 ///
-/// Maps TreeWidgetId to NodeId for parent chain traversal.
+/// Supplies the node slots used for parent-chain traversal in nested conflict checks.
 pub type WidgetNodeIdMap = HashMap<TreeWidgetId, crate::core::widget_tree::NodeId>;
 
 /// SPEC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts.
@@ -712,43 +715,49 @@ where
 //
 // ============================================================================
 
-/// SPEC-HAL-078B Stage 1+2: Reasons for denying a transition due to conflict.
-///
-/// Each variant corresponds to a conflict law.
-/// Debug-inspectable, no runtime cost when not observed.
+/// Recorded denial reasons from the SPEC-HAL-078B conflict checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictDenialReason {
-    /// LAW-B1: Widget ID appears multiple times in candidate list.
-    /// One survivor is kept (deterministic selection), others denied.
+    /// LAW-B1: A later candidate for an ID already present.
+    ///
+    /// The stable ID sort keeps the first supplied occurrence for each ID
+    /// in the hierarchy pass.
     DuplicateWidget,
-    /// LAW-B2: An ancestor widget is also transitioning.
-    /// Parent motion subsumes child; child transition is redundant.
+
+    /// LAW-B2: An ancestor is also a candidate and takes precedence over this descendant.
     ParentTransitioning,
-    /// LAW-B3: A scroll container ancestor is transitioning.
-    /// Scroll containers own spatial continuity for descendants.
+
+    /// LAW-B3: A scroll-container ancestor is also a candidate. This rule
+    /// takes precedence over the general ancestor check.
     ScrollContainerTransitioning,
-    /// Legacy diagnostic retained for API compatibility; no longer emitted.
-    /// Sibling motion envelopes do not establish a conflict under SPEC-HAL-078B §4.
+
+    /// Compatibility data for a denial from the former spatial arbitration.
+    /// The current hierarchy pass does not emit this variant.
+    ///
+    /// The current hierarchy pass resolves duplicate IDs and ancestor conflicts.
     SpatialOverlapConflict {
-        /// The historical winner recorded by the former spatial arbitration.
+        /// The widget ID recorded as the winner by the former arbitration.
         winner: TreeWidgetId,
     },
-    /// CONFLICT-1: Widget is inside a scroll container.
-    /// SPEC-HAL-078B: Scroll transform takes precedence over layout transition.
+
+    /// CONFLICT-1: Scroll-transform precedence was reported.
     InsideScrollContainer,
-    /// CONFLICT-2: Widget is realized through virtualization projection.
-    /// SPEC-HAL-078B: Identity continuity is not real for virtualized nodes.
+
+    /// CONFLICT-2: Virtualization projection was reported.
     VirtualizedNode,
-    /// CONFLICT-3: Widget participates in overlay rendering.
-    /// SPEC-HAL-078B: Overlay lifetimes are semantic, not spatial.
+
+    /// CONFLICT-3: Overlay participation was reported.
     OverlayParticipant,
-    /// CONFLICT-4: Widget is affected by scroll anchor compensation.
-    /// SPEC-HAL-078B: Anchor preservation has higher priority than animation.
+
+    /// CONFLICT-4: Viewport anchoring compensation was reported.
     ViewportAnchoring,
 }
 
 impl ConflictDenialReason {
-    /// Convert from ConflictRuleId to ConflictDenialReason.
+    /// Convert a conflict rule into its diagnostic denial reason.
+    ///
+    /// `RenderTimeRectMutation` maps to `InsideScrollContainer`.
+    /// `NestedTransitionScrollContext` maps to `ScrollContainerTransitioning`.
     pub fn from_rule(rule: ConflictRuleId) -> Self {
         match rule {
             ConflictRuleId::ScrollTransform => ConflictDenialReason::InsideScrollContainer,
@@ -761,16 +770,15 @@ impl ConflictDenialReason {
     }
 }
 
-/// SPEC-HAL-078B Stage 1: Debug information for a conflict-denied transition.
-///
-/// Debug-only. No runtime cost in release builds.
+/// A recorded hierarchy conflict denial, available with debug assertions.
 #[derive(Debug, Clone, Copy)]
 #[cfg(debug_assertions)]
 pub struct Stage1ConflictDenialRecord {
-    /// Widget that was denied
+    /// The tree-managed ID recorded for the denied candidate.
     pub widget_id: TreeWidgetId,
-    /// The conflict law that caused denial
-    pub reason:    ConflictDenialReason,
+
+    /// The conflict reason reported for the candidate.
+    pub reason: ConflictDenialReason,
 }
 
 // ============================================================================
@@ -1083,73 +1091,55 @@ pub(crate) fn resolve_transition_conflicts(candidates: &mut Vec<LayoutTransition
     resolve_transition_conflicts_stage1(candidates, tree);
 }
 
-// ============================================================================
-// SPEC-HAL-078A+078B: UNIFIED RESOLVER — SINGLE CHOKE POINT
-// ============================================================================
-//
-// This is the ONE AND ONLY callable path for layout transition resolution.
-// Authorization (078A) + Conflict Resolution (078B Stage 1 + Stage 2) are
-// chained here. No transition may reach binding without passing this function.
-//
-// ENFORCEMENT:
-// - All individual stage functions are pub(crate) or module-private
-// - Direct calls to stages panic in debug builds (bypass detection)
-// - Candidates are returned as an immutable reference after resolution
-//
-// INVARIANTS:
-// - AUTH-INV-1: Authorization is mandatory (every candidate checked)
-// - PRINCIPLE-3: Conflict resolution is global, not widget-local
-// - PRINCIPLE-4: Conflicts resolve by denial, not blending
-// - O(n²) worst case (pairwise checks)
-// - Deterministic output (order-independent)
-// - Zero overhead for denial tracking in release builds
-//
-// ============================================================================
-
-/// SPEC-HAL-078A+078B: Unified denial record for debug observability.
-///
-/// Captures denials from both authorization (078A) and conflict resolution (078B).
-/// Debug-only. Zero runtime cost in release builds.
+/// A recorded authorization or conflict denial, available with debug assertions.
 #[derive(Debug, Clone, Copy)]
 #[cfg(debug_assertions)]
 pub enum UnifiedDenialRecord {
-    /// Denied by SPEC-HAL-078A authorization gate.
+    /// An authorization denial. `widget_id` identifies the candidate and
+    /// `reason` gives the refusal reported by the SPEC-HAL-078A gate.
     Authorization { widget_id: TreeWidgetId, reason: DenialReason },
-    /// Denied by SPEC-HAL-078B conflict law (Stage 1 or Stage 2).
+
+    /// A conflict denial. `widget_id` identifies the candidate and
+    /// `reason` gives the conflict reported under SPEC-HAL-078B.
     Conflict { widget_id: TreeWidgetId, reason: ConflictDenialReason },
 }
 
-/// SPEC-HAL-078A+078B: Unified resolver result.
+/// The owned result of authorization and conflict resolution.
 ///
-/// Contains the filtered candidates (immutable after resolution) and debug records.
+/// In builds with debug assertions, this contains the surviving candidates
+/// and the denials recorded during resolution. Mount and final-layout
+/// qualification for binding belong to the engine.
 #[cfg(debug_assertions)]
 pub struct ResolvedTransitionCandidates {
     /// The surviving candidates after authorization and conflict resolution.
-    /// Immutable - no further modification allowed.
-    candidates:     Vec<LayoutTransitionCandidate>,
+    candidates: Vec<LayoutTransitionCandidate>,
+
     /// Debug-only: all denial records from authorization and conflict resolution.
     denial_records: Vec<UnifiedDenialRecord>,
 }
 
 #[cfg(debug_assertions)]
 impl ResolvedTransitionCandidates {
-    /// Get the resolved candidates (immutable).
+    /// Borrow the surviving candidates as a slice.
     pub fn candidates(&self) -> &[LayoutTransitionCandidate] {
         &self.candidates
     }
 
-    /// Get denial records for debug/tracing.
+    /// Borrow the denial records in the order the resolver collected them.
     pub fn denial_records(&self) -> &[UnifiedDenialRecord] {
         &self.denial_records
     }
 
-    /// Consume and return the candidates (for binding).
+    /// Consume the result and return its owned candidate vector.
     pub fn into_candidates(self) -> Vec<LayoutTransitionCandidate> {
         self.candidates
     }
 }
 
-/// SPEC-HAL-078A+078B: Unified resolver result (release build).
+/// The owned survivors of authorization and conflict resolution in builds
+/// without debug assertions.
+///
+/// Mount and final-layout qualification for binding belong to the engine.
 #[cfg(not(debug_assertions))]
 pub struct ResolvedTransitionCandidates {
     candidates: Vec<LayoutTransitionCandidate>,
@@ -1157,44 +1147,37 @@ pub struct ResolvedTransitionCandidates {
 
 #[cfg(not(debug_assertions))]
 impl ResolvedTransitionCandidates {
+    /// Borrow the surviving candidates as a slice.
     pub fn candidates(&self) -> &[LayoutTransitionCandidate] {
         &self.candidates
     }
 
+    /// Consume the result and return its owned candidate vector.
     pub fn into_candidates(self) -> Vec<LayoutTransitionCandidate> {
         self.candidates
     }
 }
 
-/// SPEC-HAL-078A+078B: THE UNIFIED RESOLVER — SINGLE CHOKE POINT.
+/// Resolve authorization and conflicts for proposed layout transitions.
 ///
-/// This is the ONLY callable path for layout transition resolution.
-/// Chains:
-/// 1. SPEC-HAL-078A authorization gate
-/// 2. SPEC-HAL-078B competing visual influence exclusions
-/// 3. SPEC-HAL-078B hierarchy checks (B1, B3, B2)
+/// Engine candidates must pass this resolver before binding under
+/// SPEC-HAL-078A/078B. Conflicts resolve by refusal, not blending;
+/// independent swept-envelope overlap alone is not a conflict.
 ///
-/// Independent widgets do not compete for visual authority (078B §4).
-/// Intersecting swept envelopes alone must not suppress either transition.
+/// Takes ownership of `candidates` and runs the SPEC-HAL-078A gate against
+/// `auth_ctx`. The basic SPEC-HAL-078B check runs for candidates with an entry
+/// in `conflict_flags`. The hierarchy pass then uses `tree` to resolve
+/// conflicts among the remaining candidates.
 ///
-/// No transition may reach binding without passing this function.
+/// The hierarchy pass sorts by ID and keeps the first supplied occurrence
+/// for each ID it receives. Transitioning scroll ancestors take precedence
+/// before the general ancestor rule.
 ///
-/// INVARIANTS:
-/// - Authorization is mandatory (AUTH-INV-1)
-/// - Conflicts resolve by denial, not blending (PRINCIPLE-4)
-/// - Candidates are immutable after resolution
-/// - O(n²) worst case (hierarchy checks)
-/// - Deterministic output (order-independent)
-/// - Zero overhead for denial tracking in release builds
-///
-/// # Arguments
-/// * `candidates` - Raw candidates from eligibility detection
-/// * `auth_ctx` - Authorization context for SPEC-HAL-078A checks
-/// * `tree` - Widget tree for SPEC-HAL-078B conflict checks
-/// * `frame_epoch` - Current layout epoch for telemetry (debug builds only)
-///
-/// # Returns
-/// `ResolvedTransitionCandidates` with immutable surviving candidates.
+/// The result owns the survivors and the recorded denials. Authorization
+/// denials retain input order. Later denials follow the conflict stages.
+/// For a nonempty denial list, the resolver logs a debug summary and calls
+/// the optional current-thread hook with the supplied `frame_epoch` and the
+/// borrowed denial records before returning.
 #[cfg(debug_assertions)]
 pub fn resolve_layout_transition_candidates(
     mut candidates: Vec<LayoutTransitionCandidate>,
@@ -1205,13 +1188,10 @@ pub fn resolve_layout_transition_candidates(
 ) -> ResolvedTransitionCandidates {
     let mut denial_records = Vec::new();
 
-    // ========================================================================
-    // Stage 1.5: SPEC-HAL-078A Authorization Gate
-    // ========================================================================
+    // Record authorization refusals before applying the conflict stages.
     let mut auth_denial_records = Vec::new();
     authorize_candidates_internal(&mut candidates, auth_ctx, &mut auth_denial_records);
 
-    // Convert authorization denials to unified format
     for record in auth_denial_records {
         denial_records.push(UnifiedDenialRecord::Authorization {
             widget_id: record.widget_id,
@@ -1219,11 +1199,7 @@ pub fn resolve_layout_transition_candidates(
         });
     }
 
-    // ========================================================================
-    // Stage 1.6: SPEC-HAL-078B CONFLICT-1 Check (Scroll Container Denial)
-    // ========================================================================
-    // FIX 2: Enforce CONFLICT-1 - widgets inside scroll containers are denied
-    // unconditionally, regardless of whether the scroll container is transitioning.
+    // Apply the basic exclusions on supplied flag records before the hierarchy pass.
     {
         let mut denied_ids = Vec::new();
         for candidate in candidates.iter() {
@@ -1237,18 +1213,15 @@ pub fn resolve_layout_transition_candidates(
                     });
                 }
             }
-            // Note: If no flags found, we let Stage 1.75 handle it (conservative denial)
         }
+
         candidates.retain(|c| !denied_ids.contains(&c.id));
     }
 
-    // ========================================================================
-    // Stage 1.75: SPEC-HAL-078B Hierarchy Conflict Resolution
-    // ========================================================================
+    // Resolve duplicate IDs and ancestor precedence among the remaining candidates.
     let mut conflict_denial_records = Vec::new();
     resolve_transition_conflicts_stage1_internal(&mut candidates, tree, &mut conflict_denial_records);
 
-    // Convert conflict denials to unified format
     for record in conflict_denial_records {
         denial_records.push(UnifiedDenialRecord::Conflict {
             widget_id: record.widget_id,
@@ -1256,12 +1229,12 @@ pub fn resolve_layout_transition_candidates(
         });
     }
 
-    // Log denials via tracing (debug builds only)
+    // Report denials only after all resolution stages have finished.
     if !denial_records.is_empty() {
         tracing::debug!("SPEC-HAL-078A+078B: {} candidates denied, {} survived", denial_records.len(), candidates.len());
     }
 
-    // Invoke telemetry hook if registered (debug builds only)
+    // Invoke the current-thread hook only for a nonempty denial list.
     if !denial_records.is_empty() {
         if let Some(hook) = DENIAL_TELEMETRY_HOOK.with(|h| h.get()) {
             hook(frame_epoch, &denial_records);
@@ -1271,9 +1244,22 @@ pub fn resolve_layout_transition_candidates(
     ResolvedTransitionCandidates { candidates, denial_records }
 }
 
-/// SPEC-HAL-078A+078B: THE UNIFIED RESOLVER — SINGLE CHOKE POINT (release build).
+/// Resolve authorization and conflicts for proposed layout transitions.
 ///
-/// Same invariants as debug version but without denial recording for zero overhead.
+/// Engine candidates must pass this resolver before binding under
+/// SPEC-HAL-078A/078B. Conflicts resolve by refusal, not blending;
+/// independent swept-envelope overlap alone is not a conflict.
+///
+/// Takes ownership of `candidates` and runs the SPEC-HAL-078A gate against
+/// `auth_ctx`. The basic SPEC-HAL-078B check runs for candidates with an entry
+/// in `conflict_flags`. The hierarchy pass then uses `tree` to resolve
+/// conflicts among the remaining candidates.
+///
+/// The hierarchy pass sorts by ID and keeps the first supplied occurrence
+/// for each ID it receives. Transitioning scroll ancestors take precedence
+/// before the general ancestor rule.
+///
+/// In builds without debug assertions, the result owns the survivors.
 #[cfg(not(debug_assertions))]
 pub fn resolve_layout_transition_candidates(
     mut candidates: Vec<LayoutTransitionCandidate>,
@@ -1281,11 +1267,9 @@ pub fn resolve_layout_transition_candidates(
     tree: &WidgetTree,
     conflict_flags: &std::collections::HashMap<TreeWidgetId, ConflictFlags>,
 ) -> ResolvedTransitionCandidates {
-    // Stage 1.5: Authorization
     authorize_candidates_internal(&mut candidates, auth_ctx);
 
-    // Stage 1.6: CONFLICT-1 Check (Scroll Container Denial)
-    // FIX 2: Enforce CONFLICT-1 - widgets inside scroll containers are denied
+    // Apply the basic exclusions on supplied flag records before the hierarchy pass.
     {
         let mut denied_ids = Vec::new();
         for candidate in candidates.iter() {
@@ -1295,26 +1279,14 @@ pub fn resolve_layout_transition_candidates(
                 }
             }
         }
+
         candidates.retain(|c| !denied_ids.contains(&c.id));
     }
 
-    // Stage 1.75: Conflict resolution
     resolve_transition_conflicts_stage1_internal(&mut candidates, tree);
 
     ResolvedTransitionCandidates { candidates }
 }
-
-// ============================================================================
-// INTERNAL FUNCTIONS — NOT FOR EXTERNAL USE
-// ============================================================================
-//
-// These functions are the actual implementations, called only by the unified
-// resolver. The public `authorize_candidates`, `resolve_transition_conflicts_stage1`,
-// and `resolve_transition_conflicts_stage2` functions are kept for backward
-// compatibility but will panic in debug builds if the unified resolver flag
-// is not set, detecting bypass attempts.
-//
-// ============================================================================
 
 thread_local! {
     /// Debug flag to detect bypass of unified resolver.
@@ -1342,14 +1314,11 @@ thread_local! {
 //
 // ============================================================================
 
-/// Debug-only telemetry hook type for layout transition denials.
+/// A debug-only function pointer for layout transition denials.
 ///
-/// Receives:
-/// - `frame_epoch`: the layout epoch from the engine frame loop
-/// - `denials`: all denial records from authorization and conflict resolution
-///
-/// The hook is called from `resolve_layout_transition_candidates` after all
-/// authorization and conflict resolution is complete, before returning.
+/// The resolver calls the hook synchronously on its thread after resolution
+/// when the denial list is nonempty. The hook receives the caller-supplied
+/// `frame_epoch` and a borrowed slice of the recorded denials.
 ///
 /// # Example
 ///
@@ -1370,28 +1339,16 @@ thread_local! {
 #[cfg(debug_assertions)]
 pub type DenialTelemetryHook = fn(frame_epoch: u64, denials: &[UnifiedDenialRecord]);
 
-/// Register a debug-only denial telemetry hook.
+/// Replace the optional debug denial hook on the current thread.
 ///
-/// The hook is called from `resolve_layout_transition_candidates` after all
-/// authorization and conflict resolution is complete.
-///
-/// Pass `None` to disable the hook.
-///
-/// # Thread Safety
-///
-/// The hook is thread-local. Set it per-thread if running multi-threaded tests.
-///
-/// # Zero-Cost in Release
-///
-/// This function and all telemetry infrastructure compile out in release builds.
+/// Pass `None` to clear it. The resolver calls the hook synchronously after
+/// a resolution that produced denials.
 #[cfg(debug_assertions)]
 pub fn set_denial_telemetry_hook(hook: Option<DenialTelemetryHook>) {
     DENIAL_TELEMETRY_HOOK.with(|h| h.set(hook));
 }
 
-/// Get the currently registered denial telemetry hook (if any).
-///
-/// Debug-only. Returns `None` if no hook is registered.
+/// Return the optional debug denial hook registered on the current thread.
 #[cfg(debug_assertions)]
 pub fn get_denial_telemetry_hook() -> Option<DenialTelemetryHook> {
     DENIAL_TELEMETRY_HOOK.with(|h| h.get())
