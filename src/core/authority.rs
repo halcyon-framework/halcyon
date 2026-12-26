@@ -177,41 +177,24 @@ pub trait AuthorityProvider {
 // Step 4: Authority Registry (SPEC-HAL-190 Section 13.2)
 // ============================================================================
 
-/// Entry in the authority registry mapping TypeId to NodeId.
-///
-/// The registry tracks which nodes provide which authority types.
-/// This is built once per tree mutation, not per frame.
+/// A widget node ID paired with an authority type ID for registration bookkeeping.
 #[derive(Debug, Clone)]
 pub struct AuthorityEntry {
     /// The NodeId of the widget providing this authority.
     pub node_id: NodeId,
+
     /// The TypeId of the authority being provided.
     pub type_id: TypeId,
 }
 
-/// Registry of authority providers in the widget tree.
+/// Tracks the authority type IDs registered for each widget node.
 ///
-/// SPEC-HAL-190 Section 13.2: The engine maintains this mapping from
-/// (NodeId, TypeId) to authority availability.
-///
-/// The registry is rebuilt on tree mutation only (not per frame).
-///
-/// # Multi-Authority Ownership
-///
-/// INV-AUTH-MULTI-1: A sovereign widget MAY own multiple authorities.
-///
-/// This is explicitly allowed and expected for complex widgets like ListView
-/// that own both TabularSubstrate (data authority) and SelectionState (selection
-/// authority). Each authority type has independent lookup semantics:
-/// - Children can request each authority type independently
-/// - Intent routing targets owners by authority type, not widget identity
-/// - Multiple authorities from the same owner are processed in undefined order
-///   (they must be semantically independent per INV-INTENT-INDEPENDENCE)
+/// SPEC-HAL-190 Section 13.2 describes this engine-maintained availability
+/// mapping. INV-AUTH-MULTI-1 permits sovereign widgets to own multiple
+/// authorities. Engine callers handle provider qualification, registration
+/// lifecycle and ancestor lookup.
 #[derive(Default)]
 pub struct AuthorityRegistry {
-    /// Map from NodeId to list of TypeIds that node provides.
-    /// A node may provide multiple authority types (INV-AUTH-MULTI-1).
-    /// Used for quick lookup during ancestor chain walking.
     providers: HashMap<NodeId, Vec<TypeId>>,
 }
 
@@ -221,26 +204,25 @@ impl AuthorityRegistry {
         Self::default()
     }
 
-    /// Register that a node provides a specific authority type.
-    ///
-    /// Called during tree mutation when a node is added or updated.
+    /// Append the authority type ID to the node's registrations, creating the
+    /// node entry if needed. Repeated registrations of the same type are stored.
     pub fn register(&mut self, node_id: NodeId, type_id: TypeId) {
         self.providers.entry(node_id).or_default().push(type_id);
     }
 
-    /// Unregister all authorities for a node.
-    ///
-    /// Called when a node is removed from the tree.
+    /// Remove the node's entire registration list, if present.
     pub fn unregister(&mut self, node_id: NodeId) {
         self.providers.remove(&node_id);
     }
 
-    /// Check if a node provides a specific authority type.
+    /// Check whether the node's registrations contain the given type ID.
+    ///
+    /// Returns `false` for an unregistered node.
     pub fn provides(&self, node_id: NodeId, type_id: TypeId) -> bool {
         self.providers.get(&node_id).map(|types| types.contains(&type_id)).unwrap_or(false)
     }
 
-    /// Clear all entries (used during full tree rebuild).
+    /// Remove every node registration from the registry.
     pub fn clear(&mut self) {
         self.providers.clear();
     }
@@ -288,16 +270,13 @@ pub trait Intent: Any + Send {
 // Step 7: Intent Buffer (SPEC-HAL-190 Section 14.1)
 // ============================================================================
 
-/// Buffer for pending intents targeting a specific authority owner.
+/// Stores pending intents for one authority owner in insertion order.
 ///
-/// SPEC-HAL-190 Section 14.1: The engine owns all intent buffers, keyed
-/// by the TreeWidgetId of the authority owner widget.
-///
-/// # Invariants
-///
-/// - INV-INTENT-BUFFER-1: Buffers are owned exclusively by the engine.
-/// - INV-INTENT-PROCESS-1: `process_intents` is called exactly once per frame if non-empty.
-/// - INV-INTENT-PROCESS-2: Buffer is cleared before the call; owner receives owned data.
+/// SPEC-HAL-190 Section 14.1 places ownership with the engine
+/// (INV-INTENT-BUFFER-1). The engine is responsible for draining the buffer
+/// before passing the owned intents to `process_intents` (INV-INTENT-PROCESS-2)
+/// and calling it exactly once per frame for a nonempty buffer
+/// (INV-INTENT-PROCESS-1).
 #[derive(Default)]
 pub struct IntentBuffer {
     intents: Vec<Box<dyn Intent>>,
@@ -309,14 +288,12 @@ impl IntentBuffer {
         Self::default()
     }
 
-    /// Push an intent into the buffer.
+    /// Take ownership of an intent and append it to the buffer.
     pub fn push(&mut self, intent: Box<dyn Intent>) {
         self.intents.push(intent);
     }
 
-    /// Drain all intents from the buffer.
-    ///
-    /// Returns ownership of all intents, leaving the buffer empty.
+    /// Move all pending intents out in insertion order, leaving an empty buffer.
     pub fn drain(&mut self) -> Vec<Box<dyn Intent>> {
         std::mem::take(&mut self.intents)
     }
@@ -332,10 +309,10 @@ impl IntentBuffer {
     }
 }
 
-/// Collection of all intent buffers for the current frame.
+/// Collection of pending-intent buffers keyed by owner.
 ///
-/// SPEC-HAL-190 Section 14.1: The engine owns all intent buffers,
-/// keyed by the TreeWidgetId of the authority owner widget.
+/// In SPEC-HAL-190 Section 14.1, the engine owns these buffers and keys
+/// them by the authority owner widget's `TreeWidgetId`.
 #[derive(Default)]
 pub struct IntentBuffers {
     buffers: HashMap<TreeWidgetId, IntentBuffer>,
@@ -347,26 +324,28 @@ impl IntentBuffers {
         Self::default()
     }
 
-    /// Get or create a buffer for a specific owner.
+    /// Borrow the owner's buffer mutably, creating an empty one if absent.
     pub fn buffer_for(&mut self, owner_id: TreeWidgetId) -> &mut IntentBuffer {
         self.buffers.entry(owner_id).or_default()
     }
 
-    /// Drain all non-empty buffers.
+    /// Transfer the contents of nonempty buffers as `(owner_id, intents)` pairs.
     ///
-    /// Returns a vec of (owner_id, intents) pairs.
-    /// After this call, all buffers are empty.
+    /// Each batch keeps its insertion order, and the order of owners is
+    /// unspecified. The collection retains every owner entry with an empty buffer.
     pub fn drain_all(&mut self) -> Vec<(TreeWidgetId, Vec<Box<dyn Intent>>)> {
         let mut result = Vec::new();
+
         for (owner_id, buffer) in self.buffers.iter_mut() {
             if !buffer.is_empty() {
                 result.push((*owner_id, buffer.drain()));
             }
         }
+
         result
     }
 
-    /// Clear all buffers (called at frame end).
+    /// Remove every owner entry and discard its pending intents.
     pub fn clear(&mut self) {
         self.buffers.clear();
     }
