@@ -122,23 +122,43 @@ impl FontFaceCatalog {
     }
 }
 
-/// Font weight as specified in OpenType.
+/// A standard font-weight request class.
+///
+/// The default is regular weight, represented numerically as 400. Selecting a
+/// class does not establish that a matching face has been admitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum FontWeight {
-    Thin,       // 100
-    ExtraLight, // 200
-    Light,      // 300
+    /// Thin weight, 100.
+    Thin,
+
+    /// Extra-light weight, 200.
+    ExtraLight,
+
+    /// Light weight, 300.
+    Light,
+
+    /// Regular weight, 400; the default request class.
     #[default]
-    Regular, // 400
-    Medium,     // 500
-    SemiBold,   // 600
-    Bold,       // 700
-    ExtraBold,  // 800
-    Black,      // 900
+    Regular,
+
+    /// Medium weight, 500.
+    Medium,
+
+    /// Semibold weight, 600.
+    SemiBold,
+
+    /// Bold weight, 700.
+    Bold,
+
+    /// Extra-bold weight, 800.
+    ExtraBold,
+
+    /// Black weight, 900.
+    Black,
 }
 
 impl FontWeight {
-    /// Convert to numeric weight value (100-900).
+    /// Return this class's numeric weight in the range 100 through 900.
     pub fn to_value(self) -> u16 {
         match self {
             FontWeight::Thin => 100,
@@ -153,7 +173,10 @@ impl FontWeight {
         }
     }
 
-    /// Create from numeric weight value.
+    /// Quantize a numeric request to the nearest standard weight class.
+    ///
+    /// Midpoint ties choose the heavier class. Values below 100 map to thin;
+    /// values above 900 map to black. This does not resolve an available face.
     pub fn from_value(value: u16) -> Self {
         match value {
             0..=149 => FontWeight::Thin,
@@ -169,68 +192,78 @@ impl FontWeight {
     }
 }
 
-// =============================================================================
-// SPEC-HAL-049: Font Collections, Fallback Rules & Font Resolution
-// =============================================================================
-
-/// Logical font family for style resolution (SPEC-049 §4.1).
+/// A logical font-family request for the font resolver.
 ///
-/// Used by FontResolver to map logical families to concrete LoadedFontFace objects.
+/// These values name a family or a generic role. They do not load or admit a
+/// font, or establish that a matching face is available.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FontFamily {
-    /// Named family (e.g., "Inter", "Noto Sans")
+    /// An explicit family name, stored as the owned string supplied by the caller.
     Named(String),
-    /// Generic serif family
+
+    /// Request the generic serif family.
     Serif,
-    /// Generic sans-serif family
+
+    /// Request the generic sans-serif family.
     SansSerif,
-    /// Generic monospace family
+
+    /// Request the generic monospace family.
     Monospace,
-    /// System UI font
+
+    /// Request the system-UI family role.
     SystemUI,
 }
 
 impl FontFamily {
-    /// Create a named family.
+    /// Store the supplied name as an explicit named request.
+    ///
+    /// Empty and generic-looking names remain `Named` values; this constructor
+    /// does not normalize names or convert them into generic variants.
     pub fn named(name: impl Into<String>) -> Self {
         FontFamily::Named(name.into())
     }
 }
 
-/// Ordered font family stack for fallback resolution (SPEC-049 §4.2).
+/// An ordered sequence of family requests for fallback resolution.
 ///
-/// Families are tried in order: primary → fallbacks.
+/// The default is empty. Constructors retain supplied order and duplicates;
+/// resolution and face availability remain with the font resolver.
 #[derive(Debug, Clone, Default)]
-pub struct FontStack(pub Vec<FontFamily>);
+pub struct FontStack(
+    /// Family requests in lookup order, with the primary request first.
+    pub Vec<FontFamily>,
+);
 
 impl FontStack {
-    /// Create an empty font stack.
+    /// Create an empty request stack.
     pub fn new() -> Self {
         Self(Vec::new())
     }
 
-    /// Create a font stack with a single family.
+    /// Create a stack containing exactly the supplied family request.
     pub fn single(family: FontFamily) -> Self {
         Self(vec![family])
     }
 
-    /// Create a font stack from multiple families.
+    /// Move the supplied vector into a stack, preserving order and duplicates.
+    ///
+    /// An empty vector remains an empty stack.
     pub fn from_families(families: Vec<FontFamily>) -> Self {
         Self(families)
     }
 
-    /// Add a fallback family to the stack.
+    /// Append the supplied fallback request, including an existing duplicate.
     pub fn with_fallback(mut self, family: FontFamily) -> Self {
         self.0.push(family);
         self
     }
 
-    /// Iterate over families in order.
+    /// Borrow the family requests in their stored lookup order.
     pub fn iter(&self) -> impl Iterator<Item = &FontFamily> {
         self.0.iter()
     }
 
-    /// Check if the stack is empty.
+    /// Return whether the stored request sequence is empty.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
