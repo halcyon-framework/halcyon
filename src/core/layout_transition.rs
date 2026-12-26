@@ -1660,36 +1660,41 @@ fn resolve_transition_conflicts_stage1_internal(candidates: &mut Vec<LayoutTrans
     candidates.retain(|c| !denied_ids.contains(&c.id));
 }
 
-/// SPEC-HAL-078 Stage 1: A candidate for layout transition animation.
+/// Recorded geometry describing a candidate rectangle change for a widget.
 ///
-/// Represents a widget whose rect changed between frames. Engine-internal only.
-/// Does not imply animation will occur - just that eligibility criteria are met.
+/// A candidate carries the two observations used for comparison. The engine
+/// qualifies completed layout and the current mount separately and applies
+/// transition policy before authorizing animation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutTransitionCandidate {
-    /// Widget identity (strict, no heuristics per LT-INV-5)
-    pub id:   TreeWidgetId,
-    /// Previous frame's authoritative rect
+    /// The tree-managed widget ID used to match the two records.
+    pub id: TreeWidgetId,
+
+    /// The rectangle from the previous geometry buffer.
     pub from: RectF,
-    /// Current frame's authoritative rect
-    pub to:   RectF,
+
+    /// The rectangle from the current geometry buffer.
+    pub to: RectF,
 }
 
-/// SPEC-HAL-078: Engine-owned persistent storage for last-frame geometry.
+/// The engine's current and previous geometry buffers for layout transitions.
 ///
-/// Holds authoritative rects from the previous frame, keyed by TreeWidgetId.
-/// Updated once per frame during `compute_absolute_paint_rects`.
+/// Records match by exact `TreeWidgetId`. The current buffer tracks IDs
+/// recorded more than once for exclusion from candidate collection.
 ///
-/// LT-INV-5: Identity matching is strict (TreeWidgetId only, no heuristics).
-/// LT-INV-12: Zero cost when idle (buffer reuse, no per-frame allocation).
-///
-/// Stage 1: Also tracks duplicate IDs within a frame for deterministic exclusion.
+/// Traversal coverage identifies the concrete root, any allocation mounts,
+/// and the structure generation. The App's final-layout gate uses separately
+/// qualified evidence to publish completion for that scope.
 pub struct LayoutTransitionStore {
     /// Current frame's geometry (being captured)
-    current:              HashMap<TreeWidgetId, RectF>,
+    current: HashMap<TreeWidgetId, RectF>,
+
     /// Previous frame's geometry (for comparison in Stage 1+)
-    previous:             HashMap<TreeWidgetId, RectF>,
+    previous: HashMap<TreeWidgetId, RectF>,
+
     /// Stage 1: IDs recorded more than once this frame (excluded from eligibility)
-    duplicate_current:    HashSet<TreeWidgetId>,
+    duplicate_current: HashSet<TreeWidgetId>,
+
     // Evidence, never another geometry history or a nonempty-map heuristic.
     coverage:             Option<(WidgetMountToken, Option<Vec<WidgetMountToken>>, u64)>,
     current_complete:     Option<CompletedLayout>,
@@ -1712,6 +1717,7 @@ impl Default for LayoutTransitionStore {
 }
 
 impl LayoutTransitionStore {
+    /// Create empty geometry buffers and initialize completion tracking.
     pub fn new() -> Self {
         Self {
             current:              HashMap::new(),
@@ -1724,27 +1730,30 @@ impl LayoutTransitionStore {
         }
     }
 
-    /// Begin a new frame: swap buffers and clear current.
+    /// Advance geometry history once per frame, before layout begins.
     ///
-    /// Called once per frame before layout. Previous becomes current's old data.
-    /// LT-INV-12: Reuses buffer capacity (no allocation if capacity sufficient).
+    /// Moves current completion to the previous slot and clears traversal
+    /// coverage. Swaps the existing maps, then clears the new current buffer
+    /// and the duplicate-ID set for reuse.
     pub fn begin_frame(&mut self) {
         self.previous_complete = self.current_complete.take();
         self.coverage = None;
+
         std::mem::swap(&mut self.previous, &mut self.current);
         self.current.clear();
         self.duplicate_current.clear();
     }
 
-    /// Record a widget's authoritative geometry.
+    /// Insert or replace the stored rectangle for `id` in the current buffer.
     ///
-    /// Called during `compute_absolute_paint_rects` for each node.
-    ///
-    /// Stage 1: If the same ID is recorded twice in one frame, it is marked as
-    /// duplicate and excluded from eligibility. No panic, no log - deterministic drop.
+    /// Each write clears traversal coverage. A new entry or a rectangle that
+    /// compares unequal to the existing current value clears current
+    /// completion. Repeated IDs are marked for exclusion from candidate
+    /// collection, including repeated writes of equal rectangles.
     #[inline]
     pub fn record(&mut self, id: TreeWidgetId, rect: RectF) {
         self.coverage = None;
+
         // Native hit geometry is recomputed before its buffer swap. Identical
         // writes preserve the exact completed map; a changed/new value does not.
         // Numeric equality also refuses NaN and agrees with the collector.
@@ -1752,29 +1761,32 @@ impl LayoutTransitionStore {
         if previous != Some(rect) {
             self.current_complete = None;
         }
+
+        // Repeat tracking also counts writes that preserved completion.
         if previous.is_some() {
-            // Duplicate ID this frame - mark for exclusion from eligibility
             self.duplicate_current.insert(id);
         }
     }
 
-    /// Check if we have previous geometry for any widget.
+    /// Return whether the previous buffer contains any geometry.
     ///
-    /// Stage 0: Allows context to report "previous snapshot exists".
+    /// Final-layout completion is tracked separately.
     pub fn has_previous(&self) -> bool {
         !self.previous.is_empty()
     }
 
-    /// Get previous frame's geometry for a widget.
+    /// Return the rectangle recorded for `id` in the previous buffer.
     ///
-    /// Returns None if the widget didn't exist in the previous frame.
+    /// `None` means the buffer has no entry for the ID. Widget existence and
+    /// layout completion are established separately.
     pub fn get_previous(&self, id: TreeWidgetId) -> Option<RectF> {
         self.previous.get(&id).copied()
     }
 
-    /// Get current frame's geometry for a widget.
+    /// Return the rectangle recorded for `id` in the current buffer.
     ///
-    /// Returns None if the widget hasn't been recorded yet this frame.
+    /// `None` means the buffer has no entry for the ID. A stored rectangle
+    /// may come from a reused completed buffer.
     pub fn get_current(&self, id: TreeWidgetId) -> Option<RectF> {
         self.current.get(&id).copied()
     }
@@ -1809,10 +1821,12 @@ impl LayoutTransitionStore {
     }
 
     fn complete_layout_scope(&mut self, root: WidgetMountToken, allocations: Option<Vec<WidgetMountToken>>, structure: u64) -> bool {
+        // Match coverage to the exact root, allocation list and structure generation.
         let traversed = self
             .coverage
             .as_ref()
             .is_some_and(|(r, a, s)| *r == root && *a == allocations && *s == structure);
+
         if !traversed {
             let reusable = self.current.is_empty()
                 && self
@@ -1822,11 +1836,13 @@ impl LayoutTransitionStore {
             if !reusable {
                 return false;
             }
-            // A clean root performs no traversal. Transfer the already authenticated
-            // complete buffer, not a clone or an empty-map claim of absence.
+
+            // Transfer the previous buffer qualified for this scope into the empty current buffer.
             std::mem::swap(&mut self.current, &mut self.previous);
             self.previous_complete = None;
         }
+
+        // Publish completion for the qualified scope with the next generation.
         self.completed_generation = self.completed_generation.checked_add(1).expect("HAL078 completed layout generation exhausted");
         self.current_complete = Some(CompletedLayout {
             root,
@@ -1834,65 +1850,70 @@ impl LayoutTransitionStore {
             structure,
             generation: self.completed_generation,
         });
+
         true
     }
 
-    /// SPEC-HAL-078 Stage 1: Collect widgets eligible for layout transition.
+    /// Collect changes between the stored current and previous rectangles.
     ///
-    /// A candidate is produced when:
-    /// - Widget existed in previous frame (has previous rect)
-    /// - Widget exists in current frame (has current rect)
-    /// - Rects differ (exact float comparison, no epsilon)
-    /// - ID was not recorded more than once this frame (not a duplicate)
+    /// Clears `out` and scans the current buffer. It skips marked duplicates
+    /// and IDs without a previous entry. Each remaining pair that compares
+    /// unequal under `RectF` equality is appended as a candidate.
     ///
-    /// Caller provides and reuses the output buffer to avoid per-frame allocation.
-    /// This iterates the current map (O(n) over recorded widgets), not a tree walk.
+    /// The caller can reuse `out`'s capacity, and appending may grow it.
+    /// The engine qualifies layout completion, mounts and animation policy
+    /// separately from this collection.
     pub fn collect_rect_change_candidates(&self, out: &mut Vec<LayoutTransitionCandidate>) {
         out.clear();
+
         for (&id, &to) in &self.current {
-            // Skip duplicates (deterministic drop)
+            // Repeated IDs cannot contribute a change candidate.
             if self.duplicate_current.contains(&id) {
                 continue;
             }
-            // Must exist in previous frame
+
+            // Require a matching observation in the previous buffer.
             let Some(from) = self.previous.get(&id).copied() else {
                 continue;
             };
-            // Must have changed (exact comparison)
+
+            // Equal rectangles do not contribute a change candidate.
             if from == to {
                 continue;
             }
+
             out.push(LayoutTransitionCandidate { id, from, to });
         }
     }
 }
 
-/// SPEC-HAL-078: Frame-local context for layout transition queries.
+/// A borrowed view of the layout transition store's recorded geometry.
 ///
-/// References the persistent store. Created at frame start, dropped before paint.
-/// Stage 0: Provides query accessors only; no interpolation or detection.
-///
-/// LT-INV-6: Does not own widget state, does not mutate widget state.
+/// The queries read the existing geometry buffers for the lifetime of the
+/// borrow. Frame advancement and geometry capture belong to the store's caller.
 pub struct LayoutTransitionContext<'a> {
     store: &'a LayoutTransitionStore,
 }
 
 impl<'a> LayoutTransitionContext<'a> {
+    /// Borrow an existing geometry store for read-only queries.
     pub fn new(store: &'a LayoutTransitionStore) -> Self {
         Self { store }
     }
 
-    /// Check if previous-frame geometry exists.
+    /// Return whether the previous buffer contains at least one rectangle.
+    ///
+    /// This reflects buffer contents. Final-layout completion is tracked separately.
     pub fn has_previous_snapshot(&self) -> bool {
         self.store.has_previous()
     }
 
-    /// Get previous-frame rect for a widget.
+    /// Return the previous-buffer rectangle for `id`, or `None` for a missing entry.
     pub fn prev_rect(&self, id: TreeWidgetId) -> Option<RectF> {
         self.store.get_previous(id)
     }
 
-    /// Get current-frame rect for a widget.
+    /// Return the current-buffer rectangle for `id`, or `None` for a missing entry.
     pub fn curr_rect(&self, id: TreeWidgetId) -> Option<RectF> {
         self.store.get_current(id)
     }
