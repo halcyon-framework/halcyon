@@ -3889,16 +3889,16 @@ impl WidgetTree {
     // SPEC-HAL-087 Stage 2: Identity Verification Guards
     // ========================================================================
 
-    /// SPEC-HAL-087 Stage 2: Verify a TreeWidgetId is valid in the tree.
+    /// Check the stored mapping for a tree widget ID (HAL-087).
     ///
-    /// Checks:
-    /// - ID exists in `id_to_node`
-    /// - Node exists at that NodeId
-    /// - `node.id == widget_id` (consistency)
+    /// Returns `true` when the ID maps to an occupied slot carrying the same ID.
+    /// Reports a failed check through tracing in every build and returns
+    /// `false` unless strict mode panics.
     ///
-    /// Returns true if valid, false otherwise.
-    /// In debug builds, logs detailed error on failure.
-    /// With HALCYON_STRICT_IDENTITY=1, panics on failure.
+    /// # Panics
+    ///
+    /// Panics on a failed check if `HALCYON_STRICT_IDENTITY` is exactly `1`,
+    /// including builds without debug assertions.
     #[inline]
     pub fn verify_tree_widget_id(&self, widget_id: TreeWidgetId) -> bool {
         let node_id = match self.id_to_node.get(&widget_id) {
@@ -3925,15 +3925,16 @@ impl WidgetTree {
         true
     }
 
-    /// SPEC-HAL-087 Stage 2: Verify all nodes are consistent.
+    /// Check all occupied-node IDs and their map entries under debug assertions (HAL-087).
     ///
-    /// Validates:
-    /// - Every node.id is unique
-    /// - id_to_node.len() matches active node count
-    /// - No stale IDs remain in id_to_node
-    /// - Every id_to_node entry points to a valid node with matching ID
+    /// Checks ID uniqueness, each node's mapping back to its slot, and the map
+    /// size against the occupied-node count. Reports violations via tracing.
+    /// With debug assertions disabled, this method is a no-op.
     ///
-    /// Only runs in debug builds (no-op in release).
+    /// # Panics
+    ///
+    /// Panics on a detected violation when debug assertions are enabled and
+    /// `HALCYON_STRICT_IDENTITY` is exactly `1`.
     #[cfg(debug_assertions)]
     pub fn verify_all_nodes_consistent(&self) {
         use std::collections::HashSet;
@@ -3941,21 +3942,17 @@ impl WidgetTree {
         let mut seen_ids = HashSet::new();
         let mut active_count = 0;
 
-        // Check all nodes
+        // Check uniqueness and slot mapping separately so both can be reported.
         for (idx, slot) in self.nodes.iter().enumerate() {
             if let Some(node) = slot {
                 active_count += 1;
 
-                // Check uniqueness
                 if !seen_ids.insert(node.id) {
                     Self::identity_violation(&format!("Duplicate node.id TreeWidgetId({}) at NodeId({})", node.id.0, idx));
                 }
 
-                // Check id_to_node mapping
                 match self.id_to_node.get(&node.id) {
-                    Some(&mapped_node_id) if mapped_node_id.0 == idx => {
-                        // Correct mapping
-                    }
+                    Some(&mapped_node_id) if mapped_node_id.0 == idx => {}
                     Some(&mapped_node_id) => {
                         Self::identity_violation(&format!(
                             "Node at NodeId({}) has id TreeWidgetId({}), but id_to_node maps to NodeId({})",
@@ -3969,22 +3966,27 @@ impl WidgetTree {
             }
         }
 
-        // Check id_to_node size matches
+        // A count mismatch can reveal entries outside the occupied slots.
         if self.id_to_node.len() != active_count {
             Self::identity_violation(&format!("id_to_node has {} entries but {} active nodes exist", self.id_to_node.len(), active_count));
         }
     }
 
+    /// Check all occupied-node IDs and their map entries under debug assertions (HAL-087).
+    ///
+    /// Checks ID uniqueness, each node's mapping back to its slot, and the map
+    /// size against the occupied-node count. Reports violations via tracing.
+    /// With debug assertions disabled, this method is a no-op.
+    ///
+    /// # Panics
+    ///
+    /// Panics on a detected violation when debug assertions are enabled and
+    /// `HALCYON_STRICT_IDENTITY` is exactly `1`.
     #[cfg(not(debug_assertions))]
     #[inline]
-    pub fn verify_all_nodes_consistent(&self) {
-        // No-op in release builds
-    }
+    pub fn verify_all_nodes_consistent(&self) {}
 
-    /// SPEC-HAL-087 Stage 2: Report an identity violation.
-    ///
-    /// In debug builds: logs error via tracing.
-    /// With HALCYON_STRICT_IDENTITY=1: panics.
+    // Report the violation before checking whether strict mode requires a panic.
     #[cold]
     fn identity_violation(msg: &str) {
         tracing::error!("SPEC-HAL-087 IDENTITY VIOLATION: {}", msg);
