@@ -1,16 +1,13 @@
-//! SPEC-HAL-103 Stage 2: Single-font text engine with generic font identity.
+//! Text shaping with a default face and an immutable catalog of admitted fonts.
 //!
-//! This is a lightweight, Send-safe text engine for the UI thread that:
-//! - Uses the legacy embedded Inter font (until OS font discovery is implemented)
-//! - Computes font_id using generic `compute_font_id()` with `FontIdentity`
-//! - Ensures UI thread shaping and platform thread rasterization use identical font identity
+//! Use [`FontManagerTextEngine::with_face_catalog`] to select a default face
+//! from an existing catalog, or [`FontManagerTextEngine::with_font_id`] for
+//! a single registered face whose bytes and ID you already have.
 //!
-//! IMPORTANT: This engine does NOT hold or interact with FontManager at runtime.
-//! It only ensures font_id compatibility so that GlyphKeys produced here will
-//! correctly match the font registered in FontManager on the platform thread.
-//!
-//! For actual multi-font support with FontResolver-based fallback, use
-//! `ParagraphLayoutEngine::layout_with_fonts()` which takes a `&FontManager`.
+//! [`FontManagerTextEngine::new`] uses bundled Inter. To ask the system font
+//! provider for a UI face first, use [`FontManagerTextEngine::new_with_system_ui`].
+//! The engine keeps a snapshot of the admitted faces without borrowing a live
+//! font manager.
 
 use crate::{
     core::{
@@ -41,24 +38,28 @@ const SHAPE_CACHE_CAPACITY: usize = 4096;
 // SPEC-HAL-103 Stage 2: FontIdentity - Generic font identification
 // ============================================================================
 
-/// Font identity descriptor for generic font ID computation.
+/// Face metadata used with font bytes by [`compute_font_id`].
 ///
-/// SPEC-HAL-103 Stage 2: This struct captures all identity components needed
-/// to compute a stable, unique font_id. No font-specific assumptions.
+/// This value contains no font data. Creating it does not select, validate
+/// or register a face.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontIdentity {
-    /// Human-readable family name (e.g., "Inter", "Segoe UI", ".AppleSystemUIFont")
-    pub family_name:     String,
-    /// PostScript name if available (preferred for precise identification)
+    /// Owned family name used to identify the face.
+    pub family_name: String,
+
+    /// PostScript name of the face, when available.
     pub postscript_name: Option<String>,
-    /// Font weight
-    pub weight:          FontWeight,
-    /// Whether the font is italic
-    pub italic:          bool,
+
+    /// Weight whose numeric value contributes to the font ID.
+    pub weight: FontWeight,
+
+    /// Whether the face is marked as italic.
+    pub italic: bool,
 }
 
 impl FontIdentity {
-    /// Create a new FontIdentity.
+    /// Converts the family name to an owned string and stores the supplied
+    /// metadata without checking it against font bytes.
     pub fn new(family_name: impl Into<String>, postscript_name: Option<String>, weight: FontWeight, italic: bool) -> Self {
         Self {
             family_name: family_name.into(),
@@ -68,7 +69,9 @@ impl FontIdentity {
         }
     }
 
-    /// Create FontIdentity for legacy embedded Inter font.
+    /// Returns fixed metadata for the bundled regular, upright Inter face.
+    /// The family is `Inter` and the PostScript name is `Inter-Regular`.
+    /// This operation loads no font bytes.
     pub fn legacy_inter() -> Self {
         Self {
             family_name:     "Inter".to_string(),
@@ -78,9 +81,15 @@ impl FontIdentity {
         }
     }
 
-    /// Extract FontIdentity from font data using ttf-parser.
+    /// Reads face index zero and takes the first decodable family name and
+    /// PostScript name independently. Missing names yield `fallback_family`
+    /// and `None`, respectively.
     ///
-    /// Falls back to provided defaults if parsing fails.
+    /// Maps the OS/2 weight with `FontWeight::from_value` and uses `Regular`
+    /// if that table is absent. The face supplies the italic flag.
+    ///
+    /// If parsing fails, the result uses `fallback_family`, no PostScript
+    /// name, regular weight and `italic = false`.
     pub fn from_font_data(data: &[u8], fallback_family: &str) -> Self {
         let (family_name, postscript_name, weight, italic) = if let Ok(face) = ttf_parser::Face::parse(data, 0) {
             let family = face
@@ -101,7 +110,6 @@ impl FontIdentity {
                 .os2
                 .map(|os2| FontWeight::from_value(os2.weight().to_number()))
                 .unwrap_or(FontWeight::Regular);
-
             let italic = face.is_italic();
 
             (family, ps_name, weight, italic)
@@ -118,31 +126,26 @@ impl FontIdentity {
     }
 }
 
-/// Compute a stable font_id from identity and font data.
+/// Computes the font ID used to match shaping with rasterization.
 ///
-/// SPEC-HAL-103 Stage 2: Generic font ID computation. No font-specific assumptions.
-/// Uses the same algorithm as `FontManager::compute_font_id`.
+/// `DefaultHasher` receives the family name, PostScript name (empty if absent),
+/// numeric weight, italic flag and SHA-256 digest of the complete font bytes,
+/// in that order.
 ///
-/// Hash inputs (in order):
-/// 1. family_name
-/// 2. postscript_name (or empty string if None)
-/// 3. weight (as u16)
-/// 4. italic (bool)
-/// 5. SHA-256 hash of font bytes
+/// Matching metadata and bytes reproduce the font manager's ID under the
+/// same implementation. IDs have no guarantee of global uniqueness or
+/// stability across changes to the hash implementation.
 pub fn compute_font_id(identity: &FontIdentity, data: &[u8]) -> u64 {
     use sha2::{Digest, Sha256};
     use std::collections::hash_map::DefaultHasher;
 
-    // Compute SHA-256 of full font data
     let mut data_hasher = Sha256::new();
     data_hasher.update(data);
     let data_hash = data_hasher.finalize();
 
-    // Combine all identity components into final hash
     // MUST match FontManager::compute_font_id exactly
     let mut hasher = DefaultHasher::new();
     identity.family_name.hash(&mut hasher);
-    // PostScript name: use actual value or empty string for None
     identity.postscript_name.as_deref().unwrap_or("").hash(&mut hasher);
     identity.weight.to_value().hash(&mut hasher);
     identity.italic.hash(&mut hasher);
@@ -191,46 +194,40 @@ struct ShapeCacheEntry {
     glyph_keys: Vec<GlyphKey>,
 }
 
-/// Text engine backed by an immutable FontManager face catalog.
+/// A [`TextEngine`] that shapes ordinary text with a default face and resolves
+/// explicit styles against an immutable [`FontFaceCatalog`].
 ///
-/// This is a Send-safe TextEngine implementation for the UI thread.
-/// It shapes text using rustybuzz and produces GlyphKeys with a font_id
-/// that matches what FontManager would assign for the same font bytes.
-///
-/// Key properties:
-/// - Legacy constructors preserve their bootstrap face; catalogs admit explicit faces
-/// - font_id computed via generic `compute_font_id()` with `FontIdentity`
-/// - Does NOT hold FontManager reference (lightweight, Send-safe)
-/// - Suitable for simple UI text (labels, buttons, etc.)
-///
-/// For multi-font paragraphs with fallback, use `ParagraphLayoutEngine::layout_with_fonts()`.
+/// The engine retains the default face's bytes and shaper. Each constructor
+/// starts with an empty shape cache and a scale of `1.0`. Use
+/// [`Self::shape_with_keys`] when the renderer also needs glyph keys.
 pub struct FontManagerTextEngine {
     catalog:           crate::platform::font_manager::FontFaceCatalog,
-    /// The text shaper (rustybuzz-based)
     shaper:            Arc<TextShaper>,
-    /// Font data for metrics
     font_data:         Arc<Vec<u8>>,
-    /// Units per em from the font
     units_per_em:      u16,
-    /// Font ID from FontManager (MUST match renderer's font_id)
+    // The renderer must register the same default face under this ID.
     font_id:           u64,
-    /// Font identity (SPEC-HAL-103 Stage 2)
     identity:          FontIdentity,
-    /// Shape cache
     shape_cache:       HashMap<ShapeKey, ShapeCacheEntry>,
     shape_cache_order: VecDeque<ShapeKey>,
-    /// Current scale factor
     scale:             f32,
 }
 
 impl FontManagerTextEngine {
-    /// Construct the existing Send adapter from manager-admitted immutable data.
+    /// Selects `default_id` from the supplied catalog and retains the full
+    /// snapshot. The engine shares the selected face's bytes and shaper and
+    /// records its metadata.
+    ///
+    /// Returns `FontUnavailable` if the catalog lacks that ID or the selected
+    /// bytes cannot be parsed at face index zero.
     pub fn with_face_catalog(catalog: FontFaceCatalog, default_id: u64) -> Result<Self, TextInputError> {
         let face = catalog.get(default_id).ok_or(TextInputError::FontUnavailable)?;
         let data = face.binding.data().clone();
         let units_per_em = ttf_parser::Face::parse(&data, 0).map_err(|_| TextInputError::FontUnavailable)?.units_per_em();
+
         let shaper = face.shaper.clone();
         let identity = FontIdentity::new(face.binding.family_name(), Some(face.resolved.postscript_name.clone()), face.binding.weight(), face.binding.italic());
+
         Ok(Self {
             catalog,
             shaper,
@@ -244,6 +241,9 @@ impl FontManagerTextEngine {
         })
     }
 
+    /// Clones the immutable catalog snapshot, sharing its admitted face data.
+    /// The snapshot exposes no native handles and does not track later
+    /// registrations in a font manager.
     pub fn face_catalog(&self) -> FontFaceCatalog {
         self.catalog.clone()
     }
@@ -267,31 +267,24 @@ impl FontManagerTextEngine {
             .expect("embedded Inter 475 must be admitted");
         manager
     }
-    /// Create a new FontManagerTextEngine with the legacy embedded Inter font.
+
+    /// Uses the bundled regular Inter face as the default. The catalog also
+    /// includes the UI medium and caption faces and the additional bundled
+    /// Inter styles. The default ID comes from [`compute_font_id`].
     ///
-    /// The font_id is computed using the same algorithm as FontManager
-    /// to ensure consistency between UI thread shaping and platform thread rasterization.
-    ///
-    /// SPEC-HAL-103: Currently uses legacy Inter. Future stages will try
-    /// `load_default_system_ui_font()` first, falling back to Inter.
+    /// Panics if the default shaper cannot be created, a required face cannot
+    /// be admitted or registration changes the default ID.
     pub fn new() -> Self {
-        // SPEC-HAL-103 Stage 1: Use legacy Inter explicitly
         let descriptor = system_font_provider::load_legacy_embedded_inter();
         let font_data = descriptor.data.clone();
-
-        // Create shaper (from_data infers units_per_em from font)
         let shaper = Arc::new(TextShaper::from_data(font_data.clone()).expect("Failed to create shaper for legacy Inter font"));
-
-        // Get units_per_em from ttf-parser
         let units_per_em = ttf_parser::Face::parse(&font_data, 0).map(|f| f.units_per_em()).unwrap_or(1000);
 
-        // SPEC-HAL-103 Stage 2: Construct identity explicitly, no Inter assumptions
         let identity = FontIdentity::new(descriptor.family_name, Self::extract_postscript_name(&font_data), descriptor.weight, descriptor.italic);
-
-        // Compute font_id using generic compute_font_id (SPEC-HAL-103 Stage 2)
         let font_id = compute_font_id(&identity, &font_data);
-
         let mut manager = Self::bootstrap_faces(&identity, font_id, font_data.clone());
+
+        // Only the bundled constructor adds these styles to the initial catalog.
         for descriptor in system_font_provider::load_legacy_embedded_inter_styles() {
             manager
                 .load_font_memory(descriptor.data, Some(descriptor.family_name))
@@ -311,23 +304,22 @@ impl FontManagerTextEngine {
         }
     }
 
-    /// Create a new FontManagerTextEngine, trying OS SystemUI font first.
+    /// Asks the system font provider for a UI face and falls back to
+    /// [`Self::new`] only when the provider returns `None`.
     ///
-    /// SPEC-HAL-103 Stage 3: This is the future-proof entry point.
-    /// - First attempts to load the OS system UI font via `load_default_system_ui_font()`
-    /// - Falls back to legacy embedded Inter if OS font unavailable
+    /// A supplied face becomes the default. Its bytes and metadata determine
+    /// the ID. This branch adds the bundled UI medium and caption faces
+    /// without loading the additional Inter styles.
     ///
-    /// The renderer should use this constructor to get the appropriate font.
+    /// Panics if the shaper for a supplied face cannot be created, a required
+    /// face cannot be admitted or registration changes the default ID.
     pub fn new_with_system_ui() -> Self {
-        // 1. Try OS SystemUI
         if let Some(descriptor) = system_font_provider::load_default_system_ui_font() {
             let font_data = descriptor.data.clone();
             let shaper = Arc::new(TextShaper::from_data(font_data.clone()).expect("Failed to create shaper for SystemUI font"));
-
             let units_per_em = ttf_parser::Face::parse(&font_data, 0).ok().map(|f| f.units_per_em()).unwrap_or(1000);
 
             let identity = FontIdentity::new(descriptor.family_name, Self::extract_postscript_name(&font_data), descriptor.weight, descriptor.italic);
-
             let font_id = compute_font_id(&identity, &font_data);
 
             return Self {
@@ -343,7 +335,6 @@ impl FontManagerTextEngine {
             };
         }
 
-        // 2. Fallback — legacy Inter
         Self::new()
     }
 
@@ -369,7 +360,8 @@ impl FontManagerTextEngine {
         Ok(manager)
     }
 
-    /// Extract PostScript name from font data.
+    /// Returns the first decodable PostScript name from face index zero,
+    /// or `None` if parsing fails or no such name can be decoded.
     pub fn extract_postscript_name(data: &[u8]) -> Option<String> {
         ttf_parser::Face::parse(data, 0).ok().and_then(|face| {
             face.names()
@@ -379,15 +371,16 @@ impl FontManagerTextEngine {
         })
     }
 
-    /// Create with explicit font_id from FontManager.
+    /// Builds a single-face catalog from shared bytes and a caller-supplied ID.
+    /// Pass the same bytes and ID registered for rasterization. This constructor
+    /// neither recomputes the ID nor checks it against a font manager.
     ///
-    /// Use this when you have already registered the font with FontManager
-    /// and have the authoritative font_id.
+    /// Returns `None` if the shaper cannot use the bytes. Otherwise it reads
+    /// the metadata with [`FontIdentity::from_font_data`], using `Unknown`
+    /// as the fallback family.
     pub fn with_font_id(font_data: Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
         let shaper = Arc::new(TextShaper::from_data(font_data.clone())?);
         let units_per_em = ttf_parser::Face::parse(&font_data, 0).map(|f| f.units_per_em()).unwrap_or(1000);
-
-        // SPEC-HAL-103 Stage 2: Extract identity from font data
         let identity = FontIdentity::from_font_data(&font_data, "Unknown");
 
         Some(Self {
@@ -407,49 +400,46 @@ impl FontManagerTextEngine {
         })
     }
 
-    /// Compute font_id for embedded Inter font.
-    ///
-    /// SPEC-HAL-103 Stage 2: This is now a thin wrapper around `compute_font_id()`.
-    /// Kept for backward compatibility with existing call sites.
-    ///
-    /// This ensures the UI thread and platform thread use identical font_ids.
+    /// Calls [`compute_font_id`] with family `Inter`, the PostScript name
+    /// extracted from `data`, regular weight and `italic = false`.
     #[deprecated(since = "0.1.3", note = "Use compute_font_id() with FontIdentity instead")]
     pub fn compute_font_id_for_inter(data: &[u8]) -> u64 {
-        // SPEC-HAL-103 Stage 2: Construct identity from data, use generic compute_font_id
         let identity = FontIdentity::new("Inter", Self::extract_postscript_name(data), FontWeight::Regular, false);
         compute_font_id(&identity, data)
     }
 
-    /// Get the legacy embedded Inter font data.
-    ///
-    /// SPEC-HAL-103 Stage 1: Explicitly named to indicate this is legacy Inter,
-    /// not the OS system UI font.
+    /// Copies the bundled Inter bytes into a new shared buffer on each call.
     pub fn legacy_inter_data() -> Arc<Vec<u8>> {
         system_font_provider::load_legacy_embedded_inter().data
     }
 
-    /// Backwards compatibility alias for `legacy_inter_data()`.
+    /// Forwards to [`Self::legacy_inter_data`] for the bundled Inter bytes.
     #[deprecated(since = "0.1.3", note = "Use legacy_inter_data() instead")]
     pub fn embedded_inter_data() -> Arc<Vec<u8>> {
         Self::legacy_inter_data()
     }
 
-    /// Get the font ID.
+    /// Returns the default face ID used by [`Self::shape_with_keys`].
     pub fn font_id(&self) -> u64 {
         self.font_id
     }
 
-    /// Get the font identity (SPEC-HAL-103 Stage 2).
+    /// Borrows the metadata recorded for the default face.
     pub fn identity(&self) -> &FontIdentity {
         &self.identity
     }
 
-    /// Get the font data.
+    /// Borrows the shared byte buffer backing the default face.
     pub fn font_data(&self) -> &Arc<Vec<u8>> {
         &self.font_data
     }
 
-    /// Set the scale factor.
+    /// Stores the shaping scale without validation or clamping. A change in the
+    /// `f32` bit pattern clears the shape cache and its eviction order. Identical
+    /// bits leave both intact.
+    ///
+    /// [`TextEngine::current_shaping_scale`] separately checks that the stored
+    /// scale is finite and positive.
     pub fn set_scale(&mut self, scale: f32) {
         if self.scale.to_bits() != scale.to_bits() {
             self.shape_cache.clear();
@@ -458,7 +448,7 @@ impl FontManagerTextEngine {
         }
     }
 
-    /// Get current scale factor.
+    /// Returns the stored shaping scale unchanged, even if it is invalid.
     pub fn scale(&self) -> f32 {
         self.scale
     }
@@ -557,7 +547,13 @@ impl FontManagerTextEngine {
         }
     }
 
-    /// Shape text and return glyph keys for rasterization.
+    /// Shapes `text` with the default face at the requested logical font size
+    /// and current scale. Returns a logical [`GlyphRun`] and one rasterization
+    /// key per glyph in matching visual order.
+    ///
+    /// Each key uses the face ID, requested font size, glyph ID and scale.
+    /// This method uses the shape cache and panics if the default face is
+    /// unavailable or shaping rejects the input.
     pub fn shape_with_keys(&mut self, text: &str, font_size: f32) -> (GlyphRun, Vec<GlyphKey>) {
         let (run, _, keys) = self.shape_internal(text, font_size);
         (run, keys)
@@ -565,6 +561,7 @@ impl FontManagerTextEngine {
 }
 
 impl Default for FontManagerTextEngine {
+    /// Calls [`FontManagerTextEngine::new`] to build the engine with bundled Inter.
     fn default() -> Self {
         Self::new()
     }
