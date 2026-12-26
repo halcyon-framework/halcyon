@@ -1,7 +1,7 @@
-//! SPEC-HAL-084: RenderGraph Core
+//! Compile and Execute entry points for the render graph (SPEC-HAL-084).
 //!
-//! The RenderGraph struct that orchestrates Build/Compile/Execute phases.
-//! This is the main entry point for the render graph system.
+//! The facade takes a topology from the Build phase and encodes its passes
+//! with prepared resources supplied by the caller.
 
 use super::{
     executor::{BoundResources, CompiledGraph, FrameConstants, FrameDrawData, PassContext, PipelineBuffers, RenderResources},
@@ -11,34 +11,18 @@ use super::{
 };
 use std::collections::HashMap;
 
-/// The RenderGraph orchestrates GPU pass execution.
+/// Stateless facade for preparing a graph's execution bundle and encoding
+/// its passes.
 ///
-/// # Phase Separation (INV-RG-003)
-///
-/// 1. **Build**: RenderGraphBuilder produces RenderGraphTopology
-/// 2. **Compile**: RenderGraph::compile() binds physical resources
-/// 3. **Execute**: RenderGraph::execute() runs pass executors
-///
-/// # Invariants
-///
-/// - INV-RG-001: Orchestration only — no geometry generation
-/// - INV-RG-002: DrawPlan is sole input; SceneCache never reaches RenderGraph
-/// - INV-RG-013: No submission/presentation — returns after encoding
-/// - INV-RG-015: Pass executors have constrained access
+/// The separate Build phase belongs to [`RenderGraphBuilder`](super::builder::RenderGraphBuilder).
 pub struct RenderGraph;
 
 impl RenderGraph {
-    /// Compile phase: bind physical resources to logical handles.
+    /// Packages the borrowed topology, per-frame constants and caller-supplied
+    /// attachment views as a [`CompiledGraph`].
     ///
-    /// # Arguments
-    ///
-    /// * `topology` - The Build phase output.
-    /// * `constants` - Per-frame constants (viewport, scale, etc.).
-    /// * `attachments` - Physical texture views bound to attachment handles.
-    ///
-    /// # Returns
-    ///
-    /// CompiledGraph ready for Execute phase.
+    /// Moves the attachment map into the bound resources as supplied. The
+    /// buffer map starts empty and the frosted resource slot starts at `None`.
     pub fn compile<'a>(
         topology: &'a RenderGraphTopology,
         constants: FrameConstants,
@@ -57,20 +41,19 @@ impl RenderGraph {
         }
     }
 
-    /// Execute phase: run all pass executors in topological order.
+    /// Encodes passes sequentially in the recorded execution order.
     ///
-    /// # Arguments
+    /// Each pass gets a fresh context with its name, the caller's encoder,
+    /// the compiled resources and constants, and the supplied prepared draw
+    /// data, render resources and pipeline buffers.
     ///
-    /// * `compiled` - The Compile phase output.
-    /// * `encoder` - The command encoder to record GPU commands into.
-    /// * `draw_data` - Per-frame draw data from Batcher.
-    /// * `render_resources` - Renderer-owned resources (pipelines, bind groups).
-    /// * `buffers` - Renderer-owned GPU buffers.
+    /// Success returns `Ok(())` after encoding. The caller keeps the encoder
+    /// for later finishing. Submission and presentation are separate steps.
     ///
-    /// # INV-RG-013 Compliance
+    /// # Errors
     ///
-    /// This method does NOT call queue.submit() or surface.present().
-    /// Those operations belong to the platform layer.
+    /// Returns the first [`PassExecutionError`] and skips later passes.
+    /// Commands already recorded remain in the encoder.
     #[allow(clippy::too_many_arguments)]
     pub fn execute<'a>(
         compiled: &'a CompiledGraph,
@@ -79,13 +62,8 @@ impl RenderGraph {
         render_resources: RenderResources<'a>,
         buffers: PipelineBuffers<'a>,
     ) -> Result<(), PassExecutionError> {
-        // Create PassContext for executors
-        // Note: We need to handle the mutable borrow of encoder carefully
-        // by executing passes sequentially.
-
+        // Reborrow the encoder for one pass at a time.
         for pass in compiled.topology.passes_in_order() {
-            // Create a fresh PassContext for each pass
-            // This is a bit awkward because we need &mut encoder
             let mut ctx = PassContext {
                 pass_name: pass.name,
                 encoder,
