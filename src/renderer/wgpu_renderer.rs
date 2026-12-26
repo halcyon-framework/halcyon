@@ -4461,6 +4461,7 @@ impl WgpuRenderer {
         let p2 = [rect.x + rect.width, rect.y + rect.height];
         let p3 = [rect.x, rect.y + rect.height];
 
+        // Both position lanes use the same quad corners.
         vertices.push(ShapeVertex::new(p0, p0, color, params0, params1, shape_type));
         vertices.push(ShapeVertex::new(p1, p1, color, params0, params1, shape_type));
         vertices.push(ShapeVertex::new(p2, p2, color, params0, params1, shape_type));
@@ -4479,6 +4480,8 @@ impl WgpuRenderer {
         scroll_offset: (f32, f32),
     ) {
         const AA_PAD: f32 = 1.0;
+
+        // Use the scrolled endpoints for both the coverage bounds and shader payload.
         let a = crate::core::math::Point::new(region.start.x - scroll_offset.0, region.start.y - scroll_offset.1);
         let b = crate::core::math::Point::new(region.end.x - scroll_offset.0, region.end.y - scroll_offset.1);
         let half_width = core_width * 0.5;
@@ -4487,6 +4490,8 @@ impl WgpuRenderer {
         let min_y = a.y.min(b.y) - extent;
         let max_x = a.x.max(b.x) + extent;
         let max_y = a.y.max(b.y) + extent;
+
+        // Pack the region's ownership normals and gains with the contour appearance.
         let params0 = [a.x, a.y, b.x, b.y];
         let params1 = [half_width, appearance.halo_radius(), appearance.halo_intensity(), appearance.halo_falloff()];
         let params2 = [
@@ -4502,6 +4507,7 @@ impl WgpuRenderer {
             appearance.front_opacity_boost(),
         ];
         let contour_gains = [region.start_gain, region.end_gain];
+
         let positions = [[min_x, min_y], [max_x, min_y], [max_x, max_y], [min_x, max_y]];
         let base = vertices.len() as u32;
         for position in positions {
@@ -4549,6 +4555,8 @@ impl WgpuRenderer {
                     let extent = half_width + AA_PAD;
                     let color = [color.r, color.g, color.b, color.a];
                     let params1 = [half_width, 0.0, 0.0, 0.0];
+
+                    // Each segment gets its own quad with the antialiasing pad.
                     for segment in points.windows(2) {
                         let a = segment[0];
                         let b = segment[1];
@@ -4562,6 +4570,7 @@ impl WgpuRenderer {
                     }
                 }
                 PrimitiveData::LocalAmbientGlow { rect, bounds, appearance } => {
+                    // Map the lobe centers from UVs into the primitive rectangle.
                     let mut centers = [[0.0; 4]; 2];
                     let mut colors = [[0.0; 4]; 2];
                     let mut rotations = [0.0; 4];
@@ -4577,8 +4586,11 @@ impl WgpuRenderer {
                         rotations[index * 2 + 1] = rotation.y;
                         intensities[index] = lobe.intensity();
                     }
+
                     let first = vertices.len();
                     Self::push_shape_quad(&mut vertices, &mut indices, *bounds, colors[0], centers[0], centers[1], ShapeType::LocalAmbientGlow);
+
+                    // Fill the extension fields on this quad's four vertices.
                     for vertex in &mut vertices[first..] {
                         vertex.params2 = colors[1];
                         vertex.params3 = rotations;
@@ -4614,6 +4626,7 @@ impl WgpuRenderer {
             return;
         }
 
+        // Allocate or grow the vertex and index buffers as a pair.
         let need_realloc = self.shape_vertex_buffer.is_none() || vertex_count > self.shape_vertex_capacity || index_count > self.shape_index_capacity;
 
         if need_realloc {
@@ -4626,7 +4639,6 @@ impl WgpuRenderer {
                 usage:              wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
-
             self.shape_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label:              Some("Shape Index Buffer"),
                 size:               (new_index_capacity as usize * std::mem::size_of::<u32>()) as u64,
@@ -4641,6 +4653,7 @@ impl WgpuRenderer {
         if let Some(vb) = self.shape_vertex_buffer.clone() {
             self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
+
         if let Some(ib) = self.shape_index_buffer.clone() {
             self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
@@ -5747,11 +5760,8 @@ impl WgpuRenderer {
         }
     }
 
-    // ========================================================================
-    // SPEC-R-020 Stage 14: Rounded Clip Uniform Preparation
-    // ========================================================================
+    // Rounded clip slab packing
 
-    /// Append the active target's clips and resolve its dynamic offsets in the shared slab.
     fn prepare_rounded_clips(
         &self,
         frame: &FrameBatches,
@@ -5764,12 +5774,16 @@ impl WgpuRenderer {
         let stride = self.rounded_clip_stride as usize;
         let limit = self.rounded_clip_capacity_limit();
         let mut clip_offsets = HashMap::new();
+
+        // Check the slab bounds and reserve both collections before writing a padded slot.
         let mut append = |clip_offsets: &mut HashMap<u64, u32>, hash, uniform: RoundedClipUniform| {
             let start = clip_data.len();
             let end = start.checked_add(stride).filter(|&end| (end as u64) <= limit).ok_or(OutOfMemory)?;
             let offset = u32::try_from(start).map_err(|_| OutOfMemory)?;
+
             clip_data.try_reserve(stride).map_err(|_| OutOfMemory)?;
             clip_offsets.try_reserve(1).map_err(|_| OutOfMemory)?;
+
             clip_data.resize(end, 0);
             let bytes = bytemuck::bytes_of(&uniform);
             clip_data[start..start + bytes.len()].copy_from_slice(bytes);
@@ -5777,10 +5791,10 @@ impl WgpuRenderer {
             Ok::<_, crate::renderer::RendererSurfaceError>(())
         };
 
-        // Clip hash zero uses this target's fullscreen projection.
+        // Hash zero points to this target's logical fullscreen clip.
         append(&mut clip_offsets, 0, RoundedClipUniform::new([0.0, 0.0, logical_width, logical_height], [0.0, 0.0, 0.0, 0.0], self.rounded_clip_aa_radius))?;
 
-        // Collect unique clips from batches (Rect + Image pipelines use rounded clip UBO)
+        // Collect one entry per clip hash for Rect, Image, and CanonicalOverNeutral.
         for batch in &frame.batches {
             if !matches!(batch.key.pipeline, PipelineId::Rect | PipelineId::Image | PipelineId::CanonicalOverNeutral) {
                 continue;
@@ -5790,13 +5804,16 @@ impl WgpuRenderer {
             if clip_offsets.contains_key(&hash) {
                 continue;
             }
+
             let rect = batch.clip_state.rect;
             let radii = batch.clip_state.rounded.map_or([0.0; 4], |r| [r.tl, r.tr, r.bl, r.br]);
             append(&mut clip_offsets, hash, RoundedClipUniform::new([rect.x, rect.y, rect.width, rect.height], radii, self.rounded_clip_aa_radius))?;
         }
+
         Ok(clip_offsets)
     }
 
+    // Use an exclusive slab end for the u32 byte-offset range.
     fn rounded_clip_capacity_limit(&self) -> u64 {
         self.device.limits().max_buffer_size.min(u64::from(u32::MAX) + 1)
     }
@@ -5804,56 +5821,28 @@ impl WgpuRenderer {
     fn stage_rounded_clips(&mut self, data: &[u8]) {
         let required = data.len() as u64;
         let capacity = self.rounded_clip_buffer.size();
+
         if required > capacity {
             let size = required.max((capacity * 2).min(self.rounded_clip_capacity_limit()));
             self.rounded_clip_buffer = Self::create_rounded_clip_buffer(&self.device, size);
             self.rounded_clip_bind_group = Self::create_rounded_clip_bind_group(&self.device, &self.rounded_clip_layout, &self.rounded_clip_buffer);
+            // Update image bindings to use the replacement clip buffer.
             self.rebind_image_textures();
         }
+
         self.stage_buffer_upload(self.rounded_clip_buffer.clone(), 0, data);
     }
 
-    // ========================================================================
-    // SPEC-R-004: Path Pipeline Uniform Uploads
-    // ========================================================================
+    // Path pipeline uniforms
 
-    /// SPEC-HAL-085: Upload shared Globals to path globals buffer.
-    /// Uses same Globals struct as rect pipeline for consistency.
-    ///
-    /// # Arguments
-    ///
-    /// * `globals_offset` - Byte offset into path globals buffer (for dynamic binding)
-    /// * `logical_width` - Target logical width
-    /// * `logical_height` - Target logical height
-    /// * `physical_width` - Target physical width
-    /// * `physical_height` - Target physical height
-    ///
-    /// SPEC-HAL-081B: Takes per-target offset and dimensions for multi-surface support.
     fn upload_path_globals(&mut self, globals_offset: u32, logical_width: f32, logical_height: f32, physical_width: f32, physical_height: f32) {
         let globals = Globals::new(logical_width, logical_height, physical_width, physical_height, self.gpu_rounded_clips_enabled);
-        // Pad to GLOBALS_UNIFORM_ALIGNMENT bytes (same as rect globals)
+        // Pad the shared record for the target's dynamic uniform slot.
         let mut globals_data = [0u8; GLOBALS_UNIFORM_ALIGNMENT as usize];
         globals_data[..std::mem::size_of::<Globals>()].copy_from_slice(bytemuck::bytes_of(&globals));
         self.stage_buffer_upload(self.path_globals_buffer.clone(), globals_offset as u64, &globals_data);
     }
 
-    /// SPEC-HAL-081B: Upload path clip rects for a specific target to GPU slab buffer.
-    ///
-    /// - Index 0 is always the fullscreen clip (for paths with clip_id=0, i.e., no clipping).
-    /// - Indices 1..N correspond to path_clips[0..N-1].
-    /// - Writes to the specified offset in the slab buffer.
-    ///
-    /// # Arguments
-    ///
-    /// * `slot_offset` - Byte offset into the slab buffer for this target
-    /// * `path_clips` - Clip rects from the draw plan
-    /// * `physical_width` - Target physical width for fullscreen clip
-    /// * `physical_height` - Target physical height for fullscreen clip
-    /// * `scale_factor` - Scale factor for logical→physical conversion
-    ///
-    /// # Panics
-    ///
-    /// Debug assertion if total clips exceed PATH_CLIPS_SLOT_SIZE capacity.
     fn upload_path_clips_at_offset(
         &mut self,
         slot_offset: u64,
@@ -5862,11 +5851,11 @@ impl WgpuRenderer {
         physical_height: f32,
         scale_factor: f32,
     ) {
-        // Total clips = 1 (fullscreen) + path_clips.len()
         let total_clips = 1 + path_clips.len();
         #[cfg(debug_assertions)]
         let total_bytes = total_clips * std::mem::size_of::<ClipRectUniform>();
 
+        // The debug check uses the runtime slot stride, including the fullscreen entry.
         #[cfg(debug_assertions)]
         debug_assert!(
             total_bytes as u64 <= self.path_clips_slot_stride,
@@ -5876,18 +5865,15 @@ impl WgpuRenderer {
             self.path_clips_slot_stride
         );
 
-        // Build clip data: index 0 = fullscreen, then path_clips
         let mut clip_data: Vec<ClipRectUniform> = Vec::with_capacity(total_clips);
 
-        // Index 0: Fullscreen clip (no clipping)
-        // INV-SCISSOR-001: Use per-target dimensions
+        // INV-SCISSOR-001: Clip ID zero uses this target's physical extent.
         clip_data.push(ClipRectUniform {
             min: [0.0, 0.0],
             max: [physical_width, physical_height],
         });
 
-        // Indices 1..N: Actual clip rects from frame
-        // Convert from logical coordinates to physical coordinates
+        // Nonzero IDs follow plan order. Scale logical corners to physical pixels.
         for clip_rect in path_clips {
             clip_data.push(ClipRectUniform {
                 min: [clip_rect.x * scale_factor, clip_rect.y * scale_factor],
@@ -5895,20 +5881,10 @@ impl WgpuRenderer {
             });
         }
 
-        // Upload to GPU at the specified offset
         self.stage_buffer_upload(self.path_clips_buffer.clone(), slot_offset, bytemuck::cast_slice(&clip_data));
     }
 
-    /// SPEC-R-004 Stage 12: Build path batch from frame's path draws.
-    ///
-    /// Iterates over all PathDraw entries in the frame and flattens them into
-    /// the path renderer's owned batch (vertices, indices, instances).
-    ///
-    /// Each PathDraw produces:
-    /// - N vertices (from mesh.vertices)
-    /// - M indices (from mesh.indices, rebased by vertex offset)
-    /// - 1 instance (color, transform, clip_id, stroke_flag)
-    /// - 1 draw command (for correct per-path rendering)
+    // Rebuild the path renderer's batch in frame order, with one command per drawable path.
     fn build_path_batch_from_frame(&mut self, frame: &FrameBatches) {
         use crate::renderer::pipelines::path_pipeline::PathDrawCommand;
 
@@ -5924,27 +5900,23 @@ impl WgpuRenderer {
         let mut instance_id: u32 = 0;
 
         for path_draw in &frame.paths {
-            // Skip empty meshes
             if !path_draw.is_drawable() {
                 continue;
             }
 
             let path_index_count = path_draw.mesh.indices.len() as u32;
 
-            // 1) Push vertices
             for v in &path_draw.mesh.vertices {
                 batch.vertices.push(PathVertex { position: *v });
             }
 
-            // 2) Push indices (rebased by current vertex offset)
+            // Rebase mesh-local indices into the shared vertex stream.
             for &idx in &path_draw.mesh.indices {
                 batch.indices.push(idx + vertex_offset);
             }
 
-            // 3) Push instance (Stage 20: use to_instance() for clean CPU→GPU packaging)
+            // The command pairs the appended index range with its instance.
             batch.instances.push(path_draw.to_instance());
-
-            // 4) Push draw command for per-path rendering (fixes hover bleed bug)
             batch.draw_commands.push(PathDrawCommand {
                 start_index: index_offset,
                 index_count: path_index_count,
@@ -7386,9 +7358,7 @@ impl WgpuRenderer {
         )))
     }
 
-    /// SPEC-HAL-163: Build vertex/index buffers from a surface's primitives.
-    ///
-    /// INV-SCENE-001: Each surface's primitives are processed independently.
+    // INV-SCENE-001: Extract rectangle geometry from one surface at a time.
     fn build_buffers_from_surface_primitives(&self, primitives: &[crate::renderer::batcher::FlatPrimitive], scale_factor: f32) -> (Vec<RectVertex>, Vec<u16>) {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
@@ -7405,16 +7375,13 @@ impl WgpuRenderer {
                     border_width,
                     radius: _,
                 } => {
+                    // This path uses a plain fill and ignores border radius.
                     self.add_rect(rect, fill_color, &mut vertices, &mut indices);
+
                     let bw = *border_width;
                     if bw > 0.0 {
-                        // SPEC-HAL-266: Quantize stroke geometry to the device-pixel
-                        // grid. Snap each outer edge to a whole device pixel and round
-                        // the stroke thickness to a whole number of device pixels (>= 1).
-                        // Without this, a `bw`-logical edge scales to `bw * scale_factor`
-                        // device px at a fractional origin and rasterizes as 1px or 2px
-                        // depending on sub-pixel phase, producing uneven top/bottom
-                        // borders that drift with scroll at fractional DPI.
+                        // SPEC-HAL-266: Snap the outer edges and round the stroke to at least
+                        // one physical pixel, then use logical coordinates for the four strips.
                         let sf = scale_factor;
                         let x0 = snap_to_physical(rect.x, sf);
                         let y0 = snap_to_physical(rect.y, sf);
@@ -7423,6 +7390,7 @@ impl WgpuRenderer {
                         let bw = ((bw * sf).round().max(1.0)) / sf;
                         let w = x1 - x0;
                         let h = y1 - y0;
+
                         let top = RectF::new(x0, y0, w, bw);
                         self.add_rect(&top, border_color, &mut vertices, &mut indices);
                         let bottom = RectF::new(x0, y1 - bw, w, bw);
@@ -7434,6 +7402,7 @@ impl WgpuRenderer {
                     }
                 }
                 PrimitiveData::RoundedRect { rect, color, .. } => {
+                    // Emit a plain rectangle for the rounded-rect fallback.
                     self.add_rect(rect, color, &mut vertices, &mut indices);
                 }
                 PrimitiveData::Text { .. } => {}
@@ -7457,10 +7426,7 @@ impl WgpuRenderer {
         (vertices, indices)
     }
 
-    /// SPEC-HAL-163: Build text quads from a surface's primitives.
-    ///
-    /// INV-SCENE-001: Each surface's primitives are processed independently.
-    /// INV-SIZE-001: Takes scale_factor parameter for per-target rendering.
+    // Consume this surface's frozen text demand and group the quads by run.
     fn build_text_quads_from_surface_primitives(
         &self,
         primitives: &[crate::renderer::batcher::FlatPrimitive],
@@ -7470,8 +7436,10 @@ impl WgpuRenderer {
         if let Some(failure) = demand.failure {
             return Err(failure);
         }
+
         let mut text_quads = Vec::new();
         let mut draw_commands = Vec::new();
+
         for run in &demand.runs {
             let prim = &primitives[run.primitive_index];
             let PrimitiveData::Text {
@@ -7480,6 +7448,7 @@ impl WgpuRenderer {
             else {
                 unreachable!("text demand is indexed into its frozen surface");
             };
+
             let quad_start = text_quads.len() as u32;
             let current_clip = (!prim.clip_state.is_none()).then_some(prim.clip_state.rect);
             for bg in backgrounds {
@@ -7489,7 +7458,8 @@ impl WgpuRenderer {
                     current_clip,
                 ));
             }
-            // HAL360 §7: geometry only, in the original contiguous text command.
+
+            // HAL360 §7: Marker geometry follows the backgrounds in the run's command.
             for &interval in &run.markers {
                 let rects = crate::renderer::text_realization::missing_cluster_rects([position.x, position.y], interval, run.metrics, scale_factor).ok_or(
                     TextRealizationFailure {
@@ -7504,6 +7474,8 @@ impl WgpuRenderer {
                     }
                 }
             }
+
+            // Convert the run origin to physical coordinates and floor only X.
             let quad_params = GlyphToQuadParams {
                 origin_phys_x: (position.x * scale_factor).floor(),
                 origin_phys_y: position.y * scale_factor,
@@ -7511,11 +7483,14 @@ impl WgpuRenderer {
                 scale_factor,
                 color: *color,
             };
+
             for (glyph_index, (glyph, key)) in run.glyph_run.glyphs.iter().zip(&run.keys).enumerate() {
                 let ink = run.ink.get(glyph_index).copied().flatten();
                 if run.suppressed.get(glyph_index) == Some(&true) {
                     continue;
                 }
+
+                // A no-ink glyph with an explicit ink override is a realization failure.
                 if demand.no_ink.contains(key) {
                     if ink.is_some() {
                         return Err(TextRealizationFailure {
@@ -7526,6 +7501,7 @@ impl WgpuRenderer {
                     }
                     continue;
                 }
+
                 let failure = TextRealizationFailure {
                     primitive_index: run.primitive_index,
                     glyph_index:     Some(glyph_index),
@@ -7533,9 +7509,11 @@ impl WgpuRenderer {
                 };
                 let entry = self.glyph_atlas.get(key).ok_or(failure)?;
                 let quad = build_quad_from_glyph(glyph, &entry, &quad_params).ok_or(failure)?;
+
                 let mut rect = RectF::new(quad.x, quad.y, quad.width, quad.height);
                 let mut foreground = *color;
                 if let Some(ink) = ink {
+                    // Convert the same run origin back to logical space for ink placement.
                     let origin = crate::core::math::Point::new(quad_params.origin_phys_x / scale_factor, quad_params.origin_phys_y / scale_factor);
                     rect = ink.project(rect, origin).ok_or(TextRealizationFailure {
                         primitive_index: run.primitive_index,
@@ -7544,6 +7522,7 @@ impl WgpuRenderer {
                     })?;
                     foreground = ink.color.into();
                 }
+
                 text_quads.push(TextQuad {
                     pos:          rect,
                     uv:           entry.uv_rect,
@@ -7552,6 +7531,7 @@ impl WgpuRenderer {
                     downsample_u: quad.downsample_u,
                 });
             }
+
             let quad_count = text_quads.len() as u32 - quad_start;
             if quad_count > 0 {
                 draw_commands.push(SurfaceDrawCommand::Text {
@@ -7562,6 +7542,7 @@ impl WgpuRenderer {
                 });
             }
         }
+
         Ok((text_quads, draw_commands))
     }
 
