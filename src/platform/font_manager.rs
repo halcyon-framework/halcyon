@@ -389,17 +389,20 @@ impl CoverageMap {
     }
 }
 
-/// Logical grouping of font faces under a family name (SPEC-051 §4.2).
+/// An ordered group of [`FontAsset`] values under a family name.
+///
+/// Grouping assets leaves loading and registration to [`FontManager`].
 #[derive(Debug, Clone)]
 pub struct FontCollection {
-    /// Family name
+    /// Family name used to label the collection.
     pub family: String,
-    /// Faces in this collection
-    pub faces:  Vec<FontAsset>,
+
+    /// Assets in insertion order, including duplicates.
+    pub faces: Vec<FontAsset>,
 }
 
 impl FontCollection {
-    /// Create a new empty collection.
+    /// Convert `family` to an owned string and start with no faces.
     pub fn new(family: impl Into<String>) -> Self {
         Self {
             family: family.into(),
@@ -407,23 +410,29 @@ impl FontCollection {
         }
     }
 
-    /// Add a face to the collection.
+    /// Append `face` without checking its family name or removing duplicates.
     pub fn add_face(&mut self, face: FontAsset) {
         self.faces.push(face);
     }
 }
 
-/// Raw font resource (source-agnostic).
+/// Raw font bytes with family and style information supplied by the caller.
+///
+/// Constructing an asset leaves the bytes unparsed and the metadata unchecked.
+/// Cloning it copies the family name and shares the byte buffer through `Arc`.
 #[derive(Debug, Clone)]
 pub struct FontAsset {
-    /// Font family name (e.g., "Inter", "Noto Sans")
+    /// Family name under which the font manager will index the face on registration.
     pub family_name: String,
-    /// Font weight
-    pub weight:      FontWeight,
-    /// Whether the font is italic
-    pub italic:      bool,
-    /// Raw font file data (TTF/OTF)
-    pub data:        Arc<Vec<u8>>,
+
+    /// Declared weight of the face.
+    pub weight: FontWeight,
+
+    /// Whether the caller describes the face as italic.
+    pub italic: bool,
+
+    /// Shared contents of the font file, independent of how the bytes were obtained.
+    pub data: Arc<Vec<u8>>,
 }
 
 /// Platform-specific font handle for rasterization.
@@ -465,32 +474,46 @@ impl std::fmt::Debug for PlatformFontHandle {
     }
 }
 
-/// Fully constructed font with shaper and platform state (SPEC-051 §4.3).
+/// A font face with its metadata, shared bytes, shaper and platform state.
 ///
-/// This is the ONLY object backend code ever interacts with.
-/// Guarantees: same bytes for shaping (rustybuzz) and rasterization (backend).
+/// [`FontManager::register_font_asset`] parses face index `0` and passes clones
+/// of the same byte buffer's `Arc` to the shaper and platform handle constructors.
+/// Assembling these fields directly neither checks their consistency nor
+/// registers the face.
 #[derive(Debug)]
 pub struct LoadedFontFace {
-    /// Stable font identifier (hash of family, weight, italic, SHA-256 of data)
-    pub font_id:         u64,
-    /// Font family name
-    pub family_name:     String,
-    /// PostScript name from the font
+    /// Registration derives this ID from the family and PostScript names, numeric
+    /// weight, italic flag and SHA-256 digest of the complete font data.
+    pub font_id: u64,
+
+    /// Family name supplied by the asset and used for family lookup.
+    pub family_name: String,
+
+    /// First PostScript name the parser can convert to a string, or the asset's
+    /// family name if none can be read.
     pub postscript_name: String,
-    /// Font weight
-    pub weight:          FontWeight,
-    /// Whether the font is italic
-    pub italic:          bool,
-    /// Raw font data (shared with shaper)
-    pub data:            Arc<Vec<u8>>,
-    /// Font design units per em
-    pub units_per_em:    u16,
-    /// Unified text shaper (rustybuzz)
-    pub shaper:          Arc<TextShaper>,
-    /// Platform-specific handle for rasterization
+
+    /// Weight declared by the asset.
+    pub weight: FontWeight,
+
+    /// Italic flag declared by the asset.
+    pub italic: bool,
+
+    /// Shared font bytes used for shaping and direct glyph queries.
+    pub data: Arc<Vec<u8>>,
+
+    /// Number of design units per em read from the face.
+    pub units_per_em: u16,
+
+    /// Shared text shaper created from the font bytes and units per em.
+    pub shaper: Arc<TextShaper>,
+
+    /// Platform-specific rasterization state. The current macOS and Linux
+    /// variants hold no native font object.
     pub platform_handle: PlatformFontHandle,
-    /// Unicode coverage map for fallback resolution (SPEC-049)
-    pub coverage_map:    CoverageMap,
+
+    /// Unicode coverage computed from the font bytes at registration for fallback lookups.
+    pub coverage_map: CoverageMap,
 }
 
 /// Face metadata for matching and fallback decisions.
@@ -541,9 +564,10 @@ impl ResolvedFontFace {
 }
 
 impl LoadedFontFace {
-    /// Check if this face supports a specific codepoint.
+    /// Return whether `ttf-parser` finds a glyph for `codepoint` in face index `0`.
     ///
-    /// Uses ttf-parser to query the CMAP table.
+    /// Each call parses the stored bytes and returns `false` if parsing fails.
+    /// The lookup bypasses the coverage map and the shaper.
     pub fn supports(&self, codepoint: char) -> bool {
         if let Ok(face) = ttf_parser::Face::parse(&self.data, 0) {
             face.glyph_index(codepoint).is_some()
@@ -552,7 +576,11 @@ impl LoadedFontFace {
         }
     }
 
-    /// Get glyph ID for a codepoint, if supported.
+    /// Parse face index `0` from the stored bytes on each call and return the
+    /// glyph ID for `codepoint` as a `u16`.
+    ///
+    /// Returns `None` if parsing fails or the parser finds no glyph. The query
+    /// uses no cache, platform lookup or fallback font.
     pub fn glyph_index(&self, codepoint: char) -> Option<u16> {
         if let Ok(face) = ttf_parser::Face::parse(&self.data, 0) {
             face.glyph_index(codepoint).map(|g| g.0)
