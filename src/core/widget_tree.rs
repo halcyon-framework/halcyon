@@ -3985,8 +3985,13 @@ impl WidgetTree {
     // SPEC-HAL-026: Dirty Flag Layout Invalidation
     // ========================================================================
 
-    /// Mark a node as needing layout, propagating dirty flag up to ancestors
-    /// SPEC-HAL-026 Rule 4: Upward propagation stops at already-dirty ancestor or root
+    /// Mark a node for layout and invalidate its retained paint.
+    ///
+    /// Records a geometry origin and invalidates paint before propagating layout
+    /// dirtiness upward (HAL-026). The target and each visited ancestor have their
+    /// cached natural control-part measurements cleared before the dirty-layout
+    /// check. The layout walk stops at a missing node, an already layout-dirty
+    /// node or the end of the parent chain.
     pub fn mark_layout_dirty(&mut self, node_id: NodeId) {
         self.record_geometry_origin(node_id);
         // HAL_AUDIT_INVALIDATION: Track invalidation calls
@@ -3994,7 +3999,7 @@ impl WidgetTree {
 
         self.mark_paint_dirty(node_id);
 
-        // Get the node and mark it dirty, capturing parent for propagation
+        // Clear the target's measurements even when its layout is already dirty.
         let parent_id = match self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             None => return,
             Some(node) => {
@@ -4002,15 +4007,17 @@ impl WidgetTree {
                     cache.natural = None;
                     cache.ordinary_natural = None;
                 }
+
                 if node.dirty_layout {
                     return;
                 }
+
                 node.dirty_layout = true;
                 node.parent
             }
         };
 
-        // Propagate upwards until we hit an already-dirty ancestor or root
+        // Apply the same cache and layout checks to each ancestor reached.
         let mut current = parent_id;
         while let Some(parent_node_id) = current {
             let next_parent = match self.nodes.get_mut(parent_node_id.0).and_then(|n| n.as_mut()) {
@@ -4020,9 +4027,11 @@ impl WidgetTree {
                         cache.natural = None;
                         cache.ordinary_natural = None;
                     }
+
                     if parent.dirty_layout {
                         break;
                     }
+
                     parent.dirty_layout = true;
                     parent.parent
                 }
@@ -4031,11 +4040,6 @@ impl WidgetTree {
         }
     }
 
-    /// SPEC-HAL-354: Invalidate only this widget's paint output.
-    ///
-    /// The widget's local fragment is dirty and ancestor compositions are dirty
-    /// so retained traversal can reach it. Layout and sibling fragments remain
-    /// valid.
     pub(crate) fn set_modal_composition(&mut self, declaration: Option<crate::core::app::ModalCompositionDeclaration>, host: NodeId) {
         if self.modal_composition.get(&host) != declaration.as_ref() {
             if let Some(declaration) = declaration {
@@ -4077,7 +4081,14 @@ impl WidgetTree {
         self.modal_composition.values().find_map(|declaration| declaration.direct_band(self, owner))
     }
 
+    /// Invalidate a node's local paint fragment so retained traversal can reach it (HAL-354).
+    ///
+    /// Marks the target's paint and composition dirty, preserving any existing layout
+    /// dirtiness. Local paint invalidation is limited to the target. Ancestors receive
+    /// composition dirtiness until the walk reaches a missing or already composition-dirty
+    /// ancestor or the end of the parent chain. A missing target ends the call.
     pub fn mark_paint_dirty(&mut self, node_id: NodeId) {
+        // Classify the local invalidation using the target's current layout state.
         let parent_id = match self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             None => return,
             Some(node) => {
@@ -4088,6 +4099,7 @@ impl WidgetTree {
             }
         };
 
+        // Mark ancestor compositions so they can traverse to the dirty fragment.
         let mut current = parent_id;
         while let Some(parent_node_id) = current {
             current = match self.nodes.get_mut(parent_node_id.0).and_then(|n| n.as_mut()) {
@@ -4112,10 +4124,14 @@ impl WidgetTree {
         }
     }
 
-    /// Mark a node and all descendants as needing layout (downward only)
-    /// SPEC-HAL-026: Used for window resize / global invalidation
+    /// Mark a subtree for layout and paint.
+    ///
+    /// First invalidates the subtree root through [`Self::mark_layout_dirty`],
+    /// including its upward propagation. Then marks layout, paint and composition
+    /// dirty on the root and its linked descendants.
     pub fn mark_subtree_dirty(&mut self, node_id: NodeId) {
         self.mark_layout_dirty(node_id);
+
         let mut stack = vec![node_id];
 
         while let Some(id) = stack.pop() {
@@ -4125,11 +4141,10 @@ impl WidgetTree {
                 node.dirty_composition = true;
                 node.dirty_flags = WidgetDirty::LayoutAndPaint;
 
-                // Queue children for processing
+                // Follow the child list for the downward pass.
                 let mut child_id = node.first_child;
                 while let Some(cid) = child_id {
                     stack.push(cid);
-                    // Get next sibling
                     child_id = self.nodes.get(cid.0).and_then(|n| n.as_ref()).and_then(|n| n.next_sibling);
                 }
             }
