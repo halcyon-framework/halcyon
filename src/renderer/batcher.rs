@@ -33,15 +33,12 @@
 //! - Visual layering across different batch keys requires a strictly higher z-layer
 //!   under SPEC-PM-007; insertion order is not cross-batch layering authority
 //!
-//! ## SPEC-R-004 Stage 18: Path Instance Deterministic Ordering
+//! ## Path draw ordering (SPEC-R-004)
 //!
-//! Path instances follow a canonical sort key for deterministic GPU submission:
-//! `(z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)`
-//!
-//! This ensures:
-//! - Independent of scene graph traversal order
-//! - Independent of HashMap iteration order
-//! - Stable across multiple runs with identical input
+//! The batcher sorts path draws by [`PathSortKey`], starting with effective
+//! paint order. Equal values are compared by scalar Z, relative sort bias,
+//! clip index, fill or stroke classification, debug ordinal, and finally
+//! insertion order.
 
 use crate::{
     compositor::{SceneKey, SurfaceId},
@@ -63,49 +60,42 @@ use std::{
     sync::Arc,
 };
 
-// ============================================================================
-// SPEC-R-004 Stage 18: Path Sort Key for Deterministic Ordering
-// ============================================================================
-
-/// SPEC-R-004 Stage 18: Canonical sort key for path instances.
+/// Ordering key used by the batcher to sort path draws (SPEC-R-004).
 ///
-/// Defines the deterministic ordering for all PathDraw entries before GPU submission.
-/// Sort order: `(z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)`
-///
-/// ## Ordering Guarantees
-///
-/// - z_index: Primary ordering by depth layer
-/// - clip_id: Secondary grouping by clip region
-/// - stroke_flag: Fill (0) before stroke (1) when z/clip match
-/// - debug_mode: None (0) < Vertices (1) < Edges (2) < Triangles (3)
-/// - insertion_order: Stable tiebreaker preserving original emission order
-///
-/// ## Invariants
-///
-/// - Two PathDraw with identical (z, clip, stroke, debug) are ordered by insertion
-/// - Debug overlays use z = u32::MAX - 1, ensuring they render after normal paths
-/// - No ordering is influenced by pointer addresses, hash-maps, or floating-point
+/// The derived comparison is ascending and lexicographic in field declaration
+/// order: `effective_order`, `z_index`, `sort_bias`, `clip_id`, `stroke_flag`,
+/// `debug_mode`, and `insertion_order`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PathSortKey {
+    /// First comparison, combining the draw's modal band, control-subtree path,
+    /// and scalar Z index.
     pub effective_order: EffectivePaintOrder,
-    /// Z-index: primary draw order
-    pub z_index:         u32,
-    /// INV-PATH-ORDER-STABILITY: Sort bias for stable ordering independent of presence.
-    /// This comes before clip_id to ensure primitive type ordering is preserved
-    /// even when optional primitives (caret) are absent.
-    pub sort_bias:       u32,
-    /// Clip buffer index: secondary grouping
-    pub clip_id:         u32,
-    /// Stroke flag: 0 = fill, 1 = stroke
-    pub stroke_flag:     u32,
-    /// Debug mode as ordinal: 0 = None, 1 = Vertices, 2 = Edges, 3 = Triangles
-    pub debug_mode:      u32,
-    /// Insertion order: stable tiebreaker
+
+    /// Scalar Z index of the draw, compared after effective paint order.
+    pub z_index: u32,
+
+    /// Relative path bias when effective paint order and scalar Z are equal.
+    /// It is compared before the clip index and draw state.
+    pub sort_bias: u32,
+
+    /// Prepared clip-buffer index used to group draws with equal order and bias.
+    pub clip_id: u32,
+
+    /// Geometry classification with `0` for fill and `1` for stroke.
+    pub stroke_flag: u32,
+
+    /// Debug ordinal compared after the fill or stroke flag.
+    pub debug_mode: u32,
+
+    /// Draw's insertion order, used as the final tiebreaker.
     pub insertion_order: u32,
 }
 
 impl PathSortKey {
-    /// Create a sort key from a PathDraw.
+    /// Derives the effective paint order and copies sort metadata from `path`.
+    ///
+    /// The debug projection maps `None` and `Some(PathDebugMode::None)` to `0`,
+    /// `Vertices` to `1`, `Edges` to `2`, and `Triangles` to `3`.
     pub fn from_path_draw(path: &PathDraw) -> Self {
         Self {
             effective_order: path.effective_order(),
@@ -130,20 +120,19 @@ impl PathSortKey {
     }
 }
 
-// ============================================================================
-// INV-PATH-ORDER-STABILITY: Sort Bias Constants
-// ============================================================================
-// These constants define stable ordering slots for PATH primitives.
-// Presence/absence of optional primitives (caret, selection) must not
-// change the relative order of other primitives within the same z_index.
+// INV-PATH-ORDER-STABILITY keeps bias values fixed for these path roles.
+// Biases compare after effective paint order and Z, before clip and draw state.
 
-/// Sort bias for background fills (solid color backgrounds).
+/// Relative path bias for background fills.
 pub const PATH_SORT_BIAS_BACKGROUND: u32 = 0;
-/// Sort bias for border primitives (ring shapes).
+
+/// Relative path bias for borders.
 pub const PATH_SORT_BIAS_BORDER: u32 = 100;
-/// Sort bias for scrollbar primitives.
+
+/// Relative path bias for scrollbars.
 pub const PATH_SORT_BIAS_SCROLLBAR: u32 = 200;
-/// Sort bias for caret and selection primitives.
+
+/// Relative path bias for caret and selection paths.
 pub const PATH_SORT_BIAS_CARET: u32 = 300;
 
 // ============================================================================
