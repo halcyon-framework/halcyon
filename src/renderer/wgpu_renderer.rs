@@ -3233,10 +3233,12 @@ impl WgpuRenderer {
         self.frame_counter
     }
 
-    /// SPEC-HAL-084 / INV-RG-013: Submit a rendered output and present it.
+    /// Consumes one ordinary render output for submission and presentation.
     ///
-    /// Submits the command buffer to the GPU queue and presents the surface texture.
-    /// This replaces direct queue access — the renderer owns all GPU handle interactions.
+    /// After validating command custody and queue association, submits the
+    /// original command and requests presentation of its surface texture.
+    /// The renderer logs a refusal. [`Self::advance_frame`] handles frame
+    /// bookkeeping separately.
     pub fn submit_and_present(&self, output: MultiTargetRenderOutput) {
         if let Err(error) = self.submit_and_present_with_sdf_custody(output, Vec::new()) {
             tracing::error!(?error, "HAL385 output submission refused");
@@ -6133,29 +6135,33 @@ impl WgpuRenderer {
         self.multi_targets.contains(surface_id)
     }
 
-    /// SPEC-HAL-081B: Compile draw plan for rendering.
+    /// Prepares a CPU draw plan for multi-target rendering.
     ///
-    /// Acquires textures from all registered render targets that appear in the
-    /// compositor snapshot. One window is simply N=1 targets.
+    /// A new Compile supersedes the renderer's prior current or suspended
+    /// preparation. Compile prepares resources and uploads for each surface.
+    /// Ordinary presentation texture acquisition happens in
+    /// [`Self::render_multi`].
     ///
-    /// # Arguments
+    /// [`RendererCompileOutcome`](crate::renderer::RendererCompileOutcome)
+    /// represents the three preparation outcomes.
     ///
-    /// * `draw_plan` - The draw plan with MultiSurfaceContract snapshot
+    /// - `Ready` carries a compiled plan for encoding.
+    /// - `NoTargets` means Compile produced no target plan.
+    /// - `Pending` carries the identity while the renderer retains the
+    ///   suspended plan. Use
+    ///   [`on_completed`](crate::renderer::RendererPreparationIdentity::on_completed)
+    ///   to register a wake, then [`Self::resume_compile`] to revalidate it or
+    ///   [`Self::cancel_pending_preparation`] to discard it.
     ///
-    /// # Returns
+    /// # Errors
     ///
-    /// * `Ok(Some(plan))` - Successfully compiled, ready for render_multi()
-    /// * `Ok(None)` - Skipped (unfocused or surface error)
-    /// * `Err(e)` - Fatal surface error (out of memory)
+    /// Returns [`RendererCompileError`](crate::renderer::RendererCompileError)
+    /// for typed preparation or resource qualification failures.
     ///
     /// # Panics
     ///
-    /// * In debug builds, panics if a SurfaceId from the snapshot has no registered render target
-    ///
-    /// # SPEC-HAL-163: Surface-Scoped Scene Partitioning
-    ///
-    /// Each surface's scene is compiled independently (INV-SCENE-004: Renderer never sees a mixed scene).
-    /// Per-surface data is stored in `MultiTargetDrawPlan.surface_data`.
+    /// Debug builds assert target registration and positive logical sizes,
+    /// physical sizes and scales.
     pub fn compile_multi(
         &mut self,
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
@@ -7787,21 +7793,22 @@ impl WgpuRenderer {
         self.frosted_glass.state_counts()
     }
 
-    /// SPEC-HAL-081B: Render multi-target draw plan.
+    /// Consumes a compiled plan and encodes ordinary outputs in compiled target order.
     ///
-    /// Produces one command buffer per render target. The caller must submit
-    /// each command buffer and present each surface.
+    /// Uses the renderer's current preparation for the frame. A stale
+    /// or foreign plan, or one carrying loading-presence uses (SPEC-HAL-381),
+    /// is refused with a log entry and an empty vector.
     ///
-    /// # Arguments
+    /// Incomplete text realization skips a target before texture acquisition.
+    /// An acquisition failure from the native surface or an encoder that
+    /// produces no output also omits that target. Pass returned outputs to
+    /// [`Self::submit_and_present`] or discard them with
+    /// [`MultiTargetRenderOutput::cancel_unsubmitted`].
     ///
-    /// * `compiled` - The MultiTargetDrawPlan from compile_multi()
+    /// # Panics
     ///
-    /// # Returns
-    ///
-    /// A vector of MultiTargetRenderOutput, one per target in z-order.
-    /// A macOS target may be absent from the outputs while its window is
-    /// occluded, including before the initial native visibility notification.
-    /// Request the next ordinary redraw on `WindowEvent::Occluded(false)`.
+    /// Panics if the target registry rejects acquisition. Debug builds
+    /// also assert the frame epoch and single consumption.
     pub fn render_multi(
         &mut self,
         compiled: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
@@ -7812,6 +7819,7 @@ impl WgpuRenderer {
             tracing::error!("HAL381 output requires canonical frame custody");
             return Vec::new();
         }
+
         self.render_multi_owned(compiled, Self::encode_compiled_target)
     }
 
@@ -7963,7 +7971,11 @@ impl WgpuRenderer {
         self.frosted_glass.begin_preparation();
     }
 
-    /// Cancel only the named suspended preparation, never another caller's work.
+    /// Cancels suspended Compile work matching the supplied identity.
+    ///
+    /// Returns `true` after invalidating the matching preparation, or `false`
+    /// if there is no match. A callback still stored for the preparation is
+    /// discarded. A callback already taken for invocation can still run.
     pub fn cancel_pending_preparation(&mut self, identity: &crate::renderer::RendererPreparationIdentity) -> bool {
         if self.suspended_compile.is_some() && self.preparation_gate.as_ref() == Some(identity) {
             self.invalidate_compile_preparation();
@@ -8065,8 +8077,18 @@ impl WgpuRenderer {
         }
     }
 
-    /// Resume the exact public Compile preparation without compiling or opening
-    /// another allocation scope. Stale identities never expose an executable.
+    /// Revalidates the suspended preparation named by the supplied identity.
+    ///
+    /// Returns `Pending` with the same shared identity while resource scopes
+    /// are unsettled, or `Ready` with the retained multi-target plan once it
+    /// qualifies. This resumes the existing work and allocation scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Compile error when identity, target state or resource
+    /// qualification fails revalidation. A settled preparation for a different
+    /// Compile family is restored and returns `RendererSurfaceError::Outdated`
+    /// as a Compile error.
     pub fn resume_compile(
         &mut self,
         identity: &crate::renderer::RendererPreparationIdentity,
