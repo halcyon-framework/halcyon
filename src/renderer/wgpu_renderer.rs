@@ -1946,10 +1946,7 @@ impl WgpuRenderer {
         Ok((renderer, features, format))
     }
 
-    /// Shared initialization core: creates all pipelines, buffers, bind groups, and subsystems.
-    ///
-    /// Both `new()` and `new_headless()` delegate here after adapter/device creation.
-    /// No surface or window state is touched — only GPU pipeline and subsystem setup.
+    // Initialize device-backed renderer state with an empty target registry.
     fn init_core(
         instance: wgpu::Instance,
         adapter: &wgpu::Adapter,
@@ -1963,9 +1960,7 @@ impl WgpuRenderer {
     ) -> Self {
         let (rect_pipeline, rect_globals_layout, rect_rounded_clip_layout) = Self::create_rect_pipeline(&device, surface_format);
 
-        // SPEC-HAL-085: Create shared globals buffer (used by all pipelines)
-        // SPEC-HAL-081B: Initial capacity of 1 slot (one window), grows dynamically
-        // Each target gets its own aligned slot for dynamic offset binding
+        // Start with one aligned Globals slot for target offsets (SPEC-HAL-081B).
         const INITIAL_GLOBALS_SLAB_CAPACITY: usize = 1;
         let rect_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Globals Buffer (Multi-Target Slab)"),
@@ -1974,7 +1969,7 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        // SPEC-HAL-081B: Bind only one uniform-sized window for dynamic offset
+        // The bind group exposes one Globals record within the slab.
         let rect_globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("Rect Globals Bind Group"),
             layout:  &rect_globals_layout,
@@ -1988,21 +1983,19 @@ impl WgpuRenderer {
             }],
         });
 
+        // Round the clip stride up to the device's uniform offset alignment.
         let rounded_clip_stride =
             (std::mem::size_of::<RoundedClipUniform>() as u64).next_multiple_of(u64::from(device.limits().min_uniform_buffer_offset_alignment));
         let rounded_clip_buffer = Self::create_rounded_clip_buffer(&device, INITIAL_ROUNDED_CLIP_SLOTS * rounded_clip_stride);
         let rounded_clip_bind_group = Self::create_rounded_clip_bind_group(&device, &rect_rounded_clip_layout, &rounded_clip_buffer);
 
-        // SPEC-HAL-040: Initialize arena and epoch early so GlyphAtlas can register its texture
+        // Register the initial atlas texture in the arena at epoch zero (SPEC-HAL-040).
         let mut gpu_arena = GpuResourceArena::new();
         let frame_epoch = FrameEpoch::zero();
-
-        // SPEC-HAL-029: Create glyph atlas and text pipeline
-        // SPEC-HAL-040 Stage 5: Pass arena/epoch for texture registration
         let glyph_atlas = GlyphAtlas::new(&device, 1024, 1024, &mut gpu_arena, frame_epoch);
-        // SPEC-HAL-040 Stage 7: Capture texture ID before moving glyph_atlas
         let initial_atlas_texture_id = glyph_atlas.texture_id;
-        // SPEC-HAL-085A: Text pipeline uses shared globals layout
+
+        // Text uses the rect Globals layout and a separate resource bind group (SPEC-HAL-085A).
         let text_pipeline = create_text_pipeline(&device, surface_format, &rect_globals_layout);
 
         // Grayscale contrast uses the existing center lane, default 1.75.
@@ -2020,8 +2013,7 @@ impl WgpuRenderer {
         });
         let text_bind_group = Self::create_text_bind_group(&device, &text_pipeline.resources_bind_group_layout, &glyph_atlas, &text_globals_buffer);
 
-        // SPEC-HAL-103 Stage 3: Bootstrap text engine with SystemUI (falls back to Inter)
-        // Renderer consumes the engine's identity verbatim - no recomputation
+        // Take the bootstrap catalog, bytes, and font identity from the same engine.
         let bootstrap_engine = crate::platform::font_manager_text_engine::FontManagerTextEngine::new_with_system_ui();
         let font_data = bootstrap_engine.font_data().clone();
         let font_id = bootstrap_engine.font_id();
@@ -2029,12 +2021,10 @@ impl WgpuRenderer {
             .bootstrap_font_manager()
             .expect("complete bootstrap font catalog must be admitted");
 
-        // Create TextShaper from the same font data (rustybuzz)
+        // Shaping and rasterization use the same bytes so their glyph IDs agree.
         let shaper = crate::core::text_shaper::TextShaper::from_data(font_data.clone()).expect("Failed to create shaper from SystemUI/legacy font");
         let shaper = Arc::new(shaper);
 
-        // Create backend from the SAME font data (ensures glyph ID match)
-        // CRITICAL: Glyph IDs are font-specific. Shaper and rasterizer MUST use identical bytes.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let backend = CoreTextBackend::new_from_data(font_data.clone(), font_id).expect("SystemUI bytes must initialize the CoreText rasterizer");
         #[cfg(target_os = "windows")]
@@ -2052,12 +2042,9 @@ impl WgpuRenderer {
             .admit_face_catalog(font_manager.face_catalog())
             .expect("bootstrap catalog must rasterize");
 
-        // SPEC-R-004: Create path renderer and its bind groups
+        // Path rendering keeps separate globals and clip slabs for target offsets.
         let path_renderer = PathRenderer::new(&device, &queue, surface_format);
 
-        // Create globals buffer for path rendering
-        // SPEC-HAL-085: Path pipeline uses same Globals struct as rect pipeline
-        // SPEC-HAL-081B: Multi-target slab buffer (same as rect globals)
         let path_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Path Globals Buffer (Multi-Target Slab)"),
             size:               INITIAL_GLOBALS_SLAB_CAPACITY as u64 * GLOBALS_UNIFORM_ALIGNMENT,
@@ -2065,7 +2052,7 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        // SPEC-HAL-081B: Bind only one uniform-sized window for dynamic offset
+        // Select one Globals record at each target's dynamic offset.
         let path_globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("Path Globals Bind Group"),
             layout:  &path_renderer.pipeline().bind_group_layouts().globals,
@@ -2079,8 +2066,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // SPEC-R-004 Stage 13: Create clips buffer for path rendering with initial capacity
-        // SPEC-HAL-081B: Use slab-style buffer for per-target clips with dynamic offsets
+        // The clip binding spans a full target slot of rectangles.
         let path_clips_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Path Clips Buffer (Multi-Target Slab)"),
             size:               INITIAL_PATH_CLIPS_SLAB_CAPACITY as u64 * PATH_CLIPS_SLOT_SIZE,
@@ -2090,8 +2076,7 @@ impl WgpuRenderer {
 
         let path_clips_bind_group = path_renderer.clips_bind_group(&device, &path_clips_buffer, PATH_CLIPS_SLOT_SIZE);
 
-        // SPEC-HAL-263: Create image pipeline and sampler (no dummy texture — SPEC requires
-        // debug panic / release skip for missing texture_id, not placeholder rendering)
+        // Image sampling uses separate clamp samplers for linear and nearest filtering.
         let (image_pipeline, image_bind_group_layout) = Self::create_image_pipeline(&device, surface_format, &rect_globals_layout);
         let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Image Sampler"),
@@ -2103,7 +2088,6 @@ impl WgpuRenderer {
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
-
         let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Nearest Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -2115,9 +2099,8 @@ impl WgpuRenderer {
             ..Default::default()
         });
 
-        // SPEC-R-013-v2: Shadow pipeline
+        // Each material parameter binding exposes one record in its aligned buffer.
         let (shadow_pipeline, shadow_params_layout) = Self::create_shadow_pipeline(&device, surface_format, &rect_globals_layout);
-
         let shadow_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Shadow Params Buffer"),
             size:               MAX_SHADOW_PARAMS_PER_FRAME as u64 * SHADOW_PARAMS_UNIFORM_ALIGNMENT,
@@ -2138,9 +2121,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // SPEC-R-012-v2: Gradient pipeline
         let (gradient_pipeline, gradient_params_layout) = Self::create_gradient_pipeline(&device, surface_format, &rect_globals_layout);
-
         let gradient_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Gradient Params Buffer"),
             size:               MAX_GRADIENT_PARAMS_PER_FRAME as u64 * GRADIENT_PARAMS_UNIFORM_ALIGNMENT,
@@ -2161,9 +2142,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // SPEC-HAL-272: ColorPicker SV pipeline
         let (color_picker_sv_pipeline, color_picker_sv_params_layout) = Self::create_color_picker_sv_pipeline(&device, surface_format, &rect_globals_layout);
-
         let color_picker_sv_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("ColorPicker SV Params Buffer"),
             size:               MAX_COLOR_PICKER_SV_PARAMS_PER_FRAME as u64 * COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT,
@@ -2184,9 +2163,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // SPEC-HAL-278: RadialGauge pipeline
         let (radial_gauge_pipeline, radial_gauge_params_layout) = Self::create_radial_gauge_pipeline(&device, surface_format, &rect_globals_layout);
-
         let radial_gauge_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("RadialGauge Params Buffer"),
             size:               MAX_RADIAL_GAUGE_PARAMS_PER_FRAME as u64 * RADIAL_GAUGE_PARAMS_UNIFORM_ALIGNMENT,
@@ -2207,9 +2184,8 @@ impl WgpuRenderer {
             }],
         });
 
-        // SPEC-R-022: SDF RoundedRect pipeline
+        // SDF rectangles and analytic shapes use the rect Globals layout.
         let sdf_rect_pipeline = Self::create_sdf_rect_pipeline(&device, surface_format, &rect_globals_layout);
-        // SPEC-R-003 Stage 2B: Shape pipeline shares renderer Globals at group(0).
         let shape_pipeline = ShapePipeline::new(&device, surface_format, &rect_globals_layout);
 
         Self {
@@ -2225,6 +2201,7 @@ impl WgpuRenderer {
             surface_format,
             default_present_mode,
             default_alpha_mode,
+
             rect_pipeline,
             rect_globals_buffer,
             rect_globals_bind_group,
@@ -2234,6 +2211,7 @@ impl WgpuRenderer {
             rounded_clip_bind_group,
             rounded_clip_layout: rect_rounded_clip_layout,
             rounded_clip_stride,
+
             shadow_pipeline,
             shadow_params_buffer,
             shadow_params_bind_group,
@@ -2274,11 +2252,13 @@ impl WgpuRenderer {
             shape_index_buffer: None,
             shape_vertex_capacity: 0,
             shape_index_capacity: 0,
+
             text_engine,
             vertex_buffer: None,
             index_buffer: None,
             vertex_capacity: 0,
             index_capacity: 0,
+
             image_vertex_buffer: None,
             image_index_buffer: None,
             image_vertex_capacity: 0,
@@ -2297,11 +2277,13 @@ impl WgpuRenderer {
             pending_unregistrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             pending_rgba8_registrations: std::sync::OnceLock::new(),
             image_admission: std::sync::OnceLock::new(),
+
             last_batches: None,
             window_focused: true,
             adapter: adapter.clone(),
-            gpu_rounded_clips_enabled: !use_cpu_fallback, // SPEC-R-020 Stage 10+11: Disabled on fallback
-            rounded_clip_aa_radius: 1.0,                  // SPEC-R-020 Stage 12: Default AA radius
+            gpu_rounded_clips_enabled: !use_cpu_fallback,
+            rounded_clip_aa_radius: 1.0,
+
             glyph_atlas,
             text_pipeline,
             text_bind_group,
@@ -2309,8 +2291,8 @@ impl WgpuRenderer {
             text_index_buffer: None,
             text_vertex_capacity: 0,
             text_index_capacity: 0,
-            // R-010: Text globals buffer
             text_globals_buffer,
+
             path_renderer,
             path_globals_buffer,
             path_globals_bind_group,
@@ -2319,6 +2301,7 @@ impl WgpuRenderer {
             path_clips_slab_capacity: INITIAL_PATH_CLIPS_SLAB_CAPACITY,
             path_clips_slot_stride: PATH_CLIPS_SLOT_SIZE,
             mesh_cache: MeshCache::new(),
+
             frame_counter: 0,
             current_preparation: None,
             preparation_gate: None,
@@ -2329,21 +2312,20 @@ impl WgpuRenderer {
             last_compile_epoch: std::cell::Cell::new(None),
             #[cfg(debug_assertions)]
             compile_consumed: std::cell::Cell::new(true),
-            // SPEC-HAL-040: Use arena/epoch created earlier (glyph atlas texture already registered)
+
             frame_epoch,
             gpu_arena,
-            // SPEC-HAL-040 Stage 4: Initialize empty staging buffer pool
             staging_pool: StagingBufferPool::new(),
             staging_upload_encoder: None,
             staging_upload_handles: Vec::new(),
             pending_staging_submissions: Vec::new(),
             pending_staging_remaps: Vec::new(),
-            // SPEC-HAL-040 Stage 7: Pipeline revalidation tracking
+
+            // Seed pipeline revalidation with the initial atlas identity and surface format.
             pipeline_generation: 0,
             last_validated_pipeline_generation: 0,
             last_atlas_texture_id: initial_atlas_texture_id,
             last_surface_format: surface_format,
-            // SPEC-HAL-081B: Multi-surface is the only mode
             multi_targets: crate::renderer::render_target::RenderTargetRegistry::new(),
         }
     }
@@ -4819,20 +4801,12 @@ impl WgpuRenderer {
         &self.gpu_arena
     }
 
-    /// SPEC-HAL-040 Stage 2: Get mutable access to the GPU resource arena.
-    ///
-    /// Used internally for registering new resources and updating last-used epochs.
-    /// Stage 2 does NOT call this anywhere - actual integration with resource
-    /// creation happens in Stage 4+.
+    // Renderer-owned resource tracking and upload staging.
     #[allow(dead_code, reason = "Retained renderer-owned mutable resource arena access")]
     fn gpu_arena_mut(&mut self) -> &mut GpuResourceArena {
         &mut self.gpu_arena
     }
 
-    /// SPEC-HAL-040 Stage 4: Get mutable access to the staging buffer pool.
-    ///
-    /// Used internally for allocating and recycling staging buffers during
-    /// CPU→GPU uploads.
     #[allow(dead_code)]
     fn staging_pool_mut(&mut self) -> &mut StagingBufferPool {
         &mut self.staging_pool
