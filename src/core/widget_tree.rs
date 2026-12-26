@@ -3587,7 +3587,7 @@ impl WidgetTree {
     /// # Panics
     /// Panics in ALL BUILDS if called outside the layout phase (no LayoutAuthorityGuard active).
     pub fn set_rect(&mut self, node_id: NodeId, rect: RectF) {
-        // SPEC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized (ALL BUILDS)
+        // Check Layout authority before node lookup (HAL-141).
         assert_rect_mutation_authorized("WidgetTree::set_rect");
 
         if let Some(node) = self.node_mut(node_id) {
@@ -3595,12 +3595,15 @@ impl WidgetTree {
         }
     }
 
-    /// Get rect of a node
+    /// Return the node's stored layout rectangle, or `None` if the node is absent.
     pub fn get_rect(&self, node_id: NodeId) -> Option<RectF> {
         self.node(node_id).map(|n| n.rect)
     }
 
-    /// Set flex params for a node, invalidating layout when they change.
+    /// Update an existing node's flex parameters and mark layout dirty when they change.
+    ///
+    /// Mutable lookup invalidates the hit-test cache even when the parameters are
+    /// unchanged or the node is absent.
     pub fn set_flex(&mut self, node_id: NodeId, flex: FlexParams) {
         let changed = if let Some(node) = self.node_mut(node_id) {
             if node.flex == flex {
@@ -3625,10 +3628,12 @@ impl WidgetTree {
             if node.control_alignment_member == member {
                 return false;
             }
+
             node.control_alignment_member = member;
             node.control_parts_cache = None;
             true
         });
+
         if changed {
             self.mark_layout_dirty(node_id);
             if let Some(parent) = self.node(node_id).and_then(|n| n.parent) {
@@ -3637,7 +3642,7 @@ impl WidgetTree {
         }
     }
 
-    /// Get flex params for a node
+    /// Return the node's stored flex parameters, or the default for an absent node.
     pub fn get_flex(&self, node_id: NodeId) -> FlexParams {
         self.node(node_id).map(|n| n.flex).unwrap_or_default()
     }
@@ -3651,8 +3656,7 @@ impl WidgetTree {
         }
     }
 
-    /// FIX #3: Check if a node wants scroll (i.e., is a ScrollArea)
-    /// Used by Flex to ensure ScrollArea children always get full cross-axis width
+    /// Return the widget's `wants_scroll` declaration, or `false` if the node is absent.
     pub fn wants_scroll(&self, node_id: NodeId) -> bool {
         self.node(node_id).map(|n| n.widget.wants_scroll()).unwrap_or(false)
     }
@@ -3669,93 +3673,103 @@ impl WidgetTree {
         self.node(node_id).map(|n| n.widget.height_stable()).unwrap_or(false)
     }
 
-    /// SPEC-HAL-088 Stage 3: Set overflow mode for a node.
-    /// Controls whether this node clips its children during hit-testing and painting.
+    /// Store the overflow mode for an existing node and mark layout dirty if it changes.
     pub fn set_overflow(&mut self, node_id: NodeId, overflow: OverflowMode) {
         let changed = self.node(node_id).is_some_and(|node| node.overflow != overflow);
         if let Some(node) = self.node_mut(node_id) {
             node.overflow = overflow;
         }
+
         if changed {
             self.mark_layout_dirty(node_id);
         }
     }
 
-    /// SPEC-HAL-088 Stage 4: Set layout scroll offset for a node.
-    /// Makes this node a scroll container for viewport computation purposes.
+    /// Store the optional layout scroll offset for an existing node.
+    ///
+    /// Pass `None` to clear the stored offset. A change invalidates the node's
+    /// composition path.
     pub fn set_layout_scroll_offset(&mut self, node_id: NodeId, offset: Option<(f32, f32)>) {
         let changed = self.node(node_id).is_some_and(|node| node.layout_scroll_offset != offset);
         if let Some(node) = self.node_mut(node_id) {
             node.layout_scroll_offset = offset;
         }
+
         if changed {
             self.invalidate_composition_path(node_id);
         }
     }
 
-    // ========================================================================
-    // SPEC-HAL-141: Guarded Geometry Setters
-    // ========================================================================
-    //
-    // These methods enforce rect mutation authority per SPEC-HAL-141.
-    // All geometry writes MUST go through these methods (or the existing
-    // set_rect) to ensure proper authorization checks.
-    //
-    // INVARIANT: Unauthorized mutation panics in ALL builds.
-    // ========================================================================
+    // HAL-141 requires Layout authority for these geometry writes before lookup.
 
-    /// SPEC-HAL-141: Set absolute_xy for a node (called during layout).
+    /// Store the node's absolute layout origin if the node exists.
     ///
     /// # Panics
-    /// Panics in ALL BUILDS if called outside the layout phase.
+    ///
+    /// Panics in all builds without Layout authority, even if the node is absent.
     pub fn set_absolute_xy(&mut self, node_id: NodeId, pos: Point) {
         assert_rect_mutation_authorized("WidgetTree::set_absolute_xy");
+
         if let Some(node) = self.node_mut(node_id) {
             node.absolute_xy = pos;
         }
     }
 
-    /// SPEC-HAL-141: Get absolute_xy for a node.
+    /// Return the stored absolute layout origin, or `None` if the node is absent.
     pub fn get_absolute_xy(&self, node_id: NodeId) -> Option<Point> {
         self.node(node_id).map(|n| n.absolute_xy)
     }
 
-    /// SPEC-HAL-141: Set absolute_paint_rect for a node (called during layout).
+    /// Store the absolute, unscrolled paint allocation for an existing node.
+    ///
+    /// A changed allocation marks paint dirty.
     ///
     /// # Panics
-    /// Panics in ALL BUILDS if called outside the layout phase.
+    ///
+    /// Panics in all builds without Layout authority, even if the node is absent.
     pub fn set_absolute_paint_rect(&mut self, node_id: NodeId, rect: RectF) {
         assert_rect_mutation_authorized("WidgetTree::set_absolute_paint_rect");
+
         let changed = self.node(node_id).is_some_and(|node| node.absolute_paint_rect != rect);
         if let Some(node) = self.node_mut(node_id) {
             node.absolute_paint_rect = rect;
         }
+
         if changed {
             self.mark_paint_dirty(node_id);
         }
     }
 
-    /// SPEC-HAL-141: Get absolute_paint_rect for a node.
+    /// Return the stored unscrolled paint allocation in absolute coordinates,
+    /// or `None` if the node is absent.
     pub fn get_absolute_paint_rect(&self, node_id: NodeId) -> Option<RectF> {
         self.node(node_id).map(|n| n.absolute_paint_rect)
     }
 
-    /// SPEC-HAL-141: Set viewport for a node (called during layout).
+    /// Store the legacy viewport metadata for an existing node.
+    ///
+    /// A changed viewport marks paint dirty.
     ///
     /// # Panics
-    /// Panics in ALL BUILDS if called outside the layout phase.
+    ///
+    /// Panics in all builds without Layout authority, even if the node is absent.
     pub fn set_viewport(&mut self, node_id: NodeId, rect: RectF) {
         assert_rect_mutation_authorized("WidgetTree::set_viewport");
+
         let changed = self.node(node_id).is_some_and(|node| node.viewport != rect);
         if let Some(node) = self.node_mut(node_id) {
             node.viewport = rect;
         }
+
         if changed {
             self.mark_paint_dirty(node_id);
         }
     }
 
-    /// SPEC-HAL-141: Get viewport for a node.
+    /// Return the stored legacy viewport metadata, or `None` if the node is absent.
+    ///
+    /// Child clipping takes its raw boundary from the unscrolled paint allocation.
+    /// The consumers of that boundary apply enclosing scroll.
     pub fn get_viewport(&self, node_id: NodeId) -> Option<RectF> {
         self.node(node_id).map(|n| n.viewport)
     }
@@ -3768,32 +3782,40 @@ impl WidgetTree {
         (node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some()).then_some(node.absolute_paint_rect)
     }
 
-    /// SPEC-HAL-141: Set cached_size for a node (called during layout).
+    /// Store the cached layout allocation size if the node exists.
     ///
     /// # Panics
-    /// Panics in ALL BUILDS if called outside the layout phase.
+    ///
+    /// Panics in all builds without Layout authority, even if the node is absent.
     pub fn set_cached_size(&mut self, node_id: NodeId, size: Size) {
         assert_rect_mutation_authorized("WidgetTree::set_cached_size");
+
         if let Some(node) = self.node_mut(node_id) {
             node.cached_size = size;
         }
     }
 
-    /// SPEC-HAL-141: Get cached_size for a node.
+    /// Return the cached layout allocation size, or `None` if the node is absent.
     pub fn get_cached_size(&self, node_id: NodeId) -> Option<Size> {
         self.node(node_id).map(|n| n.cached_size)
     }
 
-    /// Set content_size for a node (for scroll extent calculation).
-    /// This is the intrinsic content size, which may exceed cached_size.
+    /// Store the intrinsic content size of an existing node for scroll extent calculation.
+    ///
+    /// The content size may exceed the cached layout allocation.
+    ///
+    /// # Panics
+    ///
+    /// Panics in all builds without Layout authority, even if the node is absent.
     pub fn set_content_size(&mut self, node_id: NodeId, size: Size) {
         assert_rect_mutation_authorized("WidgetTree::set_content_size");
+
         if let Some(node) = self.node_mut(node_id) {
             node.content_size = size;
         }
     }
 
-    /// Get content_size for a node (for scroll extent aggregation).
+    /// Return the stored intrinsic content size, or `None` if the node is absent.
     pub fn get_content_size(&self, node_id: NodeId) -> Option<Size> {
         self.node(node_id).map(|n| n.content_size)
     }
