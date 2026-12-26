@@ -34,6 +34,8 @@ impl PartialEq for SdfMaterialFrameInput {
 }
 
 impl SdfMaterialFrameInput {
+    // Basis-revision sources match by source alone. Other sources also compare
+    // the press state and request revision.
     fn same_material(&self, other: &Self) -> bool {
         self.source == other.source && (self.source.uses_basis_revision() || (self.pressed == other.pressed && self.request_revision == other.request_revision))
     }
@@ -58,7 +60,7 @@ struct MaterialCell {
     parameters: MaterialParameters,
 }
 
-/// Exact logical E and its source subrect; texture cell rounding never scales F.
+// Keep logical coverage and its sampled UV separate from physical storage and cells.
 struct MaterialMapping {
     coverage: RectF,
     uv:       RectF,
@@ -84,6 +86,8 @@ impl MaterialMapping {
     fn new(input: &SdfMaterialFrameInput) -> Result<Self, PreparationError> {
         let metrics = input.key.metrics();
         let scale = metrics.scale_factor;
+
+        // Outsets are logical. Each source qualifies its target scale.
         let outsets = match input.source {
             SdfMaterialSource::ChampagneV4(_) if ChampagneMaterial::supports_scale(scale) => [1.0 / scale; 4],
             SdfMaterialSource::ChampagneV4(_) => {
@@ -100,26 +104,30 @@ impl MaterialMapping {
                 }
             },
         };
+
         let [left, right, top, bottom] = outsets;
         let face = metrics.final_logical_rect;
         let coverage = RectF::new(face.x - left, face.y - top, face.width + left + right, face.height + top + bottom);
+
         if ![coverage.x, coverage.y, coverage.width, coverage.height].iter().all(|value| value.is_finite()) {
             return Err(PreparationError::InvalidCoverage);
         }
+
         let target =
             PhysicalTargetMetrics::new(metrics.target_logical_extent, metrics.target_physical_extent, scale).map_err(PreparationError::PixelCoverage)?;
         let extent = physical_render_extent(Size::new(coverage.width, coverage.height), target)
             .map_err(PreparationError::PixelCoverage)?
             .ok_or(PreparationError::InvalidCoverage)?;
-        // Enclose fractional E in whole source cells, then use matching UVs.
-        // This padding is storage only, not a changed visual or layout outset.
+
+        // Increase the rounded physical extent only if it falls short of coverage.
         let contain = |extent: u32, logical: f32| {
             if (extent as f32) < logical * scale { extent.checked_add(1) } else { Some(extent) }
         };
+
         let columns = if input.source.has_pressed_cell() { 2 } else { 1 };
         let rows = if input.source == SdfMaterialSource::ChampagneV4(ChampagneV4Basis::Enabled) { 2 } else { 1 };
-        // Align neighboring cells to whole derivative quads. Storage padding
-        // stays outside the sampled UV and leaves logical E unchanged.
+
+        // Multiple cells along an axis use even physical sizes for derivative quads.
         let axis = |extent, logical, cells| {
             let contained = contain(extent, logical)?;
             let cell = if cells > 1 { contained.checked_add(contained & 1)? } else { contained };
@@ -127,9 +135,15 @@ impl MaterialMapping {
         };
         let (width, texture_width) = axis(extent.width, coverage.width, columns).ok_or(PreparationError::InvalidCoverage)?;
         let (height, texture_height) = axis(extent.height, coverage.height, rows).ok_or(PreparationError::InvalidCoverage)?;
+
+        // The UV samples the original coverage within the padded storage.
         let uv = RectF::new(0.0, 0.0, coverage.width * scale / texture_width as f32, coverage.height * scale / texture_height as f32);
+
         let half_size = [face.width * 0.5, face.height * 0.5];
         let center = [left + half_size[0], top + half_size[1]];
+
+        // V1 uses resting parameters and V2 keeps the request's press state.
+        // V3 and Champagne take press from the cell. Champagne also takes hover.
         let parameters = |center, hovered, pressed| {
             match input.source {
                 SdfMaterialSource::V1 { dark } => StaticSdfMaterial::resting(dark, scale, half_size, center).map(MaterialParameters::Classic),
@@ -141,6 +155,8 @@ impl MaterialMapping {
             }
             .map_err(PreparationError::Material)
         };
+
+        // Convert the physical cell offset to logical units for its shader center.
         let cells = (0..rows * columns)
             .map(|index| {
                 let column = index % columns;
@@ -152,6 +168,7 @@ impl MaterialMapping {
                 })
             })
             .collect::<Result<Vec<_>, PreparationError>>()?;
+
         Ok(Self {
             coverage,
             uv,
@@ -168,6 +185,7 @@ impl MaterialMapping {
         )
     }
 
+    // Match coverage size, UVs and exact cell content. The origin belongs to placement.
     fn same_content(&self, other: &Self) -> bool {
         self.coverage.size() == other.coverage.size()
             && self.uv == other.uv
@@ -191,8 +209,7 @@ struct UnadmittedFront {
 impl Drop for UnadmittedFront {
     fn drop(&mut self) {
         if let Some(producer) = self.producer.take() {
-            // Drop has no registrar or completion certificate. Keep the actual
-            // front alive on shutdown/unwind instead of asserting safe disposal.
+            // Without the registrar's completion check, retain the original producer on drop.
             std::mem::forget(producer);
             tracing::error!("Uncertified unadmitted SDF front retained at owner drop");
         }
@@ -229,13 +246,14 @@ impl StagingFailure {
             | Self::Completion(UnadmittedPreparationError::Uncertified | UnadmittedPreparationError::PollFailed)
             | Self::Admission(SdfReservationError::Front(_)) => Some(SdfMaterialUnavailableCause::ProducerPreparationFailed),
             Self::Admission(SdfReservationError::Admission(cause)) => Some(SdfMaterialUnavailableCause::BindingAdmissionFailed(cause.clone())),
-            // Missing evidence, unsupported metrics and rejected owner keys are
-            // not fabricated resource failures or a third material outcome.
+            // Leave unmatched errors without status evidence.
             _ => None,
         }
     }
 }
 
+// Retain the producer's input, mapping and front. Current eligibility carries
+// its own destination mapping.
 struct StagedMaterial {
     input:                SdfMaterialFrameInput,
     producer_preparation: Arc<()>,
@@ -243,8 +261,6 @@ struct StagedMaterial {
     front:                StagedFront,
     failure:              Option<StagingFailure>,
     retirement_pending:   bool,
-    // Publish the current destination atomically with its exact eligibility.
-    // The original mapping/input/admission remain immutable production evidence.
     eligibility:          Option<(SdfTargetEligibility, MaterialMapping)>,
     window_failure:       Option<SdfTargetFailure>,
     requires_eligibility: bool,
@@ -271,39 +287,50 @@ impl StagedMaterial {
         eligible_keys: &[SdfMaterialKey],
         preparation: &Arc<()>,
     ) {
-        // A new publication expires BOTH eligibility and its destination mapping.
+        // Start each preparation with a fresh current-target decision.
         self.eligibility = None;
         self.window_failure = None;
+
         if self.failure.is_some() || self.retirement_started {
             return;
         }
+
         let StagedFront::Admitted(admission) = &self.front else {
             return;
         };
         let Some(mapping) = &self.mapping else { return };
+
         let Some(input) = current
             .iter()
             .find(|input| self.input.key.same_content_geometry_basis(&input.key) && self.input.same_material(input))
         else {
             return;
         };
-        // A replacement admitted before a superseded Compile can still owe
-        // its first output. Certify its current attempt even when K repeats.
+
+        // A replacement may still owe its first output after Compile is
+        // superseded, even for the same key.
         if !self.requires_eligibility && self.input.key == input.key && !SdfMaterialStaging::current_eligible_key(input, eligible_keys) {
             return;
         }
+
+        // Switch to the eligibility route before validating the destination.
         self.requires_eligibility = true;
+
         let metrics = input.key.metrics();
         let limit = renderer.gpu_resources().device.limits().max_texture_dimension_2d;
         if metrics.target_physical_extent.width > limit || metrics.target_physical_extent.height > limit {
             return;
         }
+
         let Ok(current_mapping) = MaterialMapping::new(input) else {
             return;
         };
+
         if !mapping.same_content(&current_mapping) {
             return;
         }
+
+        // Pair the destination with the registrar's current eligibility.
         match admission.certify_window_extent(renderer, &input.key, preparation) {
             Ok(eligibility) => self.eligibility = Some((eligibility, current_mapping)),
             Err(crate::renderer::sdf_material_status::SdfMaterialRejection::BindingUnavailable(_)) => {
@@ -314,15 +341,18 @@ impl StagedMaterial {
     }
 
     fn retire_if_ready(&mut self, renderer: &mut WgpuRenderer) -> bool {
+        // Clear current publication evidence before settling the front.
         self.retirement_started = true;
         self.eligibility = None;
         self.window_failure = None;
         self.retirement_pending = false;
+
         match &mut self.front {
             StagedFront::Unadmitted(front) => {
                 let Some(reservation) = front.reservation.as_ref() else {
                     return true;
                 };
+
                 match renderer.abort_unadmitted_sdf_reservation(reservation, &self.input.key, &mut front.producer) {
                     Ok(retired) => {
                         self.retirement_pending = !retired;
@@ -348,8 +378,7 @@ impl StagedMaterial {
     }
 }
 
-/// Bounded by the qualified requests; unresolved obsolete resources block new
-/// allocation rather than accumulating another generation on every frame.
+// Hold the staged fronts and their resource custody between preparations.
 #[derive(Default)]
 pub(crate) struct SdfMaterialStaging {
     pipelines:          Option<StaticSdfPipelines>,
@@ -363,7 +392,7 @@ pub(crate) struct SdfMaterialStaging {
 }
 
 impl SdfMaterialStaging {
-    /// Continuation within one still-selected stateful profile, never a new K.
+    // Continue the selected stateful front under its original key.
     pub(crate) fn can_continue_selection(&self, prospective: &SdfMaterialFrameInput, selected: &SdfMaterialKey) -> bool {
         self.materials.iter().any(|material| {
             !material.retirement_started
@@ -385,12 +414,13 @@ impl SdfMaterialStaging {
         if !self.can_continue_selection(prospective, selected) {
             return None;
         }
+
         let material = self.materials.iter().find(|material| &material.input.key == selected)?;
         let StagedFront::Admitted(admission) = &material.front else {
             return None;
         };
-        // Recheck the OLD committed K and its actual resource. Revocation yields
-        // typed Unavailable, never an old Image passed off as the prospective K.
+
+        // Recheck the selected key and resolve any revocation on its current binding.
         admission.publication_for_current(renderer, selected).ok()
     }
 
@@ -408,21 +438,22 @@ impl SdfMaterialStaging {
         self.materials.is_empty()
     }
 
-    /// Retire after the native App has discarded every plan and scene that could submit.
+    // Called after the native App discards plans and scenes that can submit.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn retire_at_native_exit(&mut self, renderer: &mut WgpuRenderer) {
         if self.is_empty() {
             return;
         }
+
         let lifetime = super::DeviceLifetimeObservation::for_device(&renderer.device);
         self.materials
             .retain_mut(|material| lifetime.failure().is_some() || !material.retire_if_ready(renderer));
+
         if lifetime.failure().is_some() || !self.materials.iter().any(|material| material.retirement_pending) {
             return;
         }
 
-        // Drive the existing observations once. The fence result supplies no
-        // generation certificate, including when the bounded wait times out.
+        // Drive the existing queue observations once. The retry still needs custody evidence.
         match renderer.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout:          Some(std::time::Duration::from_millis(250)),
@@ -433,29 +464,33 @@ impl SdfMaterialStaging {
                 return;
             }
         }
+
         self.materials
             .retain_mut(|material| !material.retirement_pending || lifetime.failure().is_some() || !material.retire_if_ready(renderer));
     }
 
-    /// Resource-owned acquisition only; the engine must call before the actual
-    /// first retained Image reference, after its current Ready/live-mount gate.
+    // Acquire the exact admitted generation. The engine owns the Ready and live-mount checks.
     pub(crate) fn retain_image_reference(
         &self,
         current: &SdfMaterialKey,
         identity: ImageBindingIdentity,
     ) -> Result<crate::renderer::sdf_frame_custody::SdfImageReference, crate::renderer::sdf_frame_custody::SdfFrameCustodyError> {
         use crate::renderer::sdf_image_generation_custody::SdfImageCustodyError;
+
         let material = self
             .materials
             .iter()
             .find(|material| material.matches_key(current, &self.preparation))
             .ok_or(SdfImageCustodyError::IdentityMismatch)?;
+
         let StagedFront::Admitted(admission) = &material.front else {
             return Err(SdfImageCustodyError::Retired.into());
         };
+
         if admission.binding().identity() != identity {
             return Err(SdfImageCustodyError::IdentityMismatch.into());
         }
+
         if !material.requires_eligibility && &material.input.key == current {
             admission.retain_scene_reference(current).map_err(Into::into)
         } else {
@@ -469,21 +504,24 @@ impl SdfMaterialStaging {
         let StagedFront::Admitted(admission) = &material.front else {
             return None;
         };
+
         if admission.binding().identity() != identity {
             return None;
         }
+
         let mapping = if !material.requires_eligibility && &material.input.key == current {
             material.mapping.as_ref()?
         } else {
-            // The matching certificate and this finite current mapping were
-            // published together. Never translate/reuse the original coverage.
+            // Current placement comes from the mapping paired with its eligibility.
             &material.eligibility.as_ref()?.1
         };
+
         let index = match material.input.source {
             SdfMaterialSource::ChampagneV4(ChampagneV4Basis::Enabled) => 2 * usize::from(hovered) + usize::from(pressed),
             SdfMaterialSource::V3 { .. } => usize::from(pressed),
             _ => 0,
         };
+
         Some((mapping.coverage, mapping.uv_for_cell(index)?))
     }
 
@@ -493,18 +531,19 @@ impl SdfMaterialStaging {
         })
     }
 
-    /// Only previously admitted fronts can supply Ready. Pending Frame A fronts
-    /// supply no status; actual failures retain their precise resource evidence.
+    // Collect Ready or typed failure evidence from matching fronts before Paint.
     pub(crate) fn publications_before_paint(
         &self,
         renderer: &mut WgpuRenderer,
         current: &[SdfMaterialFrameInput],
     ) -> Vec<(SdfMaterialPublication, Option<ImageBindingIdentity>)> {
         let mut publications = Vec::new();
+
         for material in &self.materials {
             let Some(input) = current.iter().find(|input| material.matches_input(input, &self.preparation)) else {
                 continue;
             };
+
             let publication = if let StagedFront::Admitted(admission) = &material.front {
                 if !material.requires_eligibility && material.input == *input {
                     admission.publication_for_current(renderer, &input.key)
@@ -532,6 +571,7 @@ impl SdfMaterialStaging {
             } else {
                 continue;
             };
+
             match publication {
                 Ok(publication) => publications.push(publication),
                 Err(error) => {
@@ -539,10 +579,11 @@ impl SdfMaterialStaging {
                 }
             }
         }
+
         publications
     }
 
-    /// Called only at the canonical post-layout, pre-retained-Paint hook.
+    // The ordinary pre-Paint entry supplies an empty replacement-key slice.
     pub(crate) fn prepare_before_paint(&mut self, renderer: &mut WgpuRenderer, current: &[SdfMaterialFrameInput], selected: &[SdfMaterialKey]) {
         self.prepare_with_active_size_replacements(renderer, current, selected, &[]);
     }
@@ -558,22 +599,24 @@ impl SdfMaterialStaging {
         selected: &[SdfMaterialKey],
         eligible_keys: &[SdfMaterialKey],
     ) {
-        // A fresh bounded publication rejects replay even when K or App attempt
-        // values repeat. It is resource evidence, never widget/paint state.
+        // Rebind eligibility to this attempt even when the requested key repeats.
         self.preparation = Arc::new(());
+
         for material in &mut self.materials {
             material.qualify_window_extent(renderer, current, eligible_keys, &self.preparation);
         }
+
         self.materials.retain_mut(|material| {
-            // A prior attempt's unadmitted replacement cannot become this
-            // attempt's fresh admission merely because resource K repeats.
+            // Retire a prior unadmitted replacement when its eligible key repeats.
             let obsolete_replacement = matches!(material.front, StagedFront::Unadmitted(_))
                 && current.iter().any(|input| {
                     input.source.has_pressed_cell() && Self::current_eligible_key(input, eligible_keys) && material.matches_input(input, &self.preparation)
                 });
+
             if obsolete_replacement {
                 return !material.retire_if_ready(renderer);
             }
+
             if !material.retirement_started
                 && (current.iter().any(|input| material.matches_input(input, &self.preparation)) || selected.contains(&material.input.key))
             {
@@ -583,24 +626,29 @@ impl SdfMaterialStaging {
                 !material.retire_if_ready(renderer)
             }
         });
+
         let obsolete = self
             .materials
             .iter()
             .any(|material| !current.iter().any(|input| material.matches_input(input, &self.preparation)));
+
         for input in current {
             if self.materials.iter().any(|material| material.matches_input(input, &self.preparation)) {
                 continue;
             }
+
+            // V1 waits for obsolete fronts to retire.
             if matches!(input.source, SdfMaterialSource::V1 { .. }) && obsolete {
                 continue;
             }
-            // One selected front plus one preparing/retiring generation. Rapid
-            // supersession waits for real custody completion, never allocates a tail.
+
+            // Bound retained fronts per owner and tree lifetime.
             let retained = self
                 .materials
                 .iter()
                 .filter(|material| material.input.key.owner() == input.key.owner() && material.input.key.tree_lifetime() == input.key.tree_lifetime())
                 .count();
+
             if retained >= 2 {
                 continue;
             }
@@ -618,22 +666,28 @@ impl SdfMaterialStaging {
                 requires_eligibility: false,
                 retirement_started:   false,
             };
+
+            // Validate coverage against device limits before reserving an ID.
             let preparation = (|| {
                 let mapping = MaterialMapping::new(input)?;
                 let limit = renderer.gpu_resources().device.limits().max_texture_dimension_2d;
                 if mapping.extent.width > limit || mapping.extent.height > limit {
                     return Err(PreparationError::InvalidCoverage);
                 }
+
                 material.mapping = Some(mapping);
                 Ok(())
             })();
+
             if let Err(error) = preparation {
                 tracing::error!(?error, owner = ?input.key.owner(), "SDF preparation input rejected");
                 material.failure = Some(StagingFailure::Preparation(error));
             } else if let StagedFront::Unadmitted(front) = &mut material.front {
                 match renderer.reserve_sdf_texture(input.key.clone()) {
                     Ok(reservation) => {
+                        // Store the reservation before constructing the unpublished producer.
                         front.reservation = Some(reservation);
+
                         let gpu = renderer.gpu_resources();
                         let legacy = match input.source {
                             SdfMaterialSource::V1 { .. } => Some(self.pipelines.get_or_insert_with(|| StaticSdfPipelines::new(&gpu))),
@@ -641,6 +695,7 @@ impl SdfMaterialStaging {
                             SdfMaterialSource::V3 { .. } => Some(self.v3_pipelines.get_or_insert_with(|| StaticSdfPipelines::new_v3(&gpu))),
                             SdfMaterialSource::ChampagneV4(_) => None,
                         };
+
                         let (bindings, face, shadow) = if let Some(pipelines) = legacy {
                             (&pipelines.bindings, &pipelines.face, Some(&pipelines.shadow))
                         } else {
@@ -648,6 +703,7 @@ impl SdfMaterialStaging {
                             (&pipeline.bindings, &pipeline.face, None)
                         };
                         let mapping = material.mapping.as_ref().expect("validated mapping");
+
                         let prepared = (|| {
                             front.producer = Some(
                                 CustomRenderPass::new_unpublished(
@@ -657,7 +713,9 @@ impl SdfMaterialStaging {
                                 )
                                 .map_err(PreparationError::Producer)?,
                             );
+
                             let producer = front.producer.as_mut().expect("retained producer");
+                            // Each cell reads its own immutable uniform binding.
                             let groups: Vec<_> = mapping
                                 .cells
                                 .iter()
@@ -677,9 +735,12 @@ impl SdfMaterialStaging {
                                     })
                                 })
                                 .collect();
+
                             let mut frame = producer
                                 .begin_frame(Some("4E canonical pre-Paint preparation"))
                                 .map_err(PreparationError::Producer)?;
+
+                            // Clear the front once, then draw the cells into it.
                             {
                                 let (encoder, view) = frame.encoder_and_view();
                                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -698,12 +759,15 @@ impl SdfMaterialStaging {
                                     occlusion_query_set:      None,
                                     timestamp_writes:         None,
                                 });
+
+                                // For multiple cells, use physical viewport and scissor rectangles.
                                 for (cell, group) in mapping.cells.iter().zip(&groups) {
                                     if groups.len() > 1 {
                                         let PhysicalRect { x, y, width, height } = cell.rect;
                                         pass.set_viewport(x as f32, y as f32, width as f32, height as f32, 0.0, 1.0);
                                         pass.set_scissor_rect(x, y, width, height);
                                     }
+
                                     pass.set_bind_group(0, group, &[]);
                                     if let Some(shadow) = shadow {
                                         pass.set_pipeline(shadow);
@@ -713,8 +777,11 @@ impl SdfMaterialStaging {
                                     pass.draw(0..3, 0..1);
                                 }
                             }
+
+                            // Submit on the producer queue and defer Image registration.
                             producer.submit_and_swap_deferred_registration(frame).map_err(PreparationError::Producer)
                         })();
+
                         match prepared {
                             Ok(()) => front.prepared = true,
                             Err(error) => {
@@ -734,12 +801,12 @@ impl SdfMaterialStaging {
                 self.preparation_totals.0 += 1;
                 self.preparation_totals.1 += preparation_started.elapsed().as_nanos();
             }
+
             self.materials.push(material);
         }
     }
 
-    /// App supplies only already-active, first-output-qualified size replacements.
-    /// The initial optional Frame A/B admission below is deliberately unchanged.
+    // Admit replacements for the active size and the current preparation.
     pub(crate) fn admit_active_size_replacements_before_paint(
         &mut self,
         renderer: &mut WgpuRenderer,
@@ -747,6 +814,7 @@ impl SdfMaterialStaging {
         eligible_keys: &[SdfMaterialKey],
     ) -> bool {
         let mut changed = false;
+
         for material in &mut self.materials {
             let Some(input) = current.iter().find(|input| {
                 input.source.has_pressed_cell()
@@ -757,15 +825,19 @@ impl SdfMaterialStaging {
             }) else {
                 continue;
             };
+
             if material.failure.is_some() || material.retirement_started || material.mapping.as_ref().is_none_or(|mapping| mapping.cells.len() < 2) {
                 continue;
             }
+
             let StagedFront::Unadmitted(front) = &mut material.front else {
                 continue;
             };
+
             if !front.prepared {
                 continue;
             }
+
             match renderer.register_reserved_sdf_replacement_front(
                 front.reservation.as_ref().expect("prepared reservation"),
                 &input.key,
@@ -787,11 +859,11 @@ impl SdfMaterialStaging {
                 }
             }
         }
+
         changed
     }
 
-    /// Missing or unpublished failure evidence must not escape the scoped
-    /// dependent-output gate. Only authenticated current Ready/Unavailable ends it.
+    // Hold dependent output while an eligible pressed-cell replacement lacks a current publication.
     pub(crate) fn active_size_replacement_pending(
         &self,
         renderer: &mut WgpuRenderer,
@@ -824,22 +896,24 @@ impl SdfMaterialStaging {
         Some(admission.hold_sampling_observation_for_test())
     }
 
-    /// Registrar work only: the frozen front was already rendered before Paint.
-    /// Retain genuine evidence for Frame B; do not construct/publish Ready here.
+    // Check producer completion here, leaving Ready publication to the next pre-Paint pass.
     pub(crate) fn admit_after_paint(&mut self, renderer: &mut WgpuRenderer, current: &[SdfMaterialFrameInput]) -> bool {
         let mut changed = false;
+
         for material in &mut self.materials {
             if material.failure.is_some() || material.retirement_started || !current.contains(&material.input) {
                 continue;
             }
+
             let StagedFront::Unadmitted(front) = &mut material.front else {
                 continue;
             };
+
             if !front.prepared {
                 continue;
             }
-            // Registered custody accounts for sampling. Settle the separately
-            // tracked producer writes first, including a front never sampled.
+
+            // Observe the original producer's writes even for a front that has never been sampled.
             match front.producer.as_ref().expect("prepared producer").unadmitted_preparation_complete() {
                 Ok(true) => {}
                 Ok(false) => continue,
@@ -850,12 +924,14 @@ impl SdfMaterialStaging {
                     continue;
                 }
             }
+
             let result = renderer.register_reserved_sdf_front(
                 front.reservation.as_ref().expect("prepared reservation"),
                 &material.input.key,
                 &material.input.key,
                 &mut front.producer,
             );
+
             match result {
                 Ok(admission) => {
                     material.front = StagedFront::Admitted(admission);
@@ -868,6 +944,7 @@ impl SdfMaterialStaging {
                 }
             }
         }
+
         changed
     }
 }

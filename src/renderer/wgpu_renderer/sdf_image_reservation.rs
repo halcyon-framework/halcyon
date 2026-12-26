@@ -1,4 +1,4 @@
-//! Private registrar capability; no App admission or Button consumer is wired.
+//! Private registrar for SDF front reservations, authenticated publication and certified retirement.
 
 use super::*;
 use crate::renderer::{
@@ -33,6 +33,7 @@ impl SdfTextureReservation {
     pub(in crate::renderer) fn texture_id(&self) -> u64 {
         self.texture_id
     }
+
     pub(in crate::renderer) fn key(&self) -> &SdfMaterialKey {
         &self.key
     }
@@ -44,7 +45,7 @@ pub(super) struct SdfReservationState {
     registered: Option<ImageBindingIdentity>,
 }
 
-/// One preparation publication, never a replacement producer admission.
+// Couple the original binding to the current key, metrics and preparation.
 pub(in crate::renderer) struct SdfTargetEligibility {
     current:     SdfMaterialKey,
     original:    SdfMaterialKey,
@@ -58,7 +59,7 @@ impl SdfTargetEligibility {
     }
 }
 
-/// Resource failure settlement carries no Ready or sampling credential.
+// Carry the current preparation's withdrawn-binding publication.
 pub(in crate::renderer) struct SdfTargetFailure {
     current:     SdfMaterialKey,
     preparation: Arc<()>,
@@ -75,7 +76,7 @@ impl SdfTargetFailure {
     }
 }
 
-/// Constructible only by actual checked registration, not an ordinary mailbox.
+// Checked Image registration supplies the binding and custody of the original producer.
 pub(in crate::renderer) struct SdfAuthenticatedAdmission {
     key:        SdfMaterialKey,
     binding:    ImageBinding,
@@ -92,13 +93,15 @@ impl SdfAuthenticatedAdmission {
         current: &SdfMaterialKey,
     ) -> Result<crate::renderer::sdf_frame_custody::SdfImageReference, crate::renderer::sdf_image_generation_custody::SdfImageCustodyError> {
         use crate::renderer::sdf_image_generation_custody::SdfImageCustodyError;
+
         if current != &self.key {
             return Err(SdfImageCustodyError::Reservation(SdfReservationError::KeyMismatch));
         }
+
         Ok(crate::renderer::sdf_frame_custody::SdfImageReference::new(self.key.clone(), self.generation.acquire()?))
     }
 
-    /// Read only authenticated, previously completed admission at Frame B's cutoff.
+    // Recheck the admitted key and live Image binding at the publication cutoff.
     pub(in crate::renderer) fn publication_for_current(
         &self,
         renderer: &mut WgpuRenderer,
@@ -112,15 +115,18 @@ impl SdfAuthenticatedAdmission {
         if &self.key != current {
             return Err(SdfMaterialRejection::KeyMismatch);
         }
+
         let identity = self.binding.identity();
         let revoked = |cause| SdfMaterialStatus::Unavailable {
             cause: SdfMaterialUnavailableCause::BindingRevoked { withdrawn: identity, cause },
         };
+
         let status = match self.binding.availability() {
             Ok(()) => {
                 let registered = renderer.admit_image(identity.texture_id());
                 match registered {
                     Ok(registered) if registered.identity() == identity => SdfMaterialStatus::Ready { binding: self.binding.clone() },
+                    // Recheck availability to distinguish actual revocation from missing evidence.
                     other => match self.binding.availability() {
                         Err(cause) => revoked(cause),
                         Ok(()) => {
@@ -135,22 +141,26 @@ impl SdfAuthenticatedAdmission {
             }
             Err(cause) => revoked(cause),
         };
+
         let publication = match SdfMaterialPublication::new(current, self.key.clone(), Some(identity), status) {
-            // A failure observed during final Ready validation is still before
-            // commit; preserve that exact withdrawn generation and real cause.
+            // A revocation during final validation still belongs to this exact Image generation.
             Err(SdfMaterialRejection::BindingUnavailable(cause)) => SdfMaterialPublication::new(current, self.key.clone(), Some(identity), revoked(cause))?,
             other => other?,
         };
+
         Ok((publication, Some(identity)))
     }
 
     fn authenticate_eligibility(&self, renderer: &mut WgpuRenderer) -> Result<(), crate::renderer::sdf_material_status::SdfMaterialRejection> {
         use crate::renderer::{sdf_image_generation_custody::SdfImageCustodyError, sdf_material_status::SdfMaterialRejection};
+
         let identity = self.binding.identity();
         let state = renderer
             .sdf_texture_reservations
             .get(&identity.texture_id())
             .ok_or(SdfMaterialRejection::MissingEvidence)?;
+
+        // Check the protected reservation and queued mutations before authenticating the generation.
         if state.key != self.key
             || state.registered != Some(identity)
             || !renderer.protected_sdf_texture_ids.contains(&identity.texture_id())
@@ -158,6 +168,7 @@ impl SdfAuthenticatedAdmission {
         {
             return Err(SdfMaterialRejection::MissingEvidence);
         }
+
         match self.generation.validate_qualification(&renderer.gpu_resources()) {
             Ok(()) => {
                 let registered = renderer.admit_image(identity.texture_id()).map_err(|_| SdfMaterialRejection::MissingEvidence)?;
@@ -166,7 +177,7 @@ impl SdfAuthenticatedAdmission {
                 }
                 Ok(())
             }
-            // This is genuine resource-owned failure evidence, not Ready.
+            // Only generation custody can supply a binding failure here.
             Err(SdfImageCustodyError::Unavailable(cause)) => Err(SdfMaterialRejection::BindingUnavailable(cause)),
             Err(_) => Err(SdfMaterialRejection::MissingEvidence),
         }
@@ -179,10 +190,13 @@ impl SdfAuthenticatedAdmission {
         preparation: &Arc<()>,
     ) -> Result<SdfTargetEligibility, crate::renderer::sdf_material_status::SdfMaterialRejection> {
         use crate::renderer::sdf_material_status::SdfMaterialRejection;
+
         if !self.key.same_content_geometry_basis(current) {
             return Err(SdfMaterialRejection::KeyMismatch);
         }
+
         self.authenticate_eligibility(renderer)?;
+
         Ok(SdfTargetEligibility {
             current:     current.clone(),
             original:    self.key.clone(),
@@ -198,12 +212,16 @@ impl SdfAuthenticatedAdmission {
         preparation: &Arc<()>,
     ) -> Result<SdfTargetFailure, crate::renderer::sdf_material_status::SdfMaterialRejection> {
         use crate::renderer::sdf_material_status::{SdfMaterialPublication, SdfMaterialRejection, SdfMaterialStatus, SdfMaterialUnavailableCause};
+
         if !self.key.same_content_geometry_basis(current) {
             return Err(SdfMaterialRejection::KeyMismatch);
         }
+
+        // A withdrawal needs an actual binding failure for this content basis.
         let Err(SdfMaterialRejection::BindingUnavailable(cause)) = self.authenticate_eligibility(renderer) else {
             return Err(SdfMaterialRejection::MissingEvidence);
         };
+
         let identity = self.binding.identity();
         let publication = SdfMaterialPublication::new(
             current,
@@ -213,6 +231,7 @@ impl SdfAuthenticatedAdmission {
                 cause: SdfMaterialUnavailableCause::BindingRevoked { withdrawn: identity, cause },
             },
         )?;
+
         Ok(SdfTargetFailure {
             current: current.clone(),
             preparation: preparation.clone(),
@@ -227,6 +246,7 @@ impl SdfAuthenticatedAdmission {
         preparation: &Arc<()>,
     ) -> Result<(), crate::renderer::sdf_material_status::SdfMaterialRejection> {
         use crate::renderer::sdf_material_status::SdfMaterialRejection;
+
         if !eligibility.matches(current, preparation)
             || eligibility.original != self.key
             || eligibility.identity != self.binding.identity()
@@ -244,6 +264,7 @@ impl SdfAuthenticatedAdmission {
         preparation: &Arc<()>,
     ) -> Result<crate::renderer::sdf_frame_custody::SdfImageReference, crate::renderer::sdf_image_generation_custody::SdfImageCustodyError> {
         use crate::renderer::sdf_image_generation_custody::SdfImageCustodyError;
+
         self.validate_eligibility(current, eligibility, preparation)
             .map_err(|_| SdfImageCustodyError::IdentityMismatch)?;
         Ok(crate::renderer::sdf_frame_custody::SdfImageReference::new(current.clone(), self.generation.acquire()?))
@@ -260,7 +281,10 @@ impl SdfAuthenticatedAdmission {
         crate::renderer::sdf_material_status::SdfMaterialRejection,
     > {
         use crate::renderer::sdf_material_status::{SdfMaterialPublication, SdfMaterialRejection, SdfMaterialStatus, SdfMaterialUnavailableCause};
+
         self.validate_eligibility(current, eligibility, preparation)?;
+
+        // Check the renderer's live resources after matching the preparation token.
         let identity = self.binding.identity();
         let status = match self.authenticate_eligibility(renderer) {
             Ok(()) => SdfMaterialStatus::Ready { binding: self.binding.clone() },
@@ -269,7 +293,9 @@ impl SdfAuthenticatedAdmission {
             },
             Err(error) => return Err(error),
         };
+
         let publication = match SdfMaterialPublication::new(current, current.clone(), Some(identity), status) {
+            // Preserve a binding failure from the publication's final validation check.
             Err(SdfMaterialRejection::BindingUnavailable(cause)) => SdfMaterialPublication::new(
                 current,
                 current.clone(),
@@ -280,6 +306,7 @@ impl SdfAuthenticatedAdmission {
             )?,
             other => other?,
         };
+
         Ok((publication, Some(identity)))
     }
 
@@ -316,6 +343,7 @@ impl WgpuRenderer {
             .pending_rgba8_registrations
             .get()
             .map(|queue| queue.pending.lock().unwrap_or_else(|e| e.into_inner()));
+
         removals.iter().any(|entry| entry.texture_id == texture_id)
             || entries.iter().any(|entry| entry.texture_id == texture_id)
             || rgba8
@@ -324,15 +352,16 @@ impl WgpuRenderer {
                 .is_some_and(|items| items.iter().any(|entry| entry.admission.texture_id == texture_id))
     }
 
-    /// Reserve K before producer construction; bind its frozen front once at
-    /// checked registration. Pending reservation alone is never Ready.
+    // Reserve an unoccupied ID and key before allocating its SDF producer.
     pub(in crate::renderer) fn reserve_sdf_texture(&mut self, key: SdfMaterialKey) -> Result<SdfTextureReservation, SdfReservationError> {
+        // Hold the pending queues while checking and installing the reservation.
         let removals = self.pending_unregistrations.lock().unwrap_or_else(|error| error.into_inner());
         let entries = self.pending_registrations.lock().unwrap_or_else(|error| error.into_inner());
         let rgba8 = self
             .pending_rgba8_registrations
             .get()
             .map(|queue| queue.pending.lock().unwrap_or_else(|error| error.into_inner()));
+
         let mut candidate = self.next_sdf_texture_id.ok_or(SdfReservationError::Exhausted)?;
         loop {
             let next = candidate.checked_add(1);
@@ -345,6 +374,7 @@ impl WgpuRenderer {
                     .as_ref()
                     .and_then(|pending| pending.items.as_ref())
                     .is_some_and(|items| items.iter().any(|entry| entry.admission.texture_id == candidate));
+
             self.next_sdf_texture_id = next;
             if !occupied {
                 let proof = Arc::new(());
@@ -357,12 +387,14 @@ impl WgpuRenderer {
                     },
                 );
                 assert!(self.protected_sdf_texture_ids.insert(candidate));
+
                 return Ok(SdfTextureReservation {
                     texture_id: candidate,
                     key,
                     proof,
                 });
             }
+
             candidate = next.ok_or(SdfReservationError::Exhausted)?;
         }
     }
@@ -372,16 +404,19 @@ impl WgpuRenderer {
             .sdf_texture_reservations
             .get(&reservation.texture_id)
             .ok_or(SdfReservationError::ReservationMismatch)?;
+
         if !self.protected_sdf_texture_ids.contains(&reservation.texture_id) || !Arc::ptr_eq(&state.proof, &reservation.proof) {
             return Err(SdfReservationError::ReservationMismatch);
         }
+
         if &state.key != current || &reservation.key != current {
             return Err(SdfReservationError::KeyMismatch);
         }
+
         Ok(state)
     }
-    /// Only the scoped active-size owner calls this after final preparation.
-    /// Initial cold callers retain the separate post-Paint completion gate.
+
+    // Require submission readiness for the active-size route before shared registration.
     pub(in crate::renderer) fn register_reserved_sdf_replacement_front(
         &mut self,
         reservation: &SdfTextureReservation,
@@ -390,22 +425,24 @@ impl WgpuRenderer {
         producer: &mut Option<CustomRenderPass>,
     ) -> Result<Option<SdfAuthenticatedAdmission>, SdfReservationError> {
         self.checked_sdf_reservation(reservation, current)?;
+
         if prepared != current || prepared.metrics() != current.metrics() || reservation.key().metrics() != current.metrics() {
             return Err(SdfReservationError::KeyMismatch);
         }
+
         let source = producer.as_ref().ok_or(SdfReservationError::MissingProducer)?;
         if source.texture_id() != reservation.texture_id() || !source.uses_baseline_resources(&self.gpu_resources()) {
             return Err(SdfReservationError::ProducerMismatch);
         }
+
         if !source.submitted_preparation_ready().map_err(SdfReservationError::Preparation)? {
             return Ok(None);
         }
+
         self.register_reserved_sdf_front(reservation, current, prepared, producer).map(Some)
     }
 
-    /// Resource-owner call at the admitted registrar boundary, after this front's
-    /// writes on the baseline queue. No registration drain or Widget phase runs here.
-    /// On error the caller keeps its producer and reservation; no front is dropped.
+    // Check the reservation and install its frozen front through the renderer's Image registry.
     pub(in crate::renderer) fn register_reserved_sdf_front(
         &mut self,
         reservation: &SdfTextureReservation,
@@ -414,26 +451,32 @@ impl WgpuRenderer {
         producer: &mut Option<CustomRenderPass>,
     ) -> Result<SdfAuthenticatedAdmission, SdfReservationError> {
         let state = self.checked_sdf_reservation(reservation, current)?;
+
         if prepared != current {
             return Err(SdfReservationError::KeyMismatch);
         }
+
         if state.registered.is_some() || self.image_textures.contains_key(&reservation.texture_id) {
             return Err(SdfReservationError::AlreadyRegistered);
         }
+
         let source = producer.as_ref().ok_or(SdfReservationError::MissingProducer)?;
         let gpu = self.gpu_resources();
         if source.texture_id() != reservation.texture_id || !source.uses_baseline_resources(&gpu) {
             return Err(SdfReservationError::ProducerMismatch);
         }
+
         if self.sdf_front_has_queued_mutation(reservation.texture_id) {
             return Err(SdfReservationError::QueuedMutation);
         }
+
         let front = source.front_registration().map_err(SdfReservationError::Front)?;
         let sampler = if front.nearest { &self.nearest_sampler } else { &self.image_sampler };
         let bind_group = Self::create_image_bind_group(&self.device, &self.image_bind_group_layout, &front.view, sampler, &self.rounded_clip_buffer);
         let generation = crate::renderer::image_binding::next_image_generation();
         let identity = ImageBindingIdentity::new(reservation.texture_id, generation);
-        // Never call a public guarded registrar or replace an occupied entry.
+
+        // Install the exact frozen view only in the reserved, vacant Image slot.
         match self.image_textures.entry(reservation.texture_id) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(ImageTextureEntry {
@@ -452,19 +495,25 @@ impl WgpuRenderer {
         }
         #[cfg(test)]
         crate::renderer::custom_render_pass::audit::record_registration();
+
         self.sdf_texture_reservations
             .get_mut(&reservation.texture_id)
             .expect("validated exclusive reservation")
             .registered = Some(identity);
+
+        // The registry mutation precedes binding validation. The caller still holds the producer.
         let binding = self.admit_image(reservation.texture_id).map_err(SdfReservationError::Admission)?;
         if binding.identity() != identity {
             return Err(SdfReservationError::ReservationMismatch);
         }
+
         binding
             .availability()
             .map_err(|cause| SdfReservationError::Admission(ImageAdmissionError::Unavailable(cause)))?;
+
         let generation =
             SdfImageGenerationCustody::new_reserved(producer.take().expect("validated owned frozen producer"), binding.clone(), &gpu, reservation.clone());
+
         Ok(SdfAuthenticatedAdmission {
             key: current.clone(),
             binding,
@@ -472,8 +521,7 @@ impl WgpuRenderer {
         })
     }
 
-    /// Abort only a never-admitted reservation. Pending work and all errors retain
-    /// the producer and reservation; no Image-generation certificate is fabricated.
+    // Release a never-admitted reservation after checking its producer's writes, if present.
     pub(in crate::renderer) fn abort_unadmitted_sdf_reservation(
         &mut self,
         reservation: &SdfTextureReservation,
@@ -484,14 +532,17 @@ impl WgpuRenderer {
         if state.registered.is_some() || self.image_textures.contains_key(&reservation.texture_id) {
             return Err(SdfReservationError::AlreadyRegistered);
         }
+
         if let Some(source) = producer.as_ref() {
             if source.texture_id() != reservation.texture_id || !source.uses_baseline_resources(&self.gpu_resources()) {
                 return Err(SdfReservationError::ProducerMismatch);
             }
+
             if !source.unadmitted_preparation_complete().map_err(SdfReservationError::Preparation)? {
                 return Ok(false);
             }
         }
+
         // Poll before locking: device callbacks may themselves enqueue mutations.
         let removals = self.pending_unregistrations.lock().unwrap_or_else(|error| error.into_inner());
         let entries = self.pending_registrations.lock().unwrap_or_else(|error| error.into_inner());
@@ -499,10 +550,12 @@ impl WgpuRenderer {
             .pending_rgba8_registrations
             .get()
             .map(|queue| queue.pending.lock().unwrap_or_else(|error| error.into_inner()));
+
         let state = self.checked_sdf_reservation(reservation, current)?;
         if state.registered.is_some() || self.image_textures.contains_key(&reservation.texture_id) {
             return Err(SdfReservationError::AlreadyRegistered);
         }
+
         if removals.iter().any(|entry| entry.texture_id == reservation.texture_id)
             || entries.iter().any(|entry| entry.texture_id == reservation.texture_id)
             || rgba8
@@ -512,21 +565,24 @@ impl WgpuRenderer {
         {
             return Err(SdfReservationError::QueuedMutation);
         }
+
         self.sdf_texture_reservations.remove(&reservation.texture_id);
         self.protected_sdf_texture_ids.remove(&reservation.texture_id);
+
         drop(rgba8);
         drop(entries);
         drop(removals);
-        // This exclusive renderer call cannot install an Image between the
-        // checked metadata release and the now-harmless bare-ID unregister.
+
+        // Destroy the original producer after releasing metadata and mutation locks.
         if let Some(source) = producer.take() {
             source.destroy(self);
         }
+
         Ok(true)
     }
 
-    /// Only C1 can mint this certificate, after closing acquisition and observing
-    /// zero CPU custody and all producer-write and sampling completions.
+    // The generation owner closes acquisition and checks CPU, producer and
+    // sampling custody before issuing this retirement certificate.
     pub(in crate::renderer) fn retire_reserved_sdf_generation(
         &mut self,
         reservation: &SdfTextureReservation,
@@ -534,23 +590,28 @@ impl WgpuRenderer {
         producer: &mut Option<CustomRenderPass>,
     ) -> Result<(), SdfReservationError> {
         let state = self.checked_sdf_reservation(reservation, reservation.key())?;
+
         if state.registered != Some(certificate.identity())
             || self.admit_image(reservation.texture_id).map_err(SdfReservationError::Admission)?.identity() != certificate.identity()
         {
             return Err(SdfReservationError::ReservationMismatch);
         }
+
         let source = producer.as_ref().ok_or(SdfReservationError::MissingProducer)?;
         if source.texture_id() != reservation.texture_id {
             return Err(SdfReservationError::ProducerMismatch);
         }
+
+        // Withdraw exactly the certified Image and invalidate current preparation.
         let entry = self.image_textures.remove(&reservation.texture_id).expect("validated current generation");
         self.current_preparation = None;
         entry.revoke(crate::renderer::image_binding::ImageBindingFailure::Unregistered);
         self.sdf_texture_reservations.remove(&reservation.texture_id);
         self.protected_sdf_texture_ids.remove(&reservation.texture_id);
-        // The certified entry is already withdrawn. Existing destroy now performs
-        // its harmless no-op unregister before releasing the actual textures.
+
+        // Destroy releases the producer after its Image has already been withdrawn.
         producer.take().expect("validated retained producer").destroy(self);
+
         Ok(())
     }
 }
