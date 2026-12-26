@@ -2537,14 +2537,20 @@ impl WidgetTree {
         self.custom_render_participant_nodes.len()
     }
 
-    /// Get node by NodeId
+    /// Borrow the node at the supplied tree-local index.
+    ///
+    /// Returns `None` if the index is out of bounds or its slot is empty.
     pub fn node(&self, node_id: NodeId) -> Option<&WidgetNode> {
         self.nodes.get(node_id.0).and_then(|n| n.as_ref())
     }
 
-    /// Get mutable node by NodeId
-    /// Borrow state/props in place. This does not authorize swapping or replacing
-    /// the owning node or its concrete widget; use the tree replacement operation.
+    /// Borrow an occupied node for in-place state and property updates.
+    ///
+    /// Invalidates the hit-test grid before the lookup, including when an
+    /// out-of-bounds or empty slot returns `None`.
+    ///
+    /// Keep the owning node, its `Box` and the concrete widget in place.
+    /// Concrete replacement belongs to the tree's owner operation.
     pub fn node_mut(&mut self, node_id: NodeId) -> Option<&mut WidgetNode> {
         self.invalidate_hit_test_grid_for(node_id);
         self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut())
@@ -2654,22 +2660,26 @@ impl WidgetTree {
             .filter_map(|(idx, opt)| opt.as_ref().map(|node| (NodeId(idx), node)))
     }
 
-    /// Get immutable access to one node and mutable access to a different node.
+    /// Borrow one node immutably and a different node mutably.
     ///
-    /// Used by engine phases requiring disjoint node access (e.g., post-layout
-    /// anchor resolution where content node provides resolver and scroll node
-    /// receives the resolved offset).
+    /// Use within engine phases that own this access, such as the existing
+    /// post-layout anchor resolution in SPEC-HAL-131A. The mutable borrow
+    /// follows [`Self::node_mut`]'s in-place state and property contract.
+    /// Keep the node, its `Box`, its concrete widget and the tree topology in
+    /// place. Scope both borrows to the engine operation.
     ///
-    /// SPEC-HAL-131A: Safe split-borrow helper using split_at_mut.
-    /// Returns None if read == write (same node cannot be borrowed both ways).
+    /// Invalidates the hit-test grid for `write` before checking the IDs.
+    /// Returns `None` if either index is out of bounds or its slot is empty.
+    /// Equal IDs return `None` when debug assertions are disabled.
     ///
-    /// # Invariants
-    /// - Tree topology is not mutated during call
-    /// - read and write are distinct NodeIds
-    /// Borrow disjoint node state. The mutable borrow carries the same
-    /// state/props-only contract as `node_mut`, never Box or node substitution.
+    /// # Panics
+    ///
+    /// Panics for equal IDs when debug assertions are enabled. The grid
+    /// invalidation happens before the assertion.
     pub fn node_and_node_mut(&mut self, read: NodeId, write: NodeId) -> Option<(&WidgetNode, &mut WidgetNode)> {
         self.invalidate_hit_test_grid_for(write);
+
+        // Equal IDs cannot supply a disjoint pair.
         debug_assert!(read != write, "node_and_node_mut: read and write must be distinct");
         if read == write {
             return None;
@@ -2677,14 +2687,14 @@ impl WidgetTree {
 
         let read_idx = read.0;
         let write_idx = write.0;
-
-        // Ensure both indices are in bounds
         let len = self.nodes.len();
+
+        // Check both indices before splitting node storage.
         if read_idx >= len || write_idx >= len {
             return None;
         }
 
-        // Use split_at_mut to get disjoint borrows
+        // Split at the larger index and return the pair in read/write order.
         if read_idx < write_idx {
             let (left, right) = self.nodes.split_at_mut(write_idx);
             let read_node = left.get(read_idx)?.as_ref()?;
@@ -2698,18 +2708,23 @@ impl WidgetTree {
         }
     }
 
-    /// Find node by TreeWidgetId
+    /// Copy the stored node ID mapped to `widget_id`, or return `None` if absent.
     pub fn find_by_id(&self, widget_id: TreeWidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()
     }
 
-    /// Get children of a node
+    /// Collect direct children in the order of the stored sibling links.
+    ///
+    /// Starts at the first child and returns an empty vector for an absent
+    /// parent. Each linked ID is added before looking up its next sibling.
+    /// Traversal stops at the end of the chain or at a missing child slot.
     pub fn children(&self, parent_id: NodeId) -> Vec<NodeId> {
         let mut result = Vec::new();
 
         if let Some(parent) = self.node(parent_id) {
             let mut child_id = parent.first_child;
             while let Some(cid) = child_id {
+                // Include the current link before resolving its successor.
                 result.push(cid);
                 if let Some(child) = self.node(cid) {
                     child_id = child.next_sibling;
@@ -3248,7 +3263,7 @@ impl WidgetTree {
         }
     }
 
-    /// Get parent of a node
+    /// Return the stored parent link of an occupied node, if present.
     pub fn parent(&self, node_id: NodeId) -> Option<NodeId> {
         self.node(node_id).and_then(|n| n.parent)
     }
