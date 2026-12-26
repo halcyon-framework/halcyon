@@ -7,22 +7,34 @@ use crate::{
     widgets::{flex::Flex, panel::Panel, split_pane::SplitPane, tab_bar::TabBar},
 };
 
-/// Treatment of a declared split contact while its real divider is hidden.
+/// Decoration for the contact between the two declared panels of a split pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharedEdgeRole {
+    /// Use the first panel's fill on both sides of the contact and omit the ordinary separator.
     Joined,
+
+    /// Keep each panel's contact fill and draw the ordinary separator on its declared owner.
+    ///
+    /// The separator excludes the real divider's visible footprint.
     Divided,
 }
 
-/// The ordinary separator belongs to one declared surface, not both.
+/// Which declared panel owns the ordinary separator of a divided contact.
+///
+/// The choice follows the declaration's participant order, independent of spatial order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeparatorOwner {
+    /// The leading panel passed as `first` to [`SharedSurfaceEdge::split`].
     First,
+
+    /// The trailing panel passed as `second` to [`SharedSurfaceEdge::split`].
     Second,
 }
 
-/// A local construction declaration for the actual closed participant families.
-/// It carries mount identities only and grants no input or layout ownership.
+/// A declaration of shared decoration for a tab contact or a split contact.
+///
+/// The builders clone typed mount handles into the declaration. [`shared_surface`]
+/// resolves those handles and binds the declaration to the existing composition.
 #[derive(Clone)]
 pub struct SharedSurfaceEdge(Binding);
 
@@ -45,8 +57,11 @@ enum Binding {
 }
 
 impl SharedSurfaceEdge {
-    /// Full declared top contact of sibling tabs and their framed content Panel.
-    /// Panel's top edge is the single ordinary separator outside the selected face.
+    /// Declare a top contact between a `TabBar` and a framed content `Panel`
+    /// placed as siblings under the `owner` Flex.
+    ///
+    /// At the visible contact, the panel's top edge supplies the ordinary
+    /// separator outside the selected tab face.
     pub fn tabs(owner: &WidgetHandle<Flex>, tabs: &WidgetHandle<TabBar>, panel: &WidgetHandle<Panel>) -> Self {
         Self(Binding::Tabs {
             owner:   owner.clone(),
@@ -57,9 +72,11 @@ impl SharedSurfaceEdge {
         })
     }
 
-    /// Attach tabs to a content plane inside their existing enclosing Panel.
-    /// The Panel keeps its original fill and perimeter. The ordinary TabBar
-    /// rail owns the internal separator; the content Flex remains transparent.
+    /// Declare an internal contact between the `tabs` and `content`, siblings
+    /// under the enclosing `panel`'s actual `owner` child.
+    ///
+    /// The tab bar rail provides the internal separator. The panel retains its
+    /// fill and perimeter.
     pub fn tabs_in_panel(owner: &WidgetHandle<Flex>, tabs: &WidgetHandle<TabBar>, panel: &WidgetHandle<Panel>, content: &WidgetHandle<Flex>) -> Self {
         Self(Binding::Tabs {
             owner:   owner.clone(),
@@ -70,7 +87,11 @@ impl SharedSurfaceEdge {
         })
     }
 
-    /// Include a real descendant divider at this contact, including its T pixels.
+    /// Add or replace the optional divider for a tab contact.
+    ///
+    /// This option applies only to tab declarations. At binding, the divider
+    /// must be mounted within the contact's subtree and have its own split
+    /// declaration. Its boundary runs interrupt the tab contact decoration.
     pub fn with_divider(mut self, divider: &WidgetHandle<SplitPane>) -> Self {
         if let Binding::Tabs { divider: slot, .. } = &mut self.0 {
             *slot = Some(divider.clone());
@@ -78,8 +99,11 @@ impl SharedSurfaceEdge {
         self
     }
 
-    /// The two actual Panel roots installed in this SplitPane's declared roles.
-    /// Its real gutter is included; no layout extent or hit band is changed.
+    /// Declare contact between the actual leading and trailing panels of `split`.
+    ///
+    /// Pass the leading panel as `first` and the trailing panel as `second`.
+    /// The prepared contact includes the existing gutter. For a divided contact,
+    /// `separator` selects which declared panel owns the ordinary separator.
     pub fn split(
         split: &WidgetHandle<SplitPane>,
         first: &WidgetHandle<Panel>,
@@ -97,17 +121,26 @@ impl SharedSurfaceEdge {
     }
 }
 
+/// A failure to bind a shared-surface declaration to the current tree.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SharedSurfaceError {
+    /// A declared participant handle failed to resolve.
     Access(WidgetAccessError),
+
+    /// Layout authority or the Paint phase is active.
     WrongPhase,
+
+    /// The placement failed its relationship checks, or the owner is missing,
+    /// has recorded layout constraints, or already holds a declaration.
     InvalidPlacement,
 }
+
 impl std::fmt::Display for SharedSurfaceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
     }
 }
+
 impl std::error::Error for SharedSurfaceError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -117,21 +150,35 @@ impl std::error::Error for SharedSurfaceError {
     }
 }
 
-/// Bind before first layout under the actual placing owner. No dynamic adjacency
-/// search, public registry, cross-widget reference or required-role rewrite occurs.
+/// Bind an explicit shared-surface declaration to its existing composition owner.
+///
+/// Bind before the owner receives its first layout constraints. The declared
+/// mounts, parent relationships, and child roles must match the current tree.
+/// Each owner can hold one shared-surface declaration.
+///
+/// # Errors
+///
+/// Returns [`SharedSurfaceError::WrongPhase`] during active Layout or Paint,
+/// [`SharedSurfaceError::Access`] when a declared handle fails to resolve, or
+/// [`SharedSurfaceError::InvalidPlacement`] when placement or owner admission fails.
 pub fn shared_surface(tree: &mut WidgetTree, edge: SharedSurfaceEdge) -> Result<(), SharedSurfaceError> {
     use crate::core::rect_authority::{is_layout_authority_active, is_paint_phase_active};
+
     if is_layout_authority_active() || is_paint_phase_active() {
         return Err(SharedSurfaceError::WrongPhase);
     }
+
     let owner = edge
         .0
         .qualify(tree)
         .map_err(SharedSurfaceError::Access)?
         .ok_or(SharedSurfaceError::InvalidPlacement)?;
+
     if tree.node(owner).is_none_or(|n| n.last_constraints.is_some() || n.shared_surface.is_some()) {
         return Err(SharedSurfaceError::InvalidPlacement);
     }
+
+    // Retain the concrete owner mount for later preparation.
     let mount = tree.concrete_mount(tree.node(owner).unwrap().id).unwrap();
     tree.node_mut(owner).unwrap().shared_surface = Some(Box::new(edge));
     tree.shared_surface_owners.push(mount);
@@ -143,6 +190,7 @@ pub(crate) struct Rects {
     data: [RectF; 16],
     len:  usize,
 }
+
 impl Default for Rects {
     fn default() -> Self {
         Self {
@@ -151,6 +199,7 @@ impl Default for Rects {
         }
     }
 }
+
 impl Rects {
     fn translate(&mut self, scroll: (f32, f32)) {
         for r in &mut self.data[..self.len] {
@@ -175,6 +224,8 @@ impl Rects {
                 self.add(r);
                 continue;
             };
+
+            // Retain the nonoverlapping strips around the intersection.
             self.add(RectF::new(r.x, r.y, r.width, i.y - r.y));
             self.add(RectF::new(r.x, i.bottom(), r.width, r.bottom() - i.bottom()));
             self.add(RectF::new(r.x, i.y, i.x - r.x, i.height));
@@ -194,6 +245,7 @@ pub(crate) struct PanelContact {
     pub separator_color: Color,
     pub scale:           f32,
 }
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct TabsContact {
     pub rail_cuts: Rects,
@@ -213,11 +265,14 @@ pub(crate) fn decoration_regions(bounds: RectF, contacts: &[Option<PanelContact>
             allowed.subtract(cut);
         }
     }
+
+    // Derive the omitted region from the remaining decoration.
     let mut omitted = Rects::default();
     omitted.add(bounds);
     for r in allowed.iter() {
         omitted.subtract(r);
     }
+
     (allowed, omitted)
 }
 
@@ -226,16 +281,20 @@ fn snapped(r: RectF, scale: f32) -> RectF {
     let y = (r.y * scale).round() / scale;
     RectF::new(x, y, (r.right() * scale).round() / scale - x, (r.bottom() * scale).round() / scale - y)
 }
+
 struct Geometry {
     rect:              RectF,
     paint_rect:        RectF,
     clip:              RectF,
     cumulative_scroll: (f32, f32),
 }
+
 fn geometry(tree: &WidgetTree, node: NodeId, scale: f32, visual: &crate::core::layout_transition::InterpolatedVisualRects) -> Option<Geometry> {
     if !tree.participates_in_frame(node) {
         return None;
     }
+
+    // Contact preparation uses scrolled geometry. Divider preparation receives the paint rectangle.
     let geometry = tree.own_presentation_geometry(node, scale)?;
     let paint_rect = visual.get(&tree.node(node)?.id).copied().unwrap_or(geometry.rect);
     Some(Geometry {
@@ -259,6 +318,8 @@ impl Binding {
                 let owner = tree.resolve_widget(owner)?;
                 let tabs = tree.resolve_widget(tabs)?;
                 let panel = tree.resolve_widget(panel)?;
+
+                // A nested contact is placed under the panel's actual child.
                 let contact = if let Some(content) = content {
                     let contact = tree.resolve_widget(content)?;
                     let surface = tree.node(panel).unwrap().widget.as_any().downcast_ref::<Panel>().unwrap();
@@ -269,9 +330,12 @@ impl Binding {
                 } else {
                     panel
                 };
+
                 if tree.node(tabs).unwrap().parent != Some(owner) || tree.node(contact).unwrap().parent != Some(owner) {
                     return Ok(None);
                 }
+
+                // A divider at the tab contact must already own a split declaration in that subtree.
                 if let Some(split) = divider {
                     let split = tree.resolve_widget(split)?;
                     if !tree.is_descendant_or_same(split, contact)
@@ -285,6 +349,7 @@ impl Binding {
                         return Ok(None);
                     }
                 }
+
                 Ok(Some(owner))
             }
             Self::Split { split, first, second, .. } => {
@@ -314,6 +379,7 @@ impl Binding {
                     self.clear(tree);
                     return;
                 };
+
                 let mut tab_input = None;
                 let mut panel_input = None;
                 let contact = content.as_ref().and_then(|h| tree.resolve_widget(h).ok()).unwrap_or(p);
@@ -322,6 +388,8 @@ impl Binding {
                     let surface = tree.node(p).unwrap().widget.as_any().downcast_ref::<Panel>().unwrap();
                     let tr = snapped(tg.rect, scale);
                     let pr = snapped(if content.is_some() { pg.rect } else { surface.surface_rect(pg.rect) }, scale);
+
+                    // Require consecutive placement and top contact in both layout and snapped geometry.
                     let rel_t = tree.get_rect(t).unwrap();
                     let rel_p = tree.get_rect(contact).unwrap();
                     let placing = tree
@@ -333,6 +401,7 @@ impl Binding {
                             .intersection(&RectF::new(pr.x, tr.y, pr.width, tr.height))
                             .and_then(|r| r.intersection(&tg.clip))
                         {
+                            // Round the visible contact span inward within both clips.
                             let left = (contact.x.max(pg.clip.x) * scale).ceil() / scale;
                             let right = (contact.right().min(pg.clip.right()) * scale).floor() / scale;
                             if right > left && pg.clip.y <= pr.y && tg.clip.bottom() >= tr.bottom() {
@@ -349,6 +418,7 @@ impl Binding {
                                     scale,
                                     ..Default::default()
                                 };
+
                                 let reach = surface.shadow_reach().max(theme.radii.l);
                                 let stroke = (theme.borders.b1 * scale).round() / scale;
                                 pi.cuts.add(RectF::new(left, pr.y - reach, right - left, reach + theme.borders.b1));
@@ -356,6 +426,8 @@ impl Binding {
                                     ti.rail_cuts.add(RectF::new(left, tr.bottom() - 1.0 / scale, right - left, 1.0 / scale));
                                 }
                                 pi.separators.add(RectF::new(left, pr.y, right - left, stroke));
+
+                                // Open the ordinary seam at the selected tab face.
                                 if let Some(face) = bar
                                     .selected_contact_span(tg.rect, scale, theme.ordinary_tab_bar())
                                     .and_then(|r| r.intersection(&RectF::new(left, tr.bottom() - 1.0 / scale, right - left, 1.0 / scale)))
@@ -365,6 +437,8 @@ impl Binding {
                                     ti.rail_cuts.add(face);
                                     pi.separators.subtract(RectF::new(face.x, pr.y, face.width, stroke));
                                 }
+
+                                // Leave the registered split's boundary runs clear through the tab contact.
                                 if let Some(split) = divider.as_ref().and_then(|h| tree.resolve_widget(h).ok()) {
                                     let widget = tree.node(split).unwrap().widget.as_any().downcast_ref::<SplitPane>().unwrap();
                                     for footprint in widget.shared_boundary_runs().iter() {
@@ -373,6 +447,8 @@ impl Binding {
                                         pi.separators.subtract(footprint);
                                     }
                                 }
+
+                                // Map the contact rectangles back to their retained fragments' paint coordinates.
                                 ti.rail_cuts.translate(tg.cumulative_scroll);
                                 ti.joined.translate(tg.cumulative_scroll);
                                 pi.cuts.translate(pg.cumulative_scroll);
@@ -386,6 +462,7 @@ impl Binding {
                         }
                     }
                 }
+
                 set_tabs(tree, t, tab_input);
                 set_panel(tree, p, 0, panel_input);
             }
@@ -400,8 +477,11 @@ impl Binding {
                     self.clear(tree);
                     return;
                 };
+
                 let mut a_input = None;
                 let mut b_input = None;
+
+                // Prepare the real divider before deriving shared decoration for the panels.
                 tree.node(s)
                     .unwrap()
                     .widget
@@ -416,6 +496,7 @@ impl Binding {
                 if data == Some(true) {
                     tree.mark_paint_dirty(s)
                 }
+
                 if data.is_none()
                     && tree
                         .node(s)
@@ -428,6 +509,7 @@ impl Binding {
                 {
                     tree.mark_paint_dirty(s)
                 }
+
                 if let (Some(_), Some(ag), Some(bg)) = (data, geometry(tree, a, scale, visual), geometry(tree, b, scale, visual)) {
                     let split = tree.node(s).unwrap().widget.as_any().downcast_ref::<SplitPane>().unwrap();
                     if !split.placement().collapsed {
@@ -437,6 +519,8 @@ impl Binding {
                         let br = snapped(pb.surface_rect(bg.rect), scale);
                         let horizontal = split.shared_axis() == Axis::Horizontal;
                         let (lo, hi, a_before) = if if horizontal { ar.x < br.x } else { ar.y < br.y } { (ar, br, true) } else { (br, ar, false) };
+
+                        // Intersect the panels' cross-axis spans within both clips.
                         let start = if horizontal {
                             lo.y.max(hi.y).max(ag.clip.y).max(bg.clip.y)
                         } else {
@@ -448,6 +532,8 @@ impl Binding {
                             lo.right().min(hi.right()).min(ag.clip.right()).min(bg.clip.right())
                         };
                         let (near, far) = if horizontal { (lo.right(), hi.x) } else { (lo.bottom(), hi.y) };
+
+                        // The facing material edges must reach their unsnapped presentation bounds.
                         let raw_a = pa.surface_rect(ag.rect);
                         let raw_b = pb.surface_rect(bg.rect);
                         let raw_contact = if horizontal {
@@ -475,6 +561,8 @@ impl Binding {
                                 scale,
                                 ..Default::default()
                             };
+
+                            // Replace the facing decoration at the contact, including the gutter.
                             let reach = pa.shadow_reach().max(pb.shadow_reach());
                             let cut_near = if horizontal {
                                 RectF::new(near - theme.radii.l, start, theme.radii.l + reach, end - start)
@@ -494,6 +582,8 @@ impl Binding {
                                 RectF::new(start, near, end - start, far - near)
                             };
                             ai.gutter.add(gutter);
+
+                            // Give one declared panel the ordinary separator outside the real divider footprint.
                             if *role == SharedEdgeRole::Divided {
                                 let mut ordinary = Rects::default();
                                 if let Some(axis) = split.shared_divider_geometry() {
@@ -503,6 +593,7 @@ impl Binding {
                                         RectF::new(start, axis.y, end - start, axis.height)
                                     });
                                 }
+
                                 if let Some(visible) = split.shared_divider_footprint() {
                                     ordinary.subtract(visible)
                                 }
@@ -512,11 +603,14 @@ impl Binding {
                                     bi.separators = ordinary
                                 }
                             }
+
+                            // Expose the combined separator runs to tab contacts before remapping the panel inputs.
                             let mut through = ai.separators;
                             for r in bi.separators.iter() {
                                 through.add(r)
                             }
                             split.set_shared_separator_runs(through);
+
                             ai.cuts.translate(ag.cumulative_scroll);
                             ai.gutter.translate(ag.cumulative_scroll);
                             ai.separators.translate(ag.cumulative_scroll);
@@ -528,17 +622,20 @@ impl Binding {
                         }
                     }
                 }
+
                 set_panel(tree, a, 1, a_input);
                 set_panel(tree, b, 1, b_input);
             }
         }
     }
+
     fn clear(&self, tree: &mut WidgetTree) {
         match self {
             Self::Tabs { tabs, panel, .. } => {
                 if let Ok(t) = tree.resolve_widget(tabs) {
                     set_tabs(tree, t, None)
                 }
+
                 if let Ok(p) = tree.resolve_widget(panel) {
                     set_panel(tree, p, 0, None)
                 }
@@ -557,6 +654,7 @@ impl Binding {
                         tree.mark_paint_dirty(s)
                     }
                 }
+
                 for h in [first, second] {
                     if let Ok(p) = tree.resolve_widget(h) {
                         set_panel(tree, p, 1, None)
@@ -566,6 +664,7 @@ impl Binding {
         }
     }
 }
+
 fn set_panel(tree: &mut WidgetTree, node: NodeId, slot: usize, value: Option<PanelContact>) {
     if tree
         .node(node)
@@ -579,6 +678,7 @@ fn set_panel(tree: &mut WidgetTree, node: NodeId, slot: usize, value: Option<Pan
         tree.mark_paint_dirty(node)
     }
 }
+
 fn set_tabs(tree: &mut WidgetTree, node: NodeId, value: Option<TabsContact>) {
     if tree
         .node(node)
@@ -603,8 +703,8 @@ impl WidgetTree {
         visual: &crate::core::layout_transition::InterpolatedVisualRects,
     ) {
         let mut owners = std::mem::take(&mut self.shared_surface_owners);
-        // Divider decisions precede tab/T-junction resolution. Only explicit
-        // placing owners are visited; no neighboring-widget discovery occurs.
+
+        // Prepare registered splits first so tab contacts see the current divider runs.
         for split_pass in [true, false] {
             for mount in &owners {
                 let Some(owner) = self
@@ -613,13 +713,17 @@ impl WidgetTree {
                 else {
                     continue;
                 };
+
                 let Some(edge) = self.node_mut(owner).unwrap().shared_surface.take() else {
                     continue;
                 };
+
                 if matches!(edge.0, Binding::Split { .. }) != split_pass {
                     self.node_mut(owner).unwrap().shared_surface = Some(edge);
                     continue;
                 }
+
+                // Restore declarations that still qualify and clear decoration for those that fail.
                 if edge.0.qualify(self).ok().flatten() == Some(owner) {
                     edge.0.prepare(self, theme, scale, timeline, visual);
                     self.node_mut(owner).unwrap().shared_surface = Some(edge)
@@ -628,6 +732,8 @@ impl WidgetTree {
                 }
             }
         }
+
+        // Keep registrations for the surviving declarations on their original mounts.
         owners.retain(|m| {
             self.find_by_id(m.owner())
                 .is_some_and(|n| self.concrete_mount(m.owner()).as_ref() == Some(m) && self.node(n).unwrap().shared_surface.is_some())
