@@ -29,29 +29,27 @@ use crate::{
 };
 use std::ops::Range;
 
-// ============================================================================
-// Text Alignment (SPEC-048 Section 4.6)
-// ============================================================================
-
-/// Text alignment options.
+/// Horizontal alignment applied when positioning a laid-out line.
 ///
-/// Per SPEC-048 Section 4.6. This is the CANONICAL alignment enum.
-/// Alignment is applied during rendering, not during layout.
+/// The default is left alignment, independently of text direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAlign {
-    /// Left-aligned (default for LTR text)
+    /// Align the line's left edge with the container's left edge.
     #[default]
     Left,
-    /// Center-aligned
+
+    /// Center the line within the container.
     Center,
-    /// Right-aligned (default for RTL text)
+
+    /// Align the line's right edge with the container's right edge.
     Right,
 }
 
 impl TextAlign {
-    /// Calculate X offset for a line given container width.
+    /// Return the logical X offset for the supplied line and container widths.
     ///
-    /// Returns the offset to add to the line's X position.
+    /// Center and right alignment may return a negative offset when the line is
+    /// wider than the container. Neither width is validated or clamped.
     pub fn offset(&self, line_width: f32, container_width: f32) -> f32 {
         match self {
             TextAlign::Left => 0.0,
@@ -61,26 +59,32 @@ impl TextAlign {
     }
 }
 
-// ============================================================================
-// Data Structures (SPEC-048 Section 4)
-// ============================================================================
-
-/// Font family identifier.
+/// An owned font-family request, converted to a font-manager request on demand.
 ///
-/// Wraps a String and converts to FontManager's FontFamily for resolution.
+/// The default stores an empty name. Creating or converting this value does not
+/// load a font or establish that a matching face is available.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct FontFamily(pub String);
+pub struct FontFamily(
+    /// Requested family name, interpreted by [`Self::to_fm_family`].
+    pub String,
+);
 
 impl FontFamily {
+    /// Store the supplied family name without resolving it.
     pub fn new(name: impl Into<String>) -> Self {
         Self(name.into())
     }
 
+    /// Borrow the stored family name unchanged.
     pub fn name(&self) -> &str {
         &self.0
     }
 
-    /// Convert to FontManager's FontFamily for resolution.
+    /// Convert the exact, case-sensitive name into a font-manager family request.
+    ///
+    /// An empty name and `SansSerif` request sans serif; `SystemUI`, `Serif` and
+    /// `Monospace` select their corresponding generic families. Every other name
+    /// remains an explicit named request.
     pub fn to_fm_family(&self) -> FmFontFamily {
         match self.0.as_str() {
             "" | "SansSerif" => FmFontFamily::SansSerif,
@@ -91,38 +95,59 @@ impl FontFamily {
         }
     }
 
-    /// Create a FontStack from this family with SansSerif fallback.
+    /// Build an ordered request stack with this family followed by sans serif.
+    ///
+    /// The fallback is appended even when the primary already requests sans
+    /// serif. Font resolution remains the font manager's responsibility.
     pub fn to_font_stack(&self) -> FontStack {
         FontStack::single(self.to_fm_family()).with_fallback(FmFontFamily::SansSerif)
     }
 }
 
 impl From<&str> for FontFamily {
+    /// Copy the borrowed name into an owned family request.
     fn from(s: &str) -> Self {
         Self(s.to_string())
     }
 }
 
 impl From<String> for FontFamily {
+    /// Move the owned name into a family request.
     fn from(s: String) -> Self {
         Self(s)
     }
 }
 
-/// Text style for a span.
+/// Logical styling requested by a paragraph span.
 ///
-/// Per SPEC-048 Section 4.3.
+/// Fluent setters store their inputs; [`Self::validate`] checks the font size.
+/// Font selection and application typography remain with their existing owners.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextStyle {
+    /// Additional logical spacing between complete shaped clusters.
     pub cluster_gap: crate::core::text_shaper::ClusterGap,
+
+    /// Requested font family, before face resolution.
     pub font_family: FontFamily,
-    pub font_size:   f32,
-    pub weight:      FontWeight,
-    pub italic:      bool,
-    pub color:       Color,
+
+    /// Logical font size, required to be finite and positive by [`Self::validate`].
+    pub font_size: f32,
+
+    /// Requested font weight.
+    pub weight: FontWeight,
+
+    /// Whether an italic face is requested.
+    pub italic: bool,
+
+    /// Foreground color recorded for the span.
+    pub color: Color,
 }
 
 impl Default for TextStyle {
+    /// Use zero cluster gap, an empty family name, size 16, regular weight and white.
+    ///
+    /// Italic is disabled. These stored defaults do not select a control's
+    /// application typography.
     fn default() -> Self {
         Self {
             cluster_gap: crate::core::text_shaper::ClusterGap::default(),
@@ -136,47 +161,66 @@ impl Default for TextStyle {
 }
 
 impl TextStyle {
+    /// Set a finite, nonnegative gap between shaped clusters.
+    ///
+    /// Invalid input returns `TextInputError::InvalidClusterGap`; zero is
+    /// canonicalized by [`crate::core::text_shaper::ClusterGap::new`].
     pub fn with_cluster_gap(mut self, gap: f32) -> Result<Self, crate::core::text_shaper::TextInputError> {
         self.cluster_gap = crate::core::text_shaper::ClusterGap::new(gap)?;
         Ok(self)
     }
 
+    /// Check that the stored font size is finite and greater than zero.
+    ///
+    /// Invalid size returns `TextInputError::InvalidFontSize`. This performs no
+    /// font lookup or validation of colors, span ranges or paragraph coverage.
     pub fn validate(&self) -> Result<(), crate::core::text_shaper::TextInputError> {
         if !self.font_size.is_finite() || self.font_size <= 0.0 {
             return Err(crate::core::text_shaper::TextInputError::InvalidFontSize);
         }
+
         Ok(())
     }
+
+    /// Create a style with the stored [`Default`] values.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Store the font size without validating it.
     pub fn with_size(mut self, size: f32) -> Self {
         self.font_size = size;
         self
     }
 
+    /// Store the foreground color.
     pub fn with_color(mut self, color: Color) -> Self {
         self.color = color;
         self
     }
 
+    /// Store the requested font weight.
     pub fn with_weight(mut self, weight: FontWeight) -> Self {
         self.weight = weight;
         self
     }
 
+    /// Store whether an italic face is requested.
     pub fn with_italic(mut self, italic: bool) -> Self {
         self.italic = italic;
         self
     }
 
+    /// Store a family request without resolving it.
     pub fn with_family(mut self, family: impl Into<FontFamily>) -> Self {
         self.font_family = family.into();
         self
     }
 
-    /// Check if two styles are identical (for span merging).
+    /// Compare all stored style fields for span merging.
+    ///
+    /// Font size is compared by its exact bits; the other fields use their
+    /// existing equality operations.
     pub fn same_as(&self, other: &TextStyle) -> bool {
         self.font_family == other.font_family
             && self.cluster_gap == other.cluster_gap
@@ -187,23 +231,29 @@ impl TextStyle {
     }
 }
 
-/// A styled span within a paragraph.
+/// A style attached to a half-open byte range in a paragraph's text.
 ///
-/// Per SPEC-048 Section 4.2.
+/// The caller supplies in-range UTF-8 boundaries and coherent paragraph
+/// coverage. Constructors store the range without checking it against text.
 #[derive(Debug, Clone)]
 pub struct Span {
-    /// Byte range into paragraph text (start..end)
+    /// Half-open byte range into the paragraph's text.
     pub range: Range<usize>,
-    /// Style for this span
+
+    /// Logical style requested for that range.
     pub style: TextStyle,
 }
 
 impl Span {
+    /// Store the supplied byte range and style without validating coverage.
     pub fn new(range: Range<usize>, style: TextStyle) -> Self {
         Self { range, style }
     }
 
-    /// Create a span covering the entire text with default style.
+    /// Cover `0..text_len` with the default style.
+    ///
+    /// The supplied length may be zero. No text is available here to check the
+    /// range or its UTF-8 boundaries.
     pub fn full(text_len: usize) -> Self {
         Self {
             range: 0..text_len,
@@ -212,36 +262,42 @@ impl Span {
     }
 }
 
-/// A paragraph of text with styled spans.
+/// Owned paragraph text and its requested span styles.
 ///
-/// Per SPEC-048 Section 4.1.
+/// Explicit spans must describe valid UTF-8 byte ranges and cover the text
+/// without gaps or overlaps. Constructors do not validate that caller contract.
 #[derive(Debug, Clone)]
 pub struct Paragraph {
-    /// The full text content
-    pub text:  String,
-    /// Styled spans (must cover entire text)
+    /// Complete source text whose bytes are addressed by the spans.
+    pub text: String,
+
+    /// Requested spans, in paragraph order with complete coherent coverage.
     pub spans: Vec<Span>,
 }
 
 impl Paragraph {
-    /// Create a paragraph with uniform style.
+    /// Create one full-range span using the supplied style.
+    ///
+    /// Empty text still receives one span covering `0..0`.
     pub fn new(text: impl Into<String>, style: TextStyle) -> Self {
         let text = text.into();
         let len = text.len();
+
         Self {
             text,
             spans: vec![Span::new(0..len, style)],
         }
     }
 
-    /// Create a paragraph with explicit spans.
-    ///
-    /// Spans must cover the entire text without gaps or overlaps.
+    /// Store text and explicit spans without checking their ranges or coverage.
     pub fn with_spans(text: impl Into<String>, spans: Vec<Span>) -> Self {
         Self { text: text.into(), spans }
     }
 
-    /// Create an empty paragraph.
+    /// Create empty text with no spans.
+    ///
+    /// This differs from [`Self::new`] with empty text, which installs one empty
+    /// full-range span.
     pub fn empty() -> Self {
         Self {
             text:  String::new(),
@@ -249,9 +305,10 @@ impl Paragraph {
         }
     }
 
-    /// Create a paragraph from plain text with uniform styling.
+    /// Create one full-range span with the supplied size and color.
     ///
-    /// Convenience constructor for TextBlock and similar widgets.
+    /// The remaining style fields use their stored defaults. Font size is
+    /// recorded without validation.
     pub fn from_plain_text(text: String, size: f32, color: Color) -> Self {
         let style = TextStyle::default().with_size(size).with_color(color);
         Self::new(text, style)
