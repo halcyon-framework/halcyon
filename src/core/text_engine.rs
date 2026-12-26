@@ -1,3 +1,12 @@
+//! Text measurement, shaping and painting in logical pixels.
+//!
+//! Layout uses [`TextEngine`] to measure text and place a [`GlyphRun`]. Glyph
+//! positions, advances and run dimensions share the logical units of [`TextMetrics`],
+//! even when the underlying shaper reports physical glyph offsets.
+//!
+//! A [`TextBinding`] identifies the admitted face and cluster spacing. Source
+//! effects refer to UTF-8 byte ranges in the original text of a complete run.
+
 use crate::core::{
     math::{Point, RectF},
     paint::{Color, PaintSink, TextBackgroundSpan, ZIndex},
@@ -501,29 +510,44 @@ pub struct TextMetrics {
     pub line_height: f32,
 }
 
-/// Core text rendering abstraction
-/// Backends can implement this for different text engines (glyphon, cosmic-text, etc.)
+/// Connects layout and paint to an engine's text and font data.
+///
+/// Use [`Self::measure`] for dimensions, [`Self::shape`] for positioned glyphs
+/// and [`Self::draw`] to emit the run at the origin chosen by layout. Engines
+/// can also support explicit font bindings, paragraph styles and effects on
+/// source ranges. Check the result of each optional operation.
 pub trait TextEngine {
-    /// Active scale used by this engine to shape text. Use it for
-    /// `LayoutParams::scale` when reproducing catalog paragraph runs with this engine.
+    /// Returns the active shaping scale to use for `LayoutParams::scale` when
+    /// reproducing catalog paragraph runs with this engine.
     ///
-    /// Returns `UnsupportedTypography` when the engine cannot report its scale,
-    /// or `InvalidScale` when its current scale is nonfinite or nonpositive.
+    /// Engines that report a scale return `InvalidScale` unless it is finite
+    /// and positive. The default returns `UnsupportedTypography`.
     fn current_shaping_scale(&self) -> Result<f32, TextInputError> {
         Err(TextInputError::UnsupportedTypography)
     }
 
-    /// HAL049 §15: immutable admitted faces; absence preserves legacy capability.
+    /// Returns an immutable snapshot of the faces admitted by the font owner
+    /// under HAL049 §15. The catalog exposes no native handles.
+    ///
+    /// The default returns `None`. Ordinary text operations remain available
+    /// without a catalog.
     fn font_face_catalog(&self) -> Option<crate::platform::font_manager::FontFaceCatalog> {
         None
     }
 
+    /// Shapes the supplied text at the requested logical size using the face
+    /// and cluster spacing in the [`TextBinding`].
+    ///
+    /// The default returns `UnsupportedTypography`.
     fn shape_bound_text(&mut self, _text: &str, _font_size: f32, _binding: &TextBinding) -> Result<GlyphRun, TextInputError> {
         Err(TextInputError::UnsupportedTypography)
     }
 
-    /// Engine implementation of `ParagraphLayoutEngine::shape_laid_out_run`
-    /// with access to the current shaping scale.
+    /// Reconstructs a glyph run at the engine's current shaping scale for
+    /// `ParagraphLayoutEngine::shape_laid_out_run`. Supply the original
+    /// `Paragraph` and the `Run` produced by laying it out.
+    ///
+    /// The default returns `UnsupportedTypography`.
     fn shape_laid_out_paragraph_run(
         &mut self,
         _paragraph: &crate::core::paragraph::Paragraph,
@@ -532,14 +556,22 @@ pub trait TextEngine {
         Err(TextInputError::UnsupportedTypography)
     }
 
+    /// Returns logical font metrics for the face in the [`TextBinding`] at the
+    /// requested size. The default returns `UnsupportedTypography`.
     fn metrics_bound_text(&mut self, _font_size: f32, _binding: &TextBinding) -> Result<TextMetrics, TextInputError> {
         Err(TextInputError::UnsupportedTypography)
     }
 
+    /// Resolves a paragraph style into the actual font binding and logical
+    /// size in [`ResolvedTextStyle`]. The default returns `UnsupportedTypography`.
     fn resolve_text_style(&self, _style: &crate::core::paragraph::TextStyle) -> Result<ResolvedTextStyle, TextInputError> {
         Err(TextInputError::UnsupportedTypography)
     }
 
+    /// Shapes text with an optional paragraph style.
+    ///
+    /// With `None`, the default calls [`Self::shape`] at `default_size` and returns
+    /// `Ok(run)`. It rejects `Some(style)` with `UnsupportedTypography`.
     fn shape_styled(&mut self, text: &str, style: Option<&crate::core::paragraph::TextStyle>, default_size: f32) -> Result<GlyphRun, TextInputError> {
         match style {
             None => Ok(self.shape(text, default_size)),
@@ -547,54 +579,66 @@ pub trait TextEngine {
         }
     }
 
+    /// Returns logical font metrics for an optional paragraph style.
+    ///
+    /// With `None`, the default calls [`Self::font_metrics`] at `default_size`
+    /// and returns `Ok(metrics)`. It rejects `Some(style)` with `UnsupportedTypography`.
     fn metrics_styled(&mut self, style: Option<&crate::core::paragraph::TextStyle>, default_size: f32) -> Result<TextMetrics, TextInputError> {
         match style {
             None => Ok(self.font_metrics(default_size)),
             Some(_) => Err(TextInputError::UnsupportedTypography),
         }
     }
-    /// Absent means historical text is not admitted by this text owner.
+
+    /// Offers a lease on the immutable font data needed to reproduce historical
+    /// text. The lease retains neither shaped glyphs nor glyph atlas storage.
+    ///
+    /// The default returns `None`, so this engine admits no historical text.
     fn presentation_text_generation(&self) -> Option<TextGenerationLease> {
         None
     }
 
-    /// Measure text and return its (width, height) in logical pixels.
+    /// Returns the `(width, height)` of `text` at `font_size` in logical pixels.
     ///
-    /// Implementations may shape the text to obtain these dimensions. Use
-    /// [`Self::font_metrics`] for content-independent font metrics.
+    /// The engine may shape the text to measure it. These dimensions need
+    /// not be tight bounds around the visible ink.
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32);
 
-    /// Get font metrics for accurate layout calculations
-    /// Returns ascent, descent, and line_height in logical pixels
+    /// Returns ascent, descent, line gap and line height in logical pixels for
+    /// the supplied text and font size.
     fn metrics(&mut self, text: &str, font_size: f32) -> TextMetrics;
 
-    /// Get font-global metrics independent of text content.
-    /// Returns consistent ascent/descent/line_height for any font size.
-    /// Use this for layout calculations where metrics must not vary with text content.
+    /// Returns logical font metrics for layouts that must remain independent
+    /// of text content. The default calls [`Self::metrics`] with an empty string.
     fn font_metrics(&mut self, font_size: f32) -> TextMetrics {
-        // Default implementation delegates to metrics with empty string
         self.metrics("", font_size)
     }
 
-    /// Shape text into positioned glyphs
-    /// Performs full layout, BiDi, shaping, etc.
+    /// Shapes `text` at `font_size` into a [`GlyphRun`] with logical positions
+    /// and advances. Use [`Self::shape_bound_text`] to request a specific binding.
     fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun;
 
-    /// Draw a shaped glyph run into the scene graph
-    /// x, y specify the top-left origin position (not baseline).
-    /// `z_index` is required producer authority and is forwarded unchanged.
-    /// Baseline-origin semantics will be introduced in the typography overhaul.
+    /// Emits a shaped run to `sink` in the supplied color. The logical point
+    /// `(x, y)` locates the top-left of the text box. For baseline placement,
+    /// subtract the run's ascent from the desired baseline to obtain `y`.
+    ///
+    /// The producer chooses `z_index`. The engine forwards it unchanged.
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, z_index: ZIndex, sink: &mut dyn PaintSink);
 
-    /// Qualify a UTF-8 range against the complete current bound run. Each
-    /// returned cluster has its original source range and optional unscaled ink.
+    /// Checks a nonempty UTF-8 byte range against the complete current bound
+    /// run. The range must cover whole graphemes and shaped source clusters.
+    ///
+    /// Each returned cluster carries its original byte range and its unscaled
+    /// ink bounds, if any. The default returns `UnsupportedEngine`.
     fn qualify_source_range(&mut self, _run: &GlyphRun, _utf8: std::ops::Range<usize>) -> Result<QualifiedTextClusterRange, TextRangeEffectError> {
         Err(TextRangeEffectError::UnsupportedEngine)
     }
 
-    /// Validate and paint one complete bound run with disjoint source effects.
-    /// Positions and advances come from the original run. An empty effect list
-    /// uses ordinary drawing. A rejected request emits no text node.
+    /// Paints a complete bound run with effects on disjoint source ranges.
+    /// Positions and advances stay as shaped. A rejected request emits no text node.
+    ///
+    /// With no effects, the default calls [`Self::draw`] at the top-left `origin`
+    /// and returns `Ok(())`. It rejects nonempty effects with `UnsupportedEngine`.
     fn draw_with_source_range_effects(
         &mut self,
         run: &GlyphRun,
@@ -611,14 +655,25 @@ pub trait TextEngine {
         Err(TextRangeEffectError::UnsupportedEngine)
     }
 
-    /// Qualify whole source clusters in a current, already shaped non-editable run.
-    /// Boxes are local to the same top-left text origin accepted by `draw`.
+    /// Checks a UTF-8 byte range of whole source clusters in a current,
+    /// already shaped non-editable run. The geometry borrows that run and
+    /// gives ink bounds relative to the top-left origin used by [`Self::draw`].
+    ///
+    /// The default returns `UnsupportedEngine`.
     fn source_ink_geometry<'run>(&mut self, _run: &'run GlyphRun, _range: std::ops::Range<usize>) -> Result<SourceInkGeometry<'run>, SourceInkError> {
         Err(SourceInkError::UnsupportedEngine)
     }
 
-    /// Draw one complete run with optional checked, disjoint foreground effects.
-    /// An empty effect list uses the ordinary draw path. Failure emits no text node.
+    /// Draws a complete run with disjoint foreground effects. If any step
+    /// fails, the engine returns the error without emitting a text node.
+    ///
+    /// With no effects, the default calls [`Self::draw`] and returns `Ok(())`
+    /// without first checking the origin or looking up a catalog.
+    ///
+    /// For nonempty effects, the default first rejects a nonfinite origin
+    /// with `InvalidGeometry`, then requires a catalog or returns `UnsupportedEngine`.
+    /// It checks each effect against the run and catalog before calling
+    /// [`Self::draw_with_source_range_effects`], which can still refuse the draw.
     fn draw_with_source_ink(
         &mut self,
         run: &GlyphRun,
@@ -628,26 +683,27 @@ pub trait TextEngine {
         effects: &[SourceInkEffect<'_>],
         sink: &mut dyn PaintSink,
     ) -> Result<(), SourceInkError> {
+        // Ordinary drawing needs no effect geometry or catalog.
         if effects.is_empty() {
             self.draw(run, origin.x, origin.y, color, z_index, sink);
             return Ok(());
         }
+
+        // Local ink bounds need a finite translation to the paint origin.
         if !origin.x.is_finite() || !origin.y.is_finite() {
             return Err(SourceInkError::InvalidGeometry);
         }
+
+        // Resolve every effect against one catalog snapshot before emitting text.
         let catalog = self.font_face_catalog().ok_or(SourceInkError::UnsupportedEngine)?;
         let effects = effects.iter().map(|effect| effect.for_run(run, &catalog)).collect::<Result<Vec<_>, _>>()?;
         self.draw_with_source_range_effects(run, origin, color, z_index, &effects, sink)
     }
 
-    /// SPEC-EXIT-A1: Draw a shaped glyph run with background spans.
-    ///
-    /// Background spans are rendered BEFORE glyphs in the text pass, ensuring
-    /// selection highlights and carets appear behind text without z-index hacks.
-    /// The producer supplies the shared Z value for that ordered run.
-    ///
-    /// x, y specify the top-left origin position. Background span offsets are
-    /// relative to this position.
+    /// Paints background spans before the run's glyphs in the text pass
+    /// (SPEC-EXIT-A1). Span offsets are relative to the same logical top-left
+    /// origin `(x, y)` as the glyphs. The producer supplies one shared `z_index`
+    /// for the ordered run.
     fn draw_with_backgrounds(
         &mut self,
         run: &GlyphRun,
@@ -659,10 +715,8 @@ pub trait TextEngine {
         sink: &mut dyn PaintSink,
     );
 
-    /// Optional access to the underlying TextShaper implementation.
-    ///
-    /// Default is None. Engines that own a shaper (like FontManagerTextEngine)
-    /// override this to expose their shaper for paragraph layout.
+    /// Borrows the engine's text shaper for paragraph layout when the engine
+    /// exposes one. The default returns `None`.
     fn shaper(&self) -> Option<&TextShaper> {
         None
     }
