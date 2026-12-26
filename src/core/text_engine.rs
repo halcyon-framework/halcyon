@@ -21,7 +21,11 @@ pub use source_ink::{
     TextSourceRangeEffect,
 };
 
-/// An admitted immutable face, without native handles or shaped text.
+/// An immutable font face admitted for text shaping, with its bytes and metadata.
+///
+/// Cloning shares the font buffer and copies the family name. Equality and
+/// hashing use the font ID, a digest of the bytes, family name, weight and
+/// italic flag. The binding holds no native handles or shaped text.
 #[derive(Debug, Clone)]
 pub struct FontFaceBinding {
     font_id:     u64,
@@ -46,18 +50,27 @@ impl FontFaceBinding {
         }
     }
 
+    /// Returns the identifier recorded for this face.
     pub fn font_id(&self) -> u64 {
         self.font_id
     }
+
+    /// Borrows the shared buffer of font bytes backing this face.
     pub fn data(&self) -> &Arc<Vec<u8>> {
         &self.data
     }
+
+    /// Borrows the family name of the admitted face.
     pub fn family_name(&self) -> &str {
         &self.family_name
     }
+
+    /// Returns the weight recorded for the admitted face.
     pub fn weight(&self) -> crate::platform::font_manager::FontWeight {
         self.weight
     }
+
+    /// Returns whether the face metadata marks it as italic.
     pub fn italic(&self) -> bool {
         self.italic
     }
@@ -83,6 +96,10 @@ impl std::hash::Hash for FontFaceBinding {
     }
 }
 
+/// Immutable font and spacing inputs for shaping a text run.
+///
+/// The text engine can also preserve an inherited paragraph direction and
+/// carry foreground effects in the binding. Those effects apply only to paint.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextBinding {
     face:       FontFaceBinding,
@@ -114,9 +131,13 @@ impl TextBinding {
             None => TextDirection::detect(text),
         }
     }
+
+    /// Borrows the font face selected for this binding.
     pub fn face(&self) -> &FontFaceBinding {
         &self.face
     }
+
+    /// Returns a copy of the gap between adjacent clusters in logical pixels.
     pub fn cluster_gap(&self) -> ClusterGap {
         self.gap
     }
@@ -135,10 +156,17 @@ impl TextBinding {
     }
 }
 
-/// The actual face is independent of the product's family/weight request.
+/// The binding and size returned by [`TextEngine::resolve_text_style`].
+///
+/// Constructing this value directly neither selects nor registers a font.
+/// The fields carry the resolved values without validating them.
 #[derive(Debug, Clone)]
 pub struct ResolvedTextStyle {
-    pub binding:   TextBinding,
+    /// The selected face and cluster spacing. The face's family and weight
+    /// can differ from those requested by the caller.
+    pub binding: TextBinding,
+
+    /// Font size in logical pixels.
     pub font_size: f32,
 }
 
@@ -272,8 +300,11 @@ fn verify_run_source_ranges(run: &GlyphRun, shaper: &TextShaper, scale: f32) -> 
     Some(ranges)
 }
 
-/// Exact immutable font backing for re-realizable presentation text. This holds
-/// font bytes, never a shaped run, glyph atlas address or compiled text quad.
+/// An opaque lease on the font data needed to reproduce historical text.
+///
+/// A lease from [`TextEngine::presentation_text_generation`] keeps the font ID
+/// and immutable bytes. It retains no shaped runs, glyph atlas storage or
+/// compiled text quads.
 #[derive(Debug, Clone)]
 pub struct TextGenerationLease {
     font_id: u64,
@@ -294,40 +325,62 @@ impl TextGenerationLease {
     }
 }
 
-/// A single shaped glyph with position information
+/// A positioned glyph in a [`GlyphRun`], with coordinates in logical pixels.
+///
+/// When shaping bound text, the engine advances the pen in physical pixels
+/// and divides glyph positions and advances by the shaping scale.
 #[derive(Debug, Clone)]
 pub struct Glyph {
-    /// Glyph ID from the font
-    pub id:      u32,
-    /// X position relative to text origin
-    pub x:       f32,
-    /// Y position relative to text origin
-    pub y:       f32,
-    /// Horizontal advance to next glyph
+    /// Glyph identifier within the font face used for shaping.
+    pub id: u32,
+
+    /// Horizontal position in logical pixels relative to the run's origin,
+    /// including the glyph's offset from the pen.
+    pub x: f32,
+
+    /// Vertical offset from the run's text origin in logical pixels.
+    pub y: f32,
+
+    /// Horizontal pen advance for this glyph in logical pixels.
     pub advance: f32,
 }
 
-/// A shaped run of glyphs ready for rendering
+/// The original text and the result of shaping it at a given font size.
+///
+/// The scene graph retains neither the glyph vector nor the cluster mapping.
+/// Run dimensions describe layout and can differ from tight ink bounds.
+/// Changing a field does not recompute or validate the others.
 #[derive(Debug, Clone)]
 pub struct GlyphRun {
-    /// Logical immutable input for renderer re-shaping, never glyph storage.
-    pub binding:   Option<TextBinding>,
-    /// Ephemeral visual cluster mapping for selection; never emitted to SceneGraph.
-    pub clusters:  Vec<SourceCluster>,
-    /// Ephemeral shaped glyphs in visual order, using logical coordinates.
-    pub glyphs:    Vec<Glyph>,
-    /// Total width of the text run
-    pub width:     f32,
-    /// Total height of the text run
-    pub height:    f32,
-    /// Original text (needed for rendering)
-    pub text:      String,
-    /// Font size used for shaping
+    /// Optional immutable face and spacing inputs for the renderer to shape
+    /// this text again.
+    pub binding: Option<TextBinding>,
+
+    /// Temporary mapping from visual clusters to UTF-8 byte ranges in `text`
+    /// for operations such as selection.
+    pub clusters: Vec<SourceCluster>,
+
+    /// Positioned glyphs in visual order, in logical pixels.
+    pub glyphs: Vec<Glyph>,
+
+    /// Layout width in logical pixels, including cluster spacing for bound text.
+    pub width: f32,
+
+    /// Layout height in logical pixels. Bound runs use the line height
+    /// from [`TextMetrics`].
+    pub height: f32,
+
+    /// Owned UTF-8 source string in its original order.
+    pub text: String,
+
+    /// Font size used for shaping, in logical pixels.
     pub font_size: f32,
-    /// Ascent from baseline (positive, upward)
-    pub ascent:    f32,
-    /// Descent from baseline (positive, downward)
-    pub descent:   f32,
+
+    /// Ascent in logical pixels, measured positively upward from the baseline.
+    pub ascent: f32,
+
+    /// Descent in logical pixels, measured positively downward from the baseline.
+    pub descent: f32,
 }
 
 // =============================================================================
@@ -490,23 +543,23 @@ pub(crate) fn compute_control_line_height(configured: f32, metrics: &TextMetrics
         .max(metrics.ascent + metrics.descent + 2.0 * baseline_offset.abs())
 }
 
-/// Font metrics for accurate layout calculations.
+/// Vertical font metrics in logical pixels at the requested font size.
 ///
-/// # INVARIANT: All values are in LOGICAL PIXELS
-///
-/// - `ascent`, `descent`, `line_gap`, `line_height` are logical px
-/// - Metrics scale proportionally with font_size (also logical)
-/// - Physical scaling is renderer's job, not layout's
-/// - Layout owns all vertical positioning; renderer is placement-dumb
+/// Layout uses these distances to place text relative to the baseline.
+/// The renderer handles physical scaling. Changing a component does not
+/// recalculate or validate the stored line height.
 #[derive(Debug, Clone, Copy)]
 pub struct TextMetrics {
-    /// Distance from baseline to top of tallest glyph (logical px, positive)
-    pub ascent:      f32,
-    /// Distance from baseline to bottom of lowest descender (logical px, positive)
-    pub descent:     f32,
-    /// Additional spacing between lines (logical px)
-    pub line_gap:    f32,
-    /// Total line height: ascent + descent + line_gap (logical px)
+    /// Distance above the baseline, positive upward.
+    pub ascent: f32,
+
+    /// Distance below the baseline, positive downward.
+    pub descent: f32,
+
+    /// Additional spacing between lines in logical pixels.
+    pub line_gap: f32,
+
+    /// Total line height in logical pixels, given by `ascent + descent + line_gap`.
     pub line_height: f32,
 }
 
