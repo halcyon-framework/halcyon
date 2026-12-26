@@ -11,11 +11,56 @@ governing-specs:
 
 # Halcyon Documentation Index
 
+## Learn by building
+
+Start with [your first window](getting-started.md#current-source-your-first-native-application)
+if you have a Rust toolchain and a Halcyon checkout. Each exercise below
+has an observable result. You can also go straight to the task you need.
+
+| Level | Try this | Check your understanding |
+| --- | --- | --- |
+| First window | [Change the counter](getting-started.md#make-one-change-then-continue) | Can you make three clicks produce six and check overflow without opening a window? |
+| Interaction | [Follow a click into a label](data-and-update-patterns.md#follow-one-write) and [reverse two commands](local-commands.md#2-try-add1-double-and-reset-in-different-orders) | Why can the same label write happen twice while a click counts once? |
+| Forms | [Validate a title](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) | Which string gets checked when Save follows the last keystroke? |
+| Application structure | [Build a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps) | Can you change the shipping decision and test it without creating a window? |
+| Reusable components | [Extract a two-label readout](data-and-update-patterns.md#extract-a-reusable-readout) | When is it safe to record a revision as displayed? |
+| Layout | [Resize a workspace](layout-scrolling-and-geometry.md#keep-an-inspector-usable-in-a-small-window) | Which divider position should survive a canceled drag? |
+| Data views | [Sort tasks and extend a tree](tabular-and-hierarchical-views.md#find-the-same-record-after-a-sort) | Can you find the original record when its row number changes? |
+| Advanced editing | [Switch documents](document-workspace.md) and [edit data in two windows](multi-window-editors.md) | Where does the last edit go when two views change at once? |
+| Concurrent work | [Process late results](background-jobs.md) | Which jobs survive closing a view? Can an older reply clear a newer request? |
+| GPU integration | [Compose two objects with shared depth](shared-depth-viewport.md) | What work changes when only the camera moves? |
+| Rendering and input | [Test a hit without a window](shared-depth-viewport.md#prove-the-timing-without-a-window) | Is a hit still valid between requesting and preparing a new frame? |
+
+The new native exercises use default features and the `0.292.0-beta`
+source revision `29388647dd6dc9e5bbea177c94b09425194b16c4`. Run Cargo commands
+from the repository root unless an exercise puts you in its own project.
+[Examples by source file](examples-index.md#practice-on-a-complete-application)
+lists the programs. Earlier walkthroughs, including Experiment Editors,
+retain their own verification dates. For the separately verified
+`0.280.0-beta` package, start with the
+[registry instructions](getting-started.md#published-package-native-and-web).
+
+### When something goes wrong
+
+| Symptom | First check |
+| --- | --- |
+| A command appears to run twice | Compare [delivery and projection retry](local-commands.md#trace-a-failed-projection). |
+| The last edit lands in the next document | Inspect [the order of form and tab processing](document-workspace.md#process-the-old-editor-before-switching). |
+| A filter discards a draft | Distinguish [hidden and deleted rows](tabular-and-hierarchical-views.md#follow-a-sort-and-an-edit). |
+| A result appears only after the mouse moves | Inspect [the wake after draining a batch](background-jobs.md#bound-work-without-losing-a-wake). |
+| A click selects the previous position of an object | Check [the committed target and the hit's association](shared-depth-viewport.md#query-the-frame-that-actually-prepared). |
+
+For item-level API details, run `cargo doc --locked --no-deps -p halcyon-rs --open`
+in the checkout. The guides explain when to use each operation. Rustdoc
+gives you its exact signature, return values and error conditions.
+
+## About these guides
+
 This file is the sole canonical entry point for `docs/guide/`
 (SPEC-HAL-309 §5, INV-309-7). No other manifest or table of contents may
-duplicate this registry. Everything under `docs/guide/` is
-explanatory-non-binding: it explains and connects sources; it never creates
-architecture and never silently resolves contradictions.
+duplicate this registry. Everything under `docs/guide/` explains
+and connects sources. The guides carry no authority to define architecture
+or settle contradictions.
 
 ## Authority Hierarchy
 
@@ -33,8 +78,10 @@ architecture and never silently resolves contradictions.
 
 ## How To Read These Documents
 
-- Every document begins with the SPEC-HAL-309 §6 metadata block. Its
-  `halcyon-revision` is the exact revision the claims were verified against.
+- Each first-class guide begins with the SPEC-HAL-309 §6 metadata block. Its
+  `halcyon-revision` identifies the original verification scope. Where a
+  chapter carries several dates, use the revision named beside the exercise
+  and in the registry below.
 - Material claims carry two independent axes (SPEC-HAL-309 §7) — Authority:
   `binding` / `draft-intent` / `none` / `contradictory`; Implementation:
   `implemented` / `partial` / `absent` / `unknown` / `not-applicable`. The
@@ -108,9 +155,8 @@ architecture and never silently resolves contradictions.
   `audits/contradictions.md`. Private historical audit sources are not distributed.
 
 The index navigation and FAQ retain their original Halcyon 0.270.2-beta
-source pins from 2026-11-22. The current first-application/local-command path is
-scoped to the 0.292.0-beta checkout candidate based on
-`c336447e305656531bd3a5cd0d537ba1a3960822`. [Getting started](getting-started.md#source-contract-and-qualification-scope)
+source pins from 2026-11-22. The native learning path records its own
+source revision. [Getting started](getting-started.md#source-contract-and-qualification-scope)
 retains the earlier 2026-12-09 and native input records as dated historical evidence.
 The [published 0.280.0-beta qualification](getting-started.md#published-package-qualification-2026-12-10)
 uses registry source revision `6c4872ede0155f58d8d5090e35f097640e52efc4`:
@@ -133,28 +179,35 @@ reverification before supporting current implementation claims.
 
 ## Document Registry
 
+The 2026-12-26 exercises use the revision in [Learn by building](#learn-by-building).
+The source tree has since advanced. The `stale` marker records that
+revision difference. The checks in each row apply to its named scope.
+
 | Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
-| [local-commands.md](local-commands.md) | first-class | 0.292.0-beta checkout candidate with all three examples checked and routed application tests passing | `c336447e305656531bd3a5cd0d537ba1a3960822` plus the settlement/examples candidate | 2026-12-26 | SPEC-HAL-407/409/410/425F | Hello World, ordered commands, independent counters and the editor's full retry protocol |
-| `index.md` | first-class | published starter path with historical registry and current-source paths retained | `6c4872ede0155f58d8d5090e35f097640e52efc4` (published starter), `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` (original index) | 2026-12-10 (published starter and SplitPane preferences paths), 2026-12-09 (current-source path), 2026-11-29 (historical registry path), 2026-11-22 (original index) | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
+| [local-commands.md](local-commands.md) | first-class | `stale` · Three native targets compiled and routed application tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-407/409/410/425F | Command order, receipts, failed label writes and projection-only recovery |
+| [document-workspace.md](document-workspace.md) | first-class | `stale` · Native example compiled, workspace and replacement tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-407/408/409/410/420 | Edit a record, switch its view and close or reopen its document |
+| [background-jobs.md](background-jobs.md) | first-class | `stale` · Native example compiled, model and worker tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-407/409/410/411 | Check late results, release capacity and wake the UI |
+| [shared-depth-viewport.md](shared-depth-viewport.md) | first-class | `stale` · Native example compiled, headless GPU and association tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-266A/295A/357 | Move an embedded plane and query the committed target |
+| `index.md` | first-class | `stale` · Native exercises and historical registry paths | `29388647dd6dc9e5bbea177c94b09425194b16c4` (learning path), `6c4872ede0155f58d8d5090e35f097640e52efc4` (published starter), `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` (original index) | 2026-12-26 (learning path), 2026-12-10 (published starter and SplitPane preferences paths), 2026-12-09 (current-source path), 2026-11-29 (historical registry path), 2026-11-22 (original index) | SPEC-HAL-002, SPEC-HAL-309 | Starting points by task, troubleshooting and canonical registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
 | `design-rationale.md` | first-class | rationale verified against governing sources; no full implementation requalification | `51beb5c3e5a1c86b3cc7b75e1c94cb4b4c9f6c71` | 2026-11-24 | SPEC-HAL-000/001/002/002A/010/018/266A/295/295A/309/354, SPEC-PM-000/001/027 | Original goals, design rationale, Constitution, extension boundaries, engineering lessons, and trade-offs |
-| `getting-started.md` | first-class | 0.292 checkout counter checked with routed input, published typed starter and historical scopes retained | `c336447e305656531bd3a5cd0d537ba1a3960822` plus candidate (current 0.292 source), `6c4872ede0155f58d8d5090e35f097640e52efc4` (published 0.280.0-beta), `f575c417d5898663a3dee9a4c16c23c5ba872501` (historical source recipe), `d89987d5e6547d90bd27696e40a4e2678e0f9112` (earlier native consumer), `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` (historical runtime), `85202ba1d138eca028c3ecdb363799c27cdceaeb` (historical registry scope) | 2026-12-26 (source command recipe), 2026-12-10 (published starter), 2026-12-09 (source recipe), 2026-12-04 (earlier consumer), 2026-11-22, 2026-11-24 and 2026-11-29 (historical scopes) | SPEC-HAL-002/011/018/309/398/400/406/407/408/409/410/425F | Published native/Web application with natural Regular controls, typed mount and checked counter projection, alongside the source counter and dated evidence |
-| `application-structure.md` | first-class | Scoped retained TODO inspector with external tests, layout/routed-input and WASM compile evidence; earlier scopes retained | `eba89b4fa9013a51998b9c4ea2ad0077920a5272` (retained inspector); `4fa7be0b28ab6784e0bbcfe09456e909e7ddbbbd` (settled preferences/TODO); `370be7a969f43e377a82290928e7fe1bfa9f6957` (split panes); `978b3d442a5619b5fb3a8e94a6b24878dae70eb8` (editor replacement); `85202ba1d138eca028c3ecdb363799c27cdceaeb` (historical registry scope) | 2026-12-10 (retained inspector and settled preferences/TODO); 2026-12-07 (split panes); 2026-12-09 (editor replacement); 2026-11-29 (registry) | SPEC-HAL-002/018/154/260A/267/309/353/354/406/407/408/409/414 | Retained record forms, stock content recipes, application drafts, split panes/proportions, safe replacement, provider order, shared native/Web source and parent mounting; Starter Kits deferred |
+| `getting-started.md` | first-class | `stale` · 0.292 checkout counter checked with routed input, published typed starter and historical scopes retained | `29388647dd6dc9e5bbea177c94b09425194b16c4` (0.292 source), `6c4872ede0155f58d8d5090e35f097640e52efc4` (published 0.280.0-beta), `f575c417d5898663a3dee9a4c16c23c5ba872501` (historical source recipe), `d89987d5e6547d90bd27696e40a4e2678e0f9112` (earlier native consumer), `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` (historical runtime), `85202ba1d138eca028c3ecdb363799c27cdceaeb` (historical registry scope) | 2026-12-26 (source command recipe), 2026-12-10 (published starter), 2026-12-09 (source recipe), 2026-12-04 (earlier consumer), 2026-11-22, 2026-11-24 and 2026-11-29 (historical scopes) | SPEC-HAL-002/011/018/309/398/400/406/407/408/409/410/425F | Published native/Web application with natural Regular controls, typed mount and checked counter projection, alongside the source counter and dated evidence |
+| `application-structure.md` | first-class | `stale` · Review binary built and tested with routed controls, earlier scopes retained | `29388647dd6dc9e5bbea177c94b09425194b16c4` (review), `eba89b4fa9013a51998b9c4ea2ad0077920a5272` (retained inspector); `4fa7be0b28ab6784e0bbcfe09456e909e7ddbbbd` (settled preferences/TODO); `370be7a969f43e377a82290928e7fe1bfa9f6957` (split panes); `978b3d442a5619b5fb3a8e94a6b24878dae70eb8` (editor replacement); `85202ba1d138eca028c3ecdb363799c27cdceaeb` (historical registry scope) | 2026-12-26 (review), 2026-12-10 (retained inspector and settled preferences/TODO); 2026-12-07 (split panes); 2026-12-09 (editor replacement); 2026-11-29 (registry) | SPEC-HAL-002/018/154/260A/267/309/353/354/406/407/408/409/410/414/425F | Steps within one screen, retained inspectors, split panes, editor replacement, provider order and shared entry points |
 | `multi-window-editors.md` | first-class | checked retained text verified separately from native window lifecycle | `3b3af11f4ccee84d1b92a55609d9801162b5c64d` (checked text projection), `5f0c51ec7e4f1b13c97dfc5b46e67687e9cac0b7` (adopted window contract base) | 2026-12-09 (text projection), 2026-12-05 (retained-window scope) | SPEC-HAL-002/020/087/101/148/151/154/161/162/163/207/248/309/328/354/406/407/408/409/410/411 | Native Experiment Editors, shared committed data and local retained drafts/lifecycle |
 | `faq.md` | first-class | source pin retained with updated registry guidance | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22, 2026-11-24 and 2026-11-29 (registry guidance) | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309; additional topic sources cited in FAQ | Common questions, project history, design rationale, founder and AI workflow, participation, sponsorship, licensing, security reporting, limitations and verification boundaries |
 | `runtime-and-frame-lifecycle.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
 | `rendering-and-compositor.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |
-| `layout-scrolling-and-geometry.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/008/024/026 | Constraints, finite geometry, scroll state and links |
+| `layout-scrolling-and-geometry.md` | first-class | `stale` · Native split example compiled and constrained layout tests passed, earlier geometry reference retained | `29388647dd6dc9e5bbea177c94b09425194b16c4` (split exercise), `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-12-26 (split exercise), 2026-07-24 | SPEC-HAL-002/008/024/026/267/408 | Size nested panes, distinguish preview from preference and check scrolling |
 | `input-events-focus-and-actions.md` | first-class | stale §§1–8; current §9 | §§1–8: `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`; §9: `15040b309cbcb425f970e3e440e88c08362bbdfd` | §§1–8: 2026-07-24; §9: 2026-10-21 | SPEC-HAL-002/009/020/033/112/128/151/176 | Event routing, focus/capture, actions, input fusion; separately verified native-contact continuation |
 | `text-and-typography.md` | first-class | current-source API and source-owner review; bounded native consumer qualification recorded in the guide | `55494f082ce85c31d2f002aab3f0e6feb53b62d7` | 2026-12-05 | SPEC-HAL-002/018/048/049/051/066/085A/309/354/360/406/408/410 | Complete typography and startup-error programs, font admission/resolution, shaping and text realization |
 | `theming-and-density.md` | first-class | current-source API and source-owner review; bounded native consumer qualification recorded in the guide | `870160ac68c2703bd0c02f254fab45886714de79` | 2026-12-05 | SPEC-HAL-002/012/018/309/406/408/410 | Complete Light/Dark application, density, appearance authority and retained theme propagation |
-| `data-and-update-patterns.md` | first-class | scoped form field and typed text updates, with other evidence retained | `7792d8cb619a8dc32694c872299d05838dd8052e` (form field and feedback), `3b3af11f4ccee84d1b92a55609d9801162b5c64d` (ordinary TextField projection), `5f1c38f78852888c7eea8f768f7defa51c2b7fe0` (Async Analysis readouts), `946ead8c47fe8c95b875b21ca23359f1ee2029bb` (Label and TODO adoption), `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` (original guide) | 2026-12-09 (form field and typed text updates), 2026-07-24 (original guide) | SPEC-HAL-002/007/031/188/354/407/414 | Retained form feedback, checked text projection, channels, polling, update-only invalidation |
+| `data-and-update-patterns.md` | first-class | `stale` · Counter and form with routed input, typed access checks and earlier evidence | `29388647dd6dc9e5bbea177c94b09425194b16c4` (counter and validation), `7792d8cb619a8dc32694c872299d05838dd8052e` (form field and feedback), `3b3af11f4ccee84d1b92a55609d9801162b5c64d` (ordinary TextField projection), `5f1c38f78852888c7eea8f768f7defa51c2b7fe0` (Async Analysis readouts), `946ead8c47fe8c95b875b21ca23359f1ee2029bb` (Label and TODO adoption), `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` (original guide) | 2026-12-26 (counter and validation), 2026-12-09 (form field and typed text updates), 2026-07-24 (original guide) | SPEC-HAL-002/007/031/188/263B/354/407/408/409/410/411/414/416/425F | Form values, validation, checked property writes and background results |
 | `widget-catalog.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` +4 dirty files | 2026-07-24 | SPEC-HAL-011/309 | Public widgets in coherent families; 81-module inventory (working-tree provenance noted in doc) |
-| `tabular-and-hierarchical-views.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-164/179/188/189/259/262 | TabularSubstrate, engines, ListView, TreeView |
+| `tabular-and-hierarchical-views.md` | first-class | `stale` · Native file and tree examples compiled, TODO provider tests passed, earlier architecture retained | `29388647dd6dc9e5bbea177c94b09425194b16c4` (provider and tree exercises), `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-12-26 (provider and tree exercises), 2026-07-24 | SPEC-HAL-164/179/188/189/259/262/353/408 | Order windows, row identity, sort and edit, tree data and earlier engine reference |
 | `plot-and-market-detail.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` +4 dirty files | 2026-07-24 | SPEC-HAL-296/303 | Plot subsystem and market-detail composition (working-tree provenance noted in doc) |
 | `agent-and-remote-control.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-317/318 | Agent server, capability profiles, bounded querying, fused input |
-| `examples-index.md` | first-class | scoped form field entry, historical inventory retained | `7792d8cb619a8dc32694c872299d05838dd8052e` (Form Field), `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` (historical inventory) | 2026-12-09 (Form Field), 2026-07-24 (historical inventory) | SPEC-HAL-000/309/414 | Example inventory and navigation; complete per-file purposes, APIs, SPEC refs, and verified build status |
+| `examples-index.md` | first-class | `stale` · Scoped native exercise targets compiled, historical inventory retained | `29388647dd6dc9e5bbea177c94b09425194b16c4` (native exercises), `7792d8cb619a8dc32694c872299d05838dd8052e` (Form Field), `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` (historical inventory) | 2026-12-26 (native exercises), 2026-12-09 (Form Field), 2026-07-24 (historical inventory) | SPEC-HAL-000/309/414/425F | Runnable applications by task and historical example inventory |
 | `generated/api-quick-reference.md` | generated | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Mechanical signature extract via internal rust-analyzer-backed semantic inspection; member inventory complete, zero omissions |
 | `generated/authority-conformance-ledger.md` | generated | private historical record; not distributed | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-25 | SPEC-HAL-002, SPEC-HAL-309 | Original mechanical authority census retained privately; public audits describe its qualified results |
 | `generated/rustdoc-inventory.md` | generated | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-25 | SPEC-HAL-309 | Mechanical public-API census: 330 exported modules, 6187 items with rustdoc-presence per item; quality sample in the census audit |
@@ -196,7 +249,7 @@ reading; reuse requires per-claim reverification (SPEC-HAL-309 §10).
 - `planned` — registered, not yet written.
 - `current` — verified revision equals the last code-bearing revision at
   last check (documentation-only commits above it do not stale source
-  claims; see the pin convention in How To Read These Documents).
+  claims when verified as described in How To Read These Documents).
 - `stale` — a code-bearing commit has advanced past the verified
   revision; content remains true of its pinned revision.
 - `legacy` — pre-contract material awaiting reverification or retirement.

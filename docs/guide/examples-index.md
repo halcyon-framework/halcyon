@@ -7,15 +7,17 @@ verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-000
   - SPEC-HAL-309
+  - SPEC-HAL-414
+  - SPEC-HAL-425F
 ---
 
 # Examples Index
 
 ## Current source: command settlement (2026-12-26)
 
-This progression describes the 0.292.0-beta checkout candidate based on
-`c336447e305656531bd3a5cd0d537ba1a3960822` plus the settlement/examples change. It does
-not update historical target totals or claim registry publication.
+Use the native checkout at `29388647dd6dc9e5bbea177c94b09425194b16c4`
+(`0.292.0-beta`, default features). The commands below run from the repository
+root. Historical counts and package versions keep their original scope.
 
 | Example | Next step |
 | --- | --- |
@@ -34,6 +36,21 @@ and continue through [the progressive local-command recipe](local-commands.md).
 All three targets passed a locked compile check on 2026-12-26. The application
 tests checked the retained counts and the editor's Clear and Submit behavior.
 Earlier examples below retain their own source and build dates.
+
+### Practice on a complete application
+
+These native example targets also passed `cargo check --locked` at the
+same revision. Run each target with the command in its walkthrough.
+
+| Source | Exercise |
+| --- | --- |
+| [form_field](../../examples/form_field.rs) | [Show and clear a validation error](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) |
+| [split_pane](../../examples/split_pane.rs) | [Resize a workspace](application-structure.md#build-a-resizable-workspace) |
+| [listview_basic](../../examples/listview_basic.rs) and [treeview_basic](../../examples/treeview_basic.rs) | [Locate a file by ID and add a tree node](tabular-and-hierarchical-views.md#find-the-same-record-after-a-sort) |
+| [records_workspace](../../examples/records_workspace.rs) | [Preserve the draft when the user changes tabs](document-workspace.md) |
+| [window_editors](../../examples/window_editors.rs) | [Edit shared data in two native windows](multi-window-editors.md) |
+| [async_analysis](../../examples/async_analysis.rs) | [Deliver replies in the wrong order](background-jobs.md#reproduce-the-race-without-racing-the-mouse) |
+| [spatial_domains_3d](../../examples/spatial_domains_3d.rs) | [Test a hit against the last committed frame](shared-depth-viewport.md#prove-the-timing-without-a-window) |
 
 ## Beginner entry points at 2026-11-25
 

@@ -11,9 +11,180 @@ governing-specs:
   - SPEC-HAL-189
   - SPEC-HAL-259
   - SPEC-HAL-262
+  - SPEC-HAL-353
+  - SPEC-HAL-408
 ---
 
 # Tabular and Hierarchical Views
+
+## Find the same record after a sort
+
+An inspector is editing the second row in a list. A sort moves it to the
+top. What should the next edit change? Give the inspector a record ID.
+Ask the provider for its position when you need to reveal it.
+
+Use the native examples from the `0.292.0-beta` source checkout at
+`29388647dd6dc9e5bbea177c94b09425194b16c4`. This walkthrough was
+checked on 2026-12-26. Run the commands from the checkout root and close
+each window before starting the next.
+
+~~~sh
+cargo run --locked --example listview_basic
+cargo run --locked --example treeview_basic
+cargo run --locked --example todo
+~~~
+
+### Ask for a window of rows
+
+In [the file list](../../examples/listview_basic.rs#L28-L112), narrow
+the window until you can scroll horizontally. Name, Kind and Size move
+together with their cells. The columns have sorting turned off.
+
+A *window* here is a slice of the order. The provider returns IDs for the
+slice and answers questions about cells separately. Positions start at
+zero. Read `FILES` and predict the answers before trying the test.
+
+| Question at order revision 1 | Answer |
+| --- | --- |
+| Which IDs start at position 1, length 2? | `[204, 132]` for `notes.txt` and `outline.md` |
+| Where is ID 132 in the whole order? | Position 2, even though its offset in the returned slice is 1 |
+| What is the Size cell for that ID? | `8 KB` |
+| What if the request starts at 10 with length 5? | Only IDs 195 and 321 remain |
+| What if the requested revision is 0? | This provider returns `ValueState::Error` |
+
+Append this test to a working copy of
+[`examples/listview_basic.rs`](../../examples/listview_basic.rs).
+It uses the imports and private `FileSource` in that file.
+
+~~~rust
+#[test]
+fn locate_a_file_after_reading_a_window() {
+    let source = FileSource;
+    let request = OrderWindowRequest {
+        revision: source.order_revision(),
+        start:    1,
+        length:   2,
+    };
+    let window = source.order_window(request).unwrap();
+    let outline = RowId::from_raw(132);
+
+    assert_eq!(window.row_ids, [RowId::from_raw(204), outline]);
+    assert_eq!(source.locate_row(window.revision, outline), ValueState::Ready(Some(2)));
+    assert_eq!(source.read_cell(outline, SIZE), ValueState::Ready(CellValue::String("8 KB".into())));
+
+    let stale = OrderWindowRequest { revision: OrderRevision(0), ..request };
+    assert!(matches!(source.order_window(stale), ValueState::Error { .. }));
+}
+~~~
+
+~~~sh
+cargo test --locked --example listview_basic locate_a_file
+~~~
+
+The test can unwrap a known ready window. In application code, match
+[`ValueState`](../../src/widgets/tabular_view/data_adapter.rs#L18-L39).
+For this provider an unknown ID in `locate_row` gives `Ready(None)`.
+An unknown cell gives `Missing`. A stale request fails. An asynchronous
+provider can also report `Pending`, which by itself schedules no retry.
+A provider can return `Denied` to refuse access.
+
+Limiting the response bounds how many IDs are copied. The example still
+scans all files to find a position in the worst case. For a large
+in-memory dataset, keep an ID-to-position index with the same revision
+as the order. If a server owns sorting, have it locate the ID in that
+same ordering. Sorting one downloaded page cannot establish global rank.
+
+### Mount the list once
+
+[The file list](../../examples/listview_basic.rs#L126-L160) shows the
+parts assembled by hand, including the scroll area and the footer.
+For a standard assembly follow [the task list](../../examples/todo/views/tasks.rs#L672-L724).
+It sets callbacks and columns and ends with these lines.
+
+~~~rust
+list.finalize_config();
+
+mount(tree, parent, list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0)).capture()).expect("TODO task ListView assembly")
+~~~
+
+Call `finalize_config` yourself. Give [`list_view`](../../src/core/composition.rs#L428-L500)
+the intact list before extracting a body or connecting a scroll link.
+It wires one horizontal offset and freeze flag across the assembly.
+Keep the returned `ListViewMount`. Use `handle()` for checked host access.
+If you need the body's node for geometry, resolve `body_node(tree)` at
+the point of use. An old node slot can be reused.
+
+### Follow a sort and an edit
+
+In TODO, pick a task and remember its name. Sort by Priority, find the
+same task, then change which rows match the filter. For precise results
+independent of today's data, use the fixed-date provider tests.
+
+~~~sh
+cargo test --locked --example todo confirmed_windows_and_cell_edits_share_one_provider
+cargo test --locked --example todo confirmed_deletion_of_known_hidden_task
+~~~
+
+The [first test](../../examples/todo/views/tasks.rs#L1115-L1170) starts
+with IDs 9 and 1. It asks for Priority descending. Follow the
+[provider's response](../../examples/todo/views/tasks.rs#L497-L561).
+
+1. `request_sort` resolves the operation. On success it returns `Applied`
+   with the confirmed snapshot. On rejection it returns the current
+   snapshot and a reason. Keep the last confirmed ordering until you
+   have its successor.
+2. The old revision now fails in this test. `locate_row` on the new
+   revision finds ID 1 at position 0. Keeping position 1 would silently
+   switch subjects. The source reports `BaseOrderReplaced`.
+3. The test marks ID 11 complete. With this sort, the order revision
+   stays the same. The source invalidates that row's cells and its
+   Priority and Due editing policies. The user's unsaved notes survive.
+
+The [second test](../../examples/todo/views/tasks.rs#L733-L757) filters
+out every task. ID 1 is hidden and still exists. Deleting it while hidden
+emits `RowsRemoved` once. If filtering destroys your drafts, check which
+of these events your provider sends and where the drafts are keyed.
+
+### Read a tree without confusing parents and IDs
+
+Open [the project tree](../../examples/treeview_basic.rs#L20-L73) and
+expand **assets**. Its ID is 300. Its position in the preorder vector is
+4. The child `logo.svg` has ID 301, depth 2 and `parent_index: Some(4)`.
+Even with **src** collapsed, `main.rs` and `app.rs` still occupy entries
+in that vector. Counting the visible lines gives the wrong parent.
+
+Try inserting the following tuple immediately after `logo.svg` in
+`project_nodes`.
+
+~~~rust
+(302, Some(4), 2, false, "banner.svg"),
+~~~
+
+The entry for **tests** moves from index 6 to 7, so change the parent
+of `app_test.rs` from `Some(6)` to `Some(7)`. Run `treeview_basic` again.
+Expanding **assets** should reveal both images. Expanding **tests**
+should reveal only `app_test.rs`. The existing node IDs stay the same.
+
+### Evidence for this walkthrough
+
+The original and edited native examples compiled on macOS arm64.
+The added window test and the 13 TODO task-view tests passed. The
+desktop steps are manual.
+The files and IDs are example choices (authority **none**, implementation
+**implemented**). These are the narrower contracts behind the exercises.
+
+| Scope | Authority | Implementation |
+| --- | --- | --- |
+| Provider order and windows | [HAL-353 sections 2–3 and 7](../specs/SPEC-HAL-353-Provider-Authoritative-ListView-Sorting-and-Order-Projection.md), binding | Implemented [window types](../../src/widgets/tabular_view/data_adapter.rs#L357-L380) and TODO provider above |
+| Standard list assembly | [HAL-408 section 13](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md), binding | Implemented [assembly](../../src/core/composition.rs#L2341) |
+| Broader data and tree contracts | [HAL-188](../specs/SPEC-HAL-188-Data-Source-and-Mutation-Contracts.md) and [HAL-262](../specs/SPEC-HAL-262-TreeView-Widget-Surface-Semantics-and-Parity-Law.md), draft-intent | Implemented [provider operations](../../src/widgets/tabular_view/data_adapter.rs#L572) and [tree setup](../../src/widgets/tree_view/tree_view.rs#L389-L446) used here |
+
+Continue with [an editor that survives switching documents](document-workspace.md)
+or [results that arrive out of order](background-jobs.md).
+
+## Earlier architecture reference
+
+Sections 1–7 describe the following historical revision.
 
 The substrate/engine/widget stack behind ListView, TreeView, and every
 cell-addressed surface. Revision

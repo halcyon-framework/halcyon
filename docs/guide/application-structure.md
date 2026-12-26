@@ -17,10 +17,17 @@ governing-specs:
   - SPEC-HAL-407
   - SPEC-HAL-408
   - SPEC-HAL-409
+  - SPEC-HAL-410
   - SPEC-HAL-414
+  - SPEC-HAL-425F
 ---
 
 # Application structure
+
+For a first application, [build a three-step review](#keep-one-screen-while-the-user-moves-through-steps)
+in one file. For a larger example, start with the
+[resizable workspace](#build-a-resizable-workspace) or [follow an edit
+across a document switch](document-workspace.md).
 
 TODO is the canonical single-screen reference application in
 [`examples/todo/`](../../examples/todo/README.md). It combines a project tree,
@@ -35,6 +42,265 @@ The registry revision in this guide's metadata belongs to the historical
 qualification sections below. The canonical TODO example uses the current
 framework checkout, including its cell, menu, readout and popup implementation;
 those additions are not attributed to the immutable 0.272.0-beta registry archive.
+
+## Keep one screen while the user moves through steps
+
+You are building a shipment review. The title and two buttons stay in
+place. The center shows the requested quantity, the available stock or
+the decision. What changes when the user presses Next?
+
+Only the current step. This is enough information to derive the next
+caption. A single `Screen` can host the whole review. Later you can
+replace one part with a form or open a second window without changing
+the rule that calculates the shortage.
+
+Use the [separate Cargo application](getting-started.md#create-a-separate-cargo-application)
+from Getting started, with the native `0.292.0-beta` source dependency
+at `29388647dd6dc9e5bbea177c94b09425194b16c4` and default features.
+The following three blocks together are a complete second binary.
+In `halcyon-counter`, create the `src/bin` directory and save the blocks
+in order as `src/bin/review.rs`. Leave the counter in `src/main.rs`.
+
+### Decide what the page should say
+
+Start with two questions. How many units are missing? Which fact does the
+user want to see right now? A command-line client can use the first
+answer without knowing a review window exists.
+
+~~~rust
+use halcyon::{
+    core::composition::{build, flex, widget},
+    prelude::*,
+};
+
+struct Stock {
+    requested: u32,
+    available: u32,
+}
+
+impl Stock {
+    fn shortfall(&self) -> u32 {
+        self.requested.saturating_sub(self.available)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Move {
+    Back,
+    Next,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Step {
+    #[default]
+    Request,
+    Stock,
+    Decision,
+}
+
+impl Step {
+    fn navigate(&mut self, command: Move) {
+        *self = match (*self, command) {
+            (Self::Request, Move::Next) | (Self::Decision, Move::Back) => Self::Stock,
+            (Self::Stock, Move::Next) => Self::Decision,
+            (Self::Stock, Move::Back) => Self::Request,
+            (step, _) => step,
+        };
+    }
+
+    fn caption(self, stock: &Stock) -> String {
+        match self {
+            Self::Request => format!("1 of 3 - Requested: {}", stock.requested),
+            Self::Stock => format!("2 of 3 - Available: {}", stock.available),
+            Self::Decision if stock.shortfall() == 0 => "3 of 3 - Ready to ship".into(),
+            Self::Decision => format!("3 of 3 - Missing: {}", stock.shortfall()),
+        }
+    }
+}
+~~~
+
+`Stock` is the application data this particular task needs. In a larger
+client it could be a snapshot provided by an application that talks to
+a warehouse system. The application would still own checking availability
+and reserving inventory. This review only reads a snapshot.
+
+`Step` and `caption` play the role of a small presentation model, often
+called a ViewModel. Back at the first step and Next at
+the last step deliberately leave the page unchanged. The test below checks that policy.
+Neither type uses a widget or an event context.
+
+### Connect the buttons and the page
+
+Append the second block. `Review` owns the snapshot, the current step and
+the receiver for this instance. The widget tree owns all four controls.
+`page` holds the identity of the installed label. The title and buttons
+never need to be looked up again, so their handles are unnecessary.
+
+~~~rust
+struct Review {
+    stock:    Stock,
+    step:     Step,
+    commands: LocalCommands<Move>,
+    page:     Option<WidgetHandle<Label>>,
+}
+
+impl Screen for Review {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        let moves = cx.bind_local_commands(&mut self.commands).expect("review owner");
+        let page = Label::new(self.step.caption(&self.stock));
+
+        self.page = Some(
+            cx.mount(flex(
+                Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0),
+                build(|scope| {
+                    scope.mount(widget(Label::new("Shipment review")))?;
+                    let handle = scope.mount(widget(page).capture())?;
+                    scope.mount(widget(Button::with_text("Back").on_click(moves.callback(Move::Back))))?;
+                    scope.mount(widget(Button::with_text("Next").on_click(moves.callback(Move::Next))))?;
+
+                    Ok(handle)
+                }),
+            ))
+            .expect("review controls"),
+        );
+    }
+
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        let Some(page) = &self.page else { return };
+        let stock = &self.stock;
+
+        let result = self.commands.settle_with(cx, &mut self.step, Step::navigate, |step, cx| {
+            let Some(tree) = cx.tree.as_deref_mut() else {
+                return LocalCommandProjection::Refused;
+            };
+
+            match tree.set_label_text(page, step.caption(stock)) {
+                Ok(_) => LocalCommandProjection::Complete,
+                Err(error) => {
+                    eprintln!("Cannot update the review: {error}");
+                    LocalCommandProjection::Refused
+                }
+            }
+        });
+
+        match result {
+            Ok(done) => {
+                if done.report.has_failures() {
+                    eprintln!("Review input failed: {:?}", done.report);
+                }
+                if done.state == LocalCommandSettlementState::Retired {
+                    self.page = None;
+                }
+            }
+            Err(LocalCommandSettleError::Suspended) => {}
+            Err(error) => eprintln!("Cannot process review input: {error}"),
+        }
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        false
+    }
+}
+~~~
+
+Read the two callbacks in the order you encounter them at runtime.
+
+- **`mount`** installs one column. The inner builder returns the captured
+  handle after adding the buttons. Each button's weak emitter submits
+  a different `Move` to the same receiver. If fixed construction fails,
+  this small program stops at the corresponding `expect`.
+- **`flush_pending_actions`** runs after input routing. `Step::navigate`
+  changes only the step. The closure uses the current step and stock to
+  write the label. If that fails, a later projection can show the same
+  page without advancing a second time.
+
+This fixed, read-only review logs integration errors to the terminal.
+A suspended receiver waits. A retired receiver drops its page identity.
+Pending work and a refused projection stay with the receiver for the
+next eligible opportunity. See [what each outcome means](local-commands.md#read-the-result-at-three-levels).
+Returning `false` from `take_rebuild_flag` keeps ordinary step changes
+on the existing controls.
+
+### Run the review
+
+Append the final block.
+
+~~~rust
+fn main() {
+    let review = Review {
+        stock:    Stock { requested: 12, available: 9 },
+        step:     Step::default(),
+        commands: LocalCommands::default(),
+        page:     None,
+    };
+    App::new(AppConfig::new("Shipping").with_size(440.0, 320.0)).run(review);
+}
+
+#[test]
+fn the_decision_uses_the_supplied_stock() {
+    let mut step = Step::default();
+    step.navigate(Move::Next);
+    step.navigate(Move::Next);
+    step.navigate(Move::Next);
+
+    let mut stock = Stock { requested: 12, available: 9 };
+    assert_eq!(step.caption(&stock), "3 of 3 - Missing: 3");
+    stock.available = 14;
+    assert_eq!(step.caption(&stock), "3 of 3 - Ready to ship");
+
+    step.navigate(Move::Back);
+    assert_eq!(step.caption(&stock), "2 of 3 - Available: 14");
+}
+~~~
+
+From the `halcyon-counter` directory run these commands.
+
+~~~sh
+cargo test --locked --bin review
+cargo run --locked --bin review
+~~~
+
+Press Next twice. The requested 12 and available 9 lead to **Missing: 3**.
+Press Next again, then Back. You should be on the stock page. Change
+`available: 9` in `main` to `available: 14` and restart. The last page now
+reads **Ready to ship**. The test covers both cases without creating a
+window. It supplies the new stock explicitly. A live subscription would
+need its own path for receiving data and updating the current page.
+
+### Choose the smallest change that fits
+
+| What the user does | What needs to change | Example to follow |
+| --- | --- | --- |
+| Moves to the next fact | A property on the same label | `Review` above |
+| Resizes the list beside an inspector | Layout of the two installed panes | [Split panes](#build-a-resizable-workspace) |
+| Changes from a text editor to a different form | One child of a stable container, after draining the old form | [Document workspace](document-workspace.md#process-the-old-editor-before-switching) |
+| Leaves the whole task and can navigate back | The active screen entry with its enter and leave callbacks | [`AppRoot::push_screen` and `pop_screen`](../../src/core/app/app_root.rs#L110-L196) |
+| Keeps a second view open beside the first | A separate native window with its own screen and lifetime | [Analysis views](background-jobs.md#observe-two-kinds-of-result) |
+
+A view can be as small as the composition and label write in this example.
+Extract a function when a group of controls has a useful name. Give it a
+struct when you need to keep its handles together. Give it a separate
+screen entry when it needs that lifecycle. None of these decisions
+requires a particular directory structure.
+
+### Scope of the review example
+
+The complete program built as a separate native binary and its state
+test passed on macOS arm64 on 2026-12-26. An additional check in a
+temporary copy used the [application input fixture](../../src/tests/app/local_commands_tests.rs#L83-L237)
+to route Back and Next for both quantities. It verified the captions
+and the identity of the installed label at both ends of the sequence.
+The desktop walkthrough is manual.
+
+The shipment rule and presentation model are example policy
+(authority **none**, implementation **implemented**). These framework
+contracts are **binding** and **implemented** in the cited scope.
+
+| Operation | Contract | Source |
+| --- | --- | --- |
+| Mount, settle and retain controls | [HAL-410 sections 2–4](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md), [HAL-408](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md) | [`Screen` callbacks](../../src/core/app/screen.rs#L145-L275) |
+| Bind and process commands | [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`bind_local_commands`](../../src/core/app/local_commands.rs#L707), [`settle_with`](../../src/model/local_commands.rs#L880-L896) |
+| Update an installed label | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Checked label write](data-and-update-patterns.md#follow-one-write) |
 
 ## Build a resizable workspace
 

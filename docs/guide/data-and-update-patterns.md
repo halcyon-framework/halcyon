@@ -12,8 +12,13 @@ governing-specs:
   - SPEC-HAL-263B
   - SPEC-HAL-354
   - SPEC-HAL-407
+  - SPEC-HAL-408
+  - SPEC-HAL-409
+  - SPEC-HAL-410
+  - SPEC-HAL-411
   - SPEC-HAL-414
   - SPEC-HAL-416
+  - SPEC-HAL-425F
 ---
 
 # Data and Update Patterns
@@ -35,16 +40,15 @@ native `UiWakeHandle` and retained-window APIs, which are not claimed for the
 published `0.274.0-beta` package or for a browser entry. The revision-pinned
 historical sections below keep their original evidence scope.
 
-The primary Screen owns the committed document and two independent job results;
-each native view owns its replaceable preview lifetime. TextArea emits owned
-text through FormBinder. Two fixed workers analyze immutable snapshots, publish
+The UI-thread application owns the committed document and two independent
+job results. Each native view has its own preview lifetime. TextArea
+emits owned text through FormBinder. Two fixed workers analyze immutable snapshots, publish
 fixed-size completions through a bounded private ingress, then request the
 ordinary wake-only notification. Post-route settlement checks request, owner,
 revision, cancellation and retirement before retained typed projection. A wake
 or SignalBus enqueue is not result admission. Closing/reopening a view retires
 its preview without discarding document-owned jobs. The README documents the
-eight-request/sixteen-envelope/four-drain bounds and the exact UTF-8/counting
-semantics; the example-local tests exercise refusals, races and actual public
+limits on outstanding work and the exact UTF-8 counting rules. The example tests exercise refusals, races and actual public
 lifecycle-checked signal delivery.
 
 At `5f1c38f78852888c7eea8f768f7defa51c2b7fe0`, Async Analysis passes its
@@ -53,99 +57,109 @@ which completion to accept. Equal text leaves the mounted readout alone.
 A retired readout refuses the update without undoing admission or preventing
 later live readouts from updating in the same pass.
 
+[Trace a late result and a canceled request](background-jobs.md) in the current native example.
+
 A request lease remains occupied until both model admission and worker terminal
-publication have completed. Model registration is command acceptance; later
-dispatch failure belongs to that accepted ticket, rather than a false rejected
-command or a rollback of an independently submitted job.
+publication have completed. Model registration marks command acceptance. A later
+dispatch failure belongs to that accepted ticket. An independently submitted
+job keeps its own outcome.
 
 ## Current source: update a mounted widget
 
-This section describes the unreleased source at `3b3af11f4ccee84d1b92a55609d9801162b5c64d`.
-The typed access and checked Label and TextField operations are not part of
-the published `0.274.0-beta` crate. The revision-pinned historical sections
-below retain their original scope. The
-[published-package starter](getting-started.md#published-package-native-and-web)
-remains a separate recipe.
+Start with the complete [Hello World counter](../../examples/hello_world.rs)
+in the `0.292.0-beta` checkout at `29388647dd6dc9e5bbea177c94b09425194b16c4`.
+The counter, handle tests and [form exercise](#current-source-show-validation-beside-a-retained-field)
+use that revision. Earlier TextField and editor material retains its own
+`3b3af11f4ccee84d1b92a55609d9801162b5c64d` scope. The historical
+`0.274.0-beta` package predates these checked updates. For a published
+dependency, follow the [separate registry recipe](getting-started.md#published-package-native-and-web).
 
-Start with the complete [Hello World counter](../../examples/hello_world.rs):
+~~~sh
+cargo run --locked --example hello_world
+~~~
 
-```sh
-cargo run --locked -p halcyon-rs --example hello_world
-```
+Click **Click me**. Find the line in `HelloWorld::mount` that gives the
+screen a way to reach the last label again. The example imports `build`,
+`flex` and `widget` from `halcyon::core::composition`. Here is the full
+assignment after the screen has prepared the button.
 
-Click **Click me** to change the displayed count. The Screen owns that count.
-The Button callback records pending activations in an instance-local sink.
-`flush_pending_actions` consumes the pending count once and passes the resulting
-caption to the mounted Label through the supplied live tree. With no pending
-clicks it returns before formatting.
+~~~rust
+self.status = Some(
+    cx.mount(flex(
+        Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0),
+        build(|scope| {
+            scope.mount(widget(Label::new("Hello, world!")))?;
+            scope.mount(widget(button))?;
+            scope.mount(widget(Label::new(self.counter.text())).capture())
+        }),
+    ))
+    .expect("Hello World composition"),
+);
+~~~
 
-The Screen stores `Option<WidgetHandle<Label>>`, not a Label reference. WidgetTree
-owns the Label. Construction captures its handle immediately after installing
-the widget, and a later mount captures a new handle. The complete source uses
-unit-returning `Screen::mount` and returns `false` from `take_rebuild_flag` for
-its static structure, with no rebuild flag or placeholder widget. The
-current-source mount hook also retains the legacy
-`build` bridge; neither addition is attributed to the published crate.
+The tree owns the controls. `self.status` holds a typed identity for the
+count label installed by this call. The greeting needs no later updates.
+The button already has a callback that queues a command for this screen.
 
-The current-source HAL-408 construction API makes that capture part of the
-consumed recipe. The complete example configures its existing Button callback
-first, then builds its actual column with `cx.mount(flex(layout, children))`.
-Here is the construction excerpt (`button` and `self.clicks` come
-from that same Screen):
+### Follow one write
 
-```rust
-self.status = Some(cx.mount(flex(
-    Flex::column()
-        .with_padding(EdgeInsets::all(20.0))
-        .with_spacing(12.0),
-    build(|scope| {
-        scope.mount(widget(Label::new("Hello, world!")))?;
-        scope.mount(widget(button))?;
-        scope.mount(widget(Label::new(format!("Clicks: {}", self.clicks))).capture())
-    }),
-)).expect("Hello World composition"));
-```
+During `flush_pending_actions` the screen hands the receiver its counter,
+an increment operation and a projection. Here is the complete projection
+method from [`impl Counter`](../../examples/hello_world.rs#L20-L49).
 
-Import `build`, `flex` and `widget` from `halcyon::core::composition`. This additive
-unreleased API is also absent from the published `0.274.0-beta` crate. Existing
-constructors and `mount_child` still work. Construction itself introduces no
-automatic property observation. The [TODO footer](../../examples/todo/views/footer.rs)
-similarly captures just eight handles for later updates. It uses
-`set_label_text` for its three plain Labels. The four `LabelValueReadout`
-values still report layout on change, while the ProgressBar still reports
-only paint on change. These controls all stay mounted.
+~~~rust
+fn project(&self, cx: &mut ScreenContext<'_>, status: &WidgetHandle<Label>) -> LocalCommandProjection {
+    let Some(tree) = cx.tree.as_deref_mut() else {
+        return LocalCommandProjection::Refused;
+    };
 
-For plain text on an existing Label, pass the desired value through the
-checked property operation. At the counter's `flush_pending_actions` boundary it
-looks like this.
+    match tree.set_label_text(status, self.text()) {
+        Ok(_) => LocalCommandProjection::Complete,
+        Err(error) => {
+            eprintln!("Hello World projection refused: {error}");
 
-```rust
-let status = self.status.as_ref().expect("mounted HelloWorld status");
-let tree = cx.tree.as_deref_mut().expect("HelloWorld post-route tree");
-tree.set_label_text(status, format!("Clicks: {}", self.clicks))
-    .expect("current HelloWorld status mount");
-```
+            LocalCommandProjection::Refused
+        }
+    }
+}
+~~~
 
-`status` identifies this particular mounted Label. The caller explicitly
-formats the caption from its application state. The operation accepts
-borrowed text such as `"Ready"` or an owned `String` such as the caption above.
-Equal text returns `Ok(false)` without replacing the value or invalidating
-layout or paint. Changed text returns `Ok(true)` and records local layout
-invalidation, which includes paint. The helper passes an owned `String` to the
-existing Label setter without a second copy. The call does not request a frame.
+The method borrows the tree only for this update. `self.text()` formats
+the count and any arithmetic error. The setter checks the handle before
+comparing text. Even a matching caption cannot validate an old mount.
 
-The Screen still chooses the caption. If a second action changes the count,
-it updates the same application state and projects the resulting text at
-the established settlement boundary.
+| Result of `set_label_text` | Effect | Why it matters here |
+| --- | --- | --- |
+| `Ok(true)` | Text changed. Local layout and paint become dirty. | The label has the requested value. |
+| `Ok(false)` | Text was equal. This write adds no dirty work. | The label already has the requested value. |
+| `Err(error)` | The checked write failed. | Report the cause and refuse this required projection. |
 
-The helper uses the same phase, role and lifetime checks as `update_widget`.
-Even an equal caption is refused if the handle is from the wrong tree or an
-old mount. Selectable Labels keep their selection for equal source bytes.
-Changed source follows the existing Label setter's selection rules.
+Both successful cases therefore match `Ok(_)`. A missing tree takes the
+early return. Recovery can write the same count without repeating the
+increment. [Local commands](local-commands.md#trace-a-failed-projection)
+traces that second call.
 
-In the [Composition example](../../examples/composition/components/src/lib.rs),
-`Summary::project` receives its title and detail as `&str`. It projects each
-into its existing Label without keeping an extra copy just for comparison.
+The setter accepts a borrowed `&str` or an owned `String`. It copies
+borrowed text only on change. An owned string can move into the label.
+Equal text preserves an active selection. Changed text follows the
+label's normal selection reset. Invalidation records work for the
+existing frame path. The setter itself requests no frame.
+
+Choose an operation by what the property changes. In the
+[TODO footer](../../examples/todo/views/footer.rs#L88-L109), four numeric
+readouts use `set_readout_value` because new text can change measured width.
+`set_progress_value` updates the fill inside the bar. A changed effective
+fraction needs paint only. The footer keeps its eight handles between updates.
+
+The following operations are **implemented**. Their contracts are **binding**.
+
+- [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) covers the
+  [checked label write](../../src/core/widget_tree/typed_access.rs#L523-L540) and the
+  [readout and progress writes](../../src/core/widget_tree/typed_access.rs#L649-L697).
+- [HAL-425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) covers
+  [command settlement](../../src/model/local_commands.rs#L880-L896).
+
+### Choose the right update for an editor
 
 For a mounted ordinary TextField, use `set_text_field_text` with the value the
 application has already chosen. It compares the bytes the field can hold.
@@ -189,12 +203,72 @@ errors. A temporary engine lease is TemporarilyUnavailable. Resolve a handle to
 a NodeId only for immediate use at the same lawful owner boundary, and retain
 the handle across intervening work.
 
-The counter's `expect` asserts its fixed mounted-Label invariant; it is not the
-error policy for a removable inspector. The
-[public consumer regressions](../../tests/typed_widget_access_tests.rs) exercise
-two independent inspectors, a nested instance, explicit retirement/recreation
-and refusal of a delayed old target. This bounded example uses ordinary Rust
-composition and does not require the hypothetical full workbench application.
+### Extract a reusable readout
+
+If a title and a value always travel together, give them a name.
+In [the component library](../../examples/composition/components/src/lib.rs#L62-L107),
+`Summary` keeps three handles for the installed column and its two
+labels. The tree owns all three widgets. The host chooses the parent
+and the two strings. The component chooses the spacing and alignment.
+
+[`Summary::mount_in`](../../examples/composition/host/src/lib.rs#L232)
+builds the component in the host's mount scope. During
+[`Screen::update`](../../examples/composition/host/src/lib.rs#L887-L896)
+the host reads its snapshot and calls this method from `impl Summary`.
+
+~~~rust
+pub fn project(&mut self, tree: &mut WidgetTree, title: &str, value: &str) -> Result<(), WidgetAccessError> {
+    tree.resolve_widget(&self.root)?;
+    tree.set_label_text(&self.title, title)?;
+    tree.set_label_text(&self.value, value)?;
+    Ok(())
+}
+~~~
+
+The two writes can succeed independently. If the second fails, the
+first may already have changed the title. The [host](../../examples/composition/host/src/lib.rs#L514-L529)
+records the displayed revision only after the method returns `Ok(())`.
+On a later attempt the first setter can cheaply accept equal text.
+Recording the revision before both writes succeed could hide an
+unfinished update.
+
+Try the [independent consumer tests](../../examples/composition/host/tests/consumer.rs)
+from the Halcyon checkout root. The [Composition workspace](../../examples/composition/README.md)
+has its own manifest and lockfile.
+
+~~~sh
+cargo test --locked --manifest-path examples/composition/Cargo.toml -p halcyon-composition-host --test consumer
+~~~
+
+One test tries to mount an editor when its document is unavailable.
+The tree stays the same size, and removing the existing editor leaves
+the neighboring readout usable. The second test tries to remove a
+readout through the wrong tree. It gets `WrongTree`, successfully
+projects through the original tree and then removes the readout.
+Only now does the original handle report `RetiredMount`.
+
+### Diagnose a stale handle
+
+Suppose an inspector closes while a read is in flight. You reopen it for
+the same task. The new inspector might even get the same numeric slot.
+Does the old result now belong to this field? Check the request identity
+first. Then use the handle captured by the intended view.
+
+~~~sh
+cargo test --locked --test typed_widget_access_tests
+~~~
+
+Follow the [two-inspector test](../../tests/typed_widget_access_tests.rs#L247-L275).
+One inspector stays alive while another is recreated. The old handle
+cannot address the newly installed control. The [progress test](../../tests/typed_widget_access_tests.rs#L304-L351)
+checks a different case. Writing `2.0` to a bar at `0.25` changes its
+effective value to `1.0`. Writing `2.0` again returns `Ok(false)`. An
+unchanged value is a successful projection. A retired mount is a failed
+target check, even for equal text.
+
+These eight public consumer tests passed on macOS arm64 at the counter
+revision above. For delayed results, use the [ticket checks](background-jobs.md#decide-which-result-still-counts)
+before choosing a view to update.
 
 Typed access grants state/property access only. It cannot replace a widget Box,
 rewire sealed roles, mutate Layout/Paint, or bypass a composite host's qualified
@@ -209,17 +283,53 @@ press Save again. The error appears beside the title field and clears when
 the application accepts the corrected value. The field stays mounted between
 submissions.
 
-**Availability.** Unreleased source API from `7792d8cb619a8dc32694c872299d05838dd8052e`
+Use the native `0.292.0-beta` source at `29388647dd6dc9e5bbea177c94b09425194b16c4`
+for this exercise. The form recipe was also available at
+`7792d8cb619a8dc32694c872299d05838dd8052e`
 under [HAL-414 section 7](../specs/SPEC-HAL-414-Form-Field-Composition.md#7-adopted-first-profile---todo-field-composition-2026-12-09).
-The exact example was checked in the source checkout and compiled as an
-independent Rust application using the public library dependency. This does
-not add the API to the published `0.274.0-beta` package.
+The earlier check included an independent Rust application using the
+public library dependency. That evidence applies to its source revision.
 
 ```sh
 cargo run --locked --example form_field
 ```
 
-This is the field expression in that example's ordinary Flex composition:
+### Try two inputs that look almost identical
+
+1. Replace the field with `  ab  ` and choose **Save**. Expect
+   **Enter at least three characters.**
+2. Type a third letter so that the field contains `  abc  `. The message
+   stays visible while you edit. Choose **Save** again to clear it.
+3. Put the caret in the middle and change one letter. Save once more.
+   The example validates the value and leaves the field in place.
+
+Why the spaces matter becomes clear in
+[`TitleScreen::flush_pending_actions`](../../examples/form_field.rs#L69-L84).
+The screen takes the last emitted string from the form before reading the
+submit flag. `trim().chars().count()` counts Unicode scalar values after
+trimming the ends. Trimming here affects the check only. The example
+neither rewrites the input nor persists anything to disk.
+
+Try changing the minimum to five in **three** places in your own copy.
+Update the threshold, the help text and the refusal message. Test four and
+five letters with leading spaces. A changed rule with old help text gives a
+user the wrong instructions even when validation works.
+
+A check in a temporary copy used the [input fixture](../../src/tests/app/local_commands_tests.rs#L180-L236)
+to deliver text followed by a click on Save in the same frame.
+Both strings kept their spaces in the same mounted field. The first
+produced the error and the second cleared it.
+
+To check the field's lifetime and layout, run the four [composition tests](../../tests/composition_tests.rs#L594-L802)
+with `cargo test --locked --test composition_tests form_field`. They cover
+preserving control state, refused feedback, failed construction and wrapping.
+
+For a form inside a larger editor, follow [the last edit before switching
+documents](document-workspace.md#process-the-old-editor-before-switching).
+
+### Attach feedback to the field
+
+Here is the field expression from the [complete composition](../../examples/form_field.rs#L40-L67).
 
 ```rust
 form_field("Title", widget(input))

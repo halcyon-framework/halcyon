@@ -28,12 +28,13 @@ is a separate native and Web application pinned to published `0.280.0-beta`.
 
 ## Current source: your first native application
 
-The **0.292.0-beta checkout candidate** adds `LocalCommands::settle_with` to
-the source at `c336447e305656531bd3a5cd0d537ba1a3960822`. Use the matching
-checkout for this counter. The separate published 0.280.0-beta recipe below
-uses only the APIs available in that release.
+You will build a small window, make one button change a number and check
+what happens when the number cannot grow any further. You need ordinary Rust
+and Cargo. This path uses the native **0.292.0-beta source checkout** at
+`29388647dd6dc9e5bbea177c94b09425194b16c4`, including `settle_with`.
+The dated package instructions below have their own dependency and examples.
 
-From the checkout root, run [Hello World](../../examples/hello_world.rs):
+Run [Hello World](../../examples/hello_world.rs) from the checkout root.
 
 ~~~sh
 cargo run --locked -p halcyon-rs --example hello_world
@@ -42,7 +43,7 @@ cargo run --locked -p halcyon-rs --example hello_world
 A 440 × 260 logical-pixel window starts with **Hello, world!**, **Click me** and
 **Clicks: 0**. Activations increment the application counter. Close the window
 before continuing with the separate Cargo application below. This source
-`main` is native; the [published native/Web recipe](#published-package-native-and-web),
+`main` is native. The [published native/Web recipe](#published-package-native-and-web),
 [Web Showcase](../../examples/web_showcase/README.md) and
 [Web TODO](../../examples/todo/README.md) retain their own browser entry points.
 
@@ -50,15 +51,15 @@ before continuing with the separate Cargo application below. This source
 
 Start in the same Halcyon checkout root. On macOS, the native build requires
 Rust/Cargo and Apple's Xcode command-line tools. The older qualification records
-below keep their own dated source and platform scope; they do not establish a
-native runtime result for this checkout candidate.
+below keep their own dated source and platform scope. They do not establish a
+native runtime result for this revision.
 
 ~~~sh
 mkdir halcyon-counter && cd halcyon-counter && mkdir src
 ~~~
 
 Continue only after this command succeeds. It refuses to reuse an existing
-`halcyon-counter` path. Save this complete `Cargo.toml` in the new directory:
+`halcyon-counter` path. Save the following as `Cargo.toml` in the new directory.
 
 ~~~toml
 [package]
@@ -74,23 +75,31 @@ halcyon = { package = "halcyon-rs", path = ".." }
 ~~~
 
 `path = ".."` points to the Halcyon checkout immediately above the new
-application. Its own `[workspace]` gives it a separate Cargo root and lockfile;
-you do not add a member to Halcyon's manifest. The dependency is named
+application. Its own `[workspace]` gives it a separate Cargo root and lockfile.
+You can leave Halcyon's manifest untouched. The dependency is named
 `halcyon` in Rust and selects the package `halcyon-rs`.
 
-Copy the complete canonical program, then resolve and run your application:
+In the new directory, start from the example and the dependency versions
+that built it. Use these copy commands only in the fresh project above.
 
 ~~~sh
 cp ../examples/hello_world.rs src/main.rs
-cargo generate-lockfile
+cp ../Cargo.lock Cargo.lock
+cargo check --bin halcyon-counter
 cargo run --locked --bin halcyon-counter
 ~~~
 
-The copy is your application's source; subsequent edits to it do not change
-Halcyon's example. Keep the newly generated `Cargo.lock` for later locked
-builds. The first resolution may fetch dependencies. This recipe does not
-inherit Halcyon's root lockfile, development profile or dev-dependencies, and
-requires no application-level dependency patches.
+The first check lets Cargo add your new package to its own lockfile.
+The project keeps its own build profiles and development dependencies.
+Starting with the checkout's versions also avoids a fresh resolution that
+can fail when an older dependency has been withdrawn. Keep the resulting
+lockfile. Use `--locked` for later builds. With a populated Cargo cache,
+you can add `--offline` to both commands. The first build on a new machine
+may need to download dependencies.
+
+Your copy of `main.rs` can now change independently. The dependency still
+points to the parent checkout, so keep that checkout at the same revision
+while following the exercises.
 
 ### The complete program
 
@@ -98,6 +107,29 @@ The [Hello World source](../../examples/hello_world.rs) is the complete program
 you just copied. Follow its `mount` and `flush_pending_actions` methods as you
 read the next two sections. The command at the top of the file runs the
 checkout example. In the new application, use `cargo run --locked --bin halcyon-counter`.
+
+### Read the window from the outside in
+
+Start at `main`. `App::run` receives one `HelloWorld` value implementing
+`Screen`. Halcyon calls its `mount` method to create the window contents.
+A **mount** is one installation in the widget tree. A new installation
+of the same kind of control has a new identity. **Retained** means
+the tree keeps the installed controls between updates. A click can
+change a label without constructing a new window, button or label.
+
+Here is the body of the column builder in [`HelloWorld::mount`](../../examples/hello_world.rs#L59-L74).
+
+~~~rust
+scope.mount(widget(Label::new("Hello, world!")))?;
+scope.mount(widget(button))?;
+scope.mount(widget(Label::new(self.counter.text())).capture())
+~~~
+
+Read those three calls in the order you see the controls. The greeting
+never changes. The button already knows where to send a click. Only the
+last label needs a name that this code can use again, so only that recipe
+calls `capture()`. The builder returns the resulting handle to the screen.
+The tree owns all three widgets.
 
 ### What the Screen owns
 
@@ -134,8 +166,10 @@ shows the current count or failure message through `WidgetTree::set_label_text`.
 If the view needs a later retry, only `project` runs. The same click cannot add
 one twice.
 
-The checked setter leaves equal text alone and marks changed text for ordinary
-layout and paint. The Button and Label stay mounted. `take_rebuild_flag` returns
+A successful projection means the label has the right text. Layout
+can then measure the new string and paint can describe how to draw it.
+The checked setter leaves equal text alone and marks changed text for
+ordinary layout and paint. The Button and Label stay mounted. `take_rebuild_flag` returns
 `false` and the example needs no separate `update` call to display the count.
 
 ### Why the example uses expect
@@ -153,19 +187,47 @@ A retained handle does not authorize access to a removed or replacement view.
 
 ### Make one change, then continue
 
-Change `Label::new("Hello, world!")` in your application's `src/main.rs` to
-`Label::new("Hello from my app!")`. Close the running application and run:
+First try changing the greeting in your copy of `src/main.rs` to
+`Label::new("Hello from my app!")` and restarting the program. The
+counter still works because the greeting has no role in the click.
+
+Now find `Counter::increment` in your copy. Change
+`self.clicks.checked_add(1)` to `self.clicks.checked_add(2)`.
+Keep the button and label code as they are. Restart the application.
 
 ~~~sh
 cargo run --locked --bin halcyon-counter
 ~~~
 
-For the next steps, use the [local-command progression](local-commands.md):
-ordered Add1/Double/Reset, two independent counters, then editor Clear/Submit.
+Predict the caption after three clicks. It should read **Clicks: 6**.
+If you see **Clicks: 3**, check which program you started. Running the
+original example from the checkout still uses the original increment.
+
+Now use a test to check the same change without opening a window. The
+copied file includes a test that calls `increment` twice and expects
+`Clicks: 2`. Change the expectation in `ordinary_counter_state_keeps_every_increment`
+to `Clicks: 4`. Leave the overflow test alone.
+
+~~~sh
+cargo test --locked --bin halcyon-counter
+~~~
+
+Both tests should pass. The first checks your new rule. The second starts
+at `u64::MAX` and checks that another click leaves the count at the limit
+and produces an error message. Neither test needs a widget tree. Restore
+the two original numbers in your copy if you want to follow the rest of
+the guide one click at a time.
+
+For a second program in the same project, build
+[a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps).
+For the repository examples, return to the checkout root with `cd ..`. Continue with
+[ordered commands and editor input](local-commands.md) or
+[validate a form](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field).
+For a window with several panels, try
+[a resizable workspace](application-structure.md#build-a-resizable-workspace).
 The [examples index](examples-index.md#current-source-command-settlement-2026-12-26)
-lists their exact commands. [Application structure](application-structure.md#build-a-resizable-workspace)
-and [Hosted TODO](../../examples/hosted_todo/README.md) retain their separately
-scoped layout and child-Screen exercises.
+lists the commands. [Hosted TODO](../../examples/hosted_todo/README.md)
+covers the separate case of embedding a child screen.
 
 ### Source contract and qualification scope
 
@@ -173,8 +235,12 @@ scoped layout and child-Screen exercises.
 defines how the receiver accepts and settles commands. The
 [local-command owner tests](../../src/tests/app/local_commands_tests.rs)
 verified on 2026-12-26 that three routed clicks produce **Clicks: 3** on the
-same Label and that overflow preserves the count. The checkout example also
-passed its locked compile check and both counter tests. The separate app and
+same Label and that overflow preserves the count. The checkout example
+passed its locked compile check and both counter tests.
+At the source revision above the separate copy with the two-step increment
+also passed an offline check and both modified-program tests on macOS arm64.
+These are build and state checks. Only the original checkout program is
+covered by the routed click test. The separate app and
 native window observations below belong to their dated revisions.
 
 #### Historical source qualification (2026-12-09 and 2026-12-04)

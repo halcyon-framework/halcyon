@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-local-commands
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: c336447e305656531bd3a5cd0d537ba1a3960822
+halcyon-revision: 29388647dd6dc9e5bbea177c94b09425194b16c4
 verified-at: 2026-12-26
 governing-specs:
   - SPEC-HAL-407
@@ -13,10 +13,14 @@ governing-specs:
 
 # Local commands in an ordinary application
 
-This guide covers the **0.292.0-beta checkout candidate**. It adds
-`LocalCommands::settle_with` to the source at the revision above. Use the
-matching checkout. The base revision alone lacks the adapter and the guide
-makes no registry publication claim.
+A click changes the count from 7 to 8. The label still says 7 because
+the view could not accept an update. What should the next attempt do?
+It should write **8**. Adding one again would invent a click.
+
+This guide shows where to put those two operations. It uses the native
+`0.292.0-beta` source at `29388647dd6dc9e5bbea177c94b09425194b16c4`
+with default features. All three examples include their complete imports
+and application entry point.
 
 Run these three programs from the checkout root in order.
 
@@ -75,6 +79,39 @@ The screen checks `result` for new receipt failures and access errors. It uses
 the same checked projection for a new failure message when the view is
 available. An old message alone triggers no work. Equal captions add no
 retained work and the original Label stays mounted.
+
+### Read the result at three levels
+
+**Reduction** applies a command to your state. **Projection** writes the
+required values from that state into the current widgets. **Settlement**
+is the receiver's work for this opportunity to process commands. Halcyon
+can offer another opportunity before a later input in the same frame.
+
+| Question | Where to look | Example answer |
+| --- | --- | --- |
+| Did the application accept the operation? | Your state after `Counter::increment` | The count was already at `u64::MAX`. The counter recorded an error. |
+| Can the view now be used? | `LocalCommandProjection` from `Counter::project` | The label shows the limit message, so projection is `Complete`. |
+| What work remains for this receiver? | `LocalCommandSettlement.state` on `Ok` | With an empty queue and that message in place, settlement is also `Complete`. |
+
+A delivery count of one means one transfer to application code. It says
+nothing about arithmetic success, a remote acknowledgement or pixels on a
+display. A receipt can contain earlier failures even when the queue is empty.
+An `Err(LocalCommandSettleError::Suspended)` means this call could not
+settle the scope. There is no settlement to unpack in that branch.
+
+### What if application work fails?
+
+The reducer in `settle_with` returns `()`. If a business rule refuses a
+change, leave state in a form the view can display and return normally.
+Halcyon then calls the projector. A panic that unwinds out of the reducer
+skips that call and the ordinary return from `settle_with`. Halcyon cannot
+undo a partial model update or a request already sent to a server.
+
+For example, a Save command can hand an operation to your application and
+record **Saving**. Project that state immediately. The application decides
+what a later completion means for this document. Keep submission out of
+the projector because recovery can invoke it again. See
+[admitting background results](background-jobs.md#decide-which-result-still-counts).
 
 ## 2. Try Add1, Double and Reset in different orders
 
@@ -139,6 +176,20 @@ let result = commands.settle(cx, |work, cx| {
 });
 ~~~
 
+Try this in the lower editor. Begin with an empty draft.
+
+| Action | Draft after settlement | Submitted after settlement |
+| --- | --- | --- |
+| Type `ab` and press Submit | `ab` | `ab` |
+| Press Clear | empty | `ab` |
+| Type `x` and press Submit | `x` | `x` |
+
+`replace_field` records one unfinished write. In
+[`project_editor`](../../examples/local_commands.rs#L292-L333), a successful
+field write clears that flag before the label write. If the label alone
+fails, a retry can finish it without resetting the editor again. This is
+why the full callback receives `ProjectOnly` even when it has no new command.
+
 Clear publishes the required TextField replacement before later input is
 interpreted. Submit sees the current draft. Typing `ab`, clicking Clear and
 then typing `x` leaves `x` in both the model and the editor. A registered composite
@@ -188,16 +239,52 @@ intake and subject-bound descendants, then bind fresh. Weak emitters name only
 their original scope. Suspension is not destruction, and `on_leave` is not a
 universal subject destructor.
 
+### Trace a failed projection
+
+Assume one accepted command, an empty queue behind it and a view that can
+recover. This trace isolates one receiver.
+
+| Opportunity | Reducer calls | Projector calls | `delivered` | Remaining state |
+| --- | ---: | ---: | ---: | --- |
+| Increment runs, label write refused | 1 | 1 | 1 | `ProjectionRefused` |
+| A later eligible retry succeeds | 0 | 1 | 0 | `Complete` |
+
+`Pending` means queued work remains, for example after using the available
+budget. `Retired` means this receiver's original scope has ended. Rebinding
+a replacement view cannot rescue a callback from the previous one.
+
+Run the application-level checks from the same checkout.
+
+~~~sh
+cargo test --locked --lib local_commands_tests
+~~~
+
+Look for `settle_with_keeps_call_scoped_state_fifo_receipts_guards_and_projection_only_retry`
+and `editor_clear_projects_before_later_same_batch_input_without_an_extra_update`.
+The first separates retry from delivery. The second catches a particularly
+subtle bug where the next keystroke uses the text from before Clear.
+
 ## Source and qualification boundary
 
+At the revision in the header, the contract is **binding** and these operations
+are **implemented**. See [HAL-425F sections 9.1.1 and 9.4](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
+and [`LocalCommandWork` through `LocalCommandSettlement`](../../src/model/local_commands.rs#L432-L490).
+[`LocalCommands::settle` and `settle_with`](../../src/model/local_commands.rs#L761-L896)
+show the retry branch and callback order. The counter's arithmetic policy belongs
+to the [example](../../examples/hello_world.rs#L20-L49).
+
 On 2026-12-26 all three checkout examples passed `cargo check --locked`.
+All 25 tests selected by the command above passed on macOS arm64.
 The [application tests](../../src/tests/app/local_commands_tests.rs) routed
 clicks through the ordinary input path and checked the retained counts,
 the two command orders and Clear followed by typing and Submit. They also
 verified that a blocked projection can recover without a second reduction.
 
 The [public module](../../src/model/local_commands.rs) owns intake, limits and
-receipts. The governing contract is [HAL425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md).
+receipts.
 These checks cover the source and routed application behavior. Platform input
 and physical display were outside their scope. Managed actions retain their
 existing provider, request and subject checks.
+
+Use the same pattern to [move through a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps)
+or [switch documents while an edit is pending](document-workspace.md).

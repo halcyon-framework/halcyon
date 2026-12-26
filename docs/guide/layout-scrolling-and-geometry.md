@@ -9,9 +9,107 @@ governing-specs:
   - SPEC-HAL-008
   - SPEC-HAL-024
   - SPEC-HAL-026
+  - SPEC-HAL-267
+  - SPEC-HAL-408
 ---
 
 # Layout, Scrolling, and Geometry
+
+## Keep an inspector usable in a small window
+
+You have a toolbar, two long lists and an editor. The lists should
+scroll inside their own panes. Moving the inspector to the bottom
+should keep the text you typed. Test that before tuning the spacing.
+
+Run [SplitPane](../../examples/split_pane.rs) from the native
+`0.292.0-beta` source checkout at `29388647dd6dc9e5bbea177c94b09425194b16c4`
+with default features. This walkthrough was checked on 2026-12-26.
+
+~~~sh
+cargo run --locked --example split_pane
+~~~
+
+### Read the layout from the parent down
+
+A constraint tells a child how much space it may use. A child's content
+can be much larger than the part you want to show. Find the place in the
+tree where the visible area stops growing and scrolling should begin.
+
+| In this example | What sets the size | What to try |
+| --- | --- | --- |
+| [Outer column](../../examples/split_pane.rs#L121-L139) | The toolbar is a row. The split below it has a flexible share of the column's height. | Shorten the window. The lists lose visible rows while the toolbar stays above them. |
+| [Outer split](../../examples/split_pane.rs#L140-L157) | Its two children are the entire list area and the inspector. | Drag their shared divider. Both lists change width together. |
+| [Inner split](../../examples/split_pane.rs#L142-L146) | It divides the list area vertically. | Move this divider. Only the two list heights should change. |
+| [Scroll areas](../../examples/split_pane.rs#L65-L119) | Each scroll area displays a portion of one content column. | Scroll the top list vertically. Narrow the lower list and scroll its wide lines horizontally. |
+
+Spacing separates siblings. Padding reserves space inside a container's
+edges. In the top list, 30 labels have 29 gaps of 8 logical units and
+16 units of padding at each end. That is 264 units of vertical space
+before you count the labels themselves. Adding a scrollbar to the
+entire window would also move the toolbar.
+
+### Give the primary area more room
+
+Change just the outer `.initial_ratio(0.4)` to `.initial_ratio(0.65)`
+and restart. Leave the inner `0.5` in place. With enough room, about
+65% of the space left after the outer divider goes to the lists.
+
+1. Type a distinctive word into the inspector.
+2. Choose **Left**. The inspector moves to the left. The *lists* still
+   receive the primary share. The ratio belongs to the first child.
+3. Choose **Bottom**, drag the horizontal divider, then choose **Right**.
+   The horizontal and vertical preferences are independent.
+4. Choose **Collapse** and **Expand**. The same text should return.
+   Inspect [the placement requests](../../examples/split_pane.rs#L160-L176).
+   The buttons queue choices. During `flush_pending_actions` the screen
+   reads the installed split and requests a new side and collapsed state.
+
+The example expects its fixed installation to stay live. If your application
+can replace the split, handle a refused read or placement request by
+checking the current mount. A submitted request can still lose its target
+before settlement.
+
+### Diagnose a divider that jumps after resizing
+
+There are three different numbers you can observe.
+
+| Number | When to use it |
+| --- | --- |
+| Current panel width | To position content in this layout |
+| Ratio reported during a drag | To preview the proposed split |
+| [`preferred_ratios()`](../../src/widgets/split_pane.rs#L415-L429) | To save a settled horizontal and vertical preference |
+
+For a concrete example, use the [drag test](../../src/tests/split_pane.rs#L351-L375).
+Its panel starts with a 0.6 preference. Dragging previews a width of 422.
+When the window shrinks to 400, the other pane needs 180 and the divider
+needs 3. Only 217 remain. Saving that clamped width as a new preference
+would change what the user sees when the window grows again.
+
+A qualified release saves the proposal without another ratio callback.
+[Escape during the drag](../../src/tests/split_pane.rs#L328-L349) restores
+the earlier preference. If you recreate the split, provide its original
+reset ratio before `with_preferred_ratios`. See [saving both axes](application-structure.md#keep-proportions-when-an-inspector-is-recreated).
+
+What if neither minimum fits? In the [narrow allocation test](../../src/tests/split_pane.rs#L1079-L1097)
+the width is 591, the divider takes 3 and the minima are 420 and 220.
+The [size calculation](../../src/widgets/split_pane.rs#L516-L565) gives
+the first child `round(588 × 420 / 640) = 386` and leaves 202 for the
+second. Both panes stay inside the available space.
+
+~~~sh
+cargo test --locked --lib tests::split_pane:: -- --test-threads=1
+cargo test --locked --test composition_tests split_pane_recipe
+~~~
+
+The native example compiled and the 21 split tests and three composition
+tests passed on macOS arm64. The window exercise is manual.
+[HAL-267](../specs/SPEC-HAL-267-SplitPane-Container-and-Resize-Invariants.md)
+has **draft-intent** for its general layout discussion. Sections 18–19
+on placement and saved ratios and [HAL-408 section 22](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md)
+on construction are **binding**. The operations used above are
+**implemented** in this revision.
+
+## Earlier geometry reference
 
 Revision `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`; two-axis tags per
 SPEC-HAL-309 §7. Invalidation timing lives in
