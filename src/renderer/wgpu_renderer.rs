@@ -2943,29 +2943,28 @@ impl WgpuRenderer {
         })
     }
 
-    /// SPEC-R-020 Stage 10: Enable or disable GPU rounded clipping globally.
+    /// Sets the renderer's GPU rounded-clipping flag (SPEC-R-020).
     ///
-    /// When disabled, the shader takes a trivial pass-through path and clipping
-    /// degenerates to scissor-only (using existing scissor logic).
-    ///
-    /// Default is `true` (enabled).
+    /// Initialization enables the flag when the adapter's CPU fallback is inactive.
     pub fn set_gpu_rounded_clips_enabled(&mut self, enabled: bool) {
         self.gpu_rounded_clips_enabled = enabled;
     }
 
-    /// SPEC-R-020 Stage 12: Set AA radius for GPU rounded clips (in logical pixels).
+    /// Sets the antialiasing radius for GPU rounded clips in logical pixels.
     ///
-    /// Value is clamped to [0.25, 4.0] logical pixels to avoid artifacts.
-    /// Default is 1.0.
+    /// Stores `radius.clamp(0.25, 4.0)`. The initial radius is `1.0`.
     pub fn set_rounded_clip_aa_radius(&mut self, radius: f32) {
         self.rounded_clip_aa_radius = radius.clamp(0.25, 4.0);
     }
 
-    /// Set scalar grayscale text coverage contrast through the existing UBO.
+    /// Sets the scalar coverage gamma used by the grayscale text shaders.
     ///
-    /// Higher values (>1.0) make text appear thicker/bolder.
-    /// Lower values (<1.0) make text appear thinner/lighter.
-    /// The effective default is the existing gamma_g lane, 1.75.
+    /// The shaders read the green gamma lane, initialized to `1.75`. For
+    /// positive gamma, increasing it raises coverage for partially covered
+    /// pixels.
+    ///
+    /// Writes the supplied value to all three gamma lanes, stages the buffer
+    /// update and flushes staging uploads. A flush error is logged.
     pub fn set_text_gamma(&mut self, gamma: f32) {
         // Preserve the three-lane upload; grayscale shaders consume gamma_g.
         let globals = TextGlobalsUniform {
@@ -2975,6 +2974,7 @@ impl WgpuRenderer {
             _pad:    0.0,
         };
         self.stage_buffer_upload(self.text_globals_buffer.clone(), 0, bytemuck::bytes_of(&globals));
+
         if let Err(error) = self.flush_staging_uploads() {
             tracing::error!(%error, "Text gamma upload failed");
         }
@@ -3068,20 +3068,17 @@ impl WgpuRenderer {
         );
     }
 
-    /// Set window focus state.
+    /// Stores the caller's advisory window focus flag (SPEC-HAL-082A).
     ///
-    /// SPEC-HAL-082A: The renderer does NOT use this to gate rendering.
-    /// This is provided for the App layer to query via `is_focused()` when
-    /// deciding whether to call compile/render (e.g., to avoid macOS 1-second
-    /// throttle on `get_current_texture()` when unfocused).
+    /// The caller decides when to compile and render. Read the stored flag
+    /// with [`Self::is_focused`].
     pub fn set_focused(&mut self, focused: bool) {
         self.window_focused = focused;
     }
 
-    /// Returns whether the window is currently focused.
+    /// Returns the stored advisory window focus flag.
     ///
-    /// SPEC-HAL-082A: The renderer is execution-only and does not use this
-    /// internally. The App layer should check this before calling compile/render.
+    /// The flag starts as `true` and is updated by [`Self::set_focused`].
     pub fn is_focused(&self) -> bool {
         self.window_focused
     }
@@ -3197,45 +3194,41 @@ impl WgpuRenderer {
         self.path_clips_slot_stride = new_stride;
     }
 
-    /// SPEC-HAL-084: Advance frame epoch after successful GPU submission.
+    /// Advances frame bookkeeping and runs nonblocking renderer maintenance.
     ///
-    /// This MUST be called by the platform layer after:
-    /// 1. queue.submit() with the command buffer
-    /// 2. queue.present(surface_output)
+    /// Call once after a successful frame submission. Each call advances the
+    /// epoch, polls staging recycle and optical backing maintenance, and
+    /// collects retired arena metadata.
     ///
-    /// # SPEC-HAL-040 Semantics
-    ///
-    /// - Epoch advances exactly once per successful GPU frame
-    /// - Epoch is the canonical source of truth for resource lifetimes
-    /// - Metadata GC runs after epoch advancement
+    /// The mesh-cache age counter also advances. Eviction removes up to
+    /// `64` cache entries whose age-counter difference exceeds `120`.
     pub fn advance_frame(&mut self) {
-        // SPEC-HAL-040 Stage 1: Advance epoch exactly once per successful GPU frame.
         self.frame_epoch = self.frame_epoch.next();
 
         self.poll_staging_recycles();
-        // HAL385: reuse the existing nonblocking completion maintenance.
         self.frosted_glass.maintain();
 
-        // SPEC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
-        // Removes metadata entries whose destruction epoch has matured.
+        // Remove arena metadata when its scheduled retirement epoch arrives.
         self.gpu_arena.collect_garbage(self.frame_epoch);
 
-        // SPEC-HAL-264: Evict stale mesh cache entries.
-        // Paths with changing data (sparklines, animated shapes) generate new
-        // cache keys every frame. Without eviction, the cache grows unboundedly.
         self.frame_counter += 1;
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_renderer_frame_advance();
         self.mesh_cache.evict_stale(self.frame_counter, 120, 64);
     }
 
-    /// SPEC-HAL-264: Access the mesh cache for passing to DrawPlanBuilder::build_multi().
-    /// INV-VMP-001: MeshCache is renderer-owned.
+    /// Borrows the renderer's mutable mesh cache for CPU draw-plan building.
+    ///
+    /// Pass it to
+    /// [`DrawPlanBuilder::build_multi`](crate::renderer::draw_plan_builder::DrawPlanBuilder::build_multi).
     pub fn mesh_cache(&mut self) -> &mut MeshCache {
         &mut self.mesh_cache
     }
 
-    /// SPEC-HAL-264: Current frame counter for mesh cache LRU tracking.
+    /// Returns the current mesh-cache age counter.
+    ///
+    /// Starts at `0`. Both rendering a current compiled plan and
+    /// [`Self::advance_frame`] advance this counter.
     pub fn frame_counter(&self) -> u64 {
         self.frame_counter
     }
@@ -4830,26 +4823,17 @@ impl WgpuRenderer {
         }
     }
 
-    /// SPEC-HAL-040 Stage 1: Get the current frame epoch.
+    /// Returns the current epoch for renderer resource bookkeeping.
     ///
-    /// This is a read-only view of the monotonically increasing frame counter.
-    /// The epoch advances by exactly 1 via `advance_frame()` after each successful
-    /// frame that submits GPU work. It does NOT advance on skipped frames (unfocused,
-    /// surface error before submit).
-    ///
-    /// Later stages of SPEC-HAL-040 will use this for:
-    /// - Tagging resource creation epoch
-    /// - Tracking last-used epoch
-    /// - Determining safe destruction epoch
+    /// [`Self::advance_frame`] advances this value. GPU work has its own
+    /// completion tracking.
     pub fn frame_epoch(&self) -> FrameEpoch {
         self.frame_epoch
     }
 
-    /// SPEC-HAL-040 Stage 2: Get read-only access to the GPU resource arena.
+    /// Borrows the arena that holds registered GPU resource metadata.
     ///
-    /// The arena holds metadata for all registered GPU resources, including
-    /// their creation epoch and last-used epoch. This is useful for debugging
-    /// and profiling resource lifetimes.
+    /// Entries track creation and last-use epochs and any scheduled retirement.
     pub fn gpu_arena(&self) -> &GpuResourceArena {
         &self.gpu_arena
     }
