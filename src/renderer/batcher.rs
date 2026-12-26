@@ -2361,13 +2361,7 @@ impl Batcher {
         self.path_draws.push(path_draw);
     }
 
-    /// Flatten a scene graph into primitives.
-    ///
-    /// # SPEC-HAL-081A Visibility
-    ///
-    /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
-    /// (within the renderer module) can drive scene flattening. External code
-    /// must go through the compositor → DrawPlanBuilder path.
+    // Renderer-internal traversal without a target image occurrence recorder.
     pub(super) fn flatten_scene(&mut self, nodes: &[SceneNode], mesh_cache: &mut MeshCache, scale_factor: f32, current_frame: u64) {
         let mut target = None;
         for node in nodes {
@@ -2375,6 +2369,7 @@ impl Batcher {
         }
     }
 
+    // Supply the surface and its recorder for target-bound image occurrences.
     pub(super) fn flatten_scene_for_surface(
         &mut self,
         nodes: &[SceneNode],
@@ -2396,6 +2391,7 @@ impl Batcher {
         scale_factor: f32,
         current_frame: u64,
     ) -> Result<(PathMesh, Option<FillContours>), PathFillError> {
+        // A supplied mesh bypasses scale validation and the generated-mesh cache.
         if let Some(mesh) = &node.mesh {
             return Ok((mesh.clone(), None));
         }
@@ -2407,7 +2403,7 @@ impl Batcher {
             path_hash: node.path.content_hash(),
             render_width_q: MeshCacheKey::quantize_size(contours.bounds.width),
             render_height_q: MeshCacheKey::quantize_size(contours.bounds.height),
-            // Actual expanded strokes supply their mesh and bypass this cache.
+            // Expanded strokes supply their mesh, so this key carries no stroke width.
             stroke_width_q: 0,
             is_fill: !node.is_stroke,
             fill_rule: node.fill_rule,
@@ -2415,11 +2411,14 @@ impl Batcher {
             dpr_bits: scale_factor.to_bits(),
             snap_mode,
         };
+
+        // Edge diagnostics still need projected contours on a cache hit.
         let show_contour_edges = !node.is_stroke && node.debug == Some(PathDebugMode::Edges);
         let cached = mesh_cache.get(&key, current_frame);
         if cached.is_none() || show_contour_edges {
             contours.project(snap_mode, scale_factor)?;
         }
+
         let mesh = if let Some(mesh) = cached {
             mesh.clone()
         } else {
@@ -2427,6 +2426,7 @@ impl Batcher {
             mesh_cache.insert(key, mesh.clone(), current_frame);
             mesh
         };
+
         Ok((mesh, show_contour_edges.then_some(contours)))
     }
 
@@ -2441,27 +2441,36 @@ impl Batcher {
         let first_primitive = self.primitives.len();
         let first_path = self.path_draws.len();
         let is_container = matches!(node, SceneNode::RetainedFragment(_) | SceneNode::Clip(_) | SceneNode::Scroll(_) | SceneNode::Layer(_));
+
         match node {
             SceneNode::RetainedFragment(fragment) => {
                 let enclosing_translation = self.current_paint_translation;
                 let translation = (enclosing_translation.0 + fragment.paint_translation.0, enclosing_translation.1 + fragment.paint_translation.1);
+
+                // Check the combined translation before changing traversal state.
                 if !translation.0.is_finite() || !translation.1.is_finite() {
                     return;
                 }
+
                 self.current_paint_translation = translation;
                 let enclosing = self.control_subtree_order.clone();
                 let enclosing_band = self.modal_band;
+
                 if let Some(band) = fragment.modal_band {
                     self.modal_band = Some(band);
                 }
+
                 if let Some(member) = fragment.control_subtree_member {
                     let mut members = enclosing.as_deref().unwrap_or(&[]).to_vec();
                     members.push(member);
                     self.control_subtree_order = Some(Arc::from(members));
                 }
+
                 for child in fragment.children.iter() {
                     self.flatten_node(child, mesh_cache, scale_factor, current_frame, target);
                 }
+
+                // Restore the enclosing state before visiting siblings.
                 self.control_subtree_order = enclosing;
                 self.modal_band = enclosing_band;
                 self.current_paint_translation = enclosing_translation;
@@ -2472,7 +2481,7 @@ impl Batcher {
             SceneNode::BorderRect(border_node) => {
                 // INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry
                 if border_node.radius > 0.0 {
-                    // Rounded border: route through SDF rect pipeline for correct geometry
+                    // Rounded borders use the SDF rectangle pipeline.
                     self.add_rounded_border(
                         border_node.rect,
                         border_node.fill_color,
@@ -2485,7 +2494,6 @@ impl Batcher {
                         current_frame,
                     );
                 } else {
-                    // Rectangular border: use rect pipeline
                     self.add_border_rect(
                         border_node.rect,
                         border_node.fill_color,
@@ -2497,7 +2505,6 @@ impl Batcher {
                 }
             }
             SceneNode::RoundedRect(rounded_node) => {
-                // SPEC-R-022: Routes through SDF rect pipeline with shader-based corner AA
                 self.add_rounded_rect(
                     rounded_node.rect,
                     rounded_node.color,
@@ -2527,7 +2534,7 @@ impl Batcher {
                 }
             }
             SceneNode::Text(text_node) => {
-                // SPEC-EXIT-A1: Pass backgrounds for selection/caret rendering
+                // Carry the selection and caret backgrounds with the bound text.
                 self.add_bound_text(
                     text_node.position,
                     text_node.text.clone(),
@@ -2546,28 +2553,36 @@ impl Batcher {
                     self.add_admitted_image(image_node.rect, identity, image_node.uv_rect, image_node.tint, image_node.z_index)
                 }
                 ImageTextureSource::TargetBound(id) => {
+                    // Target-bound sources resolve against this surface's recorder.
                     let Some((surface, recorder)) = target.as_mut() else {
                         return;
                     };
+
                     let Some(resolved) = recorder.resolve_target_bound(id, *surface) else {
                         return;
                     };
+
                     let binding = resolved.binding();
                     self.add_image(image_node.rect, binding.texture_id(), image_node.uv_rect, image_node.tint, image_node.z_index);
+
                     if let Some(primitive) = self.primitives.get_mut(first_primitive) {
                         if binding.canonical_over_neutral() {
                             primitive.key.pipeline = PipelineId::CanonicalOverNeutral;
                         }
+
                         primitive.key.control_subtree_order = Self::subtree_order_at_z(primitive.key.z_layer, &self.control_subtree_order);
                         primitive.key.modal_band = self.modal_band;
+
+                        // Record the exact inserted primitive with its final batch key.
                         resolved.record_inserted(scale_factor, primitive);
                     }
-                    // The receipt uses the same final order as the other leaf primitives.
+
+                    // This branch applies ordering before recording. Skip the common leaf tail.
                     return;
                 }
             },
             SceneNode::Clip(clip_node) => {
-                // SPEC-R-020 Stage 3: Pass rounded corners to push_clip
+                // Scope the clip to the descendants of this node.
                 self.push_clip(clip_node.rect, clip_node.rounded);
                 for child in &clip_node.children {
                     self.flatten_node(child, mesh_cache, scale_factor, current_frame, target);
@@ -2575,15 +2590,13 @@ impl Batcher {
                 self.pop_clip();
             }
             SceneNode::Layer(layer_node) => {
-                // Layers are processed like normal groups for now
-                // Future: offscreen rendering support
+                // Visit layer children inline in the current traversal.
                 for child in &layer_node.children {
                     self.flatten_node(child, mesh_cache, scale_factor, current_frame, target);
                 }
             }
-            // SPEC-HAL-086 Stage 7: Scroll transform node
             SceneNode::Scroll(scroll_node) => {
-                // Push scroll offset, flatten children, pop offset
+                // Scope the scroll offset to the descendants of this node.
                 self.push_scroll(scroll_node.offset);
                 for child in &scroll_node.children {
                     self.flatten_node(child, mesh_cache, scale_factor, current_frame, target);
@@ -2607,9 +2620,7 @@ impl Batcher {
             SceneNode::LocalAmbientGlow(node) => self.add_local_ambient_glow(node),
             SceneNode::AnalyticSurface(node) => self.add_analytic_surface(node, scale_factor),
             SceneNode::FrostedGlass(node) => self.add_frosted_glass(node),
-            // SPEC-R-004 Stage 12/15/16/17/18 + SPEC-HAL-264: Path primitive processing
             SceneNode::Path(path_node) => {
-                // SPEC-R-004 Stage 15: Convert Color to [f32; 4]
                 let color = [path_node.color.r, path_node.color.g, path_node.color.b, path_node.color.a];
                 let (mesh, debug_contours) = match Self::resolve_path_mesh(path_node, mesh_cache, scale_factor, current_frame) {
                     Ok(geometry) => geometry,
@@ -2621,7 +2632,6 @@ impl Batcher {
 
                 let has_mesh = !mesh.vertices.is_empty() && !mesh.indices.is_empty();
                 if has_mesh {
-                    // SPEC-R-004 Stage 16: Choose fill vs stroke based on is_stroke flag
                     let scene_key = self.current_scene_key;
                     let mut path_draw = if path_node.is_stroke {
                         PathDraw::stroke(mesh.clone(), color, scene_key)
@@ -2629,21 +2639,19 @@ impl Batcher {
                         PathDraw::fill(mesh.clone(), color, scene_key)
                     };
                     path_draw.gradient = path_node.gradient.clone();
-                    // SPEC-R-004 Stage 18: Pass z_index for deterministic ordering
                     self.add_path(path_draw, path_node.z_index);
                 }
+
+                // Projected contours can provide diagnostics even when the mesh is empty.
                 if let Some(debug_mode) = path_node.debug
                     && (has_mesh || debug_contours.is_some())
                 {
                     self.emit_path_debug_overlays(&mesh, debug_mode, debug_contours.as_ref());
                 }
             }
-            // SPEC-HAL-086 Stage 8: Scrollbar overlay nodes are purely for hit-testing
-            // They have no visual representation - the actual thumb is drawn as a RoundedRect
             SceneNode::ScrollbarV(_) | SceneNode::ScrollbarH(_) => {
-                // No rendering - these are hit-test markers only
+                // These nodes serve as hit-test markers for the scrollbar.
             }
-            // SPEC-R-013-v2: Shadow pipeline
             SceneNode::Shadow(shadow_node) => {
                 self.add_shadow(
                     shadow_node.shape_rect,
@@ -2656,7 +2664,6 @@ impl Batcher {
                     shadow_node.z_index,
                 );
             }
-            // SPEC-R-012-v2: Gradient pipeline
             SceneNode::GradientRect(node) => {
                 self.add_gradient_rect(node.rect, node.radius, &node.gradient, node.z_index);
             }
@@ -2690,6 +2697,9 @@ impl Batcher {
                 );
             }
         }
+
+        // Each container visits its children separately. This tail updates only
+        // the records appended by the current leaf.
         if !is_container {
             for primitive in &mut self.primitives[first_primitive..] {
                 primitive.key.modal_band = self.modal_band;
@@ -2706,24 +2716,16 @@ impl Batcher {
         (z_index < crate::core::paint::LAYER_OVERLAY).then(|| order.clone()).flatten()
     }
 
-    /// SPEC-R-004 Stage 17: Emit debug overlay primitives for path visualization.
-    ///
-    /// This emits additional primitives (rects for vertices, lines for edges/triangles)
-    /// purely through existing CPU-side batching. No GPU code touched.
+    // Collect path diagnostics through the ordinary primitive intake.
     fn emit_path_debug_overlays(&mut self, mesh: &crate::renderer::path::PathMesh, mode: PathDebugMode, contours: Option<&FillContours>) {
         use crate::core::math::Point;
 
-        // Debug overlay color: bright magenta for visibility
         let debug_color = Color::from_srgb(1.0, 0.0, 1.0, 1.0);
-        // Use a high z-index so overlays appear on top
         let debug_z: ZIndex = u32::MAX - 1;
 
         match mode {
-            PathDebugMode::None => {
-                // No debug visualization
-            }
+            PathDebugMode::None => {}
             PathDebugMode::Vertices => {
-                // Emit small rects for each vertex
                 let marker_size = 2.0; // 2x2 logical pixels
                 let half = marker_size * 0.5;
                 for v in &mesh.vertices {
@@ -2737,7 +2739,7 @@ impl Batcher {
                         self.add_line(Point::new(ax, ay), Point::new(bx, by), 1.0, debug_color, debug_z);
                     }
                 } else {
-                    // Supplied meshes retain their vertex-sequence diagnostic.
+                    // Without projected contours, use consecutive mesh vertices.
                     for edge in mesh.vertices.windows(2) {
                         let a = Point::new(edge[0][0], edge[0][1]);
                         let b = Point::new(edge[1][0], edge[1][1]);
@@ -2746,10 +2748,9 @@ impl Batcher {
                 }
             }
             PathDebugMode::Triangles => {
-                // Emit three line segments for each triangle in the mesh
+                // Ignore partial index triples and triples with out-of-range vertices.
                 let indices = &mesh.indices;
                 let verts = &mesh.vertices;
-                // Triangles are groups of 3 indices
                 for tri in indices.chunks(3) {
                     if tri.len() == 3 {
                         let i0 = tri[0] as usize;
@@ -2761,7 +2762,6 @@ impl Batcher {
                             let p1 = Point::new(verts[i1][0], verts[i1][1]);
                             let p2 = Point::new(verts[i2][0], verts[i2][1]);
 
-                            // Three edges of the triangle
                             self.add_line(p0, p1, 1.0, debug_color, debug_z);
                             self.add_line(p1, p2, 1.0, debug_color, debug_z);
                             self.add_line(p2, p0, 1.0, debug_color, debug_z);
@@ -2772,33 +2772,20 @@ impl Batcher {
         }
     }
 
-    /// Build batches from accumulated primitives
-    ///
-    /// Algorithm (SPEC-R-002 updated):
-    /// 1. Sort primitives by (z_layer ASC, order_key ASC) for deterministic ordering
-    /// 2. Iterate sorted primitives
-    /// 3. Start a new batch when key changes
-    /// 4. Merge consecutive compatible primitives
-    ///
-    /// # SPEC-HAL-081A Visibility
-    ///
-    /// This is `pub(super)` to ensure only `DrawPlanBuilder` can drive batch building.
-    /// External code must go through the compositor → DrawPlanBuilder path.
+    // Assemble renderer-internal batches from the accumulated primitives and paths.
     pub(super) fn build_batches(&mut self) -> FrameBatches {
-        // SPEC-R-004 Stage 12: Even with no batched primitives, we may have path draws
+        // A path-only collection still produces a frame.
         if self.primitives.is_empty() && self.path_draws.is_empty() {
             return FrameBatches::new();
         }
 
-        // SPEC-R-002 Stage 3: Sort primitives by (DrawBatchKey ASC, order_key ASC)
-        // This ensures deterministic draw order regardless of scene graph traversal order.
-        // Full key comparison ensures batches appear in DrawBatchKey order (z_layer first).
-        // order_key is the tiebreaker within identical keys (preserves insertion order).
+        // Order by the full batch key. Break equal-key ties by insertion order.
         self.primitives.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| a.order_key.cmp(&b.order_key)));
 
         let mut frame = FrameBatches::new();
         let mut current_batch: Option<BatchBuilder> = None;
-        // SPEC-HAL-263: Per-pipeline offset tracking for separate vertex buffers
+
+        // Track offsets per buffer lane. Both image pipelines share their cursors.
         let mut rect_vertex_offset: u32 = 0;
         let mut rect_index_offset: u32 = 0;
         let mut image_vertex_offset: u32 = 0;
@@ -2819,11 +2806,10 @@ impl Batcher {
         let mut shape_index_offset: u32 = 0;
 
         for prim in &self.primitives {
-            // Check if we can extend the current batch
             let can_extend = current_batch.as_ref().map_or(false, |b| b.key == prim.key);
 
             if !can_extend {
-                // Finalize current batch if any
+                // Close the previous run of equal keys before starting the next one.
                 if let Some(builder) = current_batch.take() {
                     if let Some(batch) = builder.finalize(DrawBatchId(self.next_batch_id)) {
                         self.next_batch_id += 1;
@@ -2831,9 +2817,7 @@ impl Batcher {
                     }
                 }
 
-                // Start new batch with pipeline-appropriate offsets
-                // SPEC-R-001 Stage 2: Use ClipState from primitive
-                // SPEC-HAL-081A: Pass validated scene_key from compositor
+                // Start at the current lane offsets and keep the first primitive's clip.
                 let (v_start, i_start) = match prim.key.pipeline {
                     PipelineId::Image | PipelineId::CanonicalOverNeutral => (image_vertex_offset, image_index_offset),
                     PipelineId::Shadow => (shadow_vertex_offset, shadow_index_offset),
@@ -2848,10 +2832,10 @@ impl Batcher {
                 current_batch = Some(BatchBuilder::new(prim.key.clone(), prim.clip_state, v_start, i_start, self.current_scene_key));
             }
 
-            // Add primitive to current batch, advancing pipeline-appropriate offset
             if let Some(ref mut builder) = current_batch {
                 let (v_count, i_count) = primitive_vertex_index_count(&prim.data);
                 builder.add_primitive(v_count, i_count);
+
                 match prim.key.pipeline {
                     PipelineId::Image | PipelineId::CanonicalOverNeutral => {
                         image_vertex_offset += v_count;
@@ -2893,7 +2877,7 @@ impl Batcher {
             }
         }
 
-        // Finalize last batch
+        // The final run uses the current batch ID.
         if let Some(builder) = current_batch {
             if let Some(batch) = builder.finalize(DrawBatchId(self.next_batch_id)) {
                 frame.batches.push(batch);
@@ -2905,26 +2889,16 @@ impl Batcher {
         frame.total_image_vertices = image_vertex_offset;
         frame.total_image_indices = image_index_offset;
 
-        // SPEC-R-004 Stage 18: Sort path draws by canonical sort key for deterministic ordering
-        // Complete effective order, then the existing same-member path tie fields.
-        // This ensures identical output regardless of scene graph traversal or hash-map iteration order.
-        //
-        // INV-PATH-ORDER-STABILITY: sort_bias ensures presence/absence of optional primitives
-        // (caret, selection) does not change relative draw order of other PATH primitives
-        // within the same scene_key and z_index. Typical bias values:
-        // - background = 0, border = 100, scrollbar = 200, caret = 300
+        // Sort by the full path key. Identical keys retain their collection order.
         self.path_draws
             .sort_by(|a, b| PathSortKey::from_path_draw(a).cmp(&PathSortKey::from_path_draw(b)));
 
-        // INV-PATH-ORDER-STABILITY: Debug assertion to verify sort_bias ordering is respected.
-        // Within the same z_index, paths should be ordered by sort_bias, ensuring stable
-        // relative ordering regardless of which optional primitives are present.
+        // Check nondecreasing sort bias for adjacent draws of equal effective order.
         #[cfg(debug_assertions)]
         {
             for window in self.path_draws.windows(2) {
                 let a = &window[0];
                 let b = &window[1];
-                // If same z_index, sort_bias must be <= (non-decreasing)
                 if a.effective_order() == b.effective_order() {
                     debug_assert!(
                         a.sort_bias <= b.sort_bias || (a.sort_bias == b.sort_bias && a.clip_id <= b.clip_id),
@@ -2938,18 +2912,14 @@ impl Batcher {
             }
         }
 
-        // Compute overlay_start_batch_idx: first batch with z_layer >= LAYER_OVERLAY (1000).
-        // Effective order keeps the original overlay class after all main intervals.
+        // Split at the first batch at or above the overlay threshold.
         frame.overlay_start_batch_idx = frame
             .batches
             .iter()
             .position(|b| b.key.z_layer >= crate::core::paint::LAYER_OVERLAY)
             .unwrap_or(frame.batches.len());
 
-        // SPEC-R-004 Stage 12: Transfer sorted path draws to frame
         frame.paths = std::mem::take(&mut self.path_draws);
-
-        // SPEC-R-004 Stage 13: Transfer path clip rects to frame
         frame.path_clips = std::mem::take(&mut self.path_clip_rects);
 
         frame
@@ -2989,6 +2959,7 @@ impl Default for Batcher {
 }
 
 fn ellipse_path(center: Point, rx: f32, ry: f32) -> Path {
+    // Cubic control-point factor for each quarter of the ellipse.
     const K: f32 = 0.5522847498;
 
     let kx = rx * K;
@@ -3006,10 +2977,7 @@ fn ellipse_path(center: Point, rx: f32, ry: f32) -> Path {
     path
 }
 
-/// Helper for building a single batch
-///
-/// SPEC-R-001 Stage 2: Uses ClipState instead of Option<RectF>.
-/// SPEC-HAL-081A: Carries scene_key for compositor surface routing.
+// Track the clip, scene key and buffer ranges for one run of equal batch keys.
 struct BatchBuilder {
     key:          DrawBatchKey,
     clip_state:   ClipState,
@@ -3017,8 +2985,6 @@ struct BatchBuilder {
     index_start:  u32,
     vertex_count: u32,
     index_count:  u32,
-    /// SPEC-HAL-081A: Compositor surface scene_key for this batch.
-    /// Typed as SceneKey to guarantee non-zero.
     scene_key:    SceneKey,
 }
 
@@ -3041,11 +3007,11 @@ impl BatchBuilder {
     }
 
     fn finalize(self, id: DrawBatchId) -> Option<DrawBatch> {
+        // FrostedGlass markers stay in the batch stream even with no vertices.
         if self.vertex_count == 0 && self.key.pipeline != PipelineId::FrostedGlass {
             return None;
         }
 
-        // SPEC-HAL-081A: scene_key comes from compositor, passed through BatchBuilder
         Some(DrawBatch::new(
             id,
             self.key,
@@ -3057,28 +3023,23 @@ impl BatchBuilder {
     }
 }
 
-/// Calculate vertex and index count for a primitive
+// Count buffer entries for the flat payloads. Text is prepared separately.
 pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
     match data {
         PrimitiveData::FrostedGlass { .. } => (0, 0),
         PrimitiveData::LocalAmbientGlow { .. } => (4, 6),
         PrimitiveData::AnalyticSurface { .. } => (4, 6),
-        PrimitiveData::Rect { .. } => (4, 6), // Quad: 4 vertices, 2 triangles
+        PrimitiveData::Rect { .. } => (4, 6),
         PrimitiveData::BorderRect { border_width, .. } => {
-            // BorderRect renders as: 1 fill rect + 4 border rects (if border_width > 0)
-            // Each rect = 4 vertices, 6 indices
-            if *border_width > 0.0 {
-                (20, 30) // 5 rects: fill + top + bottom + left + right
-            } else {
-                (4, 6) // Just the fill rect
-            }
+            // Each positive-width border adds four quads around the fill.
+            if *border_width > 0.0 { (20, 30) } else { (4, 6) }
         }
-        PrimitiveData::RoundedRect { .. } => (4, 6), // SPEC-HAL-085: Rect pipeline with shader AA
-        PrimitiveData::Text { .. } => (0, 0),        // Text handled separately
-        PrimitiveData::Image { .. } => (4, 6),       // Same as rect
-        PrimitiveData::Circle { .. } => (4, 6),      // SPEC-R-003: one SDF quad
-        PrimitiveData::Ellipse { .. } => (4, 6),     // SPEC-R-003: one SDF quad
-        PrimitiveData::Line { .. } => (4, 6),        // SPEC-R-003: one segment quad
+        PrimitiveData::RoundedRect { .. } => (4, 6),
+        PrimitiveData::Text { .. } => (0, 0),
+        PrimitiveData::Image { .. } => (4, 6),
+        PrimitiveData::Circle { .. } => (4, 6),
+        PrimitiveData::Ellipse { .. } => (4, 6),
+        PrimitiveData::Line { .. } => (4, 6),
         PrimitiveData::Polyline { points, .. } => {
             let segment_count = points.len().saturating_sub(1) as u32;
             (segment_count * 4, segment_count * 6)
@@ -3086,14 +3047,15 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
         PrimitiveData::LuminousContour {
             points, fronts, total_length, ..
         } => {
+            // Count the regions visited by the contour geometry path.
             let segment_count = visit_luminous_contour_regions(points, *total_length, fronts, |_| {});
             (segment_count * 4, segment_count * 6)
         }
-        PrimitiveData::Shadow { .. } => (4, 6),        // One quad per shadow
-        PrimitiveData::GradientRect { .. } => (4, 6),  // One quad per gradient rect
-        PrimitiveData::ColorPickerSv { .. } => (4, 6), // SPEC-HAL-272: One quad per SV square
-        PrimitiveData::RadialGauge { .. } => (4, 6),   // SPEC-HAL-278: One quad per gauge
-        PrimitiveData::SdfRect { .. } => (4, 6),       // SPEC-R-022: One quad per SDF rect
+        PrimitiveData::Shadow { .. } => (4, 6),
+        PrimitiveData::GradientRect { .. } => (4, 6),
+        PrimitiveData::ColorPickerSv { .. } => (4, 6),
+        PrimitiveData::RadialGauge { .. } => (4, 6),
+        PrimitiveData::SdfRect { .. } => (4, 6),
     }
 }
 
