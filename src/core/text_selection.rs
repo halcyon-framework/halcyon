@@ -19,26 +19,21 @@ use crate::core::{
     text_engine::GlyphRun,
 };
 
-// =============================================================================
-// Policy
-// =============================================================================
-
-/// Controls when read-only text selection is available.
+/// Controls which forwarded pointer-down gestures can begin a selection.
 ///
-/// SPEC-HAL-315 §4.1
+/// The caller handles routing and supplies the capture and modifier flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextSelectionPolicy {
-    /// No selection. Text is purely visual. Default.
+    /// Refuses new selection gestures. This is the default policy.
     Disabled,
 
-    /// Selection available when the widget has focus or capture.
+    /// Admits forwarded gestures regardless of the supplied flags.
     Enabled,
 
-    /// Selection available only in Capture mode.
-    /// Prevents accidental selection during casual navigation.
+    /// Admits a gesture when the caller supplies `in_capture` as `true`.
     OnCapture,
 
-    /// Selection available only while a modifier key (Shift) is held.
+    /// Admits a gesture when the caller supplies `modifier_held` as `true`.
     OnModifier,
 }
 
@@ -48,30 +43,15 @@ impl Default for TextSelectionPolicy {
     }
 }
 
-// =============================================================================
-// Drag State
-// =============================================================================
-
-/// Pointer drag state for selection gestures.
-///
-/// SPEC-HAL-315 §4.3
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SelectionDrag {
-    /// No drag in progress.
     Idle,
-    /// Character-level drag (single click + drag).
     Character,
-    /// Word-level drag (double-click + drag).
-    /// Stores the anchor word boundaries so drag expansion
-    /// always includes the original double-clicked word.
+    // Preserve the original word when dragging in either direction.
     Word { anchor_start: usize, anchor_end: usize },
-    /// Line-level drag (triple-click + drag). Selects all text.
+    // Pointer motion keeps the range of a select-all gesture.
     Line,
 }
-
-// =============================================================================
-// ReadOnlyTextSelection
-// =============================================================================
 
 /// Read-only text selection state for a single text region.
 ///
@@ -83,17 +63,10 @@ enum SelectionDrag {
 ///
 /// INV-315-1: anchor and head are always UTF-8 boundaries in the stored text.
 pub struct ReadOnlyTextSelection {
-    /// Current selection range (may be empty: anchor == head).
     selection: Selection,
-
-    /// The text content this selection refers to.
-    text: String,
-
-    /// Active policy.
-    policy: TextSelectionPolicy,
-
-    /// Drag state for pointer gestures.
-    drag: SelectionDrag,
+    text:      String,
+    policy:    TextSelectionPolicy,
+    drag:      SelectionDrag,
 }
 
 impl ReadOnlyTextSelection {
@@ -133,19 +106,17 @@ impl ReadOnlyTextSelection {
         self.policy
     }
 
-    // =========================================================================
-    // Gesture Handling (called by widget from handle_event)
-    // =========================================================================
+    // Pointer gestures forwarded by the widget.
 
-    /// Pointer down. Begins selection if policy allows.
+    /// Starts a selection gesture and returns whether the policy admitted it.
     ///
-    /// `byte_offset`: hit-tested position from `hit_test_run`.
-    /// `click_count`: 1 = character, 2 = word, 3 = line/all.
-    /// `shift`: true if Shift held (extend from anchor).
-    /// `in_capture`: true if widget is in Capture mode.
-    /// `modifier_held`: true if the modifier key for OnModifier policy is held.
+    /// Rounds `byte_offset` down to a UTF-8 scalar boundary within the stored
+    /// text. One click collapses the selection there, or extends from the
+    /// current anchor when `shift` is true. Two clicks select the range from
+    /// [`find_word_boundaries`]. Other click counts select all text.
     ///
-    /// Returns true if the gesture was accepted.
+    /// `in_capture` and `modifier_held` are caller-supplied policy inputs.
+    /// A refused gesture leaves the selection and drag unchanged.
     pub fn pointer_down(&mut self, byte_offset: usize, click_count: u32, shift: bool, in_capture: bool, modifier_held: bool) -> bool {
         if !self.is_allowed(in_capture, modifier_held) {
             return false;
@@ -156,16 +127,13 @@ impl ReadOnlyTextSelection {
         match click_count {
             1 => {
                 if shift {
-                    // Extend from current anchor.
                     self.selection.extend_to(offset);
                 } else {
-                    // New selection starting point.
                     self.selection.clear(offset);
                 }
                 self.drag = SelectionDrag::Character;
             }
             2 => {
-                // Word selection.
                 let (ws, we) = find_word_boundaries(&self.text, offset);
                 self.selection.anchor = ws;
                 self.selection.head = we;
@@ -175,7 +143,6 @@ impl ReadOnlyTextSelection {
                 };
             }
             _ => {
-                // Triple-click or higher: select all.
                 self.selection.anchor = 0;
                 self.selection.head = self.text.len();
                 self.drag = SelectionDrag::Line;
@@ -185,8 +152,13 @@ impl ReadOnlyTextSelection {
         true
     }
 
-    /// Pointer move during drag. Extends selection.
-    /// `byte_offset`: current hit-tested position.
+    /// Updates the active drag using the offered byte offset rounded down
+    /// to a UTF-8 scalar boundary in the stored text.
+    ///
+    /// A character drag moves the head and keeps the anchor. A word drag
+    /// includes the original word and extends by whole class runs.
+    /// Idle and select-all states leave the range unchanged. The policy
+    /// is checked when the gesture starts.
     pub fn pointer_move(&mut self, byte_offset: usize) {
         let offset = self.text.floor_char_boundary(byte_offset);
 
@@ -196,8 +168,8 @@ impl ReadOnlyTextSelection {
                 self.selection.extend_to(offset);
             }
             SelectionDrag::Word { anchor_start, anchor_end } => {
-                // Word-level drag: always include the anchor word.
                 let (ws, we) = find_word_boundaries(&self.text, offset);
+                // Keep the original word by anchoring at its far edge.
                 if offset < anchor_start {
                     self.selection.anchor = anchor_end;
                     self.selection.head = ws;
@@ -207,7 +179,7 @@ impl ReadOnlyTextSelection {
                 }
             }
             SelectionDrag::Line => {
-                // Line-level: stay at select-all.
+                // Keep the existing select-all range.
             }
         }
     }
@@ -222,13 +194,15 @@ impl ReadOnlyTextSelection {
         self.drag != SelectionDrag::Idle
     }
 
-    /// Select all text. Typically bound to Ctrl+A.
+    /// Selects all stored text, from byte zero to the text length.
+    ///
+    /// Applies in any policy and keeps the current drag state.
     pub fn select_all(&mut self) {
         self.selection.anchor = 0;
         self.selection.head = self.text.len();
     }
 
-    /// Clear selection (collapse to empty).
+    /// Collapses the selection at byte zero and ends the drag.
     pub fn clear(&mut self) {
         self.selection.clear(0);
         self.drag = SelectionDrag::Idle;
@@ -246,9 +220,7 @@ impl ReadOnlyTextSelection {
         true
     }
 
-    // =========================================================================
-    // Query
-    // =========================================================================
+    // Selection queries.
 
     /// Whether there is a non-empty selection.
     pub fn has_selection(&self) -> bool {
@@ -267,7 +239,7 @@ impl ReadOnlyTextSelection {
         (self.selection.start(), self.selection.end())
     }
 
-    /// Get the raw Selection (for advanced use).
+    /// Borrows the logical selection with its anchor and head byte offsets.
     pub fn selection(&self) -> &Selection {
         &self.selection
     }
@@ -277,17 +249,14 @@ impl ReadOnlyTextSelection {
         &self.text
     }
 
-    /// Copy selected text to clipboard. Returns the selected string
-    /// or None if selection is empty.
+    /// Returns an owned copy of the selected text, or `None` for an empty selection.
+    ///
+    /// The caller owns any clipboard write.
     pub fn copy_to_clipboard(&self) -> Option<String> {
         if self.selection.is_empty() { None } else { Some(self.selected_text().to_string()) }
     }
 
-    // =========================================================================
-    // Policy Enforcement
-    // =========================================================================
-
-    /// Check if selection is currently allowed under the active policy.
+    // Interpret the caller's flags at pointer-down admission.
     fn is_allowed(&self, in_capture: bool, modifier_held: bool) -> bool {
         match self.policy {
             TextSelectionPolicy::Disabled => false,
@@ -298,20 +267,21 @@ impl ReadOnlyTextSelection {
     }
 }
 
-// =============================================================================
-// Hit-Test Free Functions
-// =============================================================================
+// Run-local geometry.
 
-/// Map a pixel X offset within a shaped run to a byte offset in the
-/// original text.
+/// Maps a run-local x coordinate to a source byte offset.
 ///
-/// Returns the byte offset of the character boundary nearest to `x`.
-/// If `x` is past the end of the run, returns `run.text.len()`.
+/// In the first matching cluster interval, a hit before the midpoint
+/// uses the left edge and a hit at or after it uses the right edge.
+/// Left-to-right clusters map left to source start and right to source
+/// end. Right-to-left clusters reverse that mapping. Outside the intervals,
+/// the nearest edge wins, with ties going to the last edge visited.
 ///
-/// SPEC-HAL-315 §5.1
-///
-/// Algorithm ported from Console's `byte_offset_at_x` (proven in production).
+/// For runs without clusters, uses glyph midpoints and scalar-start byte
+/// offsets. If no midpoint qualifies or its corresponding offset is
+/// unavailable, returns the source text length.
 pub fn hit_test_run(run: &GlyphRun, target_x: f32) -> usize {
+    // Resolve visual cluster edges to logical byte offsets first.
     if !run.clusters.is_empty() {
         let mut best = (f32::INFINITY, 0);
         for cluster in &run.clusters {
@@ -320,9 +290,11 @@ pub fn hit_test_run(run: &GlyphRun, target_x: f32) -> usize {
             } else {
                 (cluster.source.end, cluster.source.start)
             };
+
             if target_x >= cluster.x_start && target_x <= cluster.x_end {
                 return if target_x < (cluster.x_start + cluster.x_end) * 0.5 { leading } else { trailing };
             }
+
             for (x, offset) in [(cluster.x_start, leading), (cluster.x_end, trailing)] {
                 let distance = (target_x - x).abs();
                 if distance <= best.0 {
@@ -332,6 +304,8 @@ pub fn hit_test_run(run: &GlyphRun, target_x: f32) -> usize {
         }
         return best.1;
     }
+
+    // Legacy runs pair glyph midpoints with scalar starts by index.
     let text = &run.text;
     let char_byte_offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
     let mut x = 0.0_f32;
@@ -346,14 +320,15 @@ pub fn hit_test_run(run: &GlyphRun, target_x: f32) -> usize {
     text.len()
 }
 
-/// Map a byte offset within the original text to a pixel X offset
-/// from the run's origin.
+/// Maps a source byte offset to an x coordinate relative to the run origin.
 ///
-/// Returns 0.0 for offset 0, run.width for offset >= text.len().
+/// For cluster lookup, clamps the offset to the text length. Prefers the
+/// source-start edge of the first cluster that starts at or contains the
+/// offset, then the source-end edge of a cluster ending there. Each
+/// cluster's direction determines which visual edge to use.
 ///
-/// SPEC-HAL-315 §5.2
-///
-/// Algorithm ported from Console's `x_offset_for_byte` (proven in production).
+/// With no matching cluster, the glyph-advance fallback maps offset `0`
+/// to `0.0` and offsets at or beyond the text length to `run.width`.
 pub fn x_for_offset(run: &GlyphRun, byte_offset: usize) -> f32 {
     if !run.clusters.is_empty() {
         let offset = byte_offset.min(run.text.len());
@@ -368,6 +343,7 @@ pub fn x_for_offset(run: &GlyphRun, byte_offset: usize) -> f32 {
                 cluster.x_end
             };
         }
+
         if let Some(cluster) = run.clusters.iter().find(|cluster| cluster.source.end == offset) {
             return if cluster.direction == crate::core::text_shaper::TextDirection::LeftToRight {
                 cluster.x_end
@@ -376,13 +352,19 @@ pub fn x_for_offset(run: &GlyphRun, byte_offset: usize) -> f32 {
             };
         }
     }
+
     let text = &run.text;
+
+    // The fallback source start is the run origin.
     if byte_offset == 0 {
         return 0.0;
     }
+
+    // At or beyond the source end, use the full run advance.
     if byte_offset >= text.len() {
         return run.width;
     }
+
     let mut x = 0.0_f32;
     for (glyph_idx, (char_byte, _)) in text.char_indices().enumerate() {
         if char_byte >= byte_offset {
@@ -395,27 +377,30 @@ pub fn x_for_offset(run: &GlyphRun, byte_offset: usize) -> f32 {
     run.width
 }
 
-/// Compute highlight background spans for a selection range within a shaped run.
+/// Builds run-local highlight spans for the source byte range `start..end`.
 ///
-/// Returns a single `TextBackgroundSpan` covering the selected characters.
-/// For LTR text, this is always one contiguous span.
+/// An empty or reversed range produces no spans. Visits positive-width
+/// clusters whose source ranges overlap the selection, in run order.
+/// A cluster joins the preceding span if it starts at or before that
+/// span's end plus the bound cluster gap (zero when unbound) and `0.001`.
+/// The merged span ends at the joining cluster's right edge. Several spans
+/// may result.
 ///
-/// SPEC-HAL-315 §5.3
-///
-/// `start`/`end`: byte offsets (start <= end).
-/// `line_height`: height of the highlight rect.
-/// `y_offset`: vertical offset from the text origin (0.0 for single-line).
-/// `color`: highlight background color.
+/// Without clusters, [`x_for_offset`] supplies the endpoints for at most
+/// one positive-width span. The caller supplies the height, vertical
+/// offset, and color.
 pub fn selection_spans(run: &GlyphRun, start: usize, end: usize, line_height: f32, y_offset: f32, color: Color) -> Vec<TextBackgroundSpan> {
     if start >= end {
         return Vec::new();
     }
+
     if !run.clusters.is_empty() {
         let mut spans: Vec<TextBackgroundSpan> = Vec::new();
         for cluster in run.clusters.iter().filter(|cluster| cluster.source.start < end && start < cluster.source.end) {
             if cluster.x_end <= cluster.x_start {
                 continue;
             }
+
             if let Some(span) = spans.last_mut() {
                 let previous_end = span.x_offset + span.width;
                 if cluster.x_start <= previous_end + run.binding.as_ref().map_or(0.0, |binding| binding.cluster_gap().value()) + 0.001 {
@@ -423,6 +408,7 @@ pub fn selection_spans(run: &GlyphRun, start: usize, end: usize, line_height: f3
                     continue;
                 }
             }
+
             spans.push(TextBackgroundSpan {
                 x_offset: cluster.x_start,
                 y_offset,
@@ -433,6 +419,8 @@ pub fn selection_spans(run: &GlyphRun, start: usize, end: usize, line_height: f3
         }
         return spans;
     }
+
+    // The advance fallback describes a single interval between the endpoints.
     let x_start = x_for_offset(run, start);
     let x_end = x_for_offset(run, end);
     let width = x_end - x_start;
@@ -448,18 +436,13 @@ pub fn selection_spans(run: &GlyphRun, start: usize, end: usize, line_height: f3
     }]
 }
 
-// =============================================================================
-// Word Boundary Detection
-// =============================================================================
-
-/// Find word boundaries around a byte offset in plain text.
+/// Finds the UTF-8 byte range of a contiguous run of the same scalar class.
 ///
-/// Returns (word_start, word_end) byte offsets.
-///
-/// Three character classes: whitespace, alphanumeric/underscore, other punctuation.
-/// Scans left and right from the hit position until the class changes.
-///
-/// Algorithm ported from Console's `find_word_boundaries` (proven in production).
+/// The classes are Unicode whitespace, alphanumeric or underscore, and
+/// all other scalar values. Clamps the offset to the text length, then
+/// starts at the last scalar with a byte offset at or before it.
+/// At the end of nonempty text, selects the final class run. Empty text
+/// yields `(0, 0)`.
 pub fn find_word_boundaries(text: &str, byte_offset: usize) -> (usize, usize) {
     if text.is_empty() {
         return (0, 0);
@@ -485,6 +468,7 @@ pub fn find_word_boundaries(text: &str, byte_offset: usize) -> (usize, usize) {
 
     let hit_class = classify(chars[char_idx].1);
 
+    // Expand on each side until the class changes.
     let mut left = char_idx;
     while left > 0 && classify(chars[left - 1].1) == hit_class {
         left -= 1;
