@@ -2254,20 +2254,29 @@ impl WidgetTree {
         node_id
     }
 
-    /// Remove a node and all its children
+    /// Remove a node and its linked descendants from this tree.
     ///
-    /// SPEC-HAL-128 Stage 5 INV-WL1: Collects removed widget IDs in pending_widget_removals
-    /// for EventRouter to clean up gesture/capture state. Call drain_pending_removals()
-    /// after tree modifications to get the list and notify EventRouter.
+    /// Each removed widget's concrete mount is retired before its `on_unmount`
+    /// hook runs. The node slots become reusable. Use [`Self::drain_pending_removals`]
+    /// and [`Self::drain_pending_node_removals`] to obtain the IDs for their
+    /// respective cleanup owners.
+    ///
+    /// # Panics
+    ///
+    /// Pass a node ID from this tree. Panics on an out-of-bounds index or direct
+    /// removal of the wired content of a sealed `ScrollArea`. Owner and cache
+    /// updates may precede either panic.
     pub fn remove_node(&mut self, node_id: NodeId) {
         crate::core::app::anchored_popover::removing(self, node_id);
         self.invalidate_hit_test_grid_for(node_id);
+
         let removal_host = self
             .allocated_host(node_id)
             .and_then(|host| self.node(host))
             .and_then(|host| self.concrete_mount(host.id));
-        // HAL-154: Check the requested node before mutation. The subtree loop
-        // below retires a removed host and its content together.
+
+        // HAL-154: Wired content of a sealed ScrollArea retires with its host.
+        // Refuse a request to remove that content directly.
         if let Some(parent_id) = self.node(node_id).and_then(|node| node.parent)
             && let Some(parent) = self.node(parent_id)
             && let Some(scroll) = parent.widget.as_any().downcast_ref::<ScrollArea>()
@@ -2280,29 +2289,33 @@ impl WidgetTree {
         if let Some(parent) = self.node(node_id).and_then(|n| n.parent) {
             self.mark_layout_dirty(parent);
         }
+
+        // Find the hosts whose retained composition includes the removed order member.
         let affected_hosts: Vec<_> = self
             .control_subtree_orders
             .iter()
             .filter_map(|(&host, order)| order.members.iter().any(|&(id, _)| id == node_id).then_some(host))
             .collect();
+
         for host in affected_hosts {
             if let Some(order) = self.control_subtree_orders.get_mut(&host) {
                 order.members.retain(|&(id, _)| id != node_id);
             }
             self.invalidate_control_subtree_composition(host);
         }
+
         self.hit_test_grid = None;
+
         let mut removed_any = false;
-        // First, unlink the top-level node from its parent's child list
+
+        // Detach the subtree entry from its parent's child list before retiring its slots.
         if let Some(node) = &self.nodes[node_id.0] {
             if let Some(parent_id) = node.parent {
                 let next_sibling = node.next_sibling;
                 if let Some(parent) = &mut self.nodes[parent_id.0] {
                     if parent.first_child == Some(node_id) {
-                        // Node is first child - update parent's first_child
                         parent.first_child = next_sibling;
                     } else {
-                        // Node is in sibling chain - find and unlink
                         let mut prev_id = parent.first_child;
                         while let Some(pid) = prev_id {
                             if let Some(prev_node) = &mut self.nodes[pid.0] {
@@ -2320,7 +2333,7 @@ impl WidgetTree {
             }
         }
 
-        // Now remove the node and all its children
+        // Walk the detached subtree using the child links stored in each removed node.
         let mut to_remove = vec![node_id];
 
         while let Some(current_id) = to_remove.pop() {
@@ -2329,29 +2342,32 @@ impl WidgetTree {
             }
             self.deferred_focus_sequence.retain(|node| *node != current_id);
             self.modal_composition.remove(&current_id);
+
             if let Some(owner) = self.node(current_id).map(|node| node.id) {
                 self.host_allocations.retain(|(mount, _, _)| mount.owner() != owner);
                 self.host_hit_test_grids.remove(&owner);
             }
+
             self.retire_composite_editor(current_id);
             self.retire_control_subtree_affordances(current_id);
             self.control_subtree_orders.remove(&current_id);
-            // SPEC-HAL-131A Stage 14: Unregister from typed index
+
+            // Drop registrations while the node is still in storage.
             self.scroll_anchor_nodes.retain(|&id| id != current_id);
             self.custom_render_participant_nodes.retain(|&id| id != current_id);
             self.aligned_order_book_nodes.retain(|&id| id != current_id);
             self.menu_surface_nodes.retain(|&id| id != current_id);
-
-            // SPEC-HAL-190: Unregister authority from registry
             self.authority_registry.unregister(current_id);
 
             if self.node(current_id).is_some_and(|node| !node.widget.action_definitions().is_empty()) {
                 self.invalidate_action_provider(current_id);
             }
+
             if let Some(mut node) = self.nodes[current_id.0].take() {
                 removed_any = true;
                 node.concrete_mount.retire();
                 node.widget.on_unmount();
+
                 self.id_to_node.remove(&node.id);
                 self.availability_targets.remove(&node.id);
                 if let Some(pending) = self.pending_widget_availability.as_mut() {
@@ -2361,15 +2377,17 @@ impl WidgetTree {
                 self.remove_button_sdf_request(node.id);
                 self.remove_pending_text_handoff(node.id);
 
-                // SPEC-HAL-128 Stage 5 INV-WL1: Track removed widget for EventRouter cleanup
+                // Queue the retired widget identity for the router (HAL-128).
                 self.pending_widget_removals.push(node.id);
                 if let Some(host) = removal_host.as_ref() {
                     self.pending_removal_hosts.insert(node.id, host.clone());
                 }
+
                 self.geometry_origins.remove(&node.id);
                 self.geometry_subtree_origins.remove(&node.id);
                 self.geometry_protected_owners.remove(&node.id);
-                // SPEC-HAL-031: Track removed NodeId for signal subscription cleanup
+
+                // Queue the removed slot ID for signal subscription cleanup (HAL-031).
                 self.pending_node_removals.push(current_id);
 
                 let mut child_id = node.first_child;
@@ -2385,6 +2403,7 @@ impl WidgetTree {
                 self.free_list.push(current_id.0);
             }
         }
+
         if removed_any {
             self.structure_generation = self.structure_generation.wrapping_add(1);
         }
@@ -3039,30 +3058,32 @@ impl WidgetTree {
         }
     }
 
-    /// SPEC-HAL-018 Stage 10: Remove all children of a node, keeping the node itself.
+    /// Remove a node's child subtrees while keeping the parent.
     ///
-    /// Used by ScreenHost to clear old screen/modal subtrees before rebuilding.
-    /// Each child subtree is fully removed (including their descendants).
+    /// Snapshots the linked direct children, removes each through [`Self::remove_node`]
+    /// and clears the surviving parent's child link. A missing parent yields no children.
+    ///
+    /// # Panics
+    ///
+    /// A child removal can panic under the checks in [`Self::remove_node`], including
+    /// the sealed-content check. Earlier removals remain applied.
     pub fn clear_children(&mut self, parent_id: NodeId) {
-        // Snapshot children to avoid borrow issues during removal
+        // Capture the child list before removal changes its links.
         let children_to_remove = self.children(parent_id);
 
-        // Remove each child subtree
         for child_id in children_to_remove {
             self.remove_node(child_id);
         }
 
-        // Clear the parent's first_child pointer
         if let Some(parent) = self.node_mut(parent_id) {
             parent.first_child = None;
         }
     }
 
-    /// SPEC-HAL-128 Stage 5 INV-WL1: Drain pending widget removals.
+    /// Take the remaining pending widget IDs in queue order and clear the removal host bookkeeping.
     ///
-    /// Returns all widget IDs that were removed since the last drain.
-    /// Call this after tree modifications and pass to EventRouter::on_widgets_destroyed()
-    /// to clean up gesture/capture state for destroyed widgets.
+    /// Pass the returned IDs to `EventRouter::on_widgets_destroyed` for gesture
+    /// and capture cleanup (HAL-128).
     pub fn drain_pending_removals(&mut self) -> Vec<TreeWidgetId> {
         self.pending_removal_hosts.clear();
         std::mem::take(&mut self.pending_widget_removals)
@@ -3096,7 +3117,9 @@ impl WidgetTree {
         std::mem::take(&mut self.pending_relative_pointer_semantic_cancels)
     }
 
-    /// SPEC-HAL-031: Drain pending node removals for signal subscription cleanup.
+    /// Take the pending node IDs in queue order for the signal owner's subscription cleanup.
+    ///
+    /// These IDs identify tree-local slots that may be reused.
     pub fn drain_pending_node_removals(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.pending_node_removals)
     }
