@@ -590,56 +590,66 @@ pub struct PathMesh {
     pub bounds: RectF,
 }
 
-// ============================================================================
-// SPEC-R-004 Stage 12: PathDraw - CPU-side draw command
-// ============================================================================
-
-/// A single path draw command ready for batching.
+/// A resolved path mesh and its per-draw data for CPU-side batching.
 ///
-/// This captures a tessellated mesh along with per-instance data (color, transform,
-/// clip, stroke/fill flag). The batcher collects these and flattens them into
-/// GPU-side PathVertex/PathInstance arrays.
+/// Supply geometry in unscrolled authored logical coordinates. The batcher
+/// applies scroll and paint translation, resolves the current clip, and uses
+/// effective paint order and per-draw metadata to prepare vertex and instance data.
 ///
-/// SPEC-R-004 Stage 18: Added z_index and insertion_order for deterministic ordering.
-/// SPEC-R-004 Stage 19: Added bounds for debug visualizations and future heuristics.
-/// SPEC-HAL-081A: Added scene_key for compositor surface routing.
-/// Sort key: (z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
+/// Path geometry and scroll follow SPEC-R-004 and SPEC-PM-004. Compositor scene
+/// routing follows SPEC-HAL-081A.
 #[derive(Debug, Clone)]
 pub struct PathDraw {
-    pub(crate) modal_band:     Option<crate::core::paint::ModalPaintBand>,
+    pub(crate) modal_band: Option<crate::core::paint::ModalPaintBand>,
+
+    /// Optional shared control-subtree membership path for effective paint order.
     pub control_subtree_order: Option<std::sync::Arc<[crate::core::paint::ControlSubtreeMember]>>,
-    /// Tessellated mesh (vertices and indices).
-    pub mesh:                  PathMesh,
-    /// RGBA color [r, g, b, a] in 0..1 range.
-    pub color:                 [f32; 4],
-    pub(crate) gradient:       Option<crate::core::paint::PathGradient>,
-    /// 3x2 affine transform [m00, m01, m02, m10, m11, m12].
-    /// Applied as: x' = m00*x + m01*y + m02, y' = m10*x + m11*y + m12
-    pub transform:             [f32; 6],
-    /// Clip buffer index. For now always 0 (fullscreen clip).
-    pub clip_id:               u32,
-    /// 0 = fill, 1 = stroke.
-    pub stroke_flag:           u32,
-    /// SPEC-R-004 Stage 17: Debug visualization mode.
-    /// None = no debug overlay. Other modes emit additional primitives.
-    pub debug:                 Option<PathDebugMode>,
-    /// SPEC-R-004 Stage 18: Z-index for deterministic ordering.
-    pub z_index:               u32,
-    /// INV-PATH-ORDER-STABILITY: Sort bias for stable ordering independent of presence.
-    /// Used as secondary sort key after z_index but before other fields.
-    /// Typical values: background=0, border=100, scrollbar=200, caret=300.
-    /// This ensures caret presence/absence doesn't reorder other primitives.
-    pub sort_bias:             u32,
-    /// SPEC-R-004 Stage 18: Insertion order for stable sort tiebreaker.
-    /// Assigned by the batcher at add_path() time.
-    pub insertion_order:       u32,
-    /// SPEC-R-004 Stage 19: Axis-aligned bounding box of the mesh.
-    /// Copied from PathMesh.bounds for debug visualizations and future heuristics.
-    pub bounds:                RectF,
-    /// SPEC-HAL-081A: Compositor surface scene_key this path belongs to.
-    /// Used for surface-ordered submission (INV-COMP-P04).
-    /// Typed as SceneKey to guarantee non-zero.
-    pub scene_key:             SceneKey,
+
+    /// Resolved CPU mesh with unscrolled vertices in authored logical coordinates.
+    pub mesh: PathMesh,
+
+    /// Straight linear RGBA `[r, g, b, a]` for a solid path.
+    /// The solid fragment shader premultiplies RGB by alpha for output.
+    pub color: [f32; 4],
+
+    pub(crate) gradient: Option<crate::core::paint::PathGradient>,
+
+    /// Logical-space affine coefficients `[m00, m01, m02, m10, m11, m12]`.
+    ///
+    /// Before conversion to NDC, the shader computes `x' = m00*x + m01*y + m02`
+    /// and `y' = m10*x + m11*y + m12`. The batcher subtracts scroll and adds
+    /// paint translation through `m02` and `m12`.
+    pub transform: [f32; 6],
+
+    /// Index into the prepared path clip buffer. Zero denotes the full target.
+    /// The ordinary batcher assigns this index from the current clip state.
+    pub clip_id: u32,
+
+    /// Classification of the resolved mesh as a fill (`0`) or a stroke (`1`).
+    pub stroke_flag: u32,
+
+    /// Optional path visualization mode. `None` and `Some(PathDebugMode::None)`
+    /// both disable overlays and use sort ordinal zero.
+    pub debug: Option<PathDebugMode>,
+
+    /// Scalar Z index used with modal and control-subtree order.
+    /// The ordinary batcher assigns it when adding the draw.
+    pub z_index: u32,
+
+    /// Relative sort bias for draws with the same effective paint order and Z index.
+    /// The sort key compares it before grouping by clip index.
+    pub sort_bias: u32,
+
+    /// Sequence number assigned by the batcher for the final sort tiebreaker.
+    pub insertion_order: u32,
+
+    /// Axis-aligned mesh bounds copied at construction. The ordinary batcher
+    /// replaces them with the scroll-adjusted mesh bounds.
+    pub bounds: RectF,
+
+    /// Nonzero scene key from the compositor snapshot, used for surface routing
+    /// under SPEC-HAL-081A. The compositor owns snapshot membership.
+    pub scene_key: SceneKey,
 }
 
 impl PathDraw {
@@ -651,27 +661,22 @@ impl PathDraw {
         crate::core::paint::EffectivePaintOrder::new(self.z_index, self.control_subtree_order.clone()).with_modal_band(self.modal_band)
     }
 
-    /// Create a new PathDraw with identity transform and no clip.
+    /// Stores a resolved mesh, solid color, fill or stroke flag, and scene key.
     ///
-    /// # Field Assignment
-    ///
-    /// - `z_index` and `insertion_order` default to 0 (assigned by batcher via `add_path()`)
-    /// - `bounds` copied from mesh.bounds
-    /// - `scene_key` required at construction (typed as SceneKey, guaranteed non-zero)
-    ///
-    /// # SPEC-HAL-081A: scene_key Flow
-    ///
-    /// The scene_key MUST come from the compositor snapshot. Typed SceneKey
-    /// ensures no sentinel (0) values can be used.
+    /// Copies the mesh bounds and starts with an identity transform, clip index
+    /// zero, and no debug mode. Z index, sort bias, and insertion order start at
+    /// zero, with no control-subtree order or modal band. The caller supplies
+    /// the key from the compositor snapshot.
     pub fn new(mesh: PathMesh, color: [f32; 4], stroke_flag: u32, scene_key: SceneKey) -> Self {
         let bounds = mesh.bounds;
+
         Self {
             mesh,
             control_subtree_order: None,
             modal_band: None,
             color,
             gradient: None,
-            transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0], // identity
+            transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
             clip_id: 0,
             stroke_flag,
             debug: None,
@@ -683,51 +688,55 @@ impl PathDraw {
         }
     }
 
-    /// Create a fill PathDraw.
+    /// Wraps an already tessellated fill mesh with stroke flag `0`.
     pub fn fill(mesh: PathMesh, color: [f32; 4], scene_key: SceneKey) -> Self {
         Self::new(mesh, color, 0, scene_key)
     }
 
-    /// Create a stroke PathDraw.
+    /// Wraps an already tessellated stroke mesh with stroke flag `1`.
     pub fn stroke(mesh: PathMesh, color: [f32; 4], scene_key: SceneKey) -> Self {
         Self::new(mesh, color, 1, scene_key)
     }
 
-    /// Set the transform.
+    /// Stores the affine matrix without transforming mesh vertices or recomputing
+    /// bounds. Leave scroll translation to the batcher under SPEC-PM-004.
     pub fn with_transform(mut self, transform: [f32; 6]) -> Self {
         self.transform = transform;
         self
     }
 
-    /// Set the clip ID.
+    /// Stores a caller-supplied clip index. The ordinary batcher replaces it
+    /// with the index for its current clip state.
     pub fn with_clip_id(mut self, clip_id: u32) -> Self {
         self.clip_id = clip_id;
         self
     }
 
-    /// SPEC-R-004 Stage 17: Set the debug visualization mode.
+    /// Stores `Some(mode)` for the batcher's debug visualization.
     pub fn with_debug(mut self, mode: PathDebugMode) -> Self {
         self.debug = Some(mode);
         self
     }
 
-    /// SPEC-R-004 Stage 18: Set the z-index for deterministic ordering.
+    /// Stores a Z index. `Batcher::add_path` replaces this value with its
+    /// Z-index argument when adding the draw.
     pub fn with_z_index(mut self, z_index: u32) -> Self {
         self.z_index = z_index;
         self
     }
 
-    /// INV-PATH-ORDER-STABILITY: Set the sort bias for stable ordering.
-    /// Typical values: background=0, border=100, scrollbar=200, caret=300.
+    /// Stores the relative bias used before clip grouping within the same
+    /// effective paint order and Z index.
     pub fn with_sort_bias(mut self, sort_bias: u32) -> Self {
         self.sort_bias = sort_bias;
         self
     }
 
-    /// SPEC-R-004 Stage 20: Convert PathDraw into the GPU PathInstance.
+    /// Copies the color, affine transform, clip index, and stroke flag into a
+    /// [`PathInstance`] payload for later upload.
     ///
-    /// Only GPU-used fields are transferred (color, transform, clip_id, stroke_flag).
-    /// CPU-only fields (mesh, debug, z_index, insertion_order, bounds) are not included.
+    /// The mesh, bounds, scene key, debug selection, and ordering metadata stay
+    /// in the CPU draw record. Gradient material is prepared separately.
     pub fn to_instance(&self) -> PathInstance {
         PathInstance {
             color:       self.color,
