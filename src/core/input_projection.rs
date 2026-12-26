@@ -18,9 +18,13 @@ use crate::{core::math::RectF, utils::id::TreeWidgetId};
 /// INV-INPUT-IDENTITY-1: This ID is stable across realization and unrealization cycles.
 /// It corresponds to RowId from SPEC-HAL-131B but is generalized for input purposes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LogicalItemId(pub u64);
+pub struct LogicalItemId(
+    /// Caller-supplied numeric item identity.
+    pub u64,
+);
 
 impl LogicalItemId {
+    /// Create a logical item ID from the supplied number.
     pub const fn new(id: u64) -> Self {
         Self(id)
     }
@@ -33,13 +37,16 @@ impl LogicalItemId {
 #[derive(Debug, Clone)]
 pub struct InputProjectionEntry {
     /// Stable logical identity (INV-INPUT-IDENTITY-1)
-    pub logical_id:      LogicalItemId,
+    pub logical_id: LogicalItemId,
+
     /// Bounds in content space (before scroll transform)
-    pub content_bounds:  RectF,
+    pub content_bounds: RectF,
+
     /// If realized, the widget that represents this item
     pub realized_widget: Option<TreeWidgetId>,
+
     /// Logical index in the container (for ordered containers like List)
-    pub logical_index:   usize,
+    pub logical_index: usize,
 }
 
 /// SPEC-HAL-131C: Input projection snapshot for a virtualizing container.
@@ -49,18 +56,25 @@ pub struct InputProjectionEntry {
 #[derive(Debug, Clone, Default)]
 pub struct InputProjection {
     /// The owning container's widget ID
-    pub container_id:    Option<TreeWidgetId>,
+    pub container_id: Option<TreeWidgetId>,
+
     /// Absolute bounds of the container's viewport
     pub viewport_bounds: RectF,
+
     /// Scroll offset applied to content
-    pub scroll_offset:   (f32, f32),
-    /// All logical items (realized and unrealized)
-    entries:             Vec<InputProjectionEntry>,
-    /// Total content extent (for bounds checking)
-    pub content_extent:  (f32, f32),
+    pub scroll_offset: (f32, f32),
+
+    entries: Vec<InputProjectionEntry>,
+
+    /// Stored content width and height in logical pixels.
+    ///
+    /// The point queries use entry bounds. This extent is metadata for callers.
+    pub content_extent: (f32, f32),
 }
 
 impl InputProjection {
+    /// Create an empty projection with no container, default viewport bounds,
+    /// and zero scroll offset and content extent.
     pub fn new() -> Self {
         Self::default()
     }
@@ -86,9 +100,7 @@ impl InputProjection {
         self.entries.clear();
     }
 
-    /// Add a logical item to the projection.
-    ///
-    /// Called during layout_tree() to register all items (realized and unrealized).
+    /// Append the supplied entry as-is, preserving insertion order.
     pub fn add_entry(&mut self, entry: InputProjectionEntry) {
         self.entries.push(entry);
     }
@@ -108,19 +120,16 @@ impl InputProjection {
         self.entries.is_empty()
     }
 
-    /// Hit-test a point in viewport coordinates.
+    /// Return the first hit in reverse insertion order for a viewport-local point.
     ///
-    /// INV-INPUT-PROJECTION-1: This is the primary input query path.
-    /// INV-INPUT-PROJECTION-2: This is read-only, never mutates state.
-    ///
-    /// Returns the entry at the given point, or None if no hit.
-    /// The point is in viewport-local coordinates.
+    /// Adds the stored scroll offset to form a content-space point and checks
+    /// only the entries' content bounds. Returns `None` if no entry contains it.
     pub fn hit_test(&self, local_x: f32, local_y: f32) -> Option<&InputProjectionEntry> {
-        // Transform viewport coords to content coords
+        // Convert the viewport-local point to content space.
         let content_x = local_x + self.scroll_offset.0;
         let content_y = local_y + self.scroll_offset.1;
 
-        // Search entries in reverse order (front-to-back in paint order)
+        // Later additions take precedence when bounds overlap.
         for entry in self.entries.iter().rev() {
             if entry.content_bounds.contains_point(content_x, content_y) {
                 return Some(entry);
@@ -130,30 +139,32 @@ impl InputProjection {
         None
     }
 
-    /// Find entry by logical ID.
-    ///
-    /// INV-INPUT-IDENTITY-1: Used for focus targeting by stable identity.
+    /// Return the first entry with this logical ID in insertion order, or `None`.
     pub fn find_by_id(&self, id: LogicalItemId) -> Option<&InputProjectionEntry> {
         self.entries.iter().find(|e| e.logical_id == id)
     }
 
-    /// Find entry by logical index.
+    /// Return the first entry with this logical index in insertion order, or `None`.
     pub fn find_by_index(&self, index: usize) -> Option<&InputProjectionEntry> {
         self.entries.iter().find(|e| e.logical_index == index)
     }
 
-    /// Get the logical item at a given Y position (for vertical lists).
+    /// Find an entry using its vertical bounds and a content-space y coordinate.
     ///
-    /// Uses binary search for efficient lookup with variable heights.
+    /// Entries with `y + height <= content_y` must precede the others for the
+    /// binary search. Returns the first remaining entry if its `y <= content_y`,
+    /// or `None` if that entry is absent or fails the check.
     pub fn item_at_y(&self, content_y: f32) -> Option<&InputProjectionEntry> {
-        // Binary search for item containing content_y
+        // Skip the caller-supplied partition that ends at or before the query.
         let idx = self.entries.partition_point(|e| e.content_bounds.y + e.content_bounds.height <= content_y);
+
         if idx < self.entries.len() {
             let entry = &self.entries[idx];
             if entry.content_bounds.y <= content_y {
                 return Some(entry);
             }
         }
+
         None
     }
 }
@@ -165,17 +176,22 @@ impl InputProjection {
 #[derive(Debug, Clone)]
 pub struct ProjectedHitResult {
     /// Logical identity of the hit target (stable across realization)
-    pub logical_item_id:    Option<LogicalItemId>,
+    pub logical_item_id: Option<LogicalItemId>,
+
     /// Logical index in container (for ordered containers)
-    pub logical_index:      Option<usize>,
+    pub logical_index: Option<usize>,
+
     /// Widget ID if the item is currently realized
     pub realized_widget_id: Option<TreeWidgetId>,
+
     /// The container that owns this projection
-    pub container_id:       TreeWidgetId,
+    pub container_id: TreeWidgetId,
+
     /// Local position within the item's bounds
-    pub local_pos:          (f32, f32),
+    pub local_pos: (f32, f32),
+
     /// The item's bounds in content space
-    pub item_bounds:        RectF,
+    pub item_bounds: RectF,
 }
 
 /// SPEC-HAL-131C: Trait for widgets that provide input projection data.
