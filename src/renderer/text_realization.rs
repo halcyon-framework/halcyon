@@ -1,4 +1,8 @@
-//! SPEC-HAL-360: Compile-local text demand and surface realization evidence.
+//! Per-surface text preparation evidence from renderer Compile (SPEC-HAL-360).
+//!
+//! A [`SurfaceTextRealization`] records the outcome for a surface and a
+//! preparation frame. Execution, submission and presentation have separate
+//! evidence.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,56 +21,117 @@ use crate::{
     },
 };
 
-/// The stage/reason that prevented complete text preparation.
+/// The condition that prevented complete text preparation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextRealizationFailureReason {
+    /// Text gathering rejected the shaping inputs or lacked usable run, key
+    /// or source-cluster evidence.
     ShapingUnavailable,
+
+    /// Carries a [`TextInputError`](crate::core::text_engine::TextInputError)
+    /// from bound typography validation or source-ink realization.
     InvalidTypographyInput(crate::core::text_engine::TextInputError),
+
+    /// A glyph is missing from the shaped or source-ink representation.
+    /// Verified missing source clusters with prepared replacement markers
+    /// may yield [`TextRealizationOutcome::Degraded`].
     MissingGlyph,
+
+    /// The raster backend returned `None` for the glyph.
     RasterizationUnavailable,
+
+    /// The bitmap failed checks for matching key and format, finite metrics,
+    /// valid dimensions or matching pixel storage.
     InvalidBitmap,
+
+    /// The atlas could not admit the required padded glyph bitmap.
     AtlasCapacity,
+
+    /// A required glyph lacks a resident entry in the final atlas.
     AtlasResidency,
 }
 
-/// Bounded evidence: indices refer to this surface's frozen primitive/glyph order.
+/// A typed diagnostic localized to one surface's frozen preparation order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextRealizationFailure {
+    /// Zero-based index in the surface's flattened primitive list.
     pub primitive_index: usize,
-    pub glyph_index:     Option<usize>,
-    pub reason:          TextRealizationFailureReason,
+
+    /// Zero-based position in the primitive's shaped run. `None` indicates
+    /// a failure without a specific glyph position.
+    pub glyph_index: Option<usize>,
+
+    /// Failure category, including any associated typed error.
+    pub reason: TextRealizationFailureReason,
 }
 
-/// Preparation evidence only; it does not certify GPU execution or presentation.
+/// The text preparation result for a surface under SPEC-HAL-360.
+///
+/// The counters describe gathered demand. Output uses the renderer's
+/// separately validated compiled plan and resources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextRealizationOutcome {
+    /// The full text demand was prepared, including valid no-ink glyphs.
+    /// An empty demand can complete with zero counts.
     Complete {
-        primitive_count:    usize,
-        glyph_count:        usize,
+        /// Number of gathered text primitives.
+        primitive_count: usize,
+
+        /// Number of shaped-key occurrences, including repeated keys and
+        /// no-ink glyphs.
+        glyph_count: usize,
+
+        /// Number of occurrences whose keys were classified as no-ink during
+        /// this preparation.
         no_ink_glyph_count: usize,
     },
+
+    /// Text was prepared with replacement geometry for verified missing
+    /// source clusters. A marker stands in for the whole affected cluster.
     Degraded {
-        primitive_count:       usize,
-        glyph_count:           usize,
-        no_ink_glyph_count:    usize,
+        /// Number of gathered text primitives, including those with markers.
+        primitive_count: usize,
+
+        /// Number of shaped-key occurrences, including repeated keys,
+        /// no-ink glyphs and positions suppressed by cluster containment.
+        glyph_count: usize,
+
+        /// Number of occurrences whose keys were classified as no-ink during
+        /// this preparation.
+        no_ink_glyph_count: usize,
+
+        /// Number of distinct marked source clusters within each primitive,
+        /// summed across the gathered text primitives.
         missing_cluster_count: usize,
-        first_failure:         TextRealizationFailure,
+
+        /// The first recorded missing-glyph diagnostic for a contained cluster.
+        first_failure: TextRealizationFailure,
     },
+
+    /// Carries a failure that blocked usable text preparation for the surface,
+    /// including missing clusters whose containment could not be prepared.
     Unavailable(TextRealizationFailure),
 }
 
 impl TextRealizationOutcome {
+    /// Returns whether the outcome is [`Self::Complete`].
     pub fn is_complete(&self) -> bool {
         matches!(self, Self::Complete { .. })
     }
 
+    /// Returns whether the outcome is [`Self::Complete`] or [`Self::Degraded`].
+    ///
+    /// The renderer separately checks prepared markers for degraded text and
+    /// validates the compiled plan and its resources before output.
     pub fn is_renderable(&self) -> bool {
         matches!(self, Self::Complete { .. } | Self::Degraded { .. })
     }
 }
 
-/// Immutable evidence for one surface in one compiled plan's preparation frame.
-/// Copying this value does not extend the plan's resource lifetime.
+/// A copyable record of text preparation for one surface and frame epoch.
+///
+/// The record carries the compiled plan's outcome. The renderer retains
+/// ownership of plan validity and atlas residency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SurfaceTextRealization {
     surface_id:       SurfaceId,
@@ -76,14 +141,17 @@ pub struct SurfaceTextRealization {
 }
 
 impl SurfaceTextRealization {
+    /// Returns the surface described by this preparation record.
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Returns the frame epoch in which the compiled plan was prepared.
     pub fn frame_epoch(&self) -> FrameEpoch {
         self.frame_epoch
     }
 
+    /// Borrows the stored text preparation outcome.
     pub fn outcome(&self) -> &TextRealizationOutcome {
         &self.outcome
     }
