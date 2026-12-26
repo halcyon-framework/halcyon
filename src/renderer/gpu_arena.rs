@@ -1,79 +1,73 @@
-// ============================================================================
-// SPEC-HAL-040 Stage 2-3: Unified GpuResourceArena
-//
-// Central registry for all GPU resources. Stage 2 implements the bookkeeping
-// structure. Stage 3 adds deferred destruction scheduling (metadata only).
-// ============================================================================
+//! GPU resource metadata for renderer lifetime bookkeeping (SPEC-HAL-040).
+//!
+//! The arena records registration, reported use and scheduled record removal
+//! at caller-supplied frame epochs. Renderer resource owners hold the GPU
+//! objects and manage their lifetimes.
 
 use std::collections::HashMap;
 
 use super::FrameEpoch;
 
-/// SPEC-HAL-040: Unique identifier for a GPU resource in the arena.
+/// Opaque identifier for a record in the arena that issued it.
 ///
-/// This is a newtype wrapper around `u64`, assigned sequentially by the arena.
-/// The ID is stable for the lifetime of the resource and is never reused.
+/// Each new arena starts its ID counter at zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GpuResourceId(u64);
 
 impl GpuResourceId {
-    /// Get the raw ID value.
+    /// Returns the stored number within the issuing arena.
     #[inline]
     pub const fn value(self) -> u64 {
         self.0
     }
 }
 
-/// SPEC-HAL-040: Classification of GPU resource types.
-///
-/// Used to categorize resources for debugging, profiling, and future
-/// destruction policy decisions.
+/// Category of the GPU resource described by a registry record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GpuResourceKind {
+    /// Buffer storage for GPU data.
     Buffer,
+
+    /// A texture allocation.
     Texture,
+
+    /// A view of a texture's contents.
     TextureView,
+
+    /// Sampling and filtering configuration for texture reads.
     Sampler,
+
+    /// Resource bindings supplied to a pipeline.
     BindGroup,
+
+    /// A configured GPU pipeline.
     Pipeline,
 }
 
-/// SPEC-HAL-040: Metadata for a single GPU resource.
-///
-/// Stores lifecycle information used for resource management decisions.
-/// The arena does NOT hold actual GPU objects - only this metadata.
+/// Copyable metadata for one registered resource, with caller-reported epochs.
 #[derive(Debug, Clone, Copy)]
 pub struct GpuResourceMeta {
-    /// The type of GPU resource.
-    pub kind:            GpuResourceKind,
-    /// The frame epoch when this resource was created.
-    pub epoch_created:   FrameEpoch,
-    /// The frame epoch when this resource was last used.
+    /// Category of the registered GPU resource.
+    pub kind: GpuResourceKind,
+
+    /// Epoch supplied when the record was registered.
+    pub epoch_created: FrameEpoch,
+
+    /// Most recently recorded usage epoch, initially the registration epoch.
     pub epoch_last_used: FrameEpoch,
-    /// SPEC-HAL-040 Stage 3: Destruction scheduling.
-    /// None = not scheduled; Some(e) = eligible for removal when current_epoch >= e.
-    pub destroy_after:   Option<FrameEpoch>,
+
+    /// Removal threshold for this record. `None` leaves it unscheduled.
+    /// `Some(e)` makes it eligible for collection at a supplied epoch of
+    /// `e` or later.
+    pub destroy_after: Option<FrameEpoch>,
 }
 
-/// SPEC-HAL-040 Stage 2: Central registry for GPU resource metadata.
+/// Registry of [`GpuResourceMeta`] records keyed by arena-local IDs.
 ///
-/// This is the bookkeeping layer for GPU resource lifetimes. It does NOT
-/// hold actual GPU handles (wgpu::Buffer, wgpu::Texture, etc.) - those remain
-/// in their original locations. The arena only tracks metadata for lifetime
-/// decisions in later stages.
-///
-/// ## Stage 2 Scope
-///
-/// - Registration of new resources
-/// - Updating last-used epoch
-/// - Read-only metadata queries
-///
-/// ## Not Yet Implemented (Stage 3+)
-///
-/// - Resource destruction
-/// - Pooling
-/// - Safety rules
-/// - Integration with actual GPU object creation
+/// Registration records the resource kind and epochs. The renderer reports
+/// subsequent use and supplies the current epoch when collecting scheduled
+/// records. GPU object ownership and retirement follow the renderer's
+/// resource lifetime rules.
 pub struct GpuResourceArena {
     /// Next ID to assign (monotonically increasing).
     next_id:   u64,
@@ -82,7 +76,7 @@ pub struct GpuResourceArena {
 }
 
 impl GpuResourceArena {
-    /// Create a new, empty arena.
+    /// Creates an empty registry with the next ID set to zero.
     pub fn new() -> Self {
         Self {
             next_id:   0,
@@ -90,15 +84,10 @@ impl GpuResourceArena {
         }
     }
 
-    /// Register a new resource and return its unique ID.
+    /// Registers resource metadata and returns the next arena-local ID.
     ///
-    /// The resource is tagged with `epoch` as both its creation and last-used epoch.
-    /// Returns a unique `GpuResourceId` that can be used to reference this resource.
-    ///
-    /// ## Arguments
-    ///
-    /// * `kind` - The type of GPU resource being registered
-    /// * `epoch` - The current frame epoch (used for both created and last_used)
+    /// Stores `kind` and uses `epoch` for both creation and last use.
+    /// The new record starts with removal unscheduled.
     pub fn register(&mut self, kind: GpuResourceKind, epoch: FrameEpoch) -> GpuResourceId {
         let id = GpuResourceId(self.next_id);
         self.next_id += 1;
@@ -111,38 +100,30 @@ impl GpuResourceArena {
         };
 
         self.resources.insert(id, meta);
+
         id
     }
 
-    /// Update the last-used epoch for a resource.
+    /// Replaces the last-used epoch for a known ID.
     ///
-    /// Call this when a resource is used during rendering to track its activity.
-    /// Does nothing if the resource ID is not found (defensive behavior).
-    ///
-    /// ## Arguments
-    ///
-    /// * `id` - The resource ID to update
-    /// * `epoch` - The current frame epoch
+    /// Stores the supplied value even when it is earlier than the previous
+    /// one. A scheduled removal keeps its recorded threshold. Unknown IDs
+    /// are ignored.
     pub fn touch(&mut self, id: GpuResourceId, epoch: FrameEpoch) {
         if let Some(meta) = self.resources.get_mut(&id) {
             meta.epoch_last_used = epoch;
         }
     }
 
-    /// Get read-only metadata for a resource.
-    ///
-    /// Returns `None` if the resource ID is not found.
+    /// Borrows the current metadata for `id`, or returns `None` if absent.
     pub fn meta(&self, id: GpuResourceId) -> Option<&GpuResourceMeta> {
         self.resources.get(&id)
     }
 
-    /// SPEC-HAL-040 Stage 3: Schedule a resource for destruction.
+    /// Schedules record removal using `epoch_last_used.next()` as the threshold.
     ///
-    /// Marks the resource as eligible for removal after `epoch_last_used.next()`.
-    /// If the resource is already scheduled, this will only bring the destruction
-    /// earlier (never delay it).
-    ///
-    /// Does nothing if the resource ID is not found.
+    /// If removal is already scheduled, stores the earlier of the existing
+    /// and new thresholds. Unknown IDs are ignored.
     pub fn schedule_destroy(&mut self, id: GpuResourceId) {
         if let Some(meta) = self.resources.get_mut(&id) {
             let safe_epoch = meta.epoch_last_used.next();
@@ -159,10 +140,9 @@ impl GpuResourceArena {
         }
     }
 
-    /// SPEC-HAL-040 Stage 3: Remove metadata entries whose destruction epoch has matured.
+    /// Removes metadata scheduled at or before the supplied `current_epoch`.
     ///
-    /// A resource is removed if `destroy_after == Some(e)` and `e <= current_epoch`.
-    /// This only removes metadata - actual GPU destruction happens in Stage 4+.
+    /// Unscheduled records and records with later thresholds remain registered.
     pub fn collect_garbage(&mut self, current_epoch: FrameEpoch) {
         self.resources.retain(|_, meta| match meta.destroy_after {
             None => true,
@@ -184,6 +164,7 @@ impl GpuResourceArena {
 }
 
 impl Default for GpuResourceArena {
+    /// Creates the empty arena returned by [`GpuResourceArena::new`].
     fn default() -> Self {
         Self::new()
     }
