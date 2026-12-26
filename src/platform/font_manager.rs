@@ -269,47 +269,53 @@ impl FontStack {
     }
 }
 
-/// High-level style descriptor for font resolution (SPEC-049 §4.3).
+/// A family and style request for font resolution.
+///
+/// The request can describe a face that is unavailable on the current system.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FontDescriptor {
-    /// Font family
+    /// Family to look up.
     pub family: FontFamily,
-    /// Font weight
+
+    /// Requested weight within the family.
     pub weight: FontWeight,
-    /// Whether italic
+
+    /// Whether to request an italic face.
     pub italic: bool,
 }
 
 impl FontDescriptor {
-    /// Create a new font descriptor.
+    /// Store the supplied values unchanged, without validating them, looking up
+    /// a face, selecting a fallback or registering a font.
     pub fn new(family: FontFamily, weight: FontWeight, italic: bool) -> Self {
         Self { family, weight, italic }
     }
 }
 
-/// Font source classification (SPEC-049).
+/// Where a font came from. Recording its source performs no font discovery,
+/// loading or registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontSource {
-    /// System-installed font
+    /// A font installed on the system.
     System,
-    /// Custom/user-provided font
+
+    /// A font supplied by the application or user.
     Custom,
 }
 
-/// Unicode coverage map for fallback resolution (SPEC-049 §6.2).
+/// Unicode characters recorded as supported for font fallback.
 ///
-/// Tracks which codepoints a font supports for efficient fallback lookup.
-/// Built at font load time by inspecting the font's cmap table.
+/// [`Self::from_font_data`] scans a font face. Callers can also record
+/// characters directly with [`Self::mark_supported`], so the set can contain
+/// entries that have never been checked against a font.
 #[derive(Debug, Clone, Default)]
 pub struct CoverageMap {
-    /// Set of supported codepoints
     supported: Arc<HashSet<char>>,
-    /// Whether the map has been populated
     populated: bool,
 }
 
 impl CoverageMap {
-    /// Create an empty coverage map.
+    /// Create an empty, unpopulated map, just like `CoverageMap::default()`.
     pub fn new() -> Self {
         Self {
             supported: Arc::new(HashSet::new()),
@@ -317,30 +323,39 @@ impl CoverageMap {
         }
     }
 
-    /// Check if a codepoint is covered by this font.
+    /// Return whether the stored set contains `ch`, without consulting a font.
     pub fn covers(&self, ch: char) -> bool {
         self.supported.contains(&ch)
     }
 
-    /// Mark a codepoint as supported.
+    /// Record `ch` without checking a font. Even a duplicate sets the populated flag.
+    ///
+    /// Copy-on-write preserves the contents of any existing clones.
     pub fn mark_supported(&mut self, ch: char) {
         Arc::make_mut(&mut self.supported).insert(ch);
         self.populated = true;
     }
 
-    /// Get the number of covered codepoints.
+    /// Count the distinct characters in the stored set.
     pub fn coverage_count(&self) -> usize {
         self.supported.len()
     }
 
-    /// Check if the coverage map has been populated.
+    /// Return the flag set by a successful face parse or a call to [`Self::mark_supported`].
+    ///
+    /// A populated map can be empty or contain only a subset of a font's characters.
     pub fn is_populated(&self) -> bool {
         self.populated
     }
 
-    /// Build coverage map from font data using ttf-parser.
+    /// Build exact Unicode `cmap` coverage for face index `0` in `data` (HAL049 §15).
     ///
-    /// HAL049 §15: exact Unicode cmap coverage, shared immutably by catalog views.
+    /// Scan all Unicode subtables and keep each distinct Rust `char` for which
+    /// the face's glyph lookup returns a nonzero glyph ID.
+    ///
+    /// A parse failure returns an empty, unpopulated map. A successful parse
+    /// sets the populated flag even if the face lacks a `cmap` table or no
+    /// character qualifies.
     pub fn from_font_data(data: &[u8]) -> Self {
         let mut map = Self::new();
 
@@ -349,11 +364,14 @@ impl CoverageMap {
         };
 
         let mut supported = HashSet::new();
+
         if let Some(cmap) = face.tables().cmap {
             for subtable in cmap.subtables {
                 if !subtable.is_unicode() {
                     continue;
                 }
+
+                // A listed code point still needs a scalar value and a nonzero glyph.
                 subtable.codepoints(|codepoint| {
                     if let Some(ch) = char::from_u32(codepoint)
                         && face.glyph_index(ch).is_some_and(|glyph| glyph.0 != 0)
@@ -363,9 +381,10 @@ impl CoverageMap {
                 });
             }
         }
-        map.supported = Arc::new(supported);
 
+        map.supported = Arc::new(supported);
         map.populated = true;
+
         map
     }
 }
@@ -474,28 +493,36 @@ pub struct LoadedFontFace {
     pub coverage_map:    CoverageMap,
 }
 
-/// Lightweight resolved font face returned by FontResolver (SPEC-049 §4.4).
+/// Face metadata for matching and fallback decisions.
 ///
-/// Always derived from a LoadedFontFace. Contains the subset of fields
-/// needed for shaping and rasterization decisions.
+/// Callers can construct these fields directly. They carry no proof of font
+/// registration and retain no font bytes, shaper or platform rasterizer handle.
 #[derive(Debug, Clone)]
 pub struct ResolvedFontFace {
-    /// Stable font identifier
-    pub font_id:         u64,
-    /// Font family name
-    pub family_name:     String,
-    /// PostScript name from the font
+    /// Identifier recorded for this face.
+    pub font_id: u64,
+
+    /// Family name shared by related faces.
+    pub family_name: String,
+
+    /// PostScript name of this face.
     pub postscript_name: String,
-    /// Font weight
-    pub weight:          FontWeight,
-    /// Whether the font is italic
-    pub italic:          bool,
-    /// Unicode coverage map for fallback decisions
-    pub coverage_map:    CoverageMap,
+
+    /// Weight of this face within its family.
+    pub weight: FontWeight,
+
+    /// Whether this face is italic.
+    pub italic: bool,
+
+    /// Character coverage recorded for fallback lookups.
+    pub coverage_map: CoverageMap,
 }
 
 impl ResolvedFontFace {
-    /// Create a ResolvedFontFace from a LoadedFontFace.
+    /// Copy the ID, weight and italic flag from a [`LoadedFontFace`] and
+    /// clone both names and the coverage map.
+    ///
+    /// The two maps share their character set until either map is mutated.
     pub fn from_loaded(face: &LoadedFontFace) -> Self {
         Self {
             font_id:         face.font_id,
@@ -507,7 +534,7 @@ impl ResolvedFontFace {
         }
     }
 
-    /// Check if this face covers a codepoint.
+    /// Query only the stored [`CoverageMap`] for `ch`.
     pub fn covers(&self, ch: char) -> bool {
         self.coverage_map.covers(ch)
     }
