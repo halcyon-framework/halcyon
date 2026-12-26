@@ -185,27 +185,45 @@ impl AppLoopEvent {
 ///
 /// See `docs/MWA-AUDIT-REPORT.md` for the binding audit.
 pub struct Window {
+    /// The underlying winit handle for operations on the OS window.
     pub winit_window: WinitWindow,
+
+    /// Cached ratio of physical pixels to logical pixels for coordinate conversion.
     pub scale_factor: f32,
-    last_cursor_pos:  (f32, f32),
+
+    last_cursor_pos: (f32, f32),
     /// SPEC-HAL-161: Optional signal endpoint for cross-window communication.
     /// Pure data handle; does NOT grant authority (INV-XWIN-001).
-    signal_endpoint:  Option<SignalEndpoint>,
+    signal_endpoint: Option<SignalEndpoint>,
 }
 
 impl Window {
-    /// Create a windowed window without a signal endpoint.
+    /// Create a visible window in windowed mode with native chrome and geometry.
+    ///
+    /// `width` and `height` request the logical inner size. The platform
+    /// determines the resulting size. Uses [`Self::with_endpoint`] with
+    /// `None` for the signal address.
+    ///
+    /// # Panics
+    ///
+    /// Panics if window creation or required browser canvas setup fails.
     pub fn new(event_loop: &EventLoop<()>, title: &str, width: u32, height: u32) -> Self {
         Self::with_endpoint(event_loop, title, width, height, None)
     }
 
-    /// SPEC-HAL-161: Create a new window with an optional signal endpoint.
+    /// Create a visible window in windowed mode with native chrome and geometry.
     ///
-    /// # Arguments
+    /// `width` and `height` request the logical inner size, with a 64 by 64
+    /// logical minimum. The platform determines the resulting size. The scale
+    /// is initialized from the native window and the cursor cache starts at
+    /// `(0.0, 0.0)`.
     ///
-    /// * `endpoint` - Optional signal endpoint for cross-window communication.
-    ///   If provided, this window can receive signals addressed to this endpoint.
-    ///   The endpoint is a pure data handle (INV-XWIN-001: no authority).
+    /// Stores `endpoint` as optional signal-address data. The signal owners
+    /// handle registration and delivery.
+    ///
+    /// # Panics
+    ///
+    /// Panics if window creation or required browser canvas setup fails.
     pub fn with_endpoint(event_loop: &EventLoop<()>, title: &str, width: u32, height: u32, endpoint: Option<SignalEndpoint>) -> Self {
         Self::with_endpoint_and_fullscreen(
             event_loop,
@@ -301,28 +319,37 @@ impl Window {
         attributes
     }
 
-    /// SPEC-HAL-161: Get this window's signal endpoint, if any.
+    /// Return a copy of the stored signal address, if present.
     pub fn signal_endpoint(&self) -> Option<SignalEndpoint> {
         self.signal_endpoint
     }
 
+    /// Forward a redraw request to winit. Frame preparation and presentation
+    /// are separate operations.
     pub fn request_redraw(&self) {
         self.winit_window.request_redraw();
     }
 
+    /// Read the inner size in logical units.
+    ///
+    /// Casts the physical width and height to `f32` before dividing each by
+    /// the caller-maintained `scale_factor`.
     pub fn inner_size(&self) -> (f32, f32) {
         let size = self.winit_window.inner_size(); // PhysicalSize
         (size.width as f32 / self.scale_factor, size.height as f32 / self.scale_factor)
     }
 
+    /// Store the supplied window-local logical cursor coordinates verbatim.
     pub fn update_cursor_pos(&mut self, x: f32, y: f32) {
         self.last_cursor_pos = (x, y);
     }
 
+    /// Return the cached window-local logical cursor coordinates, initially `(0.0, 0.0)`.
     pub fn last_cursor_pos(&self) -> (f32, f32) {
         self.last_cursor_pos
     }
 
+    /// Replace the cached scale factor for subsequent coordinate conversions.
     pub fn update_scale_factor(&mut self, scale_factor: f32) {
         self.scale_factor = scale_factor;
     }
@@ -1008,7 +1035,14 @@ fn physical_key_to_char(code: WinitKeyCode) -> Option<char> {
     }
 }
 
-/// Create event loop
+/// Build a winit event loop with unit user events.
+///
+/// The Windows builder sets `with_any_thread(true)`. Other targets use
+/// winit's default builder settings.
+///
+/// # Panics
+///
+/// Panics if the event-loop build fails.
 pub fn create_event_loop() -> EventLoop<()> {
     event_loop_builder().build().unwrap()
 }
@@ -1042,7 +1076,7 @@ pub(crate) fn create_app_event_loop() -> EventLoop<AppWakeEvent> {
     builder.build().unwrap()
 }
 
-/// Set control flow for event loop
+/// Write `ControlFlow::Wait` to the supplied control-flow value.
 pub fn set_control_flow(control_flow: &mut ControlFlow) {
     *control_flow = ControlFlow::Wait;
 }
