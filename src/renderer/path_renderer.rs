@@ -1,7 +1,7 @@
-//! SPEC-R-004: PathRenderer facade
+//! Batch storage and GPU encoding for tessellated paths (SPEC-R-004).
 //!
-//! Stage 8: Owns PathPipeline + PathBatchOwned and provides a clean API
-//! for the renderer to accumulate path geometry, upload to GPU, and encode draws.
+//! [`PathRenderer`] reuses a CPU batch across frames. The batch supplies
+//! geometry for upload and commands for indexed draws.
 
 use crate::renderer::{
     RendererSurfaceError,
@@ -9,12 +9,11 @@ use crate::renderer::{
     pipelines::path_pipeline::{PathBatch, PathBatchOwned, PathGradientUniform, PathPipeline},
 };
 
-/// Facade for GPU path rendering.
+/// A path pipeline with reusable CPU batch storage and per-path draw encoding.
 ///
-/// Owns the pipeline and an owned batch, exposing a simple API for:
-/// - Accumulating path geometry into the batch
-/// - Uploading to GPU via prepare_frame
-/// - Encoding draws into a render pass
+/// Use [`Self::batch_mut`] to populate the geometry and commands.
+/// [`Self::prepare_frame`] prepares geometry buffers, and [`Self::encode_draws`]
+/// records the batch's draws into a caller-provided render pass.
 pub struct PathRenderer {
     pipeline:         PathPipeline,
     batch:            PathBatchOwned,
@@ -29,7 +28,8 @@ pub(crate) struct PathGradientUpload {
 }
 
 impl PathRenderer {
-    /// Create a new PathRenderer with a fresh pipeline and empty batch.
+    /// Creates the path pipeline for `surface_format` and starts with an empty
+    /// CPU batch.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, surface_format: wgpu::TextureFormat) -> Self {
         Self {
             pipeline:         PathPipeline::create_with_format(device, queue, surface_format),
@@ -39,17 +39,20 @@ impl PathRenderer {
         }
     }
 
-    /// Get a reference to the owned batch.
+    /// Borrows the current CPU geometry arrays and draw commands.
     pub fn batch(&self) -> &PathBatchOwned {
         &self.batch
     }
 
-    /// Get a mutable reference to the owned batch.
+    /// Borrows the CPU batch mutably to populate geometry and draw commands.
+    /// Call [`Self::prepare_frame`] to queue geometry writes after editing.
     pub fn batch_mut(&mut self) -> &mut PathBatchOwned {
         &mut self.batch
     }
 
-    /// Clear the batch for start-of-frame or reuse.
+    /// Clears the CPU batch and stored material offsets for reuse.
+    ///
+    /// Retains vector capacity and existing GPU allocations.
     pub fn clear_batch(&mut self) {
         self.batch.clear();
         self.gradient_offsets.clear();
@@ -127,7 +130,11 @@ impl PathRenderer {
         }))
     }
 
-    /// Upload batch data to GPU buffers.
+    /// Prepares the batch's vertex, index, and instance arrays for GPU drawing.
+    ///
+    /// [`PathPipeline::prepare_frame`] records the slice lengths and queues writes
+    /// when all three slices contain data. Encoding reads the draw commands
+    /// directly from the CPU batch.
     pub fn prepare_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let batch_view: PathBatch<'_> = self.batch.as_batch();
         self.pipeline.prepare_frame(device, queue, &batch_view);
@@ -142,21 +149,28 @@ impl PathRenderer {
         self.pipeline.prepare_frame_with_upload(device, &batch_view, upload);
     }
 
-    /// Encode draw commands into a render pass.
+    /// Encodes every draw command in list order with zero dynamic byte offsets.
     ///
-    /// Uses per-path draw calls to ensure correct rendering. Each path gets its own
-    /// draw call with its specific index range and instance data. This fixes the
-    /// hover bleed bug where all paths would incorrectly share all instance colors.
-    ///
-    /// # Arguments
-    /// * `pass` - The render pass to encode into
-    /// * `globals_bg` - Bind group for globals (group 0)
-    /// * `clips_bg` - Group 1 created by `PathPipeline::create_clips_bind_group`
+    /// Uses [`Self::encode_draws_filtered`] with every command selected, zero
+    /// offsets for globals and clips, and the paint slot at byte offset zero.
     pub fn encode_draws<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, globals_bg: &'a wgpu::BindGroup, clips_bg: &'a wgpu::BindGroup) {
         self.encode_draws_filtered(pass, globals_bg, clips_bg, 0, 0, |_| true);
     }
 
-    /// Encode selected draw commands into a render pass with explicit dynamic offsets.
+    /// Encodes one indexed draw for each command selected by `include`.
+    ///
+    /// The filter receives each command's original zero-based list index, in list
+    /// order. Each selected command supplies a `Uint32` index range with base
+    /// vertex zero and selects a single instance.
+    ///
+    /// `globals_offset` and `clips_offset` are dynamic byte offsets for the globals
+    /// uniform in group 0 and clip storage in group 1. Paint in group 1 always
+    /// uses byte offset zero. Use [`PathPipeline::create_clips_bind_group`] to
+    /// supply the clip and solid-paint bindings.
+    ///
+    /// An empty command list or a missing geometry buffer returns before changing
+    /// the pass. With commands and all three buffers present, the pass is set up
+    /// before the filter is called.
     pub fn encode_draws_filtered<'a, F>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -168,26 +182,27 @@ impl PathRenderer {
     ) where
         F: FnMut(usize) -> bool,
     {
-        // Skip if nothing to draw
         if self.batch.draw_commands.is_empty() {
             return;
         }
 
-        // Get buffers from pipeline
+        // Check all three geometry buffers before setting pass state. The
+        // buffers supply positions, indices, and per-instance inputs.
         let vertex_buffer = match self.pipeline.vertex_buffer() {
             Some(b) => b,
             None => return,
         };
+
         let index_buffer = match self.pipeline.index_buffer() {
             Some(b) => b,
             None => return,
         };
+
         let instance_buffer = match self.pipeline.instance_buffer() {
             Some(b) => b,
             None => return,
         };
 
-        // Set up pipeline state once
         pass.set_pipeline(self.pipeline.render_pipeline());
         pass.set_bind_group(0, globals_bg, &[globals_offset]);
         pass.set_bind_group(1, clips_bg, &[clips_offset, 0]);
@@ -195,7 +210,6 @@ impl PathRenderer {
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
         pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
 
-        // Emit one draw call per path (fixes hover bleed bug)
         for (path_idx, cmd) in self.batch.draw_commands.iter().enumerate() {
             if !include(path_idx) {
                 continue;
@@ -253,7 +267,7 @@ impl PathRenderer {
         }
     }
 
-    /// Get readonly access to the pipeline (for bind group creation).
+    /// Borrows the current path pipeline for access to its resources and layouts.
     pub fn pipeline(&self) -> &crate::renderer::pipelines::path_pipeline::PathPipeline {
         &self.pipeline
     }
