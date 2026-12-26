@@ -315,25 +315,30 @@ impl Paragraph {
     }
 }
 
-/// A shaped glyph with logical positions.
-///
-/// Wraps ShapedCluster with positions converted to logical space.
+/// One glyph in a shaped [`Run`], with offsets and advance in logical pixels.
 #[derive(Debug, Clone, Copy)]
 pub struct ShapedGlyph {
-    /// Glyph ID from the font
+    /// Glyph identifier in the font used for shaping.
     pub glyph_id: u32,
-    /// X offset from run origin in logical pixels
+
+    /// Horizontal offset supplied by the shaper, in logical pixels.
     pub x_offset: f32,
-    /// Y offset from baseline in logical pixels
+
+    /// Vertical offset supplied by the shaper, in logical pixels.
     pub y_offset: f32,
-    /// Horizontal advance in logical pixels
-    pub advance:  f32,
-    /// Original cluster index (byte offset in source text)
-    pub cluster:  u32,
+
+    /// Horizontal advance in logical pixels.
+    pub advance: f32,
+
+    /// UTF-8 byte offset of the cluster from the start of the run's source text.
+    pub cluster: u32,
 }
 
 impl ShapedGlyph {
-    /// Create from ShapedCluster, converting physical to logical coordinates.
+    /// Convert a shaped cluster using the same `scale` used for shaping.
+    ///
+    /// Copies the glyph ID and cluster offset unchanged and divides both physical
+    /// offsets and the physical advance by `scale` without validating it.
     pub fn from_cluster(cluster: &ShapedCluster, scale: f32) -> Self {
         Self {
             glyph_id: cluster.glyph_id,
@@ -345,49 +350,65 @@ impl ShapedGlyph {
     }
 }
 
-/// A shaped run of glyphs with uniform style.
+/// A paragraph range shaped with a single style.
 ///
-/// Per SPEC-048 Section 4.4.
+/// To shape the text again with the same font binding, retain the original
+/// paragraph and the owner of that binding. The run stores only the resulting
+/// glyphs, style, source range, font ID and measurements.
 #[derive(Debug, Clone)]
 pub struct Run {
-    /// Byte range into paragraph text
-    pub range:   Range<usize>,
-    /// Style for this run
-    pub style:   TextStyle,
-    /// Font identifier (from FontManager)
+    /// UTF-8 byte range in the paragraph. Add `range.start` to a glyph's
+    /// run-relative cluster offset to locate its cluster in the paragraph.
+    pub range: Range<usize>,
+
+    /// Style supplied when shaping this range.
+    pub style: TextStyle,
+
+    /// Selected face ID for catalog shaping. The legacy single-shaper path records `0`.
     pub font_id: u64,
-    /// Shaped glyphs in visual order (logical coordinates)
-    pub glyphs:  Vec<ShapedGlyph>,
-    /// Font metrics for this run (logical units)
+
+    /// Glyphs in the order produced by the shaper.
+    pub glyphs: Vec<ShapedGlyph>,
+
+    /// Font metrics in logical pixels. Catalog shaping scales the parsed face
+    /// metrics to the font size. The legacy path estimates them from that size.
     pub metrics: TextMetrics,
-    /// Total advance width in logical pixels
-    pub width:   f32,
+
+    /// Total horizontal advance of this run in logical pixels.
+    pub width: f32,
 }
 
-/// A laid-out line of text.
+/// A line of shaped text and its line box in logical pixels.
 ///
-/// Per SPEC-048 Section 4.5.
+/// Paragraph layout uses the canonical metrics in [`LayoutParams`] for the
+/// line box and baseline, even when individual runs have different metrics.
 #[derive(Debug, Clone)]
 pub struct Line {
-    /// Runs in this line (in visual order)
-    pub runs:     Vec<Run>,
-    /// Total width in logical pixels
-    pub width:    f32,
-    /// Maximum ascent among all runs
-    pub ascent:   f32,
-    /// Maximum descent among all runs
-    pub descent:  f32,
-    /// Line height (ascent + descent)
-    pub height:   f32,
-    /// Baseline offset from line top
+    /// Runs in the order supplied to line assembly.
+    pub runs: Vec<Run>,
+
+    /// Sum of the runs' horizontal advances.
+    pub width: f32,
+
+    /// Canonical distance above the baseline.
+    pub ascent: f32,
+
+    /// Canonical distance below the baseline.
+    pub descent: f32,
+
+    /// Line box height, equal to `ascent + descent`.
+    pub height: f32,
+
+    /// Baseline offset from the top of the line, equal to `ascent`.
     pub baseline: f32,
 }
 
 impl Line {
-    /// Create an empty line with given metrics.
+    /// Create a zero-width line with no runs, copying the supplied ascent and descent.
     ///
-    /// L1.INV2: Height is computed as ascent + descent, consistent with
-    /// assemble_line() which uses the same formula for lines with content.
+    /// As for a line with content, height is `ascent + descent` (L1.INV2) and
+    /// the baseline is at `ascent`. This calculation ignores `line_gap` and
+    /// `line_height` and performs no validation.
     pub fn empty(metrics: TextMetrics) -> Self {
         Self {
             runs:     Vec::new(),
@@ -419,24 +440,26 @@ impl LineWithSource {
     }
 }
 
-// ============================================================================
-// Layout Parameters
-// ============================================================================
-
-/// Parameters for paragraph layout.
+/// Wrapping width, shaping scale and shared line metrics for paragraph layout.
 #[derive(Debug, Clone)]
 pub struct LayoutParams {
-    /// Maximum width for line breaking (logical pixels)
-    pub max_width:         f32,
-    /// Device scale factor (logical to physical)
-    pub scale:             f32,
-    /// L2.INV1: Canonical font metrics for ALL line boxes (empty and non-empty).
-    /// This is the single source of truth for vertical metrics.
-    /// Line height = canonical_metrics.ascent + canonical_metrics.descent.
+    /// Width available for line wrapping in logical pixels. Defaults to positive infinity.
+    pub max_width: f32,
+
+    /// Logical-to-physical scale used for shaping. Defaults to `1.0`.
+    pub scale: f32,
+
+    /// Shared metrics for empty and non-empty line boxes (L2.INV1).
+    /// The ascent sets the baseline offset and the sum of ascent and descent
+    /// sets the height of every line.
     pub canonical_metrics: TextMetrics,
 }
 
 impl Default for LayoutParams {
+    /// Use an unbounded width and a scale of `1.0`.
+    ///
+    /// The stored defaults are `14.0` ascent, `4.0` descent, `0.0` line gap
+    /// and `18.0` line height in logical pixels. They require no font or theme lookup.
     fn default() -> Self {
         Self {
             max_width:         f32::INFINITY,
