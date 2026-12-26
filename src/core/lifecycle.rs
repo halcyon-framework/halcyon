@@ -1,24 +1,12 @@
-// SPEC-HAL-162: Window and Domain Lifecycle and Signal Teardown
-//
-// This module provides the central registry for WindowId and InteractionDomainId
-// lifecycle state. It is the single source of truth for identity validity.
-//
-// # Lifecycle States
-//
-// - Created: ID allocated, not yet exposed
-// - Alive: Eligible for signal delivery
-// - Closing: Teardown initiated, no new delivery permitted
-// - Closed: Identity invalid forever (tombstone retained)
-//
-// # Invariants
-//
-// - INV-LIFE-001: Once Closed, an ID never becomes valid again
-// - INV-LIFE-002: No signals delivered to Closing/Closed targets
-// - INV-LIFE-003: Validity checked at delivery time, not enqueue
-// - INV-LIFE-004: Dropped signals cause no side effects in release
-// - INV-LIFE-005: SignalEndpoint invalid when owner enters Closing
-// - INV-LIFE-006: No rerouting or compensation for dropped signals
-// - INV-LIFE-007: Deterministic ordering: same sequence → same drops
+//! Engine-owned window/domain lifecycle eligibility and retained tombstones (HAL-162).
+//!
+//! The registry records monotonic lifecycle state separately for window and domain IDs.
+//! Closed entries are retained so those identities cannot be registered again in the same
+//! registry (INV-LIFE-001). Closing is already ineligible for delivery (INV-LIFE-002/005).
+//! The dispatcher checks eligibility at delivery time and retains broadcast-recipient,
+//! drop, ordering and no-compensation responsibilities (INV-LIFE-003/004/006/007).
+//! These storage helpers do not perform native teardown, callbacks, signal delivery or
+//! resource cleanup; the existing attachment and interaction owners retain those operations.
 
 use crate::core::{
     event::{InteractionDomainId, WindowId},
@@ -26,40 +14,45 @@ use crate::core::{
 };
 use std::collections::HashMap;
 
-/// Lifecycle state for windows and interaction domains.
+/// Stored lifecycle state for a window or interaction-domain identity (HAL-162).
 ///
-/// State machine is one-way: Created → Alive → Closing → Closed.
-/// No backward transitions permitted (INV-LIFE-001).
+/// Transitions never move backward. The ordinary path is Created, Alive, Closing, Closed;
+/// partial admission may also move Created directly to Closing before cleanup. Constructing
+/// this enum does not transition a registry entry or release any resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LifecycleState {
-    /// ID allocated but not yet exposed for signal delivery.
+    /// The identity is registered but is not yet eligible for signal delivery.
     Created,
-    /// Eligible for signal delivery.
+
+    /// The stored state permits delivery to the explicitly addressed identity.
     Alive,
-    /// Teardown initiated; no new delivery permitted.
+
+    /// Teardown was admitted; delivery is already forbidden while existing owners finish cleanup.
     Closing,
-    /// Identity invalid forever. Tombstone entry retained.
+
+    /// Terminal invalid identity retained as a tombstone against registration reuse.
     Closed,
 }
 
 impl LifecycleState {
-    /// Returns true if this state permits signal delivery.
+    /// Returns true only for the Alive value without consulting a registry or native window.
     #[inline]
     pub fn is_alive(self) -> bool {
         matches!(self, LifecycleState::Alive)
     }
 
-    /// Returns true if this state is a terminal state.
+    /// Returns true only for Closed; Closing remains nonterminal cleanup state.
     #[inline]
     pub fn is_terminal(self) -> bool {
         matches!(self, LifecycleState::Closed)
     }
 }
 
-/// Central registry for window and domain lifecycle states.
+/// Engine-owned storage of independent window and domain lifecycle states.
 ///
-/// This is the **single source of truth** for identity validity.
-/// Owned by the engine core.
+/// The default registry is empty. Duplicate registration, including a retained Closed
+/// tombstone, is refused. These maps record eligibility; they allocate no IDs, infer no
+/// window/domain association and perform no native destruction or owner cleanup.
 #[derive(Debug, Default)]
 pub struct LifecycleRegistry {
     /// Window lifecycle states. Tombstones are retained for closed windows.
@@ -69,7 +62,7 @@ pub struct LifecycleRegistry {
 }
 
 impl LifecycleRegistry {
-    /// Create a new empty registry.
+    /// Constructs an empty registry with the same state as Default.
     pub fn new() -> Self {
         Self::default()
     }
@@ -78,21 +71,21 @@ impl LifecycleRegistry {
     // Window Registration and Teardown
     // ========================================================================
 
-    /// Register a new window in Created state.
-    ///
-    /// Returns false if the window ID was already registered (including tombstones).
-    /// INV-LIFE-001: Closed IDs are never recycled.
+    /// Records the supplied window ID in Created state without allocating or activating it.
+    /// Returns false for any existing entry, including a Closed tombstone (INV-LIFE-001).
     pub fn register_window(&mut self, id: WindowId) -> bool {
+        // INV-LIFE-001: Preserve existing registrations, including Closed tombstones.
         if self.windows.contains_key(&id) {
             return false;
         }
+
         self.windows.insert(id, LifecycleState::Created);
+
         true
     }
 
-    /// Activate a window (Created → Alive).
-    ///
-    /// Returns false if window is not in Created state.
+    /// Moves an existing Created window entry to Alive.
+    /// Returns false for an unknown ID or any other state, including an already Alive entry.
     pub fn activate_window(&mut self, id: WindowId) -> bool {
         if let Some(state) = self.windows.get_mut(&id) {
             if *state == LifecycleState::Created {
@@ -100,14 +93,15 @@ impl LifecycleRegistry {
                 return true;
             }
         }
+
         false
     }
 
-    /// Begin teardown for a window (Created or Alive → Closing).
+    /// Moves an existing Created or Alive window entry to Closing.
     ///
-    /// INV-LIFE-005: From this point, the window's SignalEndpoint is invalid.
-    /// Created also permits cleanup of a partially admitted native attachment.
-    /// Returns false if the window is neither Created nor Alive.
+    /// The identity becomes ineligible for delivery immediately (INV-LIFE-005). Created permits
+    /// cleanup of partially admitted resources. Returns false for missing, Closing or Closed
+    /// entries; this helper records the transition without executing native or callback cleanup.
     pub fn begin_window_teardown(&mut self, id: WindowId) -> bool {
         if let Some(state) = self.windows.get_mut(&id) {
             if matches!(*state, LifecycleState::Created | LifecycleState::Alive) {
@@ -115,14 +109,13 @@ impl LifecycleRegistry {
                 return true;
             }
         }
+
         false
     }
 
-    /// Finalize teardown for a window (Closing → Closed).
-    ///
-    /// INV-LIFE-001: After this, the ID is permanently invalid.
-    /// The tombstone entry is retained to prevent ID reuse.
-    /// Returns false if window is not in Closing state.
+    /// Moves an existing Closing window entry to Closed while retaining its tombstone.
+    /// The caller completes the required owner/resource cleanup before finalization. Returns
+    /// false for a missing ID or any state other than Closing; no resource is released here.
     pub fn finalize_window_teardown(&mut self, id: WindowId) -> bool {
         if let Some(state) = self.windows.get_mut(&id) {
             if *state == LifecycleState::Closing {
@@ -130,18 +123,18 @@ impl LifecycleRegistry {
                 return true;
             }
         }
+
         false
     }
 
-    /// Check if a window is alive (eligible for signal delivery).
-    ///
-    /// INV-LIFE-002: Only Alive windows can receive signals.
+    /// Returns true only when the supplied window ID is registered in Alive state.
+    /// Missing, Created, Closing and Closed entries return false (INV-LIFE-002).
     #[inline]
     pub fn is_window_alive(&self, id: WindowId) -> bool {
         self.windows.get(&id).map_or(false, |s| s.is_alive())
     }
 
-    /// Get the current state of a window.
+    /// Copies the stored window state, or returns `None` when the ID was never registered here.
     pub fn window_state(&self, id: WindowId) -> Option<LifecycleState> {
         self.windows.get(&id).copied()
     }
@@ -150,18 +143,21 @@ impl LifecycleRegistry {
     // Domain Registration and Teardown
     // ========================================================================
 
-    /// Register a new domain in Created state.
-    ///
-    /// Returns false if the domain ID was already registered (including tombstones).
+    /// Records the supplied interaction-domain ID in Created state without allocating or activating it.
+    /// Returns false for any existing entry, including a Closed tombstone. Window state is unchanged.
     pub fn register_domain(&mut self, id: InteractionDomainId) -> bool {
+        // INV-LIFE-001: Preserve existing registrations, including Closed tombstones.
         if self.domains.contains_key(&id) {
             return false;
         }
+
         self.domains.insert(id, LifecycleState::Created);
+
         true
     }
 
-    /// Activate a domain (Created → Alive).
+    /// Moves an existing Created domain entry to Alive.
+    /// Returns false for a missing ID or any other state; no corresponding window is activated.
     pub fn activate_domain(&mut self, id: InteractionDomainId) -> bool {
         if let Some(state) = self.domains.get_mut(&id) {
             if *state == LifecycleState::Created {
@@ -169,10 +165,13 @@ impl LifecycleRegistry {
                 return true;
             }
         }
+
         false
     }
 
-    /// Begin teardown for a domain (Created or Alive → Closing).
+    /// Moves an existing Created or Alive domain entry to Closing, stopping its delivery eligibility.
+    /// Returns false for missing, Closing or Closed entries. Window validity is independent;
+    /// the caller retains the complete interaction and attachment cleanup protocol.
     pub fn begin_domain_teardown(&mut self, id: InteractionDomainId) -> bool {
         if let Some(state) = self.domains.get_mut(&id) {
             if matches!(*state, LifecycleState::Created | LifecycleState::Alive) {
@@ -180,10 +179,13 @@ impl LifecycleRegistry {
                 return true;
             }
         }
+
         false
     }
 
-    /// Finalize teardown for a domain (Closing → Closed).
+    /// Moves an existing Closing domain entry to Closed while retaining its tombstone.
+    /// The caller finishes required owner cleanup first. Returns false for a missing ID or any
+    /// other state; this operation neither finalizes a window nor destroys domain resources.
     pub fn finalize_domain_teardown(&mut self, id: InteractionDomainId) -> bool {
         if let Some(state) = self.domains.get_mut(&id) {
             if *state == LifecycleState::Closing {
@@ -191,16 +193,17 @@ impl LifecycleRegistry {
                 return true;
             }
         }
+
         false
     }
 
-    /// Check if a domain is alive.
+    /// Returns true only when the supplied domain ID is registered in Alive state.
     #[inline]
     pub fn is_domain_alive(&self, id: InteractionDomainId) -> bool {
         self.domains.get(&id).map_or(false, |s| s.is_alive())
     }
 
-    /// Get the current state of a domain.
+    /// Copies the stored domain state, or returns `None` when the ID was never registered here.
     pub fn domain_state(&self, id: InteractionDomainId) -> Option<LifecycleState> {
         self.domains.get(&id).copied()
     }
@@ -209,10 +212,12 @@ impl LifecycleRegistry {
     // Signal Target Validation (INV-LIFE-003)
     // ========================================================================
 
-    /// Check if a signal target is alive (eligible for delivery).
+    /// Checks the current state for an explicitly addressed Window or Domain target.
     ///
-    /// INV-LIFE-002: Returns true only for Alive targets.
-    /// INV-LIFE-003: This is called at delivery time, not enqueue time.
+    /// Both broadcast target variants return true as dispatch markers, including when there
+    /// are no alive recipients. The delivery owner checks recipients separately; this helper
+    /// does not enumerate, deliver, reroute or prove that a broadcast has a destination.
+    /// The existing dispatcher calls it at delivery time (INV-LIFE-003).
     pub fn is_target_alive(&self, target: &SignalTarget) -> bool {
         match target {
             SignalTarget::Window(id) => self.is_window_alive(*id),
@@ -222,12 +227,16 @@ impl LifecycleRegistry {
         }
     }
 
-    /// Get all alive windows for broadcast delivery.
+    /// Iterates the currently Alive window IDs while borrowing this registry.
+    /// Closing and Closed entries are excluded. Hash-map iteration order is unspecified;
+    /// this query performs no delivery or window/domain association.
     pub fn alive_windows(&self) -> impl Iterator<Item = WindowId> + '_ {
         self.windows.iter().filter(|(_, state)| state.is_alive()).map(|(id, _)| *id)
     }
 
-    /// Get all alive domains for broadcast delivery.
+    /// Iterates the currently Alive domain IDs while borrowing this registry.
+    /// Closing and Closed entries are excluded. Hash-map iteration order is unspecified;
+    /// this query performs no delivery.
     pub fn alive_domains(&self) -> impl Iterator<Item = InteractionDomainId> + '_ {
         self.domains.iter().filter(|(_, state)| state.is_alive()).map(|(id, _)| *id)
     }
