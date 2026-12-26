@@ -1,44 +1,63 @@
 use crate::core::math::{RectF, Size};
 
-/// Integer target extent in physical pixels.
+/// Integer target dimensions in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PhysicalExtent {
-    pub width:  u32,
+    /// Width in physical pixels.
+    pub width: u32,
+
+    /// Height in physical pixels.
     pub height: u32,
 }
 
 impl PhysicalExtent {
+    /// Stores `width` and `height` as supplied, including zero.
     pub const fn new(width: u32, height: u32) -> Self {
         Self { width, height }
     }
 
+    /// Returns `true` when either dimension is zero.
     pub const fn is_empty(self) -> bool {
         self.width == 0 || self.height == 0
     }
 }
 
-/// Half-open target-pixel rectangle.
+/// A half-open rectangle in physical target pixels.
+///
+/// The origin marks the left and top edges. The right and bottom edges are
+/// excluded from coverage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PhysicalRect {
-    pub x:      u32,
-    pub y:      u32,
-    pub width:  u32,
+    /// Horizontal origin index in target pixels.
+    pub x: u32,
+
+    /// Vertical origin index in target pixels.
+    pub y: u32,
+
+    /// Width in physical pixels.
+    pub width: u32,
+
+    /// Height in physical pixels.
     pub height: u32,
 }
 
 impl PhysicalRect {
+    /// Stores the supplied pixel origin and dimensions unchanged.
     pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
         Self { x, y, width, height }
     }
 
+    /// Returns the stored `(width, height)` pair in physical pixels.
     pub const fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
+    /// Returns the stored dimensions as a [`PhysicalExtent`].
     pub const fn extent(self) -> PhysicalExtent {
         PhysicalExtent::new(self.width, self.height)
     }
 
+    /// Returns `true` when either dimension is zero.
     pub const fn is_empty(&self) -> bool {
         self.width == 0 || self.height == 0
     }
