@@ -34,10 +34,12 @@ pub const RESIZE_IMMEDIATE_THRESHOLD_PX: u32 = 8;
 #[derive(Debug, Clone, Copy)]
 pub struct SurfaceResizeState {
     /// Pending size waiting to be applied (physical pixels).
-    pub pending_size:       Option<(u32, u32)>,
-    /// Last successfully applied size (physical pixels).
-    pub last_applied_size:  (u32, u32),
-    /// Whether resize is currently in progress (between first Resized and apply).
+    pub pending_size: Option<(u32, u32)>,
+
+    /// Comparison baseline in physical pixels, set at creation or when marking a size applied.
+    pub last_applied_size: (u32, u32),
+
+    /// Bookkeeping flag set by `record_pending` and cleared by `mark_applied`.
     pub resize_in_progress: bool,
 }
 
@@ -51,14 +53,15 @@ impl SurfaceResizeState {
         }
     }
 
-    /// Record a pending resize. Does NOT apply immediately.
+    /// Replace the pending size in physical pixels and set the in-progress flag,
+    /// even if the size matches the baseline.
     ///
-    /// Returns `true` if immediate apply is recommended (threshold exceeded).
+    /// Returns `true` to recommend immediate reconfiguration when the computed
+    /// delta exceeds [`RESIZE_IMMEDIATE_THRESHOLD_PX`] on either axis.
     pub fn record_pending(&mut self, new_size: (u32, u32)) -> bool {
         self.pending_size = Some(new_size);
         self.resize_in_progress = true;
 
-        // Check if threshold exceeded for immediate apply
         let (last_w, last_h) = self.last_applied_size;
         let (new_w, new_h) = new_size;
         let delta_w = (new_w as i32 - last_w as i32).unsigned_abs();
@@ -75,11 +78,14 @@ impl SurfaceResizeState {
         }
     }
 
-    /// Mark resize as applied. Call after successful reconfiguration.
+    /// Promote any pending size to the comparison baseline and clear the in-progress flag.
+    ///
+    /// This updates bookkeeping only. The flag is cleared even with no pending size.
     pub fn mark_applied(&mut self) {
         if let Some(size) = self.pending_size.take() {
             self.last_applied_size = size;
         }
+
         self.resize_in_progress = false;
     }
 
@@ -109,7 +115,9 @@ impl ResizeSettlingManager {
         Self { surfaces: HashMap::new() }
     }
 
-    /// Register a surface with its initial size.
+    /// Register a surface with the supplied baseline size in physical pixels.
+    ///
+    /// Re-registering an ID replaces its state with no pending size and a clear flag.
     pub fn register(&mut self, surface_id: SurfaceId, initial_size: (u32, u32)) {
         self.surfaces.insert(surface_id, SurfaceResizeState::new(initial_size));
     }
@@ -119,29 +127,32 @@ impl ResizeSettlingManager {
         self.surfaces.remove(&surface_id);
     }
 
-    /// Record a pending resize for a surface.
+    /// Record the latest size in physical pixels and return the immediate-apply recommendation.
     ///
-    /// Returns `true` if immediate apply is recommended (threshold exceeded).
+    /// For an unregistered ID, returns `true` without storing a size or registering it.
     pub fn record_pending(&mut self, surface_id: SurfaceId, new_size: (u32, u32)) -> bool {
         if let Some(state) = self.surfaces.get_mut(&surface_id) {
             state.record_pending(new_size)
         } else {
-            // Surface not registered — apply immediately (fallback)
             true
         }
     }
 
-    /// Check if a surface needs resize applied.
+    /// Return whether the surface has a pending size different from its baseline.
+    ///
+    /// Returns `false` for an unregistered ID.
     pub fn needs_apply(&self, surface_id: SurfaceId) -> bool {
         self.surfaces.get(&surface_id).map_or(false, |s| s.needs_apply())
     }
 
-    /// Get pending size for a surface.
+    /// Return the pending size in physical pixels, or `None` if absent or unregistered.
     pub fn pending(&self, surface_id: SurfaceId) -> Option<(u32, u32)> {
         self.surfaces.get(&surface_id).and_then(|s| s.pending())
     }
 
-    /// Mark resize as applied for a surface.
+    /// Promote any pending size to the surface's baseline and clear its in-progress flag.
+    ///
+    /// An unregistered ID has no state to update.
     pub fn mark_applied(&mut self, surface_id: SurfaceId) {
         if let Some(state) = self.surfaces.get_mut(&surface_id) {
             state.mark_applied();
@@ -153,27 +164,32 @@ impl ResizeSettlingManager {
         self.surfaces.values().any(|s| s.in_progress())
     }
 
-    /// Check if a specific surface has resize in progress.
+    /// Return the surface's in-progress flag, or `false` for an unregistered ID.
     pub fn in_progress(&self, surface_id: SurfaceId) -> bool {
         self.surfaces.get(&surface_id).map_or(false, |s| s.in_progress())
     }
 
-    /// Get all surfaces currently in resize-active state.
+    /// Collect the IDs with their in-progress flag set, in unspecified order.
     pub fn surfaces_in_progress(&self) -> Vec<SurfaceId> {
         self.surfaces.iter().filter(|(_, state)| state.in_progress()).map(|(id, _)| *id).collect()
     }
 
-    /// Get all surfaces that need resize applied.
+    /// Collect the IDs with pending sizes that differ from their baselines, in unspecified order.
     pub fn surfaces_needing_apply(&self) -> Vec<SurfaceId> {
         self.surfaces.iter().filter(|(_, state)| state.needs_apply()).map(|(id, _)| *id).collect()
     }
 
-    /// Apply all pending resizes. Returns list of (surface_id, new_size) that were applied.
+    /// Collect `(surface_id, size)` pairs for pending sizes that differ from their baselines.
     ///
-    /// Call this from `AboutToWait` or similar settling point.
-    /// The caller is responsible for actually calling resize_render_target and set_surface_bounds.
+    /// Each collected size becomes the surface's baseline, clearing its pending size
+    /// and in-progress flag before this call returns. The caller performs the actual
+    /// reconfiguration separately.
+    ///
+    /// Pending sizes that match their baselines stay pending and keep their flags.
+    /// Returned sizes are in physical pixels, and their order is unspecified.
     pub fn drain_pending(&mut self) -> Vec<(SurfaceId, (u32, u32))> {
         let mut applied = Vec::new();
+
         for (id, state) in self.surfaces.iter_mut() {
             if state.needs_apply() {
                 if let Some(size) = state.pending_size {
@@ -182,6 +198,7 @@ impl ResizeSettlingManager {
                 }
             }
         }
+
         applied
     }
 }
