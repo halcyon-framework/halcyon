@@ -9,23 +9,26 @@ use crate::core::event::{Event, KeyCode, KeyEvent};
 // SPEC-HAL-109 Stage F: Single-line vs Multi-line Editing Policy
 // ============================================================================
 
-/// Policy governing single-line vs multi-line editing behavior.
+/// Flags for single-line and multi-line editing.
 ///
-/// This struct captures all legitimate behavioral differences between
-/// TextField and TextArea. INV-F.P1 requires all such differences to
-/// consult this policy explicitly.
+/// Widgets consult these flags for the editing differences covered by
+/// INV-F.P1. The default uses the `multi_line` preset.
 #[derive(Debug, Clone, Copy)]
 pub struct TextEditingPolicy {
     /// True for single-line widgets (TextField), false for multi-line (TextArea).
-    pub single_line:               bool,
+    pub single_line: bool,
+
     /// Whether Enter key inserts a newline. False for TextField.
-    pub allow_newline:             bool,
+    pub allow_newline: bool,
+
     /// Whether pasted newlines are normalized to spaces. True for TextField.
-    pub normalize_paste_newlines:  bool,
+    pub normalize_paste_newlines: bool,
+
     /// Whether Up/Down arrow navigation is enabled. False for TextField.
     pub allow_vertical_navigation: bool,
+
     /// Whether scroll wheel events are handled. False for TextField.
-    pub allow_vertical_scroll:     bool,
+    pub allow_vertical_scroll: bool,
 }
 
 impl TextEditingPolicy {
@@ -58,13 +61,16 @@ impl Default for TextEditingPolicy {
     }
 }
 
-/// Policy configuration for text editing widgets.
+/// Flags for admitting editing operations under SPEC-HAL-108.
 ///
-/// This mirrors the conceptual TextEditPolicy from SPEC-HAL-108.
-/// Widgets may construct this from their config fields.
+/// The default sets both flags to `false`. Widgets supply their enabled and
+/// read-only state when evaluating an event.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TextEditPolicy {
-    pub enabled:   bool,
+    /// The policy returns `DenyBubble` when this flag is false.
+    pub enabled: bool,
+
+    /// Whether to return `DenyConsume` for classified mutations on an enabled widget.
     pub read_only: bool,
 }
 
@@ -73,34 +79,37 @@ pub struct TextEditPolicy {
 pub enum PolicyDecision {
     /// Event is allowed; widget continues normal routing.
     Allow,
+
     /// Event is denied; widget returns true (consumed, no mutation).
     DenyConsume,
+
     /// Event is denied; widget returns false (bubble, no interaction).
     DenyBubble,
 }
 
-/// Evaluate policy against an event.
+/// Decide whether the widget may handle an event under its editing policy.
 ///
-/// Decision rules (SPEC-HAL-108 §13):
-/// 1. enabled == false → DenyBubble
-/// 2. enabled == true AND read_only == true AND event is mutation → DenyConsume
-/// 3. Otherwise → Allow
+/// Disabled widgets receive `DenyBubble` before the event is classified.
+/// Enabled read-only widgets receive `DenyConsume` for classified mutations.
+/// Other events receive `Allow`.
+///
+/// The caller applies the decision before clipboard, caret, composition,
+/// snapshot, history, or document changes.
 pub fn decide_text_edit_policy(policy: &TextEditPolicy, event: &Event) -> PolicyDecision {
     decide_text_edit_operation(policy, || is_mutation_event(event))
 }
 
 pub(crate) fn decide_text_edit_operation(policy: &TextEditPolicy, mutates_document: impl FnOnce() -> bool) -> PolicyDecision {
-    // Rule 1: Disabled widget denies all interaction
+    // Resolve disabled input before evaluating the mutation classifier.
     if !policy.enabled {
         return PolicyDecision::DenyBubble;
     }
 
-    // Rule 2: Read-only widget denies mutations but consumes them
+    // Read-only input consumes document mutations without applying them.
     if policy.read_only && mutates_document() {
         return PolicyDecision::DenyConsume;
     }
 
-    // Rule 3: Otherwise allow
     PolicyDecision::Allow
 }
 
@@ -133,7 +142,7 @@ fn is_mutating_shortcut(text: &str) -> bool {
     ["x", "v", "z", "y"].iter().any(|key| text.eq_ignore_ascii_case(key))
 }
 
-/// Classify edits before clipboard, history, composition or caret side effects.
+// Classify document mutations for the read-only admission gate.
 fn is_mutation_event(event: &Event) -> bool {
     match event {
         Event::Key(KeyEvent {

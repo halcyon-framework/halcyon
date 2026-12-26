@@ -1,22 +1,22 @@
 // SPEC-HAL-109 Stage F: Shared editing logic for TextField and TextArea
 //
 // ============================================================================
-// DELEGATE CONTRACT (non-negotiable)
+// DELEGATE CONTRACT
 // ============================================================================
 //
-// Delegate functions:
-//   - NEVER touch policy (TextEditingPolicy decisions belong to widgets)
-//   - NEVER resume/suspend undo history (except handle_ime_preedit/cancel which
-//     are the canonical IME state machine transitions)
-//   - NEVER capture snapshots (widget captures before, delegate mutates)
-//   - NEVER invalidate layout (widget calls cx.invalidate_layout())
-//   - ONLY mutate what is explicitly passed in
+// Snapshot capture and history recording are explicit helpers. The IME
+// preedit helper captures a baseline and suspends recording when it creates
+// that snapshot. IME cancellation and undo/redo resume recording.
 //
-// INV-F.D1: All state passed explicitly (no hidden state, no &mut self)
-// INV-F.D2: Delegates consume policy values, never decide behavior
-// INV-F.D3: Call graph must remain structurally identical in both widgets
+// Widgets admit edits and own clipboard access, revision tracking, and
+// layout invalidation. Undo and redo set the supplied layout-dirty flag
+// when they restore a snapshot.
 //
-// Violation of this contract = immediate revert.
+// INV-F.D1 requires all delegate state to be passed explicitly.
+// INV-F.D2 leaves policy decisions with the widget.
+// INV-F.D3 requires TextField and TextArea to share the delegate call
+// structure.
+//
 // ============================================================================
 //
 // ============================================================================
@@ -79,34 +79,29 @@ use crate::core::{
 // Debug Assertions (zero cost in release)
 // ============================================================================
 
-/// Assert cursor position is valid for document length.
 #[inline]
 fn debug_assert_cursor_in_bounds(cursor: &TextCursor, doc_len: usize) {
     debug_assert!(cursor.pos <= doc_len, "cursor.pos ({}) must be <= doc_len ({})", cursor.pos, doc_len);
 }
 
-/// Assert selection bounds are valid for document length.
 #[inline]
 fn debug_assert_selection_in_bounds(selection: &Selection, doc_len: usize) {
     debug_assert!(selection.anchor <= doc_len, "selection.anchor ({}) must be <= doc_len ({})", selection.anchor, doc_len);
     debug_assert!(selection.head <= doc_len, "selection.head ({}) must be <= doc_len ({})", selection.head, doc_len);
 }
 
-/// Assert cursor position lies on a cluster boundary.
 #[inline]
 fn debug_assert_cursor_on_boundary(cursor: &TextCursor, boundaries: &[ClusterBoundary]) {
     if boundaries.is_empty() {
-        // Empty document: cursor must be at 0
         debug_assert!(cursor.pos == 0, "cursor.pos must be 0 for empty boundaries");
         return;
     }
-    // Cursor can be at byte_start of any boundary, or at byte_end of the last boundary (end of doc)
+
+    // A nonempty boundary list admits cluster starts and the final cluster's end.
     let on_boundary = boundaries.iter().any(|b| b.byte_start == cursor.pos) || cursor.pos == boundaries.last().map(|b| b.byte_end).unwrap_or(0);
     debug_assert!(on_boundary, "cursor.pos ({}) must be on a cluster boundary", cursor.pos);
 }
 
-/// Assert cursor and selection are coherent after mutation.
-/// After editing operations, cursor.pos should equal selection.head.
 #[inline]
 fn debug_assert_cursor_selection_coherent(cursor: &TextCursor, selection: &Selection) {
     debug_assert!(cursor.pos == selection.head, "cursor.pos ({}) must equal selection.head ({}) after mutation", cursor.pos, selection.head);
@@ -116,11 +111,15 @@ fn debug_assert_cursor_selection_coherent(cursor: &TextCursor, selection: &Selec
 // Caret Blink
 // ============================================================================
 
-/// Update caret blink state based on elapsed time.
+/// Toggle a focused caret once when the supplied blink interval is reached.
+///
+/// Uses saturating elapsed time and stores `now_ms` on a toggle under the
+/// existing paint-mutation guard. The caller supplies focus, time and interval.
 pub fn update_caret_blink(focused: bool, last_blink_ms: &Cell<u64>, caret_visible: &Cell<bool>, now_ms: u64, blink_interval_ms: u64) {
     if !focused {
         return;
     }
+
     let last_ms = last_blink_ms.get();
     if now_ms.saturating_sub(last_ms) >= blink_interval_ms {
         // SPEC-HAL-146: Open paint-mutation allow window for caret blink updates
@@ -131,7 +130,7 @@ pub fn update_caret_blink(focused: bool, last_blink_ms: &Cell<u64>, caret_visibl
     }
 }
 
-/// Reset caret to visible state.
+/// Make the caret visible and store `now_ms` as its last blink time.
 pub fn reset_caret_blink(last_blink_ms: &Cell<u64>, caret_visible: &Cell<bool>, now_ms: u64) {
     caret_visible.set(true);
     last_blink_ms.set(now_ms);
@@ -141,13 +140,16 @@ pub fn reset_caret_blink(last_blink_ms: &Cell<u64>, caret_visible: &Cell<bool>, 
 // Undo/Redo Pipeline
 // ============================================================================
 
-/// Capture current editing state as a snapshot.
+/// Clone the supplied text and capture the cursor and selection byte offsets.
 pub fn capture_snapshot(text: &str, cursor: &TextCursor, selection: &Selection) -> EditSnapshot {
     EditSnapshot::capture(text, cursor, selection)
 }
 
-/// Record an edit in undo history.
-/// Call AFTER the mutation is complete, passing the before snapshot.
+/// Capture the post-edit state and record it with the supplied before snapshot,
+/// edit kind and timestamp.
+///
+/// Call after the edit. The after snapshot is captured even when history
+/// recording is suspended.
 pub fn record_edit(
     undo_history: &mut UndoHistory,
     text: &str,
@@ -161,9 +163,12 @@ pub fn record_edit(
     undo_history.record(before, after, kind, timestamp_ms);
 }
 
-/// Perform undo operation.
-/// Returns true if undo was performed.
-/// Caller must call mark_modified(), invalidate_layout(), reset_caret_blink().
+/// Restore the before snapshot from the latest undo transaction.
+///
+/// Discards the saved IME snapshot and resumes history recording before
+/// checking for undo. Returns `false` if the stack is empty. On restoration,
+/// sets `layout_dirty` and returns `true`. The caller handles revision
+/// tracking, layout invalidation and blink reset.
 pub fn perform_undo(
     ime_snapshot: &mut Option<EditSnapshot>,
     undo_history: &mut UndoHistory,
@@ -172,7 +177,7 @@ pub fn perform_undo(
     selection: &mut Selection,
     layout_dirty: &Cell<bool>,
 ) -> bool {
-    // Clear IME composition
+    // Discard the saved baseline and resume recording before consulting history.
     *ime_snapshot = None;
     undo_history.resume();
 
@@ -186,9 +191,12 @@ pub fn perform_undo(
     }
 }
 
-/// Perform redo operation.
-/// Returns true if redo was performed.
-/// Caller must call mark_modified(), invalidate_layout(), reset_caret_blink().
+/// Restore the after snapshot from the latest redo transaction.
+///
+/// Discards the saved IME snapshot and resumes history recording before
+/// checking for redo. Returns `false` if the stack is empty. On restoration,
+/// sets `layout_dirty` and returns `true`. The caller handles revision
+/// tracking, layout invalidation and blink reset.
 pub fn perform_redo(
     ime_snapshot: &mut Option<EditSnapshot>,
     undo_history: &mut UndoHistory,
@@ -197,7 +205,7 @@ pub fn perform_redo(
     selection: &mut Selection,
     layout_dirty: &Cell<bool>,
 ) -> bool {
-    // Clear IME composition
+    // Discard the saved baseline and resume recording before consulting history.
     *ime_snapshot = None;
     undo_history.resume();
 
@@ -215,7 +223,10 @@ pub fn perform_redo(
 // Horizontal Navigation
 // ============================================================================
 
-/// Handle Left arrow key with all modifier combinations.
+/// Move left using the supplied text and matching cluster boundaries.
+///
+/// Alt on macOS and Control on other targets select word movement. Shift
+/// extends the selection. Ordinary unshifted movement can collapse a selection.
 pub fn handle_left_key(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str, modifiers: &Modifiers) {
     #[cfg(target_os = "macos")]
     let word_mod = modifiers.alt;
@@ -238,7 +249,10 @@ pub fn handle_left_key(cursor: &mut TextCursor, selection: &mut Selection, bound
     debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
-/// Handle Right arrow key with all modifier combinations.
+/// Move right using the supplied text and matching cluster boundaries.
+///
+/// Alt on macOS and Control on other targets select word movement. Shift
+/// extends the selection. Ordinary unshifted movement can collapse a selection.
 pub fn handle_right_key(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str, modifiers: &Modifiers) {
     #[cfg(target_os = "macos")]
     let word_mod = modifiers.alt;
@@ -261,7 +275,8 @@ pub fn handle_right_key(cursor: &mut TextCursor, selection: &mut Selection, boun
     debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
-/// Handle Home key with shift modifier.
+/// Move to the start in document order using the supplied cluster boundaries.
+/// Extend the selection when `shift` is set.
 pub fn handle_home_key(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], shift: bool) {
     if shift {
         move_home_select(cursor, selection, boundaries);
@@ -273,7 +288,8 @@ pub fn handle_home_key(cursor: &mut TextCursor, selection: &mut Selection, bound
     debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
-/// Handle End key with shift modifier.
+/// Move to the end in document order using the supplied cluster boundaries.
+/// Extend the selection when `shift` is set.
 pub fn handle_end_key(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], shift: bool) {
     if shift {
         move_end_select(cursor, selection, boundaries);
@@ -289,20 +305,25 @@ pub fn handle_end_key(cursor: &mut TextCursor, selection: &mut Selection, bounda
 // Clipboard Operations
 // ============================================================================
 
-/// Get selected text for copy operation.
-/// Returns None if no selection.
+/// Borrow the text between the lower and upper selection byte offsets.
+///
+/// Returns `None` for a collapsed selection, out-of-range offsets, or an
+/// endpoint inside a UTF-8 character.
 pub fn get_selection_text<'a>(text: &'a str, selection: &Selection) -> Option<&'a str> {
     if selection.anchor == selection.head {
         return None;
     }
+
     let sel_start = selection.anchor.min(selection.head);
     let sel_end = selection.anchor.max(selection.head);
     text.get(sel_start..sel_end)
 }
 
-/// Perform cut operation - delete selection.
-/// Call AFTER copying to clipboard.
-/// Caller must record edit with EditKind::Cut.
+/// Delete the selected text for a cut.
+///
+/// The caller admits the cut, copies the nonempty selection to the clipboard,
+/// and records the mutation as `EditKind::Cut`. With a collapsed selection,
+/// the underlying forward delete can remove the next cluster.
 pub fn perform_cut(document_content: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary]) {
     apply_edit_op(document_content, selection, cursor, boundaries, TextEditOp::Delete);
 
@@ -311,7 +332,10 @@ pub fn perform_cut(document_content: &mut String, selection: &mut Selection, cur
     debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
-/// Normalize clipboard text for single-line paste.
+/// Replace newline sequences with spaces for single-line paste.
+///
+/// Converts CRLF to LF, then remaining CR to LF, then each LF to a space.
+/// Other whitespace is returned as supplied.
 pub fn normalize_paste_newlines(mut text: String) -> String {
     text = text.replace("\r\n", "\n");
     text = text.replace('\r', "\n");
@@ -319,8 +343,10 @@ pub fn normalize_paste_newlines(mut text: String) -> String {
     text
 }
 
-/// Perform paste insertion.
-/// Caller must record edit with EditKind::Paste.
+/// Insert the supplied paste text through the shared editing operation.
+///
+/// The caller admits the paste, reads and normalizes clipboard text according
+/// to policy, records `EditKind::Paste`, and handles layout invalidation.
 pub fn perform_paste(document_content: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary], text: &str) {
     apply_insert_op(document_content, selection, cursor, boundaries, text);
 
@@ -333,8 +359,10 @@ pub fn perform_paste(document_content: &mut String, selection: &mut Selection, c
 // Text Insertion
 // ============================================================================
 
-/// Perform text insertion.
-/// Caller must record edit.
+/// Apply text insertion to the supplied document, cursor and selection.
+///
+/// The caller admits the edit, supplies matching cluster boundaries, and
+/// handles recording and layout invalidation.
 pub fn perform_text_insert(document_content: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary], text: &str) {
     apply_insert_op(document_content, selection, cursor, boundaries, text);
 
@@ -358,8 +386,9 @@ pub fn edit_kind_for_delete(selection: &Selection) -> EditKind {
     if selection.anchor != selection.head { EditKind::SelectionDelete } else { EditKind::Delete }
 }
 
-/// Perform backspace operation.
-/// Caller must record edit.
+/// Apply the shared backspace edit using the supplied cluster boundaries.
+///
+/// The caller admits the edit and handles recording and layout invalidation.
 pub fn perform_backspace(document_content: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary]) {
     apply_edit_op(document_content, selection, cursor, boundaries, TextEditOp::Backspace);
 
@@ -368,8 +397,9 @@ pub fn perform_backspace(document_content: &mut String, selection: &mut Selectio
     debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
-/// Perform delete operation.
-/// Caller must record edit.
+/// Apply the shared forward-delete edit using the supplied cluster boundaries.
+///
+/// The caller admits the edit and handles recording and layout invalidation.
 pub fn perform_delete(document_content: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary]) {
     apply_edit_op(document_content, selection, cursor, boundaries, TextEditOp::Delete);
 
@@ -382,8 +412,10 @@ pub fn perform_delete(document_content: &mut String, selection: &mut Selection, 
 // IME Handling
 // ============================================================================
 
-/// Handle IME PreEdit event.
-/// Returns true if composition was just started (for first preedit only).
+/// Start tracking a composition when preedit arrives with an empty snapshot slot.
+///
+/// Captures the supplied state, suspends history recording and returns `true`
+/// when creating the snapshot. An existing snapshot yields `false`.
 pub fn handle_ime_preedit(
     ime_snapshot: &mut Option<EditSnapshot>,
     undo_history: &mut UndoHistory,
@@ -422,7 +454,7 @@ pub fn perform_ime_commit_insert(
     debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
-/// Handle IME Cancel event.
+/// Discard the saved IME snapshot and resume history recording.
 pub fn handle_ime_cancel(ime_snapshot: &mut Option<EditSnapshot>, undo_history: &mut UndoHistory) {
     *ime_snapshot = None;
     undo_history.resume();
@@ -432,7 +464,10 @@ pub fn handle_ime_cancel(ime_snapshot: &mut Option<EditSnapshot>, undo_history: 
 // Select All
 // ============================================================================
 
-/// Select all text in document.
+/// Select `0..text_len` and place the cursor at `text_len`.
+///
+/// Supply the document length in bytes. This updates only the cursor position
+/// and the selection endpoints.
 pub fn select_all(cursor: &mut TextCursor, selection: &mut Selection, text_len: usize) {
     selection.anchor = 0;
     selection.head = text_len;

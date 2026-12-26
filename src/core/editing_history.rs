@@ -13,22 +13,27 @@ pub const DEFAULT_MERGE_WINDOW_MS: u64 = 300;
 pub enum EditKind {
     /// Character insertion (typing) - can merge with adjacent inserts
     Insert,
+
     /// Backspace deletion - can merge with adjacent backspaces
     Backspace,
+
     /// Forward delete - can merge with adjacent deletes
     Delete,
+
     /// Paste operation - never merges
     Paste,
+
     /// Cut operation - never merges
     Cut,
+
     /// Selection deletion (e.g., typing over selection) - never merges
     SelectionDelete,
+
     /// IME composition commit - never merges, always atomic
     ImeCommit,
 }
 
 impl EditKind {
-    /// Check if this edit kind can merge with another.
     fn can_merge_with(&self, other: &EditKind) -> bool {
         match (self, other) {
             (EditKind::Insert, EditKind::Insert) => true,
@@ -43,17 +48,20 @@ impl EditKind {
 #[derive(Debug, Clone)]
 pub struct EditSnapshot {
     /// The document text
-    pub text:             String,
-    /// Cursor position
-    pub cursor_pos:       usize,
-    /// Selection anchor
+    pub text: String,
+
+    /// Cursor position as a byte offset.
+    pub cursor_pos: usize,
+
+    /// Byte offset of the selection anchor.
     pub selection_anchor: usize,
-    /// Selection head
-    pub selection_head:   usize,
+
+    /// Byte offset of the selection head.
+    pub selection_head: usize,
 }
 
 impl EditSnapshot {
-    /// Create a snapshot from current state.
+    /// Clone the text and copy the supplied cursor and selection byte offsets.
     pub fn capture(text: &str, cursor: &TextCursor, selection: &Selection) -> Self {
         Self {
             text:             text.to_string(),
@@ -63,42 +71,42 @@ impl EditSnapshot {
         }
     }
 
-    /// Restore state from this snapshot.
+    /// Replace the document with the snapshot and restore its byte offsets.
     ///
-    /// Clamps cursor/selection positions to valid UTF-8 boundaries.
+    /// Bound each offset by the restored text length, then move it back to a
+    /// UTF-8 character boundary if needed. Clear the cursor's `preferred_x`.
     pub fn restore(&self, text: &mut String, cursor: &mut TextCursor, selection: &mut Selection) {
         *text = self.text.clone();
 
-        // Clamp positions to valid range
+        // Bound all three offsets before adjusting them to character boundaries.
         let len = text.len();
         let clamped_cursor = self.cursor_pos.min(len);
         let clamped_anchor = self.selection_anchor.min(len);
         let clamped_head = self.selection_head.min(len);
 
-        // Ensure positions are at valid UTF-8 char boundaries
         cursor.pos = clamp_to_char_boundary(text, clamped_cursor);
         selection.anchor = clamp_to_char_boundary(text, clamped_anchor);
         selection.head = clamp_to_char_boundary(text, clamped_head);
 
-        // Reset preferred_x since text/position changed
         cursor.preferred_x = None;
     }
 }
 
-/// Clamp a byte position to the nearest valid UTF-8 char boundary.
+// Find the UTF-8 character boundary at or before the offset.
 fn clamp_to_char_boundary(text: &str, pos: usize) -> usize {
     if pos >= text.len() {
         return text.len();
     }
-    // If already at a char boundary, return as-is
+
     if text.is_char_boundary(pos) {
         return pos;
     }
-    // Scan backward to find valid boundary
+
     let mut p = pos;
     while p > 0 && !text.is_char_boundary(p) {
         p -= 1;
     }
+
     p
 }
 
@@ -106,17 +114,20 @@ fn clamp_to_char_boundary(text: &str, pos: usize) -> usize {
 #[derive(Debug, Clone)]
 pub struct UndoTransaction {
     /// State before the edit
-    pub before:       EditSnapshot,
+    pub before: EditSnapshot,
+
     /// State after the edit
-    pub after:        EditSnapshot,
+    pub after: EditSnapshot,
+
     /// Kind of edit (for merge decisions)
-    pub kind:         EditKind,
-    /// Timestamp when edit occurred (from unified time source)
+    pub kind: EditKind,
+
+    /// Caller-supplied timestamp in milliseconds, used to check merge eligibility.
     pub timestamp_ms: u64,
 }
 
 impl UndoTransaction {
-    /// Create a new transaction.
+    /// Store the supplied before and after snapshots, edit kind, and timestamp.
     pub fn new(before: EditSnapshot, after: EditSnapshot, kind: EditKind, timestamp_ms: u64) -> Self {
         Self {
             before,
@@ -126,35 +137,34 @@ impl UndoTransaction {
         }
     }
 
-    /// Check if this transaction can merge with a new edit.
+    /// Check whether a new edit meets the merge conditions.
     ///
-    /// Merge rules:
-    /// - Same edit kind (Insert+Insert, Backspace+Backspace, Delete+Delete)
-    /// - Within merge window
-    /// - Cursor position is contiguous (for inserts: after.cursor == new_before.cursor)
-    /// - No selection was active before either edit
+    /// Both edits must have the same kind (`Insert`, `Backspace`, or `Delete`)
+    /// and begin with collapsed selections. The new starting cursor offset
+    /// must equal this transaction's ending offset. The elapsed time uses
+    /// saturating subtraction of the old timestamp from the new one and
+    /// must be at most `merge_window_ms`.
     pub fn can_merge(&self, new_before: &EditSnapshot, new_kind: EditKind, new_timestamp_ms: u64, merge_window_ms: u64) -> bool {
-        // Must be same kind and mergeable type
         if !self.kind.can_merge_with(&new_kind) {
             return false;
         }
 
-        // Must be within merge window
+        // An earlier timestamp contributes zero elapsed time.
         if new_timestamp_ms.saturating_sub(self.timestamp_ms) > merge_window_ms {
             return false;
         }
 
-        // Original edit must not have had a selection
+        // The recorded transaction must start with a collapsed selection.
         if self.before.selection_anchor != self.before.selection_head {
             return false;
         }
 
-        // New edit must not have a selection
+        // The new edit must also start with a collapsed selection.
         if new_before.selection_anchor != new_before.selection_head {
             return false;
         }
 
-        // Cursor must be contiguous
+        // Measure continuity from the end of the last edit.
         match new_kind {
             EditKind::Insert => {
                 // After last insert, cursor should be at new_before cursor
@@ -172,32 +182,30 @@ impl UndoTransaction {
         }
     }
 
-    /// Merge a new edit into this transaction.
+    /// Replace the after snapshot and timestamp, keeping the original before
+    /// snapshot and edit kind.
     ///
-    /// Updates `after` to the new state, keeps original `before`, updates timestamp.
+    /// The caller checks merge eligibility before calling this method.
     pub fn merge(&mut self, new_after: EditSnapshot, new_timestamp_ms: u64) {
         self.after = new_after;
         self.timestamp_ms = new_timestamp_ms;
     }
 }
 
-/// Undo/redo history for text editing.
+/// Undo and redo stacks of full text snapshots.
 ///
-/// Maintains separate undo and redo stacks. Redo stack is cleared
-/// on any new edit after undo.
-///
-/// Stage 1.1: IME-safe integration via suspend/resume.
+/// Active recording clears redo and either merges into the latest undo
+/// transaction or adds an undo level. Suspension gates recording. Undo
+/// and redo use their stacks directly.
 #[derive(Debug, Clone)]
 pub struct UndoHistory {
-    /// Stack of undo transactions (most recent at end)
-    undo_stack:      Vec<UndoTransaction>,
-    /// Stack of redo transactions (most recent at end)
-    redo_stack:      Vec<UndoTransaction>,
-    /// Maximum number of undo levels (0 = unlimited)
+    // The most recent transaction is at the end of each stack.
+    undo_stack: Vec<UndoTransaction>,
+    redo_stack: Vec<UndoTransaction>,
+
+    // Recording limits and suspension state.
     max_levels:      usize,
-    /// Merge window for consecutive edits (milliseconds)
     merge_window_ms: u64,
-    /// SPEC-HAL-055 Stage 1.1: Suspended during IME composition
     suspended:       bool,
 }
 
@@ -208,7 +216,8 @@ impl Default for UndoHistory {
 }
 
 impl UndoHistory {
-    /// Create a new empty history with default settings.
+    /// Create empty history with recording active, a limit of 100 undo
+    /// transactions, and a 300 millisecond merge window.
     pub fn new() -> Self {
         Self {
             undo_stack:      Vec::new(),
@@ -219,7 +228,8 @@ impl UndoHistory {
         }
     }
 
-    /// Create history with custom settings.
+    /// Create empty history with recording active and the supplied undo limit
+    /// and merge window in milliseconds. Use `max_levels = 0` for unlimited undo levels.
     pub fn with_settings(max_levels: usize, merge_window_ms: u64) -> Self {
         Self {
             undo_stack: Vec::new(),
@@ -229,10 +239,6 @@ impl UndoHistory {
             suspended: false,
         }
     }
-
-    // =========================================================================
-    // SPEC-HAL-055 Stage 1.1: IME suspension
-    // =========================================================================
 
     /// Suspend history recording (for IME composition).
     ///
@@ -253,10 +259,6 @@ impl UndoHistory {
         self.suspended
     }
 
-    // =========================================================================
-    // Core operations
-    // =========================================================================
-
     /// Check if undo is available.
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
@@ -272,26 +274,27 @@ impl UndoHistory {
         self.redo_stack.clear();
     }
 
-    /// Clear all history.
+    /// Empty the undo and redo stacks, retaining the recording settings and
+    /// suspension state.
     pub fn clear(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
     }
 
-    /// Record an edit, potentially merging with the previous transaction.
+    /// Record an edit in undo history.
     ///
-    /// Returns true if a new transaction was created, false if merged.
-    /// Returns false immediately if history is suspended (IME composition).
+    /// Suspension returns `false` before clearing redo. Active recording clears
+    /// redo, then tries to merge into the latest undo transaction. A merge returns
+    /// `false`. A new transaction returns `true` and evicts the oldest undo level
+    /// if the configured limit is exceeded.
     pub fn record(&mut self, before: EditSnapshot, after: EditSnapshot, kind: EditKind, timestamp_ms: u64) -> bool {
-        // SPEC-HAL-055 Stage 1.1: No-op during IME composition
         if self.suspended {
             return false;
         }
 
-        // Clear redo on any new edit
         self.clear_redo();
 
-        // Try to merge with previous transaction
+        // Preserve the original before snapshot when extending the tail.
         if let Some(last) = self.undo_stack.last_mut() {
             if last.can_merge(&before, kind, timestamp_ms, self.merge_window_ms) {
                 last.merge(after, timestamp_ms);
@@ -299,11 +302,10 @@ impl UndoHistory {
             }
         }
 
-        // Create new transaction
         let tx = UndoTransaction::new(before, after, kind, timestamp_ms);
         self.undo_stack.push(tx);
 
-        // Enforce max levels
+        // A finite undo limit applies when adding a level.
         if self.max_levels > 0 && self.undo_stack.len() > self.max_levels {
             self.undo_stack.remove(0);
         }
@@ -311,29 +313,23 @@ impl UndoHistory {
         true
     }
 
-    /// Perform undo, returning the state to restore.
+    /// Move the latest undo transaction to redo and borrow its before snapshot.
     ///
-    /// Returns None if undo stack is empty.
+    /// Returns `None` if the undo stack is empty. The caller restores the snapshot.
     pub fn undo(&mut self) -> Option<&EditSnapshot> {
         let tx = self.undo_stack.pop()?;
-
-        // Move to redo stack
         self.redo_stack.push(tx);
 
-        // Return reference to the before state (now in redo stack)
         self.redo_stack.last().map(|t| &t.before)
     }
 
-    /// Perform redo, returning the state to restore.
+    /// Move the latest redo transaction to undo and borrow its after snapshot.
     ///
-    /// Returns None if redo stack is empty.
+    /// Returns `None` if the redo stack is empty. The caller restores the snapshot.
     pub fn redo(&mut self) -> Option<&EditSnapshot> {
         let tx = self.redo_stack.pop()?;
-
-        // Move to undo stack
         self.undo_stack.push(tx);
 
-        // Return reference to the after state (now in undo stack)
         self.undo_stack.last().map(|t| &t.after)
     }
 
