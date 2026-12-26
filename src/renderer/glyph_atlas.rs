@@ -1,10 +1,10 @@
-//! SPEC-HAL-029 + SPEC-HAL-066: Glyph Atlas Cache
+//! GPU storage for cached glyph coverage under SPEC-HAL-066 and SPEC-HAL-360.
 //!
-//! Provides GPU-resident glyph storage to eliminate redundant rasterization
-//! and enable batched text rendering.
+//! The atlas uploads one-byte grayscale and four-byte RGBX bitmap input as
+//! RGBA coverage. [`GlyphKey`] identifies the raster variant to reuse.
 //!
-//! Per SPEC-HAL-066, the atlas supports both grayscale (R8) and subpixel (RGBA8)
-//! glyph formats, keyed by (font_id, glyph_id, px_size, format).
+//! Renderer Compile manages atlas admission and uploads, then reads the final
+//! texture coordinates for the admitted glyphs.
 
 use crate::{
     core::math::{RectF, Size},
@@ -39,32 +39,32 @@ fn align_to_copy_row(x: u32) -> u32 {
 // SubpixelBinX - Horizontal subpixel quantization for atlas keying
 // ============================================================================
 
-/// SPEC-HAL-066/104: Horizontal subpixel phase quantization.
+/// Horizontal phase used in a glyph's atlas key.
 ///
-/// Quantizes the fractional X position into 4 bins for atlas keying.
-/// This ensures glyphs at different subpixel phases get separate atlas entries,
-/// which is critical for pixel-stable rendering (especially for LCD-AA).
-///
-/// egui uses exactly this model: 4 bins at 0.125, 0.375, 0.625, 0.875 centers.
+/// Four bins distinguish raster variants by the fractional part of a physical
+/// X coordinate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(u8)]
 pub enum SubpixelBinX {
-    /// 0.000 - 0.125 fractional X
+    /// Default phase for fractions in `[0, 0.125)` or `[0.875, 1)`.
     #[default]
     Zero = 0,
-    /// 0.125 - 0.375 fractional X
+
+    /// Phase for fractions in `[0.125, 0.375)`.
     One = 1,
-    /// 0.375 - 0.625 fractional X
+
+    /// Phase for fractions in `[0.375, 0.625)`.
     Two = 2,
-    /// 0.625 - 0.875 fractional X (and 0.875 - 1.0 wraps to Zero)
+
+    /// Phase for fractions in `[0.625, 0.875)`.
     Three = 3,
 }
 
 impl SubpixelBinX {
-    /// Compute the subpixel bin from a fractional X position.
+    /// Selects the cache phase from `x - x.floor()`.
     ///
-    /// SPEC-HAL-104: This should be called with the FINAL physical X position
-    /// (after block origin snapping + glyph accumulation).
+    /// Pass the glyph's final physical X coordinate after applying the origin
+    /// and glyph offsets. The result is a phase index.
     #[inline]
     pub fn from_x(x: f32) -> Self {
         let frac = x - x.floor();
@@ -77,7 +77,7 @@ impl SubpixelBinX {
         } else if frac < 0.875 {
             SubpixelBinX::Three
         } else {
-            SubpixelBinX::Zero // 0.875-1.0 wraps to Zero
+            SubpixelBinX::Zero
         }
     }
 }
@@ -86,34 +86,34 @@ impl SubpixelBinX {
 // GlyphKey - Unique identifier for cached glyphs
 // ============================================================================
 
-/// Unique key for a glyph in the atlas.
+/// Cache key for one raster variant of a glyph in a font face.
 ///
-/// Per SPEC-HAL-066/104, this serves as the AtlasKey:
-/// (font_id, glyph_id, px_size, format, subpixel_bin_x).
-///
-/// Two glyphs with the same key are guaranteed to produce identical bitmaps.
-/// The subpixel_bin_x ensures glyphs at different horizontal phases are cached separately.
+/// Constructors take `font_size` in logical pixels and `dpi` as a
+/// logical-to-physical scale. Each value is multiplied by `100.0` and cast
+/// directly to its field's integer type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GlyphKey {
-    /// Font face identifier (0 for default)
-    pub font_id:          u64,
-    /// Font size in logical pixels (scaled by 100 for precision)
+    /// Face identity supplied by the caller.
+    pub font_id: u64,
+
+    /// Logical font size encoded as `(font_size * 100.0) as u32`.
     pub font_size_scaled: u32,
-    /// Glyph ID from the font
-    pub glyph_id:         u32,
-    /// DPI scaling factor (scaled by 100)
-    pub dpi_scaled:       u16,
-    /// Glyph format (grayscale or subpixel RGB)
-    pub format:           GlyphFormat,
-    /// SPEC-HAL-104: Horizontal subpixel phase bin
-    pub subpixel_bin_x:   SubpixelBinX,
+
+    /// Glyph index produced by shaping with this face.
+    pub glyph_id: u32,
+
+    /// Logical-to-physical scale encoded as `(dpi * 100.0) as u16`.
+    pub dpi_scaled: u16,
+
+    /// Coverage format requested from the rasterizer.
+    pub format: GlyphFormat,
+
+    /// Horizontal phase used to distinguish cached raster variants.
+    pub subpixel_bin_x: SubpixelBinX,
 }
 
 impl GlyphKey {
-    /// Create a key with default subpixel bin (Zero).
-    ///
-    /// SPEC-HAL-104: For proper pixel stability, use `with_subpixel_bin` instead
-    /// and compute the bin from the actual glyph position.
+    /// Builds a key with [`GlyphFormat::Grayscale`] and [`SubpixelBinX::Zero`].
     pub fn new(font_id: u64, font_size: f32, glyph_id: u32, dpi: f32) -> Self {
         Self {
             font_id,
@@ -125,7 +125,7 @@ impl GlyphKey {
         }
     }
 
-    /// Create a key with explicit format (for future subpixel support).
+    /// Builds a key with the supplied coverage format at [`SubpixelBinX::Zero`].
     pub fn with_format(font_id: u64, font_size: f32, glyph_id: u32, dpi: f32, format: GlyphFormat) -> Self {
         Self {
             font_id,
@@ -137,11 +137,9 @@ impl GlyphKey {
         }
     }
 
-    /// SPEC-HAL-104: Create a key with explicit subpixel bin.
+    /// Builds a grayscale key at the supplied horizontal phase.
     ///
-    /// This is the preferred constructor for pixel-stable rendering.
-    /// The subpixel_bin should be computed from the glyph's final X position
-    /// using `SubpixelBinX::from_x()`.
+    /// Use [`SubpixelBinX::from_x`] to select the phase from the final physical X.
     pub fn with_subpixel_bin(font_id: u64, font_size: f32, glyph_id: u32, dpi: f32, subpixel_bin_x: SubpixelBinX) -> Self {
         Self {
             font_id,
@@ -158,24 +156,37 @@ impl GlyphKey {
 // GlyphMetrics - Metrics from rasterization
 // ============================================================================
 
-/// Metrics for a rasterized glyph.
+/// Bitmap dimensions, bearings and metadata from a glyph rasterizer.
+///
+/// Dimensions and bearings use raster pixels, including oversampling. Advance
+/// and font-wide metadata retain the backend's units when copied into the
+/// atlas. CoreText divides those values by its oversample factor. DirectWrite
+/// and FreeType return them at raster scale. Layout uses shaped advances and
+/// logical text metrics.
 #[derive(Debug, Clone, Copy)]
 pub struct GlyphMetrics {
-    /// Horizontal advance to next glyph
-    pub advance:     f32,
-    /// Horizontal bearing (offset from origin to left edge of bitmap)
-    pub bearing_x:   f32,
-    /// Vertical bearing (offset from baseline to top edge of bitmap)
-    pub bearing_y:   f32,
-    /// Width of the glyph bitmap in pixels
-    pub width:       u32,
-    /// Height of the glyph bitmap in pixels
-    pub height:      u32,
-    /// Font ascender (reserved for future use)
-    pub ascender:    f32,
-    /// Font descender (reserved for future use)
-    pub descender:   f32,
-    /// Line height (reserved for future use)
+    /// Horizontal advance reported by the backend, in its supplied units.
+    pub advance: f32,
+
+    /// Offset from the glyph origin to the bitmap's left edge in raster pixels.
+    pub bearing_x: f32,
+
+    /// Offset from the baseline to the bitmap's top edge in raster pixels.
+    pub bearing_y: f32,
+
+    /// Source bitmap width in raster pixels before atlas padding.
+    pub width: u32,
+
+    /// Source bitmap height in raster pixels before atlas padding.
+    pub height: u32,
+
+    /// Font ascender reported by the backend and retained as reserved metadata.
+    pub ascender: f32,
+
+    /// Font descender reported by the backend and retained as reserved metadata.
+    pub descender: f32,
+
+    /// Line height reported by the backend and retained as reserved metadata.
     pub line_height: f32,
 }
 
@@ -183,27 +194,43 @@ pub struct GlyphMetrics {
 // AtlasEntry - Cached glyph data
 // ============================================================================
 
-/// Entry for a cached glyph in the atlas.
+/// A copyable snapshot of a cached glyph's placement and metrics.
+///
+/// The UVs describe the atlas when the entry was read. Growth or repacking can
+/// change a glyph's UVs, and eviction ends residency. The renderer owns
+/// residency and compiled-plan validity.
 #[derive(Debug, Clone, Copy)]
 pub struct AtlasEntry {
-    /// UV rectangle in atlas space (0..1)
-    pub uv_rect:     RectF,
-    /// Horizontal advance to next glyph
-    pub advance:     f32,
-    /// Horizontal bearing
-    pub bearing_x:   f32,
-    /// Vertical bearing
-    pub bearing_y:   f32,
-    /// Size of the glyph in pixels (at oversample resolution)
-    pub size:        Size,
-    /// Font ascender (reserved for future use)
-    pub ascender:    f32,
-    /// Font descender (reserved for future use)
-    pub descender:   f32,
-    /// Line height (reserved for future use)
+    /// UV rectangle in normalized atlas coordinates over the padded allocation,
+    /// inset on each edge by half a texel.
+    pub uv_rect: RectF,
+
+    /// Horizontal advance copied in the backend's supplied units.
+    pub advance: f32,
+
+    /// Left bearing of the source bitmap, copied in raster pixels.
+    pub bearing_x: f32,
+
+    /// Top bearing of the source bitmap, copied in raster pixels.
+    pub bearing_y: f32,
+
+    /// Allocation size in raster pixels, including two columns and three rows
+    /// of atlas padding.
+    pub size: Size,
+
+    /// Reserved font ascender copied from the raster metrics.
+    pub ascender: f32,
+
+    /// Reserved font descender copied from the raster metrics.
+    pub descender: f32,
+
+    /// Reserved line height copied from the raster metrics.
     pub line_height: f32,
-    /// R-010B: Oversample factor (bitmap is this many times larger than display size)
-    pub oversample:  f32,
+
+    /// Factor relating raster pixels to display pixels. Ordinary glyph quads
+    /// divide the dimensions and bearings by this factor for display pixels,
+    /// then use the target scale to convert to logical pixels.
+    pub oversample: f32,
 }
 
 #[derive(Debug)]
