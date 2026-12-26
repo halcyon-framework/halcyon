@@ -1332,49 +1332,63 @@ pub enum WindowEvent {
 // Cursor Icons (for hover affordances)
 // ============================================================================
 
-/// Cursor icon for visual hover feedback.
+/// Cursor request value submitted through the current event context.
 ///
-/// Widgets request cursor changes via `EventContext::request_cursor()`.
-/// The system applies the cursor after event dispatch.
-///
-/// INV-CURSOR-EPHEMERAL: Cursor requests are ephemeral per-event.
-/// If no widget requests a cursor, the default (arrow) is used.
+/// [`EventContext::request_cursor`](crate::core::widget::EventContext::request_cursor)
+/// records a request; the router owns acceptance, visibility policy and consumption
+/// (INV-CURSOR-EPHEMERAL). The value grants no pointer capture or persistent cursor lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CursorIcon {
-    /// Default arrow cursor
+    /// Default system shape, also this enum's derived default.
     #[default]
     Default,
-    /// Text selection cursor (I-beam)
+
+    /// Text-selection or text-entry affordance.
     Text,
-    /// Pointer/hand cursor (for clickable elements)
+
+    /// Clickable-element pointer affordance.
     Pointer,
-    /// Column resize cursor (horizontal double arrow with vertical bar)
+
+    /// Column-resize affordance.
     ColResize,
-    /// Row resize cursor (vertical double arrow with horizontal bar)
+
+    /// Row-resize affordance.
     RowResize,
-    /// Horizontal resize (east-west)
+
+    /// East-west resize affordance.
     EwResize,
-    /// Vertical resize (north-south)
+
+    /// North-south resize affordance.
     NsResize,
-    /// Diagonal resize, northwest–southeast.
+
+    /// Northwest-southeast diagonal resize affordance.
     NwseResize,
-    /// Diagonal resize, northeast–southwest.
+
+    /// Northeast-southwest diagonal resize affordance.
     NeswResize,
-    /// Move/drag cursor (four-way arrow)
+
+    /// Move or drag affordance.
     Move,
-    /// Not allowed / forbidden
+
+    /// Unavailable-operation affordance.
     NotAllowed,
-    /// Crosshair
+
+    /// Crosshair affordance.
     Crosshair,
-    /// Wait / busy
+
+    /// Busy or waiting affordance.
     Wait,
-    /// SPEC-HAL-268: Hide cursor entirely (proximity scroll, drawing tools, etc.)
+
+    /// Hidden-cursor request for the existing mouse-capture-qualified router lane.
+    /// Visibility is applied separately from `cursor_to_winit`.
     Hidden,
 }
 
-/// Convert Halcyon CursorIcon to winit CursorIcon.
+/// Converts a framework cursor request to its existing winit icon mapping.
 ///
-/// Used by the app to apply cursor changes from widgets.
+/// Visible variants map to the corresponding winit shape. `CursorIcon::Hidden` maps
+/// to winit's default shape; this pure conversion does not hide the cursor. The caller
+/// retains responsibility for the separate visibility operation.
 pub fn cursor_to_winit(cursor: CursorIcon) -> winit::window::CursorIcon {
     match cursor {
         CursorIcon::Default => winit::window::CursorIcon::Default,
@@ -1390,7 +1404,7 @@ pub fn cursor_to_winit(cursor: CursorIcon) -> winit::window::CursorIcon {
         CursorIcon::NotAllowed => winit::window::CursorIcon::NotAllowed,
         CursorIcon::Crosshair => winit::window::CursorIcon::Crosshair,
         CursorIcon::Wait => winit::window::CursorIcon::Wait,
-        CursorIcon::Hidden => winit::window::CursorIcon::Default, // unreachable in practice
+        CursorIcon::Hidden => winit::window::CursorIcon::Default,
     }
 }
 
