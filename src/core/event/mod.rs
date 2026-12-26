@@ -4246,47 +4246,66 @@ impl FusedInputEvent {
 // Scroll Intent Pipeline
 // ============================================================================
 
-/// Scroll alignment strategy for reveal operations.
+/// Requested alignment for revealing an item or content rectangle.
 ///
-/// Determines how an item or rect is positioned within the viewport
-/// when scrolling to reveal it.
+/// The existing scroll owner interprets the value under its admission, supported-axis
+/// and range constraints. Choosing an alignment does not itself queue a request or
+/// change an offset. The default is `Nearest`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollAlign {
-    /// Scroll minimum amount to make item fully visible.
-    /// - If item is above viewport: align top
-    /// - If item is below viewport: align bottom
-    /// - If already visible: no scroll
+    /// Requests the nearer viewport edge only when the target is outside the visible span.
+    /// ScrollArea's existing resolver uses its four-logical-unit margin and leaves an
+    /// already visible target unchanged, subject to its empty/oversized-target refusal.
     Nearest,
-    /// Align item to the top of the viewport.
+
+    /// Requests alignment of the target's leading edge to the visible span's start,
+    /// subject to the scroll owner's admission and final range clamp.
     Start,
-    /// Align item to the bottom of the viewport.
+
+    /// Requests alignment of the target's trailing edge to the visible span's end,
+    /// subject to the scroll owner's admission and final range clamp.
     End,
-    /// Center item in the viewport.
+
+    /// Requests centering of the target in the visible span,
+    /// subject to the scroll owner's admission and final range clamp.
     Center,
 }
 
 impl Default for ScrollAlign {
+    /// Returns `Nearest` without resolving a target or changing scroll state.
     fn default() -> Self {
         Self::Nearest
     }
 }
 
-/// Scroll intent for programmatic scroll requests.
+/// Programmatic reveal-request value for a logical item index or content rectangle.
 ///
-/// Widgets request scroll intents; ScrollArea resolves them.
-/// This decouples scroll logic from widget implementation.
-///
-/// INV-SCROLL-INTENT-1: Widgets never mutate scroll position directly.
-/// INV-SCROLL-INTENT-2: Intents contain no pixel offsets or viewport math.
-/// INV-SCROLL-INTENT-3: Resolution happens once per frame, after layout.
+/// This is the event-module payload, distinct from `core::scroll_link::ScrollIntent`.
+/// It stores the supplied target and alignment without queuing a request, realizing
+/// an item, computing viewport geometry or changing an offset. Scroll ownership,
+/// admission and later resolution remain with their existing owners (HAL-131A).
+/// Creating this record does not establish scroll capture or preempt a user gesture.
 #[derive(Debug, Clone)]
 pub enum ScrollIntent {
-    /// Reveal a logical item by index.
-    /// Used by List and other item-based containers.
-    RevealIndex { logical_index: usize, align: ScrollAlign },
-    /// Reveal a rect in content coordinates.
-    /// Used for cursor visibility in text fields, etc.
-    RevealRect { rect: crate::core::math::RectF, align: ScrollAlign },
+    /// Requests reveal of a supplied logical item index.
+    /// The payload does not resolve or validate that index against a dataset.
+    RevealIndex {
+        /// Caller-supplied logical index, without realization or dataset validation.
+        logical_index: usize,
+
+        /// Requested alignment, interpreted by the reveal owner.
+        align: ScrollAlign,
+    },
+
+    /// Requests reveal of a supplied rectangle in scroll-content logical coordinates.
+    /// The payload does not transform the rectangle or validate it against a viewport.
+    RevealRect {
+        /// Caller-supplied rectangle in scroll-content logical coordinates.
+        rect: crate::core::math::RectF,
+
+        /// Requested alignment, interpreted by the reveal owner.
+        align: ScrollAlign,
+    },
 }
 
 // ============================================================================
