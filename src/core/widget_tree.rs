@@ -1899,6 +1899,9 @@ impl WidgetTree {
                 .is_some_and(|node| node.widget.absolute_drag_geometry_dependency() == Some(watch.declaration))
     }
 
+    /// Create an empty retained widget tree with no root or widget nodes.
+    ///
+    /// For direct tree construction, insert the root with [`Self::create_root`].
     pub fn new() -> Self {
         Self {
             anchored_popover:                          Default::default(),
@@ -2057,19 +2060,22 @@ impl WidgetTree {
         self.free_list.push(node.0);
     }
 
-    /// Create root widget.
+    /// Mount `widget` as this tree's root and return its [`NodeId`].
     ///
-    /// SPEC-HAL-018 Stage 16: Examples should use `App::run()` which creates the root
-    /// via AppRoot. Direct calls to `create_root()` bypass the proper constraint
-    /// propagation pipeline and result in incorrect ScrollArea dimensions.
+    /// The tree stores the supplied `key` and `z_order` and calls the widget's
+    /// `on_mount` hook before publishing the root. Applications and examples should
+    /// use `App::run` to create the root through `AppRoot` and propagate constraints.
+    /// Direct insertion bypasses that propagation, which can leave a `ScrollArea`
+    /// incorrectly sized.
     ///
     /// # Panics
-    /// In debug builds, panics if called more than once (indicates multiple roots).
+    ///
+    /// With debug assertions enabled, a second or later call panics even if the
+    /// earlier root was removed.
     pub fn create_root(&mut self, widget: Box<dyn Widget>, key: Option<WidgetKey>, z_order: i16) -> NodeId {
-        // SPEC-HAL-018 Stage 16: Track root creation count
         self.root_creation_count += 1;
 
-        // SPEC-HAL-018 Stage 16: Debug warning when root already exists
+        // Diagnose insertion while an existing root is still live.
         if self.root.is_some() {
             tracing::warn!(
                 "create_root() called {} times - multiple roots detected. \
@@ -2078,7 +2084,7 @@ impl WidgetTree {
             );
         }
 
-        // SPEC-HAL-018 Stage 16: Panic on multiple roots in debug builds
+        // The lifetime count also catches repeat creation after root removal.
         debug_assert!(
             self.root_creation_count <= 1,
             "create_root() called {} times. Only one root is allowed per WidgetTree. \
@@ -2090,13 +2096,15 @@ impl WidgetTree {
         let widget_id = self.alloc_widget_id();
         let node_id = self.alloc_node_id();
 
-        // SPEC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
+        // Identify typed participants before moving the widget into its node.
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
         let is_custom_render_participant = widget.custom_render_admission().is_some();
+
         if let Some(policy) = crate::core::widget_availability::effective(widget.as_ref()) {
             self.availability_targets.insert(widget_id, policy.read_only.is_some());
         }
 
+        // Give the widget its concrete mount before publishing the node.
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
         node.concrete_mount = self.allocate_concrete_mount();
         node.widget.on_mount();
@@ -2106,31 +2114,34 @@ impl WidgetTree {
         self.root = Some(node_id);
         self.structure_generation = self.structure_generation.wrapping_add(1);
 
-        // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
+        // Bind intent admission for a concrete ScrollArea (HAL-131A).
         if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
             self.bind_scroll_area_intent_admission(node_id);
         }
+
         if is_custom_render_participant {
             self.custom_render_participant_nodes.push(node_id);
         }
+
         self.index_aligned_order_book(node_id);
         self.index_menu_surface(node_id);
 
-        // SPEC-HAL-190: Register authority if widget provides one
+        // Register any provided authority type against the published node.
         if let Some(node) = self.nodes[node_id.0].as_ref() {
             if let Some((_, type_id)) = node.widget.provided_authority() {
                 self.authority_registry.register(node_id, type_id);
             }
         }
 
-        // SPEC-HAL-087 Stage 2: Verify newly created root node
+        // Check the published tree-local widget ID (HAL-087).
         #[cfg(debug_assertions)]
         debug_assert!(self.verify_tree_widget_id(widget_id));
 
         self.assemble_composite_editor(node_id);
         self.index_pending_text_handoff(node_id);
         self.stage_action_provider_mount(node_id);
+
         node_id
     }
 
@@ -2146,7 +2157,11 @@ impl WidgetTree {
         self.root
     }
 
-    /// Add a child widget to a parent
+    /// Append `widget` to the parent's child list and return its [`NodeId`].
+    ///
+    /// `parent_id` must identify an existing node in this tree. The tree stores
+    /// the supplied `key` and `z_order` and calls the widget's `on_mount` hook
+    /// before publishing the child.
     pub fn add_child(&mut self, parent_id: NodeId, widget: Box<dyn Widget>, key: Option<WidgetKey>, z_order: i16) -> NodeId {
         self.insert_child(parent_id, widget, key, z_order, None)
     }
@@ -2164,14 +2179,17 @@ impl WidgetTree {
         root: Option<ReservedCompositionRoot>,
     ) -> NodeId {
         let reserved = root.map(|root| self.vacant_composition_slot(root));
+
         self.record_geometry_origin(parent_id);
         self.mark_layout_dirty(parent_id);
+
         let widget_id = self.alloc_widget_id();
         let node_id = reserved.unwrap_or_else(|| self.alloc_node_id());
 
-        // SPEC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
+        // Identify typed participants before moving the widget into its node.
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
         let is_custom_render_participant = widget.custom_render_admission().is_some();
+
         if let Some(policy) = crate::core::widget_availability::effective(widget.as_ref()) {
             self.availability_targets.insert(widget_id, policy.read_only.is_some());
         }
@@ -2181,6 +2199,7 @@ impl WidgetTree {
         node.parent = Some(parent_id);
         node.widget.on_mount();
 
+        // Append by sibling links and preserve the stored z-order.
         if let Some(parent) = &mut self.nodes[parent_id.0] {
             if let Some(first_child_id) = parent.first_child {
                 let mut last_sibling_id = first_child_id;
@@ -2204,31 +2223,34 @@ impl WidgetTree {
         self.structure_generation = self.structure_generation.wrapping_add(1);
         self.hit_test_grid = None;
 
-        // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
+        // Bind intent admission for a concrete ScrollArea (HAL-131A).
         if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
             self.bind_scroll_area_intent_admission(node_id);
         }
+
         if is_custom_render_participant {
             self.custom_render_participant_nodes.push(node_id);
         }
+
         self.index_aligned_order_book(node_id);
         self.index_menu_surface(node_id);
 
-        // SPEC-HAL-190: Register authority if widget provides one
+        // Register any provided authority type against the published node.
         if let Some(node) = self.nodes[node_id.0].as_ref() {
             if let Some((_, type_id)) = node.widget.provided_authority() {
                 self.authority_registry.register(node_id, type_id);
             }
         }
 
-        // SPEC-HAL-087 Stage 2: Verify newly created node
+        // Check the published tree-local widget ID (HAL-087).
         #[cfg(debug_assertions)]
         debug_assert!(self.verify_tree_widget_id(widget_id));
 
         self.assemble_composite_editor(node_id);
         self.index_pending_text_handoff(node_id);
         self.stage_action_provider_mount(node_id);
+
         node_id
     }
 
