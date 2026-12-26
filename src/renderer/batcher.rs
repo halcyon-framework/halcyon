@@ -814,10 +814,10 @@ pub struct FrameBatches {
     /// Path draws sorted by [`PathSortKey`], each carrying its tessellated mesh.
     pub paths: Vec<PathDraw>,
 
-    /// Logical clip rectangles addressed by the path draws' `clip_id` values.
+    /// Logical clip rectangles addressed by nonzero path `clip_id` values.
     ///
-    /// When the batcher populates this table, it reserves entry `0` for the
-    /// no-clip placeholder. New output starts with an empty table.
+    /// A nonzero ID `n` selects vector index `n - 1`. ID `0` means no clip
+    /// and has no entry in this vector. New output starts with an empty table.
     pub path_clips: Vec<RectF>,
 
     /// Stored index of the first ordinary batch whose scalar `key.z_layer`
@@ -1229,18 +1229,18 @@ impl Batcher {
         self.current_clip_state = ClipState::with_rounded(rect, rounded, hash);
     }
 
-    /// Add a rectangle primitive
+    /// Records a filled rectangle for ordinary rectangle batching.
     ///
-    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// SPEC-R-002: Assigns monotonically increasing order_key.
-    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// The logical rectangle's origin is shifted by paint translation minus
+    /// scroll. The primitive records the supplied color, the current clip,
+    /// and the next insertion order.
     pub fn add_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
-        // SPEC-HAL-086 Stage 7: Apply scroll offset (content shifts by -offset)
         let scrolled_rect = self.apply_scroll_to_rect(rect);
 
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
+
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Rect { rect: scrolled_rect, color },
@@ -1249,20 +1249,18 @@ impl Batcher {
         });
     }
 
-    /// Add a border rectangle primitive
+    /// Records a rectangle with fill and border parameters for later lowering.
     ///
-    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// SPEC-R-002: Assigns monotonically increasing order_key.
-    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
-    /// Add a border rectangle with optional rounded corners.
-    ///
-    /// INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry.
-    /// When radius > 0, border is rendered as rounded ring (outer - inner).
+    /// Projects the logical rectangle using scroll and paint translation and
+    /// captures the current clip and next insertion order. The stored radius
+    /// and border width guide border lowering under INV-BORDER-GEOMETRY-01.
     pub fn add_border_rect(&mut self, rect: RectF, fill_color: Color, border_color: Color, border_width: f32, radius: f32, z_index: ZIndex) {
         let scrolled_rect = self.apply_scroll_to_rect(rect);
+
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
+
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::BorderRect {
@@ -1277,13 +1275,15 @@ impl Batcher {
         });
     }
 
-    /// Add a rounded rectangle primitive.
+    /// Records a filled rectangle with a uniform corner radius.
     ///
-    /// SPEC-R-022: RoundedRect routes through the SDF rect pipeline for actual rounded corners.
-    /// CPU tessellation via path is forbidden for rounded rects.
+    /// Skips alpha below `0.001`. A radius of zero or less delegates to
+    /// [`Self::add_rect`]. The SDF route uses four equal radii and a
+    /// transparent border.
     ///
-    /// SDF rect parameters are emitted in scroll-adjusted viewport space.
-    /// SPEC-HAL-086 Stage 7: Scroll applied by add_rounded_rect or add_rect (fallback).
+    /// Both routes take the original logical rectangle and apply their own
+    /// scroll and paint projection. The mesh cache, scale, and frame arguments
+    /// are unused.
     pub fn add_rounded_rect(
         &mut self,
         rect: RectF,
@@ -1299,8 +1299,7 @@ impl Batcher {
         }
 
         if radius <= 0.0 {
-            // No radius: use rect pipeline (fast path)
-            // Do NOT apply scroll here — add_rect applies it internally.
+            // The rectangle intake owns projection for this fallback.
             self.add_rect(rect, color, z_index);
             return;
         }
@@ -1308,10 +1307,15 @@ impl Batcher {
         self.add_sdf_rect(rect, color, Color::TRANSPARENT, 0.0, [radius; 4], z_index);
     }
 
-    /// Add a rounded border (fill + optional border) via the SDF rect pipeline.
+    /// Records a filled and bordered rectangle with a uniform corner radius.
     ///
-    /// SPEC-R-022: Renders fill + border analytically in fragment shader.
-    /// INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry.
+    /// Skips when both alphas are below `0.001`, or when fill alpha is
+    /// below `0.001` and border width is nonpositive.
+    ///
+    /// For a nonpositive radius, uses [`Self::add_rect`] at nonpositive border
+    /// widths and [`Self::add_border_rect`] otherwise. The SDF route passes
+    /// four equal radii. Each route projects the original logical rectangle.
+    /// The mesh cache, scale, and frame arguments are unused.
     pub fn add_rounded_border(
         &mut self,
         rect: RectF,
@@ -1324,21 +1328,23 @@ impl Batcher {
         _scale_factor: f32,
         _current_frame: u64,
     ) {
+        // Check the colors before testing whether the border has usable width.
         if fill_color.a < 0.001 && border_color.a < 0.001 {
             return;
         }
+
+        // With the fill below the cutoff, only positive border width contributes.
         if fill_color.a < 0.001 && border_width <= 0.0 {
             return;
         }
 
+        // Square-corner fallbacks take the original rectangle for projection.
         if radius <= 0.0 && border_width <= 0.0 {
-            // No radius, no border: plain rect
             self.add_rect(rect, fill_color, z_index);
             return;
         }
 
         if radius <= 0.0 {
-            // Sharp corners with border: existing rect border pipeline
             self.add_border_rect(rect, fill_color, border_color, border_width, 0.0, z_index);
             return;
         }
@@ -1470,11 +1476,12 @@ impl Batcher {
 
     // SPEC-R-003: Shape primitive methods.
 
-    /// Add a circle shape primitive
+    /// Tessellates a filled circle in authored logical coordinates.
     ///
-    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// SPEC-R-002: Assigns monotonically increasing order_key.
-    /// SPEC-HAL-086 Stage 7: Scroll is applied by add_path.
+    /// Skips alpha below `0.001`, a nonpositive radius, or a mesh with no
+    /// vertices or indices. A four-cubic outline supplies the fill mesh.
+    /// [`Self::add_path`] projects the draw with its straight linear color
+    /// and current scene key.
     pub fn add_circle(&mut self, center: crate::core::math::Point, radius: f32, color: Color, z_index: ZIndex) {
         if color.a < 0.001 || radius <= 0.0 {
             return;
@@ -1482,6 +1489,7 @@ impl Batcher {
 
         let path = ellipse_path(center, radius, radius);
         let mesh = path.to_mesh();
+
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
             return;
         }
@@ -1491,11 +1499,12 @@ impl Batcher {
         self.add_path(path_draw, z_index);
     }
 
-    /// Add an ellipse shape primitive
+    /// Tessellates a filled ellipse in authored logical coordinates.
     ///
-    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// SPEC-R-002: Assigns monotonically increasing order_key.
-    /// SPEC-HAL-086 Stage 7: Scroll is applied by add_path.
+    /// Skips alpha below `0.001`, either nonpositive radius, or a mesh with no
+    /// vertices or indices. A four-cubic outline supplies the fill mesh.
+    /// [`Self::add_path`] projects the draw with its straight linear color
+    /// and current scene key.
     pub fn add_ellipse(&mut self, center: crate::core::math::Point, radii: crate::core::math::Point, color: Color, z_index: ZIndex) {
         if color.a < 0.001 || radii.x <= 0.0 || radii.y <= 0.0 {
             return;
@@ -1503,6 +1512,7 @@ impl Batcher {
 
         let path = ellipse_path(center, radii.x, radii.y);
         let mesh = path.to_mesh();
+
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
             return;
         }
@@ -1512,13 +1522,17 @@ impl Batcher {
         self.add_path(path_draw, z_index);
     }
 
-    /// Add a line segment — routed through the path stroke pipeline.
+    /// Expands a line segment into stroke geometry in authored logical coordinates.
+    ///
+    /// Skips alpha below `0.001` or a nonpositive width. Uses miter joins, butt
+    /// caps, and a miter limit of `4.0`. If expansion produces a mesh, the
+    /// batcher records it as a filled path through [`Self::add_path`].
     pub fn add_line(&mut self, a: crate::core::math::Point, b: crate::core::math::Point, width: f32, color: Color, z_index: ZIndex) {
         if color.a < 0.001 || width <= 0.0 {
             return;
         }
 
-        // Build a line segment path (unscrolled — add_path applies scroll)
+        // Stroke expansion uses authored coordinates. The path intake projects it.
         let mut path = Path::new();
         path.move_to(a.x, a.y);
         path.line_to(b.x, b.y);
@@ -1536,19 +1550,25 @@ impl Batcher {
                 indices:  stroke_mesh.indices,
                 bounds:   stroke_mesh.bounds,
             };
+
             let color_arr = [color.r, color.g, color.b, color.a];
             let path_draw = PathDraw::fill(path_mesh, color_arr, self.current_scene_key());
             self.add_path(path_draw, z_index);
         }
     }
 
-    /// Add a polyline — routed through the path stroke pipeline.
+    /// Expands an open polyline into stroke geometry in authored logical coordinates.
+    ///
+    /// Requires at least two points and skips alpha below `0.001` or a
+    /// nonpositive width. Uses miter joins, butt caps, and a miter limit of
+    /// `4.0`. If expansion produces a mesh, the batcher records it as a filled
+    /// path through [`Self::add_path`].
     pub fn add_polyline(&mut self, points: Vec<crate::core::math::Point>, width: f32, color: Color, z_index: ZIndex) {
         if color.a < 0.001 || width <= 0.0 || points.len() < 2 {
             return;
         }
 
-        // Build a polyline path (unscrolled — add_path applies scroll)
+        // Stroke expansion uses authored coordinates. The path intake projects it.
         let mut path = Path::new();
         path.move_to(points[0].x, points[0].y);
         for p in &points[1..] {
@@ -1568,6 +1588,7 @@ impl Batcher {
                 indices:  stroke_mesh.indices,
                 bounds:   stroke_mesh.bounds,
             };
+
             let color_arr = [color.r, color.g, color.b, color.a];
             let path_draw = PathDraw::fill(path_mesh, color_arr, self.current_scene_key());
             self.add_path(path_draw, z_index);
@@ -1855,14 +1876,10 @@ impl Batcher {
         Ok(self.frosted_glass_count)
     }
 
-    /// Add a generic shape primitive (placeholder for future expansion)
-    ///
-    /// TODO (Stage 2+): This method will be expanded as more shape types are added
+    /// Existing generic shape hook. Both arguments are ignored and the call
+    /// records no geometry.
     #[allow(dead_code)]
-    pub fn add_shape(&mut self, _shape_type_id: u8, _z_index: ZIndex) {
-        // TODO: Implement shape-specific handling in Stage 2+
-        // This is a placeholder for the shape pipeline integration
-    }
+    pub fn add_shape(&mut self, _shape_type_id: u8, _z_index: ZIndex) {}
 
     /// SPEC-R-013-v2: Add a shadow primitive.
     /// Computes expanded quad and shadow params from ShadowNode data.
@@ -2104,20 +2121,19 @@ impl Batcher {
         clip_id
     }
 
-    /// SPEC-R-004 Stage 12/18: Add a path draw primitive with z-index.
+    /// Collects a prepared draw for the separate path pipeline (SPEC-R-004).
     ///
-    /// Path draws are collected separately from batched primitives because they
-    /// use a dedicated pipeline with tessellated geometry. The mesh is pre-computed
-    /// by the caller (from Path::to_mesh() or Path::build_stroke_mesh()).
+    /// Assigns the current clip ID, supplied `z_index`, and next insertion
+    /// order. The caller supplies the mesh and the owning scene key.
     ///
-    /// SPEC-R-004 Stage 13: Assigns clip_id based on current clip stack state.
-    /// SPEC-R-004 Stage 18: Assigns insertion_order for deterministic sorting.
-    /// SPEC-R-004 Stage 19: Ensures bounds is synced from mesh.
-    /// SPEC-HAL-086: Applies current scroll offset to transform (same as rects).
+    /// Supply an unscrolled mesh. The batcher subtracts scroll and adds paint
+    /// translation to the transform's translation components. Bounds come
+    /// from projecting `mesh.bounds` by those offsets. Debug builds check
+    /// that both incoming translation components have magnitude below
+    /// `0.001` (SPEC-PM-004).
     pub fn add_path(&mut self, mut path_draw: PathDraw, z_index: ZIndex) {
-        // SPEC-PM-004: Producers must not pre-apply scroll translation.
-        // Only translation components are constrained — scale/rotate are allowed.
-        // Scroll translation is applied exactly once in add_path.
+        // SPEC-PM-004 leaves scroll projection to the batcher. Check the
+        // incoming translation components before applying the offsets.
         #[cfg(debug_assertions)]
         {
             debug_assert!(
@@ -2129,30 +2145,30 @@ impl Batcher {
                 path_draw.transform[5]
             );
         }
-        // Assign clip_id from current clip state
+
+        // Capture clipping and order from the current traversal state.
         path_draw.clip_id = self.get_or_create_path_clip_id();
-        // Stage 18: Assign z_index and insertion_order for deterministic sorting
         path_draw.z_index = z_index;
         path_draw.insertion_order = self.next_path_order;
         self.next_path_order += 1;
-        // SPEC-HAL-086: Apply scroll offset to path transform.
-        // Rects shift by -offset via apply_scroll_to_rect(); paths must do the same
-        // via the affine transform translation components [m02, m12].
-        // Clip rects are already in scroll-adjusted space (push_clip applies scroll),
-        // so path vertices must also be in scroll-adjusted space for correct clipping.
+
+        // Match the scroll projection already applied to the clip rectangles.
         let (scroll_x, scroll_y) = self.current_scroll_offset;
         if scroll_x != 0.0 || scroll_y != 0.0 {
             path_draw.transform[2] -= scroll_x;
             path_draw.transform[5] -= scroll_y;
         }
+
+        // Apply the active paint translation in the same logical coordinates.
         if self.current_paint_translation != (0.0, 0.0) {
             path_draw.transform[2] += self.current_paint_translation.0;
             path_draw.transform[5] += self.current_paint_translation.1;
         }
-        // Stage 19: Bounds in scroll-adjusted space (matches transform).
+
+        // Project the mesh bounds using the same two offsets.
         let mesh_bounds = path_draw.mesh.bounds;
         path_draw.bounds = self.apply_scroll_to_rect(mesh_bounds);
-        // SPEC-HAL-081A: scene_key is now required at PathDraw construction (typed SceneKey)
+
         self.path_draws.push(path_draw);
     }
 
@@ -2764,6 +2780,9 @@ impl Batcher {
     }
 
     /// Borrows the batcher's current logical path clip table.
+    ///
+    /// Nonzero ID `n` addresses index `n - 1`. ID `0` means no clip and
+    /// has no entry in this slice.
     /// Transferring it to [`FrameBatches::path_clips`] leaves this view empty
     /// until the table is populated again.
     pub fn path_clip_rects(&self) -> &[RectF] {
