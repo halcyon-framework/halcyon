@@ -4894,20 +4894,32 @@ impl WgpuRenderer {
             .and_then(|queue| queue.pending.lock().unwrap_or_else(|error| error.into_inner()).items.as_ref().map(Vec::len))
     }
 
-    /// Issues CPU-only evidence for the actual current registration generation.
-    /// The value neither registers a resource nor extends its GPU lifetime.
+    /// Returns CPU evidence for the current Image registration at `texture_id`
+    /// (SPEC-HAL-263B).
+    ///
+    /// Creates or reuses the entry's binding state for its ID, generation and
+    /// sampling mode. GPU resource ownership stays with the registration
+    /// and its producer.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MissingRegistration` when the ID has no entry and
+    /// `Unavailable` when the binding fails its availability check.
     pub fn admit_image(
         &mut self,
         texture_id: u64,
     ) -> Result<crate::renderer::image_binding::ImageBinding, crate::renderer::image_binding::ImageAdmissionError> {
         use crate::renderer::image_binding::{ImageAdmissionError, ImageBinding, ImageBindingIdentity, ImageBindingSampling, ImageBindingState};
+
         if !self.image_textures.contains_key(&texture_id) {
             return Err(ImageAdmissionError::MissingRegistration(texture_id));
         }
+
         #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
         let device = self.device_lifetime_owner.observe();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
         let device = DeviceLifetimeObservation::for_device(&self.device);
+
         let entry = self.image_textures.get_mut(&texture_id).expect("checked current Image entry");
         let state = entry
             .admission
@@ -4922,8 +4934,10 @@ impl WgpuRenderer {
                 )
             })
             .clone();
+
         let binding = ImageBinding { state };
         binding.availability().map_err(ImageAdmissionError::Unavailable)?;
+
         Ok(binding)
     }
 
@@ -4946,23 +4960,20 @@ impl WgpuRenderer {
         }
     }
 
-    /// SPEC-HAL-263: Register an image texture for use by the Image pipeline.
+    /// Registers an owned texture for ordinary Image sampling with linear filtering.
     ///
-    /// This is the ONLY legal way to make a `texture_id` usable by ImageNode.
-    /// Must be called before any scene references this texture_id.
+    /// The renderer takes ownership of `texture`, creates its default view
+    /// and installs a new generation for `texture_id`. Replacing an entry
+    /// revokes CPU evidence for its old generation (SPEC-HAL-263B). The view
+    /// must already sample as premultiplied-linear RGBA (SPEC-HAL-263A).
     ///
-    /// Creates a single ImageTextureEntry owning Texture + TextureView + BindGroup.
-    /// This low-level boundary performs no content conversion: the texture view
-    /// must already yield premultiplied-linear RGBA when sampled.
+    /// # Panics
     ///
-    /// # Arguments
-    ///
-    /// * `texture_id` - Application-chosen u64 identifier (INV-IMG-002: identity by handle)
-    /// * `texture` - The wgpu::Texture to register (caller transfers ownership)
+    /// Panics for a protected SDF image ID.
     pub fn register_image_texture(&mut self, texture_id: u64, texture: wgpu::Texture) {
         self.assert_unprotected_image_mutation(texture_id, "texture registration");
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = Self::create_image_bind_group(&self.device, &self.image_bind_group_layout, &view, &self.image_sampler, &self.rounded_clip_buffer);
 
         self.insert_image_entry(
@@ -4979,18 +4990,19 @@ impl WgpuRenderer {
         );
     }
 
-    /// SPEC-HAL-295: Register an externally-owned texture for image display.
+    /// Registers the supplied texture view with linear filtering.
     ///
-    /// Unlike `register_image_texture`, this does NOT take ownership of the
-    /// wgpu::Texture. The caller (e.g., Plot) keeps the texture alive.
-    /// The renderer stores only the TextureView and BindGroup for sampling.
+    /// The caller keeps the source texture alive and calls
+    /// [`Self::unregister_image`] before disposing of it. The supplied view
+    /// must already sample as premultiplied-linear RGBA. A replacement
+    /// revokes CPU evidence for the previous registration generation.
     ///
-    /// The caller must ensure the source texture outlives this registration.
-    /// Call `unregister_image()` before dropping the source texture.
-    /// The view must already yield premultiplied-linear RGBA when sampled; this
-    /// low-level boundary performs no content conversion.
+    /// # Panics
+    ///
+    /// Panics for a protected SDF image ID.
     pub fn register_image_from_view(&mut self, texture_id: u64, view: wgpu::TextureView) {
         self.assert_unprotected_image_mutation(texture_id, "view registration");
+
         let bind_group = Self::create_image_bind_group(&self.device, &self.image_bind_group_layout, &view, &self.image_sampler, &self.rounded_clip_buffer);
 
         self.insert_image_entry(
@@ -5007,14 +5019,17 @@ impl WgpuRenderer {
         );
     }
 
-    /// SPEC-HAL-295: Register externally-owned texture with nearest filtering.
+    /// Registers the supplied texture view with nearest filtering.
     ///
-    /// Same as register_image_from_view but uses Nearest sampler instead
-    /// of Linear. Use for pixel-perfect content like charts where linear
-    /// filtering would blur candle edges.
-    /// Nearest filtering does not change the premultiplied-linear precondition.
+    /// The source-texture lifetime, premultiplied-linear sampling requirement
+    /// and generation rules are the same as for [`Self::register_image_from_view`].
+    ///
+    /// # Panics
+    ///
+    /// Panics for a protected SDF image ID.
     pub fn register_image_from_view_nearest(&mut self, texture_id: u64, view: wgpu::TextureView) {
         self.assert_unprotected_image_mutation(texture_id, "nearest view registration");
+
         let bind_group = Self::create_image_bind_group(&self.device, &self.image_bind_group_layout, &view, &self.nearest_sampler, &self.rounded_clip_buffer);
 
         self.insert_image_entry(
@@ -5031,14 +5046,23 @@ impl WgpuRenderer {
         );
     }
 
-    /// SPEC-HAL-295: Drain pending texture registrations.
+    /// Applies queued ordinary Image changes and resolves admission requests.
     ///
-    /// Canonical App calls this once after all target Update/Layout and custom
-    /// preparation, before any Paint consumes ordinary Image registrations
-    /// (HAL-263B §7). Deferred and reused scenes share that same cutoff.
-    /// Direct renderer callers remain responsible for draining before consuming
-    /// the registrations, so a later mutation cannot revoke their assembled scene.
-    /// Preserves the queued producers' premultiplied-linear sampled content.
+    /// The canonical App drains once after Update, Layout and all target
+    /// preparation, before any Paint (SPEC-HAL-263B section 7). The same
+    /// cutoff applies to reused scenes. Later enqueues wait for the next
+    /// eligible attempt. Direct renderer callers drain before consuming
+    /// the registrations.
+    ///
+    /// After loading-presence processing, removals precede existing-view
+    /// registrations and FIFO decoded RGBA8 uploads. Each decoded entry is
+    /// admitted for its generation before a later entry can replace it.
+    /// The renderer then handles the remaining mailbox requests.
+    ///
+    /// # Panics
+    ///
+    /// Panics on queued mutations of protected SDF IDs or unmatched or
+    /// duplicate HDR-final removals.
     pub fn drain_pending_image_registrations(&mut self) {
         self.drain_loading_presence();
         // Validate one locked mutation batch before taking any entries. In
@@ -5180,15 +5204,18 @@ impl WgpuRenderer {
         }
     }
 
-    /// SPEC-HAL-263: Unregister an image texture, releasing all GPU resources.
+    /// Removes the current ordinary Image entry for `texture_id`, if present.
     ///
-    /// Removes the Texture + TextureView + BindGroup immediately.
-    /// Any subsequent frame that references this texture_id will trigger
-    /// INV-IMG-005 (debug: panic, release: skip).
+    /// Invalidates frosted image prefixes for the ID. When an entry exists,
+    /// invalidates compile preparation, revokes its CPU binding evidence
+    /// and releases the handles held by that renderer entry (SPEC-HAL-263B).
     ///
-    /// Safe to call even if texture_id is not currently registered (no-op).
+    /// # Panics
+    ///
+    /// Panics for a protected SDF image ID, including one with no current entry.
     pub fn unregister_image(&mut self, texture_id: u64) {
         self.assert_unprotected_image_mutation(texture_id, "unregistration");
+
         self.frosted_glass.invalidate_prefix_image(texture_id);
         if let Some(entry) = self.image_textures.remove(&texture_id) {
             self.invalidate_compile_preparation();
@@ -5196,27 +5223,25 @@ impl WgpuRenderer {
         }
     }
 
-    /// SPEC-HAL-263: Register an image texture from raw RGBA8 sRGB pixel data.
+    /// Uploads tightly packed straight-sRGB RGBA8 and registers it for Image
+    /// sampling under `texture_id`.
     ///
-    /// Creates a GPU texture internally, converts straight-sRGB input to
-    /// premultiplied-linear content encoded as sRGB bytes, uploads it, and
-    /// registers it for use by the Image pipeline. This is the preferred
-    /// high-level API — callers never touch wgpu handles directly.
+    /// The shared normalizer premultiplies in linear space and encodes the
+    /// upload bytes for an `Rgba8UnormSrgb` texture (SPEC-HAL-263A). Supply
+    /// nonzero pixel dimensions within the device's 2D texture limit.
     ///
-    /// # Arguments
-    ///
-    /// * `texture_id` - Application-chosen u64 identifier (INV-IMG-002)
-    /// * `w` - Texture width in pixels
-    /// * `h` - Texture height in pixels
-    /// * `rgba` - Straight-sRGB RGBA8 data (must be exactly `w * h * 4` bytes)
+    /// [`GpuResources::queue_image_rgba8_srgb`] provides the queued path
+    /// with typed validation errors.
     ///
     /// # Panics
     ///
-    /// Panics if the checked `w * h * 4` byte count overflows or differs from `rgba.len()`.
+    /// Panics for a protected SDF image ID or when the checked `w * h * 4`
+    /// byte count overflows or differs from `rgba.len()`.
     pub fn register_image_rgba8_srgb(&mut self, texture_id: u64, w: u32, h: u32, rgba: &[u8]) {
         self.assert_unprotected_image_mutation(texture_id, "RGBA8 registration");
         let expected = image_rgba8_byte_count(w, h).expect("SPEC-HAL-263: RGBA8 byte count overflow");
         assert_eq!(rgba.len(), expected, "SPEC-HAL-263: RGBA8 data length mismatch: expected {}x{}x4={}, got {}", w, h, expected, rgba.len());
+
         let normalized = Self::normalize_straight_srgb_rgba8(rgba);
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label:                          Some("Image Texture"),
@@ -5233,6 +5258,7 @@ impl WgpuRenderer {
             view_formats:                   &[],
             texture_binding_view_dimension: None,
         });
+
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture:   &texture,
@@ -5252,6 +5278,7 @@ impl WgpuRenderer {
                 depth_or_array_layers: 1,
             },
         );
+
         self.register_image_texture(texture_id, texture);
         self.image_textures.get_mut(&texture_id).expect("private uploaded image").private_cpu_upload = true;
     }
