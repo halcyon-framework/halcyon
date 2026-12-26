@@ -10,8 +10,12 @@ use crate::{
     widgets::combo_box::ComboBox,
 };
 
-/// Exact tree/host/child concrete-instance association. A replacement never
-/// rebinds an existing handle, even when a tree ID is preserved.
+/// Opaque identity for one exact composite editor association.
+///
+/// Captures the tree, host and child mounts, and relation generation.
+/// Replacement never rebinds an existing identity, even when a tree ID is
+/// preserved. The ID getters read stored values; owner-context operations
+/// validate the association.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompositeEditorId {
     pub(crate) host:        TreeWidgetId,
@@ -22,55 +26,114 @@ pub struct CompositeEditorId {
 }
 
 impl CompositeEditorId {
+    /// Return the stored host widget ID.
     pub fn host(&self) -> TreeWidgetId {
         self.host
     }
+
+    /// Return the stored child editor widget ID.
     pub fn child(&self) -> TreeWidgetId {
         self.child
     }
 }
 
-/// Fully owned canonical editing observation, independent of shaping storage.
+/// An owned, point-in-time observation of canonical child editing state.
+///
+/// Contains copied text and byte positions from the editor's document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompositeEditSnapshot {
-    pub id:               CompositeEditorId,
-    pub session:          u64,
-    pub text:             String,
-    pub revision:         u64,
-    pub cursor:           usize,
+    /// The exact association from which the observation was obtained.
+    pub id: CompositeEditorId,
+
+    /// The observed editing session, separate from the identity's relation generation.
+    pub session: u64,
+
+    /// The owned canonical document text.
+    pub text: String,
+
+    /// The document revision associated with the observed text.
+    pub revision: u64,
+
+    /// The canonical cursor position as a UTF-8 byte offset into `text`.
+    pub cursor: usize,
+
+    /// The selection anchor as a UTF-8 byte offset into `text`.
     pub selection_anchor: usize,
-    pub selection_focus:  usize,
+
+    /// The selection focus as a UTF-8 byte offset into `text`.
+    pub selection_focus: usize,
 }
 
+/// Acceptance or refusal of a synchronous composite editor operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompositeEditOutcome {
+    /// The operation reported an applied change.
     Applied,
+
+    /// The operation or observation was accepted without a reported change.
     Unchanged,
+
+    /// Editing policy refused the operation with a consume-input disposition.
     DeniedConsume,
+
+    /// Editing policy refused the operation with a bubble-input disposition.
     DeniedBubble,
+
+    /// The supplied association or session no longer matches the current editor.
     Stale,
+
+    /// A participant mount or its registered editor association has retired.
     Retired,
+
+    /// The requested association or operation is currently unavailable.
     Unavailable,
+
+    /// The current phase refused the operation.
     WrongPhase,
+
+    /// Another composite editor transaction is already active.
     Reentrant,
+
+    /// The child-dependent operation requires its composite editor owner context.
     OwnerContextRequired,
 }
 
 impl CompositeEditOutcome {
+    /// Return whether the outcome is `Applied` or `Unchanged`.
+    ///
+    /// Both are accepted outcomes. Input handling is reported separately.
     pub fn applied(self) -> bool {
         matches!(self, Self::Applied | Self::Unchanged)
     }
 }
 
-/// This is a synchronous result, never a queued intent or next-frame receipt.
+/// The owned result of a composite editor operation that has settled synchronously.
+///
+/// Acceptance and input handling are reported separately. An emitted host
+/// action remains emitted if a later stage fails; the reached stage and
+/// action flag describe that progress.
 #[derive(Debug, Clone)]
 pub struct CompositeEditReply {
-    pub id:                          Option<CompositeEditorId>,
-    pub session:                     Option<u64>,
-    pub snapshot:                    Option<CompositeEditSnapshot>,
-    pub outcome:                     CompositeEditOutcome,
-    pub handled:                     bool,
-    pub stage:                       u8,
+    /// The association carried by the reply, when available.
+    pub id: Option<CompositeEditorId>,
+
+    /// The last known editing session, when available.
+    pub session: Option<u64>,
+
+    /// An owned canonical editing observation carried by the reply, when available.
+    pub snapshot: Option<CompositeEditSnapshot>,
+
+    /// The operation's synchronous acceptance or refusal.
+    pub outcome: CompositeEditOutcome,
+
+    /// Whether input was handled, independently of `applied()`.
+    pub handled: bool,
+
+    /// The reached stage: 0 for an early failure, 1 for an observation or first
+    /// child crossing, and 2 for the optional final child crossing.
+    pub stage: u8,
+
+    /// Whether a host continuation already emitted its action.
     pub host_action_already_emitted: bool,
 }
 
@@ -106,6 +169,9 @@ impl CompositeEditReply {
         }
     }
 
+    /// Return whether `outcome` is `Applied` or `Unchanged`.
+    ///
+    /// The `handled` field carries the input disposition.
     pub fn applied(&self) -> bool {
         self.outcome.applied()
     }
@@ -176,8 +242,12 @@ pub(crate) struct CompositeEditorRegistry {
     pub(crate) manifests:     std::collections::HashMap<TreeWidgetId, (WidgetMountToken, crate::engines::cell_mechanics::CompositeChoiceManifest)>,
 }
 
-/// Scoped post-route authority. It cannot escape the Screen closure or expose a
-/// mutable peer. All operations settle before returning to its caller.
+/// Scoped access to built-in composite editors during post-route settlement
+/// (HAL-101 §§2.4–2.5).
+///
+/// The engine supplies this context to the owner's flush. Operations use
+/// exact editor associations, exchange owned values, and settle synchronously.
+/// Owner-property access is independent of user keyboard Capture.
 pub struct CompositeEditorOwnerContext<'a> {
     pub(crate) tree:          &'a mut WidgetTree,
     pub(crate) router:        &'a mut crate::core::event_router::EventRouter,
@@ -187,10 +257,15 @@ pub struct CompositeEditorOwnerContext<'a> {
 }
 
 impl CompositeEditorOwnerContext<'_> {
+    /// Resolve and validate the current registered editor association for `host`.
+    ///
+    /// Returns `Unavailable` when no association is registered, or the existing
+    /// mount or relation refusal when validation fails.
     pub fn resolve(&self, host: TreeWidgetId) -> Result<CompositeEditorId, CompositeEditOutcome> {
         self.tree.composite_editor_id(host)
     }
 
+    /// Validate `id` and copy the child's canonical editing state and current session.
     pub fn snapshot(&self, id: &CompositeEditorId) -> Result<CompositeEditSnapshot, CompositeEditOutcome> {
         self.tree.composite_editor_snapshot(id)
     }
@@ -202,6 +277,10 @@ impl CompositeEditorOwnerContext<'_> {
         }
     }
 
+    /// Replace the child text through the existing synchronous programmatic reset.
+    ///
+    /// Uses the owner-operation route with `select_all = false` and returns
+    /// its actual reply, preserving the child's reset policy.
     pub fn replace_text(&mut self, id: &CompositeEditorId, text: String) -> CompositeEditReply {
         self.router.run_composite_owner_operation(
             self.tree,
@@ -213,22 +292,34 @@ impl CompositeEditorOwnerContext<'_> {
         )
     }
 
-    /// Preserve SpinBox's synchronous numeric commit and callback result while
-    /// obtaining its draft only through the qualified child transaction.
+    /// Complete a SpinBox's synchronous numeric commit and return its committed integer.
+    ///
+    /// Reads the available committed value directly when the host has no
+    /// pending commit request. Otherwise runs the bounded child/host request,
+    /// then revalidates the association before reading the committed result.
+    /// Preserves the host's parsing, clamping, binding and callback behavior.
+    /// Returns the existing operation refusal, or `Unavailable` for a host
+    /// without an available committed integer.
     pub fn force_commit(&mut self, id: &CompositeEditorId) -> Result<i64, CompositeEditOutcome> {
         self.tree.validate_composite_editor(id)?;
         let host = self.tree.find_by_id(id.host).ok_or(CompositeEditOutcome::Retired)?;
+
         let Some(request) = crate::widgets::composite_edit_host::force_commit_request(self.tree.node(host).unwrap().widget.as_ref()) else {
             return crate::widgets::composite_edit_host::committed_integer(self.tree.node(host).unwrap().widget.as_ref())
                 .ok_or(CompositeEditOutcome::Unavailable);
         };
+
         let reply = self
             .router
             .run_composite_owner_request(self.tree, id, request, self.domain, self.text_engine, self.frame_time_ms);
+
         if !reply.applied() {
             return Err(reply.outcome);
         }
+
+        // The host continuation has run; qualify the relation again before reading its value.
         self.tree.validate_composite_editor(id)?;
+
         crate::widgets::composite_edit_host::committed_integer(self.tree.node(host).unwrap().widget.as_ref()).ok_or(CompositeEditOutcome::Unavailable)
     }
 
@@ -248,10 +339,19 @@ impl CompositeEditorOwnerContext<'_> {
         Ok(self.sync_combo_box(&id, spec))
     }
 
+    /// Synchronize a ComboBox's owned options and current value through its editor association.
+    ///
+    /// Validates the association and observes the child before preparing the
+    /// host properties. Equal child text keeps the observation; changed text
+    /// uses the existing reset operation. An accepted child step is followed
+    /// by host input-state synchronization and the existing layout invalidation.
+    /// `Applied` can report host property work as well as a child text change.
+    /// A later refusal preserves any earlier effects.
     pub fn sync_combo_box(&mut self, id: &CompositeEditorId, spec: crate::engines::cell_source::ComboBoxCellEditorSpec) -> CompositeEditReply {
         if let Err(error) = self.tree.validate_composite_editor(id) {
             return CompositeEditReply::failure_for(id, error);
         }
+
         let before = self.unchanged(id);
         let host = self.tree.find_by_id(id.host).unwrap();
         let (operation, options_changed) =
@@ -259,6 +359,8 @@ impl CompositeEditorOwnerContext<'_> {
                 Ok(operation) => operation,
                 Err(error) => return CompositeEditReply::failure_for(id, error),
             };
+
+        // Avoid resetting matching child text while still refreshing the host's observation.
         let mut reply = if before.snapshot.as_ref().is_some_and(|snapshot| snapshot.text == spec.current_value) {
             crate::widgets::composite_edit_host::observe(self.tree.node_mut(host).unwrap().widget.as_mut(), &before);
             before
@@ -266,33 +368,43 @@ impl CompositeEditorOwnerContext<'_> {
             self.router
                 .run_composite_owner_operation(self.tree, id, operation, self.domain, self.text_engine, self.frame_time_ms)
         };
+
         if reply.applied() {
             if let Err(error) = self.tree.validate_composite_editor(id) {
                 return CompositeEditReply::failure_for(id, error);
             }
+
             let input_changed = match crate::widgets::composite_edit_host::finish_combo_sync(self.tree.node_mut(host).unwrap().widget.as_mut()) {
                 Ok(changed) => changed,
                 Err(error) => return CompositeEditReply::failure_for(id, error),
             };
+
             if options_changed || input_changed || reply.outcome == CompositeEditOutcome::Applied {
                 self.tree.mark_layout_dirty(host);
                 reply.outcome = CompositeEditOutcome::Applied;
             }
         }
+
         reply
     }
 
+    /// Observe the editor and apply an owned item list to its TagInput host.
+    ///
+    /// Requires an accepted current observation before applying the host
+    /// operation. Success marks the host layout dirty and returns `Applied`.
     pub fn set_tag_items(&mut self, id: &CompositeEditorId, items: Vec<crate::widgets::tag_input::TagItem>) -> CompositeEditReply {
         let reply = self.unchanged(id);
         if !reply.applied() {
             return reply;
         }
+
         let host = self.tree.find_by_id(id.host).unwrap();
         let widget = self.tree.node_mut(host).unwrap().widget.as_mut();
         crate::widgets::composite_edit_host::observe(widget, &reply);
         if let Err(error) = crate::widgets::composite_edit_host::apply_tag_items(widget, items) {
             return CompositeEditReply::failure_for(id, error);
         }
+
         self.tree.mark_layout_dirty(host);
         CompositeEditReply {
             outcome: CompositeEditOutcome::Applied,
@@ -300,6 +412,11 @@ impl CompositeEditorOwnerContext<'_> {
         }
     }
 
+    /// Retire the existing delegation, then apply the TagInput host's policy.
+    ///
+    /// Revalidates the association after the child operation. Success marks
+    /// host layout dirty and returns `Applied`. A later refusal preserves
+    /// effects of the earlier retirement.
     pub fn set_tag_policy(&mut self, id: &CompositeEditorId, policy: crate::widgets::tag_input::TagInputPolicy) -> CompositeEditReply {
         let reply = self.router.run_composite_owner_operation(
             self.tree,
@@ -312,13 +429,16 @@ impl CompositeEditorOwnerContext<'_> {
         if !reply.applied() {
             return reply;
         }
+
         if let Err(error) = self.tree.validate_composite_editor(id) {
             return CompositeEditReply::failure_for(id, error);
         }
+
         let host = self.tree.find_by_id(id.host).unwrap();
         if let Err(error) = crate::widgets::composite_edit_host::apply_tag_policy(self.tree.node_mut(host).unwrap().widget.as_mut(), policy) {
             return CompositeEditReply::failure_for(id, error);
         }
+
         self.tree.mark_layout_dirty(host);
         CompositeEditReply {
             outcome: CompositeEditOutcome::Applied,
