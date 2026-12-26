@@ -317,81 +317,79 @@ pub(crate) fn authorize_candidates(candidates: &mut Vec<LayoutTransitionCandidat
 //
 // ============================================================================
 
-/// SPEC-HAL-078B: Identifies which conflict rule caused a transition denial.
+/// Identifiers for the layout-transition conflict rules in SPEC-HAL-078B.
 ///
-/// Each variant corresponds to a hard denial rule from SPEC-HAL-078B Section 6.
+/// [`check_candidate_conflicts`] reports the scroll, virtualization, overlay
+/// and anchoring rules. The vocabulary also covers other conflict checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictRuleId {
-    /// CONFLICT-1: Layout transition vs visual scroll transform.
-    /// Widget is inside a scroll container that applies render-time transforms.
+    /// A visual scroll transform takes precedence (CONFLICT-1).
+    ///
+    /// The basic checker also reports this rule when flags are missing.
     ScrollTransform,
-    /// CONFLICT-2: Layout transition vs virtualization projection.
-    /// Widget's rect originates from recycled/projected virtualization.
+
+    /// Virtualization projection owns the displayed geometry (CONFLICT-2).
     VirtualizationProjection,
-    /// CONFLICT-3: Layout transition vs overlay participation.
-    /// Widget participates in tooltip, popover, menu, or transient overlay.
+
+    /// The widget participates in an overlay with its own lifetime (CONFLICT-3).
     OverlayParticipation,
-    /// CONFLICT-4: Layout transition vs viewport anchoring compensation.
-    /// Rect movement is compensated by scroll anchoring.
+
+    /// Viewport anchoring compensation takes precedence (CONFLICT-4).
     ViewportAnchoring,
-    /// CONFLICT-5: Layout transition vs render-time rect mutation.
-    /// Render-time system mutates rects directly (e.g., Batcher scroll).
+
+    /// A render-time system directly mutates the rectangle (CONFLICT-5).
     RenderTimeRectMutation,
-    /// CONFLICT-COND-1: Nested layout transitions share scroll context.
-    /// Ancestor/child transitions in same scroll container.
+
+    /// Nested layout transitions share a scroll context (CONFLICT-COND-1).
     NestedTransitionScrollContext,
 }
 
-/// SPEC-HAL-078B: Result of conflict resolution for a single candidate.
+/// The result of applying conflict rules to one layout transition candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransitionConflictResult {
-    /// Candidate is allowed to proceed to Stage 2 binding.
+    /// The candidate passed the applied conflict checks.
     Allowed,
-    /// Candidate is denied due to conflict with another system.
+
+    /// The candidate was refused, with `rule` identifying the reported conflict rule.
     Denied { rule: ConflictRuleId },
 }
 
-/// SPEC-HAL-078B: Debug information for a denied transition.
-///
-/// Debug-only. No runtime cost in release builds.
+/// An owned record of one conflict denial, available with debug assertions.
 #[derive(Debug, Clone, Copy)]
 #[cfg(debug_assertions)]
 pub struct ConflictDenialRecord {
-    /// Widget that was denied
-    pub widget_id:       TreeWidgetId,
-    /// The conflict rule that caused denial
-    pub rule:            ConflictRuleId,
-    /// The dominant system that took precedence
+    /// The tree-managed ID recorded for the denied candidate.
+    pub widget_id: TreeWidgetId,
+
+    /// The rule reported for this denial.
+    pub rule: ConflictRuleId,
+
+    /// The diagnostic label for the system associated with the reported rule.
     pub dominant_system: &'static str,
 }
 
-/// SPEC-HAL-078B: Context for conflict resolution.
-///
-/// Provides read-only access to tree state needed for conflict detection.
-/// Does not own any data - references are borrowed for the resolution pass.
+/// Borrowed conflict flag records supplied by the caller for resolution.
 pub struct ConflictContext<'a> {
-    /// Maps TreeWidgetId to (NodeId, has_scroll_ancestor, is_virtualized, is_overlay)
-    /// Precomputed once per frame to avoid repeated tree walks.
+    /// The map of recorded [`ConflictFlags`] by tree-managed widget ID.
     pub widget_flags: &'a HashMap<TreeWidgetId, ConflictFlags>,
 }
 
-/// SPEC-HAL-078B: Precomputed conflict flags for a single widget.
+/// The caller-supplied conflict inputs for one widget.
 ///
-/// These flags are computed once per frame during layout and stored
-/// for O(1) lookup during conflict resolution.
+/// The default record has four false flags and passes the basic check.
+/// The basic checker denies a missing record.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ConflictFlags {
-    /// True if widget or any ancestor has layout_scroll_offset.
-    /// Used for CONFLICT-1 and CONFLICT-5 detection.
+    /// Reports a scroll context for the `ScrollTransform` check.
     pub inside_scroll_container: bool,
-    /// True if widget is realized through virtualization projection.
-    /// Used for CONFLICT-2 detection.
-    pub is_virtualized:          bool,
-    /// True if widget participates in overlay rendering.
-    /// Used for CONFLICT-3 detection.
-    pub is_overlay_participant:  bool,
-    /// True if widget is affected by scroll anchor compensation.
-    /// Used for CONFLICT-4 detection.
+
+    /// Reports projected virtualization for the `VirtualizationProjection` check.
+    pub is_virtualized: bool,
+
+    /// Reports overlay participation for the `OverlayParticipation` check.
+    pub is_overlay_participant: bool,
+
+    /// Reports viewport anchor compensation for the `ViewportAnchoring` check.
     pub has_anchor_compensation: bool,
 }
 
@@ -399,59 +397,52 @@ pub struct ConflictFlags {
 // SPEC-HAL-078B Stage 1.75: Conflict Resolution Functions
 // ============================================================================
 
-/// SPEC-HAL-078B: Check a single candidate for conflicts.
+/// Apply the basic SPEC-HAL-078B exclusions to a candidate's supplied flags.
 ///
-/// Returns Allowed if the candidate passes all conflict rules,
-/// or Denied with the first conflict rule that fails.
+/// The supplied `flags` determine the result. Missing flags produce a denial
+/// with `ScrollTransform` as the conservative rule for absent data. For a
+/// present record the first true flag wins, in scroll, virtualization,
+/// overlay and anchoring order. A record with all four flags false passes.
 ///
-/// PRINCIPLE-4: Conflicts resolve by denial, not blending.
-/// Order of checks follows precedence table (Section 8).
+/// The engine prepares tree facts and handles authorization, mounted geometry
+/// qualification and nested conflicts separately.
 #[inline]
 pub fn check_candidate_conflicts(_candidate: &LayoutTransitionCandidate, flags: Option<&ConflictFlags>) -> TransitionConflictResult {
-    // If no flags found, the widget is unknown - deny by default (don't guess)
+    // SPEC-HAL-078B requires a conservative denial when the flag record is missing.
     let Some(flags) = flags else {
-        // SPEC-HAL-078B: "If data is missing, deny, do not guess"
         return TransitionConflictResult::Denied {
-            rule: ConflictRuleId::ScrollTransform, // Conservative: assume scroll context
+            rule: ConflictRuleId::ScrollTransform,
         };
     };
 
-    // CONFLICT-1: Scroll transform takes precedence over layout transition
-    // Reason: Scroll already defines motion semantics. Dual motion is illegal.
+    // CONFLICT-1: The scroll transform owns motion in the reported scroll context.
     if flags.inside_scroll_container {
         return TransitionConflictResult::Denied {
             rule: ConflictRuleId::ScrollTransform,
         };
     }
 
-    // CONFLICT-2: Virtualization projection - identity continuity is not real
-    // Reason: Rects are recycled, widget identity is ephemeral.
+    // CONFLICT-2: Virtualization can reuse geometry across projected items.
     if flags.is_virtualized {
         return TransitionConflictResult::Denied {
             rule: ConflictRuleId::VirtualizationProjection,
         };
     }
 
-    // CONFLICT-3: Overlay participation - semantic lifetime override
-    // Reason: Overlay lifetimes are semantic, not spatial.
+    // CONFLICT-3: Overlay decisions own the participant's lifetime.
     if flags.is_overlay_participant {
         return TransitionConflictResult::Denied {
             rule: ConflictRuleId::OverlayParticipation,
         };
     }
 
-    // CONFLICT-4: Viewport anchoring compensation
-    // Reason: Anchor preservation has higher priority than animation.
+    // CONFLICT-4: Anchor compensation takes priority to preserve the viewport anchor.
     if flags.has_anchor_compensation {
         return TransitionConflictResult::Denied {
             rule: ConflictRuleId::ViewportAnchoring,
         };
     }
 
-    // CONFLICT-5: Render-time rect mutation
-    // This is covered by inside_scroll_container check (same underlying cause)
-
-    // All checks passed - candidate is allowed
     TransitionConflictResult::Allowed
 }
 
