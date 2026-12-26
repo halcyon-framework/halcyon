@@ -19,34 +19,47 @@ pub use crate::core::paragraph::TextAlign;
 /// This struct is maintained for TextBlock compatibility.
 #[derive(Debug, Clone)]
 pub struct LineModel {
-    /// Byte range into original text
-    pub start:       usize,
-    pub end:         usize,
+    /// Inclusive UTF-8 byte offset of the line in the original text.
+    pub start: usize,
+
+    /// Exclusive UTF-8 byte offset of the line in the original text.
+    ///
+    /// Any terminating LF is outside the line's range.
+    pub end: usize,
+
     /// Shaped glyph run for this line
-    pub run:         GlyphRun,
+    pub run: GlyphRun,
+
     /// Measured width of this line
-    pub width:       f32,
+    pub width: f32,
+
     /// Line height from metrics
     pub line_height: f32,
 }
 
-/// LineBreaker - breaks text into lines based on width constraints
+/// A legacy line breaker for TextBlock compatibility.
+///
+/// Uses the supplied text engine to measure tokens and shape each line.
 pub struct LineBreaker;
 
 impl LineBreaker {
-    /// Break text into lines that fit within max_width
+    /// Wraps text into shaped lines at the supplied font size.
     ///
-    /// Algorithm:
-    /// 1. Split into paragraphs by \n
-    /// 2. For each paragraph, split into tokens (words + whitespace)
-    /// 3. Greedy packing: add tokens until width exceeds max_width
-    /// 4. If single token > max_width, break by characters
+    /// Splits paragraphs at LF (`\n`) and preserves other whitespace.
+    /// Empty input and empty paragraphs, including a trailing empty paragraph,
+    /// each produce one shaped empty line.
     ///
-    /// Each line gets its own metrics from the shaped run.
+    /// Greedily packs runs of whitespace and non-whitespace using their
+    /// measured widths. An oversized token on an empty line is split at
+    /// Unicode scalar boundaries. A single scalar wider than `max_width`
+    /// stays intact and can exceed that width.
+    ///
+    /// The text engine shapes each emitted line and supplies its height
+    /// metrics. The reported width comes from the shaped run.
     pub fn break_lines(text: &str, max_width: f32, font_size: f32, text_engine: &mut dyn TextEngine) -> Vec<LineModel> {
         let mut lines = Vec::new();
 
-        // Handle empty text
+        // Empty input still produces a shaped line with height metrics.
         if text.is_empty() {
             let run = text_engine.shape("", font_size);
             let metrics = text_engine.metrics("", font_size);
@@ -60,17 +73,16 @@ impl LineBreaker {
             return lines;
         }
 
-        // Split into paragraphs by \n
+        // Split at LF while keeping offsets into the original text.
         let mut paragraph_start = 0;
         for (i, c) in text.char_indices() {
             if c == '\n' {
-                // Process paragraph up to this point
                 Self::break_paragraph(text, paragraph_start, i, max_width, font_size, text_engine, &mut lines);
                 paragraph_start = i + 1;
             }
         }
 
-        // Process final paragraph
+        // Include the trailing empty paragraph when the text ends in LF.
         if paragraph_start <= text.len() {
             Self::break_paragraph(text, paragraph_start, text.len(), max_width, font_size, text_engine, &mut lines);
         }
@@ -89,7 +101,7 @@ impl LineBreaker {
     ) {
         let paragraph = &text[para_start..para_end];
 
-        // Handle empty paragraph
+        // Empty paragraphs use the text engine's empty-line metrics.
         if paragraph.is_empty() {
             let run = text_engine.shape("", font_size);
             let metrics = text_engine.metrics("", font_size);
@@ -103,7 +115,7 @@ impl LineBreaker {
             return;
         }
 
-        // Tokenize into words and whitespace
+        // Keep whitespace runs in the token stream so their bytes and widths count.
         let tokens = Self::tokenize(paragraph);
 
         let mut line_start = 0;
@@ -113,9 +125,8 @@ impl LineBreaker {
         for token in &tokens {
             let token_width = text_engine.measure(token, font_size).0;
 
-            // Check if adding this token would exceed max_width
+            // Wrap on measured token widths, then shape the emitted line as a whole.
             if !line_tokens.is_empty() && line_width + token_width > max_width {
-                // Emit current line with per-line metrics
                 let line_text: String = line_tokens.concat();
                 let line_end = line_start + line_text.len();
                 let run = text_engine.shape(&line_text, font_size);
@@ -135,7 +146,7 @@ impl LineBreaker {
                 line_width = 0.0;
             }
 
-            // Handle token that's wider than max_width (break by characters)
+            // Split an oversized token on an empty line at scalar boundaries.
             if token_width > max_width && line_tokens.is_empty() {
                 Self::break_long_token(text, para_start + line_start, token, max_width, font_size, text_engine, lines);
                 line_start += token.len();
@@ -146,7 +157,7 @@ impl LineBreaker {
             line_width += token_width;
         }
 
-        // Emit remaining tokens with per-line metrics
+        // Flush the buffered line at the paragraph boundary.
         if !line_tokens.is_empty() {
             let line_text: String = line_tokens.concat();
             let run = text_engine.shape(&line_text, font_size);
@@ -172,7 +183,7 @@ impl LineBreaker {
         text_engine: &mut dyn TextEngine,
         lines: &mut Vec<LineModel>,
     ) {
-        // Break by characters
+        // Track the chunk start as a byte offset within the token.
         let mut char_start = 0;
         let mut current_chars = String::new();
         let mut current_width = 0.0;
@@ -181,8 +192,8 @@ impl LineBreaker {
             let char_str = &token[i..i + c.len_utf8()];
             let char_width = text_engine.measure(char_str, font_size).0;
 
+            // Flush before overflow only when a chunk is buffered.
             if !current_chars.is_empty() && current_width + char_width > max_width {
-                // Emit current characters with per-line metrics
                 let run = text_engine.shape(&current_chars, font_size);
                 let metrics = text_engine.metrics(&current_chars, font_size);
                 let width = run.width;
@@ -204,7 +215,7 @@ impl LineBreaker {
             current_width += char_width;
         }
 
-        // Emit remaining characters with per-line metrics
+        // Flush the last chunk through the end of the token.
         if !current_chars.is_empty() {
             let run = text_engine.shape(&current_chars, font_size);
             let metrics = text_engine.metrics(&current_chars, font_size);
@@ -220,7 +231,7 @@ impl LineBreaker {
         }
     }
 
-    /// Split text into tokens (words and whitespace)
+    // Group contiguous whitespace and non-whitespace into borrowed slices.
     fn tokenize(text: &str) -> Vec<&str> {
         let mut tokens = Vec::new();
         let mut start = 0;
@@ -237,7 +248,7 @@ impl LineBreaker {
             }
         }
 
-        // Push final token
+        // The last run has no following whitespace transition to close it.
         if start < text.len() {
             tokens.push(&text[start..]);
         }
