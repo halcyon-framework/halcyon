@@ -101,64 +101,56 @@ pub enum PathCommand {
     Close,
 }
 
-// ============================================================================
-// Path - Collection of path commands
-// ============================================================================
-
-/// A vector path consisting of one or more subpaths.
+/// A list of path commands in authored logical coordinates.
 ///
-/// Paths are built by issuing commands (MoveTo, LineTo, QuadTo, CubicTo, Close).
-/// The user must call move_to() to begin each subpath before issuing line/curve commands.
+/// Begin each subpath with [`Self::move_to`] and append its segments in order.
+/// The construction methods store commands for later geometry preparation.
 #[derive(Debug, Clone)]
 pub struct Path {
+    /// Authored commands in order, including subpath starts and explicit closes.
     pub commands: Vec<PathCommand>,
 }
 
 impl Path {
-    /// Create a new empty path.
+    /// Creates a path with an empty command list.
     pub fn new() -> Self {
         Self { commands: Vec::new() }
     }
 
-    /// Begin a new subpath at the given point.
+    /// Appends a move to `(x, y)` to begin a subpath.
     pub fn move_to(&mut self, x: f32, y: f32) {
         self.commands.push(PathCommand::MoveTo(x, y));
     }
 
-    /// Draw a line from the current point to the given point.
+    /// Appends a line from the current point to `(x, y)`.
     pub fn line_to(&mut self, x: f32, y: f32) {
         self.commands.push(PathCommand::LineTo(x, y));
     }
 
-    /// Draw a quadratic Bézier curve from the current point.
-    ///
-    /// # Arguments
-    /// * `cx`, `cy` - Control point
-    /// * `x`, `y` - End point
+    /// Appends a quadratic Bézier with control point `(cx, cy)` and endpoint
+    /// `(x, y)`.
     pub fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
         self.commands.push(PathCommand::QuadTo(cx, cy, x, y));
     }
 
-    /// Draw a cubic Bézier curve from the current point.
-    ///
-    /// # Arguments
-    /// * `c1x`, `c1y` - First control point
-    /// * `c2x`, `c2y` - Second control point
-    /// * `x`, `y` - End point
+    /// Appends a cubic Bézier with control points `(c1x, c1y)` and
+    /// `(c2x, c2y)`, followed by endpoint `(x, y)`.
     pub fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
         self.commands.push(PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y));
     }
 
-    /// Close the current subpath by drawing a line to the subpath start.
+    /// Appends an explicit close back to the current subpath's start.
     pub fn close(&mut self) {
         self.commands.push(PathCommand::Close);
     }
 
-    /// Flatten all curves in the path to line segments.
+    /// Returns the flat point list used by compatibility callers.
     ///
-    /// Returns a polyline (list of points) representing the flattened path.
-    /// Each subpath is flattened independently, with Close commands adding
-    /// the subpath start point to close the loop.
+    /// The list concatenates the points of each subpath without contour
+    /// boundaries. Curves use a tolerance of 0.25 logical pixels. A close
+    /// adds the start point if needed.
+    ///
+    /// A flattening refusal logs a diagnostic and returns an empty list.
     pub fn flatten(&self) -> Vec<[f32; 2]> {
         match self.flatten_points() {
             Ok(points) => points,
@@ -205,16 +197,20 @@ impl Path {
         Ok(result)
     }
 
-    /// Tessellate all contours together under the default NonZero rule.
-    /// On failure, emits a renderer diagnostic and returns an empty mesh.
+    /// Tessellates the combined contours under [`FillRule::NonZero`].
+    ///
+    /// A refusal logs a diagnostic and returns empty vertex and index lists
+    /// with zero bounds. Use [`Self::try_to_mesh_with_fill_rule`] to distinguish
+    /// a refusal from a valid empty fill.
     pub fn to_mesh(&self) -> PathMesh {
         mesh_or_report(self.try_to_mesh_with_fill_rule(FillRule::NonZero))
     }
 
-    /// Tessellate this path in logical coordinates under the requested fill rule.
+    /// Checks and tessellates the combined contours under the requested fill rule.
     ///
-    /// Each contour is implicitly closed for fill. An empty filled region
-    /// succeeds with an empty mesh.
+    /// Each contour closes implicitly. The mesh uses authored logical
+    /// coordinates with snapping disabled. An empty filled region succeeds
+    /// with an empty mesh. A refusal returns [`PathFillError`].
     pub fn try_to_mesh_with_fill_rule(&self, rule: FillRule) -> Result<PathMesh, PathFillError> {
         self.flatten_fill()?.tessellate(rule, PixelSnapMode::None, 1.0)
     }
@@ -223,10 +219,11 @@ impl Path {
         FillContours::new(self)
     }
 
-    /// Compute a deterministic content hash of the path command sequence.
+    /// Hashes the ordered commands for cache lookup.
     ///
-    /// SPEC-HAL-264 §4.2: Two paths with identical command sequences produce identical hashes.
-    /// Float values are converted to bits via `f32::to_bits()` before hashing.
+    /// The current implementation feeds `DefaultHasher` a variant tag and
+    /// the exact `f32::to_bits` of each coordinate. A close contributes its
+    /// tag alone.
     pub fn content_hash(&self) -> u64 {
         use std::{
             collections::hash_map::DefaultHasher,
@@ -234,6 +231,7 @@ impl Path {
         };
 
         let mut hasher = DefaultHasher::new();
+
         for cmd in &self.commands {
             match cmd {
                 PathCommand::MoveTo(x, y) => {
@@ -267,21 +265,22 @@ impl Path {
                 }
             }
         }
+
         hasher.finish()
     }
 
-    /// Compute the axis-aligned bounding box of the path.
+    /// Returns axis-aligned logical bounds over the samples from [`Self::flatten`].
     ///
-    /// SPEC-HAL-264 §4: Used to construct MeshCacheKey render dimensions.
-    /// Flattens curves to line segments, then computes min/max bounds.
+    /// This is a flattened approximation. An empty point list yields zero bounds.
     pub fn bounds(&self) -> RectF {
         compute_bounds(&self.flatten())
     }
 
-    /// Return a new Path with all coordinates scaled uniformly and translated.
+    /// Returns a new path with uniformly scaled and translated points.
     ///
-    /// Each coordinate is transformed as: x' = x * scale + translate_x, y' = y * scale + translate_y.
-    /// `Close` commands pass through unchanged (no coordinates).
+    /// Endpoints and control points map to `x * scale + translate_x` and
+    /// `y * scale + translate_y`. The new path carries through `Close` commands
+    /// in their original order.
     pub fn transformed(&self, scale: f32, translate_x: f32, translate_y: f32) -> Path {
         let commands = self
             .commands
@@ -303,18 +302,26 @@ impl Path {
                 PathCommand::Close => PathCommand::Close,
             })
             .collect();
+
         Path { commands }
     }
 }
 
 impl Default for Path {
+    /// Creates the empty command list returned by [`Path::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Project the flattened contour points, then tessellate under NonZero.
-/// Intersections are produced from the projected edges (SPEC-R-004 §13.2).
+/// Projects the checked contours and tessellates a compound NonZero fill.
+///
+/// Pass the finite positive logical-to-physical scale as `dpr`. The requested
+/// mode applies to authored contour points before tessellation. Intersections
+/// keep the positions computed from the projected edges (SPEC-R-004 §13.2).
+///
+/// The mesh uses logical coordinates. A refusal logs a diagnostic and
+/// returns an empty mesh with zero bounds.
 pub fn tessellate_and_snap(path: &Path, snap_mode: PixelSnapMode, dpr: f32) -> PathMesh {
     mesh_or_report(path.flatten_fill().and_then(|contours| contours.tessellate(FillRule::NonZero, snap_mode, dpr)))
 }
@@ -334,45 +341,33 @@ fn mesh_or_report(result: Result<PathMesh, PathFillError>) -> PathMesh {
 }
 
 impl Path {
-    /// Build a rounded rectangle path.
+    /// Builds a closed rectangle path at logical top-left `(x, y)` with the
+    /// supplied width and height.
     ///
-    /// Creates a closed path for a rectangle with rounded corners.
-    /// Uses quadratic Bezier curves to approximate quarter-circle arcs.
-    ///
-    /// # Arguments
-    /// * `x`, `y` - Top-left corner of the bounding rectangle
-    /// * `width`, `height` - Dimensions of the rectangle
-    /// * `radius` - Corner radius (clamped to min(width, height) / 2)
-    ///
-    /// # Returns
-    /// A closed Path representing the rounded rectangle.
+    /// The radius is clamped between zero and the nonnegative half of the
+    /// smaller dimension. A clamped radius below `0.001` uses straight corners.
+    /// Otherwise, four cubic Béziers approximate the rounded corners.
     pub fn rounded_rect(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Self {
         let mut path = Path::new();
-
-        // Clamp radius to avoid degenerate geometry
         let max_radius = (width.min(height) / 2.0).max(0.0);
         let r = radius.clamp(0.0, max_radius);
 
         if r < 0.001 {
-            // Degenerate case: just a rectangle
             path.move_to(x, y);
             path.line_to(x + width, y);
             path.line_to(x + width, y + height);
             path.line_to(x, y + height);
             path.close();
+
             return path;
         }
 
-        // κ: cubic Bezier control point factor for circular arc approximation.
-        // 4 control points per quarter-circle: P0, P1=P0+κ·tangent, P2=P3+κ·tangent, P3.
-        // Max radial error: 0.027% of radius (vs 5.4% for quadratic).
+        // Tangent offset factor for each cubic quarter-circle approximation.
         const K: f32 = 0.5522847498;
-        let rk = r * K; // control point offset from arc endpoint
+        let rk = r * K;
 
-        // Start at top edge, after top-left corner arc
+        // Start on the top edge and round the top-right corner.
         path.move_to(x + r, y);
-
-        // Top edge → top-right corner
         path.line_to(x + width - r, y);
         path.cubic_to(
             x + width - r + rk,
@@ -417,6 +412,7 @@ impl Path {
         );
 
         path.close();
+
         path
     }
 
@@ -1065,14 +1061,17 @@ pub(crate) fn compute_bounds(points: &[[f32; 2]]) -> RectF {
 // ============================================================================
 
 impl Path {
-    /// Build a stroke mesh for this path using the given stroke parameters.
+    /// Expands the path into a CPU stroke mesh in logical coordinates.
     ///
-    /// Flattens curves using the standard tolerance (0.25 logical px), then
-    /// generates stroke geometry with the specified caps and joins.
+    /// After flattening, each subpath is expanded separately. Explicitly
+    /// closed subpaths join back to their start. Open subpaths use endpoint
+    /// caps. The bounds come from the emitted vertices.
     ///
-    /// Returns `None` for paths with no drawable segments.
+    /// Returns `None` if flattening is refused or no stroke triangles are
+    /// emitted.
     pub fn build_stroke_mesh(&self, params: StrokeParams) -> Option<StrokeMesh> {
         let subpaths = split_into_subpaths(&self.commands).ok()?;
+
         if subpaths.is_empty() {
             return None;
         }
@@ -1084,6 +1083,7 @@ impl Path {
             if subpath.points.len() < 2 {
                 continue;
             }
+
             let base = vertices.len() as u32;
             build_stroke_for_subpath(&subpath.points, subpath.closed, params, &mut vertices, &mut indices, base);
         }
@@ -1092,7 +1092,6 @@ impl Path {
             return None;
         }
 
-        // Bounds = exact min/max of produced vertices, no inflation
         let bounds = compute_bounds(&vertices);
 
         Some(StrokeMesh { vertices, indices, bounds })
