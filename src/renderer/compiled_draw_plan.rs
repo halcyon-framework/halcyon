@@ -1,31 +1,13 @@
-//! SPEC-HAL-084: CompiledDrawPlan — Compile Phase Output
+//! Prepared draw plans and encoded target outputs.
 //!
-//! CompiledDrawPlan is the GPU-ready output of the Compile phase. It contains
-//! all resources needed for command encoding in the Execute phase.
+//! The Compile phase (SPEC-HAL-084) prepares draw data and bindings.
+//! [`CompiledDrawPlan`] and [`MultiTargetDrawPlan`] carry compiled data for the
+//! renderer's current frame and preparation. The multi-target plan carries the
+//! compositor surface stack that determines surface draw order.
 //!
-//! # Data Flow
-//!
-//! ```text
-//! DrawPlan (CPU-only, from Build phase)
-//!     ↓
-//! WgpuRenderer::compile_multi()  ← Compile phase
-//!     ↓
-//! MultiTargetDrawPlan (GPU-ready)
-//!     ↓
-//! WgpuRenderer::render_multi()  ← Execute phase (command encoding only)
-//! ```
-//!
-//! # Invariants (SPEC-HAL-084)
-//!
-//! - INV-COMPILE-001: CompiledDrawPlan contains all GPU-prepared data for a frame
-//! - INV-COMPILE-002: Compile phase performs all buffer uploads and resource binding
-//! - INV-COMPILE-003: Execute phase only encodes commands, no buffer writes
-//! - INV-COMPILE-004: CompiledDrawPlan is valid only for the frame it was compiled for
-//!
-//! # SPEC-HAL-081A Current Contract Invariants
-//!
-//! - INV-COMP-P04: Surface stack is authoritative for draw order
-//! - Surface stack is MANDATORY (not optional)
+//! `WgpuRenderer::render_multi` encodes commands into one
+//! [`MultiTargetRenderOutput`] per rendered target. The ordinary submission and
+//! presentation path consumes these outputs through `WgpuRenderer::submit_and_present`.
 
 use crate::{
     compositor::{BaseContract, Contract, Contracted, MultiSurfaceContract, SurfaceId, SurfaceStackSnapshot},
@@ -376,12 +358,12 @@ impl MultiTargetDrawPlan {
     }
 }
 
-/// SPEC-HAL-081B: Render output for a single target in multi-surface rendering.
+/// Encoded output for one target in the multi-surface renderer (SPEC-HAL-081B).
 ///
-/// One of these is produced per target during render_multi().
-///
-/// HAL385 §9 deliberately seals the original command. Explicit raw submission
-/// uses consuming `into_raw_parts`, quarantining any transient frost backing.
+/// The original command stays in its private wrapper under SPEC-HAL-385.
+/// Pass the output to `WgpuRenderer::submit_and_present`, discard it with
+/// [`Self::cancel_unsubmitted`], or take ownership of the raw parts with
+/// [`Self::into_raw_parts`].
 ///
 /// ```compile_fail,E0609
 /// use halcyon::renderer::MultiTargetRenderOutput;
@@ -404,14 +386,20 @@ impl MultiTargetDrawPlan {
 /// let _: fn(MultiTargetRenderOutput) = MultiTargetRenderOutput::cancel_unsubmitted;
 /// ```
 pub struct MultiTargetRenderOutput {
-    commands:           crate::renderer::frosted_glass::EncodedTargetCommands,
-    /// The SurfaceId this output is for.
-    pub surface_id:     SurfaceId,
-    /// The surface texture to present.
+    commands: crate::renderer::frosted_glass::EncodedTargetCommands,
+
+    /// Surface identifier recorded for this output.
+    pub surface_id: SurfaceId,
+
+    /// Acquired surface texture retained for presentation.
     pub surface_output: wgpu::SurfaceTexture,
 }
+
 impl MultiTargetRenderOutput {
-    /// Ordinary output without transient frosting custody (HAL385 §8.8).
+    /// Wraps a caller-supplied command buffer as unmanaged alongside its surface texture.
+    ///
+    /// The caller is responsible for matching the surface ID, texture and
+    /// commands to the intended submission.
     pub fn new(surface_id: SurfaceId, command_buffer: wgpu::CommandBuffer, surface_output: wgpu::SurfaceTexture) -> Self {
         Self {
             surface_id,
@@ -419,6 +407,7 @@ impl MultiTargetRenderOutput {
             surface_output,
         }
     }
+
     pub(crate) fn from_encoded(
         surface_id: SurfaceId,
         commands: crate::renderer::frosted_glass::EncodedTargetCommands,
@@ -433,14 +422,22 @@ impl MultiTargetRenderOutput {
     pub(crate) fn into_submission_parts(self) -> (crate::renderer::frosted_glass::EncodedTargetCommands, wgpu::SurfaceTexture) {
         (self.commands, self.surface_output)
     }
-    /// Explicitly dispose of a still-owned unsubmitted command before releasing
-    /// its frost backing. Consuming raw export relinquishes that authority.
+
+    /// Discards an unsubmitted output.
+    ///
+    /// Drops the command buffer and cancels any attached managed use before
+    /// dropping the surface texture.
     pub fn cancel_unsubmitted(self) {
         drop(self.commands);
         drop(self.surface_output);
     }
-    /// Consuming raw export preserves custom submission capability but cannot
-    /// certify completion or reattach the original frost use to a replacement.
+
+    /// Returns the surface ID, original command buffer and surface texture for
+    /// caller-managed submission and presentation.
+    ///
+    /// Export quarantines any attached managed optical use under SPEC-HAL-385.
+    /// Its budget charge remains with the renderer if the caller drops or
+    /// submits the raw command buffer or rewraps it with [`Self::new`].
     pub fn into_raw_parts(self) -> (SurfaceId, wgpu::CommandBuffer, wgpu::SurfaceTexture) {
         (self.surface_id, self.commands.into_raw(), self.surface_output)
     }
