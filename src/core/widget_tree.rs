@@ -5618,32 +5618,29 @@ impl WidgetTree {
     // SPEC-HAL-086 Stage 4: Global Scroll Animation Tick
     // ========================================================================
 
-    /// Update visual scroll offsets for all scrollable widgets in the tree.
+    /// Advance exposed scroll containers' visual offsets using `dt_secs` (HAL-086).
     ///
-    /// SPEC-HAL-086 Stage 4: This is called once per frame during the Animation Tick
-    /// phase, after event routing and before layout/scene build. It advances the
-    /// visual scroll offset toward the target offset using exponential smoothing.
-    ///
-    /// SPEC-HAL-086 Stage 6: Frame-driven drag visual updates. This is the ONLY place
-    /// that updates visual_offset. Event handlers only set target_offset, never visual.
-    /// In Drag mode, visual instantly tracks target; in Normal mode, smooth interpolation.
-    ///
-    /// Widgets that expose a scroll container via `scroll_container_mut()` will
-    /// have their visual offsets updated. Other widgets are skipped.
+    /// Records a geometry origin and marks paint dirty for each node whose
+    /// visual offset changes.
     pub fn update_scroll_animations(&mut self, dt_secs: f32) {
         self.update_scroll_animations_in_roots(dt_secs, None);
     }
 
     pub(crate) fn update_scroll_animations_in_roots(&mut self, dt_secs: f32, roots: Option<&[NodeId]>) {
         let mut changed_scroll_nodes = Vec::new();
+
+        // A rooted scan visits only its selected subtrees and advances scroll
+        // through the containers their occupied nodes expose.
         for idx in 0..self.nodes.len() {
             if !self.node_is_in_frame_roots(NodeId(idx), roots) {
                 continue;
             }
+
             if let Some(node) = self.nodes.get_mut(idx).and_then(|n| n.as_mut()) {
                 if let Some(scroll) = node.widget.scroll_container_mut() {
                     let previous = scroll.visual_offset();
                     scroll.update_visual(dt_secs);
+
                     if scroll.visual_offset() != previous {
                         changed_scroll_nodes.push(NodeId(idx));
                     }
@@ -5651,45 +5648,60 @@ impl WidgetTree {
             }
         }
 
-        // The presented scroll transform belongs to the ScrollArea's retained
-        // fragment. Advancing it is paint-only, but replaying the old fragment
-        // would replay the old transform indefinitely.
+        // Invalidate retained fragments after the scan so paint uses the
+        // changed scroll transforms.
         for node_id in changed_scroll_nodes {
             self.record_geometry_origin(node_id);
             self.mark_paint_dirty(node_id);
         }
     }
 
-    /// Finish the frame's scroll update after current input has had its
-    /// opportunity to interrupt post-release motion.
+    /// Advance admitted kinetic scroll using the frame timestamp (HAL-086).
+    ///
+    /// An actual offset change records a geometry origin and marks paint dirty.
+    /// A vertical change also marks the nearest scroll-dependent ancestor for
+    /// layout, when present.
+    ///
+    /// Returns `false` if there's no admitted mount or the owner lookup, mount
+    /// identity or frame participation check fails. Otherwise returns whether
+    /// kinetic work remains active after the attempt.
     pub fn advance_kinetic_scroll_for_frame(&mut self, frame: &crate::core::app::FrameTime) -> bool {
         self.advance_kinetic_scroll_in_roots(frame, None)
     }
 
     pub(crate) fn advance_kinetic_scroll_in_roots(&mut self, frame: &crate::core::app::FrameTime, roots: Option<&[NodeId]>) -> bool {
+        // Resolve the admitted owner and match its current concrete mount.
+        // The step also requires membership in the selected roots and current
+        // frame participation.
         let Some(mount) = self.scroll_intent_admission.kinetic_scroll_mount() else {
             return false;
         };
+
         let owner = mount.owner();
         let Some(node_id) = self.find_by_id(owner) else {
             return false;
         };
+
         if self.concrete_mount(owner).as_ref() != Some(&mount) {
             return false;
         }
+
         if !self.node_is_in_frame_roots(node_id, roots) || !self.participates_in_frame(node_id) {
             return false;
         }
+
         if let Some(node) = self.nodes[node_id.0].as_mut()
             && let Some(area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>()
             && let Some(axis) = area.advance_kinetic_scroll(frame.now)
         {
             self.record_geometry_origin(node_id);
             self.mark_paint_dirty(node_id);
+
             if axis == crate::core::event::GestureAxis::Vertical {
                 self.mark_nearest_scroll_dependent_ancestor_layout(owner);
             }
         }
+
         self.scroll_intent_admission.has_kinetic_scroll()
     }
 
@@ -5726,8 +5738,8 @@ impl WidgetTree {
         }
     }
 
-    /// SPEC-HAL-086 Stage 12: Check if any scroll container needs continuous frame updates.
-    /// Returns true if any scroll is in Drag mode or has active inertia.
+    /// Report whether kinetic scroll is active in the admission state or a
+    /// participating node's scroll container reports animation demand.
     pub fn any_scroll_needs_animation(&self) -> bool {
         self.any_scroll_needs_animation_in_roots(None)
     }
@@ -5737,6 +5749,8 @@ impl WidgetTree {
     }
 
     pub(crate) fn any_scroll_needs_animation_in_roots(&self, roots: Option<&[NodeId]>) -> bool {
+        // A rooted query checks the admitted owner's root and participation.
+        // An unrestricted query can use the active admission directly.
         if self.scroll_intent_admission.has_kinetic_scroll()
             && roots.is_none_or(|_| {
                 self.scroll_intent_admission
@@ -5747,10 +5761,12 @@ impl WidgetTree {
         {
             return true;
         }
+
         for idx in 0..self.nodes.len() {
             if !self.node_is_in_frame_roots(NodeId(idx), roots) {
                 continue;
             }
+
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
                 if let Some(scroll) = node.widget.scroll_container() {
                     if scroll.needs_animation() && self.participates_in_frame(NodeId(idx)) {
@@ -5759,12 +5775,12 @@ impl WidgetTree {
                 }
             }
         }
+
         false
     }
 
-    /// SPEC-HAL-101 Stage-4C: Check if any widget needs continuous animation frames.
-    /// Returns true if any widget's needs_animation() returns true.
-    /// Used for caret blinking in focused TextFields.
+    /// Report whether any widget that participates in the frame reports
+    /// `needs_animation`.
     pub fn any_widget_needs_animation(&self) -> bool {
         self.any_widget_needs_animation_in_roots(None)
     }
@@ -5774,37 +5790,44 @@ impl WidgetTree {
             if !self.node_is_in_frame_roots(NodeId(idx), roots) {
                 continue;
             }
+
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
                 if node.widget.needs_animation() && self.participates_in_frame(NodeId(idx)) {
                     return true;
                 }
             }
         }
+
         false
     }
 
-    /// SPEC-HAL-354: Check whether any widget needs update-phase ticks.
+    /// Report whether the tree has update work (HAL-354).
     ///
-    /// Animation also implies update work, but update-only widgets do not
-    /// imply per-frame paint invalidation.
+    /// Returns `true` for pending widget availability, a widget reporting
+    /// `needs_update`, or a participating widget reporting `needs_animation`.
     pub fn any_widget_needs_update(&self) -> bool {
         self.any_widget_needs_update_in_roots(None)
     }
 
     pub(crate) fn any_widget_needs_update_in_roots(&self, roots: Option<&[NodeId]>) -> bool {
+        // Pending availability can require an update before scanning widgets.
         if roots.map_or_else(|| self.has_pending_widget_availability(), |roots| roots.iter().any(|root| self.has_pending_widget_availability_in_root(*root))) {
             return true;
         }
+
         for idx in 0..self.nodes.len() {
             if !self.node_is_in_frame_roots(NodeId(idx), roots) {
                 continue;
             }
+
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
+                // Frame participation qualifies the animation branch only.
                 if node.widget.needs_update() || (node.widget.needs_animation() && self.participates_in_frame(NodeId(idx))) {
                     return true;
                 }
             }
         }
+
         false
     }
 
