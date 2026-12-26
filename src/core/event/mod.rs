@@ -3549,16 +3549,30 @@ pub enum WheelDelta {
     ),
 }
 
-/// Unique identifier for registered shortcuts
+/// Identifier returned by one shortcut-fusion registry.
+/// The public integer wrapper does not validate registration or provide cross-registry uniqueness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ShortcutId(pub u32);
+pub struct ShortcutId(
+    /// Stored registry-local shortcut number.
+    pub u32,
+);
 
-/// Scope for shortcut matching
+/// Scope designation stored with a registered shortcut match.
+/// These tags describe the registration; constructing one does not resolve focus,
+/// validate tree membership or invoke an action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutScope {
+    /// Registration designated for global shortcut matching.
     Global,
+
+    /// Registration designated for the focused widget.
     FocusedWidget,
-    WidgetTree(TreeWidgetId),
+
+    /// Registration designated for a widget subtree.
+    WidgetTree(
+        /// Stored subtree root identity, without mount or membership validation.
+        TreeWidgetId,
+    ),
 }
 
 /// Native contact-lifetime observation transported without desktop click interpretation.
@@ -3787,10 +3801,15 @@ impl RawInputEvent {
 // SPEC-HAL-033: Fused Event Types
 // ============================================================================
 
-/// Source of scroll events
+/// Device category carried by a fused wheel-scroll observation.
+/// The displacement has already passed through fusion's existing normalization;
+/// this tag does not select a scroll owner or apply another conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollSource {
+    /// Scroll observation originating from the Mouse device category.
     Wheel,
+
+    /// Scroll observation originating from the Touchpad device category.
     Touchpad,
 }
 
@@ -3840,156 +3859,364 @@ impl PointerButtonsState {
     }
 }
 
-/// Fused input events (post-fusion, ready for routing)
+/// Window-qualified input values produced by fusion, including synthetic lifecycle records.
 ///
-/// SPEC-HAL-151: All variants carry window_id to identify the originating window.
-/// INV-151-WINDOW-ORIGIN: Every fused event MUST carry its originating WindowId.
+/// INV-151-WINDOW-ORIGIN: Every fused event carries its originating WindowId.
+/// The value retains input facts; domain admission, press provenance and widget
+/// routing remain with their existing owners and delivery envelope.
 #[derive(Debug, Clone)]
 pub enum FusedInputEvent {
+    /// Beginning of a native touch contact, distinct from desktop pointer click classification.
     TouchDown {
-        window_id:   WindowId,
-        time:        Instant,
-        pointer_id:  PointerId,
-        pos:         Point,
-        button:      PointerButton,
+        /// Originating window for this contact.
+        window_id: WindowId,
+
+        /// Timestamp of the contact-start observation.
+        time: Instant,
+
+        /// Framework identity assigned to this contact, distinct from its native contact number.
+        pointer_id: PointerId,
+
+        /// Contact position in window logical coordinates.
+        pos: Point,
+
+        /// Framework button role carried for the contact; native touch fusion supplies Primary.
+        button: PointerButton,
+
+        /// Compatibility click count; native touch fusion supplies one without desktop multi-click classification.
         click_count: u8,
     },
+
+    /// Movement of an existing native touch contact.
     TouchMove {
-        window_id:  WindowId,
-        time:       Instant,
+        /// Originating window for this contact.
+        window_id: WindowId,
+
+        /// Timestamp of the contact-movement observation.
+        time: Instant,
+
+        /// Framework identity of the continuing contact.
         pointer_id: PointerId,
-        pos:        Point,
-        delta:      (f32, f32),
-        buttons:    PointerButtonsState,
+
+        /// Current contact position in window logical coordinates.
+        pos: Point,
+
+        /// Logical displacement from the previous accepted contact position.
+        delta: (f32, f32),
+
+        /// Button-role snapshot carried for the contact; native touch fusion sets Primary.
+        buttons: PointerButtonsState,
     },
+
+    /// Normal end of a native touch contact.
     TouchUp {
-        window_id:  WindowId,
-        time:       Instant,
+        /// Originating window for this contact.
+        window_id: WindowId,
+
+        /// Timestamp of the contact-end observation.
+        time: Instant,
+
+        /// Framework identity of the ending contact.
         pointer_id: PointerId,
-        pos:        Point,
-        button:     PointerButton,
+
+        /// Final contact position in window logical coordinates.
+        pos: Point,
+
+        /// Framework button role carried for the contact; native touch fusion supplies Primary.
+        button: PointerButton,
     },
+
+    /// Cancellation of a native touch contact, including cancellation synthesized by fusion.
     TouchCancel {
-        window_id:  WindowId,
-        time:       Instant,
+        /// Originating window for this contact.
+        window_id: WindowId,
+
+        /// Timestamp carried by the cancellation observation.
+        time: Instant,
+
+        /// Framework identity of the cancelled contact.
         pointer_id: PointerId,
-        pos:        Point,
+
+        /// Cancellation position in window logical coordinates, using the last accepted position when needed.
+        pos: Point,
     },
-    // Pointer events
+
+    /// Lease-qualified relative logical motion after ingress normalization.
+    /// The router still validates the current lease and delivery owner; this value grants neither.
     RelativePointerMotion {
-        lease_id:   RelativePointerLeaseId,
-        window_id:  WindowId,
+        /// Lease identity supplied by the admitted relative-motion stream.
+        lease_id: RelativePointerLeaseId,
+
+        /// Window bound to the relative-motion stream.
+        window_id: WindowId,
+
+        /// Pointer identity bound to the relative-motion stream.
         pointer_id: PointerId,
-        time:       Instant,
-        delta:      RelativeLogicalDelta,
+
+        /// Timestamp of the latest sample represented by this motion.
+        time: Instant,
+
+        /// Validated logical displacement, including any permitted coalescing.
+        delta: RelativeLogicalDelta,
     },
+
+    /// Absolute pointer movement, including a coalesced movement batch.
     PointerMove {
+        /// Originating window for this pointer observation.
         window_id: WindowId,
-        time:      Instant,
-        pos:       Point,
-        delta:     (f32, f32),
-        device:    PointerDevice,
-        buttons:   PointerButtonsState,
+
+        /// Timestamp of the latest sample represented by this movement.
+        time: Instant,
+
+        /// Latest pointer position in window logical coordinates.
+        pos: Point,
+
+        /// Logical displacement accumulated by the represented movement samples.
+        delta: (f32, f32),
+
+        /// Pointer device category carried by the latest represented sample.
+        device: PointerDevice,
+
+        /// Stored button-role snapshot carried with this movement.
+        buttons: PointerButtonsState,
     },
+
+    /// Pointer-button press with fusion's existing click-count classification.
     PointerDown {
-        window_id:   WindowId,
-        time:        Instant,
-        pos:         Point,
-        device:      PointerDevice,
-        button:      PointerButton,
-        click_count: u8, // 1=single, 2=double, 3=triple
+        /// Originating window for this pointer press.
+        window_id: WindowId,
+
+        /// Timestamp of the pointer press.
+        time: Instant,
+
+        /// Press position in window logical coordinates.
+        pos: Point,
+
+        /// Originating pointer device category.
+        device: PointerDevice,
+
+        /// Framework button role that was pressed.
+        button: PointerButton,
+
+        /// Click count classified by fusion; carrying the count does not activate a widget.
+        click_count: u8,
     },
+
+    /// Pointer-button release.
     PointerUp {
+        /// Originating window for this pointer release.
         window_id: WindowId,
-        time:      Instant,
-        pos:       Point,
-        device:    PointerDevice,
-        button:    PointerButton,
+
+        /// Timestamp of the pointer release.
+        time: Instant,
+
+        /// Release position in window logical coordinates.
+        pos: Point,
+
+        /// Originating pointer device category.
+        device: PointerDevice,
+
+        /// Framework button role that was released.
+        button: PointerButton,
     },
+
+    /// Beginning of fusion's existing threshold-classified pointer drag.
+    /// This observation does not itself grant gesture ownership or pointer capture.
     DragStart {
+        /// Originating window for the drag.
         window_id: WindowId,
-        time:      Instant,
-        origin:    Point,
-        button:    PointerButton,
+
+        /// Timestamp of the movement that started the classified drag.
+        time: Instant,
+
+        /// Original press position in window logical coordinates.
+        origin: Point,
+
+        /// Framework button role associated with the drag.
+        button: PointerButton,
     },
+
+    /// Movement of fusion's classified pointer drag, including a coalesced batch.
     DragUpdate {
+        /// Originating window for the drag.
         window_id: WindowId,
-        time:      Instant,
-        origin:    Point,
-        current:   Point,
-        delta:     (f32, f32),
-        button:    PointerButton,
+
+        /// Timestamp of the latest sample represented by this update.
+        time: Instant,
+
+        /// Original press position in window logical coordinates.
+        origin: Point,
+
+        /// Latest drag position in window logical coordinates.
+        current: Point,
+
+        /// Logical displacement accumulated by the represented update samples.
+        delta: (f32, f32),
+
+        /// Framework button role associated with the drag.
+        button: PointerButton,
     },
+
+    /// End of fusion's classified pointer drag, by release or cancellation.
     DragEnd {
+        /// Originating window for the drag.
         window_id: WindowId,
-        time:      Instant,
-        origin:    Point,
-        current:   Point,
-        button:    PointerButton,
+
+        /// Timestamp carried by the drag-end observation.
+        time: Instant,
+
+        /// Original press position in window logical coordinates.
+        origin: Point,
+
+        /// Final or last retained drag position in window logical coordinates.
+        current: Point,
+
+        /// Framework button role associated with the drag.
+        button: PointerButton,
+
+        /// Whether this end represents cancellation rather than normal release.
         cancelled: bool,
     },
+
+    /// Normalized wheel-scroll displacement, including a coalesced batch.
+    /// Native touch-contact scrolling uses the separate touch arbitration path.
     Scroll {
+        /// Originating window for this scroll observation.
         window_id: WindowId,
-        time:      Instant,
-        pos:       Point,
-        delta:     (f32, f32), // logical pixels, normalized
-        source:    ScrollSource,
+
+        /// Timestamp of the latest sample represented by this scroll.
+        time: Instant,
+
+        /// Latest pointer position in window logical coordinates.
+        pos: Point,
+
+        /// Normalized logical displacement accumulated by the represented scroll samples.
+        delta: (f32, f32),
+
+        /// Originating wheel or touchpad device category.
+        source: ScrollSource,
     },
 
-    // Keyboard / shortcuts
+    /// Key press retaining logical and physical identities as supplied by ingress.
     KeyDown {
-        window_id:    WindowId,
-        time:         Instant,
-        key_code:     KeyCode,
-        physical_key: PhysicalKeyCode,
-        reservation:  Option<KeyboardKeyReservation>,
-        modifiers:    Modifiers,
-        repeat:       bool,
-    },
-    KeyUp {
-        window_id:    WindowId,
-        time:         Instant,
-        key_code:     KeyCode,
-        physical_key: PhysicalKeyCode,
-        reservation:  Option<KeyboardKeyReservation>,
-        modifiers:    Modifiers,
-    },
-    TextInput {
+        /// Originating window for this key press.
         window_id: WindowId,
-        time:      Instant,
-        text:      String,
+
+        /// Timestamp of the key press.
+        time: Instant,
+
+        /// Layout-dependent logical key identity.
+        key_code: KeyCode,
+
+        /// Physical key identity; Unknown remains distinct from logical identity.
+        physical_key: PhysicalKeyCode,
+
+        /// Optional native keyboard reservation observation retained for admission checks.
+        reservation: Option<KeyboardKeyReservation>,
+
+        /// Modifier snapshot carried with the key press.
+        modifiers: Modifiers,
+
+        /// Repeat flag supplied for this key press.
+        repeat: bool,
+    },
+
+    /// Key release retaining logical and physical identities as supplied by ingress.
+    KeyUp {
+        /// Originating window for this key release.
+        window_id: WindowId,
+
+        /// Timestamp of the key release.
+        time: Instant,
+
+        /// Layout-dependent logical key identity.
+        key_code: KeyCode,
+
+        /// Physical key identity; Unknown remains distinct from logical identity.
+        physical_key: PhysicalKeyCode,
+
+        /// Optional native keyboard reservation observation retained for admission checks.
+        reservation: Option<KeyboardKeyReservation>,
+
+        /// Modifier snapshot carried with the key release.
         modifiers: Modifiers,
     },
+
+    /// Text payload carried independently of key-binding interpretation.
+    TextInput {
+        /// Originating window for the text observation.
+        window_id: WindowId,
+
+        /// Timestamp of the text observation.
+        time: Instant,
+
+        /// Supplied text payload; this value does not perform binding lookup.
+        text: String,
+
+        /// Modifier snapshot carried with the text observation.
+        modifiers: Modifiers,
+    },
+
+    /// Legacy registered-chord match produced alongside KeyDown.
+    /// The current widget router logs this variant without widget dispatch;
+    /// carrying this record does not invoke an application action.
     Shortcut {
+        /// Originating window for the matching key observation.
         window_id: WindowId,
-        time:      Instant,
-        id:        ShortcutId,
-        scope:     ShortcutScope,
+
+        /// Timestamp of the matching key observation.
+        time: Instant,
+
+        /// Identifier returned by the shortcut-fusion registry.
+        id: ShortcutId,
+
+        /// Scope designation stored with the matching registration.
+        scope: ShortcutScope,
     },
 
-    // Focus + synthetic
+    /// Window-focus observation retained for the existing interaction-domain lifecycle.
     FocusChanged {
+        /// Window whose focus condition was observed.
         window_id: WindowId,
-        time:      Instant,
-        focused:   bool,
-    },
-    Tick {
-        window_id: WindowId,
-        time:      Instant,
-        dt:        std::time::Duration,
+
+        /// Timestamp of the window-focus observation.
+        time: Instant,
+
+        /// Whether the window was observed to have focus.
+        focused: bool,
     },
 
-    /// SPEC-HAL-044: Window resize event for viewport updates
-    /// INV-RESIZE-SIGNAL-1: Every resize must be delivered to active Screen
-    Resize {
+    /// Synthetic timing value; the current widget router does not dispatch this variant.
+    Tick {
+        /// Window associated with the synthetic timing value.
         window_id: WindowId,
-        width:     f32,
-        height:    f32,
+
+        /// Timestamp carried by the synthetic timing value.
+        time: Instant,
+
+        /// Elapsed duration carried by the producer, without a scheduling-frequency guarantee.
+        dt: std::time::Duration,
+    },
+
+    /// SPEC-HAL-044: Window resize event for viewport updates.
+    /// INV-RESIZE-SIGNAL-1: Every resize must be delivered to active Screen.
+    /// The dimensions are logical; the widget router does not dispatch this value.
+    Resize {
+        /// Window whose logical viewport dimensions changed.
+        window_id: WindowId,
+
+        /// Supplied logical viewport width.
+        width: f32,
+
+        /// Supplied logical viewport height.
+        height: f32,
     },
 }
 
 impl FusedInputEvent {
-    /// SPEC-HAL-151: Get the window ID for this event.
+    /// Returns the originating window stored in any of the nineteen variants.
+    /// INV-151-WINDOW-ORIGIN: This reads the payload without domain lookup,
+    /// active-window selection or routing admission.
     pub fn window_id(&self) -> WindowId {
         match self {
             FusedInputEvent::TouchDown { window_id, .. }
