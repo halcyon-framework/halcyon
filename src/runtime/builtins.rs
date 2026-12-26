@@ -1,6 +1,7 @@
-// ============================================================================
-// SPEC-HAL-020: Built-in Actions - Stage 3
-// ============================================================================
+//! Existing built-in action metadata and tagged default key bindings.
+//! [`register_builtin_actions`] is called by the existing application root constructor.
+//! It populates a supplied registry; input context admission and command execution
+//! remain with their established owners.
 
 use crate::{
     core::event::KeyCode,
@@ -10,12 +11,21 @@ use crate::{
     },
 };
 
-/// Register built-in actions into the action registry.
+/// Attempts the built-in legacy descriptors and appends tagged navigation defaults.
+/// The two Global descriptors are Toggle Theme (ID `1`) and Open Action Palette
+/// (ID `2`), with shortcuts offered on fresh legacy registration. Engine navigation,
+/// mode and activation IDs receive metadata with no-op handlers; the event router
+/// owns their actual admission and dispatch.
 ///
-/// Stage 3: Registers one action (Toggle Theme) to verify the action system.
-/// Stage 7: Adds Open Action Palette action.
+/// Fourteen System/Normal defaults are appended with the `navigation` tag. Storing
+/// these defaults does not decide the current input mode. Repeated calls append those
+/// tagged entries again, so this bootstrap is not idempotent. Existing metadata
+/// conflicts follow the compatibility registration paths and are not returned here.
+///
+/// The existing `AppRoot::new` calls this for its context's registry. This function
+/// registers defaults without invoking their theme, palette or engine handlers.
 pub fn register_builtin_actions(registry: &mut ActionRegistry) {
-    // Action 1: Toggle Theme (Ctrl+Shift+L)
+    // Application legacy actions.
     registry.add(Action {
         id:          ActionId(1),
         name:        "Toggle Theme",
@@ -45,9 +55,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         },
     });
 
-    // ========================================================================
-    // SPEC-HAL-176: Engine-level actions (dispatched by event router, not handler)
-    // ========================================================================
+    // Reserved engine metadata; input owners dispatch these identities.
 
     let noop: ActionHandler = |_cx| {};
 
@@ -61,6 +69,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope:       ActionScope::Global,
         handler:     noop,
     });
+
     registry.add_engine_metadata(Action {
         id:          ActionId::FOCUS_RIGHT,
         name:        "Focus Right",
@@ -70,6 +79,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope:       ActionScope::Global,
         handler:     noop,
     });
+
     registry.add_engine_metadata(Action {
         id:          ActionId::FOCUS_UP,
         name:        "Focus Up",
@@ -79,6 +89,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope:       ActionScope::Global,
         handler:     noop,
     });
+
     registry.add_engine_metadata(Action {
         id:          ActionId::FOCUS_DOWN,
         name:        "Focus Down",
@@ -99,6 +110,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope:       ActionScope::Global,
         handler:     noop,
     });
+
     registry.add_engine_metadata(Action {
         id:          ActionId::FOCUS_PREV,
         name:        "Focus Previous",
@@ -119,6 +131,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope:       ActionScope::Global,
         handler:     noop,
     });
+
     registry.add_engine_metadata(Action {
         id:          ActionId::RELEASE_CAPTURE,
         name:        "Release Capture",
@@ -128,6 +141,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope:       ActionScope::Global,
         handler:     noop,
     });
+
     registry.add_engine_metadata(Action {
         id:          ActionId::EXIT_SCOPE,
         name:        "Exit Scope",
@@ -149,11 +163,9 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         handler:     noop,
     });
 
-    // ========================================================================
-    // SPEC-HAL-176: Default Navigation-mode bindings (tagged "navigation")
-    // ========================================================================
+    // Tagged defaults; current input-context admission remains input-owned.
 
-    // Spatial: hjkl (vim) — Navigation mode only
+    // Directional defaults: h, l, k, j.
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Character('h')),
         action_id: ActionId::FOCUS_LEFT,
@@ -161,6 +173,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         priority:  BindingPriority::Normal,
         tag:       Some("navigation"),
     });
+
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Character('l')),
         action_id: ActionId::FOCUS_RIGHT,
@@ -168,6 +181,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         priority:  BindingPriority::Normal,
         tag:       Some("navigation"),
     });
+
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Character('k')),
         action_id: ActionId::FOCUS_UP,
@@ -175,6 +189,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         priority:  BindingPriority::Normal,
         tag:       Some("navigation"),
     });
+
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Character('j')),
         action_id: ActionId::FOCUS_DOWN,
@@ -183,7 +198,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         tag:       Some("navigation"),
     });
 
-    // Spatial: arrow keys — Navigation mode only
+    // Directional defaults: arrow keys.
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Left),
         action_id: ActionId::FOCUS_LEFT,
@@ -191,6 +206,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         priority:  BindingPriority::Normal,
         tag:       Some("navigation"),
     });
+
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Right),
         action_id: ActionId::FOCUS_RIGHT,
@@ -198,6 +214,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         priority:  BindingPriority::Normal,
         tag:       Some("navigation"),
     });
+
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Up),
         action_id: ActionId::FOCUS_UP,
@@ -205,6 +222,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         priority:  BindingPriority::Normal,
         tag:       Some("navigation"),
     });
+
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Down),
         action_id: ActionId::FOCUS_DOWN,
@@ -213,7 +231,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         tag:       Some("navigation"),
     });
 
-    // Structural: Tab / Shift+Tab — Navigation mode
+    // Structural defaults: Tab and Shift+Tab.
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Tab),
         action_id: ActionId::FOCUS_NEXT,
@@ -221,6 +239,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         priority:  BindingPriority::Normal,
         tag:       Some("navigation"),
     });
+
     registry.binding_registry.add(Binding {
         pattern:   InputPattern {
             key:   (KeyCode::Tab).into(),
@@ -235,7 +254,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         tag:       Some("navigation"),
     });
 
-    // Enter widget: i or Enter — Navigation mode
+    // Enter-widget defaults: i and Enter.
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Character('i')),
         action_id: ActionId::ENTER_WIDGET,
@@ -243,6 +262,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         priority:  BindingPriority::Normal,
         tag:       Some("navigation"),
     });
+
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Enter),
         action_id: ActionId::ENTER_WIDGET,
@@ -251,7 +271,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         tag:       Some("navigation"),
     });
 
-    // Activate: Space — Navigation mode (inline activation, no mode change)
+    // Activation default: Space.
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Space),
         action_id: ActionId::ACTIVATE,
@@ -260,7 +280,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         tag:       Some("navigation"),
     });
 
-    // Escape in Navigation mode: exit scope
+    // Scope-exit default: Escape.
     registry.binding_registry.add(Binding {
         pattern:   InputPattern::key_only(KeyCode::Escape),
         action_id: ActionId::EXIT_SCOPE,
