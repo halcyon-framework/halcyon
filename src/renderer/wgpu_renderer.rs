@@ -1075,12 +1075,20 @@ impl GpuResources {
     }
 }
 
+/// Reason reported when the GPU device became terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuDeviceFailureReason {
+    /// The device-loss report supplied no specific reason.
     Unknown,
+
+    /// The backend reported that the device was destroyed.
     Destroyed,
 }
 
+/// Stored diagnostic for a terminal GPU device event.
+///
+/// Each device observation retains its first terminal report. Clones keep
+/// the recorded [reason](Self::reason) and share its [message](Self::message).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GpuDeviceFailure {
     reason:  GpuDeviceFailureReason,
@@ -1088,16 +1096,19 @@ pub struct GpuDeviceFailure {
 }
 
 impl GpuDeviceFailure {
+    /// Returns the recorded device-failure reason.
     pub const fn reason(&self) -> GpuDeviceFailureReason {
         self.reason
     }
 
+    /// Borrows the diagnostic message recorded with this failure.
     pub fn message(&self) -> &str {
         &self.message
     }
 }
 
 impl std::fmt::Display for GpuDeviceFailure {
+    /// Formats the reason in debug form followed by the stored message.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "GPU device became terminal ({:?}): {}", self.reason, self.message)
     }
