@@ -1,77 +1,82 @@
-//! SPEC-HAL-264: Vector Mesh Cache
+//! CPU cache for resolved path meshes.
 //!
-//! Content-addressed tessellation cache for GPU-ready vector geometry.
-//! Eliminates per-frame tessellation for stable paths (icons, decorations, repeated shapes).
-//!
-//! INV-VMP-001: Renderer-owned. No external module may access cache entries.
-//! INV-VMP-004: Color-independent. Cache stores geometry only.
+//! The renderer projects contours and tessellates paths before inserting
+//! the resulting meshes. Entries store vertices, indices and bounds together
+//! with a caller-supplied frame number for age-based eviction.
 
 use std::collections::HashMap;
 
 use super::path::{FillRule, PathMesh};
 
-// ============================================================================
-// PixelSnapMode
-// ============================================================================
-
-/// Pixel snap strategy for cached vector meshes.
+/// Contour projection mode recorded in a mesh key.
 ///
-/// SPEC-HAL-264 §8.3: Controls how tessellated vertices align to the physical pixel grid.
-/// Default: `Center` for fills, `Edge` for strokes.
+/// The renderer applies the mode to contour points before tessellation. Its
+/// path resolver chooses `Center` for fills and `Edge` for strokes it
+/// tessellates. Supplied meshes bypass cache lookup.
 #[derive(Clone, Copy, Hash, Eq, PartialEq, Debug)]
 pub enum PixelSnapMode {
-    /// No snapping. Continuous floating-point coordinates.
+    /// Keep the contour coordinates unchanged.
     None,
-    /// Snap vertices to nearest physical pixel center.
-    /// Best for filled shapes at small sizes.
+
+    /// Round the physical coordinate and convert back to logical space using
+    /// `(value * scale).round() / scale`.
     Center,
-    /// Snap vertices to nearest physical pixel edge (half-pixel offset).
-    /// Best for 1px strokes — centers the stroke on a full pixel.
+
+    /// Use the lower integer physical coordinate plus half a pixel, then
+    /// convert to logical space using `((value * scale).floor() + 0.5) / scale`.
     Edge,
 }
 
-// ============================================================================
-// MeshCacheKey
-// ============================================================================
-
-/// Content-addressed key for cached tessellated meshes.
+/// Caller-supplied key for resolved path geometry.
 ///
-/// SPEC-HAL-264 §4: Captures every parameter affecting tessellation output.
-/// INV-VMP-002: Equal keys produce identical tessellation output.
+/// Equality across all fields selects the stored entry. The caller supplies
+/// the path hash and the geometry and projection parameters for the mesh.
 #[derive(Clone, Hash, Eq, PartialEq, Debug)]
 pub struct MeshCacheKey {
-    /// Content hash of the path commands (MoveTo, LineTo, etc.)
-    pub path_hash:       u64,
-    /// Logical render width, quantized to 0.5px steps.
-    pub render_width_q:  u32,
-    /// Logical render height, quantized to 0.5px steps.
+    /// Caller-supplied hash of the path content.
+    pub path_hash: u64,
+
+    /// Render width encoded in half-logical-pixel units.
+    pub render_width_q: u32,
+
+    /// Render height encoded in half-logical-pixel units.
     pub render_height_q: u32,
-    /// Stroke width in logical pixels, quantized to 0.25px steps. Zero for fills.
-    pub stroke_width_q:  u32,
-    /// Fill mode: true = fill, false = stroke-only.
-    pub is_fill:         bool,
-    /// Winding rule for the combined fill (SPEC-R-004 §13).
-    pub fill_rule:       FillRule,
-    /// Device pixel ratio, quantized to 0.125 steps.
-    pub dpr_q:           u32,
-    /// Exact effective device pixel ratio bits used for projection.
-    pub dpr_bits:        u32,
-    /// Pixel snap mode.
-    pub snap_mode:       PixelSnapMode,
+
+    /// Stroke width encoded in quarter-logical-pixel units. The current path
+    /// resolver stores zero here and accepts supplied stroke meshes directly.
+    pub stroke_width_q: u32,
+
+    /// `true` for a fill and `false` for the legacy stroke classification.
+    pub is_fill: bool,
+
+    /// Fill rule for the combined path contours.
+    pub fill_rule: FillRule,
+
+    /// Effective projection scale encoded in one-eighth units.
+    pub dpr_q: u32,
+
+    /// Exact `f32` bits of the effective projection scale, distinguishing
+    /// scales that share the same quantized bucket.
+    pub dpr_bits: u32,
+
+    /// Contour projection mode used to build the mesh.
+    pub snap_mode: PixelSnapMode,
 }
 
 impl MeshCacheKey {
-    /// Quantize render size to 0.5 logical pixel steps.
+    /// Encodes a logical size in half-pixel units as `(size * 2.0).round() as u32`.
     pub fn quantize_size(size: f32) -> u32 {
         (size * 2.0).round() as u32
     }
 
-    /// Quantize stroke width to 0.25 logical pixel steps.
+    /// Encodes a logical stroke width in quarter-pixel units as
+    /// `(width * 4.0).round() as u32`.
     pub fn quantize_stroke(width: f32) -> u32 {
         (width * 4.0).round() as u32
     }
 
-    /// Quantize device pixel ratio to 0.125 steps.
+    /// Encodes the effective projection scale in eighths as
+    /// `(dpr * 8.0).round() as u32`.
     pub fn quantize_dpr(dpr: f32) -> u32 {
         (dpr * 8.0).round() as u32
     }
@@ -89,29 +94,23 @@ struct MeshCacheEntry {
     last_used_frame: u64,
 }
 
-// ============================================================================
-// MeshCache
-// ============================================================================
-
-/// Centralized tessellation cache for GPU-ready vector geometry.
+/// Cache of CPU path meshes indexed by [`MeshCacheKey`].
 ///
-/// SPEC-HAL-264 §6: Content-addressed, DPR-aware, with LRU eviction.
-/// INV-VMP-001: Renderer-owned exclusively.
-/// INV-VMP-003: If a cache entry exists, `to_mesh()` must not be called.
+/// Lookups and inserts record caller-supplied frame numbers for age-based
+/// removal.
 pub struct MeshCache {
     entries: HashMap<MeshCacheKey, MeshCacheEntry>,
 }
 
 impl MeshCache {
-    /// Create a new empty mesh cache.
+    /// Creates an empty mesh cache.
     pub fn new() -> Self {
         Self { entries: HashMap::new() }
     }
 
-    /// Look up a cached mesh by key.
+    /// Borrows the mesh for an equal key, or returns `None` if absent.
     ///
-    /// On hit: updates `last_used_frame`, returns mesh reference.
-    /// On miss: returns `None`.
+    /// A hit replaces the stored last-used frame with `current_frame`.
     pub fn get(&mut self, key: &MeshCacheKey, current_frame: u64) -> Option<&PathMesh> {
         self.entries.get_mut(key).map(|entry| {
             entry.last_used_frame = current_frame;
@@ -119,9 +118,8 @@ impl MeshCache {
         })
     }
 
-    /// Insert a tessellated mesh into the cache.
-    ///
-    /// Replaces any existing entry with the same key (idempotent).
+    /// Stores the caller's resolved mesh and frame number under the supplied
+    /// key, replacing any equal-key entry and its timestamp.
     pub fn insert(&mut self, key: MeshCacheKey, mesh: PathMesh, current_frame: u64) {
         self.entries.insert(
             key,
@@ -132,16 +130,19 @@ impl MeshCache {
         );
     }
 
-    /// Evict stale entries not accessed for `max_age_frames` frames.
+    /// Removes entries whose age strictly exceeds `max_age_frames`. Age is
+    /// `current_frame.saturating_sub(last_used_frame)`.
     ///
-    /// SPEC-HAL-264 §6.3: Bounded eviction to avoid latency spikes.
-    /// Removes up to `max_evictions` entries per call.
+    /// Entries are considered in map traversal order. The cap of
+    /// `max_evictions` limits removals. The map can still visit every entry.
     pub fn evict_stale(&mut self, current_frame: u64, max_age_frames: u64, max_evictions: usize) {
         let mut evicted = 0;
         self.entries.retain(|_, entry| {
+            // Keep the remaining entries once the removal budget is spent.
             if evicted >= max_evictions {
                 return true;
             }
+
             if current_frame.saturating_sub(entry.last_used_frame) > max_age_frames {
                 evicted += 1;
                 false
@@ -151,19 +152,17 @@ impl MeshCache {
         });
     }
 
-    /// Drop all cache entries.
-    ///
-    /// INV-VMP-008: Used on device loss and DPI change.
+    /// Clears all stored mesh entries.
     pub fn clear(&mut self) {
         self.entries.clear();
     }
 
-    /// Number of entries in the cache.
+    /// Returns the number of stored entries.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// Whether the cache is empty.
+    /// Returns whether the cache has zero entries.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
