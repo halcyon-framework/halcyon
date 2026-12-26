@@ -359,24 +359,24 @@ fn classify_char_in_context(boundaries: &[ClusterBoundary], text: &str, idx: usi
     }
 }
 
-/// Find the word at a given hit position.
+/// Returns the contiguous word, punctuation block or whitespace run at an exact boundary hit.
 ///
-/// Returns a WordBoundary where start <= hit < end (unless hit is on whitespace/punctuation).
-/// Uses 3-way tokenization: Word, Punctuation, Whitespace.
+/// Supply current boundaries in byte order that match `text`. Word characters are alphabetic
+/// or numeric characters, underscore and the implemented combining-mark ranges. An apostrophe
+/// joins a word only between word-character neighbors.
 ///
-/// # Arguments
-/// - `boundaries`: legal cluster boundaries
-/// - `text`: the source text string
-/// - `hit`: caret boundary byte_start where the click occurred
+/// Empty text or boundaries return `0..0`. An absent `hit` or a zero-extent hit returns
+/// `hit..hit`; other hits expand over adjacent entries of the same kind without crossing
+/// a zero-extent boundary. This computes a range without changing a selection.
 ///
-/// # Returns
-/// A WordBoundary covering the token (word, punctuation block, or whitespace run) at the hit position.
+/// # Panics
+/// Can panic when an examined byte offset is out of range or is not a UTF-8 boundary in `text`.
 pub fn find_word_at(boundaries: &[ClusterBoundary], text: &str, hit: usize) -> WordBoundary {
     if boundaries.is_empty() || text.is_empty() {
         return WordBoundary { start: 0, end: 0 };
     }
 
-    // Find the index of the hit position in boundaries
+    // Resolve an exact, non-sentinel hit before classifying source text.
     let hit_idx = match boundaries.iter().position(|b| b.byte_start == hit) {
         Some(idx) => idx,
         None => {
@@ -384,45 +384,50 @@ pub fn find_word_at(boundaries: &[ClusterBoundary], text: &str, hit: usize) -> W
         }
     };
 
-    // Handle sentinel (end of text)
     if boundaries[hit_idx].byte_start == boundaries[hit_idx].byte_end {
         return WordBoundary { start: hit, end: hit };
     }
 
-    // Get the token kind at hit position
     let hit_kind = classify_char_in_context(boundaries, text, hit_idx);
 
-    // Scan left to find start of token run
+    // Extend across equal-kind neighbors only. A zero-extent boundary stops either
+    // scan before its text position is classified.
     let mut left = hit_idx;
+
     while left > 0 {
         let prev_idx = left - 1;
-        // Don't cross sentinel
+
         if boundaries[prev_idx].byte_start == boundaries[prev_idx].byte_end {
             break;
         }
+
         let prev_kind = classify_char_in_context(boundaries, text, prev_idx);
+
         if prev_kind != hit_kind {
             break;
         }
+
         left = prev_idx;
     }
 
-    // Scan right to find end of token run
     let mut right = hit_idx;
+
     while right + 1 < boundaries.len() {
         let next_idx = right + 1;
-        // Don't cross sentinel
+
         if boundaries[next_idx].byte_start == boundaries[next_idx].byte_end {
             break;
         }
+
         let next_kind = classify_char_in_context(boundaries, text, next_idx);
+
         if next_kind != hit_kind {
             break;
         }
+
         right = next_idx;
     }
 
-    // Compute byte range
     let start = boundaries[left].byte_start;
     let end = if right + 1 < boundaries.len() {
         boundaries[right + 1].byte_start
@@ -465,42 +470,35 @@ fn char_at(text: &str, byte_index: usize) -> char {
 // Line Selection Functions (Stage 5)
 // ============================================================================
 
-/// Find the line boundary for a given line index.
+/// Returns the byte interval for `line_index` in the supplied current boundaries.
 ///
-/// Returns a LineBoundary where:
-/// - `start` is the byte_start of the first cluster on that line
-/// - `end` is the byte_start of the first boundary on the next line,
-///   or the sentinel's byte_start for the last line
+/// Starts at the first matching entry and ends at the first entry with a greater line index,
+/// or at the last boundary's byte start. The interval may include a newline. This consumes
+/// supplied line indices; it does not reconstruct logical lines from text.
 ///
-/// # Arguments
-/// - `boundaries`: legal cluster boundaries
-/// - `line_index`: the visual line index to find
-///
-/// # Returns
-/// A LineBoundary covering the entire logical line.
+/// An absent index collapses at the first greater-index entry or the final boundary.
+/// Empty input returns `0..0`. The caller supplies coherent byte-ordered boundaries and
+/// line indices; this helper does not validate or snap them.
 pub fn find_line_boundary(boundaries: &[ClusterBoundary], line_index: usize) -> LineBoundary {
     if boundaries.is_empty() {
         return LineBoundary { start: 0, end: 0 };
     }
 
-    // Find first boundary on this line
     let first_on_line = boundaries.iter().position(|b| b.line_index == line_index);
 
     match first_on_line {
         Some(first_idx) => {
             let start = boundaries[first_idx].byte_start;
 
-            // Find the first boundary on the next line, or use sentinel
             let end = boundaries.iter().find(|b| b.line_index > line_index).map(|b| b.byte_start).unwrap_or_else(|| {
-                // No next line - use sentinel (last boundary)
+                // The last supplied boundary closes the line when no later index exists.
                 boundaries.last().map(|b| b.byte_start).unwrap_or(start)
             });
 
             LineBoundary { start, end }
         }
         None => {
-            // Empty line or line_index out of range
-            // Find the smallest byte_start whose line_index > line_index
+            // Missing indices collapse using the supplied order, not a text search.
             let next_line_boundary = boundaries.iter().find(|b| b.line_index > line_index);
 
             match next_line_boundary {
@@ -509,7 +507,6 @@ pub fn find_line_boundary(boundaries: &[ClusterBoundary], line_index: usize) -> 
                     end:   b.byte_start,
                 },
                 None => {
-                    // Last line or beyond - use sentinel
                     let sentinel_start = boundaries.last().map(|b| b.byte_start).unwrap_or(0);
                     LineBoundary {
                         start: sentinel_start,
@@ -521,75 +518,60 @@ pub fn find_line_boundary(boundaries: &[ClusterBoundary], line_index: usize) -> 
     }
 }
 
-/// Handle triple-click to select an entire line.
+/// Computes a whole-line selection and end cursor for a recognized triple click.
 ///
-/// # Arguments
-/// - `boundaries`: legal cluster boundaries
-/// - `click_pos`: the byte position where the triple-click occurred
+/// Uses [`find_line_boundary`] with the exact `click_pos` entry's line index; an absent
+/// position uses the first boundary. Empty input returns collapsed zero values. The returned
+/// cursor has Left affinity and no preferred horizontal position.
 ///
-/// # Returns
-/// A tuple of (Selection, TextCursor) covering the entire line.
+/// The caller supplies current coherent boundaries, recognizes the gesture and installs
+/// the returned values. This helper neither routes input nor changes widget state.
 pub fn triple_click_selection(boundaries: &[ClusterBoundary], click_pos: usize) -> (Selection, TextCursor) {
     if boundaries.is_empty() {
         return (Selection::at(0), TextCursor::at(0));
     }
 
-    // Find the index of the click position
     let click_idx = boundaries.iter().position(|b| b.byte_start == click_pos).unwrap_or(0);
-
-    // Get the line index at click position
     let line_index = boundaries[click_idx].line_index;
-
-    // Get the line boundary
     let lb = find_line_boundary(boundaries, line_index);
 
-    // Create selection covering the line
     let mut selection = Selection::new();
     selection.anchor = lb.start;
     selection.head = lb.end;
 
-    // Create cursor at end of line
     let mut cursor = TextCursor::new();
     cursor.collapse_to(lb.end);
 
     (selection, cursor)
 }
 
-/// Update selection during triple-click + drag (line-drag mode).
+/// Returns a whole-line drag selection relative to the caller's initial line snapshot.
 ///
-/// Expands selection by whole lines based on drag direction.
+/// Keep `initial_lb` and `initial_line_index` as a coherent range/index pair and supply
+/// current boundaries. An exact `current_pos` hit supplies the drag line; a missing position
+/// uses the first boundary rather than a nearest-position search. Empty input returns a
+/// collapsed zero selection.
 ///
-/// # Arguments
-/// - `initial_lb`: the LineBoundary of the initially triple-clicked line
-/// - `initial_line_index`: the line index where triple-click occurred
-/// - `current_pos`: the current drag position (byte offset)
-/// - `boundaries`: legal cluster boundaries
-///
-/// # Returns
-/// A Selection covering from initial line to current line, by whole lines.
+/// Equal or later line indices anchor at the initial start and head at the drag end;
+/// earlier indices anchor at the initial end and head at the drag start. Only a selection
+/// value is returned; cursor projection and widget updates remain caller-owned.
 pub fn line_drag_update(initial_lb: LineBoundary, initial_line_index: usize, current_pos: usize, boundaries: &[ClusterBoundary]) -> Selection {
     if boundaries.is_empty() {
         return Selection::at(0);
     }
 
-    // Find the line index at current_pos
     let current_idx = boundaries.iter().position(|b| b.byte_start == current_pos).unwrap_or(0);
-
-    // Clamp to valid boundary
     let current_idx = current_idx.min(boundaries.len() - 1);
     let drag_line_index = boundaries[current_idx].line_index;
 
-    // Get boundary for drag line
     let drag_lb = find_line_boundary(boundaries, drag_line_index);
 
     let mut selection = Selection::new();
 
     if drag_line_index >= initial_line_index {
-        // Forward drag (downwards or same line)
         selection.anchor = initial_lb.start;
         selection.head = drag_lb.end;
     } else {
-        // Backward drag (upwards)
         selection.anchor = initial_lb.end;
         selection.head = drag_lb.start;
     }
@@ -616,53 +598,48 @@ fn is_empty_line(boundaries: &[ClusterBoundary], line_index: usize) -> bool {
     true
 }
 
-/// Find the paragraph boundary for a given click position.
+/// Returns the paragraph interval seeded by a position in the supplied current boundaries.
 ///
-/// A paragraph is a maximal run of consecutive non-empty lines.
-/// Empty lines (byte_start == byte_end) act as paragraph separators.
+/// Uses the exact `click_pos` entry's line index, falling back to the first entry when
+/// absent. Scans adjacent line indices until a line is missing or its first boundary has
+/// equal byte start and end. The final entry's line index bounds the downward scan, and
+/// [`find_line_boundary`] supplies the resulting byte endpoints.
 ///
-/// # Arguments
-/// - `boundaries`: legal cluster boundaries
-/// - `click_pos`: the byte position where the click occurred
-///
-/// # Returns
-/// A ParagraphBoundary covering the entire paragraph.
+/// Empty input returns `0..0`. The caller supplies coherent current boundaries and line
+/// indices; this helper does not scan text to reconstruct paragraphs or validate the input.
 pub fn find_paragraph_boundary(boundaries: &[ClusterBoundary], click_pos: usize) -> ParagraphBoundary {
     if boundaries.is_empty() {
         return ParagraphBoundary { start: 0, end: 0 };
     }
 
-    // Find the index of the click position
     let click_idx = boundaries.iter().position(|b| b.byte_start == click_pos).unwrap_or(0);
-
     let click_line = boundaries[click_idx].line_index;
-
-    // Find max line index
     let max_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
 
-    // Scan upward to find paragraph start
+    // Adjacent indices join only while their first boundary has nonzero extent.
+    // Missing line indices terminate either scan just like zero-extent entries.
     let mut para_start_line = click_line;
+
     if click_line > 0 {
         for li in (0..click_line).rev() {
             if is_empty_line(boundaries, li) {
-                // Found empty line - paragraph starts after it
                 break;
             }
+
             para_start_line = li;
         }
     }
 
-    // Scan downward to find paragraph end
     let mut para_end_line = click_line;
+
     for li in (click_line + 1)..=max_line {
         if is_empty_line(boundaries, li) {
-            // Found empty line - paragraph ends before it
             break;
         }
+
         para_end_line = li;
     }
 
-    // Get byte boundaries
     let start_lb = find_line_boundary(boundaries, para_start_line);
     let end_lb = find_line_boundary(boundaries, para_end_line);
 
@@ -672,14 +649,12 @@ pub fn find_paragraph_boundary(boundaries: &[ClusterBoundary], click_pos: usize)
     }
 }
 
-/// Handle quadruple-click to select an entire paragraph.
+/// Computes a paragraph selection and end cursor for a recognized quadruple click.
 ///
-/// # Arguments
-/// - `boundaries`: legal cluster boundaries
-/// - `click_pos`: the byte position where the quadruple-click occurred
-///
-/// # Returns
-/// A tuple of (Selection, TextCursor) covering the entire paragraph.
+/// Uses [`find_paragraph_boundary`] and its missing-position fallback. Empty boundaries
+/// return collapsed zero values. The returned cursor has Left affinity and no preferred
+/// horizontal position. The caller supplies current boundaries, recognizes the gesture
+/// and installs the result; this helper does not mutate a widget or route input.
 pub fn quadruple_click_selection(boundaries: &[ClusterBoundary], click_pos: usize) -> (Selection, TextCursor) {
     if boundaries.is_empty() {
         return (Selection::at(0), TextCursor::at(0));
@@ -710,41 +685,35 @@ fn get_paragraph_index(boundaries: &[ClusterBoundary], line_index: usize) -> usi
     para_idx
 }
 
-/// Update selection during quadruple-click + drag (paragraph-drag mode).
+/// Returns a whole-paragraph drag selection relative to the caller's initial snapshot.
 ///
-/// Expands selection by whole paragraphs based on drag direction.
+/// The drag range comes from [`find_paragraph_boundary`]. Its index counts earlier line
+/// indices that are missing or whose first boundary has zero extent. Keep `initial_pb`
+/// and `initial_par_index` as a coherent snapshot using that same index convention.
+/// A missing exact `current_pos` uses the first boundary; empty input returns a collapsed
+/// zero selection. Supply current coherent boundaries.
 ///
-/// # Arguments
-/// - `initial_pb`: the ParagraphBoundary of the initially quadruple-clicked paragraph
-/// - `initial_par_index`: the paragraph index where quadruple-click occurred
-/// - `current_pos`: the current drag position (byte offset)
-/// - `boundaries`: legal cluster boundaries
-///
-/// # Returns
-/// A Selection covering from initial paragraph to current paragraph, by whole paragraphs.
+/// Equal or larger paragraph indices anchor at the initial start and head at the drag end;
+/// smaller indices anchor at the initial end and head at the drag start. This returns a
+/// selection value only; the caller owns cursor projection and widget updates.
 pub fn paragraph_drag_update(initial_pb: ParagraphBoundary, initial_par_index: usize, current_pos: usize, boundaries: &[ClusterBoundary]) -> Selection {
     if boundaries.is_empty() {
         return Selection::at(0);
     }
 
-    // Find the line index at current_pos
     let current_idx = boundaries.iter().position(|b| b.byte_start == current_pos).unwrap_or(0);
-
     let current_idx = current_idx.min(boundaries.len() - 1);
     let drag_line_index = boundaries[current_idx].line_index;
 
-    // Get paragraph boundary and index for drag position
     let drag_pb = find_paragraph_boundary(boundaries, current_pos);
     let drag_par_index = get_paragraph_index(boundaries, drag_line_index);
 
     let mut selection = Selection::new();
 
     if drag_par_index >= initial_par_index {
-        // Forward drag (downwards or same paragraph)
         selection.anchor = initial_pb.start;
         selection.head = drag_pb.end;
     } else {
-        // Backward drag (upwards)
         selection.anchor = initial_pb.end;
         selection.head = drag_pb.start;
     }
