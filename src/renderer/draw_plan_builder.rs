@@ -1,29 +1,13 @@
-//! SPEC-HAL-084: DrawPlanBuilder — Build Phase Entry Point
-//! SPEC-HAL-163: Extended for surface-scoped scene partitioning.
+//! CPU draw-plan construction from surface-scoped scenes.
 //!
-//! This module owns the Build phase, producing DrawPlan from per-surface SceneGraphs.
-//! It completely isolates scene consumption from the renderer.
+//! The Build phase (SPEC-HAL-084) consumes scene data for the render pipeline.
+//! Use [`DrawPlanBuilder::new`] to create the builder and
+//! [`DrawPlanBuilder::build_multi`] to build a [`DrawPlan`] from a compositor
+//! snapshot and its per-surface scenes. Each visible surface draws only from
+//! its own scene under SPEC-HAL-163.
 //!
-//! # Architectural Role
-//!
-//! ```text
-//! HashMap<SurfaceId, SceneGraph>  ← SPEC-HAL-163: per-surface scenes
-//!     ↓
-//! DrawPlanBuilder::build_multi()  ← This module
-//!     ↓
-//! DrawPlan (CPU-only, no GPU, per-surface data)
-//!     ↓
-//! WgpuRenderer::compile_multi() + render_multi()
-//! ```
-//!
-//! # Invariants
-//!
-//! - INV-RG-002: DrawPlanBuilder is the ONLY consumer of SceneGraph
-//! - INV-SCENE-001: SceneGraphs are surface-scoped
-//! - INV-SCENE-002: No cross-surface scene or derived-resource dependency
-//! - WgpuRenderer never imports or sees SceneGraph
-//! - DrawPlan can be constructed without GPU initialization
-//! - Batcher is owned here, not by renderer
+//! The builder owns the batcher and can run before GPU initialization. The
+//! renderer consumes the CPU plan for compilation and rendering.
 
 use crate::{
     compositor::{Contract, MultiSurfaceContract, SceneKey, SurfaceId, SurfaceStackSnapshot},
@@ -91,22 +75,18 @@ impl std::fmt::Display for DrawPlanBuildError {
 }
 impl std::error::Error for DrawPlanBuildError {}
 
-/// SPEC-HAL-084: Build phase entry point.
+/// Builds CPU draw plans using its own batcher.
 ///
-/// Owns the Batcher and produces DrawPlan from SceneGraph.
-/// This is the sole consumer of scene data in the render pipeline.
-///
-/// # Contract Parameterization (SPEC-HAL-081B)
-///
-/// The `P` type parameter encodes the compositor contract at the type level.
-/// Use `build_multi()` for all rendering — one window is simply N=1 targets.
+/// `P` identifies the compositor contract. The default [`MultiSurfaceContract`]
+/// provides [`build_multi`](DrawPlanBuilder::build_multi) for one or more
+/// surfaces as well as an empty stack.
 pub struct DrawPlanBuilder<P: Contract = MultiSurfaceContract> {
     batcher: Batcher,
     _phase:  PhantomData<P>,
 }
 
 impl<P: Contract> DrawPlanBuilder<P> {
-    /// Create a new DrawPlanBuilder.
+    /// Creates a builder with a fresh batcher for the selected compositor contract.
     pub fn new() -> Self {
         Self {
             batcher: Batcher::new(),
@@ -115,25 +95,28 @@ impl<P: Contract> DrawPlanBuilder<P> {
     }
 }
 
-// ============================================================================
-// SPEC-HAL-081B Multi-Surface Contract APIs (Production Path)
-// ============================================================================
-
 impl DrawPlanBuilder<MultiSurfaceContract> {
-    /// Build a DrawPlan for multi-surface rendering (SPEC-HAL-081B + SPEC-HAL-163).
+    /// Builds a CPU draw plan for the visible surfaces in a compositor snapshot.
     ///
-    /// # SPEC-HAL-163: Surface-Scoped Scene Partitioning
+    /// Takes ownership of `surface_stack` and looks up each visible surface in
+    /// `surface_scenes`. A visible surface without a scene gets empty draw data
+    /// and a black clear color. An empty stack produces an empty plan.
     ///
-    /// Each surface has its own SceneGraph. This enforces:
-    /// - INV-SCENE-001: SceneGraphs are surface-scoped
-    /// - INV-SCENE-002: No cross-surface scene or derived-resource dependency
-    /// - INV-SCENE-004: Renderer never sees a mixed scene
+    /// For each scene it builds, `scale_factor_for_surface` supplies the scale
+    /// sent to the batcher. The build forwards `current_frame` for use with the
+    /// caller's [`MeshCache`].
     ///
-    /// # Arguments
+    /// The plan retains the snapshot and per-surface CPU primitives, paths,
+    /// clips, batches and counts, along with clear colors and any admitted Bloom.
     ///
-    /// * `surface_scenes` - Per-surface SceneGraphs (INV-SCENE-001)
-    /// * `surface_stack` - Compositor surface stack with one or more surfaces
+    /// # Errors
     ///
+    /// Returns [`DrawPlanBuildError`] if effect or analytic admission fails.
+    /// Earlier batching and cache work can remain after an error.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a visible surface descriptor has a zero `scene_key`.
     pub fn build_multi<F>(
         &mut self,
         surface_scenes: &HashMap<SurfaceId, SceneGraph>,
@@ -308,6 +291,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
 }
 
 impl<P: Contract> Default for DrawPlanBuilder<P> {
+    /// Creates a builder with a fresh batcher, as [`Self::new`] does.
     fn default() -> Self {
         Self::new()
     }
