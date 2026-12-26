@@ -2019,14 +2019,25 @@ impl Batcher {
         });
     }
 
-    /// SPEC-HAL-272: Add a color picker SV area primitive.
+    /// Records a color picker's saturation-value area (SPEC-HAL-272).
+    ///
+    /// Projects the logical rectangle by subtracting scroll and adding paint
+    /// translation. The draw stores `hue` in normalized turns and `radius`
+    /// in logical units, both as supplied.
+    ///
+    /// The batch key uses a hash of the projected rectangle, hue, and radius,
+    /// along with the current clip. The record takes the next insertion order.
+    /// The optional `scene_key` is ignored.
     pub fn add_color_picker_sv(&mut self, rect: RectF, hue: f32, radius: f32, z_index: ZIndex, scene_key: Option<crate::core::scene_identity::SceneNodeKey>) {
         let _ = scene_key;
+
         let rect = self.apply_scroll_to_rect(rect);
+
         let clip_hash = self.clip_state().hash;
         let params_hash = color_picker_sv_params_hash(rect, hue, radius);
         let key = DrawBatchKey::color_picker_sv(clip_hash, params_hash, z_index);
         let order_key = self.next_order_key();
+
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::ColorPickerSv { rect, hue, radius },
@@ -2035,7 +2046,26 @@ impl Batcher {
         });
     }
 
-    /// SPEC-HAL-278: Add a radial gauge primitive.
+    /// Records a radial gauge for later drawing (SPEC-HAL-278).
+    ///
+    /// Projects the logical rectangle by subtracting scroll and adding paint
+    /// translation. Fill, origin fill, and zone endpoints use normalized
+    /// positions along the arc. The start and sweep angles use turns, where
+    /// `1.0` is a full circle. Thickness and tick lengths are normalized size
+    /// fractions.
+    ///
+    /// The shader uses bit 0 of `mode` for needle versus arc and bit 1 for a
+    /// value pointer. The `fill_style` codes `0` through `4` select solid,
+    /// zone-colored, value interpolation, intensity ramp, and reverse ramp.
+    /// The record carries the supplied colors, mode and style codes, all four
+    /// zone records, zone count, and tick settings. The optional `scene_key`
+    /// is ignored.
+    ///
+    /// The grouping token uses fill, thickness, track and fill colors, start
+    /// and sweep angles, origin fill, mode, fill style, and zone count. The
+    /// projected rectangle, negative fill color, zone records, and tick
+    /// settings are carried in the draw payload separately from that token.
+    /// The primitive also captures the current clip and next insertion order.
     pub fn add_radial_gauge(
         &mut self,
         rect: RectF,
@@ -2060,7 +2090,9 @@ impl Batcher {
         scene_key: Option<crate::core::scene_identity::SceneNodeKey>,
     ) {
         let _ = scene_key;
+
         let rect = self.apply_scroll_to_rect(rect);
+
         let clip_hash = self.clip_state().hash;
         let param_hash = {
             let mut h = fill.to_bits() as u64;
@@ -2077,10 +2109,13 @@ impl Batcher {
             h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(mode as u64);
             h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(fill_style as u64);
             h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(zone_count as u64);
+
             h
         };
+
         let key = DrawBatchKey::radial_gauge(clip_hash, param_hash, z_index);
         let order_key = self.next_order_key();
+
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::RadialGauge {
