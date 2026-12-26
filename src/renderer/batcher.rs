@@ -1391,12 +1391,12 @@ impl Batcher {
         });
     }
 
-    /// Add a text primitive with optional background spans.
+    /// Records text and background spans for later text realization.
     ///
-    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// SPEC-R-002: Assigns monotonically increasing order_key.
-    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
-    /// SPEC-EXIT-A1: Background spans rendered before glyphs via downsample_u sentinel.
+    /// Projects the logical origin using scroll and paint translation. The
+    /// supplied string, logical font size, color, and spans are recorded with
+    /// the current clip and next insertion order. The text binding is unset
+    /// and the batch key uses texture token `0`.
     pub fn add_text(
         &mut self,
         position: crate::core::math::Point,
@@ -1439,16 +1439,21 @@ impl Batcher {
         });
     }
 
-    /// Add an image primitive
+    /// Records an image quad using the supplied texture ID.
     ///
-    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// SPEC-R-002: Assigns monotonically increasing order_key.
-    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// Projects the logical rectangle by scroll and paint translation and
+    /// copies the normalized UV rectangle and straight linear tint as supplied.
+    /// The primitive captures the current clip and next insertion order.
+    ///
+    /// The image key starts with its generation unset. Image admission supplies
+    /// binding generation separately.
     pub fn add_image(&mut self, rect: RectF, texture_id: u64, uv_rect: RectF, tint: Color, z_index: ZIndex) {
         let scrolled_rect = self.apply_scroll_to_rect(rect);
+
         let clip_state = self.clip_state();
         let key = DrawBatchKey::image(clip_state.hash, texture_id, z_index);
         let order_key = self.next_order_key();
+
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Image {
@@ -1881,8 +1886,19 @@ impl Batcher {
     #[allow(dead_code)]
     pub fn add_shape(&mut self, _shape_type_id: u8, _z_index: ZIndex) {}
 
-    /// SPEC-R-013-v2: Add a shadow primitive.
-    /// Computes expanded quad and shadow params from ShadowNode data.
+    /// Records an analytical shadow from a logical shape rectangle.
+    ///
+    /// Projects the shape by scroll and paint translation, then derives its
+    /// center and half size. Radius and spread are recorded as supplied.
+    /// The stored Gaussian standard deviation is `blur_radius.max(0.5)`.
+    ///
+    /// Drop and ring modes compute room for Gaussian falloff. Drop also
+    /// accounts for the offset in that expansion. A positive expansion
+    /// produces a quad shifted by `offset`; otherwise the projected shape
+    /// rectangle is used.
+    ///
+    /// The batch key uses the parameter hash and current clip hash. The draw
+    /// carries the supplied color and offset alongside the shadow parameters.
     pub fn add_shadow(
         &mut self,
         shape_rect: RectF,
@@ -1898,7 +1914,6 @@ impl Batcher {
 
         let scrolled_rect = self.apply_scroll_to_rect(shape_rect);
 
-        // Compute shape geometry from scrolled rect
         let cx = scrolled_rect.x + scrolled_rect.width / 2.0;
         let cy = scrolled_rect.y + scrolled_rect.height / 2.0;
         let hx = scrolled_rect.width / 2.0;
@@ -1909,7 +1924,6 @@ impl Batcher {
             ShadowMode::Inner => 1,
             ShadowMode::Ring => 2,
         };
-
         let sigma = blur_radius.max(0.5);
 
         let params = ShadowParamsData {
@@ -1921,7 +1935,7 @@ impl Batcher {
             spread,
         };
 
-        // Compute expanded quad (room for Gaussian falloff)
+        // Outward shadows need space in the quad for Gaussian falloff.
         let expansion = match mode {
             ShadowMode::Drop => sigma * 3.0 + spread.abs() + offset.0.abs().max(offset.1.abs()),
             ShadowMode::Inner => 0.0,
@@ -1936,7 +1950,6 @@ impl Batcher {
                 scrolled_rect.height + expansion * 2.0,
             )
         } else {
-            // Inner shadow: quad is the shape itself
             scrolled_rect
         };
 
@@ -1958,7 +1971,14 @@ impl Batcher {
         });
     }
 
-    /// SPEC-R-012-v2: Add a gradient rect primitive.
+    /// Records a rectangular gradient for later drawing.
+    ///
+    /// Projects the rectangle by scroll and paint translation and copies the
+    /// supplied radius and normalized gradient points. Converts each stop's
+    /// linear color to premultiplied RGBA in the supplied stop order.
+    ///
+    /// The grouping token hashes the gradient parameters with the current
+    /// clip hash.
     pub fn add_gradient_rect(&mut self, rect: RectF, radius: f32, gradient: &crate::core::paint::GradientDef, z_index: ZIndex) {
         use crate::core::paint;
 
@@ -1969,7 +1989,7 @@ impl Batcher {
             paint::GradientKind::Radial => 1,
         };
 
-        // Color is already linear; premultiply exactly once for interpolation.
+        // Premultiply RGB for interpolation while keeping the supplied stop order.
         let stops: Vec<GradientStopData> = gradient.stops.iter().map(GradientStopData::from).collect();
 
         let params = GradientParamsData {
