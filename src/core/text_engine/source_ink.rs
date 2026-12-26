@@ -21,35 +21,67 @@ use std::{
 use ttf_parser::{Face, GlyphId};
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Reasons a text engine can reject a source range, its geometry or an ink
+/// effect. The same error type is also exported as `SourceInkError`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum TextRangeEffectError {
+    /// The engine lacks the font catalog or effect support the operation requires.
     #[error("the text engine does not support source range effects")]
     UnsupportedEngine,
+
+    /// The run lacks an admitted binding, already carries ink effects, or
+    /// cannot be reproduced with its original face, shaping and metrics.
     #[error("the supplied run cannot be reproduced with its admitted face and metrics")]
     UnqualifiedRun,
+
+    /// The byte range is empty, extends outside the run's text or has an
+    /// endpoint inside a UTF-8 code point.
     #[error("the range must be nonempty and inside the run at UTF-8 boundaries")]
     InvalidRange,
+
+    /// An endpoint splits an extended grapheme or a shaped source cluster.
     #[error("the range splits an extended grapheme or a shaped source cluster")]
     SplitCluster,
+
+    /// The complete run contains a glyph with ID zero, even if the requested
+    /// range excludes that glyph.
     #[error("the run contains a missing glyph")]
     MissingGlyph,
+
+    /// The engine cannot obtain a supported outline for a selected glyph.
     #[error("the selected glyph ink has no supported outline")]
     UnsupportedInk,
+
+    /// The range has no visible ink for the requested glyph boxes or scaling.
     #[error("scaling the range requires visible ink")]
     NoInk,
+
+    /// The paint origin or projected ink bounds are nonfinite, or a glyph
+    /// outline has nonpositive width or height.
     #[error("the ink geometry is not finite")]
     InvalidGeometry,
+
+    /// At least one foreground RGBA component is nonfinite or outside `0..=1`.
     #[error("the foreground must have finite RGBA components in 0..=1")]
     InvalidColor,
+
+    /// The ink scale is nonfinite or outside `0.90..=1.15`.
     #[error("the ink scale must be finite and in 0.90..=1.15")]
     InvalidScale,
+
+    /// The geometry or effect does not match the supplied run or current
+    /// font catalog.
     #[error("the effect does not belong to this run and current font catalog")]
     StaleGeometry,
+
+    /// Two effects cover some of the same source bytes. Adjacent ranges may
+    /// share an endpoint.
     #[error("source range effects must have disjoint ranges")]
     OverlappingRanges,
 }
 
-/// An original source cluster and its unscaled outline bounds, if it has ink.
+/// A shaped cluster's original source range and optional outline bounds.
+/// A whitespace cluster can occupy space without visible ink.
 #[derive(Debug)]
 pub struct TextSourceClusterInk {
     source: Range<usize>,
@@ -57,19 +89,23 @@ pub struct TextSourceClusterInk {
 }
 
 impl TextSourceClusterInk {
+    /// Returns a copy of the cluster's UTF-8 byte range in the original run.
     pub fn source(&self) -> Range<usize> {
         self.source.clone()
     }
 
+    /// Returns the cluster's unscaled ink bounds in logical pixels relative
+    /// to the run's top-left origin, or `None` if the cluster has no ink.
     pub fn ink_bounds(&self) -> Option<RectF> {
         self.ink
     }
 }
 
-/// Snapshot of the complete clusters covered by a qualified UTF-8 range.
+/// An owned snapshot of the whole clusters in a checked UTF-8 byte range.
 ///
-/// Rectangles are local to the run's top-left text origin. Use them in visual
-/// order for hit testing and reacquire them after the original geometry changes.
+/// Bounds are in logical pixels relative to the top-left origin used by
+/// [`TextEngine::draw`], before any ink scaling. Call
+/// [`TextEngine::qualify_source_range`] again when the run's geometry changes.
 #[derive(Debug)]
 pub struct QualifiedTextClusterRange {
     source:   Range<usize>,
@@ -78,30 +114,47 @@ pub struct QualifiedTextClusterRange {
 }
 
 impl QualifiedTextClusterRange {
+    /// Returns a copy of the checked byte range in the original UTF-8 text.
     pub fn source(&self) -> Range<usize> {
         self.source.clone()
     }
 
+    /// Borrows the cluster snapshots in visual order, which can differ from
+    /// the order of the source bytes.
     pub fn clusters(&self) -> &[TextSourceClusterInk] {
         &self.clusters
     }
 
+    /// Returns the unscaled rectangle enclosing all visible cluster ink,
+    /// or `None` when the entire range has no ink.
     pub fn ink_bounds(&self) -> Option<RectF> {
         self.ink
     }
 
+    /// Returns the center of the combined ink bounds, or `None` without ink.
     pub fn pivot(&self) -> Option<Point> {
         self.ink.map(ink_center)
     }
 }
 
-/// Logical paint values. The text engine validates them against the supplied
-/// complete run before publishing them to the scene.
+/// A foreground color and ink scale requested for part of a text run.
+///
+/// The fields accept values without validation or clamping.
+/// [`TextEngine::draw_with_source_range_effects`] checks the effects against
+/// the complete run before emitting text. Ranges must be disjoint.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextSourceRangeEffect {
-    pub source:     Range<usize>,
+    /// Nonempty UTF-8 byte range in the original text covering only whole
+    /// extended graphemes and whole shaped source clusters.
+    pub source: Range<usize>,
+
+    /// Foreground color with finite RGBA components in `0..=1`.
     pub foreground: Color,
-    pub scale:      f32,
+
+    /// Finite ink scale in `0.90..=1.15`. Values other than `1.0` require
+    /// visible ink and scale it about the center of its combined bounds.
+    /// Layout, glyph positions and advances stay unchanged.
+    pub scale: f32,
 }
 
 fn check_paint(foreground: Color, scale: f32) -> Result<(), TextRangeEffectError> {
@@ -155,8 +208,13 @@ pub(crate) fn qualify_source_range(
     Ok(result)
 }
 
-/// Local glyph outline boxes in visual order, qualified for one supplied run.
-/// Use `TextEngine::qualify_source_range` for source-cluster rectangles.
+/// Glyph outline boxes for a checked range of one specific [`GlyphRun`].
+///
+/// The geometry borrows that run and tracks the font catalog's identity
+/// without keeping the catalog alive. On engines that support this operation,
+/// [`TextEngine::source_ink_geometry`] returns `NoInk` for an otherwise valid
+/// range with no visible ink. For rectangles grouped by source cluster,
+/// use [`TextEngine::qualify_source_range`].
 pub struct SourceInkGeometry<'run> {
     run:     &'run GlyphRun,
     catalog: Weak<HashMap<u64, CatalogFace>>,
@@ -174,10 +232,13 @@ impl std::fmt::Debug for SourceInkGeometry<'_> {
 }
 
 impl<'run> SourceInkGeometry<'run> {
+    /// Returns a copy of the original UTF-8 byte range covered by this geometry.
     pub fn range(&self) -> Range<usize> {
         self.range.clone()
     }
 
+    /// Borrows the unscaled boxes of glyphs with visible ink in visual order.
+    /// Coordinates are in logical pixels relative to the run's top-left origin.
     pub fn ink_boxes(&self) -> &[RectF] {
         &self.boxes
     }
@@ -206,7 +267,8 @@ impl<'run> SourceInkGeometry<'run> {
     }
 }
 
-/// A foreground effect borrowed from outline geometry on the same run.
+/// A foreground color and scale paired with borrowed [`SourceInkGeometry`]
+/// for a specific run.
 #[derive(Debug)]
 pub struct SourceInkEffect<'run> {
     geometry: &'run SourceInkGeometry<'run>,
@@ -215,6 +277,15 @@ pub struct SourceInkEffect<'run> {
 }
 
 impl<'run> SourceInkEffect<'run> {
+    /// Checks the paint values and borrows the supplied geometry.
+    ///
+    /// Color is checked first. Any nonfinite RGBA component or value outside
+    /// `0..=1` yields `InvalidColor`. With a valid color, a nonfinite ink scale
+    /// or one outside `0.90..=1.15` yields `InvalidScale`.
+    ///
+    /// Construction does not recheck the run or catalog.
+    /// [`TextEngine::draw_with_source_ink`] can still return `StaleGeometry`
+    /// if the supplied run or current catalog differs from the original.
     pub fn try_new(geometry: &'run SourceInkGeometry<'run>, color: Color, scale: f32) -> Result<Self, TextRangeEffectError> {
         check_paint(color, scale)?;
         Ok(Self { geometry, color, scale })
