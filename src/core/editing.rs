@@ -1,10 +1,8 @@
-//! SPEC-HAL-052 Stage 1-15: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing, Vertical Nav, Hit-Testing, Paragraph Movement, Multi-Paragraph Navigation & Soft-Wrap Grid
+//! Pure cursor, selection, text-editing and navigation helpers.
 //!
-//! Editing substrate: cluster boundary extraction, legal caret positions,
-//! cursor movement operations, selection model, word/line/paragraph selection,
-//! editing ops (delete/insert/word-delete), vertical navigation, hit-testing,
-//! paragraph-bound movement with selection collapse, multi-paragraph navigation,
-//! and soft-wrap cursor grid for deterministic visual line movement.
+//! Callers own the current UTF-8 text, valid byte positions and coherent shaped
+//! cluster boundaries. Widget and layout owners retain input classification,
+//! focus and rebuilding the cluster map after text or geometry changes.
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -1129,21 +1127,19 @@ pub fn apply_delete_word_forward(text: &mut String, selection: &mut Selection, c
     selection.head = cursor.pos;
 }
 
-// ============================================================================
-// Vertical Navigation (Stage 10)
-// ============================================================================
-
-/// Find the cluster index whose byte_start == pos.
+/// Return the first array index whose boundary starts at `pos`.
 ///
-/// Returns 0 if pos is not found (no panic).
-/// If pos == text.len(), returns the sentinel index naturally.
+/// A missing match, including empty input, returns zero. The fallback is not
+/// proof that the returned index addresses an entry.
 pub fn find_cluster_index(boundaries: &[ClusterBoundary], pos: usize) -> usize {
     boundaries.iter().position(|b| b.byte_start == pos).unwrap_or(0)
 }
 
-/// Find the byte_start of the cluster on line_index closest to preferred_x.
+/// Return the nearest boundary's byte start on the supplied line index.
 ///
-/// Returns 0 if no clusters exist on that line.
+/// Distances use logical X and ties retain the first entry. Zero is the
+/// fallback when no entry improves the initial distance. The result is a byte
+/// position, not an array index.
 pub fn find_best_x_match(boundaries: &[ClusterBoundary], line_index: usize, preferred_x: f32) -> usize {
     let mut best_byte_start = 0;
     let mut best_distance = f32::MAX;
@@ -1166,31 +1162,25 @@ fn line_has_clusters(boundaries: &[ClusterBoundary], line_index: usize) -> bool 
     boundaries.iter().any(|b| b.line_index == line_index)
 }
 
-// ============================================================================
-// Soft-Wrap Cursor Grid (Stage 15)
-// ============================================================================
-
-/// A canonical soft-wrap cursor grid for deterministic visual line movement.
+/// An index of contiguous boundary groups with the same line index.
 ///
-/// This struct maps boundary indices to visual lines, enabling consistent
-/// Up/Down navigation across soft-wrapped text, ligatures, and mixed-width clusters.
-///
-/// The grid is computed from boundaries only — no external layout data required.
+/// Pair this grid with the same current ordered `ClusterBoundary` slice used to
+/// build it. Group ordinals can differ from the original line indices when
+/// those indices contain gaps; rebuild the grid when the boundary map changes.
 #[derive(Debug, Clone)]
 pub struct SoftWrapGrid {
     /// Boundary indices of the first cluster of each visual line
     line_start_indices: Vec<usize>,
+
     /// Boundary indices of the last cluster of each visual line
-    line_end_indices:   Vec<usize>,
+    line_end_indices: Vec<usize>,
 }
 
 impl SoftWrapGrid {
-    /// Build a SoftWrapGrid from cluster boundaries.
+    /// Group consecutive boundaries whenever their `line_index` changes.
     ///
-    /// Rules:
-    /// - A new visual line begins whenever `boundaries[i].line_index` changes
-    /// - End of visual line = last cluster with that line_index
-    /// - Sentinel belongs to last visual line
+    /// Empty input creates no groups. The final supplied entry closes the last
+    /// group. This records the supplied map without validating its ordering.
     pub fn from_boundaries(boundaries: &[ClusterBoundary]) -> Self {
         if boundaries.is_empty() {
             return Self {
@@ -1207,15 +1197,14 @@ impl SoftWrapGrid {
 
         for (i, b) in boundaries.iter().enumerate() {
             if b.line_index != current_line {
-                // Previous line ended at i-1
+                // Close the previous group before opening the next one.
                 line_end_indices.push(i - 1);
-                // New line starts at i
                 line_start_indices.push(i);
                 current_line = b.line_index;
             }
         }
 
-        // Last line ends at the last boundary (sentinel)
+        // Close the final group at the last supplied entry.
         line_end_indices.push(boundaries.len() - 1);
 
         Self {
@@ -1224,44 +1213,46 @@ impl SoftWrapGrid {
         }
     }
 
-    /// Get the number of visual lines in the grid.
+    /// Return the number of contiguous groups recorded in the grid.
     pub fn line_count(&self) -> usize {
         self.line_start_indices.len()
     }
 
-    /// Find the visual line index for a given boundary index.
+    /// Return the group ordinal containing a boundary-array index.
     ///
-    /// Returns the line number (0-based) that contains the boundary at index `idx`.
+    /// If no stored interval contains `idx`, return the last group ordinal, or
+    /// zero for an empty grid. This fallback does not establish a valid entry.
     pub fn find_visual_line_for_index(&self, idx: usize) -> usize {
-        // Linear scan for the line containing this index
         for (line, &start) in self.line_start_indices.iter().enumerate() {
             let end = self.line_end_indices[line];
+
             if idx >= start && idx <= end {
                 return line;
             }
         }
-        // Fallback to last line
+
         self.line_start_indices.len().saturating_sub(1)
     }
 
-    /// Get the boundary index of the first cluster on the given visual line.
+    /// Return the first boundary-array index for a grid-group ordinal.
     ///
-    /// Returns None if line is out of range.
+    /// An out-of-range ordinal returns `None`; the result is not a byte offset.
     pub fn line_start(&self, line: usize) -> Option<usize> {
         self.line_start_indices.get(line).copied()
     }
 
-    /// Get the boundary index of the last cluster on the given visual line.
+    /// Return the last boundary-array index for a grid-group ordinal.
     ///
-    /// Returns None if line is out of range.
+    /// An out-of-range ordinal returns `None`; the result is not a byte offset.
     pub fn line_end(&self, line: usize) -> Option<usize> {
         self.line_end_indices.get(line).copied()
     }
 
-    /// Find the best matching boundary index on the given visual line for preferred_x.
+    /// Return the closest boundary-array index on a grid group by logical X.
     ///
-    /// Returns the boundary index of the cluster closest to preferred_x on that line.
-    /// Returns None if line is out of range.
+    /// Use the same boundary slice that built this grid. An absent group returns
+    /// `None`; equal distances retain the first entry. A mismatched replacement
+    /// slice is not validated.
     pub fn find_best_match(&self, boundaries: &[ClusterBoundary], line: usize, preferred_x: f32) -> Option<usize> {
         let start = self.line_start(line)?;
         let end = self.line_end(line)?;
@@ -1283,11 +1274,11 @@ impl SoftWrapGrid {
     }
 }
 
-/// Move cursor up one visual line, clearing selection.
+/// Move to the preceding grid group at the preferred X and collapse selection.
 ///
-/// Uses SoftWrapGrid for deterministic visual line navigation.
-/// If at first visual line, moves caret to start of that line.
-/// Preserves affinity (Stage-13 requirement).
+/// An absent preferred X is initialized from the current boundary. At the top,
+/// move to the first group start while retaining that X. Empty input leaves
+/// state unchanged; cursor affinity is preserved.
 pub fn move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     if boundaries.is_empty() {
         return;
@@ -1296,7 +1287,6 @@ pub fn move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &
     let grid = SoftWrapGrid::from_boundaries(boundaries);
     let i = find_cluster_index(boundaries, cursor.pos);
 
-    // Initialize preferred_x if not set
     if cursor.preferred_x.is_none() {
         cursor.preferred_x = Some(boundaries[i].x_logical);
     }
@@ -1319,16 +1309,15 @@ pub fn move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &
     if let Some(target_idx) = grid.find_best_match(boundaries, target_line, px) {
         cursor.pos = boundaries[target_idx].byte_start;
     }
-    // preferred_x is retained
 
     selection.clear(cursor.pos);
 }
 
-/// Move cursor down one visual line, clearing selection.
+/// Move to the following grid group at the preferred X and collapse selection.
 ///
-/// Uses SoftWrapGrid for deterministic visual line navigation.
-/// If at last visual line, clamps to that line (no-op but clears selection).
-/// Preserves affinity (Stage-13 requirement).
+/// An absent preferred X is initialized from the current boundary. At the
+/// bottom, position stays unchanged but selection still collapses. Empty input
+/// leaves state unchanged; cursor affinity is preserved.
 pub fn move_down(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     if boundaries.is_empty() {
         return;
@@ -1337,7 +1326,6 @@ pub fn move_down(cursor: &mut TextCursor, selection: &mut Selection, boundaries:
     let grid = SoftWrapGrid::from_boundaries(boundaries);
     let i = find_cluster_index(boundaries, cursor.pos);
 
-    // Initialize preferred_x if not set
     if cursor.preferred_x.is_none() {
         cursor.preferred_x = Some(boundaries[i].x_logical);
     }
@@ -1357,17 +1345,15 @@ pub fn move_down(cursor: &mut TextCursor, selection: &mut Selection, boundaries:
     if let Some(target_idx) = grid.find_best_match(boundaries, target_line, px) {
         cursor.pos = boundaries[target_idx].byte_start;
     }
-    // preferred_x is retained
 
     selection.clear(cursor.pos);
 }
 
-/// Move cursor up one visual line, extending selection (Shift+Up).
+/// Extend selection to the preceding grid group at the preferred X.
 ///
-/// Uses SoftWrapGrid for deterministic visual line navigation.
-/// If selection was empty before the move, anchor is set to old cursor position.
-/// Anchor stays frozen; only head (and cursor.pos) move.
-/// Preserves affinity (Stage-13 requirement).
+/// Initialize a collapsed anchor at the old cursor position; retain an existing
+/// anchor. At the top, move to the first group start and replace preferred X
+/// with that entry's X. Empty input is unchanged and affinity is preserved.
 pub fn move_up_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     if boundaries.is_empty() {
         return;
@@ -1375,7 +1361,6 @@ pub fn move_up_select(cursor: &mut TextCursor, selection: &mut Selection, bounda
 
     let old_pos = cursor.pos;
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = old_pos;
     }
@@ -1383,7 +1368,6 @@ pub fn move_up_select(cursor: &mut TextCursor, selection: &mut Selection, bounda
     let grid = SoftWrapGrid::from_boundaries(boundaries);
     let i = find_cluster_index(boundaries, cursor.pos);
 
-    // Initialize preferred_x if not set
     if cursor.preferred_x.is_none() {
         cursor.preferred_x = Some(boundaries[i].x_logical);
     }
@@ -1410,16 +1394,11 @@ pub fn move_up_select(cursor: &mut TextCursor, selection: &mut Selection, bounda
     selection.head = cursor.pos;
 }
 
-/// Move cursor down one visual line, extending selection (Shift+Down).
+/// Extend selection to the following grid group at the preferred X.
 ///
-/// Uses SoftWrapGrid for deterministic visual line navigation.
-/// If selection was empty before the move, anchor is set to old cursor position.
-/// Anchor stays frozen; only head (and cursor.pos) move.
-/// Preserves affinity (Stage-13 requirement).
-///
-/// Special case: If at last visual line, extend selection to the end of the line
-/// (to the last cluster boundary on that line). This ensures Shift+Down at bottom
-/// still does something useful.
+/// Initialize a collapsed anchor at the old cursor position; retain an existing
+/// anchor. At the bottom, move to the final group end and replace preferred X
+/// with that entry's X. Empty input is unchanged and affinity is preserved.
 pub fn move_down_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     if boundaries.is_empty() {
         return;
@@ -1427,7 +1406,6 @@ pub fn move_down_select(cursor: &mut TextCursor, selection: &mut Selection, boun
 
     let old_pos = cursor.pos;
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = old_pos;
     }
@@ -1435,7 +1413,6 @@ pub fn move_down_select(cursor: &mut TextCursor, selection: &mut Selection, boun
     let grid = SoftWrapGrid::from_boundaries(boundaries);
     let i = find_cluster_index(boundaries, cursor.pos);
 
-    // Initialize preferred_x if not set
     if cursor.preferred_x.is_none() {
         cursor.preferred_x = Some(boundaries[i].x_logical);
     }
@@ -1446,10 +1423,8 @@ pub fn move_down_select(cursor: &mut TextCursor, selection: &mut Selection, boun
 
     if current_line >= max_line {
         // At last visual line - extend selection to end of line
-        // This makes Shift+Down at bottom useful: it selects to line end
         if let Some(end_idx) = grid.line_end(current_line) {
             cursor.pos = boundaries[end_idx].byte_start;
-            // Update preferred_x to line end position
             cursor.preferred_x = Some(boundaries[end_idx].x_logical);
         }
         selection.head = cursor.pos;
@@ -1465,14 +1440,10 @@ pub fn move_down_select(cursor: &mut TextCursor, selection: &mut Selection, boun
     selection.head = cursor.pos;
 }
 
-// ============================================================================
-// Paragraph-Bound Movement & Selection Collapse (Stage 12)
-// ============================================================================
-
-/// Move cursor to start of current line, clearing selection (Home key).
+/// Move to the first boundary on the current supplied line and collapse selection.
 ///
-/// Updates preferred_x to the new position's x_logical.
-/// Sets affinity = Left.
+/// Set left affinity before checking the map. With nonempty input, store the
+/// chosen boundary's X as preferred X. Empty input changes only affinity.
 pub fn move_home(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Left;
 
@@ -1493,11 +1464,10 @@ pub fn move_home(cursor: &mut TextCursor, selection: &mut Selection, boundaries:
     selection.clear(cursor.pos);
 }
 
-/// Move cursor to end of current line, clearing selection (End key).
+/// Move to the last boundary on the current supplied line and collapse selection.
 ///
-/// Moves to the last cluster on the line (not sentinel unless on last line).
-/// Updates preferred_x to the new position's x_logical.
-/// Sets affinity = Right.
+/// Set right affinity before checking the map. With nonempty input, store the
+/// chosen boundary's X as preferred X. Empty input changes only affinity.
 pub fn move_end(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Right;
 
@@ -1524,10 +1494,11 @@ pub fn move_end(cursor: &mut TextCursor, selection: &mut Selection, boundaries: 
     selection.clear(cursor.pos);
 }
 
-/// Move cursor to absolute start of paragraph, clearing selection (Ctrl+Home).
+/// Move to byte zero of the supplied region and collapse selection.
 ///
-/// In single-paragraph model, this is byte 0.
-/// Sets affinity = Left.
+/// Set left affinity and use the first boundary's X, or clear preferred X when
+/// the map is empty. This addresses the whole supplied region rather than
+/// looking up an interior paragraph.
 pub fn move_to_paragraph_start(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.pos = 0;
     cursor.preferred_x = boundaries.first().map(|b| b.x_logical);
@@ -1536,10 +1507,10 @@ pub fn move_to_paragraph_start(cursor: &mut TextCursor, selection: &mut Selectio
     selection.clear(cursor.pos);
 }
 
-/// Move cursor to absolute end of paragraph, clearing selection (Ctrl+End).
+/// Move to the final supplied boundary and collapse selection.
 ///
-/// In single-paragraph model, this is the sentinel position (buffer.len()).
-/// Sets affinity = Right.
+/// Set right affinity and store that entry's X. An empty map stores position
+/// zero and clears preferred X. This addresses the whole supplied region.
 pub fn move_to_paragraph_end(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Right;
 
@@ -1558,8 +1529,11 @@ pub fn move_to_paragraph_end(cursor: &mut TextCursor, selection: &mut Selection,
     selection.clear(cursor.pos);
 }
 
-/// Move cursor to start of current line, extending selection (Shift+Home).
-/// Sets affinity = Left.
+/// Extend selection to the first boundary on the current supplied line.
+///
+/// Initialize a collapsed anchor at the old cursor position; retain an existing
+/// anchor. Store the chosen X and set left affinity. Empty input changes only
+/// affinity.
 pub fn move_home_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Left;
 
@@ -1567,7 +1541,6 @@ pub fn move_home_select(cursor: &mut TextCursor, selection: &mut Selection, boun
         return;
     }
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
     }
@@ -1585,8 +1558,11 @@ pub fn move_home_select(cursor: &mut TextCursor, selection: &mut Selection, boun
     selection.head = cursor.pos;
 }
 
-/// Move cursor to end of current line, extending selection (Shift+End).
-/// Sets affinity = Right.
+/// Extend selection to the last boundary on the current supplied line.
+///
+/// Initialize a collapsed anchor at the old cursor position; retain an existing
+/// anchor. Store the chosen X and set right affinity. Empty input changes only
+/// affinity.
 pub fn move_end_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Right;
 
@@ -1594,7 +1570,6 @@ pub fn move_end_select(cursor: &mut TextCursor, selection: &mut Selection, bound
         return;
     }
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
     }
@@ -1618,12 +1593,14 @@ pub fn move_end_select(cursor: &mut TextCursor, selection: &mut Selection, bound
     selection.head = cursor.pos;
 }
 
-/// Move cursor to paragraph start, extending selection (Ctrl+Shift+Home).
-/// Sets affinity = Left.
+/// Extend selection to byte zero of the supplied region with left affinity.
+///
+/// Retain an existing anchor or initialize a collapsed one at the old position.
+/// Use the first boundary's X, or clear preferred X on empty input; update the
+/// head even when the map is empty.
 pub fn move_to_paragraph_start_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Left;
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
     }
@@ -1634,12 +1611,14 @@ pub fn move_to_paragraph_start_select(cursor: &mut TextCursor, selection: &mut S
     selection.head = cursor.pos;
 }
 
-/// Move cursor to paragraph end, extending selection (Ctrl+Shift+End).
-/// Sets affinity = Right.
+/// Extend selection to the final supplied boundary with right affinity.
+///
+/// Retain an existing anchor or initialize a collapsed one at the old position.
+/// Use the final boundary's position and X; empty input stores zero, clears
+/// preferred X and updates the head.
 pub fn move_to_paragraph_end_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.affinity = CursorAffinity::Right;
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
     }
@@ -1658,12 +1637,11 @@ pub fn move_to_paragraph_end_select(cursor: &mut TextCursor, selection: &mut Sel
     selection.head = cursor.pos;
 }
 
-/// Move cursor left, collapsing selection if present (Left arrow).
+/// Collapse a nonempty selection to its start, otherwise move left one entry.
 ///
-/// If selection exists, collapses to selection.start() with affinity = Left.
-/// Otherwise, moves one cluster left with affinity = Left.
-///
-/// K2.INV3: Left arrow at line start moves to previous line's newline.
+/// Clear preferred X and set left affinity. Adjacent movement uses the current
+/// line-index and one-byte-extent crossing rule without inspecting newline
+/// text. Collapse selection at the resulting position, including edge cases.
 pub fn move_left_collapse(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Left;
@@ -1675,34 +1653,30 @@ pub fn move_left_collapse(cursor: &mut TextCursor, selection: &mut Selection, bo
         return;
     }
 
-    // Normal left movement
-    // K2.INV3: Allow crossing lines when moving to a newline boundary.
-    // This replaces the old constraint that blocked all line crossings.
+    // K2.INV3: Apply the existing boundary-based crossing rule.
     let i = find_cluster_index(boundaries, cursor.pos);
+
     if i > 0 {
         let target = &boundaries[i - 1];
         let current = &boundaries[i];
 
-        // K2.INV3: Allow movement if:
-        // - Same line (normal horizontal movement), OR
-        // - Target is a single-byte boundary on previous line (newline)
+        // A one-byte extent and an earlier line index also permit crossing.
         let same_line = current.line_index == target.line_index;
         let is_newline_target = target.byte_end == target.byte_start + 1 && target.line_index < current.line_index;
 
         if same_line || is_newline_target {
             cursor.pos = target.byte_start;
         }
-        // else: at non-newline line boundary (soft wrap), noop
     }
+
     selection.clear(cursor.pos);
 }
 
-/// Move cursor right, collapsing selection if present (Right arrow).
+/// Collapse a nonempty selection to its end, otherwise move right one entry.
 ///
-/// If selection exists, collapses to selection.end() with affinity = Right.
-/// Otherwise, moves one cluster right with affinity = Right.
-///
-/// K2.INV3: Right arrow at newline boundary moves to next line start.
+/// Clear preferred X and set right affinity. Adjacent movement uses the current
+/// line-index and one-byte-extent crossing rule without inspecting newline
+/// text. Collapse selection at the resulting position, including edge cases.
 pub fn move_right_collapse(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Right;
@@ -1714,41 +1688,40 @@ pub fn move_right_collapse(cursor: &mut TextCursor, selection: &mut Selection, b
         return;
     }
 
-    // Normal right movement
-    // K2.INV3: Allow crossing lines when on a newline boundary (byte_end = byte_start + 1
-    // and next boundary is on a different line). This replaces the old constraint that
-    // blocked all line crossings (SPEC-HAL-107 §7.1 was for single-line TextField).
+    // K2.INV3: Apply the existing boundary-based crossing rule.
     let i = find_cluster_index(boundaries, cursor.pos);
+
     if i + 1 < boundaries.len() {
         let current = &boundaries[i];
         let target = &boundaries[i + 1];
 
-        // K2.INV3: Allow movement if:
-        // - Same line (normal horizontal movement), OR
-        // - On a single-byte boundary crossing to next line (newline traversal)
+        // A one-byte extent and a later line index also permit crossing.
         let same_line = current.line_index == target.line_index;
         let is_newline_crossing = current.byte_end == current.byte_start + 1 && target.line_index > current.line_index;
 
         if same_line || is_newline_crossing {
             cursor.pos = target.byte_start;
         }
-        // else: at non-newline line boundary (soft wrap), noop
     }
+
     selection.clear(cursor.pos);
 }
 
-/// Move cursor left, extending selection (Shift+Left).
-/// Sets affinity = Left.
+/// Extend selection to the preceding boundary when an entry is available.
+///
+/// Clear preferred X, set left affinity and initialize only a collapsed anchor.
+/// Retain an existing anchor and update the head even at an edge. Unlike
+/// collapse movement, this uses no additional line-crossing predicate.
 pub fn move_left_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Left;
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
     }
 
     let i = find_cluster_index(boundaries, cursor.pos);
+
     if i > 0 {
         cursor.pos = boundaries[i - 1].byte_start;
     }
@@ -1756,18 +1729,21 @@ pub fn move_left_select(cursor: &mut TextCursor, selection: &mut Selection, boun
     selection.head = cursor.pos;
 }
 
-/// Move cursor right, extending selection (Shift+Right).
-/// Sets affinity = Right.
+/// Extend selection to the following boundary when an entry is available.
+///
+/// Clear preferred X, set right affinity and initialize only a collapsed anchor.
+/// Retain an existing anchor and update the head even at an edge. Unlike
+/// collapse movement, this uses no additional line-crossing predicate.
 pub fn move_right_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Right;
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
     }
 
     let i = find_cluster_index(boundaries, cursor.pos);
+
     if i + 1 < boundaries.len() {
         cursor.pos = boundaries[i + 1].byte_start;
     }
@@ -1775,10 +1751,11 @@ pub fn move_right_select(cursor: &mut TextCursor, selection: &mut Selection, bou
     selection.head = cursor.pos;
 }
 
-/// Move cursor to previous word boundary, clearing selection (Ctrl+Left).
+/// Move left using the word-deletion scanner and current cluster boundaries.
 ///
-/// Clamps at paragraph start (byte 0).
-/// Sets affinity = Left.
+/// Clear preferred X, set left affinity and collapse selection at the resulting
+/// position. At byte zero, position stays unchanged. The caller supplies a
+/// valid UTF-8 position and a current sorted map.
 pub fn move_word_left(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Left;
@@ -1796,10 +1773,11 @@ pub fn move_word_left(cursor: &mut TextCursor, selection: &mut Selection, bounda
     selection.clear(cursor.pos);
 }
 
-/// Move cursor to next word boundary, clearing selection (Ctrl+Right).
+/// Move right using the word-deletion scanner and current cluster boundaries.
 ///
-/// Clamps at paragraph end (buffer.len()).
-/// Sets affinity = Right.
+/// Clear preferred X, set right affinity and collapse selection at the resulting
+/// position. At or beyond the text length, position is retained rather than
+/// clamped. The caller supplies a valid UTF-8 position and a current sorted map.
 pub fn move_word_right(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Right;
@@ -1817,13 +1795,15 @@ pub fn move_word_right(cursor: &mut TextCursor, selection: &mut Selection, bound
     selection.clear(cursor.pos);
 }
 
-/// Move cursor to previous word boundary, extending selection (Ctrl+Shift+Left).
-/// Sets affinity = Left.
+/// Extend selection left using the word-deletion scanner and cluster map.
+///
+/// Clear preferred X and set left affinity. Initialize only a collapsed anchor,
+/// retain an existing anchor and update the head even at byte zero. The caller
+/// supplies valid UTF-8 positions and current sorted boundaries.
 pub fn move_word_left_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Left;
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
     }
@@ -1839,13 +1819,15 @@ pub fn move_word_left_select(cursor: &mut TextCursor, selection: &mut Selection,
     selection.head = cursor.pos;
 }
 
-/// Move cursor to next word boundary, extending selection (Ctrl+Shift+Right).
-/// Sets affinity = Right.
+/// Extend selection right using the word-deletion scanner and cluster map.
+///
+/// Clear preferred X and set right affinity. Initialize only a collapsed anchor
+/// and retain an existing one. At or beyond text length, retain position and
+/// update the head. Input positions and boundaries remain caller-owned.
 pub fn move_word_right_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], text: &str) {
     cursor.preferred_x = None;
     cursor.affinity = CursorAffinity::Right;
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
     }
@@ -1861,17 +1843,11 @@ pub fn move_word_right_select(cursor: &mut TextCursor, selection: &mut Selection
     selection.head = cursor.pos;
 }
 
-// ============================================================================
-// Multi-Paragraph Navigation (Stage 14)
-// ============================================================================
-
-/// Move cursor to start of current paragraph, or previous paragraph if already at start (Ctrl+Up).
+/// Move to this paragraph's start, or the preceding paragraph when already there.
 ///
-/// Canonical editor behavior:
-/// - If cursor is NOT at start of current paragraph → move to paragraph start
-/// - If cursor IS at start of current paragraph → move to start of previous paragraph
-///
-/// Clears preferred_x (block movement). Preserves affinity.
+/// Use the existing boundary-based paragraph lookup and collapse selection.
+/// Clear preferred X even on empty input; otherwise an empty map leaves state
+/// unchanged. Affinity is preserved.
 pub fn ctrl_move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
 
@@ -1879,7 +1855,6 @@ pub fn ctrl_move_up(cursor: &mut TextCursor, selection: &mut Selection, boundari
         return;
     }
 
-    // Find current paragraph
     let pb = find_paragraph_boundary(boundaries, cursor.pos);
 
     if cursor.pos > pb.start {
@@ -1901,13 +1876,11 @@ pub fn ctrl_move_up(cursor: &mut TextCursor, selection: &mut Selection, boundari
     selection.clear(cursor.pos);
 }
 
-/// Move cursor to end of current paragraph, or start of next paragraph if already at end (Ctrl+Down).
+/// Move to this paragraph's end, or the following paragraph when already there.
 ///
-/// Canonical editor behavior:
-/// - If cursor is NOT at end of current paragraph → move to paragraph end
-/// - If cursor IS at end of current paragraph → move to start of next paragraph
-///
-/// Clears preferred_x (block movement). Preserves affinity.
+/// Use the existing boundary-based paragraph lookup and collapse selection;
+/// a following paragraph targets its start. Clear preferred X even on empty
+/// input; otherwise an empty map is unchanged. Affinity is preserved.
 pub fn ctrl_move_down(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
 
@@ -1915,7 +1888,6 @@ pub fn ctrl_move_down(cursor: &mut TextCursor, selection: &mut Selection, bounda
         return;
     }
 
-    // Find current paragraph
     let pb = find_paragraph_boundary(boundaries, cursor.pos);
     let sentinel_pos = boundaries.last().map(|b| b.byte_start).unwrap_or(0);
 
@@ -1938,10 +1910,11 @@ pub fn ctrl_move_down(cursor: &mut TextCursor, selection: &mut Selection, bounda
     selection.clear(cursor.pos);
 }
 
-/// Move cursor to start of current paragraph with selection (Ctrl+Shift+Up).
+/// Extend selection toward this or the preceding boundary-defined paragraph start.
 ///
-/// Extends selection while moving. Uses same logic as ctrl_move_up.
-/// Clears preferred_x (block movement). Preserves affinity.
+/// Clear preferred X before the empty-map return and preserve affinity. With a
+/// nonempty map, initialize only a collapsed anchor and update the head at the
+/// same destination used by paragraph-up movement.
 pub fn ctrl_move_up_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
 
@@ -1949,12 +1922,10 @@ pub fn ctrl_move_up_select(cursor: &mut TextCursor, selection: &mut Selection, b
         return;
     }
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
     }
 
-    // Find current paragraph
     let pb = find_paragraph_boundary(boundaries, cursor.pos);
 
     if cursor.pos > pb.start {
@@ -1974,10 +1945,11 @@ pub fn ctrl_move_up_select(cursor: &mut TextCursor, selection: &mut Selection, b
     selection.head = cursor.pos;
 }
 
-/// Move cursor to end of current paragraph with selection (Ctrl+Shift+Down).
+/// Extend selection toward this paragraph's end or the following paragraph's start.
 ///
-/// Extends selection while moving. Uses same logic as ctrl_move_down.
-/// Clears preferred_x (block movement). Preserves affinity.
+/// Clear preferred X before the empty-map return and preserve affinity. With a
+/// nonempty map, initialize only a collapsed anchor and update the head at the
+/// same destination used by paragraph-down movement.
 pub fn ctrl_move_down_select(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     cursor.preferred_x = None;
 
@@ -1985,12 +1957,10 @@ pub fn ctrl_move_down_select(cursor: &mut TextCursor, selection: &mut Selection,
         return;
     }
 
-    // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
     }
 
-    // Find current paragraph
     let pb = find_paragraph_boundary(boundaries, cursor.pos);
     let sentinel_pos = boundaries.last().map(|b| b.byte_start).unwrap_or(0);
 
@@ -2011,31 +1981,11 @@ pub fn ctrl_move_down_select(cursor: &mut TextCursor, selection: &mut Selection,
     selection.head = cursor.pos;
 }
 
-// ============================================================================
-// Hit-Testing & Visual Mapping (Stage 11)
-// ============================================================================
-//
-// These helpers operate in an abstract line/cluster space, not in device pixels.
-// The paragraph/layout layer is responsible for converting real device coordinates
-// into the line-slot Y-space before calling these functions.
-
-/// Hit-test a click at (x, y) coordinates to find the nearest caret position.
+/// Return a byte position using logical X and abstract 20-unit vertical slots.
 ///
-/// Returns the byte-index (cluster byte_start) closest to the click.
-///
-/// Coordinate spaces:
-/// - `x` is in the same logical coordinate system as `ClusterBoundary::x_logical`
-/// - `y` is in line-slot units (see `hit_test_line` for details)
-/// - Mapping from real device pixels to these spaces is the caller's responsibility
-///
-/// Rules:
-/// - y is converted to target line_index via `hit_test_line`
-/// - If y is above all lines → returns first boundary's byte_start
-/// - If y is below all lines → returns sentinel's byte_start
-/// - x is matched to nearest cluster on that line via `find_best_x_match`
-///
-/// Note: Callers should set cursor.affinity = CursorAffinity::Left after using this.
-/// See `hit_test_click` for an integrated version.
+/// Choose a line through `hit_test_line`, then its closest X through
+/// `find_best_x_match`. Empty input returns zero. These slots do not use actual
+/// laid-out line heights; coordinate conversion remains caller-owned.
 pub fn hit_test_x_y(boundaries: &[ClusterBoundary], x: f32, y: f32) -> usize {
     if boundaries.is_empty() {
         return 0;
@@ -2044,21 +1994,15 @@ pub fn hit_test_x_y(boundaries: &[ClusterBoundary], x: f32, y: f32) -> usize {
     // Find target line from y coordinate
     let target_line = hit_test_line(boundaries, y);
 
-    // Find best x match on that line (uses Stage-10 logic)
+    // Match X within the selected slot's line.
     find_best_x_match(boundaries, target_line, x)
 }
 
-/// Hit-test a click and update cursor/selection accordingly.
+/// Place the cursor at the slot-based hit result and collapse selection.
 ///
-/// Performs hit-testing at (x, y) and updates the cursor position with proper affinity.
-/// Mouse clicks always set affinity = Left (industry standard).
-///
-/// # Arguments
-/// - `cursor`: The cursor to update
-/// - `selection`: The selection to collapse to the new position
-/// - `boundaries`: Cluster boundaries for hit-testing
-/// - `x`: X coordinate in logical space
-/// - `y`: Y coordinate in line-slot units
+/// Use `hit_test_x_y`, clear preferred X and set left affinity. Empty input still
+/// stores zero and collapses selection. Gesture recognition and conversion to
+/// these coordinates remain caller-owned.
 pub fn hit_test_click(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary], x: f32, y: f32) {
     let pos = hit_test_x_y(boundaries, x, y);
     cursor.pos = pos;
@@ -2067,20 +2011,11 @@ pub fn hit_test_click(cursor: &mut TextCursor, selection: &mut Selection, bounda
     selection.clear(pos);
 }
 
-/// Hit-test y coordinate to find the target line_index.
+/// Map Y to a line index using abstract 20-unit vertical slots.
 ///
-/// The `y` parameter is in **line-slot units**, not device pixels.
-/// - Line 0 occupies y ∈ [0, LINE_SLOT_HEIGHT)
-/// - Line 1 occupies y ∈ [LINE_SLOT_HEIGHT, 2*LINE_SLOT_HEIGHT)
-/// - And so on...
-///
-/// The caller (paragraph/layout layer) is responsible for mapping real device
-/// pixel coordinates into this line-slot space before calling this function.
-///
-/// Rules:
-/// - If y < 0 → returns line 0
-/// - If y > last_line → returns last line
-/// - Otherwise → computes `y / LINE_SLOT_HEIGHT`, then searches for nearest non-empty line
+/// Empty input and negative Y return zero. Clamp the estimated slot to the
+/// last entry's line index; for a missing line, search later indices before
+/// earlier ones at each distance. This does not inspect actual line heights.
 pub fn hit_test_line(boundaries: &[ClusterBoundary], y: f32) -> usize {
     if boundaries.is_empty() {
         return 0;
@@ -2134,18 +2069,15 @@ pub fn hit_test_line(boundaries: &[ClusterBoundary], y: f32) -> usize {
         search_down += 1;
     }
 
-    // Fallback: return max_line (sentinel line)
+    // Fall back to the last supplied line index.
     max_line
 }
 
-/// Get the visual cluster for a given byte position.
+/// Copy a boundary for visual placement without changing editing state.
 ///
-/// Round-trip mapping for cursor painting.
-///
-/// Rules:
-/// - Find boundary where byte_start == pos
-/// - If not found, return nearest boundary below or sentinel if beyond end
-/// - Works for any legal caret pos (including after last cluster)
+/// Choose the first exact byte start, otherwise the first start at or beyond
+/// `pos`, otherwise the last entry. Empty input returns a synthetic zero
+/// boundary. This forward lookup does not validate or shape text.
 pub fn visual_cluster_for_pos(boundaries: &[ClusterBoundary], pos: usize) -> ClusterBoundary {
     if boundaries.is_empty() {
         return ClusterBoundary {
@@ -2166,7 +2098,7 @@ pub fn visual_cluster_for_pos(boundaries: &[ClusterBoundary], pos: usize) -> Clu
         return *b;
     }
 
-    // Beyond end - return last boundary (sentinel)
+    // Beyond all starts, use the last supplied entry.
     *boundaries.last().unwrap()
 }
 
@@ -2349,14 +2281,11 @@ impl ClusterBoundary {
     }
 }
 
-/// Find the boundary index at a given byte offset.
+/// Return the array index of an exact or containing byte extent.
 ///
-/// # Arguments
-/// - `boundaries`: Cluster boundaries from `build_from_lines`
-/// - `byte_offset`: The byte offset to find
-///
-/// # Returns
-/// Index into `boundaries` of the matching or nearest boundary.
+/// Otherwise choose the smallest existing byte-range distance, retaining the
+/// first entry on ties. Empty input returns `None`. No UTF-8 validation or
+/// logical-X calculation is performed.
 pub fn find_boundary_at(boundaries: &[ClusterBoundary], byte_offset: usize) -> Option<usize> {
     if boundaries.is_empty() {
         return None;
@@ -2398,20 +2327,14 @@ pub fn find_boundary_at(boundaries: &[ClusterBoundary], byte_offset: usize) -> O
     Some(best_idx)
 }
 
-/// Hit test to find the caret position at a given (x, y) coordinate.
+/// Return the closest boundary byte start using cumulative laid-out line heights.
 ///
-/// Stage 1 minimal implementation:
-/// - Uses average line height for line selection
-/// - Returns byte_start of cluster with closest x_logical
+/// Coordinates use the lines' and boundaries' logical layout space.
 ///
-/// # Arguments
-/// - `boundaries`: Cluster boundaries from `build_from_lines`
-/// - `lines`: Laid-out lines (for height calculation)
-/// - `x`: X coordinate in logical pixels
-/// - `y`: Y coordinate in logical pixels
-///
-/// # Returns
-/// Byte offset (caret position) for the hit location.
+/// Empty boundaries return zero; empty lines return the first boundary start.
+/// Select the first or last line outside vertical bounds. If the chosen line
+/// has no entries, search nearer line indices, preferring the smaller index on
+/// ties. Equal X distances retain the first entry.
 pub fn hit_test(boundaries: &[ClusterBoundary], lines: &[Line], x: f32, y: f32) -> usize {
     if boundaries.is_empty() {
         return 0;
