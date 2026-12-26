@@ -4428,10 +4428,12 @@ impl WidgetTree {
         grid.rebuild(viewport, &self.hit_test_nodes);
     }
 
-    /// Set overlay hit regions directly from paint-collected data.
+    /// Replace the entire stored overlay hit collection with regions collected during paint.
     ///
-    /// Called after paint_tree() with regions collected during paint.
-    /// Widgets register these via PaintContext::register_overlay_hit_region().
+    /// Widgets supply these regions through `PaintContext::register_overlay_hit_region`.
+    /// An empty list clears the collection. This method stores plain regions.
+    /// Mounted `ComboBox` popups attach their mount and geometry receipt through a
+    /// separate publication path.
     pub fn set_overlay_hit_regions(&mut self, regions: Vec<OverlayHitRegion>) {
         self.publish_overlay_hit_entries(regions.into_iter().map(OverlayHitEntry::from).collect());
     }
@@ -4439,7 +4441,7 @@ impl WidgetTree {
     pub(crate) fn publish_overlay_hit_entries(&mut self, regions: Vec<OverlayHitEntry>) {
         self.overlay_hit_regions = regions;
 
-        // SPEC-HAL-087 Stage 2: Verify all overlay regions have valid tree IDs
+        // Check the published owner IDs in debug builds.
         #[cfg(debug_assertions)]
         for entry in &self.overlay_hit_regions {
             if !self.verify_tree_widget_id(entry.region.widget_id) {
@@ -4449,6 +4451,7 @@ impl WidgetTree {
     }
 
     pub(crate) fn publish_overlay_hit_entries_for_root(&mut self, root: NodeId, mut regions: Vec<OverlayHitEntry>) {
+        // Retain prior entries only for resolvable owners outside the supplied root.
         let previous = std::mem::take(&mut self.overlay_hit_regions);
         self.overlay_hit_regions = previous
             .into_iter()
@@ -4457,6 +4460,7 @@ impl WidgetTree {
                     .is_some_and(|node| !self.is_descendant_or_same(node, root))
             })
             .collect();
+
         self.overlay_hit_regions.append(&mut regions);
     }
 
@@ -4472,6 +4476,7 @@ impl WidgetTree {
             .find_by_id(region.widget_id)
             .and_then(|node| self.node(node))
             .expect("popup hit publication requires its mounted owner");
+
         OverlayHitEntry {
             region,
             combo_popup: Some(Arc::new(MountedComboPopupHit {
@@ -4488,9 +4493,12 @@ impl WidgetTree {
     fn qualified_combo_popup(&self, entry: &OverlayHitEntry) -> Option<ComboPopupInputGeometry> {
         let popup = entry.combo_popup.as_deref()?;
         let id = self.find_by_id(entry.region.widget_id)?;
+
         if !self.composite_presentation_visible(id) {
             return None;
         }
+
+        // Match the concrete popup identity and reject a mismatch with a known scale.
         let node = self.node(id)?;
         let combo = node.widget.as_any().downcast_ref::<crate::widgets::combo_box::ComboBox>()?;
         if self.tree_lifetime != popup.tree_lifetime
@@ -4500,6 +4508,8 @@ impl WidgetTree {
         {
             return None;
         }
+
+        // Match the recorded placement against current viewport, scroll and owner geometry.
         let viewport = self.allocated_host(id).or(self.root).and_then(|root| self.get_rect(root));
         let viewport = viewport.map_or((0.0, 0.0), |rect| (rect.width, rect.height));
         let scroll = self.cumulative_scroll_offset(id);
@@ -4520,9 +4530,13 @@ impl WidgetTree {
     fn current_overlay_hit_region(&self, entry: &OverlayHitEntry, point: Point) -> Option<OverlayHitRegion> {
         let mut region = entry.region;
         let owner = self.find_node_by_widget_id(region.widget_id)?;
+
+        // Admit entries only while their owners participate in a visible branch.
         if !self.participates_in_frame(owner) || !crate::core::app::anchored_popover::branch_visible(self, owner) {
             return None;
         }
+
+        // Requalify mounted popup geometry before applying any window clip.
         if entry.combo_popup.is_some() {
             let popup = self.qualified_combo_popup(entry)?;
             let node = self.node(owner)?;
@@ -4541,8 +4555,10 @@ impl WidgetTree {
                     .intersection(&RectF::new(0.0, 0.0, viewport.width, viewport.height))
                     .unwrap_or_default();
             }
+
             return (popup.visible_rows > 0).then_some(region);
         }
+
         if let Some(owner) = self.find_node_by_widget_id(region.widget_id)
             && let Some(node) = self.node(owner)
             && let Some(area) = node.widget.as_any().downcast_ref::<ScrollArea>()
@@ -4551,8 +4567,9 @@ impl WidgetTree {
             if !area.scrollbar_overlay_visible() || region.owner_abs_rect != node.absolute_paint_rect {
                 return None;
             }
-            // Retained scrollbar geometry stays in the same space as its
-            // scene fragment. Apply the current ancestor scroll and clip at hit time.
+
+            // Map the retained scrollbar rects by current ancestor scroll before
+            // requiring owner hit admission for a point inside the overlay.
             let (x, y) = self.cumulative_scroll_offset(owner);
             region.abs_rect = region.abs_rect.translate(-x, -y);
             region.owner_abs_rect = region.owner_abs_rect.translate(-x, -y);
@@ -4560,16 +4577,22 @@ impl WidgetTree {
                 return None;
             }
         }
+
         Some(region)
     }
 
     fn overlay_hit_contains(&self, entry: &OverlayHitEntry, region: OverlayHitRegion, point: Point) -> bool {
+        // Require ordinary point containment before applying popup-specific rules.
         if !region.abs_rect.contains(point) {
             return false;
         }
+
+        // Positive-area hits do not need the degenerate-popup exception below.
         if region.abs_rect.width > 0.0 && region.abs_rect.height > 0.0 {
             return true;
         }
+
+        // Exclude degenerate rectangles for mounted standalone window popups.
         !entry.combo_popup.as_ref().is_some_and(|_| {
             self.find_by_id(region.widget_id).and_then(|id| self.node(id)).is_some_and(|node| {
                 node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::Standalone
@@ -4596,6 +4619,8 @@ impl WidgetTree {
             if root.is_some_and(|root| self.find_by_id(owner).is_none_or(|node| !self.is_descendant_or_same(node, root))) {
                 continue;
             }
+
+            // Check the ComboBox mount receipt and the DateTimePicker placement projection.
             let combo_changed = entry.combo_popup.is_some() && self.qualified_combo_popup(entry).is_none();
             let date_time_changed = self.find_by_id(owner).is_some_and(|node| {
                 self.node(node)
@@ -4604,6 +4629,7 @@ impl WidgetTree {
                         !picker.popup_projection_matches(PaintContext::presentation_geometry_for_node(self, node, scale_factor, interpolated_rects))
                     })
             });
+
             if combo_changed || date_time_changed {
                 self.mark_paint_dirty_by_widget_id(owner);
             }
@@ -4705,18 +4731,24 @@ impl WidgetTree {
             }) {
                 continue;
             }
+
             let Some(region) = self.current_overlay_hit_region(&self.overlay_hit_regions[index], point) else {
                 continue;
             };
+
             if self.overlay_hit_contains(&self.overlay_hit_regions[index], region, point) {
                 break;
             }
+
+            // Exclude presses inside the owner's widget branch before asking it to dismiss.
             let Some(owner) = self.find_node_by_widget_id(region.widget_id) else {
                 continue;
             };
+
             if target.is_some_and(|widget_id| self.is_descendant_of_node(widget_id, owner)) {
                 continue;
             }
+
             if self.dismiss_nonmodal_popup(region.widget_id) {
                 break;
             }
@@ -4727,6 +4759,7 @@ impl WidgetTree {
         let Some(node_id) = self.find_by_id(owner) else {
             return false;
         };
+
         if self.node_mut(node_id).is_some_and(|node| node.widget.dismiss_nonmodal_popup_on_outside_press()) {
             // A closing visual tail no longer owns input.
             self.overlay_hit_regions.retain(|entry| entry.region.widget_id != owner);
@@ -4750,12 +4783,16 @@ impl WidgetTree {
             }) {
                 continue;
             }
+
             let Some(region) = self.current_overlay_hit_region(entry, point) else {
                 continue;
             };
+
             if self.overlay_hit_contains(entry, region, point) {
                 return None;
             }
+
+            // An unresolved owner ends selection. A mounted popup qualifies only for an outside touch.
             let owner = self.find_by_id(region.widget_id)?;
             if entry.combo_popup.is_some() && !region.owner_abs_rect.contains(point) && !target.is_some_and(|target| self.is_descendant_of_node(target, owner))
             {
