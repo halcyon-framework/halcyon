@@ -152,8 +152,7 @@ pub(super) use sdf_image_reservation::{SdfReservationError, SdfTextureReservatio
 mod sdf_material_staging;
 pub(crate) use sdf_material_staging::{SdfMaterialFrameInput, SdfMaterialStaging};
 
-/// SPEC-HAL-359: Build one immutable execution schedule from the three
-/// individually Z-ordered pipeline streams.
+// Build the surface schedule from batch, drawable path, and text commands (SPEC-HAL-359).
 pub(crate) fn build_surface_draw_commands(frame_batches: &FrameBatches, text_commands: Vec<SurfaceDrawCommand>) -> Vec<SurfaceDrawCommand> {
     let batch_commands = frame_batches.batches.iter().enumerate().map(|(batch_index, batch)| {
         if batch.key.pipeline == PipelineId::FrostedGlass {
@@ -170,6 +169,8 @@ pub(crate) fn build_surface_draw_commands(frame_batches: &FrameBatches, text_com
             }
         }
     });
+
+    // Path indices count only drawable paths.
     let path_commands = frame_batches
         .paths
         .iter()
@@ -184,6 +185,7 @@ pub(crate) fn build_surface_draw_commands(frame_batches: &FrameBatches, text_com
     merge_ordered_surface_draw_commands(batch_commands, path_commands, text_commands.into_iter())
 }
 
+// The negative downsample value marks a solid-color quad.
 fn text_background_quad(rect: RectF, color: crate::core::scene::Color, clip_rect: Option<RectF>) -> TextQuad {
     TextQuad {
         pos: rect,
@@ -194,10 +196,7 @@ fn text_background_quad(rect: RectF, color: crate::core::scene::Color, clip_rect
     }
 }
 
-/// Merge three nondecreasing effective-order command streams in O(k) total work.
-///
-/// The fixed tie rank keeps equal-Z commands deterministic while advancing
-/// each input only from the front, preserving source order within each family.
+// Merge three ordered streams by comparing their fronts by effective order and then tie rank.
 pub(crate) fn merge_ordered_surface_draw_commands<B, P, T>(batch_commands: B, path_commands: P, text_commands: T) -> Vec<SurfaceDrawCommand>
 where
     B: Iterator<Item = SurfaceDrawCommand>,
@@ -208,6 +207,7 @@ where
         .into_iter()
         .map(|(lower, upper)| upper.unwrap_or(lower))
         .fold(0usize, usize::saturating_add);
+
     let mut batch_commands = batch_commands.peekable();
     let mut path_commands = path_commands.peekable();
     let mut text_commands = text_commands.peekable();
@@ -1074,7 +1074,10 @@ impl DeviceLifetimeState {
                 message: Arc::from(message),
             });
         }
+
+        // Release the failure lock before walking the weak binding list.
         drop(failure);
+
         let mut bindings = self.image_bindings.lock().unwrap_or_else(|error| error.into_inner());
         bindings.retain(|binding| {
             if let Some(binding) = binding.upgrade() {
@@ -1112,6 +1115,8 @@ impl DeviceLifetimeObservation {
         let mut bindings = self.state.image_bindings.lock().unwrap_or_else(|error| error.into_inner());
         bindings.retain(|binding| binding.upgrade().is_some_and(|binding| !binding.is_revoked()));
         bindings.push(Arc::downgrade(binding));
+
+        // Check for a latched loss while the binding lock is still held.
         if self.failure().is_some() {
             binding.revoke(crate::renderer::image_binding::ImageBindingFailure::DeviceLost);
         }
@@ -1131,6 +1136,7 @@ impl DeviceLifetimeObservation {
         let registry = OBSERVATIONS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
         let mut registry = registry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         registry.retain(|_, (device, state)| device.strong_count() > 0 && state.strong_count() > 0);
+
         if let Some(state) = registry.get(&key).and_then(|(_, state)| state.upgrade()) {
             return Self { state };
         }
@@ -1140,6 +1146,7 @@ impl DeviceLifetimeObservation {
         device.set_device_lost_callback(move |reason, message| {
             callback_state.record(reason, message);
         });
+
         registry.insert(key, (Arc::downgrade(device), Arc::downgrade(&state)));
 
         #[cfg(test)]
@@ -1156,6 +1163,8 @@ impl DeviceLifetimeObservation {
         let completion = device.as_webgpu().expect("renderer captured a WebGPU Device").lost();
         let state = Arc::new(DeviceLifetimeState::default());
         let callback_state = state.clone();
+
+        // Await the captured device's loss promise on the browser's local executor.
         wasm_bindgen_futures::spawn_local(async move {
             let info = match wasm_bindgen_futures::JsFuture::from(completion).await {
                 Ok(info) => info,
@@ -1164,6 +1173,7 @@ impl DeviceLifetimeObservation {
                     wasm_bindgen::throw_val(error);
                 }
             };
+
             let reason = js_sys::Reflect::get(&info, &"reason".into())
                 .expect("WebGPU device loss reason")
                 .as_string()
@@ -1177,13 +1187,16 @@ impl DeviceLifetimeObservation {
                 "unknown" => wgpu::DeviceLostReason::Unknown,
                 _ => wasm_bindgen::throw_str("Unrecognized WebGPU device loss reason"),
             };
+
             callback_state.record(reason, message);
         });
+
         #[cfg(test)]
         {
             crate::renderer::custom_render_pass::audit::record_device_lifetime_observation();
             crate::renderer::custom_render_pass::audit::record_device_lost_callback();
         }
+
         Self { state }
     }
 
@@ -1538,35 +1551,22 @@ impl Drop for WgpuRenderer {
     }
 }
 
-/// SPEC-R-020 Stage 11: Detect if CPU fallback for rounded clips is needed.
-///
-/// Returns true when the GPU adapter is known to have issues with discard-heavy
-/// fragment shaders or other features required for GPU rounded clipping.
-///
-/// Triggers on:
-/// - Old Intel iGPUs (HD, UHD, Iris series with known issues)
-/// - Software renderers (SwiftShader, llvmpipe, etc.)
-/// - OpenGL backend (less reliable discard semantics)
+// Select CPU rounded clipping with a name, backend, and vendor heuristic (SPEC-R-020).
 fn should_use_cpu_fallback(adapter: &wgpu::Adapter) -> bool {
     let info = adapter.get_info();
     let name = info.name.to_lowercase();
 
-    // Check for software renderers
     if name.contains("swiftshader") || name.contains("software") || name.contains("llvmpipe") {
         return true;
     }
 
-    // Check for OpenGL backend (less reliable discard semantics)
     if info.backend == wgpu::Backend::Gl {
         return true;
     }
 
-    // Check for old Intel integrated GPUs (vendor 0x8086)
-    // These often have issues with complex fragment shaders
+    // The Intel name rules include exceptions for Iris Xe and Arc.
     if info.vendor == 0x8086 {
-        // Intel HD/UHD/Iris naming patterns for older problematic GPUs
         if name.contains("intel(r) hd") || name.contains("intel(r) uhd") || name.contains("intel(r) iris") {
-            // Allow newer Iris Xe and Arc GPUs
             if name.contains("iris xe") || name.contains("arc") {
                 return false;
             }
@@ -1603,6 +1603,8 @@ pub enum RendererInitError {
 
 fn select_initial_surface_capabilities(capabilities: &wgpu::SurfaceCapabilities) -> Result<(wgpu::TextureFormat, wgpu::CompositeAlphaMode), RendererInitError> {
     let first_format = capabilities.formats.first().copied().ok_or(RendererInitError::NoSurfaceFormats)?;
+
+    // Prefer the first sRGB format in format_capabilities that is also in formats.
     let format = capabilities
         .format_capabilities
         .iter()
@@ -1610,7 +1612,9 @@ fn select_initial_surface_capabilities(capabilities: &wgpu::SurfaceCapabilities)
         .filter(|format| capabilities.formats.contains(format))
         .find(|format| *format != format.remove_srgb_suffix())
         .unwrap_or(first_format);
+
     let alpha_mode = capabilities.alpha_modes.first().copied().ok_or(RendererInitError::NoSurfaceAlphaModes)?;
+
     Ok((format, alpha_mode))
 }
 
