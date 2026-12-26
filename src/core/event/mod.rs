@@ -1250,25 +1250,54 @@ impl FusedInputEvent {
     }
 }
 
-/// Focus events
+/// Focus notification value for window and widget observations.
+///
+/// This value reports a focus condition; it does not request focus, change the
+/// keyboard authority mode or acquire pointer capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusEvent {
-    /// Window gained focus
+    /// Window-focus gain notification.
     FocusGained,
-    /// Window lost focus
+
+    /// Window-focus loss notification.
     FocusLost,
-    /// SPEC-HAL-038: Widget gained keyboard focus
-    WidgetFocusGained(TreeWidgetId),
-    /// SPEC-HAL-038: Widget lost keyboard focus
-    WidgetFocusLost(TreeWidgetId),
+
+    /// Keyboard-focus gain notification identifying a widget.
+    WidgetFocusGained(
+        /// Widget identified by the focus-gain observation.
+        TreeWidgetId,
+    ),
+
+    /// Keyboard-focus loss notification identifying a widget.
+    WidgetFocusLost(
+        /// Widget identified by the focus-loss observation.
+        TreeWidgetId,
+    ),
 }
 
-/// Window events
+/// Supplied window notification value.
+///
+/// The window owner interprets the reported extent and scale. Constructing this
+/// value does not resize a window, configure a surface or acknowledge a close request.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowEvent {
-    Resized { width: u32, height: u32 },
+    /// Resize notification carrying the reported extent.
+    Resized {
+        /// Reported width carried by this resize notification.
+        width: u32,
+
+        /// Reported height carried by this resize notification.
+        height: u32,
+    },
+
+    /// Notification that closing the window has been requested.
     CloseRequested,
-    ScaleFactorChanged { scale_factor: f32 },
+
+    /// Notification carrying a newly reported scale factor.
+    ScaleFactorChanged {
+        /// Reported scale factor carried by this notification.
+        scale_factor: f32,
+    },
 }
 
 // ============================================================================
@@ -1337,45 +1366,92 @@ pub fn cursor_to_winit(cursor: CursorIcon) -> winit::window::CursorIcon {
     }
 }
 
-/// All event types
+/// Typed event value supplied to widget event handling.
+///
+/// Each variant retains its existing payload. The router owns delivery and propagation;
+/// constructing a value does not synthesize native input or change focus, capture,
+/// text or window geometry.
 #[derive(Debug, Clone)]
 pub enum Event {
-    Pointer(PointerEvent),
-    RelativePointerMotion(crate::core::relative_pointer::RelativePointerMotionEvent),
-    Key(KeyEvent),
-    Focus(FocusEvent),
-    Window(WindowEvent),
-    /// SPEC-HAL-033 Phase 2: Direct text input event (no synthetic KeyEvent)
-    Text(TextInputEvent),
-    /// SPEC-HAL-055 Stage 1.1: IME composition event
-    Ime(ImeEvent),
+    /// Pointer observation with its existing identity and coordinate spaces.
+    Pointer(
+        /// Supplied pointer observation.
+        PointerEvent,
+    ),
+
+    /// Motion payload delivered through the existing relative-pointer owner.
+    RelativePointerMotion(
+        /// Supplied relative-motion record.
+        crate::core::relative_pointer::RelativePointerMotionEvent,
+    ),
+
+    /// Keyboard notification carrying the existing key record.
+    Key(
+        /// Supplied keyboard observation.
+        KeyEvent,
+    ),
+
+    /// Focus notification preserving its window or widget distinction.
+    Focus(
+        /// Supplied focus notification.
+        FocusEvent,
+    ),
+
+    /// Window notification carrying its reported geometry or close request.
+    Window(
+        /// Supplied window notification.
+        WindowEvent,
+    ),
+
+    /// Direct text-input payload, separate from a synthetic key notification.
+    Text(
+        /// Supplied direct text-input record.
+        TextInputEvent,
+    ),
+
+    /// Input-method composition observation, separate from direct text input.
+    Ime(
+        /// Supplied composition observation.
+        ImeEvent,
+    ),
 }
 
-/// SPEC-HAL-033 Phase 2: Text input event (internal routing, not synthesized from KeyEvent)
+/// Direct text-input payload routed independently of key binding lookup.
+///
+/// The existing router decides whether the focused widget may receive the input.
+/// This record carries supplied text and modifiers; it does not translate a key.
 #[derive(Debug, Clone)]
 pub struct TextInputEvent {
-    /// The text that was entered
-    pub text:      String,
-    /// Keyboard modifiers at time of input
+    /// Text supplied by the existing text-input owner.
+    pub text: String,
+
+    /// Keyboard modifier snapshot associated with the text input.
     pub modifiers: Modifiers,
 }
 
-/// SPEC-HAL-055 Stage 1.1: IME composition events
+/// Input-method composition observations carried by the existing event path.
+///
+/// Pre-edit, commit and cancellation stay distinct. The receiving editor owns how
+/// these observations affect its composition, document text and editing history.
 #[derive(Debug, Clone)]
 pub enum ImeEvent {
-    /// IME composition started or updated (pre-edit text)
+    /// Pre-edit composition start or update.
     PreEdit {
-        /// Current composition text (may be empty on start)
-        text:   String,
-        /// Cursor position within composition (byte offset, or None)
+        /// Current composition text; it may be empty when composition starts.
+        text: String,
+
+        /// Optional supplied byte offset within the composition text.
+        /// `None` means that no cursor offset accompanies this observation.
         cursor: Option<usize>,
     },
-    /// IME composition committed (final text to insert)
+
+    /// Final composition text supplied for insertion.
     Commit {
-        /// The committed text to insert
+        /// Committed composition text supplied to the editor.
         text: String,
     },
-    /// IME composition cancelled (discard pre-edit)
+
+    /// Composition cancellation observation requesting pre-edit disposal.
     Cancel,
 }
 
@@ -1383,42 +1459,42 @@ pub enum ImeEvent {
 // SPEC-HAL-009: Event Phases
 // ============================================================================
 
-/// Event propagation phase (Capture → Target → Bubble)
+/// Propagation position supplied when an event is dispatched.
+///
+/// The router owns traversal through Capture, Target and Bubble. A phase value alone
+/// does not dispatch an event or change the current target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventPhase {
-    Capture, // Root to target
-    Target,  // At target widget
-    Bubble,  // Target to root
+    /// Capture propagation from the root toward the target.
+    Capture,
+
+    /// Delivery at the target widget.
+    Target,
+
+    /// Bubble propagation from the target toward the root.
+    Bubble,
 }
 
 // ============================================================================
 // SPEC-HAL-079: Input Pipeline Phases
 // ============================================================================
 
-/// SPEC-HAL-079: Four-phase input pipeline.
+/// Phase tag for the router's existing four-phase input traversal.
 ///
-/// Events flow through these phases in strict order:
-/// 1. PreHitTest - Global filters, coalescing, prediction (before hit-test)
-/// 2. HitTest - Tree walk to find target widget
-/// 3. Routing - Capture/Target/Bubble dispatch to widgets
-/// 4. PostProcess - Gesture resolution, cleanup (placeholder today)
-///
-/// INV-079-PHASE-ORDER: Phases MUST execute in order; no skipping.
-/// INV-079-NO-DISPATCH-PREHITTEST: Widget dispatch forbidden during PreHitTest/HitTest.
-/// INV-079-NO-HITTEST-ROUTING: Hit-test forbidden during Routing/PostProcess.
+/// The router owns phase entry, exit and completion of remaining phases on early
+/// returns. This value does not perform input preparation, hit testing or dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputPipelinePhase {
-    /// Global filters, coalescing, prediction (before hit-test).
-    /// No widget dispatch allowed in this phase.
+    /// Input preparation boundary before target discovery; widget dispatch is excluded.
     PreHitTest,
-    /// Tree walk to find target widget.
-    /// No widget dispatch allowed in this phase.
+
+    /// Target-discovery boundary; widget dispatch is excluded.
     HitTest,
-    /// Capture/Target/Bubble dispatch to widgets.
-    /// Widget event handlers run in this phase.
+
+    /// Widget-dispatch boundary for Capture, Target and Bubble propagation.
     Routing,
-    /// Gesture resolution, cleanup.
-    /// PostProcess is a placeholder today; gesture arena is Phase-3 (not yet started).
+
+    /// Final router phase boundary after routing.
     PostProcess,
 }
 
