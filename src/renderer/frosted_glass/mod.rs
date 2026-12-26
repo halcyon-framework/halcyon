@@ -15,22 +15,38 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-/// HAL385 §8.3: waiting for browser allocation qualification is not an error
-/// and never publishes an executable plan.
+/// Outcome of the renderer Compile phase.
+///
+/// These variants describe preparation under SPEC-HAL-385. Compile errors use
+/// [`RendererCompileError`]. Submission, GPU completion and presentation are
+/// separate stages.
 #[derive(Debug)]
 pub enum RendererCompileOutcome<T> {
+    /// Carries the value produced by completed preparation.
     Ready(T),
+
+    /// Compile had no targets to prepare.
     NoTargets,
+
+    /// Resource preparation is suspended. The identity provides a wake
+    /// registration for resuming qualification.
     Pending(RendererPreparationIdentity),
 }
 
 impl<T> RendererCompileOutcome<T> {
+    /// Returns whether this outcome is [`Self::Ready`].
     pub fn is_ready(&self) -> bool {
         matches!(self, Self::Ready(_))
     }
+
+    /// Returns whether this outcome is [`Self::NoTargets`].
     pub fn is_no_targets(&self) -> bool {
         matches!(self, Self::NoTargets)
     }
+
+    /// Consumes the outcome and applies `f` once if it contains a Ready value.
+    ///
+    /// Preserves `NoTargets` and passes a `Pending` identity through intact.
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> RendererCompileOutcome<U> {
         match self {
             Self::Ready(value) => RendererCompileOutcome::Ready(f(value)),
@@ -39,8 +55,12 @@ impl<T> RendererCompileOutcome<T> {
         }
     }
 
-    /// Explicit fail-fast convenience for callers whose contract requires an
-    /// immediately ready result, such as a native single-frame test.
+    /// Returns the Ready value.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `message` followed by `: no targets` for `NoTargets` or
+    /// `: preparation pending` for `Pending`.
     pub fn expect_ready(self, message: &str) -> T {
         match self {
             Self::Ready(value) => value,
@@ -60,21 +80,27 @@ struct PreparationState {
     wake:          Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
-/// Opaque identity of one renderer-owned suspended preparation. It is not a
-/// command, resource lease, GPU completion receipt or permission to Encode.
+/// Opaque identity for a renderer-owned suspended Compile preparation.
+///
+/// Clones share the same preparation state and wake registration. The identity
+/// supports resuming resource qualification through the renderer's Compile path.
 #[derive(Clone)]
 pub struct RendererPreparationIdentity(Arc<PreparationState>);
 
 impl std::fmt::Debug for RendererPreparationIdentity {
+    /// Writes only the type name `RendererPreparationIdentity`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("RendererPreparationIdentity")
     }
 }
+
 impl PartialEq for RendererPreparationIdentity {
+    /// Compares the identity of the shared preparation state.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
+
 impl Eq for RendererPreparationIdentity {}
 
 impl RendererPreparationIdentity {
@@ -119,8 +145,21 @@ impl RendererPreparationIdentity {
         Ok(self.0.scopes.load(Ordering::Acquire) == 0)
     }
 
-    /// Register one completion wake with the caller's ordinary event loop.
-    /// Completion may precede registration; either ordering emits one wake.
+    /// Registers a one-shot wake for settlement of this preparation's resource scopes.
+    ///
+    /// The registration is shared by all clones. If the scopes have already
+    /// settled, this call can invoke the wake synchronously before returning.
+    /// The completion path can also invoke it on the notifying thread. Supply a
+    /// callback that wakes the application's ordinary event path.
+    ///
+    /// Cancellation discards a callback that is still stored. A callback
+    /// already taken for invocation can still run. The wake signals settlement.
+    /// On resumption the renderer checks cancellation and any recorded
+    /// out-of-memory state and revalidates the preparation before use.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a wake has already been registered on this identity or a clone.
     pub fn on_completed(&self, wake: impl FnOnce() + Send + 'static) {
         assert!(!self.0.registered.swap(true, Ordering::AcqRel), "HAL385: completion wake is registered once");
         *self.0.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(wake));
@@ -154,34 +193,89 @@ impl RendererPreparationIdentity {
     }
 }
 
+/// Reasons for refusing Frosted Glass during renderer Compile under SPEC-HAL-385.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrostedGlassCompileRefusal {
+    /// The selected target is unavailable during Compile.
     TargetUnavailable,
+
+    /// The target or projected Frosted Glass region failed Compile validation.
     InvalidTarget,
+
+    /// The target format falls outside the Frosted Glass profile.
     UnsupportedFormat,
+
+    /// The clear color falls outside the required finite premultiplied-linear domain.
     NonPremultipliedClear,
-    KernelLimit { required: u32, limit: u32 },
-    ResourceBudget { required_bytes: u64, limit_bytes: u64 },
+
+    /// The Gaussian support radius exceeds the permitted radius.
+    KernelLimit {
+        /// Required Gaussian support radius in physical pixels.
+        required: u32,
+
+        /// Maximum support radius in physical pixels.
+        limit: u32,
+    },
+
+    /// The combined optical resource charge exceeds the budget.
+    ResourceBudget {
+        /// Required byte charge under the combined optical budget.
+        required_bytes: u64,
+
+        /// Admitted byte limit for the shared optical budget.
+        limit_bytes: u64,
+    },
+
+    /// Compile could not prepare the complete draw prefix sampled by the
+    /// Frosted Glass occurrence.
     IncompletePrefix,
+
+    /// The requested optical companion graph falls outside the Frosted Glass profile.
     UnsupportedCompanionGraph,
+
+    /// The render graph rejected the plan and supplied a [`GraphError`].
     Graph(GraphError),
 }
+
+/// A renderer Compile failure with surface or effect context.
+///
+/// [`RendererCompileOutcome`] describes Ready, NoTargets and Pending outcomes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RendererCompileError {
+    /// Wraps the renderer surface error, which can include an out-of-memory report.
     Surface(crate::renderer::RendererSurfaceError),
+
+    /// The GPU queue rejected a renderer staging upload submission.
     StagingSubmissionRejected,
+
+    /// Frosted Glass preparation was refused.
     FrostedGlass {
+        /// Surface being compiled at refusal.
         surface_id: SurfaceId,
-        node_key:   Option<SceneNodeKey>,
-        reason:     FrostedGlassCompileRefusal,
+
+        /// Original scene node key, when available.
+        node_key: Option<SceneNodeKey>,
+
+        /// Typed Frosted Glass Compile refusal.
+        reason: FrostedGlassCompileRefusal,
     },
+
+    /// Selective Bloom preparation was refused.
     Bloom {
+        /// Surface being compiled at refusal.
         surface_id: SurfaceId,
-        node_key:   Option<SceneNodeKey>,
-        reason:     crate::renderer::BloomCompileRefusal,
+
+        /// Original scene node key, when available.
+        node_key: Option<SceneNodeKey>,
+
+        /// Typed Bloom Compile refusal.
+        reason: crate::renderer::BloomCompileRefusal,
     },
 }
+
 impl std::fmt::Display for RendererCompileError {
+    /// Formats the surface or staging error, or reports the effect refusal with
+    /// its surface, optional node key and reason.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Surface(e) => write!(f, "Surface Compile: {e}"),
@@ -191,7 +285,10 @@ impl std::fmt::Display for RendererCompileError {
         }
     }
 }
+
 impl std::error::Error for RendererCompileError {
+    /// Returns the wrapped surface error or an effect refusal's graph error.
+    /// All other cases return `None`.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Surface(e) => Some(e),
@@ -207,7 +304,9 @@ impl std::error::Error for RendererCompileError {
         }
     }
 }
+
 impl From<crate::renderer::RendererSurfaceError> for RendererCompileError {
+    /// Wraps the surface error in [`RendererCompileError::Surface`].
     fn from(value: crate::renderer::RendererSurfaceError) -> Self {
         Self::Surface(value)
     }
