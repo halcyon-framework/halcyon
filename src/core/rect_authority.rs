@@ -1,89 +1,42 @@
-// ============================================================================
-// SPEC-HAL-141: Rect Mutation Authority
-// SPEC-HAL-145: Layout Transitions & Reflow Authority Enforcement
-// ============================================================================
+// Geometry and phase authority under SPEC-HAL-141, SPEC-HAL-145 and SPEC-HAL-146.
 //
-// This module enforces the rect mutation governance model from SPEC-HAL-141
-// and the temporal authority model from SPEC-HAL-145.
+// Layout is the sole writer of canonical rectangles (INV-RECT-LAYOUT-ONLY).
+// Transition interpolates layout-authored endpoints for visual projection
+// (INV-TRANSITION-INTERPOLATE-ONLY, INV-TRANSITION-NO-RECT-ASSIGN). Both use
+// one current-thread slot, initially None (INV-AUTH-MUTUAL-EXCLUSIVE).
+// Geometry assertions check that slot in every build (INV-RECT-AUTH-ENFORCED)
+// using a constant-time read (INV-RECT-O(1)).
 //
-// RELEASE-GRADE ENFORCEMENT: All checks run in both debug AND release builds.
-// Authority tracking exists unconditionally. Violations panic in all builds.
+// Callers run Update before Layout and Paint after Layout and any transition
+// interpolation. Paint consumes prepared geometry (INV-PAINT-NO-RECT-MUTATE).
+// Animation supplies visual projections and Scroll supplies viewport transforms.
+// Update and Paint mutation assertions run with debug assertions. Actual Paint
+// traversal depth is tracked in every build for HAL-359 phase exclusion.
 //
-// Authority domains (per SPEC-HAL-141 Section C + SPEC-HAL-145):
-// 1. LayoutAuthority - default owner, assigned during layout resolution
-//    - ONLY authority that may call set_rect()
-//    - Owns spatial authority (who sets rects)
-// 2. TransitionAuthority - interpolates between layout states
-//    - Owns temporal authority (who interpolates over time)
-//    - May NOT assign new rects (set_rect forbidden)
-//    - May ONLY interpolate between two layout-authorized rects
-// 3. AnimationAuthority - visual projection only (no direct rect mutation)
-// 4. ScrollAuthority - viewport transforms only (no rect mutation)
-//
-// Per SPEC-HAL-141:
-// - INV-RECT-LAYOUT-ONLY: Only layout engine may assign rects during layout
-// - INV-RECT-AUTH-ENFORCED: Unauthorized mutation MUST panic (ALL BUILDS)
-// - INV-RECT-O(1): Authority checks must be constant-time
-//
-// Per SPEC-HAL-145:
-// - INV-TRANSITION-NO-RECT-ASSIGN: Transition authority MUST NOT call set_rect
-// - INV-TRANSITION-INTERPOLATE-ONLY: Transition may only lerp between layout snapshots
-// - INV-AUTH-MUTUAL-EXCLUSIVE: Layout and Transition authorities are mutually exclusive
-// - INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority
-//
-// ============================================================================
-// WIDGET GEOMETRY INVARIANTS (SPEC-HAL-141 Section D - Negative Constraints)
-// ============================================================================
-//
-// These invariants define what widgets MUST NOT do. Violations are structural
-// defects that cannot be "fixed later" — they indicate incorrect architecture.
-//
-// INV-WIDGET-NO-SHADOW-RECT:
-//   Widgets MUST NOT store RectF fields representing widget/paint/viewport geometry.
-//   WidgetNode is the sole owner of rect, absolute_xy, absolute_paint_rect, viewport.
-//   Widget fields named `layout_bounds` (Size) are permitted for hit-testing only.
-//
-// INV-WIDGET-NO-GEOMETRY-DUPLICATION:
-//   Widgets MUST NOT duplicate WidgetNode geometry in any form (Cell, RefCell, plain).
-//   If geometry is needed, query WidgetNode through the provided context.
-//
-// INV-WIDGET-LAYOUT-BOUNDS-WRITE-PHASE:
-//   Widget `layout_bounds` fields may ONLY be written during layout phase.
-//   Event handlers and paint may read but never write.
-//
-// INV-WIDGET-VISUAL-PREFIX:
-//   Any widget Cell<f32> or Cell<bool> storing visual/animation state that is
-//   mutated during paint MUST be prefixed with `visual_`, `anim_`, or `blink_`.
-//   These fields require AllowPaintMutationGuard to mutate.
-//
-// Enforcement:
-//   - cargo check: no Cell<RectF|Point|Size> in src/widgets
-//   - grep: no *_rect, *_viewport, *_origin fields without visual_ prefix
-//   - Code review: any new geometry field requires SPEC approval
-//
-// ============================================================================
+// WidgetNode is the sole owner of rect, absolute_xy, absolute_paint_rect and
+// viewport (INV-WIDGET-NO-SHADOW-RECT, INV-WIDGET-NO-GEOMETRY-DUPLICATION).
+// Widgets must query those values through their context.
+// A widget's layout_bounds (Size) is for hit testing, with writes confined to
+// Layout (INV-WIDGET-LAYOUT-BOUNDS-WRITE-PHASE).
+// Widget Cell<f32> and Cell<bool> visual state written during Paint uses a
+// visual_, anim_ or blink_ prefix and an AllowPaintMutationGuard scope
+// (INV-WIDGET-VISUAL-PREFIX). New geometry fields require SPEC approval in review.
 
 use std::cell::Cell;
 
-/// Authority domain types per SPEC-HAL-141 Section C + SPEC-HAL-145.
+/// The current thread's geometry authority under SPEC-HAL-141 and SPEC-HAL-145.
 ///
-/// At any moment, a rect may be owned by exactly one authority.
-/// All rects default to LayoutAuthority unless explicitly transferred.
-///
-/// SPEC-HAL-145: Layout and Transition are mutually exclusive.
-/// Only one may be active at a time (INV-AUTH-MUTUAL-EXCLUSIVE).
+/// The thread starts at `None`, which is also the default enum value. Layout
+/// and Transition share one slot and are mutually exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RectAuthority {
-    /// Layout Authority: default and primary owner of rects.
-    /// Only the layout engine may assign rects during layout resolution.
-    /// SPEC-HAL-145: Owns SPATIAL authority (who sets rects).
+    /// Layout may assign canonical widget rectangles during layout.
     Layout,
-    /// Transition Authority: owns geometry between two layout states.
-    /// Interpolates only between layout-authorized rects.
-    /// SPEC-HAL-145: Owns TEMPORAL authority (who interpolates over time).
-    /// CANNOT call set_rect - interpolation only (INV-TRANSITION-NO-RECT-ASSIGN).
+
+    /// Transition may interpolate between layout-authored rectangles for visual output.
     Transition,
-    /// No authority active - rect mutations are forbidden.
+
+    /// The current thread has no active geometry authority.
     None,
 }
 
@@ -93,9 +46,7 @@ impl Default for RectAuthority {
     }
 }
 
-// ============================================================================
-// Thread-local authority tracking (ALL BUILDS - release-grade enforcement)
-// ============================================================================
+// Geometry authority is tracked in every build.
 
 thread_local! {
     /// Current active rect mutation authority.
@@ -105,14 +56,14 @@ thread_local! {
     static CURRENT_AUTHORITY: Cell<RectAuthority> = const { Cell::new(RectAuthority::None) };
 }
 
-/// Enter layout authority scope.
-/// Called at the start of layout phase.
+/// Enter Layout authority on the current thread.
 ///
-/// SPEC-HAL-141 INV-RECT-LAYOUT-EXCLUSIVE:
-/// While layout owns a rect, no other system may mutate it.
+/// Pair with [`exit_layout_authority`] when the layout scope ends. Layout
+/// owns canonical rectangle assignment under SPEC-HAL-141.
 ///
 /// # Panics
-/// Panics if another authority is already active (INV-AUTH-MUTUAL-EXCLUSIVE).
+///
+/// Panics in every build if Layout or Transition is already active.
 #[inline]
 pub fn enter_layout_authority() {
     CURRENT_AUTHORITY.with(|a| {
@@ -122,11 +73,13 @@ pub fn enter_layout_authority() {
     });
 }
 
-/// Exit layout authority scope.
-/// Called at the end of layout phase.
+/// Exit Layout authority on the current thread and set its geometry slot to `None`.
+///
+/// Pair with a successful [`enter_layout_authority`] call.
 ///
 /// # Panics
-/// Panics if not currently in layout authority.
+///
+/// Panics in every build unless the current geometry authority is Layout.
 #[inline]
 pub fn exit_layout_authority() {
     CURRENT_AUTHORITY.with(|a| {
@@ -136,28 +89,20 @@ pub fn exit_layout_authority() {
     });
 }
 
-/// Check if layout authority is currently active.
+/// Return whether Layout is the current thread's geometry authority in any build.
 #[inline]
 pub fn is_layout_authority_active() -> bool {
     CURRENT_AUTHORITY.with(|a| a.get() == RectAuthority::Layout)
 }
 
-// ============================================================================
-// SPEC-HAL-145: Transition Authority Functions
-// ============================================================================
-
-/// Enter transition authority scope.
-/// Called at the start of transition interpolation phase.
+/// Enter Transition authority on the current thread.
 ///
-/// SPEC-HAL-145 INV-AUTH-MUTUAL-EXCLUSIVE:
-/// Cannot enter transition authority while layout authority is active.
-///
-/// SPEC-HAL-145 INV-TRANSITION-INTERPOLATE-ONLY:
-/// Transition authority may only interpolate between layout snapshots.
-/// Calling set_rect under transition authority will panic.
+/// Use this scope to interpolate layout-authored endpoints under SPEC-HAL-145.
+/// Pair with [`exit_transition_authority`] when interpolation ends.
 ///
 /// # Panics
-/// Panics if another authority is already active.
+///
+/// Panics in every build if Layout or Transition is already active.
 #[inline]
 pub fn enter_transition_authority() {
     CURRENT_AUTHORITY.with(|a| {
@@ -172,11 +117,13 @@ pub fn enter_transition_authority() {
     });
 }
 
-/// Exit transition authority scope.
-/// Called at the end of transition interpolation phase.
+/// Exit Transition authority on the current thread and set its geometry slot to `None`.
+///
+/// Pair with a successful [`enter_transition_authority`] call.
 ///
 /// # Panics
-/// Panics if not currently in transition authority.
+///
+/// Panics in every build unless the current geometry authority is Transition.
 #[inline]
 pub fn exit_transition_authority() {
     CURRENT_AUTHORITY.with(|a| {
@@ -186,31 +133,26 @@ pub fn exit_transition_authority() {
     });
 }
 
-/// Check if transition authority is currently active.
+/// Return whether Transition is the current thread's geometry authority in any build.
 #[inline]
 pub fn is_transition_authority_active() -> bool {
     CURRENT_AUTHORITY.with(|a| a.get() == RectAuthority::Transition)
 }
 
-/// Get current authority.
+/// Read the current thread's geometry authority in any build.
 #[inline]
 pub fn current_authority() -> RectAuthority {
     CURRENT_AUTHORITY.with(|a| a.get())
 }
 
-/// Assert that rect mutation (set_rect) is currently authorized.
+/// Require Layout authority for canonical rectangle assignment under SPEC-HAL-141.
 ///
-/// SPEC-HAL-141 INV-RECT-AUTH-ENFORCED:
-/// Unauthorized rect mutation MUST panic in ALL BUILDS.
-///
-/// SPEC-HAL-145 INV-TRANSITION-NO-RECT-ASSIGN:
-/// Transition authority CANNOT call set_rect. Only Layout authority may assign rects.
-///
-/// This function is called by set_rect and restore_widget to enforce
-/// that all rect assignments occur within Layout authority scope.
+/// Checks the current thread's geometry authority. `context` labels the
+/// caller in the panic diagnostic.
 ///
 /// # Panics
-/// Panics if current authority is not Layout.
+///
+/// Panics in every build unless the current authority is Layout.
 #[inline]
 pub fn assert_rect_mutation_authorized(context: &str) {
     CURRENT_AUTHORITY.with(|a| {
@@ -235,16 +177,14 @@ pub fn assert_rect_mutation_authorized(context: &str) {
     });
 }
 
-/// Assert that rect interpolation is currently authorized.
+/// Require Transition authority for rectangle interpolation under SPEC-HAL-145.
 ///
-/// SPEC-HAL-145 INV-TRANSITION-INTERPOLATE-ONLY:
-/// Only Transition authority may perform rect interpolation.
-///
-/// This function is called by transition interpolation code to verify
-/// that interpolation occurs within Transition authority scope.
+/// Checks the current thread's geometry authority. The caller supplies
+/// layout-authored endpoints and uses `context` to label the diagnostic.
 ///
 /// # Panics
-/// Panics if current authority is not Transition.
+///
+/// Panics in every build unless the current authority is Transition.
 #[inline]
 pub fn assert_rect_interpolation_authorized(context: &str) {
     CURRENT_AUTHORITY.with(|a| {
@@ -266,13 +206,13 @@ pub fn assert_rect_interpolation_authorized(context: &str) {
     });
 }
 
-// ============================================================================
-// RAII guard for layout authority scope
-// ============================================================================
-
-/// RAII guard that enters layout authority on creation and exits on drop.
+/// A thread-bound Layout authority scope.
 ///
-/// Usage:
+/// Entry sets Layout authority for canonical rectangle assignment. Drop
+/// sets the current thread's geometry authority to `None`.
+///
+/// # Example
+///
 /// ```ignore
 /// let _guard = LayoutAuthorityGuard::enter();
 /// // ... layout code that mutates rects ...
@@ -280,18 +220,20 @@ pub fn assert_rect_interpolation_authorized(context: &str) {
 /// ```
 ///
 /// # Panics
-/// - `enter()` panics if another authority is active
-/// - `drop()` panics if authority state is corrupted (not in Layout)
+///
+/// In every build, entry panics if Layout or Transition is already active.
+/// Drop panics if the current geometry authority is anything other than Layout.
 pub struct LayoutAuthorityGuard {
     /// Marker to prevent Send/Sync (authority is thread-local)
     _not_send_sync: std::marker::PhantomData<*const ()>,
 }
 
 impl LayoutAuthorityGuard {
-    /// Enter layout authority scope.
+    /// Enter Layout authority and pair it with the guard's exit on drop.
     ///
     /// # Panics
-    /// Panics if another authority is already active.
+    ///
+    /// Panics in every build if Layout or Transition is already active.
     #[inline]
     pub fn enter() -> Self {
         enter_layout_authority();
@@ -308,18 +250,13 @@ impl Drop for LayoutAuthorityGuard {
     }
 }
 
-// ============================================================================
-// SPEC-HAL-145: RAII guard for transition authority scope
-// ============================================================================
-
-/// RAII guard that enters transition authority on creation and exits on drop.
+/// A thread-bound Transition scope for visual interpolation.
 ///
-/// SPEC-HAL-145: Transition authority owns temporal interpolation between layouts.
-/// Under this authority:
-/// - Rect interpolation (lerp_rect) is permitted
-/// - Rect mutation (set_rect) is FORBIDDEN (INV-TRANSITION-NO-RECT-ASSIGN)
+/// SPEC-HAL-145 limits Transition to layout-authored endpoints. Drop sets
+/// the thread's geometry authority to `None`.
 ///
-/// Usage:
+/// # Example
+///
 /// ```ignore
 /// let _guard = TransitionAuthorityGuard::enter();
 /// // ... transition interpolation code ...
@@ -328,21 +265,20 @@ impl Drop for LayoutAuthorityGuard {
 /// ```
 ///
 /// # Panics
-/// - `enter()` panics if another authority is active
-/// - `drop()` panics if authority state is corrupted (not in Transition)
+///
+/// In every build, entry panics if Layout or Transition is already active.
+/// Drop panics if the current geometry authority is anything other than Transition.
 pub struct TransitionAuthorityGuard {
     /// Marker to prevent Send/Sync (authority is thread-local)
     _not_send_sync: std::marker::PhantomData<*const ()>,
 }
 
 impl TransitionAuthorityGuard {
-    /// Enter transition authority scope.
-    ///
-    /// SPEC-HAL-145 INV-AUTH-MUTUAL-EXCLUSIVE:
-    /// Will panic if layout authority is active.
+    /// Enter Transition authority and pair it with the guard's exit on drop.
     ///
     /// # Panics
-    /// Panics if another authority is already active.
+    ///
+    /// Panics in every build if Layout or Transition is already active.
     #[inline]
     pub fn enter() -> Self {
         enter_transition_authority();
@@ -359,15 +295,7 @@ impl Drop for TransitionAuthorityGuard {
     }
 }
 
-// ============================================================================
-// SPEC-HAL-146: Update-phase authority (debug-only)
-// ============================================================================
-//
-// Update phase runs BEFORE layout and is the only legal time to mutate
-// widget-internal visual state like scroll_offset_visual.
-//
-// This is debug-only enforcement - it verifies temporal ownership without
-// affecting release performance.
+// SPEC-HAL-146 checks Update activity with debug assertions.
 
 thread_local! {
     /// SPEC-HAL-146: Track whether Update phase is active.
@@ -375,14 +303,14 @@ thread_local! {
     static UPDATE_PHASE_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Enter Update-phase authority scope.
-/// Called at the start of widget update traversal.
+/// Enter the current thread's Update tracking scope.
 ///
-/// SPEC-HAL-146: Update phase is the only legal time to mutate
-/// widget-internal visual state (scroll_offset_visual, etc).
+/// Pair with [`exit_update_authority`]. Callers run Update before Layout under
+/// SPEC-HAL-146. This tracking operation runs only with debug assertions.
 ///
-/// # Panics (debug only)
-/// Panics if Update phase is already active (re-entrant call).
+/// # Panics
+///
+/// With debug assertions, panics if Update is already active.
 #[inline]
 pub fn enter_update_authority() {
     #[cfg(debug_assertions)]
@@ -392,11 +320,13 @@ pub fn enter_update_authority() {
     });
 }
 
-/// Exit Update-phase authority scope.
-/// Called at the end of widget update traversal.
+/// End the current thread's tracked Update scope with debug assertions.
 ///
-/// # Panics (debug only)
-/// Panics if not currently in Update phase.
+/// Pair with a successful [`enter_update_authority`] call.
+///
+/// # Panics
+///
+/// With debug assertions, panics if Update is inactive.
 #[inline]
 pub fn exit_update_authority() {
     #[cfg(debug_assertions)]
@@ -406,7 +336,10 @@ pub fn exit_update_authority() {
     });
 }
 
-/// Check if Update-phase authority is currently active.
+/// Query the current thread's Update activity through the legacy authority check.
+///
+/// With debug assertions this reads the Update flag. Other builds return a
+/// constant `true`. Callers follow SPEC-HAL-146's Update boundary in every build.
 #[inline]
 pub fn is_update_authority_active() -> bool {
     #[cfg(debug_assertions)]
@@ -415,17 +348,18 @@ pub fn is_update_authority_active() -> bool {
     }
     #[cfg(not(debug_assertions))]
     {
-        true // Always "authorized" in release (no tracking overhead)
+        true
     }
 }
 
-/// Assert that Update-phase mutation is currently authorized.
+/// Check Update authority for widget-local visual mutation under SPEC-HAL-146.
 ///
-/// SPEC-HAL-146: Widget-internal visual state mutations (like scroll_offset_visual)
-/// are ONLY permitted during the Update phase, before layout.
+/// The check runs only with debug assertions. `context` labels the caller in
+/// the diagnostic. The caller keeps Update-owned mutations in the Update phase.
 ///
-/// # Panics (debug only)
-/// Panics if current phase is not Update.
+/// # Panics
+///
+/// With debug assertions, panics if Update is inactive.
 #[inline]
 pub fn assert_update_mutation_authorized(context: &str) {
     #[cfg(debug_assertions)]
@@ -449,31 +383,36 @@ pub fn assert_update_mutation_authorized(context: &str) {
     }
 }
 
-/// RAII guard that enters Update-phase authority on creation and exits on drop.
+/// A thread-bound scope for widget Update traversal.
 ///
-/// SPEC-HAL-146: Update phase is the only legal time to mutate
-/// widget-internal visual state like scroll_offset_visual.
+/// Entry and drop set and clear the tracked Update activity with debug
+/// assertions. Callers keep Update before Layout under SPEC-HAL-146.
 ///
-/// Usage:
+/// # Example
+///
 /// ```ignore
 /// let _guard = UpdateAuthorityGuard::enter();
 /// // ... widget update code that mutates visual state ...
 /// // guard dropped, authority exits
 /// ```
 ///
-/// # Panics (debug only)
-/// - `enter()` panics if already in Update phase
-/// - `drop()` panics if not in Update phase
+/// # Panics
+///
+/// With debug assertions, entry panics if Update is already active and drop
+/// panics if Update is inactive.
 pub struct UpdateAuthorityGuard {
     /// Marker to prevent Send/Sync (authority is thread-local)
     _not_send_sync: std::marker::PhantomData<*const ()>,
 }
 
 impl UpdateAuthorityGuard {
-    /// Enter Update-phase authority scope.
+    /// Enter an Update scope and pair it with the guard's exit on drop.
     ///
-    /// # Panics (debug only)
-    /// Panics if already in Update phase.
+    /// Update tracking runs with debug assertions.
+    ///
+    /// # Panics
+    ///
+    /// With debug assertions, panics if Update is already active.
     #[inline]
     pub fn enter() -> Self {
         enter_update_authority();
@@ -490,13 +429,8 @@ impl Drop for UpdateAuthorityGuard {
     }
 }
 
-// ============================================================================
-// Paint-phase activity (all builds), SPEC-HAL-146 mutation checks (debug-only)
-// ============================================================================
-//
-// Paint phase runs AFTER layout and transition. Visual state mutations during
-// paint are DENY BY DEFAULT. Only explicitly whitelisted call sites may mutate
-// by opening an AllowPaintMutationGuard scope.
+// Paint traversal depth supports HAL-359 exclusion in every build. The
+// SPEC-HAL-146 check for local visual mutation runs with debug assertions.
 
 thread_local! {
     /// Actual traversal activity for HAL359 exclusion, independent of mutation permission.
@@ -508,14 +442,16 @@ thread_local! {
     static PAINT_MUTATION_ALLOWED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Enter Paint-phase authority scope.
-/// Called at the start of paint traversal.
+/// Begin one Paint traversal on the current thread.
 ///
-/// SPEC-HAL-146: Paint phase is DENY BY DEFAULT for mutations.
-/// Call sites must explicitly open AllowPaintMutationGuard to mutate.
+/// Increments the traversal depth in every build. With debug assertions it
+/// also resets the local visual-mutation allowance to denied. Pair with
+/// [`exit_paint_authority`] when traversal ends.
 ///
-/// # Panics (debug only)
-/// Panics if Paint phase is already active (re-entrant call).
+/// # Panics
+///
+/// Panics in every build on depth overflow. With debug assertions, also panics
+/// when Paint is already active.
 #[inline]
 pub fn enter_paint_authority() {
     PAINT_PHASE_DEPTH.with(|a| {
@@ -523,16 +459,20 @@ pub fn enter_paint_authority() {
         assert!(a.get() == 0, "SPEC-HAL-146 VIOLATION: Cannot enter Paint phase while already in Paint phase");
         a.set(a.get().checked_add(1).expect("Paint phase depth overflow"));
     });
-    // Default deny: mutation not allowed until explicitly opened.
+
+    // Begin this traversal with the debug mutation allowance closed.
     #[cfg(debug_assertions)]
     PAINT_MUTATION_ALLOWED.with(|a| a.set(false));
 }
 
-/// Exit Paint-phase authority scope.
-/// Called at the end of paint traversal.
+/// End one Paint traversal on the current thread.
+///
+/// Decrements traversal depth in every build and clears the local mutation
+/// allowance with debug assertions. Pair with a successful [`enter_paint_authority`].
 ///
 /// # Panics
-/// Panics if not currently in Paint phase.
+///
+/// Panics in every build if the traversal depth is zero.
 #[inline]
 pub fn exit_paint_authority() {
     PAINT_PHASE_DEPTH.with(|a| {
@@ -542,7 +482,8 @@ pub fn exit_paint_authority() {
                 .expect("SPEC-HAL-146 VIOLATION: Cannot exit Paint phase when not in Paint phase"),
         );
     });
-    // Ensure mutation gate is closed.
+
+    // Close the debug visual-mutation allowance as the scope exits.
     #[cfg(debug_assertions)]
     PAINT_MUTATION_ALLOWED.with(|a| a.set(false));
 }
@@ -553,8 +494,11 @@ pub(crate) fn is_paint_phase_active() -> bool {
     PAINT_PHASE_DEPTH.with(|a| a.get() != 0)
 }
 
-/// Legacy Paint authority check: tracks activity in debug and permits release.
-/// Mutation exclusion must use `is_paint_phase_active`, not this relaxed check.
+/// Query the current thread's Paint state through the legacy authority check.
+///
+/// With debug assertions this reports actual traversal activity. Other builds
+/// return a constant `true`. The engine uses actual traversal depth for phase
+/// exclusion in every build.
 #[inline]
 pub fn is_paint_authority_active() -> bool {
     #[cfg(debug_assertions)]
@@ -563,25 +507,27 @@ pub fn is_paint_authority_active() -> bool {
     }
     #[cfg(not(debug_assertions))]
     {
-        true // Legacy release permission, not traversal activity.
+        true
     }
 }
 
-/// Assert that Paint-phase mutation is currently authorized.
+/// Check permission for explicitly scoped local visual mutation in Paint.
 ///
-/// SPEC-HAL-146: Paint-time visual state mutations are DENY BY DEFAULT.
-/// This assert checks BOTH:
-/// 1. Paint phase is active
-/// 2. AllowPaintMutationGuard is currently open
+/// With debug assertions, this checks both active Paint and an open
+/// [`AllowPaintMutationGuard`] scope. `context` labels the caller in the
+/// panic diagnostic. SPEC-HAL-146's visual-mutation rules apply in every build.
+/// Layout owns canonical rectangle assignment.
 ///
-/// # Panics (debug only)
-/// Panics if not in Paint phase OR if mutation is not explicitly allowed.
+/// # Panics
+///
+/// With debug assertions, panics when Paint is inactive or its mutation allowance is closed.
 #[inline]
 pub fn assert_paint_mutation_authorized(context: &str) {
     #[cfg(debug_assertions)]
     {
         let phase_active = is_paint_phase_active();
         let mutation_allowed = PAINT_MUTATION_ALLOWED.with(|a| a.get());
+
         assert!(
             phase_active && mutation_allowed,
             "SPEC-HAL-146 VIOLATION: Unauthorized Paint-phase mutation attempted.\n\
@@ -606,12 +552,14 @@ pub fn assert_paint_mutation_authorized(context: &str) {
     }
 }
 
-/// RAII guard that enters Paint-phase authority on creation and exits on drop.
+/// A thread-bound Paint traversal scope.
 ///
-/// SPEC-HAL-146: Paint phase permits visual state mutations (animation reads,
-/// caret blink) but NOT geometry mutations.
+/// Entry increments Paint depth and drop decrements it in every build. Both
+/// close the debug allowance for local visual mutations. SPEC-HAL-146 requires
+/// an explicit allowance scope at permitted visual-mutation sites.
 ///
-/// Usage:
+/// # Example
+///
 /// ```ignore
 /// let _guard = PaintAuthorityGuard::enter();
 /// // ... paint code that may read animations / update caret blink ...
@@ -619,18 +567,21 @@ pub fn assert_paint_mutation_authorized(context: &str) {
 /// ```
 ///
 /// # Panics
-/// - In debug builds, `enter()` panics if already in Paint phase.
-/// - In every build, `drop()` panics if the scope is unbalanced.
+///
+/// Entry panics in every build on depth overflow and with debug assertions
+/// on re-entry. Drop panics in every build if the traversal depth is zero.
 pub struct PaintAuthorityGuard {
     /// Marker to prevent Send/Sync (authority is thread-local)
     _not_send_sync: std::marker::PhantomData<*const ()>,
 }
 
 impl PaintAuthorityGuard {
-    /// Enter Paint-phase authority scope.
+    /// Enter a Paint traversal scope and pair it with the guard's exit on drop.
     ///
-    /// # Panics (debug only)
-    /// Panics if already in Paint phase.
+    /// # Panics
+    ///
+    /// Panics in every build on depth overflow. With debug assertions, also panics
+    /// when Paint is already active.
     #[inline]
     pub fn enter() -> Self {
         enter_paint_authority();
@@ -647,16 +598,14 @@ impl Drop for PaintAuthorityGuard {
     }
 }
 
-// ============================================================================
-// SPEC-HAL-146: Allow-paint-mutation guard (debug-only)
-// ============================================================================
-
-/// RAII guard that temporarily allows paint-phase mutations.
+/// A thread-bound allowance for explicitly permitted local visual mutation in Paint.
 ///
-/// SPEC-HAL-146: Paint mutations are DENY BY DEFAULT. This guard opens a
-/// local "allow window" for whitelisted call sites that must mutate during paint.
+/// With debug assertions, entry opens the allowance and drop closes it.
+/// The caller supplies the active Paint scope under SPEC-HAL-146. Layout
+/// owns canonical rectangle assignment.
 ///
-/// Usage:
+/// # Example
+///
 /// ```ignore
 /// // Inside paint(), before mutating:
 /// let _allow = AllowPaintMutationGuard::enter();
@@ -664,25 +613,27 @@ impl Drop for PaintAuthorityGuard {
 /// // guard dropped, mutation disallowed again
 /// ```
 ///
-/// # Panics (debug only)
-/// - `enter()` panics if not in Paint phase
-/// - `enter()` panics if already allowed (no nesting)
+/// # Panics
+///
+/// With debug assertions, entry panics if Paint is inactive or the mutation
+/// allowance is already open.
 pub struct AllowPaintMutationGuard {
     /// Marker to prevent Send/Sync (authority is thread-local)
     _not_send_sync: std::marker::PhantomData<*const ()>,
 }
 
 impl AllowPaintMutationGuard {
-    /// Open a paint-mutation allow window.
+    /// Open the debug allowance inside the current thread's Paint traversal.
     ///
-    /// # Panics (debug only)
-    /// - Panics if not currently in Paint phase
-    /// - Panics if mutation is already allowed (no nesting)
+    /// # Panics
+    ///
+    /// With debug assertions, panics if Paint is inactive or the allowance is already open.
     #[inline]
     pub fn enter() -> Self {
         #[cfg(debug_assertions)]
         {
             assert!(is_paint_phase_active(), "SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard requires Paint phase to be active");
+
             PAINT_MUTATION_ALLOWED.with(|a| {
                 assert!(!a.get(), "SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard cannot nest (already allowed)");
                 a.set(true);
