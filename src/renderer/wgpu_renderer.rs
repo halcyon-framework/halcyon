@@ -2339,10 +2339,14 @@ impl WgpuRenderer {
         self.font_manager.face_catalog()
     }
 
-    /// Register a headless render target (no wgpu::Surface).
+    /// Registers the physical size and scale of a headless target for Compile.
     ///
-    /// Provides compile-phase metadata only. Cannot be used for rendering.
-    /// Useful for testing compile_multi without a real window.
+    /// The entry supplies Compile-only metadata. The renderer retires the
+    /// optical prefix for this surface ID before attempting registration.
+    ///
+    /// # Errors
+    ///
+    /// Returns `DuplicateRegistration` if the ID is already registered.
     pub fn register_headless_render_target(
         &mut self,
         surface_id: SurfaceId,
@@ -4725,9 +4729,9 @@ impl WgpuRenderer {
         &mut self.text_engine
     }
 
-    /// INV-SCALE-001: Get the scale factor for a specific surface.
+    /// Returns the scale stored for this target in the renderer's registry.
     ///
-    /// Returns the per-target scale factor, or 1.0 if the surface is not registered.
+    /// An unregistered surface ID returns `1.0`.
     pub fn scale_factor(&self, surface_id: crate::compositor::SurfaceId) -> f32 {
         self.multi_targets.scale_factor(surface_id).unwrap_or(1.0)
     }
@@ -5746,16 +5750,15 @@ impl WgpuRenderer {
         covered.then(|| PhysicalRect::new(min_x, min_y, max_x - min_x, max_y - min_y))
     }
 
-    /// Update the scale factor (DPI scaling) for a specific surface.
+    /// Updates a target's scale and the shared text engine's shaping scale.
     ///
-    /// INV-SCALE-001: Scale factor is per-target, not renderer-global.
-    /// Called when the window moves between displays with different scale factors.
-    /// Invalidates the glyph atlas since all glyphs are rasterized at a specific scale.
+    /// Converts the supplied `f64` to `f32` before comparing it with the stored
+    /// scale, using `1.0` for an unregistered ID. An equal value returns early.
+    /// The method logs any registry refusal for a missing or acquired target.
     ///
-    /// # Arguments
-    ///
-    /// * `surface_id` - The surface to update
-    /// * `scale_factor` - New scale factor (f64 from winit, converted to f32)
+    /// An accepted change invalidates Compile preparation, retires the target's
+    /// optical prefix and clears the shared glyph atlas. It advances the
+    /// pipeline generation so per-surface text bind groups can be rebuilt.
     pub fn set_scale_factor(&mut self, surface_id: crate::compositor::SurfaceId, scale_factor: f64) {
         self.set_target_scale_factor(surface_id, scale_factor as f32, true);
     }
@@ -6002,41 +6005,40 @@ impl WgpuRenderer {
         }
     }
 
-    // ========================================================================
-    // SPEC-HAL-081B: Multi-Surface Rendering APIs
-    // ========================================================================
+    // Surface creation and target registration (SPEC-HAL-081B).
 
-    /// SPEC-HAL-081B: Create a wgpu::Surface for an OS window.
+    /// Creates an unconfigured window surface using this renderer's instance.
     ///
-    /// This is transport infrastructure for multi-window rendering. The returned
-    /// surface can be passed to `register_render_target()` to enable rendering
-    /// to the window.
-    ///
-    /// # Arguments
-    ///
-    /// * `window` - Arc-wrapped winit window handle
-    ///
-    /// # Returns
-    ///
-    /// A wgpu::Surface bound to the window, ready for configuration and registration.
+    /// Pass the surface to [`Self::register_render_target`] to configure and
+    /// register it.
     ///
     /// # Panics
     ///
-    /// Panics if surface creation fails (e.g., unsupported platform).
+    /// Panics if [`Self::try_create_surface_for_window`] returns a creation error.
     pub fn create_surface_for_window(&self, window: std::sync::Arc<winit::window::Window>) -> wgpu::Surface<'static> {
         self.try_create_surface_for_window(window)
             .expect("SPEC-HAL-081B: Failed to create surface for window")
     }
 
-    /// Create a window surface for registration, returning surface creation refusals.
+    /// Creates an unconfigured window surface using this renderer's instance.
+    ///
+    /// On macOS, enables transaction presentation on the layer when the surface
+    /// has Metal backing. Pass the surface to [`Self::register_render_target`]
+    /// for configuration and registration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RendererInitError::SurfaceCreation`] if surface creation fails.
     pub fn try_create_surface_for_window(&self, window: Arc<winit::window::Window>) -> Result<wgpu::Surface<'static>, RendererInitError> {
         let surface = self.instance.create_surface(window)?;
+
         #[cfg(target_os = "macos")]
         if let Some(metal) = unsafe { surface.as_hal::<wgpu::hal::api::Metal>() } {
             // Present the drawable with its native layer bounds during resize.
             // The Metal backend already owns the scheduled transaction present.
             metal.render_layer().lock().setPresentsWithTransaction(true);
         }
+
         Ok(surface)
     }
 
@@ -6046,19 +6048,17 @@ impl WgpuRenderer {
         unsafe { self.device.as_hal::<wgpu::hal::api::Metal>().is_some() }
     }
 
-    /// SPEC-HAL-081B: Register a render target for rendering.
+    /// Configures a window surface and registers it under the supplied ID.
     ///
-    /// # Arguments
+    /// Uses the renderer's format, presentation and alpha defaults with the
+    /// supplied physical dimensions. Registration stores those dimensions and
+    /// the supplied scale. The renderer invalidates Compile preparation and
+    /// retires the optical prefix before configuring the surface.
     ///
-    /// * `surface_id` - The compositor SurfaceId for this target
-    /// * `surface` - The WGPU surface (created from OS window handle)
-    /// * `physical_size` - (width, height) in physical pixels
-    /// * `scale_factor` - HiDPI scale factor
+    /// # Errors
     ///
-    /// # Returns
-    ///
-    /// * `Ok(())` - Target registered successfully
-    /// * `Err(DuplicateRegistration)` - SurfaceId already registered (INV-RT-002)
+    /// Returns `DuplicateRegistration` if the ID is already registered. Surface
+    /// configuration happens before the registry checks for duplicates.
     pub fn register_render_target(
         &mut self,
         surface_id: crate::compositor::SurfaceId,
@@ -6067,50 +6067,45 @@ impl WgpuRenderer {
         scale_factor: f32,
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
         self.invalidate_compile_preparation();
-        // Build configuration (renderer is the single authority).
         self.frosted_glass.retire_prefix(surface_id);
-        let config = window_surface_configuration(self.surface_format, physical_size, self.default_present_mode, self.default_alpha_mode);
 
-        // Configure surface before registration
+        let config = window_surface_configuration(self.surface_format, physical_size, self.default_present_mode, self.default_alpha_mode);
         surface.configure(&self.device, &config);
 
-        // Register bundle with the configured size (INV-SCISSOR-001) and scale factor (INV-SCALE-001)
         let bundle = crate::renderer::render_target::SurfaceBundle::new(surface);
         self.multi_targets.register(surface_id, bundle, physical_size, scale_factor)
     }
 
-    /// SPEC-HAL-081B: Unregister a render target.
+    /// Removes a render target from the registry.
     ///
-    /// # Returns
+    /// Once the registry removes the entry, the renderer invalidates Compile
+    /// preparation and retires the surface's optical state.
     ///
-    /// * `Ok(())` - Target removed successfully
-    /// * `Err(NotRegistered)` - SurfaceId not found
-    /// * `Err(UnregisterWhileAcquired)` - Target is currently acquired (INV-RT-009)
+    /// # Errors
+    ///
+    /// Returns `NotRegistered` for a missing ID or `UnregisterWhileAcquired`
+    /// while the target is acquired.
     pub fn unregister_render_target(&mut self, surface_id: crate::compositor::SurfaceId) -> Result<(), crate::renderer::render_target::RenderTargetError> {
         self.multi_targets.unregister(surface_id)?;
+
         self.invalidate_compile_preparation();
         self.frosted_glass.retire_surface(surface_id);
         Ok(())
     }
 
-    /// SPEC-HAL-081B: Resize a registered render target.
+    /// Records a new physical extent for a registered render target.
     ///
-    /// Renderer builds the full configuration and passes it to the registry.
-    /// The registry applies it verbatim.
+    /// After recording the extent, the renderer invalidates Compile preparation
+    /// and retires the target's optical prefix. If either dimension is zero,
+    /// the target becomes inactive and retains its last configured size.
     ///
-    /// INV-RSZ-001: Also updates renderer's cached dimension fields so that
-    /// scissor/viewport/NDC computations use correct values for the next frame.
+    /// A nonzero extent updates the registry's configured size and reconfigures
+    /// the native surface when present. Headless targets update registry metadata.
     ///
-    /// # Arguments
+    /// # Errors
     ///
-    /// * `surface_id` - The target to resize
-    /// * `physical_size` - New (width, height) in physical pixels
-    ///
-    /// # Returns
-    ///
-    /// * `Ok(())` - Target resized successfully
-    /// * `Err(NotRegistered)` - SurfaceId not found
-    /// * `Err(ResizeWhileAcquired)` - Target is currently acquired (INV-RT-004)
+    /// Returns `NotRegistered` for a missing ID or `ResizeWhileAcquired` while
+    /// the target is acquired.
     pub fn resize_render_target(
         &mut self,
         surface_id: crate::compositor::SurfaceId,
@@ -6119,22 +6114,18 @@ impl WgpuRenderer {
         self.multi_targets.observe_size_px(surface_id, physical_size)?;
         self.invalidate_compile_preparation();
         self.frosted_glass.retire_prefix(surface_id);
+
         if physical_size.0 == 0 || physical_size.1 == 0 {
             return Ok(());
         }
 
+        // INV-RESIZE-EFFICIENT: Size-only changes reuse the pipeline generation.
         let resize_start = web_time::Instant::now();
-
-        // Build configuration (renderer is the single authority).
         let config = window_surface_configuration(self.surface_format, physical_size, self.default_present_mode, self.default_alpha_mode);
 
-        // Registry applies config verbatim
         let configure_start = web_time::Instant::now();
         self.multi_targets.configure(surface_id, &self.device, &config)?;
         let configure_us = configure_start.elapsed().as_micros();
-
-        // INV-RESIZE-EFFICIENT: Do NOT increment pipeline_generation on resize.
-        // Pipeline recreation is format-dependent, not size-dependent.
 
         let total_us = resize_start.elapsed().as_micros();
         tracing::debug!(surface = surface_id.raw(), w = physical_size.0, h = physical_size.1, configure_us, total_us, "resize_render_target");
@@ -6142,19 +6133,17 @@ impl WgpuRenderer {
         Ok(())
     }
 
-    /// SPEC-HAL-081B: Get the number of registered render targets (debug-only).
+    /// Returns the number of registered targets, including headless and acquired entries.
     ///
-    /// This is a diagnostic helper for debug assertions only.
-    /// Production code should not reason about registry cardinality.
+    /// Available in builds with debug assertions.
     #[cfg(debug_assertions)]
     pub fn render_target_count(&self) -> usize {
         self.multi_targets.len()
     }
 
-    /// SPEC-HAL-081B: Check if a render target is registered (debug-only).
+    /// Checks the registry for this surface ID, including headless and acquired entries.
     ///
-    /// This is a diagnostic helper for debug assertions only.
-    /// Production code should not query registration state.
+    /// Available in builds with debug assertions.
     #[cfg(debug_assertions)]
     pub fn has_render_target(&self, surface_id: crate::compositor::SurfaceId) -> bool {
         self.multi_targets.contains(surface_id)
