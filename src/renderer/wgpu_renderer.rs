@@ -1,4 +1,21 @@
-// SPEC-HAL-081A: Renderer (frozen contract).
+//! Window and headless rendering with wgpu.
+//!
+//! [`WgpuRenderer`] implements the renderer role of the compositor contract
+//! under SPEC-HAL-081A and SPEC-HAL-081B. Initialize it with
+//! [`WgpuRenderer::try_new`] or [`WgpuRenderer::new_headless`], then register
+//! window targets with [`WgpuRenderer::register_render_target`] or headless
+//! target metadata with [`WgpuRenderer::register_headless_render_target`].
+//!
+//! [`WgpuRenderer::compile_multi`] prepares per-surface resources and uploads.
+//! [`WgpuRenderer::render_multi`] acquires ordinary presentation textures
+//! during encoding and produces sealed outputs. Pass those outputs to
+//! [`WgpuRenderer::submit_and_present`] to submit the commands and request
+//! presentation.
+//!
+//! [`GpuResources`] provides resource access. Use [`WgpuRenderer::admit_image`]
+//! for image ingress and [`WgpuRenderer::admit_font_assets`] for initial font
+//! admission. [`RendererInitError`] reports initialization refusals, and
+//! [`GpuDeviceFailure`] records an observed terminal device event.
 
 use crate::{
     compositor::SurfaceId,
@@ -2328,24 +2345,48 @@ impl WgpuRenderer {
     }
 
     /// Admit immutable application fonts before the first compile or Screen measurement.
+    ///
+    /// An empty batch succeeds at any time. A nonempty batch requires the
+    /// [mesh-cache frame counter](Self::frame_counter) to be `0`.
+    ///
+    /// Registers the assets in a trial font manager and installs that manager
+    /// after the text engine admits its catalog.
+    ///
+    /// # Errors
+    ///
+    /// Returns `UnsupportedTypography` for a nonempty batch when the counter
+    /// is nonzero, or `FontUnavailable` if asset registration fails. Errors
+    /// from text-engine catalog admission propagate.
     pub fn admit_font_assets(&mut self, assets: &[crate::platform::font_manager::FontAsset]) -> Result<(), crate::core::text_engine::TextInputError> {
+        // An empty batch is a no-op at any frame age.
         if assets.is_empty() {
             return Ok(());
         }
+
+        // The frame-age gate reserves nonempty admission for initialization.
         if self.frame_counter != 0 {
             return Err(crate::core::text_engine::TextInputError::UnsupportedTypography);
         }
+
+        // Keep the installed manager until the text engine accepts the trial catalog.
         let mut admitted = self.font_manager.clone();
         for asset in assets {
             admitted
                 .register_font_asset(asset.clone())
                 .map_err(|_| crate::core::text_engine::TextInputError::FontUnavailable)?;
         }
+
         self.text_engine.admit_face_catalog(admitted.face_catalog())?;
+
         self.font_manager = admitted;
+
         Ok(())
     }
 
+    /// Builds an immutable snapshot of the admitted font catalog.
+    ///
+    /// Captures family and default face mappings, parses style metadata from
+    /// the admitted faces, and shares their immutable font data and shapers.
     pub fn font_face_catalog(&self) -> crate::platform::font_manager::FontFaceCatalog {
         self.font_manager.face_catalog()
     }
@@ -4715,21 +4756,25 @@ impl WgpuRenderer {
         (x0, y0, x1, y1)
     }
 
+    /// Returns a mutable borrow of the renderer's platform text engine.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<CoreTextBackend> {
         &mut self.text_engine
     }
 
+    /// Returns a mutable borrow of the renderer's platform text engine.
     #[cfg(target_os = "windows")]
     pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<DirectWriteBackend> {
         &mut self.text_engine
     }
 
+    /// Returns a mutable borrow of the renderer's platform text engine.
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios")), not(target_arch = "wasm32")))]
     pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<FreeTypeBackend> {
         &mut self.text_engine
     }
 
+    /// Returns a mutable borrow of the renderer's platform text engine.
     #[cfg(target_arch = "wasm32")]
     pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<GlyphonBackend> {
         &mut self.text_engine
