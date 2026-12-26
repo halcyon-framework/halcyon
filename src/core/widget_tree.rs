@@ -6062,76 +6062,54 @@ impl WidgetTree {
     // SPEC-HAL-078B Stage 1.75: Conflict Flags Computation
     // ========================================================================
 
-    /// SPEC-HAL-078B: Compute conflict flags for all widgets.
+    /// Prepare the tree's layout-transition conflict metadata (HAL-078B).
     ///
-    /// Called once per frame after layout completes. Populates the output HashMap
-    /// with flags for each widget, enabling O(1) conflict resolution.
+    /// Clears `out` and inserts flags keyed by tree widget ID for each occupied
+    /// node slot. The flags record scroll ancestry, realized-widget membership
+    /// in input projections, overlay hit-region membership and pending-anchor
+    /// ancestry. Both ancestry checks include the node itself.
     ///
-    /// INVARIANTS:
-    /// - Zero allocations beyond initial capacity (caller provides map)
-    /// - Single pass over nodes + parent chain walks (amortized O(n))
-    /// - Read-only access to tree (no mutations)
+    /// Each call builds three temporary membership sets and walks parent links
+    /// for the ancestry flags. The pending-anchor set samples scroll containers
+    /// during preparation and is reused for the ancestry checks.
     pub fn compute_conflict_flags(&self, out: &mut HashMap<TreeWidgetId, ConflictFlags>) {
         out.clear();
 
-        // Build set of virtualized widget IDs from input projections
+        // Index realized input-projection IDs and overlay-region IDs for the flag scan.
         let virtualized_ids: HashSet<TreeWidgetId> = self
             .input_projections
             .values()
             .flat_map(|proj| proj.entries().iter().filter_map(|e| e.realized_widget))
             .collect();
 
-        // Build set of overlay participant widget IDs
         let overlay_ids: HashSet<TreeWidgetId> = self.overlay_hit_regions.iter().map(|entry| entry.region.widget_id).collect();
 
-        // SPEC-HAL-078B CONFLICT-4: Build set of NodeIds for scroll containers with pending anchor resolution.
-        // Widgets inside these scroll containers have their transitions denied because anchor
-        // preservation has higher priority than animation.
-        //
-        // INVARIANT (LT-INV-ANCHOR-IMMUTABLE): Anchor resolution state is sampled ONCE per frame
-        // here and treated as immutable for the remainder of conflict resolution. Engine phase
-        // ordering guarantees this:
-        //   1. update_scroll_animations() completes (may set anchor dirty flags)
-        //   2. compute_conflict_flags() samples anchor state HERE (once)
-        //   3. resolve_conflicts() uses sampled flags (no re-query)
-        //   4. resolve_nested_conflicts() uses sampled flags (no re-query)
-        //   5. bind_candidates() binds transitions (anchor state not consulted again)
-        //
-        // Mutation of anchor state during conflict resolution would violate determinism.
-        // This is architecturally prevented by phase ordering, not runtime assertion.
+        // HAL-078B CONFLICT-4: Sample pending anchor resolution from occupied
+        // slots with a layout scroll offset, then reuse the set in the flag scan.
         let anchor_compensated_scroll_containers: HashSet<NodeId> = self
             .nodes
             .iter()
             .enumerate()
             .filter_map(|(idx, node_opt)| {
                 let node = node_opt.as_ref()?;
-                // Only consider scroll containers (have layout_scroll_offset)
                 if node.layout_scroll_offset.is_none() {
                     return None;
                 }
-                // Check if this scroll container has pending anchor resolution
+
                 if node.widget.has_pending_anchor_resolution() { Some(NodeId(idx)) } else { None }
             })
             .collect();
 
-        // Iterate all active nodes
+        // Assemble flags for the occupied slots using the sampled membership sets.
         for idx in 0..self.nodes.len() {
             let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) else {
                 continue;
             };
 
             let widget_id = node.id;
-
-            // Check if inside scroll container (self or any ancestor has layout_scroll_offset)
             let inside_scroll_container = self.has_scroll_ancestor(NodeId(idx));
-
-            // Check if virtualized (appears in input projections)
             let is_virtualized = virtualized_ids.contains(&widget_id);
-
-            // Check if overlay participant
             let is_overlay_participant = overlay_ids.contains(&widget_id);
-
-            // SPEC-HAL-078B CONFLICT-4: Check if inside a scroll container with pending anchor resolution
             let has_anchor_compensation = self.has_anchor_compensated_ancestor(NodeId(idx), &anchor_compensated_scroll_containers);
 
             out.insert(
@@ -6146,10 +6124,7 @@ impl WidgetTree {
         }
     }
 
-    /// SPEC-HAL-078B: Check if a node or any ancestor has layout_scroll_offset.
-    ///
-    /// Walks the parent chain until root is reached or a scroll container is found.
-    /// Returns true if this node is inside a scroll container (including being one).
+    // Include the starting node so a scroll container supplies its own scroll flag.
     #[inline]
     fn has_scroll_ancestor(&self, node_id: NodeId) -> bool {
         let mut current = Some(node_id);
@@ -6159,6 +6134,7 @@ impl WidgetTree {
                 if node.layout_scroll_offset.is_some() {
                     return true;
                 }
+
                 current = node.parent;
             } else {
                 break;
@@ -6168,10 +6144,7 @@ impl WidgetTree {
         false
     }
 
-    /// SPEC-HAL-078B CONFLICT-4: Check if a node or any ancestor is in the anchor-compensated set.
-    ///
-    /// Walks the parent chain until root is reached or a compensated scroll container is found.
-    /// Returns true if this node is inside a scroll container with pending anchor resolution.
+    // Check the sampled anchor set before looking up the current slot's parent.
     #[inline]
     fn has_anchor_compensated_ancestor(&self, node_id: NodeId, anchor_compensated_scroll_containers: &HashSet<NodeId>) -> bool {
         let mut current = Some(node_id);
@@ -6180,6 +6153,7 @@ impl WidgetTree {
             if anchor_compensated_scroll_containers.contains(&id) {
                 return true;
             }
+
             if let Some(node) = self.node(id) {
                 current = node.parent;
             } else {
