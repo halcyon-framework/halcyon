@@ -128,20 +128,25 @@ impl RendererPreparationIdentity {
 
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn finish_scope(&self, out_of_memory: bool) {
+        // Latch an allocation failure before decrementing the outstanding scope count.
         if out_of_memory {
             self.0.out_of_memory.store(true, Ordering::Release);
         }
+
         assert!(self.0.scopes.fetch_sub(1, Ordering::AcqRel) > 0, "HAL385: one completion per allocation scope");
         self.notify();
     }
 
     pub(crate) fn qualification(&self) -> Result<bool, RendererCompileError> {
+        // Cancellation takes precedence over any latched allocation failure.
         if self.0.cancelled.load(Ordering::Acquire) {
             return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         }
+
         if self.0.out_of_memory.load(Ordering::Acquire) {
             return Err(crate::renderer::RendererSurfaceError::OutOfMemory.into());
         }
+
         Ok(self.0.scopes.load(Ordering::Acquire) == 0)
     }
 
@@ -170,13 +175,17 @@ impl RendererPreparationIdentity {
         if self.0.scopes.load(Ordering::Acquire) != 0 {
             return;
         }
+
         let mut slot = self.0.wake.lock().unwrap_or_else(|e| e.into_inner());
         if self.0.cancelled.load(Ordering::Acquire) {
             slot.take();
             return;
         }
+
+        // Take the callback under the slot lock and release the lock before invoking it.
         let wake = slot.take();
         drop(slot);
+
         if let Some(wake) = wake {
             self.0.notice.store(true, Ordering::Release);
             wake();

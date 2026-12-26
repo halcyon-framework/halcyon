@@ -3,13 +3,14 @@ use crate::renderer::batcher::DrawBatchKey;
 
 pub(crate) const WITNESS_LIMIT: usize = 1024 * 1024;
 
-/// All other current targets still retain their mandatory minima here. Retained
-/// storage is counted separately in the plan and exactly once in resident custody.
+// Compare the backing minimum against both budgets, with checkpoints in the plan sum
+// and unavailable storage in the resident sum.
 pub(crate) fn prefix_admission(backing_minimum: u64, checkpoints: u64, resident_unavailable: u64) -> bool {
     backing_minimum.checked_add(checkpoints).is_some_and(|n| n <= super::PLAN_BUDGET)
         && resident_unavailable.checked_add(backing_minimum).is_some_and(|n| n <= super::RESIDENT_BUDGET)
 }
 
+// The witness retains exact bytes, batch keys, and image identities alongside the target and cutoff.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PrefixWitness {
     pub cutoff: usize,
@@ -26,6 +27,7 @@ pub(crate) struct WitnessBuilder {
     images: Vec<(u64, std::num::NonZeroU64)>,
     charge: usize,
 }
+
 impl WitnessBuilder {
     pub fn new() -> Self {
         Self {
@@ -35,36 +37,47 @@ impl WitnessBuilder {
             charge: std::mem::size_of::<PrefixWitness>(),
         }
     }
+
     fn reserve(&mut self, bytes: usize) -> Option<()> {
+        // Store the accumulated charge before testing the limit.
         self.charge = self.charge.checked_add(bytes)?;
         (self.charge <= WITNESS_LIMIT).then_some(())
     }
+
     pub fn bytes(&mut self, value: &[u8]) -> Option<()> {
+        // Reserve the little-endian length prefix and the payload together.
         self.reserve(8usize.checked_add(value.len())?)?;
         self.bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
         self.bytes.extend_from_slice(value);
         Some(())
     }
+
     pub fn u64(&mut self, value: u64) -> Option<()> {
         self.bytes(&value.to_le_bytes())
     }
+
     pub fn floats(&mut self, values: &[f32]) -> Option<()> {
         if !values.iter().all(|v| v.is_finite()) {
             return None;
         }
         self.bytes(bytemuck::cast_slice(values))
     }
+
     pub fn key(&mut self, key: &DrawBatchKey) -> Option<()> {
+        // Count the key and its control subtree order data.
         self.reserve(std::mem::size_of::<DrawBatchKey>().checked_add(key.control_subtree_order.as_ref().map_or(0, |m| std::mem::size_of_val(m.as_ref())))?)?;
         self.keys.push(key.clone());
         Some(())
     }
+
     pub fn image(&mut self, id: u64, generation: std::num::NonZeroU64) -> Option<()> {
         self.reserve(std::mem::size_of::<(u64, std::num::NonZeroU64)>())?;
+        // Keep the exact pair and record both values in the byte stream.
         self.images.push((id, generation));
         self.u64(id)?;
         self.u64(generation.get())
     }
+
     pub fn finish(self, cutoff: usize, size: (u32, u32), format: wgpu::TextureFormat) -> PrefixWitness {
         PrefixWitness {
             cutoff,
@@ -82,6 +95,7 @@ pub(crate) enum PrefixAction {
     Capture(usize),
     Restore(usize),
 }
+
 impl PrefixAction {
     pub fn cutoff(self) -> usize {
         match self {
