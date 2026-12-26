@@ -25,6 +25,7 @@ pub(super) fn shader_source(stage: BloomStage) -> String {
 
 impl BloomPipelines {
     pub(crate) fn new(device: &wgpu::Device, globals: &wgpu::BindGroupLayout, target: wgpu::TextureFormat) -> Self {
+        // Source has a dynamic stage uniform. Later layouts use a non-dynamic uniform and an input texture.
         let layouts = [BloomStage::Source, BloomStage::Horizontal, BloomStage::Composite].map(|stage| {
             let mut entries = vec![wgpu::BindGroupLayoutEntry {
                 binding:    0,
@@ -36,6 +37,7 @@ impl BloomPipelines {
                 },
                 count:      None,
             }];
+
             if stage != BloomStage::Source {
                 entries.push(wgpu::BindGroupLayoutEntry {
                     binding:    1,
@@ -53,6 +55,7 @@ impl BloomPipelines {
                 entries: &entries,
             })
         });
+
         let pipelines = BloomStage::ALL.map(|stage| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label:  Some(stage.name()),
@@ -63,6 +66,8 @@ impl BloomPipelines {
                 bind_group_layouts: &[Some(globals), Some(&layouts[layout_index(stage)])],
                 immediate_size:     0,
             });
+
+            // The first three stages write HDR. Composite targets the surface and preserves its alpha.
             let composite = stage == BloomStage::Composite;
             let color = wgpu::ColorTargetState {
                 format:     if composite { target } else { HDR_FORMAT },
@@ -80,6 +85,7 @@ impl BloomPipelines {
                 }),
                 write_mask: wgpu::ColorWrites::ALL,
             };
+
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label:          Some(stage.name()),
                 layout:         Some(&layout),
@@ -102,6 +108,7 @@ impl BloomPipelines {
                 cache:          None,
             })
         });
+
         Self { layouts, pipelines }
     }
 
@@ -110,7 +117,7 @@ impl BloomPipelines {
     }
 }
 
-/// Part of one HAL385 pool entry and its sealed GPU-use token.
+// Backing for one HAL385 pool entry and its sealed GPU-use token.
 pub(crate) struct BloomBacking {
     pub textures: [wgpu::Texture; 3],
     pub views:    [wgpu::TextureView; 3],
@@ -125,6 +132,7 @@ impl BloomBacking {
         plan: &BloomPlan,
         texture: &impl Fn((u32, u32), wgpu::TextureFormat, wgpu::TextureUsages) -> wgpu::Texture,
     ) -> Self {
+        // Allocate HDR attachments for the source, horizontal, and vertical regions.
         let textures = plan.regions().map(|[_x, _y, w, h]| {
             let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
             #[cfg(test)]
@@ -132,6 +140,8 @@ impl BloomBacking {
             texture((w, h), HDR_FORMAT, usage)
         });
         let views = textures.each_ref().map(|texture| texture.create_view(&Default::default()));
+
+        // The source buffer uses its aligned stride. The others fit one stage uniform each.
         let uniforms = BloomStage::ALL.map(|stage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label:              Some(stage.name()),
@@ -140,6 +150,8 @@ impl BloomBacking {
                 mapped_at_creation: false,
             })
         });
+
+        // Non-source stages bind the preceding region's view.
         let groups = BloomStage::ALL.map(|stage| {
             let i = stage as usize;
             let uniform = wgpu::BindGroupEntry {
@@ -151,6 +163,7 @@ impl BloomBacking {
                 }),
             };
             let mut entries = vec![uniform];
+
             if stage != BloomStage::Source {
                 entries.push(wgpu::BindGroupEntry {
                     binding:  1,
@@ -163,6 +176,7 @@ impl BloomBacking {
                 entries: &entries,
             })
         });
+
         Self {
             textures,
             views,

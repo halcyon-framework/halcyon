@@ -119,6 +119,7 @@ pub enum BloomCompileRefusal {
     Graph(GraphError),
 }
 
+// Captured Bloom source carried from Build into Compile matching.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BloomOccurrence {
     pub surface_id: SurfaceId,
@@ -136,6 +137,7 @@ pub(crate) struct BloomOccurrence {
 
 impl BloomOccurrence {
     pub fn from_primitive(surface_id: SurfaceId, primitive: &FlatPrimitive) -> Option<Self> {
+        // Only analytic and frosted surfaces with glass optics can contribute a Bloom source.
         let (rect, corners, optics, ancestor, ordinal, node_key) = match &primitive.data {
             PrimitiveData::AnalyticSurface {
                 rect,
@@ -155,6 +157,7 @@ impl BloomOccurrence {
             } => (rect, corners, appearance.glass_optics()?, ancestor, ordinal, node_key),
             _ => return None,
         };
+
         Some(Self {
             surface_id,
             node_key: *node_key,
@@ -180,14 +183,19 @@ impl BloomOccurrence {
 
     fn command_index(&self, scene: &SurfaceSceneData, surface: &SurfaceCompiledData) -> Result<usize, BloomCompileRefusal> {
         use BloomCompileRefusal::MissingCompiledSource;
+
+        // Match the single captured source before looking up its executable command.
         let mut captures = scene.primitives.iter().filter_map(|p| Self::from_primitive(self.surface_id, p));
         if captures.next().as_ref() != Some(self) || captures.next().is_some() {
             return Err(MissingCompiledSource);
         }
+
+        // Analytic matches also require the captured clip, geometry, and parameter slot.
         let mut commands = surface.draw_commands.iter().enumerate().filter(|(_, cmd)| {
             if cmd.order() != &self.order {
                 return false;
             }
+
             match cmd {
                 SurfaceDrawCommand::Batch { batch_index, .. } if self.pipeline == PipelineId::AnalyticSurface => {
                     surface.frame_batches.batches.get(*batch_index).is_some_and(|batch| {
@@ -202,10 +210,12 @@ impl BloomOccurrence {
                 _ => false,
             }
         });
+
         let (index, _) = commands.next().ok_or(MissingCompiledSource)?;
         if commands.next().is_some() {
             return Err(MissingCompiledSource);
         }
+
         Ok(index)
     }
 }
@@ -222,6 +232,7 @@ pub(super) fn admit(
         .enumerate()
         .filter_map(|(index, p)| BloomOccurrence::from_primitive(surface, p).map(|source| (index, source)));
     let Some((owner, source)) = candidates.next() else { return Ok(None) };
+
     if let Some((_, second)) = candidates.next() {
         return Err((
             second.node_key,
@@ -231,14 +242,18 @@ pub(super) fn admit(
             },
         ));
     }
+
     if !scale.is_finite() || scale <= 0.0 {
         return Err((source.node_key, BloomBuildRefusal::InvalidGeometry));
     }
+
+    // Expand comparison bounds for blur support and device-pixel scissor rounding.
     let padding = 2.0 / scale;
     let radius = (3.0 * source.bloom.sigma_logical() * scale).ceil() / scale;
-    // Use a conservative paint support bound, including device-pixel scissor rounding.
     let support = expand(source.rect, radius + 2.0 * padding);
     let source_clip = (!source.clip.is_none()).then(|| expand(source.clip.rect, padding));
+
+    // Missing bounds may overlap. Where bounds are known, check the source clip too.
     let overlaps = |other: Option<RectF>| {
         other.is_none_or(|bounds| {
             support
@@ -246,6 +261,8 @@ pub(super) fn admit(
                 .is_some_and(|overlap| source_clip.is_none_or(|clip| clip.intersection(&overlap).is_some()))
         })
     };
+
+    // Only potentially overlapping content at the same effective order is ambiguous.
     let overlapping_primitive = primitives.iter().enumerate().any(|(index, p)| {
         index != owner
             && p.key.effective_order() == source.order
@@ -262,9 +279,11 @@ pub(super) fn admit(
                     .flatten(),
             )
     });
+
     if overlapping_primitive || overlapping_path {
         return Err((source.node_key, BloomBuildRefusal::AmbiguousOrder));
     }
+
     Ok(Some(source))
 }
 
@@ -272,7 +291,7 @@ fn expand(rect: RectF, padding: f32) -> RectF {
     RectF::new(rect.x - padding, rect.y - padding, rect.width + 2.0 * padding, rect.height + 2.0 * padding)
 }
 
-// Text and other families without a qualified extent use their captured scissor.
+// Leave unknown primitive extents to the caller's conservative scissor check.
 fn primitive_extent(primitive: &PrimitiveData, padding: f32) -> Option<RectF> {
     let (rect, halo) = match primitive {
         PrimitiveData::AnalyticSurface { rect, material, .. } => (*rect, material.halo_extent()),
@@ -378,19 +397,25 @@ impl BloomPlan {
         clip_aa: f32,
     ) -> Result<Self, BloomCompileRefusal> {
         use BloomCompileRefusal::*;
+
         if occurrence.surface_id != target.surface_id {
             return Err(MissingCompiledSource);
         }
+
         if occurrence.optics.thin_film().is_some() {
             return Err(UnsupportedCompanionGraph);
         }
+
         if !matches!(format, wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Bgra8UnormSrgb) {
             return Err(UnsupportedFormat);
         }
+
         let clear = surface.clear_color;
         if clear.a != 1.0 || ![clear.r, clear.g, clear.b].into_iter().all(|v| (0.0..=1.0).contains(&v)) {
             return Err(NonOpaqueClear);
         }
+
+        // Check the configured extent, scale, AA width, and required binding limits.
         let size = target.physical_size;
         let scale = f64::from(target.scale_factor);
         if size.0 == 0
@@ -406,6 +431,8 @@ impl BloomPlan {
         {
             return Err(InvalidTarget);
         }
+
+        // Both formats need sampled render attachments. The output also needs copy-out and blending.
         let features = adapter.get_texture_format_features(format);
         let hdr = adapter.get_texture_format_features(HDR_FORMAT);
         let attachments = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
@@ -415,6 +442,8 @@ impl BloomPlan {
         {
             return Err(UnsupportedUsage);
         }
+
+        // Limit the filter's three-sigma support in physical pixels.
         let sigma = f64::from(occurrence.bloom.sigma_logical()) * scale;
         let radius = (3.0 * sigma).ceil() as u32;
         if radius > KERNEL_LIMIT {
@@ -423,6 +452,8 @@ impl BloomPlan {
                 limit:    KERNEL_LIMIT,
             });
         }
+
+        // Round starts down and ends up, then clamp the edges to the physical target.
         let target_rect = [0, 0, size.0, size.1];
         let edges = |rect: RectF, margin: f64| {
             [
@@ -436,14 +467,19 @@ impl BloomPlan {
                     .clamp(0.0, f64::from(size.1)) as u32,
             ]
         };
+
         let original_scissor = if occurrence.clip.is_none() {
             target_rect
         } else {
             let [x, y, right, bottom] = edges(occurrence.clip.rect, 0.0);
             [x, y, right.saturating_sub(x), bottom.saturating_sub(y)]
         };
+
+        // Pad the source by two physical pixels before intersecting its scissor.
         let [x, y, right, bottom] = edges(occurrence.rect, 2.0);
         let visible = intersect([x, y, right.saturating_sub(x), bottom.saturating_sub(y)], original_scissor).ok_or(InvalidTarget)?;
+
+        // The horizontal region expands X. The vertical output also expands Y.
         let [x, y, w, h] = visible;
         let x0 = x.saturating_sub(radius);
         let y0 = y.saturating_sub(radius);
@@ -452,10 +488,13 @@ impl BloomPlan {
         let horizontal = [x0, y, width, h];
         let output = [x0, y0, width, height];
         let scissor = intersect(output, original_scissor).ok_or(InvalidTarget)?;
+
+        // Pack the Gaussian weights for distances zero through the radius.
         let mut weights = [[0.0; 4]; 49];
         for k in 0..=radius as usize {
             weights[k / 4][k % 4] = (-0.5 * (k as f64 / sigma).powi(2)).exp() as f32;
         }
+
         let clip_flag = u32::from(occurrence.ancestor.is_some());
         let ancestor = occurrence
             .ancestor
@@ -464,11 +503,14 @@ impl BloomPlan {
         let corners = occurrence.corners;
         let p = occurrence.optics.parameters();
         let tint = occurrence.optics.reflection_tint();
+
+        // Align the source slot to the device's uniform offset alignment with a 256-byte floor.
         let alignment = u64::from(limits.min_uniform_buffer_offset_alignment).max(256);
         let source_stride = BloomStage::Source.uniform_size().div_ceil(alignment) * alignment;
         if source_stride > limits.max_buffer_size {
             return Err(InvalidTarget);
         }
+
         Ok(Self {
             command: occurrence.command_index(scene, surface)?,
             node_key: occurrence.node_key,
@@ -518,6 +560,7 @@ impl BloomPlan {
     }
 
     pub fn bytes(&self) -> Option<u64> {
+        // Budget the uniforms and each region's eight-byte HDR texels.
         let uniforms = self.source_stride + 2 * BloomStage::Horizontal.uniform_size() + BloomStage::Composite.uniform_size();
         self.regions()
             .iter()
