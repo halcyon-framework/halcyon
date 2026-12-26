@@ -3270,16 +3270,18 @@ impl WgpuRenderer {
         before_present: impl FnOnce(),
     ) -> Result<(), SdfImageCustodyError> {
         let (commands, surface_output) = output.into_submission_parts();
+
+        // Register companion and presence retirement in the submitted callback, before the fallible SDF receipts.
         self.submit_frame_command_with_receipt(commands, custody, || {
             if let Some(companion) = companion {
                 companion.retire_submitted(&self.queue);
             }
+
             if !presence.is_empty() {
-                // Register before the remaining fallible SDF receipts so these
-                // reads retain custody even if a later receipt fails.
                 crate::renderer::on_submitted_work_done(&self.queue, move || drop(presence));
             }
         })?;
+
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_submission();
         before_present();
@@ -3306,21 +3308,25 @@ impl WgpuRenderer {
         mut custody: Vec<SdfImageCpuUse>,
         submitted: impl FnOnce(),
     ) -> Result<Vec<SdfImageSamplingCompletion>, SdfImageCustodyError> {
+        // Validate the command and every SDF use before beginning any handoff.
         command.validate_submission(&self.queue)?;
         for usage in &custody {
             usage.validate_submission(&self.queue)?;
         }
+
         let mut completions = Vec::with_capacity(custody.len());
         for usage in &mut custody {
             usage.begin_submission();
         }
+
         command.submit(&self.queue)?;
         submitted();
+
+        // If a receipt fails, the remaining handoffs drop as Uncertified.
         for usage in custody {
-            // An error drops remaining handoffs as Uncertified, never as
-            // no-submit cancellations of work already sent to the queue.
             completions.push(usage.register_submitted(&self.queue)?);
         }
+
         Ok(completions)
     }
 
@@ -7511,18 +7517,24 @@ impl WgpuRenderer {
 
         let surface_id = descriptor.surface_id;
         let surface_compiled = compiled.surface_data.get(&surface_id)?;
+
+        // Check readiness before creating the encoder or binding optical resources.
         if !self.is_current_preparation(compiled) || !surface_compiled.text_realization().is_prepared_for_output() {
             return None;
         }
+
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some(&format!("Render Encoder (Surface {:?})", surface_id)),
         });
+
         let target_scene_key = compiled
             .surface_stack
             .iter()
             .find(|surface| surface.id == surface_id)
             .map(|surface| surface.scene_key)
             .unwrap_or(0);
+
+        // A prepared optical plan selects its own topology and output handle for this view.
         let (topology, output) = compiled
             .frosted_surfaces
             .get(&surface_id)
@@ -7530,6 +7542,7 @@ impl WgpuRenderer {
             .unwrap_or((topology, output));
         let mut attachments = HashMap::new();
         attachments.insert(output, view.clone());
+
         let constants = FrameConstants {
             viewport_size:   [descriptor.physical_size.0 as f32, descriptor.physical_size.1 as f32],
             physical_width:  descriptor.physical_size.0,
@@ -7544,12 +7557,14 @@ impl WgpuRenderer {
                 a: surface_compiled.clear_color.a as f32,
             },
         };
+
         let mut graph = RenderGraph::compile(topology, constants, attachments);
         let frost_use = if let Some(plan) = compiled.frosted_surfaces.get(&surface_id) {
             Some(self.frosted_glass.bind(surface_id, plan, &mut graph.bound_resources)?)
         } else {
             None
         };
+
         let image_bind_groups: HashMap<u64, &wgpu::BindGroup> = self.image_textures.iter().map(|(id, entry)| (*id, &entry.bind_group)).collect();
         let draw_data = FrameDrawData {
             target:                          TargetDrawContext {
@@ -7570,6 +7585,7 @@ impl WgpuRenderer {
             draw_commands:                   &surface_compiled.draw_commands,
             draw_ranges:                     &surface_compiled.draw_ranges,
         };
+
         let presence_programs = self.loading_presence_terminal_pipelines();
         let presence_terminal_pipelines = presence_programs.iter().map(|(id, p)| (*id, &p.pipeline)).collect();
         let render_resources = RenderResources {
@@ -7598,6 +7614,7 @@ impl WgpuRenderer {
             text_pipeline:                      &self.text_pipeline,
             text_bind_group:                    &self.text_bind_group,
         };
+
         let buffers = PipelineBuffers {
             rect_vertex_buffer:             self.vertex_buffer.as_ref(),
             rect_index_buffer:              self.index_buffer.as_ref(),
@@ -7622,13 +7639,12 @@ impl WgpuRenderer {
         };
 
         if let Err(error) = RenderGraph::execute(&graph, &mut encoder, draw_data, render_resources, buffers) {
-            // The still-unsubmitted encoder has been disposed; its exact use
-            // can now be released through the same command-owning boundary.
-            // An unwinding executor instead leaves its use conservatively
-            // Unconfirmed, never free or falsely completed.
+            // Cancel the still-unsubmitted encoder with its exact use before panicking.
+            // An unwind inside the executor leaves the use Unconfirmed.
             crate::renderer::frosted_glass::EncodedTargetCommands::cancel_encoding(encoder, frost_use);
             panic!("SPEC-HAL-084: RenderGraph execution failed: {error:?}");
         }
+
         Some(crate::renderer::frosted_glass::EncodedTargetCommands::finish(encoder, frost_use, self.queue.clone()))
     }
 
@@ -7727,11 +7743,11 @@ impl WgpuRenderer {
             return Vec::new();
         }
 
-        // SPEC-HAL-264: Advance frame counter and evict stale mesh cache entries
+        // Advance the mesh cache's age for a current render attempt, before acquisition.
         self.frame_counter += 1;
         self.mesh_cache.evict_stale(self.frame_counter, 120, 16);
 
-        // SPEC-HAL-084: Phase ordering enforcement (debug only)
+        // Check the Compile epoch and mark consumption in debug builds (SPEC-HAL-084).
         #[cfg(debug_assertions)]
         {
             let current_epoch = self.frame_epoch.value();
@@ -7748,37 +7764,32 @@ impl WgpuRenderer {
 
         for descriptor in compiled.target_descriptors.iter() {
             let surface_id = descriptor.surface_id;
+
             if !compiled.text_realization(surface_id).is_some_and(|result| result.is_prepared_for_output()) {
                 tracing::warn!(?surface_id, outcome = ?compiled.text_realization(surface_id),
                     "INV-TEXT-ADMISSION: incomplete surface skipped before acquisition");
                 continue;
             }
 
-            // INV-RT-005/008: Acquire the target via Registry before encoding.
-            // This is the ONLY place where texture acquisition happens.
-            // The guard is held for the entire encoding of this target.
+            // Hold the registry guard through view creation, encoding, and output assembly (INV-RT-005/008).
             let guard = self.multi_targets.acquire(surface_id).expect(
                 "INV-RT-008: render_multi() target must be registered; \
                  compile_multi() should have verified this",
             );
 
-            // Debug assertion: target is now acquired.
-            // INV-RT-004: While acquired, configure() will fail with ResizeWhileAcquired,
-            // enforcing swapchain immutability during encoding.
+            // The guard prevents reconfiguration during encoding (INV-RT-004).
             #[cfg(debug_assertions)]
             debug_assert!(self.multi_targets.is_acquired(surface_id), "INV-RT-008: Target {:?} must be acquired before encoding render passes", surface_id);
 
-            // Acquire the surface texture just-in-time via the guard
+            // Get the current surface texture while the registry guard is held.
             let surface_output = match guard.get_current_texture() {
                 Ok(output) => output,
                 Err(crate::renderer::RendererSurfaceError::Lost | crate::renderer::RendererSurfaceError::Outdated) => {
-                    // Surface needs reconfiguration - skip this target
                     tracing::warn!("SPEC-HAL-081B: Surface {:?} lost/outdated, skipping", surface_id);
                     continue;
                 }
                 Err(crate::renderer::RendererSurfaceError::Occluded | crate::renderer::RendererSurfaceError::Timeout) => continue,
                 Err(e) => {
-                    // Fatal error - log and skip
                     tracing::error!("Surface {:?} error: {:?}", surface_id, e);
                     continue;
                 }
@@ -7789,16 +7800,15 @@ impl WgpuRenderer {
                 format: Some(self.surface_format),
                 ..Default::default()
             });
+
             let Some(commands) = encode(self, &compiled, descriptor, &view) else {
                 continue;
             };
 
             outputs.push(MultiTargetRenderOutput::from_encoded(surface_id, commands, surface_output));
-
-            // guard drops here, releasing the target (INV-RT-007)
         }
 
-        // Debug assertion: all guards dropped, no targets left acquired
+        // Check that the output targets' registry guards have been released (INV-RT-007).
         #[cfg(debug_assertions)]
         for output in &outputs {
             debug_assert!(
@@ -7832,9 +7842,10 @@ impl WgpuRenderer {
         companion_for_output: impl Fn(SurfaceId) -> Option<spatial_hud::PresentationCompanionUse>,
     ) -> Result<Vec<SdfRenderOutput>, SdfFrameCustodyError> {
         let presence = plan.presence.clone();
-        // Retained CPU references stay alive through all command encoding. A
-        // failed/skipped target has no output; its queued use cancels normally.
+
+        // Keep CPU uses alive through encoding. Only produced outputs take custody below.
         let outputs = self.render_multi_owned(plan, encode);
+
         outputs
             .into_iter()
             .map(|output| {
@@ -7850,9 +7861,11 @@ impl WgpuRenderer {
     }
 
     fn invalidate_compile_preparation(&mut self) {
+        // Cancel the gate before dropping the suspended work and clearing its token.
         if let Some(identity) = self.preparation_gate.take() {
             identity.cancel();
         }
+
         self.suspended_compile = None;
         self.current_preparation = None;
         self.frosted_glass.begin_preparation();
@@ -7877,14 +7890,18 @@ impl WgpuRenderer {
         candidate: Option<crate::renderer::MultiTargetDrawPlan>,
     ) -> Result<crate::renderer::RendererCompileOutcome<crate::renderer::MultiTargetDrawPlan>, crate::renderer::RendererCompileError> {
         use crate::renderer::RendererCompileOutcome as Outcome;
+
         let Some(plan) = candidate else {
             self.frosted_glass.close_prefix_selection(&[]);
             return Ok(Outcome::NoTargets);
         };
+
+        // Admit prefix observations only when returning a ready plan.
         let Some(identity) = self.preparation_gate.clone() else {
             self.frosted_glass.admit_prefix_observations();
             return Ok(Outcome::Ready(plan));
         };
+
         match identity.qualification() {
             Ok(true) => {
                 self.frosted_glass.admit_prefix_observations();
@@ -7906,10 +7923,12 @@ impl WgpuRenderer {
         frame: SdfCompiledFrame,
     ) -> Result<crate::renderer::RendererCompileOutcome<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
         use crate::renderer::RendererCompileOutcome as Outcome;
+
         let Some(identity) = self.preparation_gate.clone() else {
             self.frosted_glass.admit_prefix_observations();
             return Ok(Outcome::Ready(frame));
         };
+
         match identity.qualification() {
             Ok(true) => {
                 self.frosted_glass.admit_prefix_observations();
@@ -7930,12 +7949,16 @@ impl WgpuRenderer {
         &mut self,
         identity: &crate::renderer::RendererPreparationIdentity,
     ) -> Result<Option<SuspendedCompile>, crate::renderer::RendererCompileError> {
+        // Match both the current gate and its renderer-owned preparation token.
         if self.preparation_gate.as_ref() != Some(identity) || self.current_preparation.as_ref().is_none_or(|current| !Arc::ptr_eq(current, identity.token())) {
             return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         }
+
         let Some(suspended) = self.suspended_compile.as_ref() else {
             return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         };
+
+        // Recheck the epoch and every target's configured extent, scale, and active state.
         let plan = suspended.plan();
         let valid = plan.preparation_epoch == self.frame_epoch
             && plan.target_descriptors.iter().all(|target| {
@@ -7947,10 +7970,13 @@ impl WgpuRenderer {
             self.invalidate_compile_preparation();
             return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         }
+
         if self.gpu_resources().observe_device_lifetime().failure().is_some() {
             self.invalidate_compile_preparation();
             return Err(crate::renderer::RendererSurfaceError::Lost.into());
         }
+
+        // Leave the plan suspended while its gate is pending.
         match identity.qualification() {
             Ok(false) => Ok(None),
             Ok(true) => {
@@ -7996,10 +8022,12 @@ impl WgpuRenderer {
         identity: &crate::renderer::RendererPreparationIdentity,
     ) -> Result<crate::renderer::RendererCompileOutcome<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
         use crate::renderer::RendererCompileOutcome as Outcome;
+
         match self.take_completed_preparation(identity)? {
             None => Ok(Outcome::Pending(identity.clone())),
             Some(SuspendedCompile::Sdf(frame)) => Ok(Outcome::Ready(frame)),
             Some(other) => {
+                // Keep the other variant available for its matching resume path.
                 self.suspended_compile = Some(other);
                 Err(crate::renderer::RendererSurfaceError::Outdated.into())
             }
