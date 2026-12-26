@@ -2410,8 +2410,7 @@ impl WgpuRenderer {
     }
 
     fn create_rect_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::BindGroupLayout) {
-        // SPEC-R-020 Stage 4: Create bind group layouts for rect pipeline uniforms
-        // SPEC-HAL-081B: Enable dynamic offset for per-target globals in multi-surface mode
+        // Group 0 uses a dynamic offset to select the target's Globals.
         let globals_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Rect Globals Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -2426,7 +2425,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // SPEC-R-020 Stage 14: Enable dynamic offsets for per-batch clip binding
+        // Group 1 uses a dynamic offset to select the batch's rounded clip.
         let rounded_clip_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Rounded Clip Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -2464,8 +2463,7 @@ impl WgpuRenderer {
             fragment:       Some(wgpu::FragmentState {
                 module:              &shader,
                 entry_point:         Some("fs_main"),
-                // Alpha model: PREMULTIPLIED - shader outputs (r*a, g*a, b*a, a)
-                // BlendComponent::OVER = One / OneMinusSrcAlpha (premultiplied blending)
+                // The shader's premultiplied output matches the OVER blend state.
                 targets:             &[Some(wgpu::ColorTargetState {
                     format,
                     blend: Some(wgpu::BlendState {
@@ -2492,23 +2490,16 @@ impl WgpuRenderer {
         (pipeline, globals_bind_group_layout, rounded_clip_bind_group_layout)
     }
 
-    /// SPEC-HAL-263: Create image pipeline with texture+sampler bind group.
-    ///
-    /// Bind group layout:
-    /// - group(0) = Globals (shared with rect, passed as `globals_layout`)
-    /// - group(1) = image_tex (texture_2d) + image_sampler (sampler)
-    ///
-    /// Vertex layout: ImageVertex (position + uv + color)
     fn create_image_pipeline(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         globals_layout: &wgpu::BindGroupLayout,
     ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
-        // group(1): texture + sampler + rounded_clip_ubo (SPEC-HAL-263 Section 6.1)
+        // Group 0 reuses Globals. Group 1 binds the texture at 0, the filtering
+        // sampler at 1, and the dynamic rounded-clip uniform at 2.
         let image_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Image Bind Group Layout"),
             entries: &[
-                // @binding(0) image_tex: texture_2d<f32>
                 wgpu::BindGroupLayoutEntry {
                     binding:    0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -2519,15 +2510,12 @@ impl WgpuRenderer {
                     },
                     count:      None,
                 },
-                // @binding(1) image_sampler: sampler
                 wgpu::BindGroupLayoutEntry {
                     binding:    1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty:         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count:      None,
                 },
-                // @binding(2) rounded_clip: uniform with dynamic offset
-                // Same model as Rect pipeline (SPEC-HAL-263 Section 6.1)
                 wgpu::BindGroupLayoutEntry {
                     binding:    2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -2590,18 +2578,13 @@ impl WgpuRenderer {
         (pipeline, image_bind_group_layout)
     }
 
-    /// SPEC-R-013-v2: Create shadow pipeline.
-    ///
-    /// Bind group layout:
-    ///   group(0) = Globals (shared, reused from rect pipeline)
-    ///   group(1) = ShadowParams uniform with dynamic offset (per-batch)
-    ///
-    /// Vertex layout: ShadowVertex (position + color + shadow_offset)
     fn create_shadow_pipeline(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         globals_layout: &wgpu::BindGroupLayout,
     ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+        // Group 0 shares Globals. Group 1 selects the batch's shadow
+        // parameters by dynamic offset at binding 0.
         let shadow_params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Shadow Params Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -2665,18 +2648,13 @@ impl WgpuRenderer {
         (pipeline, shadow_params_layout)
     }
 
-    /// SPEC-R-012-v2: Create gradient pipeline.
-    ///
-    /// Bind group layout:
-    ///   group(0) = Globals (shared)
-    ///   group(1) = GradientParams uniform with dynamic offset (per-batch)
-    ///
-    /// Vertex layout: GradientVertex (position only)
     fn create_gradient_pipeline(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         globals_layout: &wgpu::BindGroupLayout,
     ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+        // Group 0 shares Globals. Group 1 selects the batch's gradient
+        // parameters by dynamic offset at binding 0.
         let gradient_params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Gradient Params Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -2750,6 +2728,7 @@ impl WgpuRenderer {
             source: wgpu::ShaderSource::Wgsl(COLOR_PICKER_SV_SHADER_SRC.into()),
         });
 
+        // Group 1 selects a full SV parameter record for each batch.
         let params_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("ColorPicker SV Params Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -2814,7 +2793,6 @@ impl WgpuRenderer {
         (pipeline, params_bind_group_layout)
     }
 
-    /// SPEC-HAL-278: Create the radial gauge render pipeline.
     fn create_radial_gauge_pipeline(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
@@ -2825,6 +2803,7 @@ impl WgpuRenderer {
             source: wgpu::ShaderSource::Wgsl(RADIAL_GAUGE_SHADER_SRC.into()),
         });
 
+        // Group 1 selects a full gauge parameter record for each batch.
         let params_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("RadialGauge Params Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -2890,6 +2869,7 @@ impl WgpuRenderer {
     }
 
     fn create_rounded_clip_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+        // Batch clip records share this uploadable uniform buffer.
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Rounded Clip Buffer"),
             size,
@@ -2899,6 +2879,7 @@ impl WgpuRenderer {
     }
 
     fn create_rounded_clip_bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, buffer: &wgpu::Buffer) -> wgpu::BindGroup {
+        // Expose one clip record at the offset selected for the batch.
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rounded Clip Bind Group"),
             layout,
@@ -2913,12 +2894,6 @@ impl WgpuRenderer {
         })
     }
 
-    /// SPEC-HAL-263: Create a bind group for a specific image texture.
-    ///
-    /// Each per-texture bind group contains:
-    /// - binding(0): texture_view for this texture_id
-    /// - binding(1): shared image sampler
-    /// - binding(2): shared rounded_clip_buffer (dynamic offset per batch)
     fn create_image_bind_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
@@ -2938,6 +2913,7 @@ impl WgpuRenderer {
                     binding:  1,
                     resource: wgpu::BindingResource::Sampler(sampler),
                 },
+                // The image group uses the same record-sized clip window as rectangles.
                 wgpu::BindGroupEntry {
                     binding:  2,
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -2950,7 +2926,8 @@ impl WgpuRenderer {
         })
     }
 
-    // Layout and clip-backing replacement preserve the registration identity and sampler.
+    // Replace the bind group for each registration using its existing view
+    // and sampling mode.
     fn rebind_image_textures(&mut self) {
         for entry in self.image_textures.values_mut() {
             let sampler = match entry.sampling {
@@ -2961,32 +2938,26 @@ impl WgpuRenderer {
         }
     }
 
-    /// Create the renderer-global text resource bind group.
-    ///
-    /// @binding(0) atlas_tex - glyph atlas texture
-    /// @binding(1) atlas_sampler - atlas sampler
-    /// @binding(2) text_params - gamma parameters
     fn create_text_bind_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         atlas: &GlyphAtlas,
         text_globals_buffer: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
+        // The text resource layout binds the atlas view at 0, its sampler at 1,
+        // and the text parameters at 2.
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Text Bind Group"),
             layout,
             entries: &[
-                // @binding(0) atlas_tex
                 wgpu::BindGroupEntry {
                     binding:  0,
                     resource: wgpu::BindingResource::TextureView(&atlas.view),
                 },
-                // @binding(1) atlas_sampler
                 wgpu::BindGroupEntry {
                     binding:  1,
                     resource: wgpu::BindingResource::Sampler(&atlas.sampler),
                 },
-                // @binding(2) text_globals (R-010)
                 wgpu::BindGroupEntry {
                     binding:  2,
                     resource: text_globals_buffer.as_entire_binding(),
@@ -3032,24 +3003,12 @@ impl WgpuRenderer {
         }
     }
 
-    /// SPEC-HAL-040 Stage 7: Central pipeline/bind group validation.
-    ///
-    /// Checks if any GPU resource has changed in a way that requires pipeline
-    /// or bind group rebuilding. If `pipeline_generation` has advanced since
-    /// last validation, rebuilds all affected resources.
-    ///
-    /// This method is:
-    /// - **Always cheap**: returns immediately if nothing changed
-    /// - **Always correct**: rebuilds everything needed
-    /// - **Idempotent**: safe to call multiple times
-    ///
-    /// Called once per frame at the start of compile_multi(), before encoding passes.
+    // Rebuild the pipeline and binding set when its generation changes.
+    // Scale changes and atlas texture growth can advance that generation.
     fn validate_pipelines(&mut self) {
         let validate_start = web_time::Instant::now();
         let pipeline_generation_changed = self.last_validated_pipeline_generation != self.pipeline_generation;
 
-        // Pipeline/bind group recreation is format-dependent, not size-dependent.
-        // Only rebuild when format actually changes.
         if !pipeline_generation_changed {
             let total_us = validate_start.elapsed().as_micros();
             if total_us > 50 {
@@ -3059,7 +3018,7 @@ impl WgpuRenderer {
                     "validate_pipelines: early exit (no gen change)"
                 );
             }
-            return; // Pipelines up to date
+            return;
         }
 
         tracing::debug!(
@@ -3068,15 +3027,14 @@ impl WgpuRenderer {
             "validate_pipelines: PIPELINE REBUILD triggered"
         );
 
-        // Rebuild rect pipeline with current surface format
+        // Install the new rect layouts and discard the cached analytic surface.
         let (rect_pipeline, rect_globals_layout, rect_rounded_clip_layout) = Self::create_rect_pipeline(&self.device, self.surface_format);
         self.rect_pipeline = rect_pipeline;
         self.rect_globals_layout = rect_globals_layout;
         self.rounded_clip_layout = rect_rounded_clip_layout;
         self.analytic_surface = None;
 
-        // SPEC-R-020 Stage 4: Recreate rect bind groups with new layouts
-        // SPEC-HAL-081B: Bind only one uniform-sized window for dynamic offset
+        // Bind one Globals record and one clip record for dynamic offsets.
         self.rect_globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("Rect Globals Bind Group"),
             layout:  &self.rect_globals_layout,
@@ -3089,26 +3047,19 @@ impl WgpuRenderer {
                 }),
             }],
         });
-
         self.rounded_clip_bind_group = Self::create_rounded_clip_bind_group(&self.device, &self.rounded_clip_layout, &self.rounded_clip_buffer);
 
-        // SPEC-HAL-085: Rebuild text pipeline with shared globals layout
+        // Text and Image both use the new Globals layout.
         self.text_pipeline = create_text_pipeline(&self.device, self.surface_format, &self.rect_globals_layout);
         self.text_bind_group =
             Self::create_text_bind_group(&self.device, &self.text_pipeline.resources_bind_group_layout, &self.glyph_atlas, &self.text_globals_buffer);
 
-        // SPEC-HAL-263: Rebuild image pipeline with shared globals layout
         let (image_pipeline, image_bind_group_layout) = Self::create_image_pipeline(&self.device, self.surface_format, &self.rect_globals_layout);
         self.image_pipeline = image_pipeline;
         self.image_bind_group_layout = image_bind_group_layout;
-        // SPEC-HAL-263B: Registration identity and sampling policy survive
-        // same-device pipeline revalidation. Only layout-derived bind groups
-        // are replaced here.
         self.rebind_image_textures();
-        // INV-VMP-008: Device loss invalidates all cached meshes.
-        self.mesh_cache.clear();
 
-        // Update tracking
+        self.mesh_cache.clear();
         self.last_surface_format = self.surface_format;
         self.last_validated_pipeline_generation = self.pipeline_generation;
 
