@@ -25,28 +25,97 @@ pub(super) mod pipelines;
 #[cfg(test)]
 pub(crate) mod tests;
 
+/// Reasons for refusing a selective Bloom source during CPU Build (SPEC-HAL-395).
+///
+/// Build can report these reasons through
+/// [`DrawPlanBuildError::Bloom`](super::draw_plan_builder::DrawPlanBuildError::Bloom).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BloomBuildRefusal {
+    /// The requested Bloom source lacks its required coating.
     MissingCoating,
+
+    /// The selected body's opacity falls outside the Bloom profile.
     UnsupportedBodyOpacity,
+
+    /// The selected source geometry or surface scale failed Build admission.
     InvalidGeometry,
-    InvalidClip { depth: usize },
-    UnsupportedClip { depth: usize },
+
+    /// An inherited clip has invalid geometry or corner radii.
+    InvalidClip {
+        /// One-based position of the invalid clip in the full inherited stack.
+        depth: usize,
+    },
+
+    /// The inherited stack contains a second clip with positive corner rounding.
+    UnsupportedClip {
+        /// One-based position of that second rounded clip in the full inherited stack.
+        depth: usize,
+    },
+
+    /// Another executable primitive or nonempty path may overlap the Bloom source
+    /// at the same effective order.
     AmbiguousOrder,
-    OccurrenceLimit { limit: usize, requested: usize },
+
+    /// The surface's requested Bloom occurrences exceed the per-surface limit.
+    OccurrenceLimit {
+        /// Admitted Bloom occurrence limit for this surface.
+        limit: usize,
+
+        /// Requested count observed for this surface at refusal.
+        requested: usize,
+    },
 }
 
+/// Reasons for refusing to prepare a Bloom occurrence during renderer Compile
+/// under SPEC-HAL-395.
+///
+/// The selected profile uses internal HDR processing with an SDR target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BloomCompileRefusal {
+    /// The selected target is unavailable during Compile.
     TargetUnavailable,
+
+    /// Target size, scale, device limits, clip antialiasing, or projected
+    /// bounds failed Compile validation.
     InvalidTarget,
+
+    /// The target format is outside the profile's supported SDR sRGB formats,
+    /// `Rgba8UnormSrgb` and `Bgra8UnormSrgb`.
     UnsupportedFormat,
+
+    /// The clear color falls outside the working-color contract of alpha one
+    /// and finite RGB channels in `[0, 1]`.
     NonOpaqueClear,
+
+    /// Compile could not match the occurrence to exactly one current compiled source.
     MissingCompiledSource,
+
+    /// The source requests a companion graph outside the Bloom profile, such
+    /// as thin film.
     UnsupportedCompanionGraph,
+
+    /// A required texture usage or target blending capability is unavailable.
     UnsupportedUsage,
-    KernelLimit { required: u32, limit: u32 },
-    ResourceBudget { required_bytes: u64, limit_bytes: u64 },
+
+    /// The Gaussian support radius exceeds the permitted radius.
+    KernelLimit {
+        /// Required Gaussian support radius, rounded up to whole physical pixels.
+        required: u32,
+
+        /// Maximum support radius in physical pixels.
+        limit: u32,
+    },
+
+    /// The combined optical resource charge exceeds the budget.
+    ResourceBudget {
+        /// Required byte charge under the combined optical budget.
+        required_bytes: u64,
+
+        /// Admitted byte limit for the shared optical budget.
+        limit_bytes: u64,
+    },
+
+    /// The render graph rejected the plan and supplied a [`GraphError`].
     Graph(GraphError),
 }
 
