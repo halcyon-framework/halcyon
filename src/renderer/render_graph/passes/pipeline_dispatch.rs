@@ -11,6 +11,7 @@ use crate::{
     },
 };
 
+// Cache the pipeline binding within one admitted command segment.
 #[derive(Default)]
 struct PipelineDispatchState {
     current_pipeline: Option<PipelineId>,
@@ -31,9 +32,12 @@ fn encode_batch<'a>(
     batch: &crate::renderer::batcher::DrawBatch,
     state: &mut PipelineDispatchState,
 ) {
+    // Use the rectangular clip for the target scissor. The pipeline arms bind
+    // any prepared rounded-clip data.
     let target = draw_data.target;
     let clip_ref = if batch.clip_state.is_none() { None } else { Some(&batch.clip_state.rect) };
     let (sx, sy, sw, sh) = constants.clip_rect_to_scissor(clip_ref);
+
     if sw == 0 || sh == 0 {
         return;
     }
@@ -55,6 +59,7 @@ fn encode_batch<'a>(
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
+
         PipelineId::Shadow => {
             if let (Some(vb), Some(ib)) = (buffers.shadow_vertex_buffer, buffers.shadow_index_buffer) {
                 if state.current_pipeline != Some(PipelineId::Shadow) {
@@ -65,13 +70,16 @@ fn encode_batch<'a>(
                     state.current_pipeline = Some(PipelineId::Shadow);
                 }
 
+                // Use key zero when absent and offset zero when the lookup misses.
                 let params_hash = batch.key.texture_id.unwrap_or(0);
                 let params_offset = draw_data.shadow_params_offsets.get(&params_hash).copied().unwrap_or(0);
+
                 pass.set_bind_group(1, render_resources.shadow_params_bind_group, &[params_offset]);
                 pass.set_scissor_rect(sx, sy, sw, sh);
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
+
         PipelineId::Gradient => {
             if let (Some(vb), Some(ib)) = (buffers.gradient_vertex_buffer, buffers.gradient_index_buffer) {
                 if state.current_pipeline != Some(PipelineId::Gradient) {
@@ -84,12 +92,15 @@ fn encode_batch<'a>(
 
                 let params_hash = batch.key.texture_id.unwrap_or(0);
                 let params_offset = draw_data.gradient_params_offsets.get(&params_hash).copied().unwrap_or(0);
+
                 pass.set_bind_group(1, render_resources.gradient_params_bind_group, &[params_offset]);
                 pass.set_scissor_rect(sx, sy, sw, sh);
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
+
         PipelineId::AnalyticSurface => {
+            // Compile supplies the prepared bundle for this admitted occurrence.
             let (Some(pipeline), Some(params), Some(vb), Some(ib)) = (
                 render_resources.analytic_surface_pipeline,
                 render_resources.analytic_surface_params_bind_group,
@@ -98,6 +109,7 @@ fn encode_batch<'a>(
             ) else {
                 panic!("HAL386: admitted analytic resources missing during Execute")
             };
+
             if state.current_pipeline != Some(PipelineId::AnalyticSurface) {
                 pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(0, vb.slice(..));
@@ -105,15 +117,19 @@ fn encode_batch<'a>(
                 pass.set_bind_group(0, render_resources.rect_globals_bind_group, &[target.globals_offset]);
                 state.current_pipeline = Some(PipelineId::AnalyticSurface);
             }
+
+            // The occurrence ordinal selects a required slot for this surface.
             let ordinal = batch.key.texture_id.expect("HAL386: analytic ordinal");
             let offset = draw_data
                 .analytic_surface_params_offsets
                 .get(&ordinal)
                 .expect("HAL386: actual surface/ordinal must have a prepared slot");
+
             pass.set_bind_group(1, params, &[*offset]);
             pass.set_scissor_rect(sx, sy, sw, sh);
             pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
         }
+
         PipelineId::ColorPickerSv => {
             if let (Some(vb), Some(ib)) = (buffers.color_picker_sv_vertex_buffer, buffers.color_picker_sv_index_buffer) {
                 if state.current_pipeline != Some(PipelineId::ColorPickerSv) {
@@ -124,17 +140,20 @@ fn encode_batch<'a>(
                     state.current_pipeline = Some(PipelineId::ColorPickerSv);
                 }
 
+                // The admitted SV key must resolve its prepared parameter slot.
                 let params_hash = batch.key.texture_id.expect("HAL272: SV batch parameter identity");
                 let params_offset = draw_data
                     .color_picker_sv_params_offsets
                     .get(&params_hash)
                     .copied()
                     .expect("HAL272: SV batch has its prepared parameter slot");
+
                 pass.set_bind_group(1, render_resources.color_picker_sv_params_bind_group, &[params_offset]);
                 pass.set_scissor_rect(sx, sy, sw, sh);
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
+
         PipelineId::SdfRect => {
             if let (Some(pipeline), Some(vb), Some(ib)) = (render_resources.sdf_rect_pipeline, buffers.sdf_rect_vertex_buffer, buffers.sdf_rect_index_buffer) {
                 if state.current_pipeline != Some(PipelineId::SdfRect) {
@@ -149,6 +168,7 @@ fn encode_batch<'a>(
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
+
         PipelineId::Shape => {
             if let (Some(pipeline), Some(vb), Some(ib)) = (render_resources.shape_pipeline, buffers.shape_vertex_buffer, buffers.shape_index_buffer) {
                 if state.current_pipeline != Some(PipelineId::Shape) {
@@ -163,6 +183,7 @@ fn encode_batch<'a>(
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
+
         PipelineId::RadialGauge => {
             if let (Some(vb), Some(ib)) = (buffers.radial_gauge_vertex_buffer, buffers.radial_gauge_index_buffer) {
                 if state.current_pipeline != Some(PipelineId::RadialGauge) {
@@ -175,13 +196,16 @@ fn encode_batch<'a>(
 
                 let param_hash = batch.key.texture_id.unwrap_or(0);
                 let params_offset = draw_data.radial_gauge_params_offsets.get(&param_hash).copied().unwrap_or(0);
+
                 pass.set_bind_group(1, render_resources.radial_gauge_params_bind_group, &[params_offset]);
                 pass.set_scissor_rect(sx, sy, sw, sh);
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
+
         PipelineId::Image | PipelineId::CanonicalOverNeutral => {
             if let (Some(vb), Some(ib)) = (buffers.image_vertex_buffer, buffers.image_index_buffer) {
+                // CanonicalOverNeutral binds the terminal pipeline for each Image ID.
                 if state.current_pipeline != Some(batch.key.pipeline) || batch.key.pipeline == PipelineId::CanonicalOverNeutral {
                     let pipeline = if batch.key.pipeline == PipelineId::CanonicalOverNeutral {
                         let Some(pipeline) = batch.key.texture_id.and_then(|id| render_resources.presence_terminal_pipelines.get(&id)) else {
@@ -191,6 +215,7 @@ fn encode_batch<'a>(
                     } else {
                         render_resources.image_pipeline
                     };
+
                     pass.set_pipeline(pipeline);
                     pass.set_vertex_buffer(0, vb.slice(..));
                     pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
@@ -210,9 +235,11 @@ fn encode_batch<'a>(
                     );
                 }
 
+                // Use the Image bind group that Compile prepared for this texture ID.
                 let Some(tex_id) = batch.key.texture_id else {
                     return;
                 };
+
                 let image_bind_group = match render_resources.image_bind_groups.get(&tex_id) {
                     Some(bind_group) => *bind_group,
                     None => {
@@ -229,18 +256,20 @@ fn encode_batch<'a>(
                     "INV-IMG-001: Image batch clip_state.hash={} not in rounded_clip_offsets",
                     batch.clip_state.hash
                 );
+
                 let clip_offset = draw_data.rounded_clip_offsets[&batch.clip_state.hash];
                 pass.set_bind_group(1, image_bind_group, &[clip_offset]);
                 pass.set_scissor_rect(sx, sy, sw, sh);
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
+
         PipelineId::FrostedGlass => panic!("INV-385-ORDER: frosting is a graph barrier, not an ordinary batch"),
         _ => {}
     }
 }
 
-/// SPEC-HAL-359: Execute the immutable per-surface schedule for one visible pass.
+// Request the whole stored command list for this visible pass. Admitted segments narrow it.
 pub(crate) fn encode_draw_commands_for_scope<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     constants: FrameConstants,
@@ -258,7 +287,7 @@ pub(crate) fn admitted_command_range(range: &Range<usize>, admitted: &Range<usiz
     (start < end).then_some(start..end)
 }
 
-/// HAL385: path/text coalescing is bounded by the immutable segment range.
+// Execute each intersection in schedule order. Path and text coalescing stop at its segment boundary.
 pub(crate) fn encode_draw_commands_range_for_scope<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     constants: FrameConstants,
@@ -272,10 +301,12 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
         let Some(admitted) = admitted_command_range(&range, admitted) else {
             continue;
         };
+
         let start = admitted.start;
         let end = admitted.end;
         let mut state = PipelineDispatchState::default();
         let mut command_index = start;
+
         while command_index < end {
             let command = &draw_data.draw_commands[command_index];
             debug_assert!(scope.contains_command(command));
@@ -284,20 +315,26 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
                 SurfaceDrawCommand::FrostedGlass { .. } => {
                     panic!("INV-385-ORDER: a composition marker reached an ordinary segment")
                 }
+
                 SurfaceDrawCommand::Batch { z_index, batch_index, .. } => {
                     let Some(batch) = draw_data.frame_batches.batches.get(*batch_index) else {
                         debug_assert!(false, "SPEC-HAL-359: scheduled batch index is out of range");
                         command_index += 1;
                         continue;
                     };
+
                     debug_assert_eq!(batch.key.z_layer, *z_index);
                     debug_assert_ne!(batch.key.pipeline, PipelineId::Text);
+
                     if batch.scene_key.get() == draw_data.target.scene_key {
                         encode_batch(pass, constants, draw_data, render_resources, buffers, batch, &mut state);
                     }
+
                     command_index += 1;
                 }
+
                 SurfaceDrawCommand::Path { path_index, .. } => {
+                    // Merge adjacent Path commands with consecutive target-local indices.
                     let range_start = *path_index;
                     let mut range_end = path_index + 1;
                     command_index += 1;
@@ -309,8 +346,11 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
                         command_index += 1;
                     }
 
+                    // Path changes pass bindings and starts with a full-target scissor.
                     state.invalidate();
                     pass.set_scissor_rect(0, 0, constants.physical_width, constants.physical_height);
+
+                    // Translate the target-local range into the uploaded Path draws.
                     let global_start = draw_data.path_draw_offset + range_start;
                     let global_end = draw_data.path_draw_offset + range_end;
                     render_resources.path_renderer.encode_draw_range(
@@ -322,7 +362,9 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
                         global_start..global_end,
                     );
                 }
+
                 SurfaceDrawCommand::Text { quad_start, quad_count, .. } => {
+                    // Merge adjacent Text commands with contiguous quad ranges.
                     let range_start = *quad_start;
                     let mut range_end = quad_start + quad_count;
                     command_index += 1;
@@ -355,14 +397,17 @@ fn encode_text_range<'a>(
     if quad_range.is_empty() {
         return;
     }
+
     let Some(quads) = draw_data.text_quads.get(quad_range.start as usize..quad_range.end as usize) else {
         debug_assert!(false, "SPEC-HAL-359: scheduled text range is out of bounds");
         return;
     };
+
     let (Some(vertex_buffer), Some(index_buffer)) = (buffers.text_vertex_buffer, buffers.text_index_buffer) else {
         return;
     };
 
+    // Bind the shared text atlas and target globals once for this range.
     pass.set_pipeline(&render_resources.text_pipeline.pipeline);
     pass.set_vertex_buffer(0, vertex_buffer.slice(..));
     pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
@@ -370,6 +415,7 @@ fn encode_text_range<'a>(
     pass.set_bind_group(1, render_resources.text_bind_group, &[]);
 
     let text_index_start = (draw_data.text_quad_offset + quad_range.start) * 6;
+    // Outer None means no group has started. An inner None uses the full target.
     let mut current_clip: Option<Option<RectF>> = None;
     let mut batch_start = text_index_start;
     let mut batch_visible = true;
@@ -377,6 +423,7 @@ fn encode_text_range<'a>(
     for (quad_index, quad) in quads.iter().enumerate() {
         let quad_clip = quad.clip_rect;
         if current_clip.is_none() || current_clip != Some(quad_clip) {
+            // Flush the current group under its own scissor before replacing it.
             if current_clip.is_some() {
                 let batch_end = text_index_start + (quad_index * 6) as u32;
                 if batch_visible && batch_end > batch_start {
@@ -392,6 +439,8 @@ fn encode_text_range<'a>(
             if batch_visible {
                 pass.set_scissor_rect(sx, sy, sw, sh);
             }
+
+            // Track the start index even when this clip yields no visible pixels.
             current_clip = Some(quad_clip);
             batch_start = text_index_start + (quad_index * 6) as u32;
         }
