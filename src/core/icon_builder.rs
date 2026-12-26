@@ -8,15 +8,13 @@ use crate::{
     renderer::path::Path,
 };
 
-/// Circle approximation constant: 4 * (sqrt(2) - 1) / 3
+// Cubic control offset for a quarter circle: 4 * (sqrt(2) - 1) / 3.
 const KAPPA: f32 = 0.5522847498;
 
-/// High-level icon authoring builder.
+/// Builds icon definition data from filled primitives in authored viewbox units.
 ///
-/// Accumulates geometry from high-level primitives into path layers,
-/// then produces an `IconDefinition` via `build()`.
-///
-/// All drawing methods consume and return `Self` for chaining.
+/// Drawing methods consume and return the builder for chaining. Use
+/// [`Self::layer`] to switch roles and [`Self::build`] to finish the definition.
 pub struct IconBuilder {
     viewbox:              f32,
     layers:               Vec<(LayerRole, Path, bool)>,
@@ -26,6 +24,8 @@ pub struct IconBuilder {
 }
 
 impl IconBuilder {
+    /// Starts an empty builder with a square viewbox and [`LayerRole::Base`] as
+    /// the current role.
     pub fn new(viewbox: f32) -> Self {
         Self {
             viewbox,
@@ -44,14 +44,16 @@ impl IconBuilder {
             self.layers
                 .push((self.current_role, std::mem::replace(&mut self.current_path, Path::new()), self.current_has_computed));
         }
+
         self.current_role = role;
         self.current_has_computed = false;
         self
     }
 
-    /// Filled rectangle along the line from (x0,y0) to (x1,y1),
-    /// perpendicular offset by width/2.
-    /// Same math as the `line_segment` helper in `icons/mod.rs`.
+    /// Appends a closed, filled quad of the given width centered on the segment.
+    ///
+    /// Segments shorter than `0.001` viewbox units leave the path unchanged.
+    /// The layer is marked as computed even when a segment is skipped.
     pub fn line(mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32) -> Self {
         self.current_has_computed = true;
         let hsw = width / 2.0;
@@ -61,6 +63,7 @@ impl IconBuilder {
         if len < 0.001 {
             return self;
         }
+
         let px = -dy / len * hsw;
         let py = dx / len * hsw;
         self.current_path.move_to(x0 + px, y0 + py);
@@ -71,10 +74,15 @@ impl IconBuilder {
         self
     }
 
-    /// Connected sequence of `line()` segments.
+    /// Appends an independent filled quad for each adjacent pair of points.
+    ///
+    /// Each quad is centered on its segment with the supplied width. Pairs
+    /// shorter than `0.001` viewbox units are skipped. The layer is marked
+    /// as computed even if the path stays unchanged.
     pub fn polyline(mut self, points: &[(f32, f32)], width: f32) -> Self {
         self.current_has_computed = true;
         let hsw = width / 2.0;
+
         for pair in points.windows(2) {
             let (x0, y0) = pair[0];
             let (x1, y1) = pair[1];
@@ -84,6 +92,7 @@ impl IconBuilder {
             if len < 0.001 {
                 continue;
             }
+
             let px = -dy / len * hsw;
             let py = dx / len * hsw;
             self.current_path.move_to(x0 + px, y0 + py);
@@ -95,7 +104,9 @@ impl IconBuilder {
         self
     }
 
-    /// Closed filled polygon. `move_to` first point, `line_to` each subsequent, `close()`.
+    /// Appends a closed polygon through the supplied points in order.
+    ///
+    /// An empty slice leaves the path unchanged.
     pub fn polygon(mut self, points: &[(f32, f32)]) -> Self {
         if points.is_empty() {
             return self;
@@ -108,7 +119,9 @@ impl IconBuilder {
         self
     }
 
-    /// Filled rectangle via 4 `line_to` + `close`.
+    /// Appends a closed rectangle with the supplied origin, width, and height.
+    ///
+    /// Moves to the first corner, adds three line segments, and closes the path.
     pub fn rect(mut self, x: f32, y: f32, w: f32, h: f32) -> Self {
         self.current_path.move_to(x, y);
         self.current_path.line_to(x + w, y);
@@ -118,31 +131,28 @@ impl IconBuilder {
         self
     }
 
-    /// Rectangle with circular corner arcs (4 cubic bezier quarter-circles
-    /// using KAPPA constant, connected by straight edges).
+    /// Appends a rounded rectangle with straight edges and four cubic
+    /// quarter-circle approximations using the supplied radius.
     pub fn rounded_rect(mut self, x: f32, y: f32, w: f32, h: f32, radius: f32) -> Self {
         self.current_has_computed = true;
         let r = radius;
         let k = KAPPA * r;
-        // Start at top edge, after top-left corner
+
+        // Trace clockwise from the top edge, rounding each corner.
         self.current_path.move_to(x + r, y);
-        // Top edge → top-right corner
         self.current_path.line_to(x + w - r, y);
         self.current_path.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
-        // Right edge → bottom-right corner
         self.current_path.line_to(x + w, y + h - r);
         self.current_path.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
-        // Bottom edge → bottom-left corner
         self.current_path.line_to(x + r, y + h);
         self.current_path.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
-        // Left edge → top-left corner
         self.current_path.line_to(x, y + r);
         self.current_path.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
         self.current_path.close();
         self
     }
 
-    /// Filled circle via 4 cubic bezier arcs (KAPPA technique).
+    /// Appends a closed circle approximation using four cubic curves.
     pub fn circle(mut self, cx: f32, cy: f32, r: f32) -> Self {
         self.current_has_computed = true;
         let k = KAPPA * r;
@@ -155,11 +165,14 @@ impl IconBuilder {
         self
     }
 
-    /// Filled annulus. Outer circle clockwise, inner circle counter-clockwise
-    /// (NonZero fill creates cutout).
+    /// Appends two closed cubic contours for a filled annulus.
+    ///
+    /// The outer contour winds clockwise and the inner counterclockwise in
+    /// y-down coordinates, creating a cutout with nonzero fill.
     pub fn ring(mut self, cx: f32, cy: f32, r_inner: f32, r_outer: f32) -> Self {
         self.current_has_computed = true;
-        // Outer circle (clockwise in screen coords)
+
+        // Clockwise outer contour.
         let ko = KAPPA * r_outer;
         self.current_path.move_to(cx + r_outer, cy);
         self.current_path.cubic_to(cx + r_outer, cy + ko, cx + ko, cy + r_outer, cx, cy + r_outer);
@@ -168,7 +181,7 @@ impl IconBuilder {
         self.current_path.cubic_to(cx + ko, cy - r_outer, cx + r_outer, cy - ko, cx + r_outer, cy);
         self.current_path.close();
 
-        // Inner circle (counter-clockwise for NonZero cutout)
+        // Reverse the inner winding to open the cutout.
         let ki = KAPPA * r_inner;
         self.current_path.move_to(cx + r_inner, cy);
         self.current_path.cubic_to(cx + r_inner, cy - ki, cx + ki, cy - r_inner, cx, cy - r_inner);
@@ -176,13 +189,15 @@ impl IconBuilder {
         self.current_path.cubic_to(cx - r_inner, cy + ki, cx - ki, cy + r_inner, cx, cy + r_inner);
         self.current_path.cubic_to(cx + ki, cy + r_inner, cx + r_inner, cy + ki, cx + r_inner, cy);
         self.current_path.close();
-
         self
     }
 
-    /// Stroked arc as filled shape. Outer arc at `r + width/2`, inner arc
-    /// at `r - width/2`, connected at endpoints. Uses cubic bezier approximation.
-    /// For arcs > 90°, splits into ≤90° segments.
+    /// Appends a filled band along the signed sweep from `start_deg` to `end_deg`.
+    ///
+    /// Joins the outer arc at `r + width / 2` to the reversed inner arc at
+    /// `r - width / 2`, using cubic segments of at most a quarter turn.
+    /// A sweep with magnitude below `0.001` radians leaves the path unchanged
+    /// and still marks the layer as computed.
     pub fn arc_stroke(mut self, cx: f32, cy: f32, r: f32, start_deg: f32, end_deg: f32, width: f32) -> Self {
         self.current_has_computed = true;
         let hw = width / 2.0;
@@ -196,7 +211,7 @@ impl IconBuilder {
             return self;
         }
 
-        // Split into segments ≤ 90°
+        // Divide the signed sweep into equal spans of at most a quarter turn.
         let max_segment = std::f32::consts::FRAC_PI_2;
         let num_segments = (sweep.abs() / max_segment).ceil() as usize;
         let segment_sweep = sweep / num_segments as f32;
@@ -210,37 +225,38 @@ impl IconBuilder {
             inner_segs.push(arc_cubic_segment(cx, cy, r_inner, a0, a1));
         }
 
-        // Outer arc forward
+        // Follow the outer arc in sweep order.
         let first = outer_segs[0];
         self.current_path.move_to(first.0, first.1);
         for seg in &outer_segs {
             self.current_path.cubic_to(seg.2, seg.3, seg.4, seg.5, seg.6, seg.7);
         }
 
-        // Connect to inner arc end
+        // Connect the outer end to the inner end.
         let last_inner = inner_segs.last().unwrap();
         self.current_path.line_to(last_inner.6, last_inner.7);
 
-        // Inner arc backward (reverse cubic: swap control points, reverse direction)
+        // Reverse the inner arc by reversing segment order and swapping cubic controls.
         for seg in inner_segs.iter().rev() {
             self.current_path.cubic_to(seg.4, seg.5, seg.2, seg.3, seg.0, seg.1);
         }
         self.current_path.close();
-
         self
     }
 
-    /// Consume builder and produce an `IconDefinition`.
+    /// Produces an [`IconDefinition`] using the supplied ID, name, role, and mode.
     ///
-    /// Computes `path_hash` from the accumulated layers, constructs `IconDefinition`
-    /// with `fill_rule: FillRule::NonZero` per layer and `viewbox_width/height` from the builder's viewbox.
+    /// Finishes a nonempty current layer and preserves layer order. Each
+    /// layer uses [`FillRule::NonZero`], and computed layers set `skip_precision`.
+    /// Both viewbox dimensions use the builder's viewbox size. The definition
+    /// stores an ordered hash of the paths and layer roles.
     pub fn build(mut self, id: IconId, name: &'static str, role: IconRole, mode: IconRenderMode) -> IconDefinition {
-        // Finalize last layer
+        // Flush the final layer if it contains path commands.
         if !self.current_path.commands.is_empty() {
             self.layers.push((self.current_role, self.current_path, self.current_has_computed));
         }
 
-        // Compute combined path_hash: ordered fold over (role, layer_hash)
+        // Fold the path hashes and roles in layer order.
         let mut hash: u64 = 0;
         let layers: Vec<IconLayer> = self
             .layers
@@ -270,8 +286,8 @@ impl IconBuilder {
     }
 }
 
-/// Cubic bezier approximation of a single circular arc segment.
-/// Returns (start_x, start_y, c1x, c1y, c2x, c2y, end_x, end_y).
+// Approximate one circular arc with a cubic. Return its start, two
+// controls, and end in that order.
 fn arc_cubic_segment(cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32) {
     let sweep = a1 - a0;
     let k = (4.0 / 3.0) * (sweep / 4.0).tan();
@@ -286,7 +302,7 @@ fn arc_cubic_segment(cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> (f32, f32, f
     let p3x = cx + r * cos1;
     let p3y = cy + r * sin1;
 
-    // Control points using tangent direction at each endpoint
+    // Offset the controls along the endpoint tangents.
     let p1x = p0x - k * r * sin0;
     let p1y = p0y + k * r * cos0;
     let p2x = p3x + k * r * sin1;
