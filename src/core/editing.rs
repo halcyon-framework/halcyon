@@ -725,38 +725,40 @@ pub fn paragraph_drag_update(initial_pb: ParagraphBoundary, initial_par_index: u
 // Editing Ops (Stage 7)
 // ============================================================================
 
-/// Basic text editing operations.
+/// Requested cluster-deletion direction for [`apply_edit_op`].
 ///
-/// These operate on the text buffer using cluster boundaries.
+/// These values neither mutate a buffer nor recognize key input. A nonempty selection
+/// takes precedence over either direction when the operation is applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextEditOp {
-    /// Delete cluster before caret (backspace key)
+    /// Requests deletion of the cluster whose byte end matches the caret.
     Backspace,
-    /// Delete cluster at caret (delete key)
+
+    /// Requests deletion of the cluster whose byte start matches the caret.
     Delete,
 }
 
-/// Apply a text editing operation.
+/// Applies a cluster deletion, with a nonempty selection taking precedence over `op`.
 ///
-/// Modifies the text buffer, selection, and cursor according to the operation.
-/// Caller must regenerate boundaries after this function returns.
+/// A selection removes its normalized half-open range and collapses cursor and selection
+/// at its start. Otherwise Backspace uses the first boundary ending at `cursor.pos`, while
+/// Delete uses the first boundary starting there. Backspace at zero, Delete with an empty
+/// map or at its final zero-extent sentinel, and missing matches leave all state unchanged.
 ///
-/// # Arguments
-/// - `text`: the text buffer to modify
-/// - `selection`: the current selection (will be collapsed after deletion)
-/// - `cursor`: the current cursor position (will be updated)
-/// - `boundaries`: the current cluster boundaries (used for finding cluster extents)
-/// - `op`: the editing operation to apply
+/// Applied ranges clear `preferred_x` and collapse the selection while preserving affinity.
+/// With no selection, Delete keeps the cursor's byte position. Supply current matching
+/// UTF-8 positions and cluster boundaries; their correspondence is not validated. The caller
+/// rebuilds boundaries after text changes before further navigation or hit-testing.
+///
+/// # Panics
+/// String range operations can panic for reversed, out-of-range or non-UTF-8-boundary endpoints.
 pub fn apply_edit_op(text: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary], op: TextEditOp) {
-    // If selection is non-empty, delete the selection regardless of op
     if !selection.is_empty() {
         let start = selection.start();
         let end = selection.end();
 
-        // Remove the selected range
         text.replace_range(start..end, "");
 
-        // Collapse cursor and selection to start
         cursor.pos = start;
         cursor.preferred_x = None;
         selection.anchor = start;
@@ -765,24 +767,19 @@ pub fn apply_edit_op(text: &mut String, selection: &mut Selection, cursor: &mut 
         return;
     }
 
-    // Selection is empty - use cursor.pos for backspace/delete
     match op {
         TextEditOp::Backspace => {
-            // If at start, do nothing
             if cursor.pos == 0 {
                 return;
             }
 
-            // Find the cluster whose byte_end == cursor.pos
             let cluster = boundaries.iter().find(|b| b.byte_end == cursor.pos);
 
             if let Some(cluster) = cluster {
                 let byte_start = cluster.byte_start;
 
-                // Remove [byte_start .. cursor.pos]
                 text.replace_range(byte_start..cursor.pos, "");
 
-                // Update cursor and selection
                 cursor.pos = byte_start;
                 cursor.preferred_x = None;
                 selection.anchor = byte_start;
@@ -790,7 +787,8 @@ pub fn apply_edit_op(text: &mut String, selection: &mut Selection, cursor: &mut 
             }
         }
         TextEditOp::Delete => {
-            // If at sentinel (end of text), do nothing
+            // An empty map or final zero-extent entry at the caret is a no-op.
+            // Neither path clears the existing cursor state.
             let is_at_sentinel = boundaries
                 .last()
                 .map(|b| b.byte_start == cursor.pos && b.byte_start == b.byte_end)
@@ -800,16 +798,13 @@ pub fn apply_edit_op(text: &mut String, selection: &mut Selection, cursor: &mut 
                 return;
             }
 
-            // Find the boundary whose byte_start == cursor.pos
             let cluster = boundaries.iter().find(|b| b.byte_start == cursor.pos);
 
             if let Some(cluster) = cluster {
                 let byte_end = cluster.byte_end;
 
-                // Remove [cursor.pos .. byte_end]
                 text.replace_range(cursor.pos..byte_end, "");
 
-                // cursor.pos stays the same
                 cursor.preferred_x = None;
                 selection.anchor = cursor.pos;
                 selection.head = cursor.pos;
@@ -818,43 +813,37 @@ pub fn apply_edit_op(text: &mut String, selection: &mut Selection, cursor: &mut 
     }
 }
 
-/// Apply a text insertion operation.
+/// Inserts `s` at the caret, replacing a nonempty normalized selection first.
 ///
-/// Inserts the given string at the cursor position, replacing any selection.
-/// Caller must regenerate boundaries after this function returns.
+/// Removes a selected range before inserting at its start; otherwise uses `cursor.pos`.
+/// Sets the cursor to the insertion point plus `s.len()` bytes, clears `preferred_x`
+/// and collapses selection there while preserving affinity. An empty `s` still clears
+/// `preferred_x` and collapses selection; it deletes selected text when present.
 ///
-/// # Arguments
-/// - `text`: the text buffer to modify
-/// - `selection`: the current selection (will be collapsed after insertion)
-/// - `cursor`: the current cursor position (will be updated)
-/// - `boundaries`: the current cluster boundaries (unused, for API consistency)
-/// - `s`: the string to insert
+/// `boundaries` is intentionally unused and validates nothing. The caller supplies current
+/// valid UTF-8 positions and rebuilds boundaries after text changes before navigation or
+/// hit-testing. This helper does not normalize or shape text, notify a widget or rebuild layout.
+///
+/// # Panics
+/// String operations can panic for out-of-range or non-UTF-8-boundary insertion/selection endpoints.
 #[allow(unused_variables)]
 pub fn apply_insert_op(text: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary], s: &str) {
     if !selection.is_empty() {
-        // Replace selection with inserted text
         let start = selection.start();
         let end = selection.end();
 
-        // Remove the selected range
         text.replace_range(start..end, "");
-
-        // Insert the new text at start
         text.insert_str(start, s);
 
-        // Update cursor and selection
         cursor.pos = start + s.len();
         cursor.preferred_x = None;
         selection.anchor = cursor.pos;
         selection.head = cursor.pos;
     } else {
-        // Simple insertion at caret
         let pos = cursor.pos;
 
-        // Insert the new text
         text.insert_str(pos, s);
 
-        // Update cursor and selection
         cursor.pos = pos + s.len();
         cursor.preferred_x = None;
         selection.anchor = cursor.pos;
@@ -1041,12 +1030,22 @@ fn snap_to_cluster_end(boundaries: &[ClusterBoundary], pos: usize) -> usize {
     boundaries.last().map(|b| b.byte_end).unwrap_or(pos)
 }
 
-/// Apply word-wise backward deletion (Ctrl+Backspace).
+/// Removes a selection or the preceding word-wise range after cluster-start snapping.
 ///
-/// If selection is non-empty, deletes the selection.
-/// Otherwise, deletes from start of word to cursor position.
+/// A nonempty selection is removed directly and both cursor and selection collapse at its
+/// start. Otherwise the existing scanner uses alphanumeric/underscore and internal-apostrophe
+/// rules, including a preceding separator run and its preceding word, then snaps the start
+/// down through the current byte-ordered cluster map. These rules differ from [`find_word_at`].
+///
+/// With an empty selection, byte zero or a computed start not before the caret is unchanged.
+/// An applied range clears `preferred_x`, collapses selection and preserves cursor affinity.
+/// The caller supplies matching current text, valid UTF-8 positions and cluster boundaries,
+/// and rebuilds boundaries after text changes before navigation or hit-testing. UTF-8 and
+/// boundary-map validity remain caller preconditions.
+///
+/// # Panics
+/// Text slicing and String range operations can panic on incoherent UTF-8 byte positions.
 pub fn apply_delete_word_back(text: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary]) {
-    // If selection is non-empty, delete it
     if !selection.is_empty() {
         let start = selection.start();
         let end = selection.end();
@@ -1057,18 +1056,15 @@ pub fn apply_delete_word_back(text: &mut String, selection: &mut Selection, curs
         cursor.preferred_x = None;
         selection.anchor = start;
         selection.head = start;
+
         return;
     }
 
-    // Selection is empty - word-wise delete backward
     if cursor.pos == 0 {
         return;
     }
 
-    // Scan to find word start
     let logical_start = scan_word_start(text, cursor.pos);
-
-    // Snap to cluster boundaries
     let start = snap_to_cluster_start(boundaries, logical_start);
     let end = cursor.pos;
 
@@ -1076,22 +1072,30 @@ pub fn apply_delete_word_back(text: &mut String, selection: &mut Selection, curs
         return;
     }
 
-    // Delete the range
     text.replace_range(start..end, "");
 
-    // Update cursor and selection
     cursor.pos = start;
     cursor.preferred_x = None;
     selection.anchor = start;
     selection.head = start;
 }
 
-/// Apply word-wise forward deletion (Ctrl+Delete).
+/// Removes a selection or the following word-wise range after cluster-end snapping.
 ///
-/// If selection is non-empty, deletes the selection.
-/// Otherwise, deletes from cursor position to end of word.
+/// A nonempty selection is removed directly and both cursor and selection collapse at its
+/// start. Otherwise the existing scanner uses alphanumeric/underscore and internal-apostrophe
+/// rules, including a leading separator run and its following word, then snaps the end through
+/// current cluster ends. These rules differ from [`find_word_at`]'s selection tokenizer.
+///
+/// With an empty selection, a caret at or beyond `text.len()` or a non-forward range is unchanged.
+/// Applied forward ranges preserve cursor byte position and affinity, clear `preferred_x` and
+/// collapse the selection there. Supply matching current text, valid UTF-8 positions and
+/// byte-ordered boundaries; the caller rebuilds boundaries after changes before navigation
+/// or hit-testing. This helper does not validate UTF-8 positions or boundary-map correspondence.
+///
+/// # Panics
+/// Text slicing and String range operations can panic on incoherent UTF-8 byte positions.
 pub fn apply_delete_word_forward(text: &mut String, selection: &mut Selection, cursor: &mut TextCursor, boundaries: &[ClusterBoundary]) {
-    // If selection is non-empty, delete it
     if !selection.is_empty() {
         let start = selection.start();
         let end = selection.end();
@@ -1102,18 +1106,15 @@ pub fn apply_delete_word_forward(text: &mut String, selection: &mut Selection, c
         cursor.preferred_x = None;
         selection.anchor = start;
         selection.head = start;
+
         return;
     }
 
-    // Selection is empty - word-wise delete forward
     if cursor.pos >= text.len() {
         return;
     }
 
-    // Scan to find word end
     let logical_end = scan_word_end(text, cursor.pos);
-
-    // Snap to cluster boundaries
     let start = cursor.pos;
     let end = snap_to_cluster_end(boundaries, logical_end);
 
@@ -1121,10 +1122,8 @@ pub fn apply_delete_word_forward(text: &mut String, selection: &mut Selection, c
         return;
     }
 
-    // Delete the range
     text.replace_range(start..end, "");
 
-    // cursor.pos stays the same
     cursor.preferred_x = None;
     selection.anchor = cursor.pos;
     selection.head = cursor.pos;
