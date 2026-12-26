@@ -8,6 +8,8 @@ governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-007
   - SPEC-HAL-031
+  - SPEC-HAL-161
+  - SPEC-HAL-162
   - SPEC-HAL-188
   - SPEC-HAL-263B
   - SPEC-HAL-354
@@ -23,13 +25,129 @@ governing-specs:
 
 # Data and Update Patterns
 
-How external data becomes pixels without owning the frame. Revision
-`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`; two-axis tags per SPEC-HAL-309
-§7. The governing chain is SPEC-HAL-354's authority decision: "Data
+The numbered reference uses revision
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`. The exercises identify their
+own source revisions. The governing chain is SPEC-HAL-354's authority decision: "Data
 producers own data publication. Halcyon exclusively owns when a frame is
 admitted and which layout, scene, and renderer work that frame performs"
 (INV-354-AUTH-1) [authority: binding — SPEC-HAL-354:54-55]. No async
 mutation of UI state, ever [authority: binding — SPEC-HAL-002 §3.3].
+
+## Do I need a message enum or a signal for every change?
+
+No. Start by asking what would be lost if the next value replaced the
+previous one. Two increments need two deliveries. Two temperatures
+sampled before the next layout may need only the latest reading. A Save
+command needs the latest editor contents **and** the fact that Save ran.
+
+Use the native `0.292.0-beta` checkout at
+`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
+
+Run each program from the checkout root and close its window before
+starting the next one.
+
+~~~sh
+cargo run --locked --example hello_world
+cargo run --locked --example signals
+~~~
+
+In [Hello World](../../examples/hello_world.rs#L58-L110), the button knows
+how to enqueue `()`. Its receiver already identifies the operation.
+Only the screen needs to know which label to update. An enum becomes
+useful when **several** operations must retain their relative order.
+Try [Add1 followed by Double](local-commands.md#2-try-add1-double-and-reset-in-different-orders).
+That enum can be local to one component.
+
+In [Signals](../../examples/signals.rs), press Up, Up, Down. Expect the
+count to end at 1, the parity at Odd and the bar at 1/20. Find the
+three places where the work happens.
+
+1. [The screen](../../examples/signals.rs#L141-L154) computes **three**
+   strings from one count and calls `set` on three separate handles.
+   It creates those handles in `on_enter`. The store never derives
+   evenness from the counter on its own.
+2. [The custom label](../../examples/signals.rs#L77-L96) calls
+   `cx.watch(self.signal)` during layout. It caches the returned string,
+   measures it and later paints that same string. An ordinary
+   `SignalStore::get` only clones the current value. It records no dependency.
+3. [The store](../../src/model/signal_store.rs#L113-L186) compares
+   values. A change queues its subscribers' node IDs. The
+   [native frame loop](../../src/core/app/run.rs#L2385-L2390) drains
+   them and marks layout dirty. The store itself never wakes a window
+   or executes a computation in response to a read.
+
+**Try a change.** In `SignalsDemoScreen::handle_input` change only
+the Up branch from `model.count += 1` to `model.count += 2`. Start at
+zero and press Up once. Count and bar should show 2. Parity is still
+Even. Its string was computed and compared, yet that equal write added
+no dirty node. A parent layout or another change can still visit the
+label. This distinction matters when the expensive part is formatting
+or scanning a dataset before the setter runs.
+
+### Is an equal write free?
+
+Start with a [progress bar](../../src/core/widget_tree/typed_access.rs) at
+`0.75`. Apply the first two writes in order. Then replace the bar in
+the same tree and try the old handle once more.
+
+| Requested | Effective value | Result of this write |
+| ---: | ---: | --- |
+| 1.25 | 1.0 | `Ok(true)` and paint invalidation |
+| 2.0 | 1.0 | `Ok(false)` with no additional invalidation |
+| 1.0 after the bar has been replaced | No write through the old handle | `Err(WidgetAccessError::RetiredMount)` |
+
+The bar clamps before comparison. The tree validates access before
+either operation. In particular, two inputs outside the range can be
+equivalent, while a stale handle cannot be made valid by supplying
+the same number. Reject invalid readings in the application if needed.
+A floating-point NaN compares unequal even to itself.
+
+Now inspect the [task summary](../../examples/todo/screens/home.rs#L212-L235).
+Before the footer can compare its labels, the [planner](../../examples/todo/model/mod.rs#L360-L373)
+has already counted tasks and matches. An equal property write saves
+downstream work. It cannot recover time spent scanning the collection.
+
+If that scan matters, cache the result beside the inputs that determine
+it. A selection alone can change the footer while leaving both
+counts intact. A filter can change the matching count without changing
+the total. A different day can change the overdue count with no task
+edit. Distinguish “which inputs produced this number?” from “which
+mount received the complete projection?”. For the latter, record the
+revision only [after all required writes succeed](#extract-a-reusable-readout).
+Invalidate that record when replacing the view. A single flag set
+before either operation can suppress a necessary retry.
+
+~~~sh
+cargo test --locked --lib hal407_progress_projection_
+cargo test --locked --test typed_widget_access_tests
+~~~
+
+The first command checks clamping and paint. The second includes
+independent readouts and progress bars, same-type replacement and
+retirement. The two counter examples compiled, including the edited
+Up branch in a separate consumer. The keyboard walkthrough is manual.
+
+### Choose the smallest connection that preserves the information
+
+| What crosses the boundary | Use | Watch for |
+| --- | --- | --- |
+| A known label or fill fraction | [A typed handle and a checked setter](#follow-one-write) | Capture a new handle when its mount changes. |
+| Ordered user operations | [Local commands](local-commands.md) | Check delivery separately from the business outcome. |
+| Editable values and a button | [Form values](#current-source-receive-owned-form-values) | Consume the field values before the dependent action. |
+| A custom widget measuring a shared value | [`LayoutContext::watch`](../../src/core/widget/mod.rs#L230-L247) | Keep a `SignalHandle` with its creating store. Its numeric ID and type alone cannot detect another store with the same slot. |
+| A worker's reply | [Owned results and a wake](background-jobs.md) | Scope, request identity and cancellation still belong to the application. |
+| A cross-window notification | [Window communication](multi-window-editors.md) | `Screen::handle_signal` receives a routed envelope. It is separate from watching a value. |
+| Many changing rows | [A virtualized view](tabular-and-hierarchical-views.md#what-if-one-cell-changes-in-a-hundred-thousand-rows) | Determine whether membership or ordering changed. |
+
+The signal example also uses a `FormBinder` for the buttons. The keyboard
+path above isolates the read and invalidation mechanism. A subscription
+cannot replace an ordered command log. The store may queue the same node
+more than once and supplies no meaningful delivery order for those IDs.
+
+Run `cargo test --locked --lib signal_store::tests` to check equality,
+multiple subscribers and removal. This is implemented behavior.
+[HAL-031](../specs/SPEC-HAL-031-Reactive-Signals.md) is a draft.
+The later numbered reference in this chapter retains its earlier pin.
 
 ## Current source: native asynchronous analysis
 

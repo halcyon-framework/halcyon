@@ -10,10 +10,151 @@ governing-specs:
   - SPEC-HAL-027
   - SPEC-HAL-028
   - SPEC-HAL-030
+  - SPEC-HAL-040
+  - SPEC-HAL-263A
+  - SPEC-HAL-266A
+  - SPEC-HAL-295A
   - SPEC-HAL-354
+  - SPEC-HAL-355
+  - SPEC-HAL-357
 ---
 
 # Rendering and Compositor
+
+## Am I putting a 3D world inside a UI or a UI inside a world?
+
+Open the [Showcase](../../examples/showcase/main.rs) and select
+**Viewport 3D**. Resize the window and switch **Orthographic** on and
+off. The controls keep their normal layout. The projection of the
+objects changes inside the viewport.
+
+~~~sh
+cargo run --locked --example showcase
+~~~
+
+Use the native `0.292.0-beta` checkout at
+`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
+
+The checkout pins [wgpu 31.0.1](../../Cargo.toml). The numbered
+reference further down describes an earlier renderer.
+
+Two different ordering decisions are visible in this example. Inside
+the viewport, a 3D renderer can use depth to determine which object's
+surface is closer at each sample. Outside it, the UI composes the
+resulting image with labels, other images and controls using UI order
+and clips. A label beside the image does not need world coordinates.
+Drawing two complete viewport images in a stack also cannot make their
+geometry intersect correctly. For that, use [one shared depth field](shared-depth-viewport.md).
+
+### Read a GPU trace in terms of one triangle
+
+For a small program you can build and modify in a separate project,
+[draw and sample a triangle](custom-render-pass.md). To follow the
+same handoff inside the framework, continue here.
+
+Open [the custom shader test](../../src/tests/custom_render_pass.rs#L802-L924).
+It creates a 32 × 32 offscreen target, draws in red and checks the
+front image. This is a framework test with a headless setup, useful
+for following the GPU calls. For a complete application, use the
+[spatial domains example](../../examples/spatial_domains_3d.rs).
+
+| Object | Question it answers | In this draw |
+| --- | --- | --- |
+| Adapter | Which graphics implementation can I use? | Renderer startup selects an adapter suitable for its target. |
+| Device | Where do I create compatible resources? | It creates the shader module, pipeline, textures and encoder. |
+| Buffer | What sequence of bytes will a command or shader read or write? | This vertex shader derives positions from the vertex index, so the triangle needs no uploaded vertex buffer. Readback uses a buffer. |
+| Texture and view | Where can the draw store pixels, and how is that storage interpreted? | A view of the back texture is the color attachment. The pipeline matches its format. |
+| Pipeline | How should the GPU turn a draw into samples? | The vertex stage produces positions. Rasterization covers the triangle. The fragment stage outputs opaque red. |
+| Command encoder | Which work is being recorded? | Select the pipeline and record `draw(0..3, 0..1)` for three vertices and one instance. |
+| Queue | Where does finished work go for execution? | The producer submits the recorded commands on its device's queue. |
+
+A vertex buffer and a uniform buffer are both buffers. Their usage
+and layout tell the GPU how to interpret the bytes. A texture has
+dimensions, a format and potentially several levels, layers or samples.
+A texture view describes access to that storage. Taking another view
+does not copy all the pixels. A CPU-side byte vector, a GPU buffer and
+a texture can contain representations of the same image at different
+stages of a transfer.
+
+In a larger scene, keep a mesh in buffers across frames. When the
+camera changes, update its parameters and reuse the mesh. The GPU
+can process independent vertices and fragments in parallel. Reading
+the finished image back to the CPU before using it again on the GPU
+would introduce a copy and a completion dependency. The test needs to
+inspect a pixel. Ordinary composition can sample the published texture
+directly.
+
+### Can an existing renderer draw here?
+
+Check its interface before trying to embed it. Can it record into
+a supplied encoder and color view? Can it use the same device, the
+actual target format and the right sample count? Can it leave the
+window's presentation to Halcyon?
+
+The [offscreen producer](../../src/renderer/custom_render_pass.rs#L281-L321)
+is called `CustomRenderPass`. A `wgpu::RenderPass` is the shorter-lived
+recording operation you open on an encoder. The producer owns two
+textures and their registration lifecycle. Your implementation can
+record its own compatible pass into the back texture.
+
+1. Opt into [per-target preparation](../../src/renderer/custom_render_prepare.rs#L33-L81).
+   Work from the final rectangle, visible coverage, scale and target.
+   A fully clipped target can be inactive. Paint is too late to choose
+   the target's resources.
+2. Use [`begin_frame` and `encoder_and_view`](shared-depth-viewport.md#where-does-a-custom-renderer-fit).
+   The texture's actual format matters. A writer must respect a
+   `ContentPinned` refusal. Keep any required depth and multisample
+   attachments consistent with this target.
+3. End recording, submit and swap. A successfully published front must
+   sample as premultiplied linear RGBA. For half-transparent linear red
+   that means a sampled value of `(0.5, 0, 0, 0.5)`. Avoid multiplying
+   by alpha twice. The engine resolves the presentation binding for
+   this target's image.
+4. Follow the producer's resize and destruction path. A stale
+   registration can otherwise refer to the wrong generation. Preserve
+   any usable previous output only as allowed by the participant's
+   failure policy.
+
+The framework test drives registration and compilation directly because it owns
+the headless renderer. A widget participates through
+[its admission and preparation hooks](../../examples/spatial_domains_3d.rs#L164-L209).
+A renderer that requires ownership of the window swapchain cannot be
+dropped into that hook unchanged.
+
+### Do two viewports use two GPUs?
+
+The [window startup path](../../src/renderer/wgpu_renderer.rs#L1698-L1740)
+requests an adapter and a device/queue pair. A cloned
+[`GpuResources`](../../src/renderer/wgpu_renderer.rs#L778-L798)
+shares that device and queue. Several offscreen targets can use them.
+A second target ID, a second window or a cloned bundle does not select
+another physical GPU. Even if separate adapters are available to a
+host, resources created on a different device do not become usable
+by this queue. This integration provides no automatic work distribution
+or cross-device image transfer.
+
+### Verify what the test actually proves
+
+~~~sh
+cargo test --locked --lib custom_render_pass_accepts_custom_wgsl_pipeline
+cargo test --locked --lib custom_render_pass_image_batches_with_clip_z_order_and_surrounding_primitives
+cargo test --locked --lib zero_and_fully_clipped_participants_are_inactive_without_allocation
+~~~
+
+Follow the first test past `submit_and_swap`. It checks the swap,
+reads a front pixel in the correct RGBA or BGRA channel order and
+compiles an image scene. The second exercises its UI neighbors. The
+third isolates target admission. The shader fixture returns early
+if no headless renderer is available. To verify the draw on a new
+machine, confirm execution reaches the pixel checks. A successful
+test exit alone cannot establish that.
+
+The implemented preparation and offscreen boundaries are governed by
+HAL-266A and HAL-295A. The triangle and memory advice are examples.
+Continue with [input over a viewport](input-events-focus-and-actions.md#who-gets-a-click-over-a-3d-viewport)
+or [measuring a frame](diagnosing-a-frame.md).
+
+## Earlier renderer reference
 
 Scene-to-GPU path at revision `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`.
 Two-axis claim tags per SPEC-HAL-309 §7. Frame admission and scene

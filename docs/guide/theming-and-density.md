@@ -9,9 +9,11 @@ governing-specs:
   - SPEC-HAL-012
   - SPEC-HAL-018
   - SPEC-HAL-309
+  - SPEC-HAL-405
   - SPEC-HAL-406
   - SPEC-HAL-408
   - SPEC-HAL-410
+  - SPEC-HAL-420
 ---
 
 # Theme and density
@@ -20,14 +22,107 @@ Choose an application theme with `Theme`, then pass it to
 `AppConfig::with_theme`. Start with a stock light or dark configuration;
 choose a density explicitly when the application's layout calls for one.
 
-This guide targets the source revision recorded in its metadata. Use the
-separate path-dependency application setup in
+The toolbar exercise has its own source pin. For the original theme
+program at the revision in the metadata, use the separate project in
 [Getting Started](getting-started.md#current-source-your-first-native-application)
-for the complete `Screen::mount` program below.
+with the indicated revision.
+
+## Why does a toolbar button look different?
+
+Use the native `0.292.0-beta` checkout at
+`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
+
+Run the [button appearance example](../../examples/button_appearance.rs).
+Look for the row containing **Add item**, **Refresh**, **Filters** and
+**Remove item**.
+
+~~~sh
+cargo run --locked --example button_appearance
+~~~
+
+All four are ordinary `Button` instances. `Toolbar` owns the band,
+boundaries and arrangement of its children. The author of each button
+chooses its appearance. This lets a primary command carry more visual
+weight than the surrounding controls without changing how it activates.
+
+### Where does SDF fit?
+
+A signed distance field (SDF) is one way of rendering the button's
+material. It does not define a separate interactive control. In the
+example, [the builder](../../examples/button_appearance.rs#L161-L173)
+first attaches an action. Its final expression is the following.
+
+~~~rust
+match tone {
+    Some(tone) => button.with_toolbar_chrome(tone).with_focus_cue_modality(FocusCueModality::KeyboardOnly),
+    None => button,
+}
+~~~
+
+**Add item** takes the `None` branch. It keeps the ordinary material
+policy. The example uses `Theme::default()`, so being the primary
+action does not by itself select `SdfV3`. **Refresh** takes the
+neutral quiet appearance. An enabled **Remove item** uses destructive
+ink even at rest. Its tone describes appearance. The application still
+decides when removal is legal.
+
+Try this in a copy of the example. In `main` replace
+`let theme = Theme::default();` with the following two lines before
+the screen is constructed.
+
+~~~rust
+let mut theme = Theme::default();
+theme.button_material_policy = halcyon::core::appearance::ButtonMaterialPolicy::SdfV3;
+~~~
+
+Rebuild and compare the ordinary buttons with Refresh. An ordinary
+button can now request the theme's SDF material, subject to resource
+and target admission. An installed toolbar appearance supplies its
+own paint values and suppresses material publication. The preference
+survives. `use_default_appearance` returns the button to ordinary
+selection. `with_inline_chrome` is a separate choice for tight inline
+controls. Toolbar chrome keeps ordinary button metrics and explicit
+padding. These appearances replace one another.
+
+### Test a mode, a press and a disabled command
+
+1. Hold the pointer down on **Filters**. Release inside, then move away.
+   The summary changes to `Filters: on`. Its accent perimeter remains.
+   A press is temporary. The filter mode belongs to the screen.
+2. Activate **Refresh**. The refresh count changes while the filter
+   mode stays on. Press Filters again to turn it off.
+3. Starting with three items, remove all three. At zero the screen
+   requests that Remove item be disabled. Add one item and check it
+   again. Try keyboard focus separately from pointer hover.
+4. Narrow the window. This example explicitly asks for
+   `ToolbarOverflow::Wrap`. No command silently turns into an overflow
+   menu item. Decide separately which commands your application exposes.
+
+The [initial selection](../../examples/button_appearance.rs#L245-L260)
+and [subsequent updates](../../examples/button_appearance.rs#L400-L422)
+supply the same `ProductSelectionFact` owner. The callback queues an
+action. `AppearanceDemo::update` changes the mode and projects it back.
+`set_toolbar_chrome` returns whether the **request** changed. Ordinary
+widget update resolves that request. It sends no click, requests no
+frame and supplies no evidence of presentation.
+
+Keyboard-only cues are an explicit choice in this builder. The
+[theme](../../src/core/theme.rs#L3621-L3694) keeps focus independent
+from destructive ink. A disabled control paints without a box. Disabling
+a selected button does not erase the mode. Reenable it to see the
+current selection again.
+
+Run `cargo test --locked --lib button_toolbar_chrome_` to check metrics,
+material replacement, selection, disablement, destructive tone and
+focus. The example built, and the SDF edit also passed a separate compile
+check. The desktop walkthrough is manual. The [HAL-405 toolbar amendment](../specs/SPEC-HAL-405-Toolbar-and-Tool-Groups.md#15-explicit-quiet-button-chrome-in-toolbars---2026-12-25)
+is binding. The example and tests exercise the implemented scope.
+The earlier theme guide below retains its original source revision.
 
 ## A complete application
 
-Replace that application's `src/main.rs` with this program:
+In the [separate application](getting-started.md#create-a-separate-cargo-application),
+replace `src/main.rs` with the following program.
 
 ```rust
 use halcyon::core::app::{App, AppConfig, Screen, ScreenFrameContext};

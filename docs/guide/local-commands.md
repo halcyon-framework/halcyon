@@ -204,6 +204,88 @@ transaction. An internal child handle does not grant that authority.
 Both forms use the same receiver and settlement loop. They return the same
 result and report and preserve the same ownership checks and budgets.
 
+## What if the reducer cannot finish?
+
+Suppose a warehouse operator presses **Reserve 12**. Only eight units
+remain. The application rejects the request and changes the visible
+status to “Only 8 available”. Did the command succeed?
+
+Three outcomes matter here. The application refused the reservation.
+The view accepted the new status. The receiver finished its work. All
+three statements can be true at the same time.
+
+Use the native `0.292.0-beta` checkout at
+`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
+
+Read [the call in Hello World](../../examples/hello_world.rs#L76-L105) aloud
+as “for each delivered click, change the counter, then make the label agree
+with the counter”. A recovery attempt can start at the second step.
+The word *reducer* here just names the function that applies one command
+to the state so far. `Counter::increment` takes `&mut Counter` and `()`.
+It returns `()`. It has no separate success channel.
+
+| Question | Where to look |
+| --- | --- |
+| Did the request enter this receiver? | The emission outcome. A queued command may still be waiting. |
+| Did the application accept the operation? | Your state or application result. The counter keeps its checked overflow in `failure`. |
+| Does the required widget state agree with that decision? | Your `LocalCommandProjection`. `Complete` includes a successful equal-value write. |
+| How far did this attempt get? | `Result<LocalCommandSettlement, LocalCommandSettleError>`. On `Ok` inspect `delivered`, `state` and `report`. |
+| Has the person seen the result? | None of these answers that. Layout, rendering and presentation are separate work. |
+
+### Predict the result before you run the test
+
+Assume one eligible command, no other work or delivery failures, and a
+live scope. Start at the maximum count. The first row describes one click in the
+[overflow case](../../src/tests/app/local_commands_tests.rs#L306-L338).
+The remaining rows describe what changing the callbacks would mean.
+
+| What the application does | Next call | What the caller can observe |
+| --- | --- | --- |
+| Keeps the count, records the limit and returns normally | Project the limit message | A successful write permits `Ok` with one delivery and state `Complete`. |
+| Returns early after changing only part of its state | Project that state | Same protocol. Halcyon cannot infer that the application left a field inconsistent. |
+| Updates state, then cannot write a required label | Projector returns `Refused` | One delivery and state `ProjectionRefused`. Recovery can redo the writes. |
+| Panics inside reduction | Control leaves the call | No normal projection or settlement result from this call. With panic abort the process terminates. |
+
+Follow the path that visits the projector twice for one delivered
+command. The dashed edge needs a later eligible recovery
+opportunity. It never goes back through the reducer.
+
+~~~mermaid
+flowchart TD
+    A["One delivery"] --> B["Apply the command"]
+    B -->|"Normal return"| C["Write current view state"]
+    B -->|"Panic"| D["No settlement returned"]
+    C -->|"Complete"| E["Finish this command"]
+    C -->|"Refused"| F["Blocked projection"]
+    F -.->|"ProjectOnly"| C
+~~~
+
+The [delivery loop and adapter](../../src/model/local_commands.rs#L821-L896)
+remove the command and charge delivery **before** calling your code.
+There is no transaction around it. Returning a domain error from a helper
+is useful only if the reducer handles it. An unwind supplies no rollback
+or automatic replay guarantee. Treat a panic as a program failure.
+
+For a local decision, validate the inputs and compute the proposed state
+before replacing the live values. For a remote operation, let the
+application issue a request once and keep its identity and pending state.
+Project “Reserving…” while it is outstanding. Later, accept a matching
+reply and show the outcome. A timeout may leave the outcome unknown.
+Resolve that through the application's protocol. Repainting a status
+must never issue a second reservation. See [late results](background-jobs.md).
+
+Use these checks to separate counter behavior from receiver recovery.
+
+~~~sh
+cargo test --locked --example hello_world
+cargo test --locked --lib hello_world_routes_real_clicks_retains_output_and_shows_checked_overflow
+cargo test --locked --lib settle_with_keeps_call_scoped_state_fifo_receipts_guards_and_projection_only_retry
+~~~
+
+The example checks plain Rust state. The routed test checks the actual
+label. The final test makes recovery observable without relying on a
+window or a second physical click.
+
 ## Failure, retry and bounded work
 
 Inspect the returned report even if the scope is blocked. `has_failures()`

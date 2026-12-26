@@ -13,11 +13,17 @@ governing-specs:
   - SPEC-HAL-018
   - SPEC-HAL-087
   - SPEC-HAL-154
+  - SPEC-HAL-189
   - SPEC-HAL-266A
   - SPEC-HAL-295
   - SPEC-HAL-295A
   - SPEC-HAL-309
   - SPEC-HAL-354
+  - SPEC-HAL-407
+  - SPEC-HAL-408
+  - SPEC-HAL-409
+  - SPEC-HAL-410
+  - SPEC-HAL-425F
   - SPEC-PM-000
   - SPEC-PM-001
   - SPEC-PM-027
@@ -37,6 +43,53 @@ undermine the coherence of the system.
 This document explains the reasons behind those choices. It is not a new
 specification, a claim of superiority over other frameworks, or a promise
 that every intended capability is already implemented.
+
+## Would this fit my application?
+
+Try a small design review before porting a screen. Imagine a user
+editing a note while prices change, rows move, and another panel
+receives a search result. Which parts should survive each change?
+
+- A price refresh should leave the caret where the user put it.
+  The editor holds interaction state for its current mount.
+- A sort can move an item while its identity and draft survive.
+  The provider knows the order. The selected row number alone
+  cannot identify the record.
+- A late result for the previous search must not replace the new
+  one. The application knows which search is current.
+- A chart can redraw inside the same rectangle without taking over
+  the window. It needs a drawing target, not its own event loop.
+
+The common requirement is continuity. An object can still be the same
+object when its position, values or pixels change. The reverse also
+matters. A different record can occupy exactly the same rectangle.
+
+### A practical way to evaluate the trade
+
+Use the native `0.292.0-beta` checkout at
+`b6945ecbf40837cd08723d8a7588f087657851c2`. Use default features unless an
+exercise names an additional feature.
+
+| Question to ask while prototyping | Experiment | Work the application still owns |
+| --- | --- | --- |
+| Can a changing value leave an editor alone? | [Change a retained property](data-and-update-patterns.md#is-an-equal-write-free) | Decide what changed and project it at the right opportunity. |
+| Can a row move without stealing the draft? | [Sort and filter tasks](tabular-and-hierarchical-views.md#follow-a-sort-and-an-edit) | Provide stable record IDs and distinguish filtering from deletion. |
+| Can data outlive the window? | [Deliver replies out of order](background-jobs.md#reproduce-the-race-without-racing-the-mouse) | Own cancellation, relevance and the business outcome. |
+| Can one area use custom graphics? | [Sample a triangle through the UI](custom-render-pass.md) | Supply compatible drawing commands, resources and input policy. |
+
+For a tiny static dialog these responsibilities may buy little.
+For a long-lived editor, naming the record, its current mount and
+its last accepted revision lets you explain a failure precisely.
+If the primary requirement is automatic dependency tracking of every
+read, try [the two counters](data-and-update-patterns.md#do-i-need-a-message-enum-or-a-signal-for-every-change)
+first. Ordinary reads do not install such tracking. If the main
+requirement is high update throughput, test the actual data volume,
+edit patterns and viewport with [separate measurements](diagnosing-a-frame.md).
+Retention alone implies no frame rate.
+
+These are evaluation criteria. The linked exercises describe the
+implemented mechanisms and their verification boundaries. The
+numbered rationale below keeps its original source scope.
 
 ## 1. Why another UI framework?
 

@@ -52,6 +52,29 @@ same revision. Run each target with the command in its walkthrough.
 | [async_analysis](../../examples/async_analysis.rs) | [Deliver replies in the wrong order](background-jobs.md#reproduce-the-race-without-racing-the-mouse) |
 | [spatial_domains_3d](../../examples/spatial_domains_3d.rs) | [Test a hit against the last committed frame](shared-depth-viewport.md#prove-the-timing-without-a-window) |
 
+### Compare two implementations
+
+Use the native checkout at `b6945ecbf40837cd08723d8a7588f087657851c2`
+(`0.292.0-beta`). These examples built on macOS arm64 with default
+features. Showcase also built with `render-audit` for the diagnostics
+exercise. Each link on the right explains what to look for.
+
+| Start here | Compare it with | Question to answer |
+| --- | --- | --- |
+| [hello_world](../../examples/hello_world.rs) | [signals](../../examples/signals.rs) | [Who knows that a label depends on a count?](data-and-update-patterns.md#do-i-need-a-message-enum-or-a-signal-for-every-change) |
+| [TODO footer](../../examples/todo/views/footer.rs) | [Showcase HF Data](../../examples/showcase/tab_live_data.rs) | [Which writes can skip layout?](data-and-update-patterns.md#is-an-equal-write-free) |
+| [Showcase HF Data](../../examples/showcase/tab_live_data.rs) | [timeline_bound](../../examples/timeline_bound.rs) | [Which view owns the rows?](tabular-and-hierarchical-views.md#can-two-views-scroll-together-without-sharing-widgets) |
+| [button_appearance](../../examples/button_appearance.rs) | [records_workspace](../../examples/records_workspace.rs#L601-L658) | [When does a toolbar button keep its SDF preference?](theming-and-density.md#where-does-sdf-fit) |
+| [text_quality_test](../../examples/text_quality_test.rs) | [icon_gallery](../../examples/icon_gallery.rs) | [What gets rasterized and what stays a path?](text-and-typography.md#would-a-single-channel-mask-help-svg-icons) |
+| [spatial_viewport](../../examples/spatial_viewport.rs) | [Showcase Viewport 3D](../../examples/showcase/tab_viewport_3d.rs) | [Which event starts a drag?](input-events-focus-and-actions.md#who-gets-a-click-over-a-3d-viewport) |
+| [spatial_domains_3d](../../examples/spatial_domains_3d.rs) | [Showcase with cadence counters](diagnosing-a-frame.md) | [Did changing the camera require new object data?](shared-depth-viewport.md#diagnose-the-expensive-and-the-misleading-cases) |
+
+The icon gallery is a subset at this revision. Its geometry test
+passes, but its completeness test still assumes 20 registered icons
+where the registry has 24. For a separate, headless application
+test, [create the triangle project](custom-render-pass.md). It uses
+`test-harness` and lives outside the example targets.
+
 ## Beginner entry points at 2026-11-25
 
 The Halcyon `0.270.3-beta` source tree exposes **109 Cargo examples**. The 2026-11-24 inventory recorded 119 targets before ten older examples were retired. The three introductory examples below were added after the July 2026 inventory. Their source paths and Cargo target discovery were checked, and all three linked in the focused native build.

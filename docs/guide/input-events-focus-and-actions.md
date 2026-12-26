@@ -8,8 +8,13 @@ governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-009
   - SPEC-HAL-020
+  - SPEC-HAL-024
   - SPEC-HAL-033
   - SPEC-HAL-176
+  - SPEC-HAL-266A
+  - SPEC-HAL-355
+  - SPEC-HAL-356
+  - SPEC-HAL-357
 ---
 
 # Input, Events, Focus, and Actions
@@ -23,6 +28,81 @@ Sections 1–5 and 7–8 retain that historical revision. Section 6 covers the
 semantic Action System source update based on
 `fe0808a0c692c8af21067ecb6a699da186126854`. Section 9 is a separately pinned
 native-contact continuation.
+
+## Who gets a click over a 3D viewport?
+
+Use the native `0.292.0-beta` checkout at
+`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
+
+Run `cargo run --locked --example showcase` and choose **Viewport 3D**.
+Keep **Fly camera** enabled. Under **Fly LMB target (local +Z)** choose
+**Closed volume cube**. Drag with the primary button inside the
+viewport, release, choose **Far unlit quad** and repeat.
+
+The important observation is *which* figure rotates. This tool
+manipulates the **selected target**. It does not choose the triangle
+under the pointer on every move. Another tool could use the very same
+image for picking.
+
+### Separate routing from picking
+
+1. **Find the UI recipient.** For a fresh press without capture,
+   screen handling, modal coverage and the ordinary widget route
+   determine which eligible target sees the event. An interactive
+   control above the image can consume it. A drawn decoration alone
+   supplies no input handler. Check the [event router](../../src/core/event_router.rs)
+   before debugging the projection matrix.
+2. **Choose the gesture.** The bare [`Viewport3D`](../../src/three_d/viewport.rs#L4470-L4480)
+   reports `hit_testable() == false`. The [Showcase wrapper](../../examples/showcase/tab_viewport_3d.rs#L1107-L1141)
+   accepts hits, focus, capture and scroll. It delegates layout and
+   paint to the viewport and handles [target-phase input](../../examples/showcase/tab_viewport_3d.rs#L940-L1055).
+   A navigation button can begin a camera operation. A primary press
+   in Fly mode can begin a transform of the chosen figure.
+3. **Keep the gesture coherent.** On successful start the wrapper
+   requests pointer capture. Moves use local coordinates. Matching
+   release ends the operation and releases capture. Blur and capture
+   loss cancel the interaction. Crossing the viewport edge during a
+   captured drag is different from starting a fresh press there.
+4. **Query the world only when the tool needs it.** For example,
+   perspective wheel zoom can anchor at a point under the cursor.
+   The [wheel handler](../../examples/showcase/tab_viewport_3d.rs#L648-L678)
+   checks the prepared target, committed view and matching model.
+   It derives a ray and searches the declared triangles. Without a
+   suitable anchor the demo can still apply unanchored zoom.
+
+### Find a clipping error by hand
+
+Use a logical rectangle with origin `(100, 50)` and size `400 × 300`.
+Only its left half is visible. A pointer at `(250, 125)` passes the
+visibility check. Subtract the origin and divide by the **full**
+width and height. The normalized coordinates are `(0.375, 0.25)`.
+Dividing by the clipped width would give `0.75` for X and point the
+ray in a different direction. A fresh query at `(350, 125)` is outside
+the visible half even though it lies inside the full rectangle.
+
+The wrapper uses the global position for this calculation. Its drag
+path already has a local position. Subtracting the origin twice is
+an easy way to make picking work only at the top left of a window.
+A logical ratio also needs no second display-scale multiplication.
+
+### Check the failure path
+
+~~~sh
+cargo test --locked --features render-audit --example showcase tab_viewport_3d::tests
+~~~
+
+Look for `routed_figure_selector_click_binds_and_targets_the_named_fly_transform`
+and `showcase_unavailable_presentation_cancels_wheel_and_anchor_before_any_later_sample`.
+The first drives the selector and checks the affected transform.
+The second prevents an old anchor from leaking into a later sample.
+The audit feature also exercises the diagnostic labels described in
+[Diagnosing a frame](diagnosing-a-frame.md).
+
+This gesture policy belongs to the example. For a tool that actually
+selects a shape under the pointer, follow the
+[committed-frame query](shared-depth-viewport.md#query-the-frame-that-actually-prepared)
+and its tests for failed preparation and resize. The numbered
+reference below keeps its own earlier scope.
 
 ## 1. The Input Path, End to End
 

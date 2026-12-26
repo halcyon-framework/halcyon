@@ -7,11 +7,15 @@ verified-at: 2026-12-05
 governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-018
+  - SPEC-HAL-029
+  - SPEC-HAL-047
   - SPEC-HAL-048
   - SPEC-HAL-049
   - SPEC-HAL-051
+  - SPEC-HAL-065
   - SPEC-HAL-066
   - SPEC-HAL-085A
+  - SPEC-HAL-265
   - SPEC-HAL-309
   - SPEC-HAL-354
   - SPEC-HAL-360
@@ -27,7 +31,8 @@ the application's text engine and admitted fonts. An ordinary application
 does not need to construct a rasterizer, manage the glyph atlas, or obtain
 the renderer to display text.
 
-This guide describes the exact source revision recorded in its metadata.
+The startup and typography examples use the revision in the metadata.
+The pixel and icon exercises below have their own source pin.
 The typed startup-error entry below is an unreleased source addition; the
 published `0.274.0-beta` package does not provide it. The complete program
 below requires
@@ -121,7 +126,7 @@ or short window can clip content. It does not provide scrolling or a minimum
 window-size policy.
 
 For mutable text, follow the retained handle and update flow in
-[Getting Started](getting-started.md#mount-settle-update). A typography
+[Getting Started](getting-started.md#mount-and-settle). A typography
 change can affect layout, not just color.
 
 ## Choose and change typography
@@ -402,6 +407,112 @@ not apply a different edge opacity to each color channel.
 [glyph atlas](../../src/renderer/glyph_atlas.rs), and
 [HAL-360](../specs/SPEC-HAL-360-Complete-Text-Realization.md), especially its
 adopted missing-cluster containment section.
+
+## Where do the pixels of a letter come from?
+
+Use the native `0.292.0-beta` checkout at
+`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
+
+Run `cargo run --locked --example text_quality_test`. The
+[sample](../../examples/text_quality_test.rs#L35-L66) repeats a
+sentence at sizes 6 through 55. Pick one vertical stem of a letter,
+one diagonal and a pair of adjacent letters. A change to a stem's
+edge and a change to the distance between two letters have different
+causes.
+
+**Shaping** chooses the glyphs and where to place them. Halcyon's
+[shaper](../../src/core/text_shaper.rs) uses rustybuzz. **Rasterization**
+turns a positioned glyph from a particular font into coverage samples.
+A glyph ID is meaningful only with the face that supplied it. The
+[renderer setup](../../src/renderer/wgpu_renderer.rs#L1931-L1953)
+connects these steps using the admitted font data.
+
+### Is native text a library or a Halcyon implementation?
+
+Both parts have a job. Halcyon implements the
+[backend interface](../../src/platform/native_font_backend.rs) and
+adapters. The adapters use existing libraries to obtain glyph bitmaps.
+
+| Build target | Raster path in this source |
+| --- | --- |
+| macOS and iOS | [CoreText and Core Graphics](../../src/platform/native_font_backend_coretext.rs) via Rust bindings. The drawing context for the mask is grayscale. |
+| Windows | [DirectWrite](../../src/platform/native_font_backend_directwrite.rs#L244-L269) via `dwrote`. This adapter extracts coverage from the returned mask. |
+| Other supported Unix builds | [FreeType](../../src/platform/native_font_backend_freetype.rs) using the Rust bindings and gray bitmap mode. |
+| wasm32 | The [Glyphon compatibility backend](../../src/platform/native_font_backend_glyphon.rs) uses `cosmic_text::SwashCache` for rasterization. |
+
+Changing the backend can change edge coverage. A wrong glyph or
+incorrect line break calls for checking the face, shaping and available
+width first. Keep the same string, face, size and output scale when
+comparing two renderings.
+
+### Does subpixel positioning mean colored edges?
+
+A stem can begin at a fractional X coordinate. The
+[atlas key](../../src/renderer/glyph_atlas.rs#L39-L84) can distinguish
+horizontal positions. This is separate from applying different coverage
+to the red, green and blue components of a display pixel.
+
+Read the last few lines of the [macOS shader](../../src/renderer/shaders/text_macos.wgsl)
+and the [other text shader](../../src/renderer/shaders/text.wgsl).
+For ordinary glyphs both sample **one** coverage channel, apply a gamma
+adjustment and multiply the ink by the resulting alpha. The
+[atlas](../../src/renderer/glyph_atlas.rs#L431-L448) stores grayscale
+coverage in equal RGB channels of an `Rgba8Unorm` texture. Four bytes
+of storage per texel do not imply LCD subpixel antialiasing.
+
+A useful check is to render neutral ink over an opaque neutral
+background and inspect a lossless capture at its original pixel size.
+Magnify with nearest-neighbor sampling. One scalar applied to equal
+color components keeps those components equal. If the channels already
+differ in that capture, inspect the actual ink, background, blending
+and later processing. If the difference appears only after rescaling
+or on one display, preserve the original capture for comparison.
+Changing RGB to BGR cannot correct a layout or spacing error.
+
+### Would a single-channel mask help SVG icons?
+
+First find the texture you intend to shrink. Run
+`cargo run --locked --example icon_gallery` and follow a symbol from
+[its definition](../../src/core/icons/mod.rs) through
+[gallery paint](../../examples/icon_gallery.rs#L137-L149) to
+[`push_icon`](../../src/core/scene/mod.rs#L2473-L2485). The scene
+builder snaps the origin, transforms the path for each layer, resolves
+its color and emits a path with its fill rule. This route never looks
+up the symbol in the glyph atlas.
+
+For your own geometry, [`icon_from_svg`](../../src/core/svg_import.rs#L10-L32)
+takes **path data** from an SVG `d` attribute. Supply the viewbox size
+and identity explicitly. `icon_from_svg_layers` accepts several paths
+with layer roles. Passing an entire SVG document, stylesheet or
+`currentColor` expression as path data is outside that API. The paint
+call supplies the base color.
+
+For comparison, a hypothetical one-channel 16 × 16 mask needs 256 bytes
+of texel payload. An RGBA8 copy needs 1,024. To reuse that mask in a
+different color, supply the color when sampling. To recolor independent
+layers you also need to preserve their separate coverage. These numbers
+describe a possible raster cache. They are **not a saving measured on
+Halcyon's vector icons**.
+
+~~~sh
+cargo test --locked --lib tests::svg_import::
+cargo test --locked --lib tests::icon_scene_integration::
+cargo test --locked --lib glyph_atlas::tests
+~~~
+
+The import tests cover valid and invalid paths. Scene tests check the
+emitted geometry and missing-ID behavior. Atlas tests cover keying and
+packing. At this pin the gallery draws 20 icons at three sizes. The
+[registry](../../src/core/icons/mod.rs#L332-L361) contains 24. The
+gallery's own completeness test still expects 20 and fails. Use the
+registry for the full list.
+
+These paths were checked in source. The examples built on macOS arm64.
+Other platform rows describe the selected code, without cross-platform
+visual verification. The implemented icon route is described by the
+[HAL-265 proposal](../specs/SPEC-HAL-265-Iconography-System-and-Vector-Symbol-Architecture.md).
+For texture capacity and the CPU mirror, see
+[estimating memory](diagnosing-a-frame.md#how-much-memory-does-the-atlas-use).
 
 ## Advanced: foreground effects on source ranges
 

@@ -12,10 +12,99 @@ governing-specs:
   - SPEC-HAL-030
   - SPEC-HAL-042
   - SPEC-HAL-043
+  - SPEC-HAL-083
   - SPEC-HAL-354
+  - SPEC-HAL-407
+  - SPEC-HAL-408
+  - SPEC-HAL-410
+  - SPEC-HAL-425F
 ---
 
 # Runtime and Frame Lifecycle
+
+## What survives a click?
+
+Use the native `0.292.0-beta` checkout at
+`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
+
+Open [Hello World](../../examples/hello_world.rs#L58-L110). Run
+`cargo run --locked --example hello_world` and click three times. If
+using a debugger, break on the assignment to `self.status`, the call
+to `increment` and the label write. During this ordinary sequence expect
+one mount, three increments and three writes. Now imagine constructing
+a fresh label at each write. Which identity would the screen hold?
+
+| What you encounter | Lifetime and purpose |
+| --- | --- |
+| `widget(Label::new(...)).capture()` | A construction recipe. Executing it installs the label and returns a typed handle. You do not retain the recipe for each click. |
+| The mounted `Label` | A concrete widget owned by the tree. It can keep text and interaction state across frames. |
+| `self.status` | An optional handle held by this screen. It identifies that installation, including its type. It keeps no widget borrowed or alive. |
+| `self.counter` | The state this example chooses to keep with the screen. The text can be derived again from it. |
+| The label's drawn text | Output produced for the scene. The renderer can replace it while the same widget stays mounted. |
+
+If you are looking for an *Element* type, first ask which of those
+jobs you need. A recipe describes how to construct this part of the UI.
+A mounted widget supplies behavior. A handle lets the view address it
+later. There is no second application-authored element tree to submit
+on every click.
+
+### Which hook should run now?
+
+The [current Screen trait](../../src/core/app/screen.rs#L132-L275)
+separates three decisions. The following trace covers the active base
+screen. It omits navigation and modal processing.
+
+1. **Do I need structure?** `Screen::mount` installs one root. The
+   default hook supports older `build` implementations. The default
+   `take_rebuild_flag` returns `true`. Hello World overrides it to
+   return `false` because its own structure is constant. The runtime
+   still performs initial construction and can require a fresh mount.
+2. **Does later input need the result now?** Use `flush_pending_actions`
+   to consume editor values and settle pending actions. A second input
+   in the same frame can require another such checkpoint. If Clear is
+   followed by typing “b”, the editor must already be empty when “b”
+   arrives. Waiting for the next screen update would lose that ordering.
+3. **What else should the retained view show?** `Screen::update` can
+   project nonstructural changes on the retained traversal, even when
+   construction was skipped. It runs after the entry's construction
+   decision. Hello World needs no extra work here. A
+   [screen with changing row geometry](../../examples/timeline_bound.rs#L38-L49)
+   does.
+
+These are opportunities, not a loop to run yourself. A flush can have
+nothing to drain. Two flushes do not imply two updates or two visible
+frames. The [native frame path](../../src/core/app/run.rs) owns timing.
+
+### Where does diffing happen?
+
+In the counter, the application writes to the label it already has.
+An equal write adds no dirty work. Changed text can change measured
+width, so the setter invalidates layout. Paint can then contribute new
+output. If a scene is available, the [scene cache comparison](../../src/core/app/run.rs#L2938-L2954)
+uses scene keys to distinguish inserts, removals and updates. Those
+counts describe rendering work. They cannot tell you how many times a
+button fired or how many widget instances were replaced.
+
+Compare two experiments from the checkout root.
+
+~~~sh
+cargo test --locked --lib hello_world_routes_real_clicks_retains_output_and_shows_checked_overflow
+cargo test --locked --test typed_widget_access_tests hal407_true_same_type_replacement_and_reused_slot_never_revive_old_handles
+~~~
+
+The first resolves the same label identity before and after three
+clicks. The second replaces a widget with the same type and checks that
+the old handle fails. A rebuild can remove an entire old root before
+mounting its replacement, as [AppRoot](../../src/core/app/app_root.rs#L425-L498)
+does here. Capture the new handles then. For a changing child inside a
+stable view, use the [editor replacement example](application-structure.md#replace-an-editor-without-losing-the-one-that-is-open).
+
+The examples and tests cover the implemented scope of HAL-407, 408,
+410 and 425F. The earlier reference below predates the new mount hook
+and multiple action checkpoints. In particular its “once per frame”
+description of `flush_pending_actions` does not apply to this checkout.
+
+## Earlier frame reference
 
 This document traces the live production frame path — `App::run`'s event-loop
 closure in `src/core/app.rs` — at revision

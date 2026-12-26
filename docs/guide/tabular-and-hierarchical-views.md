@@ -11,7 +11,13 @@ governing-specs:
   - SPEC-HAL-189
   - SPEC-HAL-259
   - SPEC-HAL-262
+  - SPEC-HAL-335
+  - SPEC-HAL-336
+  - SPEC-HAL-337
   - SPEC-HAL-353
+  - SPEC-HAL-354
+  - SPEC-HAL-382
+  - SPEC-HAL-407
   - SPEC-HAL-408
 ---
 
@@ -181,6 +187,107 @@ The files and IDs are example choices (authority **none**, implementation
 
 Continue with [an editor that survives switching documents](document-workspace.md)
 or [results that arrive out of order](background-jobs.md).
+
+## What if one cell changes in a hundred thousand rows?
+
+Use the native `0.292.0-beta` checkout at
+`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
+
+A supplier changes a note on order 81,421. That row is outside the
+viewport. Should you find its widget and write the new text? Start by
+updating the source. There might be no such widget. Conversely, an
+editor can still be resident outside the visible window. The row ID
+survives both cases.
+
+### Choose the work by what changed
+
+| Change | Question for the source | Consequence for the view |
+| --- | --- | --- |
+| A note gets new text | Is it only a displayed value, with unchanged size, order, filter and editability? | Report the affected value. Refresh realized cells and invalidate affected paint. Future realizations read the new value. |
+| A priority changes on a sorted list | Did the order change, even if the row was offscreen? | Publish the confirmed order and revision. The row may enter the visible window. Locate selection by ID. |
+| A status changes while filtering | Is a record hidden, or did it cease to exist? | Reconcile membership. Removing a record can end an editor's lifetime. Hiding it need not destroy a draft. |
+| A wrapped note takes an extra line | Does a row need a new height? | Recompute affected geometry before relying on subsequent positions or hit targets. A paint-only update cannot move the next row. |
+
+These cases can overlap. A row outside the viewport can move into first
+place. A fixed-size label can still be a sort key. A subscription per
+cell supplies none of those answers. If you already receive a revision
+through a signal, use it to decide when to inspect the provider's
+changes. Let the view determine which rows it actually needs.
+
+### Trace the refresh all the way to paint
+
+~~~sh
+cargo run --locked --example showcase
+~~~
+
+Choose **HF Data**, find **High-Frequency Data** and follow
+[`refresh_live_data_table`](../../examples/showcase/tab_live_data.rs#L461-L502).
+The screen owns handles for both composites. It updates the list's
+source, calls `refresh_visible_cells` inside `update_widget`, then
+resolves the **body** and marks it paint dirty. It checks the result
+of each operation. Compare [TODO](../../examples/todo/screens/home.rs#L187-L195),
+which first compares its input revision and records it after the refresh.
+
+Why both calls? [ListView](../../src/widgets/list_view/list_view.rs#L414-L445)
+synchronizes the source and refreshes the realized window, which can
+include overscan. It can return early if column layout is unresolved.
+The call does not itself tell the widget tree to paint that body.
+A failed lookup is a lifetime or access issue to investigate. A changed
+order, column width or row height also needs its own normal processing.
+Copying just the paint mark cannot stand in for any of those steps.
+
+### Can two views scroll together without sharing widgets?
+
+~~~sh
+cargo run --locked --example timeline_bound
+~~~
+
+Scroll until the top row is partly hidden. Drag the divider and select
+a bar in the right pane. Compare its row in the tree. Click empty space
+to clear the selection.
+
+The [screen](../../examples/timeline_bound.rs#L38-L53) drives a
+[composition](../../examples/temporal_demos/bound.rs#L458-L479)
+before layout. The shared hierarchical tabular substrate (HTS) owns
+the row topology. The composition queries `hts_rows`, compares the
+result with the previously supplied rows and calls
+`TimelineCanvas::set_row_geometry` only when that geometry differs.
+The canvas receives values. It needs no reference back into the tree.
+In the other direction, the [composition drains intents](../../examples/temporal_demos/bound.rs#L513-L544)
+and maps an interval's identity to a row for selection.
+
+Work out one position by hand. With rows 24 units tall, the third row
+starts at 48. Scroll by 50. Its viewport Y is now **−2** and the next
+row starts at **22**. Clamping that first value to zero would make the
+two panes disagree. The [adapter](../../src/engines/temporal/hts_rows.rs)
+uses a uniform row height. Variable-height binding needs geometry this
+adapter does not provide.
+
+### Is a smooth scroll entirely on the GPU?
+
+A smooth movement can reuse rows and still require paint. Separate
+the questions “did the realized set change?”, “did layout run?” and
+“was the body painted again?”. Run the debug checks.
+
+~~~sh
+cargo test --locked --lib temporal_hts_rows
+cargo test --locked --example timeline_bound
+cargo test --locked --lib treeview_retained_scroll_reuses_realized_window
+~~~
+
+The first two check the coordinate conversion and the shared viewport.
+The [third test](../../src/tests/treeview_smoke.rs#L849-L962) moves a
+fixed window by fractional amounts, then reverses direction. For those
+three frames it checks **zero** body layout changes, **zero** extra
+realization passes and **three** body paints. It also checks hover,
+click, keyboard activation and crossing a row boundary. These are counts
+for one fixture, not a timing prediction for your table.
+
+HAL-189 and HAL-353 govern reuse and provider order. The timeline
+example demonstrates implemented behavior described by the
+[HAL-337 draft](../specs/SPEC-HAL-337-Shared-Topology-Substrate.md).
+[Compositor-driven scrolling](../specs/SPEC-HAL-382-Compositor-Driven-Virtualized-Scroll-Presentation.md)
+is a proposal. This test establishes a narrower reuse optimization.
 
 ## Earlier architecture reference
 

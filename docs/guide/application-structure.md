@@ -302,6 +302,128 @@ contracts are **binding** and **implemented** in the cited scope.
 | Bind and process commands | [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`bind_local_commands`](../../src/core/app/local_commands.rs#L707), [`settle_with`](../../src/model/local_commands.rs#L880-L896) |
 | Update an installed label | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Checked label write](data-and-update-patterns.md#follow-one-write) |
 
+## Where does the application live?
+
+Imagine running two copies of the shipping review against the same
+warehouse. One operator is checking stock. Another is reading the
+decision. The stock figure can be shared. Each review keeps its own current page. One of them closes the window. Which
+objects should disappear?
+
+The answer determines where to keep each fact. For this exercise, use
+the [review above](#keep-one-screen-while-the-user-moves-through-steps)
+as written. The connected client below is a design exercise. The review
+itself has no transport or reservation command.
+
+| Role | In the review | With a long-running warehouse process |
+| --- | --- | --- |
+| Application and model | `Stock` and the shortage calculation | A client session can expose the latest accepted snapshot, validate a request, submit it and track its outcome. The warehouse owns the authoritative reservation. |
+| ViewModel or presentation model | `Step`, `navigate` and `caption` | Each review chooses a page and derives the text, pending indicator and available actions for that page. |
+| View | The title, controls, label handle and label write | One part could show a stock list and another a summary. Each knows its own widgets. |
+| Screen | `Review` connects commands and mounting | It coordinates those parts with the current screen entry and hands accepted data to the right review. |
+
+The word *model* in MVVM can cover a whole application API. A row is
+just one thing that API can return. The client application can continue
+to exist while a particular screen is gone. A remote engine can also
+outlive the client. A local application can put the same operations
+behind ordinary Rust methods. The Halcyon `App` that starts the UI
+does not decide where either application keeps its business rules.
+
+### Follow a reservation through a connected client
+
+In this design, a second screen can also show the accepted stock.
+A CLI could invoke the same client operation. Replacing the transport
+with a local call would leave the presentation code intact.
+
+~~~mermaid
+flowchart TD
+    A["Reserve button"] --> B["Screen"]
+    B -->|"Reserve 12"| C["Client application"]
+    C -->|"Request"| D["Warehouse"]
+    D -->|"Result"| C
+    C -->|"Accepted state"| E["Review ViewModel"]
+    C -->|"Accepted stock"| F["Stock list ViewModel"]
+    E --> G["Review view"]
+    F --> H["Stock list view"]
+~~~
+
+The arrows describe information flow. The screen can pull these
+values at its normal update point. The client needs no reference to
+a widget or a presentation model.
+
+### Move one responsibility at a time
+
+Trace **Next** and **Reserve** separately. Next changes a page. It can
+run offline, repeatedly, without changing inventory. Reserve asks the
+application for an operation with an outcome that may arrive later.
+Going back one page cannot undo it. In particular, do not put that
+request in a caption builder or a projection that can run again.
+
+1. Keep the existing `Step` test. Changing the stock from 9 to 14
+   while on the decision page changes the caption without another Next.
+2. Consider a second `Step` still at Request. Passing it the same
+   stock leaves its requested quantity at 12. This is a useful first
+   test for accidentally shared presentation state.
+3. Close the first review before a reply arrives. The client may still
+   need to record the operation's outcome. A new review of the same
+   item gets a fresh mount and reads the accepted state. Never write
+   the reply through a handle captured by the closed review.
+
+### Test two page choices against one snapshot
+
+Append this test to `src/bin/review.rs` from the review exercise and
+run `cargo test --locked --bin review` in `halcyon-counter`.
+
+~~~rust
+#[test]
+fn two_reviews_keep_their_own_page() {
+    let mut stock = Stock { requested: 12, available: 9 };
+    let mut picking = Step::default();
+    let dispatch = Step::default();
+
+    picking.navigate(Move::Next);
+    picking.navigate(Move::Next);
+    assert_eq!(picking.caption(&stock), "3 of 3 - Missing: 3");
+    assert_eq!(dispatch.caption(&stock), "1 of 3 - Requested: 12");
+
+    stock.available = 14;
+    assert_eq!(picking.caption(&stock), "3 of 3 - Ready to ship");
+    assert_eq!(dispatch.caption(&stock), "1 of 3 - Requested: 12");
+}
+~~~
+
+The two `Step` values stand in for two independent presentation
+models. The same stock change affects only the caption that depends
+on availability. The test asks each model for a caption explicitly.
+It establishes no automatic subscription or network delivery.
+
+For a reply that outlives a view, follow the
+[separate lifetimes in the analysis example](background-jobs.md)
+and [the two-window editor](multi-window-editors.md). For the
+difference between presentation failure and a rejected operation,
+see [what the reducer can report](local-commands.md#what-if-the-reducer-cannot-finish).
+
+### How much separation earns its keep?
+
+Start with the call site. A function that takes `&Stock` and returns
+a caption can be tested without constructing a tree. A function
+that takes `&mut ScreenContext` and a `WidgetHandle<Label>` does view
+work even if it is named `Counter::project` and lives in `impl Counter`.
+In the [small counter](../../examples/hello_world.rs#L20-L49),
+`Counter::text` and `Counter::project` share a type. In the review, `Step::caption`
+already has no UI dependencies. The screen does the checked write.
+
+Extract a view when the same controls appear twice or a group of
+handles must be replaced together. Separate an application operation
+when it should work with the window closed. Give a step its own screen
+when it actually needs independent navigation and lifetime. These
+are decisions you can make independently, without a new trait or a
+directory for each role.
+
+Both state tests passed together in a separate native consumer with
+`0.292.0-beta` at `b6945ecbf40837cd08723d8a7588f087657851c2`
+and default features. The original review keeps its earlier test record.
+The connected client is an example of application policy.
+
 ## Build a resizable workspace
 
 A counter fits in one view. A workspace usually has parts that should be

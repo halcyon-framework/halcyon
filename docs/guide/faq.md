@@ -7,7 +7,18 @@ verified-at: 2026-11-22
 governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-002A
+  - SPEC-HAL-031
+  - SPEC-HAL-266A
+  - SPEC-HAL-295A
   - SPEC-HAL-309
+  - SPEC-HAL-354
+  - SPEC-HAL-357
+  - SPEC-HAL-405
+  - SPEC-HAL-407
+  - SPEC-HAL-408
+  - SPEC-HAL-409
+  - SPEC-HAL-410
+  - SPEC-HAL-425F
 ---
 
 # Halcyon FAQ
@@ -16,25 +27,99 @@ governing-specs:
 
 ### Where should I start?
 
-Follow [Getting started](getting-started.md) to build a complete native and
-WebAssembly application from crates.io in its own Cargo root. The guide also
-lists commands for the source-tree examples. The
-[documentation index](index.md) provides reading paths for the rest of the
-framework.
+If you have the repository, [start with the native counter](getting-started.md#current-source-your-first-native-application).
+It uses the checkout's API. For an application that depends on a
+published package, use the [standalone native and Web starter](getting-started.md#published-package-native-and-web).
+The two programs use different versions. Keep each one's imports
+and manifest together.
 
 ### Can I install Halcyon from crates.io?
 
-Use `cargo add halcyon-rs@0.272.0-beta` to install the published beta, then
-import `halcyon` in Rust. The [Getting started](getting-started.md) starter
-pins that exact release in its manifest.
+Yes. The [verified registry example](getting-started.md#published-package-qualification-2026-12-10)
+pins `halcyon-rs = "=0.280.0-beta"`. Rust code imports `halcyon`.
+This is the tested version of that example. The newer exercises use
+the `0.292.0-beta` source checkout. A method missing in your dependency
+can be a version difference. Check `cargo tree -p halcyon-rs --depth 0`
+in the application before changing the code.
 
 ### Which Winit types should a standalone application use?
 
-Use `halcyon::winit` for types passed into or returned by Halcyon. On native
-targets it re-exports registry `winit` 0.30.12, including the same types a
-direct dependency on `winit = "=0.30.12"` supplies. On WebAssembly, the
-published beta re-exports `halcyon-winit` 0.30.14. Upstream `winit` has a
+Use `halcyon::winit` for types passed into or returned by Halcyon. The
+`0.280.0-beta` registry starter uses `winit` 0.30.12 on native builds
+and `halcyon-winit` 0.30.14 on WebAssembly. Upstream `winit` has a
 separate type identity on WebAssembly.
+
+## Questions that come up when building a real screen
+
+These answers use native `0.292.0-beta` source at
+`b6945ecbf40837cd08723d8a7588f087657851c2`. The linked examples identify any
+extra features. The historical sections below retain their own dates.
+
+### What do I gain from a retained widget?
+
+An editor can keep the same caret, selection and interaction state while
+another control changes. Replacing it with an identical-looking editor
+still ends that mount. See [what survives a click](runtime-and-frame-lifecycle.md#what-survives-a-click)
+and [how to evaluate that trade](design-rationale.md#would-this-fit-my-application).
+
+### Is a Screen a ViewModel?
+
+`Screen` is the runtime interface for a screen entry. A single screen
+can coordinate several views. A ViewModel is a role in your code.
+For example, the current step can produce a caption without knowing
+where the label lives. [Test two reviews of the same stock](application-structure.md#test-two-page-choices-against-one-snapshot)
+to see why it helps to keep those decisions separate.
+
+### Do I need an application-wide reducer?
+
+No. A receiver can carry a unit command for one button. A small enum
+can preserve order across related actions. The application decides
+which local function, queue or remote client receives the work.
+[Compare the command and signal examples](data-and-update-patterns.md#do-i-need-a-message-enum-or-a-signal-for-every-change).
+
+### Can a failed operation produce a complete settlement?
+
+Yes. The application can reject a reservation and the view can
+successfully show that rejection. A panic has different consequences.
+See [four ways a reducer can finish or fail](local-commands.md#what-if-the-reducer-cannot-finish).
+
+### How do I avoid updating every cell?
+
+Classify the change before touching the view. A note can stay
+offscreen. A changed sort key on that same row can bring it into
+first place. [Trace one refresh through the table and timeline](tabular-and-hierarchical-views.md#what-if-one-cell-changes-in-a-hundred-thousand-rows).
+
+### Why did a toolbar button lose its material?
+
+Check which appearance you explicitly requested. Quiet chrome
+can suppress SDF while leaving the stored material preference intact.
+[Compare Add item, Filters and Remove item](theming-and-density.md#why-does-a-toolbar-button-look-different).
+
+### Are native fonts and SVG icons cached in the same texture?
+
+The ordinary text pipeline uses a glyph atlas. The built-in icon
+path emits vector geometry. [Follow one letter and one icon](text-and-typography.md#where-do-the-pixels-of-a-letter-come-from)
+before estimating storage or investigating colored edges.
+
+### Who handles input when a control overlaps a 3D view?
+
+UI routing and capture decide who gets the gesture. A viewport tool
+can then map it to a camera operation, a named object or a ray.
+[Try the selector and the wheel separately](input-events-focus-and-actions.md#who-gets-a-click-over-a-3d-viewport).
+
+### Can I use a renderer I already have?
+
+A compatible renderer can record into a supplied encoder and texture
+view. [Draw and sample a triangle](custom-render-pass.md) to check
+the handoff. [The viewport integration](shared-depth-viewport.md)
+adds layout, clipping and a real target lifetime.
+
+### Is the rate in the status bar my frame rate?
+
+Showcase counts screen updates there. Start with
+[the cadence readouts](diagnosing-a-frame.md#first-find-out-what-the-number-counts)
+to separate update, encoding, submission and presentation calls.
+GPU execution time and physical display timing require separate evidence.
 
 ## Architecture and design
 
@@ -304,7 +389,11 @@ validation remains part of further development.
 
 ### Which setup has been verified?
 
-The [2026-11-29 registry qualification](getting-started.md#registry-qualification-2026-11-29)
+The [2026-12-10 published-package qualification](getting-started.md#published-package-qualification-2026-12-10)
+covers the `0.280.0-beta` starter linked above. It records both
+native and Web builds and the specific interactions that were tested.
+
+The earlier [2026-11-29 registry qualification](getting-started.md#registry-qualification-2026-11-29)
 covers the published 0.272.0-beta starter's native build and Button interaction
 on Apple Silicon macOS, plus the WebAssembly build and desktop text, choice
 and Button interactions in a headless desktop WebGPU browser.
@@ -381,5 +470,5 @@ and implementation are classified separately under
 | MIT license | binding maintainer choice | not-applicable | [Project license](../../LICENSE); [third-party notices](../THIRD-PARTY-NOTICES.md); license documentation does not advance the source verification pin |
 | Beta and platform verification boundaries | none; explanatory source report | partial | README, Getting Started, the dated framework verification record, and maintainer's platform-testing disclosure on 2026-11-24 |
 | Development origin and public-history boundary | maintainer statement | not-applicable | [Development history](../../README.md#development-history), [HISTORY.md](https://github.com/halcyon-framework/halcyon/blob/master/HISTORY.md), and [HISTORY-MAP.tsv](https://github.com/halcyon-framework/halcyon/blob/master/HISTORY-MAP.tsv); archival import prepared in November 2026 |
-| Registry installation | none (explanatory package report) | implemented for the published 0.272.0-beta starter | [2026-11-29 registry qualification](getting-started.md#registry-qualification-2026-11-29) |
+| Registry installation | none (explanatory package report) | implemented for the published 0.280.0-beta starter and earlier 0.272.0-beta starter | [2026-12-10 qualification](getting-started.md#published-package-qualification-2026-12-10) and [2026-11-29 registry qualification](getting-started.md#registry-qualification-2026-11-29) |
 | Security reporting guidance | project policy | not-applicable | [SECURITY.md](../../SECURITY.md); private reporting is subject to repository configuration |
