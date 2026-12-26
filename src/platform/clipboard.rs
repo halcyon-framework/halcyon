@@ -6,10 +6,11 @@
 #[cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))]
 use arboard::Clipboard as ArboardClipboard;
 
-/// Platform clipboard handle.
+/// An owned handle for synchronous text clipboard access.
 ///
-/// Wraps the OS clipboard API for text copy/paste operations.
-/// Thread-local due to arboard requirements on some platforms.
+/// Desktop builds use `arboard`. On iOS, the handle retains the system
+/// pasteboard and its main-thread marker. Browser builds report synchronous
+/// access as unavailable.
 pub struct Clipboard {
     #[cfg(test)]
     memory_text:  Option<String>,
@@ -22,9 +23,12 @@ pub struct Clipboard {
 }
 
 impl Clipboard {
-    /// Create a new clipboard handle.
+    /// Open a synchronous clipboard handle for the current target.
     ///
-    /// Returns None if clipboard access is unavailable (e.g., no display server).
+    /// Desktop returns `None` if backend initialization fails. On iOS,
+    /// construction obtains the general pasteboard on the main thread and
+    /// returns `None` if the main-thread marker is unavailable. Browser builds
+    /// log a warning and return `None`.
     pub fn new() -> Option<Self> {
         #[cfg(target_arch = "wasm32")]
         {
@@ -52,9 +56,11 @@ impl Clipboard {
         }
     }
 
-    /// Get text from the clipboard.
+    /// Read clipboard text as an owned `String`.
     ///
-    /// Returns None if clipboard is empty or contains non-text data.
+    /// Desktop maps any backend read error to `None`. On iOS, the pasteboard
+    /// string is converted when present and yields `None` when absent.
+    /// Browser builds return `None`.
     pub fn get_text(&mut self) -> Option<String> {
         #[cfg(test)]
         if let Some(text) = self.memory_text.as_ref() {
@@ -74,9 +80,11 @@ impl Clipboard {
         }
     }
 
-    /// Set text to the clipboard.
+    /// Write text through the synchronous clipboard API.
     ///
-    /// Returns true if successful, false otherwise.
+    /// Desktop returns `true` on backend success and `false` on error.
+    /// On iOS, `true` reports that the pasteboard setter was called.
+    /// Browser builds return `false`.
     pub fn set_text(&mut self, text: &str) -> bool {
         #[cfg(test)]
         if let Some(stored) = self.memory_text.as_mut() {
