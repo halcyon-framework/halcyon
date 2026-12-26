@@ -5835,99 +5835,72 @@ impl WidgetTree {
     // SPEC-HAL-088 Stage 2: Viewport Propagation
     // ========================================================================
 
-    /// SPEC-HAL-088 Stage 2: Compute viewport for all nodes in the tree.
+    /// Propagate legacy viewport allocation metadata through the subtree at `root`.
     ///
-    /// Viewport represents the actual visible region of a node, based on
-    /// ancestor clipping boundaries. This is a top-down DFS traversal that:
-    /// - Starts with root's absolute_paint_rect as the initial clip
-    /// - For nodes with `OverflowMode::Clip`, intersects with their rect
-    /// - For nodes with `OverflowMode::Visible`, passes clip unchanged
+    /// Starts from the root's stored absolute paint allocation and uses the
+    /// allocations already assigned by layout. Read the resulting metadata with
+    /// [`Self::get_viewport`]. An absent root ends the call, and the walk skips
+    /// collapsed split-pane subtrees.
     ///
-    /// Must be called AFTER `compute_absolute_paint_rects()` so that
-    /// absolute positions are available.
+    /// Under HAL-088 §17, canonical raw child-clip boundaries come from
+    /// `child_clip_source`.
     ///
-    /// Stage 2: viewport is computed but NOT used for hit-testing or painting yet.
+    /// # Panics
+    ///
+    /// Panics in all builds if the traversal reaches a noncollapsed occupied node
+    /// without Layout authority.
     pub fn compute_viewports(&mut self, root: NodeId) {
-        // Get root's absolute_paint_rect as the initial clip region
         let root_rect = match self.node(root) {
             Some(node) => node.absolute_paint_rect,
             None => return,
         };
 
-        // DFS traversal to compute viewports (start outside any scrollport)
+        // The root can establish a scrollport, but the walk starts outside one.
         self.compute_viewports_dfs(root, root_rect, false);
     }
 
-    /// SPEC-HAL-088 Stage 2/4: DFS helper for viewport computation.
-    ///
-    /// - `incoming_clip`: The clip region inherited from ancestors
-    /// - `inside_scrollport`: True if we're inside a scroll container (children inherit scrollport as viewport)
-    /// - Node's viewport = intersection of its absolute_paint_rect with incoming_clip (unless inside_scrollport)
-    /// - For Clip nodes: passes this viewport to children (adds new clip boundary)
-    /// - For Visible nodes: passes incoming_clip unchanged to children
-    /// - Stage 4: Scroll containers use scrollport (their own rect) as clip boundary for children
+    // Carry the inherited allocation rectangle and scrollport context down the tree.
     fn compute_viewports_dfs(&mut self, node_id: NodeId, incoming_clip: RectF, inside_scrollport: bool) {
         if self.is_collapsed_split_child(node_id) {
             return;
         }
-        // First, compute this node's viewport and determine clip for children
+
         let (viewport, child_clip, child_inside_scrollport) = {
             let node = match self.node(node_id) {
                 Some(n) => n,
                 None => return,
             };
 
-            // SPEC-HAL-088 Stage 4: Detect scroll containers
             let is_scroll_container = node.layout_scroll_offset.is_some();
 
             if is_scroll_container {
-                // Scroll container: use scrollport as the clipping boundary
-                // scrollport = the container's visible area (its absolute_paint_rect)
+                // A scroll container starts an inherited viewport at the
+                // intersection of its allocation and the incoming rectangle.
                 let scrollport = node.absolute_paint_rect;
-
-                // This scroll container's viewport = intersection with ancestor clips
                 let node_viewport = incoming_clip.intersection(&scrollport).unwrap_or(RectF::zero());
 
-                // SPEC-HAL-146: Assert layout authority before viewport mutation
                 assert_rect_mutation_authorized("compute_viewports_dfs: scroll container viewport");
-
-                // Children inherit scrollport as their clip AND are marked inside_scrollport
-                // so they don't get clipped by their own content rect
                 (node_viewport, node_viewport, true)
             } else if inside_scrollport {
-                // Inside a scroll container: viewport = scrollport (incoming_clip)
-                // Do NOT intersect with own absolute_paint_rect - content may be outside
-                // window bounds in layout space but scrollable into view
-                // SPEC-HAL-146: Assert layout authority before viewport mutation
+                // Ordinary descendants inside a scrollport carry its metadata as-is.
                 assert_rect_mutation_authorized("compute_viewports_dfs: inside scrollport viewport");
-
-                // Continue passing the scrollport to descendants
                 (incoming_clip, incoming_clip, true)
             } else {
-                // Non-scroll node outside any scroll container: original Stage 2 logic
+                // Outside a scrollport, store the intersection. Clip passes it
+                // to children, while other overflow modes pass the incoming rectangle.
                 let node_viewport = incoming_clip.intersection(&node.absolute_paint_rect).unwrap_or(RectF::zero());
 
-                // SPEC-HAL-146: Assert layout authority before viewport mutation
                 assert_rect_mutation_authorized("compute_viewports_dfs: normal viewport");
 
-                // Determine clip to pass to children based on overflow mode
-                let child_clip = if node.overflow == OverflowMode::Clip {
-                    // Clip nodes restrict children to their own viewport
-                    node_viewport
-                } else {
-                    // Visible nodes don't restrict children beyond ancestor clips
-                    incoming_clip
-                };
+                let child_clip = if node.overflow == OverflowMode::Clip { node_viewport } else { incoming_clip };
 
                 (node_viewport, child_clip, false)
             }
         };
+
         self.set_viewport(node_id, viewport);
 
-        // Collect children (outside the mutable borrow)
         let children = self.children(node_id);
-
-        // Recurse into children with the computed clip
         for child_id in children {
             self.compute_viewports_dfs(child_id, child_clip, child_inside_scrollport);
         }
