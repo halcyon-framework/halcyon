@@ -1,9 +1,11 @@
-// SPEC-HAL-021: engine-owned, absolute-time value interpolation.
-//
-// Timeline advances once from the captured engine timestamp. Starts and cancels
-// bind to that timestamp, sampling is read-only for the rest of the frame, and
-// terminal observations retire at the next frame boundary. Timeline owns no
-// gesture, layout, application, renderer, or scheduling authority.
+//! Engine-owned absolute-time value interpolation and frame-stable sampling (HAL-021).
+//!
+//! The engine advances Timeline once from its captured frame timestamp; start and cancel
+//! operations use that existing frame state. Read-only samples retain distinct active,
+//! completed, cancelled, missing and type-mismatch outcomes. Capacity, payload admission
+//! and repetition are explicit. Widgets retain handles and their own presentation state;
+//! application meaning, gesture physics, canonical layout, rendering and frame scheduling
+//! remain with their existing owners.
 
 use std::{
     any::{Any, type_name},
@@ -15,7 +17,8 @@ use std::cell::Cell;
 
 use crate::core::{math::Point, paint::Color};
 
-/// Default finite storage policy for one engine-owned Timeline.
+/// Default finite Timeline entry capacity used by `Timeline::new`.
+/// Active entries and retained completion/cancellation observations share this storage bound.
 pub const DEFAULT_TIMELINE_CAPACITY: usize = 4096;
 
 const MAX_EXACT_LEG_COUNT: u64 = 1 << 53;
@@ -31,13 +34,16 @@ thread_local! {
     static LAYOUT_PHASE_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// DEBUG: Mark layout phase as started. Called at start of layout_tree().
+/// Marks the current thread's debug phase guard active before layout.
+/// While active, the existing Timeline mutation assertions reject start, cancel and advance.
+/// This debug-only helper does not schedule or perform layout.
 #[cfg(debug_assertions)]
 pub fn debug_mark_layout_started() {
     LAYOUT_PHASE_ACTIVE.with(|f| f.set(true));
 }
 
-/// DEBUG: Mark layout phase as ended. Called after paint_tree().
+/// Clears the current thread's debug phase guard after the protected layout/paint interval.
+/// This debug-only helper does not advance Timeline or capture another timestamp.
 #[cfg(debug_assertions)]
 pub fn debug_mark_layout_ended() {
     LAYOUT_PHASE_ACTIVE.with(|f| f.set(false));
@@ -53,20 +59,24 @@ fn is_layout_phase_active() -> bool {
 // Core Types
 // ============================================================================
 
-/// Unique identifier for an animation instance.
+/// Numeric identity allocated without wrapping by one Timeline.
+/// The number carries no issuer reference; interpret it only with its originating Timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct AnimationId(pub u64);
+pub struct AnimationId(
+    /// Stored numeric animation identity; constructing this field does not register an entry.
+    pub u64,
+);
 
-/// Handle to a running animation.
-///
-/// Widgets store these in their internal state to track active animations.
-/// The handle is ID-based (ANIM-INV-5) and does not store references.
+/// ID-only reference to an animation in its originating Timeline.
+/// The value retains no registry borrow, widget tree or automatic cancellation ownership.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TransitionHandle {
+    /// Numeric animation identity resolved by the owning Timeline.
     pub id: AnimationId,
 }
 
 impl TransitionHandle {
+    /// Stores the supplied animation identity without admission, lookup or lifecycle mutation.
     pub fn new(id: AnimationId) -> Self {
         Self { id }
     }
@@ -93,39 +103,72 @@ impl AnimationOwnerId {
     }
 }
 
-/// Explicit repetition count for a repeating animation.
+/// Explicit repetition count interpreted by a playback descriptor.
+/// Finite values are validated when Timeline admits the descriptor; constructing the enum performs no check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepeatCount {
-    /// A positive, finite number of cycles or legs.
-    Finite(u64),
-    /// Playback continues until its owner cancels it.
+    /// Requests a finite number of cycles for Loop or legs for Alternate.
+    Finite(
+        /// Requested positive count; Timeline rejects zero and counts above its exact leg-count limit.
+        u64,
+    ),
+
+    /// Requests continued playback until the effect's owner explicitly cancels it.
     Infinite,
 }
 
-/// Playback policy for one animation descriptor.
+/// Playback policy for one animation descriptor; the default is `Once`.
+/// Cycle and leg positions derive from elapsed engine time rather than accumulated frame deltas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Playback {
-    /// One forward leg from `from` to `to`.
+    /// Runs one forward leg and exposes the exact ending value on completion.
     #[default]
     Once,
-    /// Repeated forward legs. Each exact interior boundary restarts at `from`.
-    Loop(RepeatCount),
-    /// Alternating forward and reverse legs.
-    Alternate(RepeatCount),
+
+    /// Repeats forward legs; each exact nonterminal cycle boundary restarts at the starting value.
+    Loop(
+        /// Explicit finite cycle count or infinite lifetime for forward playback.
+        RepeatCount,
+    ),
+
+    /// Alternates forward and reverse legs using the same easing in each direction.
+    /// A finite odd leg count ends at the ending value; an even count ends at the starting value.
+    Alternate(
+        /// Explicit finite leg count or infinite lifetime for alternating playback.
+        RepeatCount,
+    ),
 }
 
-/// Read-only state observed through an animation handle.
+/// Read-only observation of one handle's lifecycle and requested payload type.
+/// Completion and cancellation remain observable until the next accepted Timeline advance;
+/// reading or consuming this enum does not change the stored entry.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnimationSample<T> {
-    Active(T),
-    Completed(T),
+    /// The matching entry is active and contains a sample of the requested type.
+    Active(
+        /// Value already evaluated for the current engine frame.
+        T,
+    ),
+
+    /// The finite animation completed and retains its exact terminal value for this frame.
+    Completed(
+        /// Exact terminal endpoint selected by playback direction and finite-count parity.
+        T,
+    ),
+
+    /// The entry was cancelled or its bound concrete widget owner has retired.
     Cancelled,
+
+    /// The numeric ID is unknown to this Timeline or its terminal observation has already retired.
     Missing,
+
+    /// An active or completed entry exists, but its stored payload type differs from the requested type.
     TypeMismatch,
 }
 
 impl<T> AnimationSample<T> {
-    /// Return the sampled value for active and just-completed handles.
+    /// Returns the contained value for Active or Completed.
+    /// Cancelled, Missing and TypeMismatch all become `None`; use the original enum when those distinctions matter.
     pub fn into_value(self) -> Option<T> {
         match self {
             Self::Active(value) | Self::Completed(value) => Some(value),
@@ -134,61 +177,111 @@ impl<T> AnimationSample<T> {
     }
 }
 
-/// Failure to admit a descriptor into bounded Timeline storage.
+/// Typed refusal to admit an animation into the existing bounded Timeline.
+/// Admission does not consume an ID or append a new entry when these checks fail.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AnimationStartError {
+    /// The interpolation leg duration is zero, negative or non-finite.
     #[error("animation duration must be positive and finite")]
     InvalidDuration,
+
+    /// At least one supplied cubic-bezier control-point component is non-finite.
     #[error("cubic-bezier control points must be finite")]
     InvalidEasing,
+
+    /// A finite repetition count is zero.
     #[error("finite playback count must be positive")]
     InvalidRepeatCount,
+
+    /// A finite repetition count exceeds the existing exact leg-count limit of `2^53`.
     #[error("finite playback count cannot be represented exactly")]
     UnrepresentableRepeatCount,
+
+    /// The finite duration/count product cannot be represented as a finite total duration.
     #[error("finite playback duration cannot be represented")]
     UnrepresentableTotalDuration,
+
+    /// The interpolation type is not one of Timeline's explicitly admitted payload types.
     #[error("animation payload type is not admitted: {type_name}")]
-    UnsupportedPayload { type_name: &'static str },
+    UnsupportedPayload {
+        /// Rust type name of the rejected payload.
+        type_name: &'static str,
+    },
+
+    /// The active and current-frame terminal records occupy all configured storage entries.
     #[error("animation timeline capacity exhausted ({capacity} entries)")]
-    CapacityExhausted { capacity: usize },
+    CapacityExhausted {
+        /// Configured Timeline entry capacity at refusal.
+        capacity: usize,
+    },
+
+    /// No fresh non-wrapping animation number remains available.
     #[error("animation handle identity space exhausted")]
     IdExhausted,
 }
 
-/// Failure to advance Timeline from the engine timestamp.
+/// Typed failure to advance from the supplied engine timestamp.
+/// The existing update path validates the timestamp and active playback positions before
+/// retiring previous terminal records or publishing new samples.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum TimelineAdvanceError {
+    /// The supplied engine timestamp is NaN or infinite.
     #[error("animation timestamp must be finite")]
     NonFiniteTimestamp,
+
+    /// The supplied timestamp is earlier than the last accepted timestamp.
     #[error("animation timestamp regressed from {previous} to {current}")]
-    TimestampRegressed { previous: f64, current: f64 },
+    TimestampRegressed {
+        /// Last accepted absolute engine timestamp in seconds.
+        previous: f64,
+
+        /// Rejected incoming absolute engine timestamp in seconds.
+        current: f64,
+    },
+
+    /// An active repeating animation's elapsed leg quotient exceeds the existing exact-count limit or is non-finite.
     #[error("animation elapsed leg quotient cannot be represented exactly")]
     UnrepresentableElapsed,
 }
 
-/// Easing function for animation interpolation.
-///
-/// Easing transforms the linear progress `t` (0..1) into a curved value.
+/// Pure easing of interpolation progress using the existing scalar evaluator.
+/// Input progress is clamped before evaluation. CubicBezier can produce overshoot;
+/// the eased result is not generally restricted to the unit interval.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Easing {
-    /// Linear interpolation (no easing).
+    /// Uses the clamped progress directly.
     Linear,
-    /// Ease in (slow start, fast end).
+
+    /// Uses the square of clamped progress.
     EaseIn,
-    /// Ease out (fast start, slow end).
+
+    /// Uses the quadratic complement of clamped progress.
     EaseOut,
-    /// Ease in-out (slow start and end).
+
+    /// Uses the existing piecewise quadratic ease-in/ease-out formula.
     EaseInOut,
-    /// Cubic bezier curve with control points.
-    CubicBezier { p1: (f32, f32), p2: (f32, f32) },
+
+    /// Evaluates the cubic Y polynomial directly at clamped progress using the stored Y controls.
+    /// The current evaluator does not solve X-to-parameter inversion; finite overshoot is preserved.
+    CubicBezier {
+        /// First stored control point; both components are checked at Timeline admission, but this evaluator uses its Y component.
+        p1: (f32, f32),
+
+        /// Second stored control point with the same admission and Y-evaluation convention.
+        p2: (f32, f32),
+    },
 }
 
 impl Easing {
-    /// Apply easing function to linear progress t (0..1).
-    /// Returns eased progress (0..1).
+    /// Clamps the supplied progress to the unit interval, then applies this easing formula.
+    ///
+    /// The current cubic-bezier path evaluates Y directly without X inversion or output
+    /// clamping. It can overshoot and performs no control-point finiteness validation here;
+    /// Timeline admission separately checks stored control components.
     #[inline]
     pub fn apply(&self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
+
         match self {
             Easing::Linear => t,
             Easing::EaseIn => t * t,
@@ -234,11 +327,13 @@ fn cubic_bezier_y(t: f32, _x1: f32, y1: f32, _x2: f32, y2: f32) -> f32 {
 // Interpolatable Trait
 // ============================================================================
 
-/// Trait for types that can be interpolated between two values.
+/// Pure interpolation operation for small animation value types.
 ///
-/// SPEC-HAL-021 §5.3: Required implementations for f32, f64, Point (Vec2), Color.
+/// Built-in implementations cover `f32`, `f64`, `Point` and linear-space `Color`.
+/// Implementing this trait does not admit a new payload type to Timeline storage.
 pub trait Interpolatable: Clone + Send + 'static {
-    /// Linear interpolation from `a` to `b` at progress `t` (0..1).
+    /// Interpolates between the supplied endpoints at eased progress.
+    /// The caller/easing path supplies progress; cubic-bezier overshoot can put it outside the unit interval.
     fn lerp(a: &Self, b: &Self, t: f32) -> Self;
 }
 
@@ -275,51 +370,62 @@ impl Interpolatable for Color {
 // Animation Definition
 // ============================================================================
 
-/// Animation definition: interpolates from `from` to `to` over `duration` using `easing`.
+/// One interpolation leg: endpoints, duration and easing, stored without admission checks.
 ///
-/// This is the input to `Timeline::start()`. The Timeline stores an internal
-/// representation (ActiveAnimation) that tracks runtime state.
+/// Timeline start validates the positive finite duration, easing, playback and supported
+/// payload type. Constructing this value does not select a start timestamp or schedule a frame.
 #[derive(Debug, Clone)]
 pub struct Animation<T: Interpolatable> {
-    /// Starting value
-    pub from:     T,
-    /// Ending value
-    pub to:       T,
-    /// Duration in seconds (must be > 0)
+    /// Starting value returned immediately when this leg is admitted at the current frame time.
+    pub from: T,
+
+    /// Ending value used for forward playback and exact forward completion.
+    pub to: T,
+
+    /// Stored leg duration in seconds; Timeline admission requires it to be positive and finite.
     pub duration: f32,
-    /// Easing function
-    pub easing:   Easing,
+
+    /// Stored progress-easing formula, applied independently to each forward or reverse leg.
+    pub easing: Easing,
 }
 
 impl<T: Interpolatable> Animation<T> {
+    /// Stores endpoints, duration and easing without validating or starting the leg.
     pub fn new(from: T, to: T, duration: f32, easing: Easing) -> Self {
         Self { from, to, duration, easing }
     }
 
-    /// Combine this interpolation leg with an explicit playback policy.
+    /// Combines this stored leg with an explicit playback policy without Timeline admission.
     pub fn with_playback(self, playback: Playback) -> AnimationDescriptor<T> {
         AnimationDescriptor { animation: self, playback }
     }
 }
 
-/// Complete Timeline descriptor: interpolation endpoints plus playback policy.
+/// Stored interpolation leg together with its explicit playback policy.
+/// Construction and conversion perform no validation; the owning Timeline admits the descriptor.
 #[derive(Debug, Clone)]
 pub struct AnimationDescriptor<T: Interpolatable> {
+    /// Interpolation endpoints, leg duration and easing to validate at start.
     pub animation: Animation<T>,
-    pub playback:  Playback,
+
+    /// Explicit one-shot or repeating playback policy.
+    pub playback: Playback,
 }
 
 impl<T: Interpolatable> AnimationDescriptor<T> {
+    /// Stores the supplied interpolation leg and playback policy without starting it.
     pub fn new(animation: Animation<T>, playback: Playback) -> Self {
         Self { animation, playback }
     }
 
+    /// Wraps the supplied leg with Once playback without starting or validating it.
     pub fn once(animation: Animation<T>) -> Self {
         Self::new(animation, Playback::Once)
     }
 }
 
 impl<T: Interpolatable> From<Animation<T>> for AnimationDescriptor<T> {
+    /// Converts a stored interpolation leg to a descriptor with Once playback.
     fn from(animation: Animation<T>) -> Self {
         Self::once(animation)
     }
@@ -536,7 +642,13 @@ impl PartialEq for TimelineIssuerToken {
 
 impl Eq for TimelineIssuerToken {}
 
-/// Engine-owned, bounded registry of frame-stable animation samples.
+/// Engine-owned bounded registry of absolute-time animation samples (HAL-021).
+///
+/// The engine supplies one captured timestamp per admitted frame. Starts bind to the last
+/// accepted timestamp; sampling is read-only and terminal observations retire on the next
+/// accepted advance. Payload admission currently covers `f32`, `f64`, `Point` and `Color`.
+/// Widgets retain handles and owner-local presentation state rather than their own Timeline.
+/// This registry does not choose semantic effects, input policy, layout or frame admission.
 pub struct Timeline {
     issuer:           TimelineIssuerToken,
     next_id:          Option<u64>,
@@ -546,16 +658,22 @@ pub struct Timeline {
 }
 
 impl Default for Timeline {
+    /// Constructs the same empty, default-capacity Timeline as `Self::new`.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Timeline {
+    /// Constructs an empty Timeline using the default finite entry capacity.
+    /// No engine timestamp is captured and no frame or animation starts.
     pub fn new() -> Self {
         Self::with_capacity(DEFAULT_TIMELINE_CAPACITY)
     }
 
+    /// Constructs an empty Timeline with the supplied entry bound and preallocated storage.
+    /// IDs start at one and no timestamp has yet been accepted. A zero capacity admits no entries;
+    /// construction does not register another clock or scheduler.
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             issuer: TimelineIssuerToken(Arc::new(())),
@@ -566,6 +684,7 @@ impl Timeline {
         }
     }
 
+    /// Returns the configured bound shared by active and retained terminal entries.
     pub fn capacity(&self) -> usize {
         self.capacity
     }
@@ -575,12 +694,32 @@ impl Timeline {
         self.issuer.clone()
     }
 
-    /// Admit a single forward animation.
+    /// Admits the supplied leg as Once playback through the existing descriptor path.
+    ///
+    /// Admits a descriptor at the last accepted engine timestamp, or zero before the first update.
+    /// The engine owns the legal start phase and captured timestamp; the caller retains explicit
+    /// replacement and lifetime policy. Direct starts here do not bind a concrete widget owner.
+    ///
+    /// # Errors
+    /// Returns the existing capacity/ID, duration/easing/repetition or payload admission error.
+    /// Capacity is checked before descriptor validation; refusal appends no entry and consumes no ID.
+    ///
+    /// # Panics
+    /// Panics in debug builds when the existing layout/paint mutation guard is active.
     pub fn start<T: Interpolatable>(&mut self, animation: Animation<T>) -> Result<TransitionHandle, AnimationStartError> {
         self.start_descriptor(AnimationDescriptor::once(animation))
     }
 
-    /// Admit a complete descriptor with an explicit playback policy.
+    /// Admits a descriptor at the last accepted engine timestamp, or zero before the first update.
+    /// The engine owns the legal start phase and captured timestamp; the caller retains explicit
+    /// replacement and lifetime policy. Direct starts here do not bind a concrete widget owner.
+    ///
+    /// # Errors
+    /// Returns the existing capacity/ID, duration/easing/repetition or payload admission error.
+    /// Capacity is checked before descriptor validation; refusal appends no entry and consumes no ID.
+    ///
+    /// # Panics
+    /// Panics in debug builds when the existing layout/paint mutation guard is active.
     pub fn start_descriptor<T: Interpolatable>(&mut self, descriptor: AnimationDescriptor<T>) -> Result<TransitionHandle, AnimationStartError> {
         self.start_descriptor_for_owner(None, descriptor)
     }
@@ -605,7 +744,11 @@ impl Timeline {
         Ok(TransitionHandle::new(id))
     }
 
-    /// Mark a live handle cancelled for the remainder of the current frame.
+    /// Marks a matching active entry cancelled for the current observation frame.
+    /// Missing, completed and already-cancelled entries are unchanged. This schedules no frame.
+    ///
+    /// # Panics
+    /// Panics in debug builds when the existing layout/paint mutation guard is active.
     pub fn cancel(&mut self, handle: TransitionHandle) {
         #[cfg(debug_assertions)]
         debug_assert!(!is_layout_phase_active(), "ANIM-INV-2: Cannot cancel animation after layout begins");
@@ -639,17 +782,29 @@ impl Timeline {
         }
     }
 
-    /// Advance existing handles once from the captured engine timestamp.
+    /// Advances existing entries from one captured absolute engine timestamp in seconds.
     ///
-    /// This operation performs no heap allocation. Terminal records from the
-    /// previous frame retire only after the incoming timestamp is validated.
+    /// The engine calls this once at its existing frame boundary before routing. This method
+    /// validates finite/nonregressing time and active playback positions, retires previous
+    /// terminal observations, cancels retired concrete owners and publishes the new samples.
+    /// It neither captures another clock nor requests a frame; equal timestamps are not rejected here.
+    ///
+    /// # Errors
+    /// Returns NonFiniteTimestamp, TimestampRegressed or UnrepresentableElapsed before the
+    /// existing terminal-retirement and sample-publication steps.
+    ///
+    /// # Panics
+    /// Panics in debug builds when the existing layout/paint mutation guard is active.
     pub fn update(&mut self, now_secs: f64) -> Result<(), TimelineAdvanceError> {
         #[cfg(debug_assertions)]
         debug_assert!(!is_layout_phase_active(), "ANIM-INV-2: Cannot advance Timeline after layout begins");
 
+        // ANIM-INV-1: Reject a non-finite engine timestamp before retiring observations.
         if !now_secs.is_finite() {
             return Err(TimelineAdvanceError::NonFiniteTimestamp);
         }
+
+        // ANIM-INV-1: Reject regression from the last accepted engine timestamp.
         if let Some(previous) = self.last_update_time
             && now_secs < previous
         {
@@ -664,17 +819,23 @@ impl Timeline {
 
         self.entries.retain(|entry| entry.state == EntryState::Active);
         self.cancel_retired_widget_owners();
+
         for entry in &mut self.entries {
             if entry.state == EntryState::Active {
                 let position = entry.position(now_secs)?;
                 entry.apply_position(position);
             }
         }
+
         self.last_update_time = Some(now_secs);
+
         Ok(())
     }
 
-    /// Sample a handle without collapsing lifecycle or type state.
+    /// Reads the existing sample and preserves lifecycle/type distinctions for the supplied handle.
+    /// The numeric ID is resolved only in this Timeline. Retired active owners read as Cancelled;
+    /// otherwise active/completed values are returned only for the requested stored payload type.
+    /// This operation does not advance time, retire an entry or allocate a payload.
     pub fn sample<T: Interpolatable>(&self, handle: TransitionHandle) -> AnimationSample<T> {
         let Some(entry) = self.entries.iter().find(|entry| entry.id == handle.id) else {
             return AnimationSample::Missing;
@@ -692,26 +853,28 @@ impl Timeline {
         }
     }
 
-    /// Value-only read for finite paint consumers.
-    ///
-    /// Both active and completion-frame terminal values are returned. New code
-    /// that needs lifecycle policy should use [`Timeline::sample`].
+    /// Returns a value for Active or Completed through the existing sample path.
+    /// Cancelled, Missing and TypeMismatch become `None`; use `Self::sample` for lifecycle policy.
     pub fn get<T: Interpolatable>(&self, handle: TransitionHandle) -> Option<T> {
         self.sample(handle).into_value()
     }
 
+    /// Reports whether the handle names an active entry not bound to a retired concrete owner.
     pub fn is_active(&self, handle: TransitionHandle) -> bool {
         self.entries
             .iter()
             .any(|entry| entry.id == handle.id && entry.state == EntryState::Active && !entry.owner.as_ref().is_some_and(AnimationOwnerId::is_retired))
     }
 
+    /// Reports whether any active entry remains after excluding entries bound to retired concrete owners.
+    /// This is animation demand information; the engine's existing scheduler decides frame admission.
     pub fn has_active_animations(&self) -> bool {
         self.entries
             .iter()
             .any(|entry| entry.state == EntryState::Active && !entry.owner.as_ref().is_some_and(AnimationOwnerId::is_retired))
     }
 
+    /// Counts active entries, excluding terminal observations and entries bound to retired concrete owners.
     pub fn active_count(&self) -> usize {
         self.entries
             .iter()
@@ -719,6 +882,7 @@ impl Timeline {
             .count()
     }
 
+    /// Counts all stored entries, including current-frame completed and cancelled observations.
     pub fn retained_entry_count(&self) -> usize {
         self.entries.len()
     }
@@ -728,14 +892,10 @@ impl Timeline {
 // AnimationContext (Stage 2.5: Capability Wrapper)
 // ============================================================================
 
-/// Narrow capability wrapper for animation start operations.
+/// Borrowed start/cancel/sample capability over an existing engine-owned Timeline.
 ///
-/// This struct encapsulates mutable access to the engine-owned Timeline for
-/// starting, cancelling, and sampling animations without exposing registry
-/// mutation to consumers.
-///
-/// SPEC-HAL-021: Animation is a utility, not a first-class routing primitive.
-/// This wrapper keeps animation-start capability isolated and optional.
+/// The wrapper does not expose Timeline advance, install another clock or decide frame admission.
+/// Concrete widget lifetime binding remains with the existing Event/Update context adapters.
 pub struct AnimationContext<'a> {
     timeline: &'a mut Timeline,
 }
@@ -745,7 +905,8 @@ impl<'a> AnimationContext<'a> {
     pub(crate) fn frame_timestamp_secs(&self) -> Option<f64> {
         self.timeline.last_update_time
     }
-    /// Create a new AnimationContext wrapping a mutable Timeline reference.
+
+    /// Borrows the supplied Timeline without advancing it or registering animation work.
     pub fn new(timeline: &'a mut Timeline) -> Self {
         Self { timeline }
     }
@@ -762,11 +923,24 @@ impl<'a> AnimationContext<'a> {
         self.timeline.is_active(handle)
     }
 
-    /// Start a `Once` animation with explicit admission failure.
+    /// Delegates Once admission to the borrowed Timeline at its existing captured frame time.
+    ///
+    /// # Errors
+    /// Returns the Timeline's existing admission error unchanged.
+    ///
+    /// # Panics
+    /// Panics in debug builds when the existing Timeline mutation guard is active.
     pub fn start<T: Interpolatable>(&mut self, animation: Animation<T>) -> Result<TransitionHandle, AnimationStartError> {
         self.timeline.start(animation)
     }
 
+    /// Delegates explicit-playback descriptor admission to the borrowed Timeline.
+    ///
+    /// # Errors
+    /// Returns the Timeline's existing admission error unchanged.
+    ///
+    /// # Panics
+    /// Panics in debug builds when the existing Timeline mutation guard is active.
     pub fn start_descriptor<T: Interpolatable>(&mut self, descriptor: AnimationDescriptor<T>) -> Result<TransitionHandle, AnimationStartError> {
         self.timeline.start_descriptor(descriptor)
     }
@@ -787,11 +961,15 @@ impl<'a> AnimationContext<'a> {
         self.start_descriptor_for_owner(owner, AnimationDescriptor::once(animation))
     }
 
-    /// Cancel an animation by handle.
+    /// Delegates cancellation to the borrowed Timeline without advancing or scheduling it.
+    ///
+    /// # Panics
+    /// Panics in debug builds when the existing Timeline mutation guard is active.
     pub fn cancel(&mut self, handle: TransitionHandle) {
         self.timeline.cancel(handle);
     }
 
+    /// Reads the borrowed Timeline's current lifecycle/type observation without advancing it.
     pub fn sample<T: Interpolatable>(&self, handle: TransitionHandle) -> AnimationSample<T> {
         self.timeline.sample(handle)
     }
