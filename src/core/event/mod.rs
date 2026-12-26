@@ -46,12 +46,19 @@ pub(crate) struct PhysicalGesturePress {
     delivered:                    Cell<u64>,
 }
 
-/// Identity of one native touch press admitted to the interaction domain (HAL-396).
+/// Identity of one native touch press admitted to an interaction domain (HAL-396).
+///
+/// The input owner supplies all four parts. Copying or constructing this value does
+/// not reserve a press, install a session or authorize delivery to another domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TouchPressIdentity {
+    /// Framework pointer identity assigned to this contact.
     pub pointer: PointerId,
+    /// Gesture session associated with the original contact press.
     pub session: GestureSessionId,
+    /// Native window to which the contact belongs.
     pub window:  WindowId,
+    /// Interaction domain that admitted the contact press.
     pub domain:  InteractionDomainId,
 }
 
@@ -71,67 +78,118 @@ impl PhysicalGesturePress {
     }
 }
 
-/// Window-logical positions for one ordered native touch sample (HAL-396 §2).
+/// Ordered native touch sample with window-logical positions and observation times.
+///
+/// The press identity and original Down position survive later samples (HAL-396 §2).
+/// This record carries input-owner observations; widgets do not reconstruct its
+/// lineage or infer a new press from its current position.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QualifiedTouchMotion {
+    /// Identity of the original admitted contact press.
     pub press:          TouchPressIdentity,
+    /// Native contact identifier carried by this sample.
     pub native_contact: u64,
+    /// Original Down position in window-logical coordinates.
     pub origin:         Point,
+    /// Previous contact position in window-logical coordinates.
     pub previous:       Point,
+    /// Current contact position in window-logical coordinates.
     pub position:       Point,
+    /// Whether this contact started with no other active contact in its window.
+    /// This press-level flag is retained across samples; it is not a first-sample flag.
     pub first_contact:  bool,
+    /// Observation time of the original contact Down.
     pub origin_time:    Instant,
+    /// Observation time associated with the previous contact position.
     pub previous_time:  Instant,
+    /// Observation time associated with the current contact position.
     pub time:           Instant,
 }
 
-/// Motion delivered to the winning Scroll candidate. The first sample's delta
-/// is measured from Down. Subsequent samples, including release, are incremental.
+/// Motion delivered to the winning touch Scroll candidate.
+///
+/// The first delivered delta is measured from Down. Later deltas, including release,
+/// are incremental from the preceding sample. The original observation remains
+/// available in [`Self::sample`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TouchScrollMotion {
+    /// Identity of the contact press that owns this touch-scroll delivery.
     pub press:      TouchPressIdentity,
+    /// Axis selected for the winning touch-scroll interaction.
     pub axis:       GestureAxis,
+    /// Window-logical contact displacement for this delivery.
+    /// The first displacement is from Down; subsequent displacements are incremental.
     pub delta:      Point,
+    /// Whether this delivery carries the contact's release sample.
     pub is_release: bool,
-    /// The same position and time observations as the routed physical sample.
+    /// Original position, identity and time observations for this routed sample.
     pub sample:     QualifiedTouchMotion,
 }
 
-/// The semantic part of a control hit by a tentative touch.
+/// Semantic part of a control hit by a tentative touch (HAL-397).
+///
+/// The receiving widget interprets the target within its own current state.
+/// Selecting a target does not by itself admit a Tap or commit a Drag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TouchTarget {
+    /// Primary control surface.
     Control,
+    /// Editable value or text surface.
     Editor,
+    /// Track surface used by a value control.
     Track,
+    /// Increment affordance of a value control.
     Increment,
+    /// Decrement affordance of a value control.
     Decrement,
-    Item(u64),
+    /// Widget-defined item target.
+    Item(
+        /// Item key supplied and interpreted by the receiving widget.
+        u64,
+    ),
+    /// Popup-dismissal target.
     DismissPopup,
 }
 
-/// Current owner-local hit facts supplied by the engine.
+/// Current engine-supplied facts for a tentative hit on a touch owner.
+///
+/// The widget classifies these owner-local facts into a [`TouchTarget`]. The engine
+/// retains the routing and popup geometry needed to qualify that classification.
 #[derive(Debug, Clone, Copy)]
 pub struct TouchHit {
+    /// Hit position in the current owner's local logical coordinates.
     pub local_position:  Point,
+    /// Current hit owner's logical allocation size.
     pub size:            crate::core::math::Size,
     pub(crate) position: Point,
     pub(crate) origin:   PointerRouteOrigin,
     pub(crate) popup:    Option<crate::core::widget_tree::ComboPopupInputGeometry>,
 }
 
-/// One admitted Tap. No pointer-down or drag-selection authority is implied.
+/// One admitted touch Tap delivered to its revalidated semantic target.
+///
+/// The delivery grants no pointer-down or drag-selection authority (HAL-397).
 #[derive(Debug, Clone, Copy)]
 pub struct TouchTap {
+    /// Original admitted contact press associated with this Tap.
     pub press:          TouchPressIdentity,
+    /// Revalidated semantic target interpreted by the receiving widget.
     pub target:         TouchTarget,
+    /// Tap position in the receiving owner's local logical coordinates.
     pub local_position: Point,
 }
 
-/// Absolute position for a contact after its declared Drag candidate wins.
+/// Absolute local position delivered after a declared touch Drag candidate wins.
+///
+/// Gesture admission and capture stay with the input owner; this value carries the
+/// accepted contact's motion or release observation (HAL-397).
 #[derive(Debug, Clone, Copy)]
 pub struct TouchDragMotion {
+    /// Original admitted contact press associated with the winning Drag.
     pub press:          TouchPressIdentity,
+    /// Current absolute position in the receiving owner's local logical coordinates.
     pub local_position: Point,
+    /// Whether this delivery is the contact's release sample.
     pub is_release:     bool,
 }
 
@@ -2334,84 +2392,93 @@ impl Default for PointerCaptureManager {
 // SPEC-HAL-128 Stage 2.1: Session-scoped gesture identity
 // ============================================================================
 
-/// SPEC-HAL-128 Stage 2.1: Unique identifier for a gesture session.
+/// Raw identity of one registry-owned gesture session (HAL-128).
 ///
-/// A session begins on PointerDown and ends on PointerUp/cancel.
-/// All candidate IDs within a session share this session ID.
+/// A session spans PointerDown through PointerUp or cancellation. Candidates within
+/// the session share this identity; constructing the value does not begin a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GestureSessionId(pub u64);
+pub struct GestureSessionId(
+    /// Raw session value supplied by the registry; construction does not allocate a session.
+    pub u64,
+);
 
-/// SPEC-HAL-128 Stage 2.1: Unique identifier for a gesture candidate.
+/// Session-scoped candidate key allocated by the gesture registry (HAL-128).
 ///
-/// Composed of session ID + local counter within the session.
-/// Non-reused within a single pointer-down session.
+/// The registry combines its session identity with a non-reused local counter.
+/// Constructing a key directly does not register a candidate or validate its lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GestureCandidateId {
+    /// Registry session to which the candidate belongs.
     pub session: GestureSessionId,
+    /// Registry-assigned counter within that session.
     pub local:   u32,
 }
 
-/// SPEC-HAL-128 Stage 2: Kind of gesture a candidate represents.
+/// Declared kind of a gesture candidate (HAL-128, INV-GA1).
 ///
-/// INV-GA1: Candidates declare their kind on registration.
-/// SPEC-HAL-128 Stage 7: Extended with pointer-type-specific gestures.
+/// Registration checks the static [`PointerType`] legality matrix. A kind describes
+/// a request; the value does not recognize input, arbitrate a winner or acquire capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GestureKind {
-    /// Drag gesture (content drag, tree reorder, etc.)
+    /// Drag candidate, such as content dragging or row reordering.
     Drag,
-    /// Resize gesture (resize handles, column resizers) - Mouse only
+    /// Resize candidate, legal only for Mouse input.
     Resize,
-    /// Scroll gesture (scroll containers, pan)
+    /// Scroll or pan candidate.
     Scroll,
-    /// Custom gesture (widget-specific)
+    /// Widget-specific candidate, legal only for Mouse input.
     Custom,
-    /// SPEC-HAL-128 Stage 7: Selection gesture (text selection, marquee) - Mouse/Pen
+    /// Selection candidate, legal for Mouse or Pen input.
     Select,
-    /// SPEC-HAL-128 Stage 7: Two-finger pinch gesture - Touch only
+    /// Pinch candidate, legal only for Touch input.
     Pinch,
-    /// SPEC-HAL-128 Stage 7: Swipe gesture - Touch only
+    /// Swipe candidate, legal only for Touch input.
     Swipe,
-    /// SPEC-HAL-128 Stage 7: Drawing gesture - Pen only
+    /// Drawing candidate, legal only for Pen input.
     Draw,
 }
 
-/// SPEC-HAL-128 Stage 2: Axis constraint for gesture candidates.
+/// Declared movement-axis constraint carried by a gesture candidate.
+///
+/// This value expresses a constraint; the input owner decides eligibility and commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GestureAxis {
-    /// Gesture is constrained to horizontal movement
+    /// Horizontal movement constraint.
     Horizontal,
-    /// Gesture is constrained to vertical movement
+    /// Vertical movement constraint.
     Vertical,
-    /// Gesture can move in any direction
+    /// Movement in either direction.
     Any,
 }
 
-/// SPEC-HAL-128 Stage 2: A registered gesture candidate.
+/// Gesture request record used by the registry and arbiter (HAL-128).
 ///
-/// INV-GA1: Candidates are registered on pointer-down.
-/// INV-GA2: No capture or side-effects occur until commit.
+/// Registration is non-exclusive and occurs on pointer-down (INV-GA1). Registration
+/// alone grants neither capture nor gesture effects (INV-GA2). The constructors only
+/// build this record; they do not register or commit it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GestureCandidate {
-    /// Unique identifier for this candidate
+    /// Session-scoped key assigned to this candidate.
     pub candidate_id:  GestureCandidateId,
-    /// Widget that registered this candidate
+    /// Widget requesting this gesture.
     pub widget_id:     TreeWidgetId,
-    /// Type of gesture
+    /// Declared gesture kind checked against the session's pointer type.
     pub kind:          GestureKind,
     /// Static motion representation requested by this candidate.
     pub motion_policy: PointerMotionPolicy,
-    /// Optional axis constraint
+    /// Optional movement-axis constraint supplied with the request.
     pub axis:          Option<GestureAxis>,
-    /// Priority hint for arbitration (NOT USED IN STAGE 2)
-    /// Reserved for Stage 3: gesture arbitration
+    /// Stored compatibility hint initialized to `0` by both constructors.
+    /// The current arbiter selects by pointer type and gesture kind; it does not read
+    /// this field.
     pub priority_hint: u8,
 }
 
 impl GestureCandidate {
-    /// SPEC-HAL-128 Stage 2.1: Create a new gesture candidate with explicit ID.
+    /// Builds a candidate with the supplied key, widget and gesture kind.
     ///
-    /// IDs are generated by GestureRegistry, not by this constructor.
-    /// INV-GA1: Registration is non-exclusive and local.
+    /// The result uses absolute motion, no axis constraint and priority hint `0`.
+    /// The registry owns ID allocation, legality checks and registration.
     pub fn new_with_id(id: GestureCandidateId, widget_id: TreeWidgetId, kind: GestureKind) -> Self {
         Self {
             candidate_id: id,
@@ -2423,7 +2490,10 @@ impl GestureCandidate {
         }
     }
 
-    /// SPEC-HAL-128 Stage 2.1: Create a new gesture candidate with axis constraint and explicit ID.
+    /// Builds a candidate with the supplied key, widget, kind and axis constraint.
+    ///
+    /// The result uses absolute motion, the supplied axis and priority hint `0`.
+    /// The registry owns ID allocation, legality checks and registration.
     pub fn with_axis_with_id(id: GestureCandidateId, widget_id: TreeWidgetId, kind: GestureKind, axis: GestureAxis) -> Self {
         Self {
             candidate_id: id,
