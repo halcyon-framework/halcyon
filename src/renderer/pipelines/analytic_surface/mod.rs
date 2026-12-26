@@ -9,6 +9,7 @@ use crate::{
 use bytemuck::{Pod, Zeroable};
 
 pub(crate) const CAPACITY: usize = 512;
+
 pub(crate) fn light_params(light: AnalyticSurfaceLight) -> [[f32; 4]; 4] {
     let d = light.direction();
     let c = light.color();
@@ -23,7 +24,7 @@ pub(crate) fn light_params(light: AnalyticSurfaceLight) -> [[f32; 4]; 4] {
     ]
 }
 
-/// Shared CPU packing for the two consumers of HAL386 §11's one coating.
+// The two HAL386 §11 coating consumers share this 192-byte record.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct GlassSurfaceOpticsParams {
@@ -33,6 +34,7 @@ pub(crate) struct GlassSurfaceOpticsParams {
     pub rim_tint:        [f32; 4],
     pub lights:          [[[f32; 4]; 4]; 2],
 }
+
 impl GlassSurfaceOpticsParams {
     pub fn new(value: &GlassSurfaceOptics) -> Self {
         let p = value.parameters();
@@ -54,6 +56,7 @@ impl GlassSurfaceOpticsParams {
     }
 }
 
+// The 64-byte emission record holds RGBA, response, extent and direction.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct SurfaceEmissionParams {
@@ -62,6 +65,7 @@ pub(crate) struct SurfaceEmissionParams {
     pub extent:    [f32; 4],
     pub direction: [f32; 4],
 }
+
 impl SurfaceEmissionParams {
     pub fn new(value: &SurfaceEmission) -> Self {
         let p = value.parameters();
@@ -85,6 +89,7 @@ pub(crate) fn shader_source() -> String {
     )
 }
 
+// One 704-byte shader record per analytic surface.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct AnalyticSurfaceParams {
@@ -106,25 +111,32 @@ pub(crate) struct AnalyticSurfaceParams {
     pub emission:        SurfaceEmissionParams,
     pub film:            [f32; 4],
 }
+
 impl AnalyticSurfaceParams {
     pub(crate) fn new(rect: RectF, corners: RoundedCorners, material: &SurfaceAnalytic, ancestor: Option<(RectF, [f32; 4])>, aa: f32) -> Self {
         let mut value = Self::zeroed();
         let base = material.base().definition();
         let p = material.parameters();
+
         value.rect = [rect.x, rect.y, rect.width, rect.height];
         value.gradient = [base.p0.0, base.p0.1, base.p1.0, base.p1.1];
         for (output, stop) in value.base.iter_mut().zip(&base.stops) {
             *output = [stop.color.r, stop.color.g, stop.color.b, stop.color.a];
         }
+
         value.corners = [corners.tl, corners.tr, corners.bl, corners.br];
         value.shape = [p.bevel_width, p.bevel_slope, p.roughness, 0.0];
         value.optics = [p.diffuse_strength, p.specular_strength, 0.0, p.ambient_strength];
         value.limits = [p.max_interior_uplift, p.opacity, 0.0, 0.0];
+
+        // The legacy reflected rim is independent of the shared coating rim.
         if let Some(rim) = material.rim() {
             let c = rim.color();
             value.rim = [c.r, c.g, c.b, c.a];
             value.optics[2] = rim.strength();
         }
+
+        // Pack the two base material light slots in their authored order.
         for (output, light) in value.lights.iter_mut().zip(material.lights()) {
             let d = light.direction();
             let c = light.color();
@@ -138,23 +150,29 @@ impl AnalyticSurfaceParams {
                 [rotation.x, rotation.y, 0.0, 0.0],
             ];
         }
+
         if let Some((r, radii)) = ancestor {
             value.clip_control[0] = 1;
             value.clip = RoundedClipUniform::new([r.x, r.y, r.width, r.height], radii, aa);
         }
+
         if let Some(grain) = material.micrograin() {
             value.micrograin = [grain.scale_px(), grain.amplitude_srgb(), 0.0, 0.0];
             value.micrograin_seed = [grain.seed(), 0, 0, 0];
         }
+
+        // Coating and local emission each enable their own extension lane.
         if let Some(optics) = material.glass_optics() {
             value.extensions[0] = 1;
             value.glass_optics = GlassSurfaceOpticsParams::new(optics);
             value.film = GlassSurfaceOpticsParams::film_tail(optics);
         }
+
         if let Some(emission) = material.surface_emission() {
             value.extensions[1] = 1;
             value.emission = SurfaceEmissionParams::new(emission);
         }
+
         value
     }
 }
@@ -167,18 +185,24 @@ pub(crate) struct AnalyticSurfacePipeline {
     pub indices:    wgpu::Buffer,
     pub stride:     u32,
 }
+
 impl AnalyticSurfacePipeline {
     pub fn try_new(device: &wgpu::Device, format: wgpu::TextureFormat, globals: &wgpu::BindGroupLayout) -> Result<Self, crate::renderer::RendererSurfaceError> {
         let limits = device.limits();
         let alignment = u64::from(limits.min_uniform_buffer_offset_alignment).max(1);
         let size = std::mem::size_of::<AnalyticSurfaceParams>() as u64;
         let stride = size.div_ceil(alignment) * alignment;
+
+        // One record must fit the binding limit. The parameter slab must fit
+        // the buffer limit and the existing 32-bit offset bound.
         if u64::from(limits.max_uniform_buffer_binding_size) < size
             || stride * CAPACITY as u64 > limits.max_buffer_size
             || stride * CAPACITY as u64 > u64::from(u32::MAX)
         {
             return Err(crate::renderer::RendererSurfaceError::OutOfMemory);
         }
+
+        // Globals occupy group 0. Analytic parameters use group 1 binding 0.
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("HAL386 analytic params"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -201,6 +225,8 @@ impl AnalyticSurfacePipeline {
             bind_group_layouts: &[Some(globals), Some(&layout)],
             immediate_size:     0,
         });
+
+        // The fragment target blends premultiplied output with OVER.
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label:          Some("HAL386 analytic surface"),
             layout:         Some(&pipeline_layout),
@@ -229,6 +255,7 @@ impl AnalyticSurfacePipeline {
             multiview_mask: None,
             cache:          None,
         });
+
         let buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -240,6 +267,8 @@ impl AnalyticSurfacePipeline {
         let params = buffer("HAL386 parameters", stride * CAPACITY as u64, wgpu::BufferUsages::UNIFORM);
         let vertices = buffer("HAL386 vertices", 2048 * 8, wgpu::BufferUsages::VERTEX);
         let indices = buffer("HAL386 indices", 3072 * 2, wgpu::BufferUsages::INDEX);
+
+        // Each dynamic offset exposes one record from the parameter slab.
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("HAL386 parameters"),
             layout:  &layout,
@@ -252,6 +281,7 @@ impl AnalyticSurfacePipeline {
                 }),
             }],
         });
+
         Ok(Self {
             pipeline,
             bind_group,
