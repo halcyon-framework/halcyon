@@ -23,27 +23,33 @@ use crate::{
 };
 use std::collections::HashMap;
 
-/// Per-frame constants available to all pass executors.
+/// Per-target frame constants supplied to pass executors.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameConstants {
-    /// Viewport size in physical pixels.
-    pub viewport_size:   [f32; 2],
-    /// Physical width in pixels.
-    pub physical_width:  u32,
-    /// Physical height in pixels.
+    /// Floating-point viewport width and height in physical pixels.
+    pub viewport_size: [f32; 2],
+
+    /// Target width in whole physical pixels.
+    pub physical_width: u32,
+
+    /// Target height in whole physical pixels.
     pub physical_height: u32,
-    /// Logical width in pixels.
-    pub logical_width:   f32,
-    /// Logical height in pixels.
-    pub logical_height:  f32,
-    /// Scale factor (physical / logical).
-    pub scale_factor:    f32,
-    /// Clear color for render passes.
-    pub clear_color:     Color,
+
+    /// Supplied target width in logical units.
+    pub logical_width: f32,
+
+    /// Supplied target height in logical units.
+    pub logical_height: f32,
+
+    /// Target scale, expressed as physical pixels per logical unit.
+    pub scale_factor: f32,
+
+    /// Supplied RGBA color for render pass clears.
+    pub clear_color: Color,
 }
 
 impl FrameConstants {
-    /// Convert the frame clear color to wgpu color.
+    /// Casts each stored RGBA channel to `f64` to form the wgpu clear color.
     pub fn clear_color_wgpu(&self) -> wgpu::Color {
         wgpu::Color {
             r: self.clear_color.r as f64,
@@ -53,18 +59,25 @@ impl FrameConstants {
         }
     }
 
-    /// Convert a logical clip rect to GPU scissor coordinates.
+    /// Projects a logical clip to `(x, y, width, height)` in physical pixels
+    /// using the shared target coverage conversion (SPEC-HAL-266A).
     ///
-    /// # Arguments
-    /// * `clip` - Optional clip rect in logical coordinates. None = full viewport.
+    /// The logical target extent comes from dividing the physical width and
+    /// height by `scale_factor`. A `None` clip uses that full derived extent.
+    /// The shared conversion clips to the target, projects absolute edges
+    /// using the pixel-center rule and clamps to the physical bounds.
     ///
-    /// # Returns
-    /// (x, y, width, height) in physical pixels, clamped to render target bounds.
-    /// Empty coverage is returned as `(0, 0, 0, 0)` and must not be submitted to wgpu.
+    /// Empty coverage returns `(0, 0, 0, 0)`. Submit a wgpu scissor only for
+    /// nonempty coverage.
+    ///
+    /// # Panics
+    ///
+    /// Panics if target validation or clip coverage conversion rejects the input.
     pub fn clip_rect_to_scissor(&self, clip: Option<&RectF>) -> (u32, u32, u32, u32) {
         let logical_extent = Size::new(self.physical_width as f32 / self.scale_factor, self.physical_height as f32 / self.scale_factor);
         let target = PhysicalTargetMetrics::new(logical_extent, PhysicalExtent::new(self.physical_width, self.physical_height), self.scale_factor)
             .unwrap_or_else(|error| panic!("SPEC-HAL-266A: invalid scissor target: {error}"));
+
         let logical_rect = clip.copied().unwrap_or(RectF::new(0.0, 0.0, logical_extent.width, logical_extent.height));
         physical_composition_coverage(logical_rect, target)
             .unwrap_or_else(|error| panic!("SPEC-HAL-266A: invalid scissor rect: {error}"))
