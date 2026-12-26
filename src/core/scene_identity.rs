@@ -13,8 +13,9 @@
 //!
 //! These rules are load-bearing for future diff logic. Do not weaken them.
 
-/// Authored paint identity, optionally qualified by an engine-owned occurrence.
-/// Uniqueness is enforced per frame in debug builds.
+/// Opaque key for authored scene identity.
+///
+/// The paint owner chooses a stable value for the node it authors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SceneNodeKey {
     leaf:       u64,
@@ -23,7 +24,7 @@ pub struct SceneNodeKey {
 }
 
 impl SceneNodeKey {
-    /// Create a key from a u64 value.
+    /// Uses any supplied `u64` as the authored key value.
     pub const fn new(value: u64) -> Self {
         Self {
             leaf:       value,
@@ -53,36 +54,79 @@ impl From<u64> for SceneNodeKey {
     }
 }
 
-/// Classification of scene node types for future diffing.
+/// The type tag returned by [`SceneNode::kind`](super::scene::SceneNode::kind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum SceneNodeKind {
+    /// Solid-filled rectangle.
     Rect = 1,
+
+    /// Bordered rectangle, including the per-corner `BorderRectCorners` form.
     BorderRect = 2,
+
+    /// Rounded fill, including the per-corner `RoundedRectCorners` form.
     RoundedRect = 3,
+
+    /// Text run with positioned glyphs.
     Text = 4,
+
+    /// Textured image quad.
     Image = 5,
+
+    /// Clip region for child nodes.
     Clip = 6,
+
+    /// Scene layer grouping children for compositing.
     Layer = 7,
+
+    /// Scroll transform that translates child nodes by the negative offset.
     Scroll = 8,
+
+    /// Circular shape.
     Circle = 9,
+
+    /// Elliptical shape.
     Ellipse = 10,
+
+    /// Single line segment.
     Line = 11,
+
+    /// Sequence of connected line segments.
     Polyline = 12,
+
+    /// Vector path node.
     Path = 13,
+
+    /// Vertical scrollbar track overlay.
     ScrollbarV = 14,
+
+    /// Horizontal scrollbar track overlay.
     ScrollbarH = 15,
+
+    /// Drop shadow, inner shadow, or focus ring.
     Shadow = 16,
+
+    /// Rectangle with a gradient fill.
     GradientRect = 17,
+
+    /// Saturation/value field of a color picker.
     ColorPickerSv = 18,
+
+    /// Arc or ring gauge.
     RadialGauge = 19,
+
     /// SPEC-HAL-354: Engine-owned retained fragment boundary.
     RetainedFragment = 20,
+
     /// SPEC-HAL-358: Explicit luminous line/polyline contour.
     LuminousContour = 21,
+
     /// HAL-388: finite local ambient glow.
     LocalAmbientGlow = 22,
+
     /// HAL386/389: checked direct analytic face.
     AnalyticSurface = 23,
+
+    /// Frosted-glass node with a backdrop from the same surface.
     FrostedGlass = 24,
 }
