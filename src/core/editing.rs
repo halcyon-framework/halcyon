@@ -9,53 +9,61 @@
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
 
-/// A cluster boundary representing a legal caret position.
+/// Byte extent and line-local geometry for a shaping cluster or end-of-text sentinel (HAL-052/107).
 ///
-/// Clusters are the atomic units of text that should not be split when
-/// placing a caret. Examples: single ASCII chars, combining mark sequences,
-/// ligatures, emoji with ZWJ sequences.
+/// Build a coherent boundary list from the current laid-out text with [`Self::build_from_lines`].
+/// The public fields store supplied values directly; they do not validate UTF-8 positions,
+/// line membership or geometry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClusterBoundary {
-    /// Byte offset where this cluster starts (inclusive)
+    /// Inclusive UTF-8 byte offset of the cluster, or the end-of-text caret position for a sentinel.
     pub byte_start: usize,
-    /// Byte offset where this cluster ends (exclusive)
-    pub byte_end:   usize,
-    /// Visual line index (0-based)
+
+    /// Exclusive UTF-8 byte end of the cluster; equals byte_start for the end-of-text sentinel.
+    pub byte_end: usize,
+
+    /// Zero-based index into the laid-out line list used to build these boundaries.
     pub line_index: usize,
-    /// X-position of this cluster inside the line (logical pixels)
-    pub x_logical:  f32,
+
+    /// Horizontal position within that laid-out line in logical pixels, before device-pixel conversion.
+    pub x_logical: f32,
 }
 
-/// Cursor affinity (gravity) for ambiguous caret positions.
+/// Stored logical attachment side for an ambiguous caret position.
 ///
-/// When a caret lands between two cluster boundaries that represent visually
-/// ambiguous positions, affinity determines which side the caret logically attaches to.
+/// Left is the default. Affinity is navigation state; constructing this value does not
+/// move a cursor, alter a selection or recompute shaped geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CursorAffinity {
-    /// Caret logically attaches to the left boundary.
-    /// Selection collapse resolves toward selection.start().
+    /// Attaches the caret toward the left side of the boundary. This is the default.
     #[default]
     Left,
-    /// Caret logically attaches to the right boundary.
-    /// Selection collapse resolves toward selection.end().
+
+    /// Attaches the caret toward the right side of the boundary.
     Right,
 }
 
-/// A text cursor representing a caret position.
+/// Caret byte position, vertical navigation intent and affinity for the editing substrate (HAL-052/107).
 ///
-/// The position is always a legal caret position (cluster boundary).
+/// The editing owner must keep pos at a legal boundary in the current text and supply a
+/// matching boundary list for navigation. Constructors, collapse helpers and public-field
+/// writes store positions without validating or snapping them. This value owns no text,
+/// widget focus or external [`Selection`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextCursor {
-    /// Legal caret position, always a cluster boundary
-    pub pos:         usize,
-    /// Preferred X position for vertical movement (preserved across up/down)
+    /// UTF-8 byte position that the editing owner keeps at a legal cluster boundary.
+    pub pos: usize,
+
+    /// Horizontal intent retained by vertical navigation; horizontal moves and collapse helpers clear it.
     pub preferred_x: Option<f32>,
-    /// Cursor affinity (gravity) for ambiguous positions
-    pub affinity:    CursorAffinity,
+
+    /// Logical attachment side used by the relevant navigation and selection-collapse helpers.
+    pub affinity: CursorAffinity,
 }
 
 impl TextCursor {
-    /// Create a new cursor at position 0 with Left affinity.
+    /// Constructs a cursor at byte zero with Left affinity and no preferred horizontal position.
+    /// This is the same state as Default and does not inspect a text buffer.
     pub fn new() -> Self {
         Self {
             pos:         0,
@@ -64,7 +72,8 @@ impl TextCursor {
         }
     }
 
-    /// Create a cursor at the specified position with Left affinity.
+    /// Stores the supplied byte position with Left affinity and no preferred horizontal position.
+    /// The caller supplies a legal caret position; no validation or snapping occurs here.
     pub fn at(pos: usize) -> Self {
         Self {
             pos,
@@ -73,7 +82,8 @@ impl TextCursor {
         }
     }
 
-    /// Create a cursor at the specified position with specified affinity.
+    /// Stores the supplied byte position and affinity with no preferred horizontal position.
+    /// The caller supplies a legal caret position; no validation or snapping occurs here.
     pub fn at_with_affinity(pos: usize, affinity: CursorAffinity) -> Self {
         Self {
             pos,
@@ -82,39 +92,54 @@ impl TextCursor {
         }
     }
 
-    /// Move cursor one cluster to the left.
+    /// Moves to the preceding entry in a current boundary list sorted by byte_start.
+    /// At the first entry, keeps pos unchanged. Clears preferred_x and sets Left affinity
+    /// even when already at that edge. An external selection is unchanged.
     ///
-    /// If at first boundary, cursor stays in place.
-    /// Sets affinity = Left.
+    /// # Panics
+    /// Panics if pos is absent from the supplied boundaries, including an empty boundary list.
     pub fn move_left(&mut self, boundaries: &[ClusterBoundary]) {
         self.preferred_x = None;
         self.affinity = CursorAffinity::Left;
+
         let i = find_index_of_pos(boundaries, self.pos);
+
         if i == 0 {
             return;
         }
+
         self.pos = boundaries[i - 1].byte_start;
     }
 
-    /// Move cursor one cluster to the right.
+    /// Moves to the next entry in a current boundary list sorted by byte_start.
+    /// At the last entry, keeps pos unchanged. Clears preferred_x and sets Right affinity
+    /// even when already at that edge. Include the end-of-text sentinel in the list.
     ///
-    /// If at last boundary (sentinel), cursor stays in place.
-    /// Sets affinity = Right.
+    /// # Panics
+    /// Panics if pos is absent from the supplied boundaries, including an empty boundary list.
     pub fn move_right(&mut self, boundaries: &[ClusterBoundary]) {
         self.preferred_x = None;
         self.affinity = CursorAffinity::Right;
+
         let i = find_index_of_pos(boundaries, self.pos);
+
         if i == boundaries.len() - 1 {
             return;
         }
+
         self.pos = boundaries[i + 1].byte_start;
     }
 
-    /// Move cursor to the start of the current line.
-    /// Sets affinity = Left.
+    /// Moves to the first entry in the current contiguous line-index group.
+    /// Uses the supplied laid-out boundaries, clears preferred_x and sets Left affinity;
+    /// it does not update an external selection.
+    ///
+    /// # Panics
+    /// Panics if pos is absent from the supplied boundaries, including an empty boundary list.
     pub fn move_to_start_of_line(&mut self, boundaries: &[ClusterBoundary]) {
         self.preferred_x = None;
         self.affinity = CursorAffinity::Left;
+
         let i = find_index_of_pos(boundaries, self.pos);
         let current_line = boundaries[i].line_index;
 
@@ -123,14 +148,20 @@ impl TextCursor {
         while target > 0 && boundaries[target - 1].line_index == current_line {
             target -= 1;
         }
+
         self.pos = boundaries[target].byte_start;
     }
 
-    /// Move cursor to the end of the current line.
-    /// Sets affinity = Right.
+    /// Moves to the last entry in the current contiguous line-index group.
+    /// Uses the supplied laid-out boundaries, clears preferred_x and sets Right affinity;
+    /// it does not update an external selection.
+    ///
+    /// # Panics
+    /// Panics if pos is absent from the supplied boundaries, including an empty boundary list.
     pub fn move_to_end_of_line(&mut self, boundaries: &[ClusterBoundary]) {
         self.preferred_x = None;
         self.affinity = CursorAffinity::Right;
+
         let i = find_index_of_pos(boundaries, self.pos);
         let current_line = boundaries[i].line_index;
 
@@ -139,39 +170,39 @@ impl TextCursor {
         while target + 1 < boundaries.len() && boundaries[target + 1].line_index == current_line {
             target += 1;
         }
+
         self.pos = boundaries[target].byte_start;
     }
 
-    /// Move cursor up one line, preserving horizontal position.
+    /// Delegates to shared visual-line navigation while leaving any external selection unchanged.
     ///
-    /// Delegates to the canonical Stage-10 implementation.
-    /// Selection is not used (Stage-02 cursor-only API).
+    /// Uses a temporary local selection. With nonempty current boundaries, initializes
+    /// preferred_x from the current boundary when absent and retains it across vertical moves.
+    /// At the first visual line, moves to its start. Empty boundaries leave this cursor unchanged.
     pub fn move_up(&mut self, boundaries: &[ClusterBoundary]) {
         let mut dummy_sel = Selection::at(self.pos);
         move_up(self, &mut dummy_sel, boundaries);
     }
 
-    /// Move cursor down one line, preserving horizontal position.
+    /// Delegates to shared visual-line navigation while leaving any external selection unchanged.
     ///
-    /// Delegates to the canonical Stage-10 implementation.
-    /// Selection is not used (Stage-02 cursor-only API).
+    /// Uses a temporary local selection. With nonempty current boundaries, initializes
+    /// preferred_x from the current boundary when absent and retains it across vertical moves.
+    /// At the last visual line, keeps pos unchanged. Empty boundaries leave this cursor unchanged.
     pub fn move_down(&mut self, boundaries: &[ClusterBoundary]) {
         let mut dummy_sel = Selection::at(self.pos);
         move_down(self, &mut dummy_sel, boundaries);
     }
 
-    /// Collapse the cursor to a specific position.
-    ///
-    /// Resets preferred_x and sets pos to the given position.
-    /// Preserves current affinity.
+    /// Stores the supplied byte position and clears preferred_x while preserving affinity.
+    /// The caller supplies a legal boundary. No validation, snapping or external selection update occurs.
     pub fn collapse_to(&mut self, pos: usize) {
         self.pos = pos;
         self.preferred_x = None;
     }
 
-    /// Collapse the cursor to a specific position with specified affinity.
-    ///
-    /// Resets preferred_x and sets pos and affinity.
+    /// Stores the supplied byte position and affinity and clears preferred_x.
+    /// The caller supplies a legal boundary. No validation, snapping or external selection update occurs.
     pub fn collapse_to_with_affinity(&mut self, pos: usize, affinity: CursorAffinity) {
         self.pos = pos;
         self.preferred_x = None;
@@ -180,99 +211,106 @@ impl TextCursor {
 }
 
 impl Default for TextCursor {
+    /// Constructs the same byte-zero, Left-affinity cursor as [`Self::new`], with no preferred horizontal position.
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// A text selection with anchor and head positions.
+/// Directed selection endpoints whose normalized range is half-open (HAL-052/107).
 ///
-/// Both anchor and head must always be valid cluster boundary byte_start values.
-/// Selection range is half-open: [start, end) where start = min(anchor, head).
+/// The selected interval is start()..end(), independent of selection direction. The editing
+/// owner keeps both endpoints at legal caret boundaries in the current text. Public fields
+/// and endpoint helpers store values without validation; this value does not move a cursor
+/// or modify the text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Selection {
-    /// Anchor position (where selection started)
+    /// Fixed UTF-8 byte endpoint retained while the selection head is extended.
     pub anchor: usize,
-    /// Head position (where cursor is, may be before or after anchor)
-    pub head:   usize,
+
+    /// Moving UTF-8 byte endpoint, which may be before or after the anchor.
+    pub head: usize,
 }
 
 impl Selection {
-    /// Create a new collapsed selection at position 0.
+    /// Constructs a collapsed selection at byte zero, with the same state as Default.
     pub fn new() -> Self {
         Self { anchor: 0, head: 0 }
     }
 
-    /// Create a collapsed selection at the specified position.
+    /// Constructs a collapsed selection at the supplied byte position without validating it.
     pub fn at(pos: usize) -> Self {
         Self { anchor: pos, head: pos }
     }
 
-    /// Clear the selection and collapse to a single position.
+    /// Sets both endpoints to the supplied byte position without moving a separate cursor or validating the position.
     pub fn clear(&mut self, pos: usize) {
         self.anchor = pos;
         self.head = pos;
     }
 
-    /// Extend the selection by moving the head to a new position.
+    /// Changes only the head, preserving the anchor and storing the supplied byte position without validation.
     pub fn extend_to(&mut self, head: usize) {
         self.head = head;
     }
 
-    /// Check if the selection is empty (anchor equals head).
+    /// Returns whether the two stored endpoints coincide.
     pub fn is_empty(&self) -> bool {
         self.anchor == self.head
     }
 
-    /// Get the start of the selection (minimum of anchor and head).
+    /// Returns the lesser endpoint, the inclusive start of the normalized selected interval.
     pub fn start(&self) -> usize {
         self.anchor.min(self.head)
     }
 
-    /// Get the end of the selection (maximum of anchor and head).
+    /// Returns the greater endpoint, the exclusive end of the normalized selected interval.
     pub fn end(&self) -> usize {
         self.anchor.max(self.head)
     }
 }
 
 impl Default for Selection {
+    /// Constructs the same byte-zero collapsed selection as [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// A word boundary representing a range of text that forms a "word".
-///
-/// Used for double-click word selection and word-drag expansion.
+/// Half-open UTF-8 byte range used for word selection and word-drag expansion.
+/// Tokenization and boundary construction belong to the editing helpers; these public
+/// endpoints do not validate, normalize or select text by themselves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WordBoundary {
-    /// Byte index at word start
+    /// Inclusive UTF-8 byte offset at the start of the selection unit.
     pub start: usize,
-    /// Byte index at word end (exclusive)
-    pub end:   usize,
+
+    /// Exclusive UTF-8 byte offset at the end of the selection unit.
+    pub end: usize,
 }
 
-/// A line boundary representing a range of text that forms a logical line.
-///
-/// Used for triple-click line selection and line-drag expansion.
+/// Half-open UTF-8 byte range used for line selection and line-drag expansion.
+/// The editing helpers determine the endpoints; this stored range does not perform
+/// layout, validate positions or change a selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineBoundary {
-    /// Byte index of first cluster in line
+    /// Inclusive UTF-8 byte position at the start of the selected line.
     pub start: usize,
-    /// Byte index AFTER last cluster in line (or sentinel)
-    pub end:   usize,
+
+    /// Exclusive UTF-8 byte position at the end of the selected line.
+    pub end: usize,
 }
 
-/// A paragraph boundary representing a range of text that forms a paragraph.
-///
-/// Used for quadruple-click paragraph selection and paragraph-drag expansion.
-/// A paragraph is a maximal run of consecutive non-empty lines.
+/// Half-open UTF-8 byte range used for paragraph selection and paragraph-drag expansion.
+/// A paragraph is a maximal run of consecutive nonempty lines. The editing helpers
+/// construct the range; these fields do not scan text, validate positions or change selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphBoundary {
-    /// Byte index of first cluster in paragraph
+    /// Inclusive UTF-8 byte position at the start of the paragraph.
     pub start: usize,
-    /// Byte index AFTER last cluster in paragraph (or sentinel)
-    pub end:   usize,
+
+    /// Exclusive UTF-8 byte position at the end of the paragraph.
+    pub end: usize,
 }
 
 /// Token kind for word selection tokenization.
@@ -2179,18 +2217,16 @@ fn find_index_of_pos(boundaries: &[ClusterBoundary], pos: usize) -> usize {
 }
 
 impl ClusterBoundary {
-    /// Build cluster boundaries from laid-out lines.
+    /// Builds caret boundaries from the current shaped lines and their exact original UTF-8 text.
     ///
-    /// Uses a strict 2-pass algorithm:
-    /// - Pass 1: Collect all cluster byte_starts, deduplicate, sort, derive byte_ends
-    /// - Pass 2: Walk lines/runs/glyphs in visual order, emit boundaries
+    /// Collects logical byte extents first, then walks laid-out glyph groups to attach line-local
+    /// geometry and explicit newline boundaries. Adds byte zero and an end-of-text sentinel.
+    /// The returned vector is sorted by byte_start for logical caret progression; it is not
+    /// returned in visual glyph traversal order (HAL-107 boundary-order invariants).
     ///
-    /// # Arguments
-    /// - `lines`: Laid-out lines from ParagraphLayoutEngine
-    /// - `text`: The original text string
-    ///
-    /// # Returns
-    /// Vector of ClusterBoundary in visual order, including end-of-text sentinel.
+    /// Empty text produces one zero-position sentinel. The caller supplies matching current
+    /// layout and text; this helper does not shape text, validate that correspondence or
+    /// rebuild a widget's layout cache.
     pub fn build_from_lines(lines: &[Line], text: &str) -> Vec<ClusterBoundary> {
         if text.is_empty() {
             // Empty text: just the sentinel at position 0
@@ -2202,10 +2238,7 @@ impl ClusterBoundary {
             }];
         }
 
-        // ====================================================================
-        // PASS 1: Logical extents
-        // ====================================================================
-        // Collect all cluster byte_starts from all runs/glyphs
+        // Derive logical byte extents before attaching laid-out geometry.
         let mut byte_starts: Vec<usize> = Vec::new();
 
         for line in lines {
@@ -2234,18 +2267,13 @@ impl ClusterBoundary {
 
         // Build logical extents map: start -> end
         let mut logical_extents: HashMap<usize, usize> = HashMap::new();
+
         for (i, &start) in byte_starts.iter().enumerate() {
             let end = if i + 1 < byte_starts.len() { byte_starts[i + 1] } else { text.len() };
             logical_extents.insert(start, end);
         }
 
-        // ====================================================================
-        // PASS 2: Visual walk
-        // ====================================================================
-        // Walk lines -> runs -> glyphs in the order returned by ParagraphLayoutEngine.
-        // For each consecutive group of glyphs with the same cluster number,
-        // emit a ClusterBoundary.
-
+        // Attach line-local geometry while walking shaped glyph groups.
         let mut boundaries: Vec<ClusterBoundary> = Vec::new();
         let mut seen_byte_starts: std::collections::HashSet<usize> = std::collections::HashSet::new();
 
@@ -2271,11 +2299,14 @@ impl ClusterBoundary {
 
                     // Consume all glyphs with the same cluster number
                     let mut cluster_advance: f32 = 0.0;
+
                     while glyph_idx < run.glyphs.len() {
                         let g = &run.glyphs[glyph_idx];
+
                         if run.range.start + g.cluster as usize != cluster_byte_start {
                             break;
                         }
+
                         cluster_advance += g.advance;
                         glyph_idx += 1;
                     }
@@ -2310,6 +2341,7 @@ impl ClusterBoundary {
                         x_logical: x_offset, // At end of line content
                     });
                 }
+
                 // Advance past the newline for the next line
                 current_text_offset = line_max_byte_end + 1;
             } else {
