@@ -19,29 +19,45 @@ pub const HIT_TEST_CELL_HEIGHT: f32 = 64.0;
 /// Below this, naive DFS is used (grid overhead not worth it).
 pub const HIT_TEST_ACCEL_THRESHOLD: usize = 128;
 
-/// A candidate node for hit-testing, with its absolute rect.
+/// A node and its original bounds stored in a hit-test bucket.
+///
+/// A node can appear in several buckets if its bounds overlap several cells.
 #[derive(Clone, Copy, Debug)]
 pub struct HitTestCandidate {
-    pub node_id:  NodeId,
+    /// Node identifier supplied to [`HitTestGrid::rebuild`].
+    pub node_id: NodeId,
+
+    /// Original node bounds in absolute logical coordinates.
+    ///
+    /// The grid uses the viewport intersection to choose buckets.
     pub abs_rect: RectF,
 }
 
-/// Spatial acceleration grid for hit-testing.
+/// A fixed-cell grid that narrows a hit test to one viewport bucket.
 ///
-/// Partitions the viewport into fixed-size cells. Each cell holds a list
-/// of candidates in PAINT ORDER (back-to-front). Query returns candidates
-/// for a point; caller iterates in reverse (front-to-back) to find topmost.
+/// Buckets preserve the supplied back-to-front paint order. The caller
+/// checks current node eligibility, point containment, and clipping before
+/// selecting a target.
 pub struct HitTestGrid {
+    /// Absolute logical bounds used to locate buckets.
+    ///
+    /// Assigning this field changes only the bounds used for lookup. Use
+    /// [`Self::rebuild`] to update the bounds and bucket layout together.
     pub viewport: RectF,
-    cell_width:   f32,
-    cell_height:  f32,
-    cols:         u32,
-    rows:         u32,
-    buckets:      Vec<Vec<HitTestCandidate>>,
+
+    cell_width:  f32,
+    cell_height: f32,
+    cols:        u32,
+    rows:        u32,
+    buckets:     Vec<Vec<HitTestCandidate>>,
 }
 
 impl HitTestGrid {
-    /// Create a new hit-test grid for the given viewport.
+    /// Creates an empty grid for an absolute logical viewport.
+    ///
+    /// Supply finite viewport bounds and positive, finite cell sizes in
+    /// logical units. The grid rounds up to cover the viewport with at
+    /// least one row and one column.
     pub fn new(viewport: RectF, cell_width: f32, cell_height: f32) -> Self {
         let cols = ((viewport.width / cell_width).ceil() as u32).max(1);
         let rows = ((viewport.height / cell_height).ceil() as u32).max(1);
@@ -57,28 +73,30 @@ impl HitTestGrid {
         }
     }
 
-    /// Rebuild grid from absolute node rects.
+    /// Replaces the viewport and repopulates the grid at the existing cell sizes.
     ///
-    /// - `viewport`: logical viewport rect (e.g. (0, 0, width, height))
-    /// - `nodes`: slice of (NodeId, abs_rect) pairs in PAINT ORDER (back-to-front)
+    /// Supply node IDs and absolute logical bounds in back-to-front paint
+    /// order. Each nonempty viewport intersection determines the cells to
+    /// populate, with exclusive right and bottom edges. Each cell stores the
+    /// original node bounds and preserves the supplied order.
     pub fn rebuild(&mut self, viewport: RectF, nodes: &[(NodeId, RectF)]) {
         self.viewport = viewport;
         self.cols = ((viewport.width / self.cell_width).ceil() as u32).max(1);
         self.rows = ((viewport.height / self.cell_height).ceil() as u32).max(1);
         let bucket_count = (self.cols * self.rows) as usize;
 
-        // Resize buckets if needed
+        // Reuse bucket storage where possible and discard the previous entries.
         if self.buckets.len() != bucket_count {
             self.buckets.resize(bucket_count, Vec::new());
         }
 
-        // Clear all buckets
         for bucket in &mut self.buckets {
             bucket.clear();
         }
 
-        // Intersections are half-open, including visible portions with outside origins.
+        // Append in the supplied order to preserve each bucket's paint order.
         for &(node_id, abs_rect) in nodes {
+            // Include visible portions of nodes whose origins are outside the viewport.
             let left = abs_rect.x.max(viewport.x);
             let top = abs_rect.y.max(viewport.y);
             let right = (abs_rect.x + abs_rect.width).min(viewport.x + viewport.width);
@@ -86,10 +104,13 @@ impl HitTestGrid {
             if !(left < right && top < bottom) {
                 continue;
             }
+
+            // Round outward to a half-open range of cells.
             let first_col = ((left - viewport.x) / self.cell_width).floor() as u32;
             let first_row = ((top - viewport.y) / self.cell_height).floor() as u32;
             let end_col = (((right - viewport.x) / self.cell_width).ceil() as u32).min(self.cols);
             let end_row = (((bottom - viewport.y) / self.cell_height).ceil() as u32).min(self.rows);
+
             for row in first_row..end_row {
                 for col in first_col..end_col {
                     self.buckets[(row * self.cols + col) as usize].push(HitTestCandidate { node_id, abs_rect });
@@ -98,12 +119,16 @@ impl HitTestGrid {
         }
     }
 
-    /// Query candidates at a point in absolute logical coordinates.
+    /// Borrows the bucket for a point in absolute logical coordinates.
     ///
-    /// Returns a slice of candidates in PAINT ORDER (back-to-front).
-    /// Caller should iterate in reverse to find topmost hit.
+    /// The slice contains the whole bucket in back-to-front order. Iterate
+    /// in reverse to consider frontmost candidates first, then check point
+    /// containment and clipping before accepting a candidate.
+    ///
+    /// Returns an empty slice when the point is outside the viewport, the
+    /// bucket cannot be addressed, or the bucket has no candidates.
     pub fn query(&self, point: Point) -> &[HitTestCandidate] {
-        // If outside viewport, return empty slice
+        // The viewport's right and bottom edges are exclusive.
         if point.x < self.viewport.x
             || point.y < self.viewport.y
             || point.x >= self.viewport.x + self.viewport.width
@@ -112,11 +137,13 @@ impl HitTestGrid {
             return &[];
         }
 
+        // Map the point relative to the viewport origin before checking the cell indices.
         let cx = ((point.x - self.viewport.x) / self.cell_width).floor();
         let cy = ((point.y - self.viewport.y) / self.cell_height).floor();
         if cx < 0.0 || cy < 0.0 {
             return &[];
         }
+
         let col = cx as u32;
         let row = cy as u32;
         if col >= self.cols || row >= self.rows {
