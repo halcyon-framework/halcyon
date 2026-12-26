@@ -442,10 +442,18 @@ impl FrozenPresentationBindings<'_> {
     }
 }
 
-/// Opt-in GPU-cache/lifecycle callback invoked after final layout and before
-/// paint. Implementing this trait does not admit a WidgetTree participant;
-/// registration also requires an opaque SPEC-HAL-295A `CustomRenderAdmission`.
+/// Participant-local GPU cache preparation for a target (SPEC-HAL-266A).
+///
+/// The engine invokes preparation after final logical layout and before
+/// immutable Paint. Participation also requires the widget's
+/// `CustomRenderAdmission` marker under SPEC-HAL-295A.
 pub trait CustomRenderParticipant {
+    /// Prepares or reuses the participant's rebuildable GPU cache for the
+    /// engine-supplied target metrics and returns a preparation report.
+    ///
+    /// The callback uses semantic and animation inputs already established by
+    /// Update. Changes are scoped to the participant's own cache and resource
+    /// lifecycle state. The engine evaluates the report for publication.
     fn prepare_custom_render(&mut self, metrics: &CustomRenderTargetMetrics) -> CustomRenderPreparationOutcome;
 }
 

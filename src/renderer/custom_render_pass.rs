@@ -146,13 +146,18 @@ pub type CustomRenderPassResult<T> = Result<T, CustomRenderPassError>;
 
 static NEXT_CUSTOM_RENDER_PRESENTATION_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Opaque identity used to resolve one admitted producer's published front for
-/// the renderer-owned target currently being materialized.
+/// Opaque identity shared by a custom-render admission marker and its
+/// presentation bindings.
+///
+/// The engine pairs this identity with its current target surface to resolve
+/// the participant's published front (SPEC-HAL-295A).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CustomRenderPresentationId(NonZeroU64);
 
-/// Participant-local publication returned from the authorized preparation
-/// callback. The engine supplies the target identity separately.
+/// Presentation identity and texture ID reported during target preparation.
+///
+/// The engine supplies the target surface separately and evaluates the
+/// reported binding for publication (SPEC-HAL-266A).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CustomRenderPresentationBinding {
     presentation_id:        CustomRenderPresentationId,
@@ -161,10 +166,12 @@ pub struct CustomRenderPresentationBinding {
 }
 
 impl CustomRenderPresentationBinding {
+    /// Returns the stored presentation identity.
     pub const fn presentation_id(self) -> CustomRenderPresentationId {
         self.presentation_id
     }
 
+    /// Returns the stored texture ID.
     pub const fn texture_id(self) -> u64 {
         self.texture_id
     }
@@ -174,10 +181,11 @@ impl CustomRenderPresentationBinding {
     }
 }
 
-/// Opaque SPEC-HAL-295A marker for a WidgetTree participant's explicit public
-/// opt-in to the custom-render lifecycle. Implementing
-/// `CustomRenderParticipant` alone does not admit a node; the widget must store
-/// a marker created through this custom-render path.
+/// Widget-held marker for explicit custom-render opt-in (SPEC-HAL-295A).
+///
+/// A participating widget stores this marker in addition to implementing
+/// `CustomRenderParticipant`. The engine owns participant registration and
+/// target preparation.
 #[derive(Debug)]
 #[must_use = "store this marker on the admitted custom-render widget"]
 pub struct CustomRenderAdmission {
@@ -185,22 +193,27 @@ pub struct CustomRenderAdmission {
 }
 
 impl CustomRenderAdmission {
-    /// Explicitly admit one widget to the SPEC-HAL-295 custom-render path.
+    /// Creates an opt-in marker with a fresh presentation identity.
     ///
-    /// The `GpuResources` argument places the opt-in at Halcyon's public
-    /// custom-render resource boundary. This marker stores no resource reference
-    /// or identity, grants no GPU access, and does not authenticate a Device or
-    /// Queue. The widget's actual resources and publication lifecycle must
-    /// independently satisfy SPEC-HAL-295A. Target metrics remain renderer-owned
-    /// and are supplied later by SPEC-HAL-266A preparation.
+    /// The `GpuResources` argument places opt-in at the public resource
+    /// boundary. Construction uses only the presentation identity allocator,
+    /// and the marker stores only that identity. Resource admission stays
+    /// with the engine's existing checks.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the presentation identity space is exhausted.
     pub fn from_gpu_resources(_gpu: &GpuResources) -> Self {
         Self::new()
     }
 
+    /// Copies this marker's presentation identity.
     pub const fn presentation_id(&self) -> CustomRenderPresentationId {
         self.presentation_id
     }
 
+    /// Pairs the marker's identity with the supplied texture ID for reporting
+    /// in a target preparation outcome.
     pub const fn presentation_binding(&self, texture_id: u64) -> CustomRenderPresentationBinding {
         CustomRenderPresentationBinding {
             presentation_id: self.presentation_id,
