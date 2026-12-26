@@ -1,17 +1,11 @@
-//! SPEC-HAL-103 Stage 1-5: System font provider with platform-specific discovery.
+//! Font bytes and metadata for a system UI face or bundled Inter.
 //!
-//! This module provides:
-//! - `load_default_system_ui_font()` - Returns native OS UI font
-//!   - Windows: Segoe UI via DirectWrite (Stage 4)
-//!   - macOS/iOS: SF system font via CoreText (Stage 5)
-//!   - Linux: system-ui via fontconfig (Stage 6 - not yet implemented)
-//! - `load_legacy_embedded_inter()` - Returns bundled Inter-Regular as explicit legacy fallback
+//! Call [`load_default_system_ui_font`] to try platform discovery. Choose
+//! [`load_legacy_embedded_inter`] explicitly for a bundled face, either
+//! directly or as a fallback when discovery returns `None`.
 //!
-//! RULE: No function named "system" may ever return Inter implicitly.
-//!
-//! Consumers:
-//! - `FontManagerTextEngine` (UI thread shaping)
-//! - `WgpuRenderer` (glyph rasterization via FontManager)
+//! Both loaders supply [`SystemFontDescriptor`] values. Font registration
+//! remains a separate operation owned by the font manager under HAL051.
 
 use crate::platform::font_manager::FontWeight;
 use std::sync::Arc;
@@ -19,28 +13,37 @@ use std::sync::Arc;
 /// Bundled legacy font (Inter-Regular) for fallback when OS font discovery fails.
 static EMBEDDED_INTER_FONT: &[u8] = include_bytes!("../../assets/fonts/Inter/InterVariable.ttf");
 
-/// Descriptor for a system font, containing all metadata and raw font data.
+/// Font bytes and face metadata from platform discovery or a bundled asset.
+///
+/// Cloning copies the metadata and shares the byte buffer. The descriptor
+/// holds no native handle. Constructing it neither checks the metadata
+/// against the bytes nor registers the face.
 #[derive(Clone)]
 pub struct SystemFontDescriptor {
-    /// Font family name (e.g., "Inter", "SF Pro")
+    /// Owned family name supplied by the loader.
     pub family_name: String,
-    /// Font weight
-    pub weight:      FontWeight,
-    /// Whether the font is italic
-    pub italic:      bool,
-    /// Raw font file data (TTF/OTF)
-    pub data:        Arc<Vec<u8>>,
+
+    /// Weight assigned to the face in this descriptor.
+    pub weight: FontWeight,
+
+    /// Whether the descriptor identifies the face as italic.
+    pub italic: bool,
+
+    /// Raw font bytes. Cloning the `Arc` shares this buffer.
+    pub data: Arc<Vec<u8>>,
 }
 
-/// Load the native OS system UI font.
+/// Attempts to load the system UI font without substituting bundled Inter.
 ///
-/// Returns `Some(descriptor)` if the platform provides a system UI font,
-/// `None` if discovery fails or is not yet implemented.
+/// On Windows, the loader requests upright Segoe UI Regular from DirectWrite
+/// and uses the first nonempty backing file it can read.
 ///
-/// # Platform behavior
-/// - Windows: Queries DirectWrite for Segoe UI Regular (SPEC-HAL-103 Stage 4)
-/// - macOS/iOS: Queries CoreText for SF system font (SPEC-HAL-103 Stage 5)
-/// - Linux: Will query fontconfig for system-ui (Stage 6 - not yet implemented)
+/// On macOS and iOS, the loader asks CoreText for the system UI face and
+/// builds font bytes from its available tables. It uses `.AppleSystemUIFont`
+/// if the family name is unavailable and reports regular weight and upright style.
+///
+/// Returns `None` if discovery fails. All other targets, including Linux
+/// and WebAssembly, currently return `None`.
 pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
     #[cfg(target_os = "windows")]
     {
@@ -54,7 +57,6 @@ pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
     {
-        // SPEC-HAL-103 Stage 6: Linux not yet implemented
         None
     }
 }
@@ -284,15 +286,12 @@ fn calculate_table_checksum(data: &[u8]) -> u32 {
     sum
 }
 
-/// Load the legacy embedded Inter font as fallback.
+/// Returns the bundled Inter bytes with family `Inter`, weight `Regular`
+/// and `italic = false`. This loader skips system font discovery.
 ///
-/// This is the ONLY way to access the bundled Inter font.
-/// Use this when `load_default_system_ui_font()` returns `None`.
-///
-/// This function exists to:
-/// 1. Provide a guaranteed fallback font when OS discovery fails
-/// 2. Maintain backwards compatibility during SPEC-HAL-103 migration
-/// 3. Support tests and tooling that need a known font
+/// Each call copies the embedded `InterVariable.ttf` asset into a fresh
+/// `Vec<u8>` and wraps it in a new `Arc`. To share that allocation, clone
+/// the returned descriptor or its `data` field.
 pub fn load_legacy_embedded_inter() -> SystemFontDescriptor {
     SystemFontDescriptor {
         family_name: "Inter".to_string(),
