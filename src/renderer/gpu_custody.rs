@@ -1,6 +1,8 @@
 //! Bounds for GPU custody on the adopted shared-memory browser profile.
 //! CPU jobs and their proof values retain their own Send contracts.
 
+// The wasm32/unknown atomics profile uses UI-local GPU values. Other
+// profiles retain Send + Sync bounds.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
 pub(crate) trait GpuValue: std::any::Any {}
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
@@ -11,7 +13,8 @@ pub(crate) trait GpuValue: std::any::Any + Send + Sync {}
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
 impl<T: std::any::Any + Send + Sync + ?Sized> GpuValue for T {}
 
-/// Keeps the original typed Arc allocation; only its GPU-local erasure differs.
+// Keep the original Arc allocation on each profile. The atomic browser
+// branch boxes the typed handle and the other branch erases its pointee type.
 pub(crate) struct GpuErasedArc {
     #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
     value: Box<dyn std::any::Any>,
@@ -42,6 +45,7 @@ impl GpuErasedArc {
         }
     }
 
+    // Account for the payload bytes of the boxed Arc handle on the UI-local profile.
     pub(crate) const fn metadata_bytes() -> usize {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
         {
@@ -54,6 +58,8 @@ impl GpuErasedArc {
     }
 }
 
+// Completion callbacks, notifications and charges also allow UI-local
+// captures on the selected atomic browser profile.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
 pub(crate) trait GpuCompletionCallback: 'static {}
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
