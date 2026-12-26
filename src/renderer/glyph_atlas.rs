@@ -428,24 +428,29 @@ impl SkylinePacker {
 // GlyphAtlas - GPU-resident glyph storage
 // ============================================================================
 
-/// GPU-resident glyph atlas for text rendering.
+/// GPU texture and cache for rasterized glyph coverage.
 ///
-/// Stores rasterized glyph bitmaps in a GPU texture and provides
-/// UV coordinates for rendering text as textured quads.
+/// The atlas expands grayscale to equal RGB channels and takes the RGB
+/// channels from RGBX input. Each uploaded source pixel gets alpha 255.
 ///
-/// SPEC-HAL-064 Phase 2: Uses RGBA8 format to support LCD subpixel coverage.
-/// Each pixel stores {cov_r, cov_g, cov_b, 255} for subpixel glyphs,
-/// or {gray, gray, gray, 255} for grayscale glyphs.
+/// Renderer Compile owns working-set admission, uploads and final UV lookup
+/// (SPEC-HAL-066 and SPEC-HAL-360). The GPU arena tracks the lifetime of the
+/// texture allocation (SPEC-HAL-040).
 pub struct GlyphAtlas {
-    /// GPU texture holding glyph bitmaps (RGBA8 format for LCD subpixel)
-    pub texture:     wgpu::Texture,
-    /// Texture view for shader binding
-    pub view:        wgpu::TextureView,
-    /// Sampler for texture filtering
-    pub sampler:     wgpu::Sampler,
-    /// SPEC-HAL-040 Stage 5: Arena ID for the current atlas texture.
-    /// Used for lifetime tracking and scheduled destruction on growth.
-    pub texture_id:  GpuResourceId,
+    /// Current `Rgba8Unorm` allocation containing glyph coverage.
+    pub texture: wgpu::Texture,
+
+    /// Shader binding view of the current texture, replaced when the atlas grows.
+    pub view: wgpu::TextureView,
+
+    /// Clamp-to-edge sampler with linear minification and magnification and
+    /// nearest mip filtering.
+    pub sampler: wgpu::Sampler,
+
+    /// Registration of the current texture in the GPU arena. Growth registers
+    /// the replacement texture and schedules the previous one for retirement.
+    pub texture_id: GpuResourceId,
+
     /// Bin packer for allocation
     packer:          SkylinePacker,
     /// Cached glyph entries
@@ -477,20 +482,18 @@ impl GlyphAtlas {
         (self.width, self.height)
     }
 
-    /// Maximum atlas dimension (8192x8192)
+    /// Nominal growth ceiling per axis, in atlas texels. The effective limit
+    /// is the smaller of this value and the device's maximum 2D texture dimension.
     pub const MAX_SIZE: u32 = 8192;
 
-    /// Create a new glyph atlas with the given initial size.
+    /// Creates an empty atlas at the supplied `width` and `height` in texels.
     ///
-    /// SPEC-HAL-040 Stage 5: The atlas texture is registered in the GPU arena
-    /// for lifetime tracking.
+    /// Supply dimensions supported by the device. The constructor registers the
+    /// texture at `epoch` and allocates a CPU mirror with four bytes per texel.
     pub fn new(device: &wgpu::Device, width: u32, height: u32, arena: &mut GpuResourceArena, epoch: FrameEpoch) -> Self {
         let (texture, view) = Self::create_texture(device, width, height);
-
-        // SPEC-HAL-040 Stage 5: Register texture in arena for lifetime tracking
         let texture_id = arena.register(GpuResourceKind::Texture, epoch);
 
-        // Linear filtering for smooth anti-aliased text
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Glyph Atlas Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -512,7 +515,6 @@ impl GlyphAtlas {
             access_tick: AtomicU64::new(0),
             width,
             height,
-            // SPEC-HAL-064 Phase 2: 4 bytes per pixel for RGBA8
             cpu_data: vec![0; (width * height * 4) as usize],
             glyph_locations: Vec::new(),
             free_slots: Vec::new(),
@@ -544,14 +546,15 @@ impl GlyphAtlas {
         (texture, view)
     }
 
-    /// Get an existing glyph entry from the cache.
+    /// Copies the current entry on a hit and refreshes its recency for
+    /// least-recently-used (LRU) eviction. A miss returns `None`.
     pub fn get(&self, key: &GlyphKey) -> Option<AtlasEntry> {
         let cached = self.entries.get(key)?;
         cached.last_used.store(self.next_access_tick(), Ordering::Relaxed);
         Some(cached.entry)
     }
 
-    /// Check if a glyph is already cached.
+    /// Returns whether the key is cached. A hit refreshes its LRU recency.
     pub fn contains(&self, key: &GlyphKey) -> bool {
         if let Some(cached) = self.entries.get(key) {
             cached.last_used.store(self.next_access_tick(), Ordering::Relaxed);
@@ -753,23 +756,25 @@ impl GlyphAtlas {
         None
     }
 
-    /// Insert a glyph into the atlas.
+    /// Inserts glyph coverage and returns its current atlas entry.
     ///
-    /// Returns the atlas entry with UV coordinates.
-    /// If the atlas is full, it will attempt to grow, then evict LRU entries at max size.
+    /// A cache hit refreshes LRU recency and returns the stored entry. A miss
+    /// uses `metrics.width` and `metrics.height` to allocate a padded slot.
     ///
-    /// SPEC-HAL-040 Stage 5: Arena and epoch are passed through for texture
-    /// lifetime tracking on growth.
+    /// Provide tightly packed `bitmap` bytes for those dimensions.
+    /// `bitmap_format` selects grayscale at one byte per pixel or RGBX at four
+    /// bytes per pixel, independently of `key.format`. The caller checks that
+    /// the key, format and storage agree. The new entry stores the supplied
+    /// `oversample` factor in raster pixels per display pixel.
     ///
-    /// SPEC-HAL-064 Phase 2: Handles both grayscale and SubpixelRgb formats.
-    /// Grayscale glyphs are converted to RGBA {g,g,g,255}.
-    /// SubpixelRgb glyphs are stored as {R,G,B,255}.
+    /// If a slot is unavailable, this method tries to grow and repack before
+    /// evicting least-recently-used entries. It uses an empty protection set.
+    /// On insertion, a positive-sized bitmap is uploaded to the texture and
+    /// copied into the CPU mirror.
     ///
-    /// `bitmap_format` specifies the actual format of the bitmap pixels,
-    /// which may differ from the key's format field.
-    ///
-    /// `oversample` is the R-010B oversample factor (default 2.0). The bitmap
-    /// is this many times larger than the display size.
+    /// Returns `None` if the padded extent overflows, exceeds the growth
+    /// ceiling or cannot be allocated. A failed slot search can leave earlier
+    /// growth or eviction effects in place.
     pub fn insert_glyph(
         &mut self,
         key: GlyphKey,
@@ -1069,38 +1074,29 @@ impl GlyphAtlas {
         true
     }
 
-    /// Get the current atlas dimensions.
+    /// Returns the current texture width and height in atlas texels.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
-    /// Get the number of cached glyphs.
+    /// Counts the current cache entries.
     pub fn glyph_count(&self) -> usize {
         self.entries.len()
     }
 
-    /// Clear all cached glyphs from the atlas.
+    /// Clears glyph residency and resets packing and LRU state at the current size.
     ///
-    /// Resets the packer and entry map while keeping the GPU texture allocated.
-    /// The texture is cleared to zeros.
+    /// Keeps the texture, view, sampler and arena registration. Zeroes the CPU
+    /// mirror and queues a zero-filled write over the entire RGBA texture.
     pub fn clear(&mut self, queue: &wgpu::Queue) {
-        // Reset packer to initial state
         self.packer.reset(self.width, self.height);
-
-        // Clear entry map
         self.entries.clear();
-
-        // Clear glyph locations
         self.glyph_locations.clear();
-
-        // Clear reusable slots and access counters
         self.free_slots.clear();
         self.access_tick.store(0, Ordering::Relaxed);
 
-        // Clear CPU data
+        // Later repacks read the CPU mirror, so reset it along with the texture.
         self.cpu_data.fill(0);
-
-        // Clear GPU texture by uploading zeroed data (4 bytes per pixel)
         let zeroed = vec![0u8; (self.width * self.height * 4) as usize];
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
