@@ -1,64 +1,31 @@
-// ============================================================================
-// Deferred Wiring Pattern (Internal)
-// ============================================================================
-//
-// Reusable mechanism for composite widgets that require NodeIds wired after
-// tree mount but before first layout.
-//
-// Lifecycle:
-//   1. Widget constructed with placeholders (Deferred::new())
-//   2. NodeIds wired exactly once after tree mount (Deferred::set())
-//   3. Sealed before first layout (Deferred::seal())
-//
-// After sealing:
-//   - Wiring MUST NOT change (hard panic in all builds)
-//   - Widget is immutable w.r.t. structural topology
-//
-// SPEC-HAL-154: Enforcement MUST be hard failures in release builds.
-// FORBID-SEAL-1: Debug-only enforcement is forbidden.
-//
-// This is NOT convenience. This is architectural pressure to prevent:
-//   - Partial trees
-//   - Dynamic re-parenting
-//   - "Just set it later" hacks
+// Composite widgets can fill deferred node references after mount. The
+// layout helper checks completeness and seals the wiring for initial layout.
 
 use std::fmt;
 
-/// Deferred value holder with seal-after-layout semantics.
-///
-/// Avoids repeating "placeholder NodeId + sealed flag" everywhere.
-/// This is the reusable primitive for composite widget wiring.
+// Single-assignment storage for a reference that is wired after mount.
 pub(crate) struct Deferred<T> {
     value:  Option<T>,
     sealed: bool,
 }
 
 impl<T> Deferred<T> {
-    /// Compatibility alias for [`Self::new_unset`].
     pub fn new() -> Self {
         Self::new_unset()
     }
 
-    /// Canonical constructor for an unset, unsealed deferred value holder.
     pub fn new_unset() -> Self {
         Self { value: None, sealed: false }
     }
 
-    /// Set the deferred value (single-assignment).
-    ///
-    /// # Panics
-    /// - Panics if called after seal() (SPEC-HAL-154: wiring phase violation).
-    /// - Panics if already set (SPEC-HAL-154: single-assignment).
+    // Panics on a write after sealing or after a value was assigned.
     pub fn set(&mut self, v: T) {
         assert!(!self.is_sealed(), "Deferred::set called after seal (SPEC-HAL-154: wiring phase violation)");
         assert!(self.value.is_none(), "Deferred::set called twice (SPEC-HAL-154: single-assignment violation)");
         self.value = Some(v);
     }
 
-    /// Get the deferred value (copy).
-    ///
-    /// # Panics
-    /// Panics if value was never set (wiring incomplete).
+    // Reads the assigned value by copy, even before sealing. Panics while unset.
     pub fn get(&self) -> T
     where
         T: Copy,
@@ -66,23 +33,17 @@ impl<T> Deferred<T> {
         self.value.expect("Deferred::get called before value set (wiring incomplete)")
     }
 
-    /// Check if a value has been set.
     pub fn is_set(&self) -> bool {
         self.value.is_some()
     }
 
-    /// Seal the deferred value, making it immutable.
-    ///
-    /// # Panics
-    /// - Panics if called without a value set (SPEC-HAL-154: wiring incomplete).
-    /// - Panics if already sealed (SPEC-HAL-154: double-seal).
+    // Panics if the holder is already sealed or the value is still unset.
     pub fn seal(&mut self) {
         assert!(!self.is_sealed(), "Deferred::seal called twice (SPEC-HAL-154: double-seal violation)");
         assert!(self.value.is_some(), "Deferred::seal called before value set (SPEC-HAL-154: wiring incomplete)");
         self.sealed = true;
     }
 
-    /// Check if this deferred value has been sealed.
     pub fn is_sealed(&self) -> bool {
         self.sealed
     }
@@ -109,81 +70,38 @@ impl<T: Clone> Clone for Deferred<T> {
     }
 }
 
-/// INTERNAL: Trait for widgets that require NodeIds wired after tree mount
-/// but before layout.
+/// Hooks for wiring a widget's structural `NodeId` references after mount.
 ///
-/// Lifecycle:
-///   1. Constructed with placeholders
-///   2. Wired exactly once
-///   3. Sealed before first layout
-///
-/// After sealing:
-///   - Wiring MUST NOT change
-///   - Mutation is illegal (hard panic in all builds per SPEC-HAL-154)
-///
-/// This trait is exposed through Widget's deferred-wiring hooks so the engine can
-/// seal composite widgets before first layout.
+/// Under HAL-154, required references must be assigned before initial layout.
+/// The engine uses these hooks to check completeness and seal the wiring
+/// before the first successful layout.
 pub trait DeferredWiring {
     /// Returns true if all required references are present.
     fn is_fully_wired(&self) -> bool;
 
-    /// Seal the widget.
+    /// Seals the widget's completed wiring.
     ///
-    /// Must be called:
-    ///   - Exactly once
-    ///   - Before first layout
-    ///
-    /// After sealing:
-    ///   - All setters must panic (release-mode enforcement)
-    ///   - Widget is immutable w.r.t. wiring
+    /// The engine calls this once before the first successful layout. After
+    /// sealing, a write through a wiring setter must panic in every build.
     fn seal(&mut self);
 
     /// Returns true if seal() has been called.
     fn is_sealed(&self) -> bool;
 }
 
-/// SPEC-HAL-154: Engine enforcement of deferred wiring before layout.
-///
-/// This function MUST be called by the engine immediately before `widget.layout()`.
-/// It enforces the SPEC-HAL-154 invariants:
-///
-/// - INV-SEAL-ENG-1: If a widget implements DeferredWiring, layout MUST NOT run
-///   unless `is_fully_wired() == true`.
-/// - INV-SEAL-ENG-2: The engine MUST call `seal()` exactly once, immediately
-///   before the first successful layout.
-/// - INV-SEAL-ENG-3: After sealing, `wire_*` methods MUST panic (already handled by Deferred).
-/// - INV-SEAL-ENG-4: Widgets MUST NOT call `seal()` themselves (engine owns lifecycle).
-///
-/// # Panics
-/// Panics if `is_fully_wired()` returns false (wiring incomplete).
-///
-/// # Debug Assertion
-/// In debug builds, asserts that sealing only happens during layout phase
-/// (not during paint, event handling, or rebuild).
+// Check completeness in all builds and call the seal hook when the
+// widget reports unsealed wiring.
 #[inline]
 pub(crate) fn enforce_deferred_wiring(dw: &mut dyn DeferredWiring) {
-    // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
     assert!(dw.is_fully_wired(), "Layout called before deferred wiring complete (SPEC-HAL-154: INV-SEAL-ENG-1)");
 
-    // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
     if !dw.is_sealed() {
         dw.seal();
     }
 }
 
-/// SPEC-HAL-154: Centralized assertion for paint/event phase seal verification.
-///
-/// This is the **single authoritative predicate** for non-layout phases.
-/// Used by paint and event guards to verify INV-SEAL-ENG-NO-PAINT-BEFORE-SEAL
-/// and INV-SEAL-ENG-NO-EVENT-BEFORE-SEAL.
-///
-/// # Contract
-/// - Layout dispatchers call `enforce_deferred_wiring` (seals + validates).
-/// - Paint/event guards call this function (asserts only, never seals).
-///
-/// # Debug-only
-/// This assertion is debug-only. In release builds, the invariant is
-/// structurally guaranteed by layout enforcement.
+// Debug-only check of the seal flag for widgets exposing deferred wiring.
+// The caller supplies the phase name for the diagnostic.
 #[inline]
 pub(crate) fn assert_sealed_for_phase(_widget: &dyn crate::core::widget::Widget, _phase: &'static str) {
     #[cfg(debug_assertions)]
