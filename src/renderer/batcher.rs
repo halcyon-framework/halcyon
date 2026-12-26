@@ -1,6 +1,6 @@
 //! SPEC-HAL-027: Scene Graph Batching & Draw-Call Minimization
 //! SPEC-R-001: Clip Stack Rework (Stages 1-4 Complete)
-//! SPEC-R-002: Z-Index & Ordering Determinism (Stages 1-4 Complete)
+//! Draw batches carry the compositor scene key (SPEC-HAL-081A and SPEC-HAL-081B).
 //!
 //! This module provides deterministic batching of scene graph primitives to minimize
 //! GPU draw calls while maintaining correct Z-order and clip semantics.
@@ -15,15 +15,12 @@
 //! metadata. The batcher hashes the stack depth, the exact coordinate bits
 //! of each effective rectangle, and the top entry's radii when present.
 //!
-//! ## SPEC-R-002: Z-Index & Ordering Determinism
+//! ## Draw batch ordering
 //!
-//! Ensures fully deterministic draw ordering for all primitives:
-//!
-//! - Each primitive gets a monotonically increasing `order_key` at insertion time
-//! - `DrawBatchKey` sorts by `(z_layer, clip_hash, pipeline, texture_id, image_generation, shape_type_id)`
-//! - `order_key` is only the tiebreaker within an identical `DrawBatchKey`
-//! - Visual layering across different batch keys requires a strictly higher z-layer
-//!   under SPEC-PM-007; insertion order is not cross-batch layering authority
+//! The non-path [`DrawBatchKey`] compares effective paint order first, then
+//! whether a control-subtree path is present. The remaining comparisons use
+//! the clip hash, pipeline, texture token, image generation, and shape
+//! discriminator, in that order.
 //!
 //! ## Path draw ordering (SPEC-R-004)
 //!
@@ -211,9 +208,12 @@ struct ClipStackEntry {
 // Draw Batch Types
 // ============================================================================
 
-/// Unique identifier for a draw batch within a frame
+/// Numeric draw-batch identifier. Batcher-generated IDs are scoped to a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DrawBatchId(pub u32);
+pub struct DrawBatchId(
+    /// Raw batch number supplied by the caller or assigned by the batcher.
+    pub u32,
+);
 
 /// Pipeline types supported by the renderer
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -242,40 +242,44 @@ pub enum PipelineId {
     FrostedGlass = 14,
 }
 
-/// Key that determines batch compatibility
+/// Compatibility and ordering metadata used to group draw primitives.
 ///
-/// Two primitives can be batched together iff they have identical batch keys.
-/// Batch keys capture all GPU state that would require a pipeline/bind group switch.
-///
-/// ## SPEC-R-002 Stage 2: Field Ordering
-///
-/// Fields are ordered with `z_layer` first for emphasis. The `Ord` implementation
-/// compares in order: `(z_layer, clip_hash, pipeline, texture_id, image_generation, shape_type_id)`.
-/// This ensures batches are strictly grouped by Z-layer first.
+/// Equality compares the stored fields. Ordering starts with the effective
+/// paint order, which combines scalar Z with the modal band and control-subtree
+/// path, then compares subtree presence and the remaining grouping values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawBatchKey {
-    pub(crate) modal_band:     Option<crate::core::paint::ModalPaintBand>,
+    pub(crate) modal_band: Option<crate::core::paint::ModalPaintBand>,
+
+    /// Optional ordered membership path for a closed control subtree.
     pub control_subtree_order: Option<Arc<[ControlSubtreeMember]>>,
-    /// Z-layer for ordering (batches cannot cross Z boundaries)
-    /// SPEC-R-002: Primary sort key - z_layer is always compared first
-    pub z_layer:               ZIndex,
-    /// Hash of the current clip stack state
-    pub clip_hash:             u64,
-    /// Pipeline type (rect, text, line, image, shape)
-    pub pipeline:              PipelineId,
-    /// Optional texture ID for text/image batches
-    pub texture_id:            Option<u64>,
-    pub image_generation:      Option<std::num::NonZeroU64>,
-    /// SPEC-R-003: Shape type ID for batching different shape types.
-    /// 0 = Circle, 1 = Ellipse, 2 = Line, 3 = Polyline.
-    ///
-    /// INVARIANT: Must be `Some(id)` iff `pipeline == PipelineId::Shape`.
-    /// Shape batches MUST be partitioned by type - different shape types
-    /// cannot share a batch even with matching clip/z-layer.
-    pub shape_type_id:         Option<u8>,
+
+    /// Scalar Z input to the effective paint order.
+    pub z_layer: ZIndex,
+
+    /// Hash of the clip snapshot used for batch grouping.
+    pub clip_hash: u64,
+
+    /// Pipeline identifier carried by this key.
+    pub pipeline: PipelineId,
+
+    /// Optional grouping token. Text and image constructors store texture IDs.
+    /// Shadow, gradient, color-picker SV, and radial-gauge constructors store
+    /// supplied parameter hashes here.
+    pub texture_id: Option<u64>,
+
+    /// Optional admitted image generation for distinguishing uses of a texture ID.
+    pub image_generation: Option<std::num::NonZeroU64>,
+
+    /// Optional raw [`ShapeType`]
+    /// discriminator for grouping shape draws.
+    pub shape_type_id: Option<u8>,
 }
 
 impl std::hash::Hash for DrawBatchKey {
+    /// Hashes the stored Z layer, subtree path, modal band, clip hash, pipeline,
+    /// texture token, and shape discriminator. The image generation contributes
+    /// when present.
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.z_layer.hash(state);
         self.control_subtree_order.hash(state);
@@ -284,16 +288,19 @@ impl std::hash::Hash for DrawBatchKey {
         self.pipeline.hash(state);
         self.texture_id.hash(state);
         self.shape_type_id.hash(state);
+
         if let Some(generation) = self.image_generation {
             generation.hash(state);
         }
     }
 }
 
-/// SPEC-HAL-359: Complete effective order precedes mechanical batch grouping.
-///
-/// Unscoped primitives retain scalar Z ordering; closed members carry their hierarchy.
+// SPEC-HAL-359 places effective paint order ahead of batch grouping.
 impl Ord for DrawBatchKey {
+    /// Compares the effective paint order, then whether a subtree path is present.
+    ///
+    /// Remaining ties are resolved by comparing `clip_hash`, `pipeline`,
+    /// `texture_id`, `image_generation`, and `shape_type_id` in that order.
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.effective_order()
             .cmp(&other.effective_order())
@@ -307,6 +314,7 @@ impl Ord for DrawBatchKey {
 }
 
 impl PartialOrd for DrawBatchKey {
+    /// Returns the total comparison wrapped in `Some`.
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
@@ -328,6 +336,8 @@ impl DrawBatchKey {
         EffectivePaintOrder::new(self.z_layer, self.control_subtree_order.clone()).with_modal_band(self.modal_band)
     }
 
+    /// Stores the supplied pipeline, clip hash, texture token, and scalar Z.
+    /// Subtree order, modal band, image generation, and shape type start absent.
     pub fn new(pipeline: PipelineId, clip_hash: u64, texture_id: Option<u64>, z_layer: ZIndex) -> Self {
         Self {
             z_layer,
@@ -341,49 +351,48 @@ impl DrawBatchKey {
         }
     }
 
-    /// Create a key for solid rectangles
+    /// Creates a rectangle key with no texture token.
     pub fn rect(clip_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::Rect, clip_hash, None, z_layer)
     }
 
-    /// Create a key for text rendering
+    /// Creates a text key with the supplied texture ID.
     pub fn text(clip_hash: u64, texture_id: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::Text, clip_hash, Some(texture_id), z_layer)
     }
 
-    /// Create a key for images
+    /// Creates an image key with the supplied texture ID and an unset generation.
     pub fn image(clip_hash: u64, texture_id: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::Image, clip_hash, Some(texture_id), z_layer)
     }
 
-    /// SPEC-R-013-v2: Create a key for shadow primitives.
-    /// shadow_params_hash groups shadows with identical params into the same batch.
+    /// Creates a shadow key using `shadow_params_hash` as its grouping token.
     pub fn shadow(clip_hash: u64, shadow_params_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::Shadow, clip_hash, Some(shadow_params_hash), z_layer)
     }
 
-    /// SPEC-R-012-v2: Create a key for gradient primitives.
+    /// Creates a gradient key using `gradient_params_hash` as its grouping token.
     pub fn gradient(clip_hash: u64, gradient_params_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::Gradient, clip_hash, Some(gradient_params_hash), z_layer)
     }
 
-    /// SPEC-HAL-272: Batch key for a color-picker SV square.
-    /// The parameter hash includes the complete projected SV geometry and hue.
+    /// Creates a saturation-value picker key using `params_hash` as its grouping token.
     pub fn color_picker_sv(clip_hash: u64, params_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::ColorPickerSv, clip_hash, Some(params_hash), z_layer)
     }
 
-    /// SPEC-HAL-278: Batch key for a radial gauge.
+    /// Creates a radial gauge key using `param_hash` as its grouping token.
     pub fn radial_gauge(clip_hash: u64, param_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::RadialGauge, clip_hash, Some(param_hash), z_layer)
     }
 
-    /// SPEC-R-022: Create a key for SDF rounded rect primitives.
+    /// Creates an SDF rectangle key with no texture token.
     pub fn sdf_rect(clip_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::SdfRect, clip_hash, None, z_layer)
     }
 
-    /// SPEC-R-003: Create a key for shape primitives
+    /// Creates a shape key with the supplied raw shape discriminator.
+    /// Texture token, image generation, subtree order, and modal band start absent.
     pub fn shape(clip_hash: u64, shape_type_id: u8, z_layer: ZIndex) -> Self {
         Self {
             z_layer,
@@ -398,53 +407,59 @@ impl DrawBatchKey {
     }
 }
 
-/// Range within a vertex/index buffer
+/// Start and count of a range in vertex or index elements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BufferRange {
-    /// Start offset in elements (not bytes)
+    /// Offset of the first element in the buffer.
     pub start: u32,
-    /// Number of elements
+
+    /// Number of elements in the range.
     pub count: u32,
 }
 
 impl BufferRange {
+    /// Stores the supplied element start and count.
     pub fn new(start: u32, count: u32) -> Self {
         Self { start, count }
     }
 
+    /// Returns the exclusive end as `start + count` using ordinary `u32` addition.
     pub fn end(&self) -> u32 {
         self.start + self.count
     }
 }
 
-/// A single draw batch - represents one GPU draw call
+/// Draw-plan metadata for a batch of primitives.
 ///
-/// SPEC-R-001 Stage 2: Uses ClipState as the single source of truth for clip info.
-/// SPEC-HAL-081A: scene_key identifies which compositor surface this batch belongs to.
+/// Carries the grouping key, geometry ranges, clip snapshot, and scene key
+/// used by the draw plan for geometry and compositor routing.
 #[derive(Debug, Clone)]
 pub struct DrawBatch {
-    /// Unique ID for this batch
-    pub id:           DrawBatchId,
-    /// Key determining batch properties
-    pub key:          DrawBatchKey,
-    /// Range of vertices in the vertex buffer
+    /// Identifier supplied when this batch was built.
+    pub id: DrawBatchId,
+
+    /// Compatibility and ordering key used to group the batch's primitives.
+    pub key: DrawBatchKey,
+
+    /// Range of vertex elements for the batch.
     pub vertex_range: BufferRange,
-    /// Range of indices in the index buffer
-    pub index_range:  BufferRange,
-    /// SPEC-R-001 Stage 2: ClipState snapshot for this batch.
-    /// Invariant: clip_state.hash == key.clip_hash
-    pub clip_state:   ClipState,
-    /// SPEC-HAL-081A: Compositor surface scene_key this batch belongs to.
-    /// Used for surface-ordered submission (INV-COMP-P04).
-    /// Typed as SceneKey to guarantee non-zero.
-    pub scene_key:    SceneKey,
+
+    /// Range of index elements for the batch.
+    pub index_range: BufferRange,
+
+    /// Clip snapshot for the batch. Its hash is paired with the key's clip hash.
+    pub clip_state: ClipState,
+
+    /// Nonzero key from the compositor snapshot for surface routing
+    /// (SPEC-HAL-081A and SPEC-HAL-081B).
+    pub scene_key: SceneKey,
 }
 
 impl DrawBatch {
-    /// Create a new batch with explicit scene_key.
+    /// Stores the supplied identifier, key, element ranges, clip snapshot, and scene key.
     ///
-    /// SPEC-HAL-081A: The scene_key MUST come from the compositor snapshot.
-    /// There is no default - the caller must provide the scene_key explicitly.
+    /// Supply ranges for the prepared geometry, a snapshot whose hash matches
+    /// `key.clip_hash`, and the owning scene's key from the compositor snapshot.
     pub fn new(id: DrawBatchId, key: DrawBatchKey, vertex_range: BufferRange, index_range: BufferRange, clip_state: ClipState, scene_key: SceneKey) -> Self {
         Self {
             id,
