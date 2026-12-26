@@ -4957,15 +4957,19 @@ impl WidgetTree {
         }
     }
 
-    /// Replace only the widget at a node, keeping the existing rect unchanged.
+    /// Replace a node's widget while retaining its `TreeWidgetId` and stored rectangle.
     ///
-    /// This is safe to call during build() because it doesn't mutate the rect.
-    /// Use this for placeholder replacement patterns where layout will set the
-    /// rect later.
+    /// Retires the old concrete mount and calls `on_unmount` before installing
+    /// the replacement. The replacement gets a new concrete mount before its
+    /// `on_mount` hook. The tree refreshes registrations and marks layout dirty,
+    /// so a placeholder can be replaced while layout still owns the next rectangle.
+    ///
+    /// If `node_id` has no occupied slot, returns without installing the widget.
     pub fn replace_widget_only(&mut self, node_id: NodeId, widget: Box<dyn Widget>) {
         let Some(old) = self.node(node_id) else {
             return;
         };
+
         let retired_action_provider = !old.widget.action_definitions().is_empty();
         let collapsed_auxiliary = old
             .widget
@@ -4973,17 +4977,26 @@ impl WidgetTree {
             .downcast_ref::<crate::widgets::split_pane::SplitPane>()
             .filter(|pane| pane.placement().collapsed && self.parent(pane.trailing) == Some(node_id))
             .map(|pane| pane.trailing);
+
+        // Clear the auxiliary's collapsed state before retiring the composite.
         if let Some(auxiliary) = collapsed_auxiliary {
             self.publish_split_pane_participation(auxiliary, false);
         }
+
+        // Invalidate definitions supplied by the outgoing action provider.
         if retired_action_provider {
             self.invalidate_action_provider(node_id);
         }
+
         self.retire_composite_editor(node_id);
         self.record_geometry_origin(node_id);
+
         let concrete_mount = self.allocate_concrete_mount();
         let is_custom_render_participant = widget.custom_render_admission().is_some();
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
+
+        // Clear the outgoing text handoff and update availability under
+        // the retained tree identity.
         if let Some(owner) = self.node(node_id).map(|node| node.id) {
             self.remove_pending_text_handoff(owner);
             if let Some(policy) = crate::core::widget_availability::effective(widget.as_ref()) {
@@ -4992,10 +5005,13 @@ impl WidgetTree {
                 self.availability_targets.remove(&owner);
             }
         }
+
+        // Invalidate cached control parts if their widget owner changes.
         let parts_replaced = self
             .node(node_id)
             .and_then(|n| n.control_parts_cache.as_ref())
             .is_some_and(|c| c.owner != Some(widget.id()));
+
         if parts_replaced {
             self.node_mut(node_id).unwrap().control_parts_cache = None;
             self.mark_layout_dirty(node_id);
@@ -5003,34 +5019,46 @@ impl WidgetTree {
                 self.mark_layout_dirty(parent);
             }
         }
+
+        // Retire the old concrete instance before installing and mounting its replacement.
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             node.concrete_mount.retire();
             node.widget.on_unmount();
+
             node.widget = widget;
             node.composite_editor_child = false;
             node.resident_cell_host = ResidentCellHost::None;
             node.widget_layout_lease = false;
             node.concrete_mount = concrete_mount;
+
             node.widget.on_mount();
         }
+
+        // Rebind scroll admission and provided authority to the installed widget.
         self.scroll_anchor_nodes.retain(|&registered| registered != node_id);
         if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
             self.bind_scroll_area_intent_admission(node_id);
         }
+
         self.authority_registry.unregister(node_id);
         if let Some((_, type_id)) = self.node(node_id).and_then(|node| node.widget.provided_authority()) {
             self.authority_registry.register(node_id, type_id);
         }
+
         self.mark_layout_dirty(node_id);
+
         self.custom_render_participant_nodes.retain(|&registered| registered != node_id);
         if is_custom_render_participant {
             self.custom_render_participant_nodes.push(node_id);
         }
+
         self.aligned_order_book_nodes.retain(|&registered| registered != node_id);
         self.index_aligned_order_book(node_id);
         self.menu_surface_nodes.retain(|&id| id != node_id);
         self.index_menu_surface(node_id);
+
+        // Assemble the replacement's composite before staging its handoffs.
         self.assemble_composite_editor(node_id);
         self.index_pending_text_handoff(node_id);
         self.stage_action_provider_mount(node_id);
