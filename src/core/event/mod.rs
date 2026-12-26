@@ -313,13 +313,22 @@ pub enum UiInteractionPolicy {
 // SPEC-HAL-009: Event Types
 // ============================================================================
 
-/// Modifier keys state
+/// Stored Control, Alt, Shift and Meta flags on an input observation.
+/// The default clears all four flags. This record does not read hardware state or
+/// establish keyboard Capture; binding matchers decide how supplied flags participate.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
-    pub ctrl:  bool,
-    pub alt:   bool,
+    /// Stored Control flag; `Default` is `false`.
+    pub ctrl: bool,
+
+    /// Stored Alt flag; `Default` is `false`.
+    pub alt: bool,
+
+    /// Stored Shift flag; `Default` is `false`.
     pub shift: bool,
-    pub meta:  bool,
+
+    /// Stored Meta flag; `Default` is `false`.
+    pub meta: bool,
 }
 
 /// Pointer button types
@@ -428,176 +437,493 @@ pub struct PointerEvent {
     pub pointer_type: PointerType,
 }
 
-/// Key codes (simplified for now, can be extended)
+/// Framework logical key identity, separate from a physical keyboard position.
+/// A character value is one supplied Unicode scalar, not a committed text/IME event.
+/// This raw value performs no case folding or input admission; `Unknown` may coexist
+/// with a known physical identity in the same observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum KeyCode {
-    /// No logical key was supplied. Physical identity remains independent.
+    /// No logical key identity was supplied; physical identity remains independent.
     Unknown,
+
+    /// A supplied logical Unicode scalar, separate from committed text and IME composition.
     Character(char),
+
+    /// Logical Enter key identity.
     Enter,
+
+    /// Logical Tab key identity.
     Tab,
+
+    /// Logical Backspace key identity.
     Backspace,
+
+    /// Logical Delete key identity.
     Delete,
+
+    /// Logical left-arrow key identity.
     Left,
+
+    /// Logical right-arrow key identity.
     Right,
+
+    /// Logical up-arrow key identity.
     Up,
+
+    /// Logical down-arrow key identity.
     Down,
+
+    /// Logical Home key identity.
     Home,
+
+    /// Logical End key identity.
     End,
+
+    /// Logical Page Up key identity.
     PageUp,
+
+    /// Logical Page Down key identity.
     PageDown,
+
+    /// Logical Escape key identity.
     Escape,
+
+    /// Logical Space key identity.
     Space,
+
+    /// Logical F1 key identity.
     F1,
+
+    /// Logical F2 key identity.
     F2,
+
+    /// Logical F3 key identity.
     F3,
+
+    /// Logical F4 key identity.
     F4,
+
+    /// Logical F5 key identity.
     F5,
+
+    /// Logical F6 key identity.
     F6,
+
+    /// Logical F7 key identity.
     F7,
+
+    /// Logical F8 key identity.
     F8,
+
+    /// Logical F9 key identity.
     F9,
+
+    /// Logical F10 key identity.
     F10,
+
+    /// Logical F11 key identity.
     F11,
+
+    /// Logical F12 key identity.
     F12,
+
     // Modifier keys - needed so event_router can track modifier state changes
+    /// Logical Shift modifier-key identity.
     Shift,
+
+    /// Logical Control modifier-key identity.
     Control,
+
+    /// Logical Alt modifier-key identity.
     Alt,
+
+    /// Logical Meta modifier-key identity.
     Meta,
 }
 
-/// Framework-owned keyboard positions, independent of layout and composed text.
+/// Framework-owned physical keyboard positions, independent of produced text and layout.
+/// The names identify positions rather than logical characters. `Unknown` is the default;
+/// constructing or matching a value does not guarantee that an OS delivers that position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub enum PhysicalKeyCode {
+    /// No known physical position was supplied; this is the default value.
     #[default]
     Unknown,
+
+    /// Physical `KeyA` position.
     KeyA,
+
+    /// Physical `KeyB` position.
     KeyB,
+
+    /// Physical `KeyC` position.
     KeyC,
+
+    /// Physical `KeyD` position.
     KeyD,
+
+    /// Physical `KeyE` position.
     KeyE,
+
+    /// Physical `KeyF` position.
     KeyF,
+
+    /// Physical `KeyG` position.
     KeyG,
+
+    /// Physical `KeyH` position.
     KeyH,
+
+    /// Physical `KeyI` position.
     KeyI,
+
+    /// Physical `KeyJ` position.
     KeyJ,
+
+    /// Physical `KeyK` position.
     KeyK,
+
+    /// Physical `KeyL` position.
     KeyL,
+
+    /// Physical `KeyM` position.
     KeyM,
+
+    /// Physical `KeyN` position.
     KeyN,
+
+    /// Physical `KeyO` position.
     KeyO,
+
+    /// Physical `KeyP` position.
     KeyP,
+
+    /// Physical `KeyQ` position.
     KeyQ,
+
+    /// Physical `KeyR` position.
     KeyR,
+
+    /// Physical `KeyS` position.
     KeyS,
+
+    /// Physical `KeyT` position.
     KeyT,
+
+    /// Physical `KeyU` position.
     KeyU,
+
+    /// Physical `KeyV` position.
     KeyV,
+
+    /// Physical `KeyW` position.
     KeyW,
+
+    /// Physical `KeyX` position.
     KeyX,
+
+    /// Physical `KeyY` position.
     KeyY,
+
+    /// Physical `KeyZ` position.
     KeyZ,
+
+    /// Physical `Digit0` position.
     Digit0,
+
+    /// Physical `Digit1` position.
     Digit1,
+
+    /// Physical `Digit2` position.
     Digit2,
+
+    /// Physical `Digit3` position.
     Digit3,
+
+    /// Physical `Digit4` position.
     Digit4,
+
+    /// Physical `Digit5` position.
     Digit5,
+
+    /// Physical `Digit6` position.
     Digit6,
+
+    /// Physical `Digit7` position.
     Digit7,
+
+    /// Physical `Digit8` position.
     Digit8,
+
+    /// Physical `Digit9` position.
     Digit9,
+
+    /// Physical `Backquote` position.
     Backquote,
+
+    /// Physical `Backslash` position.
     Backslash,
+
+    /// Physical `BracketLeft` position.
     BracketLeft,
+
+    /// Physical `BracketRight` position.
     BracketRight,
+
+    /// Physical `Comma` position.
     Comma,
+
+    /// Physical `Equal` position.
     Equal,
+
+    /// Physical `Minus` position.
     Minus,
+
+    /// Physical `Period` position.
     Period,
+
+    /// Physical `Quote` position.
     Quote,
+
+    /// Physical `Semicolon` position.
     Semicolon,
+
+    /// Physical `Slash` position.
     Slash,
+
+    /// Physical `IntlBackslash` position.
     IntlBackslash,
+
+    /// Physical `IntlRo` position.
     IntlRo,
+
+    /// Physical `IntlYen` position.
     IntlYen,
+
+    /// Physical `Enter` position.
     Enter,
+
+    /// Physical `Tab` position.
     Tab,
+
+    /// Physical `Backspace` position.
     Backspace,
+
+    /// Physical `Delete` position.
     Delete,
+
+    /// Physical `Space` position.
     Space,
+
+    /// Physical `Escape` position.
     Escape,
+
+    /// Physical `Insert` position.
     Insert,
+
+    /// Physical `Home` position.
     Home,
+
+    /// Physical `End` position.
     End,
+
+    /// Physical `PageUp` position.
     PageUp,
+
+    /// Physical `PageDown` position.
     PageDown,
+
+    /// Physical `ArrowLeft` position.
     ArrowLeft,
+
+    /// Physical `ArrowRight` position.
     ArrowRight,
+
+    /// Physical `ArrowUp` position.
     ArrowUp,
+
+    /// Physical `ArrowDown` position.
     ArrowDown,
+
+    /// Physical `ShiftLeft` position.
     ShiftLeft,
+
+    /// Physical `ShiftRight` position.
     ShiftRight,
+
+    /// Physical `ControlLeft` position.
     ControlLeft,
+
+    /// Physical `ControlRight` position.
     ControlRight,
+
+    /// Physical `AltLeft` position.
     AltLeft,
+
+    /// Physical `AltRight` position.
     AltRight,
+
+    /// Physical `SuperLeft` position.
     SuperLeft,
+
+    /// Physical `SuperRight` position.
     SuperRight,
+
+    /// Physical `CapsLock` position.
     CapsLock,
+
+    /// Physical `NumLock` position.
     NumLock,
+
+    /// Physical `ScrollLock` position.
     ScrollLock,
+
+    /// Physical `ContextMenu` position.
     ContextMenu,
+
+    /// Physical `PrintScreen` position.
     PrintScreen,
+
+    /// Physical `Pause` position.
     Pause,
+
+    /// Physical `Numpad0` position.
     Numpad0,
+
+    /// Physical `Numpad1` position.
     Numpad1,
+
+    /// Physical `Numpad2` position.
     Numpad2,
+
+    /// Physical `Numpad3` position.
     Numpad3,
+
+    /// Physical `Numpad4` position.
     Numpad4,
+
+    /// Physical `Numpad5` position.
     Numpad5,
+
+    /// Physical `Numpad6` position.
     Numpad6,
+
+    /// Physical `Numpad7` position.
     Numpad7,
+
+    /// Physical `Numpad8` position.
     Numpad8,
+
+    /// Physical `Numpad9` position.
     Numpad9,
+
+    /// Physical `NumpadAdd` position.
     NumpadAdd,
+
+    /// Physical `NumpadSubtract` position.
     NumpadSubtract,
+
+    /// Physical `NumpadMultiply` position.
     NumpadMultiply,
+
+    /// Physical `NumpadDivide` position.
     NumpadDivide,
+
+    /// Physical `NumpadDecimal` position.
     NumpadDecimal,
+
+    /// Physical `NumpadEnter` position.
     NumpadEnter,
+
+    /// Physical `NumpadEqual` position.
     NumpadEqual,
+
+    /// Physical `NumpadComma` position.
     NumpadComma,
+
+    /// Physical `NumpadBackspace` position.
     NumpadBackspace,
+
+    /// Physical `NumpadClear` position.
     NumpadClear,
+
+    /// Physical `F1` position.
     F1,
+
+    /// Physical `F2` position.
     F2,
+
+    /// Physical `F3` position.
     F3,
+
+    /// Physical `F4` position.
     F4,
+
+    /// Physical `F5` position.
     F5,
+
+    /// Physical `F6` position.
     F6,
+
+    /// Physical `F7` position.
     F7,
+
+    /// Physical `F8` position.
     F8,
+
+    /// Physical `F9` position.
     F9,
+
+    /// Physical `F10` position.
     F10,
+
+    /// Physical `F11` position.
     F11,
+
+    /// Physical `F12` position.
     F12,
+
+    /// Physical `F13` position.
     F13,
+
+    /// Physical `F14` position.
     F14,
+
+    /// Physical `F15` position.
     F15,
+
+    /// Physical `F16` position.
     F16,
+
+    /// Physical `F17` position.
     F17,
+
+    /// Physical `F18` position.
     F18,
+
+    /// Physical `F19` position.
     F19,
+
+    /// Physical `F20` position.
     F20,
+
+    /// Physical `F21` position.
     F21,
+
+    /// Physical `F22` position.
     F22,
+
+    /// Physical `F23` position.
     F23,
+
+    /// Physical `F24` position.
     F24,
 }
 
 impl PhysicalKeyCode {
+    /// Recognizes the eight left/right Shift, Control, Alt and Super positions.
+    /// Lock keys are not included. This classification does not inspect logical identity,
+    /// modifier flags, current Capture or OS reservations.
     pub fn is_modifier(self) -> bool {
         matches!(
             self,
@@ -606,17 +932,26 @@ impl PhysicalKeyCode {
     }
 }
 
-/// Canonical binding identity. Neither variant is an alias for the other.
+/// Explicit logical or physical identity used by a key binding.
+/// The variants are distinct values, with no fallback or alias between them.
+/// [`Self::matches`] rejects Unknown identities; ordinary value equality and construction
+/// are separate from input matching and admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum BindingKey {
+    /// Matches the supplied logical identity only, without falling back to physical identity.
     Logical(KeyCode),
+
+    /// Matches the supplied physical position only, without falling back to logical identity.
     Physical(PhysicalKeyCode),
 }
 
+/// Typed refusal from constructors requiring a known physical key identity.
+/// This value describes unavailable identity, not a command execution result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnknownPhysicalKey;
 
 impl std::fmt::Display for UnknownPhysicalKey {
+    /// Formats the existing unknown-physical-identity diagnostic.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("physical key identity is unknown")
     }
@@ -624,49 +959,82 @@ impl std::fmt::Display for UnknownPhysicalKey {
 
 impl std::error::Error for UnknownPhysicalKey {}
 
-/// An existing reserved path; the original operation still owns execution.
+/// Identity of an existing reserved keyboard operation whose owner still executes it.
+/// This is observation/admission metadata, not permission to intercept or invoke the
+/// clipboard or fullscreen operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyboardKeyReservation {
+    /// Reservation associated with an existing clipboard operation.
+    /// Physical response recording does not treat this reservation alone as a hard refusal.
     Clipboard,
+
+    /// Reservation associated with the existing fullscreen operation.
     Fullscreen,
 }
 
 impl KeyboardKeyReservation {
-    /// Recognition of the existing native Shift+F operation; this executes nothing.
+    /// Recognizes only the existing Shift+F fullscreen reservation pattern.
+    /// Requires an initial non-repeated Down for logical `f` or `F`, Shift held and Control,
+    /// Alt and Meta absent. Returns `None` otherwise; it neither executes fullscreen nor
+    /// recognizes a clipboard reservation.
     pub fn from_observed_key(key: KeyCode, modifiers: Modifiers, is_down: bool, is_repeat: bool) -> Option<Self> {
         (is_down && !is_repeat && matches!(key, KeyCode::Character('f' | 'F')) && modifiers.shift && !modifiers.ctrl && !modifiers.alt && !modifiers.meta)
             .then_some(Self::Fullscreen)
     }
 }
 
+/// Reason carried by keyboard Capture interruption or physical-recording refusal.
+/// These facts do not themselves change Capture, focus or command execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyboardCaptureInterruptionReason {
+    /// An existing reserved keyboard operation owns the path.
     Reserved(KeyboardKeyReservation),
+
+    /// An existing application-owned consumption path.
     AppConsumed,
+
+    /// The existing Escape interruption path.
     Escape,
+
+    /// The existing Tab interruption path.
     Tab,
+
+    /// The existing focus-loss interruption path.
     FocusLost,
 }
 
+/// Owned interruption facts supplied by the existing keyboard Capture owner.
+/// The optional key observation is data; this record does not route or replay it,
+/// reacquire Capture or independently change focus.
 #[derive(Debug, Clone)]
 pub struct KeyboardCaptureInterruption {
+    /// Owner-supplied reason for interrupting keyboard Capture.
     pub reason: KeyboardCaptureInterruptionReason,
-    pub key:    Option<KeyEvent>,
+
+    /// Optional associated key observation; the reason need not carry a key.
+    pub key: Option<KeyEvent>,
 }
 
 impl From<KeyCode> for BindingKey {
+    /// Wraps a logical key unchanged without normalization or binding registration.
     fn from(key: KeyCode) -> Self {
         Self::Logical(key)
     }
 }
 
 impl PartialEq<KeyCode> for BindingKey {
+    /// Compares a logical variant to the supplied logical key using ordinary equality.
+    /// Physical variants return `false`. Unlike [`Self::matches`], this raw equality permits
+    /// the stored logical Unknown value to equal `KeyCode::Unknown`.
     fn eq(&self, key: &KeyCode) -> bool {
         matches!(self, Self::Logical(logical) if logical == key)
     }
 }
 
 impl BindingKey {
+    /// Compares the corresponding supplied identity and rejects an Unknown stored key.
+    /// Logical and physical variants do not cross-match. This checks no modifiers,
+    /// Down/repeat state, reservation, binding priority or command availability.
     pub fn matches(self, logical: KeyCode, physical: PhysicalKeyCode) -> bool {
         match self {
             Self::Logical(key) => key != KeyCode::Unknown && key == logical,
@@ -675,33 +1043,69 @@ impl BindingKey {
     }
 }
 
-/// Keyboard event
+/// Owned logical/physical key observation with supplied state, modifiers and optional text.
+/// Public fields are stored data rather than validation or delivery admission. Text/IME
+/// processing and keyboard Capture remain with their existing owners.
 #[derive(Debug, Clone)]
 pub struct KeyEvent {
-    pub key_code:     KeyCode,
+    /// Supplied logical identity; it may be Unknown independently of the physical position.
+    pub key_code: KeyCode,
+
+    /// Supplied physical position; it is not derived from the logical character here.
     pub physical_key: PhysicalKeyCode,
-    pub is_down:      bool,
-    pub is_repeat:    bool,
-    pub modifiers:    Modifiers,
-    pub text:         Option<String>, // non-empty for text input chars
+
+    /// Whether the observation represents a key Down rather than Up.
+    pub is_down: bool,
+
+    /// Supplied repeat flag; recording admission separately requires an initial Down.
+    pub is_repeat: bool,
+
+    /// Modifier flags associated with the supplied observation.
+    pub modifiers: Modifiers,
+
+    /// Optional text associated with the observation, separate from committed IME delivery.
+    /// This raw record does not validate that a supplied string is nonempty.
+    pub text: Option<String>,
 }
 
-/// Unavailable physical response input, not an incorrect trainer answer.
+/// Typed reason an observed response cannot be recorded as a physical binding.
+/// These outcomes describe recording admission, not a wrong trainer answer, action
+/// availability or a promise of future OS input delivery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhysicalBindingUnavailable {
+    /// No actual key observation was supplied.
     Unobserved,
+
+    /// The observation has no known physical position.
     UnknownPhysicalKey,
+
+    /// The observation is an Up or repeated Down rather than an initial Down.
     NotInitialDown,
+
+    /// The physical or logical identity is classified as a modifier key.
     ModifierOnly,
+
+    /// An existing hard-reserved path refuses recording with its supplied interruption reason.
     Reserved(KeyboardCaptureInterruptionReason),
 }
 
-/// Checks an actual observation without promising future OS delivery or layout coverage.
+/// Checks whether this actual observation is admissible for physical response recording.
+/// Checks observation presence, initial Down, hard reservation, known physical identity
+/// and non-modifier identity in that order. Existing Escape, Tab, F9 and Shift+F paths
+/// remain reserved; an explicit Clipboard reservation alone is not hard here.
+///
+/// Success does not register a binding, execute a reserved operation or promise future
+/// OS delivery or keyboard-layout coverage. Existing input and command owners retain
+/// their separate admission and execution responsibilities.
 pub fn physical_binding_support(observation: Option<&KeyEvent>, reservation: Option<KeyboardKeyReservation>) -> Result<(), PhysicalBindingUnavailable> {
     let key = observation.ok_or(PhysicalBindingUnavailable::Unobserved)?;
+
+    // Record the initial response, rather than a release or repeat.
     if !key.is_down || key.is_repeat {
         return Err(PhysicalBindingUnavailable::NotInitialDown);
     }
+
+    // Clipboard ownership does not itself make recording hard-reserved.
     let hard = reservation
         .filter(|reservation| *reservation != KeyboardKeyReservation::Clipboard)
         .map(KeyboardCaptureInterruptionReason::Reserved)
@@ -712,19 +1116,29 @@ pub fn physical_binding_support(observation: Option<&KeyEvent>, reservation: Opt
             _ => KeyboardKeyReservation::from_observed_key(key.key_code, key.modifiers, key.is_down, key.is_repeat)
                 .map(KeyboardCaptureInterruptionReason::Reserved),
         });
+
+    // Refuse hard reservations before inspecting the physical response.
     if let Some(reason) = hard {
         return Err(PhysicalBindingUnavailable::Reserved(reason));
     }
+
+    // Do not reconstruct a missing physical identity from logical text.
     if key.physical_key == PhysicalKeyCode::Unknown {
         return Err(PhysicalBindingUnavailable::UnknownPhysicalKey);
     }
+
+    // Keep modifier state changes out of the recorded response identity.
     if key.physical_key.is_modifier() || matches!(key.key_code, KeyCode::Control | KeyCode::Alt | KeyCode::Shift | KeyCode::Meta) {
         return Err(PhysicalBindingUnavailable::ModifierOnly);
     }
+
     Ok(())
 }
 
 impl FusedInputEvent {
+    /// Copies a key observation from a fused Down or Up; other fused kinds return `None`.
+    /// Down retains the supplied repeat flag, while Up reports `false`. Both produce no text
+    /// payload. Constructing this record does not route or admit it for widget delivery.
     pub fn key_event(&self) -> Option<KeyEvent> {
         match self {
             Self::KeyDown {
