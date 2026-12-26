@@ -1939,13 +1939,10 @@ const LAYOUT_TRANSITION_DURATION: f32 = 0.3;
 //
 // ============================================================================
 
-/// SPEC-HAL-078 Stage 3: Linear interpolation of RectF.
+/// Linearly interpolate the four components of a rectangle.
 ///
-/// Interpolates x, y, width, height independently.
-/// Uses exact floats - no epsilon, no snapping, no easing.
-/// Easing is already applied in Timeline.
-///
-/// LT-INV-31: This is a pure function with no side effects.
+/// Each component uses `from + (to - from) * t`. The arithmetic uses
+/// the supplied `t` directly, including values outside the unit interval.
 #[inline]
 pub fn lerp_rect(from: RectF, to: RectF, t: f32) -> RectF {
     RectF::new(
@@ -1956,31 +1953,29 @@ pub fn lerp_rect(from: RectF, to: RectF, t: f32) -> RectF {
     )
 }
 
-/// SPEC-HAL-078 Stage 2: State for an active layout transition.
+/// The stored progress handle and rectangle endpoints for one widget's layout transition.
 ///
-/// Engine-owned, tracks a single widget's transition animation.
-/// Does NOT own widget state (LT-INV-20).
-/// Does NOT affect paint output in Stage 2 (LT-INV-23).
+/// The projection step reads these values before Paint. The engine qualifies
+/// current mounts and completed layout separately.
 #[derive(Debug, Clone, Copy)]
 pub struct LayoutTransitionState {
-    /// Widget identity (strict per LT-INV-24)
-    pub id:     TreeWidgetId,
-    /// Handle to the animation in TransitionLayer
+    /// The tree-managed widget ID under which the transition is stored.
+    pub id: TreeWidgetId,
+
+    /// The Timeline handle used to sample animation progress.
     pub handle: TransitionHandle,
-    /// Previous frame's authoritative rect (for interpolation in Stage 3+)
-    pub from:   RectF,
-    /// Current frame's authoritative rect (for interpolation in Stage 3+)
-    pub to:     RectF,
+
+    /// The starting rectangle retained for interpolation.
+    pub from: RectF,
+
+    /// The destination rectangle retained for interpolation.
+    pub to: RectF,
 }
 
-/// SPEC-HAL-078 Stage 2: Engine-owned storage for active layout transitions.
+/// Retained layout-transition bindings, with at most one entry per `TreeWidgetId`.
 ///
-/// Tracks which widgets have active layout transition animations.
-/// One active transition per TreeWidgetId (LT-INV-24).
-///
-/// LT-INV-20: Never mutates widget state.
-/// LT-INV-21: bind_candidates must be called outside layout/paint phases.
-/// LT-INV-22: Timeline is the only time authority (handles reference Timeline).
+/// Each entry pairs a Timeline handle with saved rectangle endpoints. The
+/// Timeline owns playback. Queries describe the bindings currently stored.
 pub struct ActiveLayoutTransitions {
     /// Active transitions keyed by widget ID (one per widget, per LT-INV-24)
     active: HashMap<TreeWidgetId, ActiveLayoutTransition>,
@@ -2041,37 +2036,40 @@ impl Default for ActiveLayoutTransitions {
 }
 
 impl ActiveLayoutTransitions {
+    /// Create an empty collection of layout-transition bindings.
     pub fn new() -> Self {
         Self { active: HashMap::new() }
     }
 
-    /// SPEC-HAL-078 Stage 2: Bind transition candidates to TransitionLayer.
+    /// Bind candidate rectangles to progress animations in input order.
     ///
-    /// For each candidate:
-    /// - If a transition already exists for that widget, cancel and replace.
-    /// - Create a new animation (0.0 → 1.0 representing progress).
-    /// - Store the handle + geometry for Stage 3+ interpolation.
-    /// - On bounded Timeline rejection, remove stale visual state and return the
-    ///   first typed error while authoritative layout remains visible.
+    /// Call outside Layout and Paint with candidates qualified by the caller.
+    /// For each ID, remove any old binding and request cancellation on the
+    /// supplied layer before trying a replacement. A successful start stores
+    /// the endpoints and a handle for 0.3 seconds of `EaseOut` progress from
+    /// 0.0 to 1.0. This path uses the supplied IDs and layer directly.
     ///
-    /// LT-INV-21: Must be called outside layout/paint phases.
-    /// LT-INV-22: Timeline is the only time authority.
-    /// LT-INV-23: No visual output change (paint doesn't read this yet).
+    /// # Errors
+    ///
+    /// Returns the first `AnimationStartError`. Later candidates still remove
+    /// existing bindings and request cancellation, but skip further starts.
+    /// Earlier successful bindings are kept unless a later candidate removes
+    /// the same ID.
     pub fn bind_candidates(&mut self, candidates: &[LayoutTransitionCandidate], transition_layer: &mut TransitionLayer) -> Result<(), AnimationStartError> {
         debug_assert!(!candidates.is_empty() || self.active.is_empty() || true, "LT-INV-21: bind_candidates called");
 
         let mut first_error = None;
         for candidate in candidates {
-            // If transition already exists for this widget, cancel it first (no blending).
-            // A rejected replacement must expose authoritative layout, not a stale endpoint.
+            // Remove the previous binding so a rejected replacement exposes authoritative layout.
             if let Some(existing) = self.active.remove(&candidate.id) {
                 transition_layer.cancel_animation(existing.handle);
             }
+
+            // After a start fails, the removal above still applies to every remaining ID.
             if first_error.is_some() {
                 continue;
             }
 
-            // Create new transition animation (progress from 0.0 to 1.0)
             let animation = Animation::new(0.0f32, 1.0f32, LAYOUT_TRANSITION_DURATION, Easing::EaseOut);
             let handle = match {
                 let mut ctx = transition_layer.animation_context();
@@ -2084,14 +2082,12 @@ impl ActiveLayoutTransitions {
                 }
             };
 
-            // Store the transition state
             let state = LayoutTransitionState {
                 id: candidate.id,
                 handle,
                 from: candidate.from,
                 to: candidate.to,
             };
-
             self.active.insert(candidate.id, ActiveLayoutTransition { state, origin: None });
         }
 
@@ -2243,24 +2239,23 @@ impl ActiveLayoutTransitions {
         first_error.map_or(Ok(retired), Err)
     }
 
-    /// SPEC-HAL-078 Stage 2: Clean up completed transitions.
+    /// Prune stored bindings using the supplied layer's Timeline.
     ///
-    /// Removes entries whose animations have finished (Timeline authority).
-    /// Called each frame after timeline.advance().
-    ///
-    /// LT-INV-22: Timeline is the only time authority.
+    /// Retains entries whose handles are active on that Timeline, along with
+    /// mounted entries recorded for a different issuer. This operation only
+    /// changes the stored collection.
     pub fn cleanup_completed(&mut self, transition_layer: &TransitionLayer) {
         let timeline = transition_layer.timeline();
         self.active
             .retain(|_id, state| state.origin.as_ref().is_some_and(|o| o.issuer != timeline.issuer()) || timeline.is_active(state.handle));
     }
 
-    /// Check if there are any active layout transitions.
+    /// Return whether at least one transition entry is stored.
     pub fn has_active(&self) -> bool {
         !self.active.is_empty()
     }
 
-    /// Get the number of active layout transitions (for debugging/testing).
+    /// Return the number of stored transition entries.
     #[allow(dead_code)]
     pub fn active_count(&self) -> usize {
         self.active.len()
@@ -2281,15 +2276,13 @@ impl ActiveLayoutTransitions {
         });
     }
 
-    /// Get a specific transition state by widget ID (for Stage 3+ paint).
+    /// Borrow the transition state stored for `id`, if present.
     #[allow(dead_code)]
     pub fn get(&self, id: TreeWidgetId) -> Option<&LayoutTransitionState> {
         self.active.get(&id).map(|entry| &entry.state)
     }
 
-    /// SPEC-HAL-145: Iterate over all active transitions.
-    ///
-    /// Used by the transition interpolation phase to pre-compute visual rects.
+    /// Borrow the stored IDs and transition states in hash map iteration order.
     pub fn iter(&self) -> impl Iterator<Item = (&TreeWidgetId, &LayoutTransitionState)> {
         self.active.iter().map(|(id, entry)| (id, &entry.state))
     }
@@ -2311,39 +2304,36 @@ impl ActiveLayoutTransitions {
 // INV-TRANSITION-INTERPOLATE-ONLY: Transition may only lerp between snapshots
 // ============================================================================
 
-/// SPEC-HAL-145: Pre-computed interpolated rects for paint.
+/// A hash map of prepared visual rectangles for Paint, keyed by widget ID.
 ///
-/// Computed during the transition interpolation phase (under TransitionAuthority),
-/// consumed during paint phase (no authority). This enforces the separation
-/// between transition interpolation and paint.
+/// Transition prepares the rectangle values and Paint consumes them. The
+/// caller is responsible for phase authority.
 pub type InterpolatedVisualRects = HashMap<TreeWidgetId, RectF>;
 
-/// SPEC-HAL-145: Compute interpolated visual rects for all active transitions.
+/// Build a fresh map of interpolated rectangles from stored transition bindings.
 ///
-/// MUST be called under TransitionAuthority (enforced by assertion).
-/// Returns a map from widget ID to interpolated visual rect.
+/// Call under `TransitionAuthority` before Paint. The helper samples each
+/// stored handle as `f32` progress from the supplied Timeline. It skips
+/// missing samples and progress at least `1.0`, then passes every remaining
+/// sample directly to [`lerp_rect`] with the stored endpoints.
 ///
-/// The caller is responsible for:
-/// 1. Entering TransitionAuthorityGuard before calling
-/// 2. Exiting TransitionAuthorityGuard after calling
-/// 3. Passing the result to paint_tree
+/// # Panics
 ///
-/// INV-TRANSITION-INTERPOLATE-ONLY: Only performs lerp, no rect mutation.
+/// In debug builds, panics if Transition authority is absent.
 pub fn compute_interpolated_visual_rects(active_transitions: &ActiveLayoutTransitions, timeline: &crate::core::animation::Timeline) -> InterpolatedVisualRects {
-    // SPEC-HAL-145: Assert we're under transition authority
+    // SPEC-HAL-145: The caller establishes Transition authority. Check it in debug builds.
     #[cfg(debug_assertions)]
     crate::core::rect_authority::assert_rect_interpolation_authorized("compute_interpolated_visual_rects");
 
     let mut result = HashMap::new();
 
     for (id, transition) in active_transitions.iter() {
-        // Get animation progress (0.0 to 1.0, already eased by Timeline)
         if let Some(t) = timeline.get::<f32>(transition.handle) {
-            // LT-INV-34: Skip interpolation if animation finished (t >= 1.0)
+            // LT-INV-34: Omit completed progress so Paint can use layout geometry.
             if t >= 1.0 {
                 continue;
             }
-            // Interpolate between from and to rects
+
             let visual_rect = lerp_rect(transition.from, transition.to, t);
             result.insert(*id, visual_rect);
         }
