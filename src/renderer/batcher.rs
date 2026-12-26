@@ -738,34 +738,47 @@ impl ShadowParamsData {
     }
 }
 
-/// Collection of batches for a single frame
+/// CPU-side batching output for a frame.
+///
+/// Ordinary draw batches and tessellated path draws are stored in separate
+/// collections. The default has the same empty collections and zero counts
+/// as [`Self::new`].
 #[derive(Debug, Default, Clone)]
 pub struct FrameBatches {
-    /// Ordered list of batches (render in order)
-    pub batches:                 Vec<DrawBatch>,
-    /// Total rect vertex count across all rect batches
-    pub total_vertices:          u32,
-    /// Total rect index count across all rect batches
-    pub total_indices:           u32,
-    /// SPEC-HAL-263: Total image vertex count across all image batches
-    pub total_image_vertices:    u32,
-    /// SPEC-HAL-263: Total image index count across all image batches
-    pub total_image_indices:     u32,
-    /// SPEC-R-004 Stage 12: Path draws for the path pipeline.
-    /// These are handled separately from batched primitives because path rendering
-    /// uses a different pipeline with tessellated geometry.
-    pub paths:                   Vec<PathDraw>,
-    /// SPEC-R-004 Stage 13: Unique clip rectangles for path rendering.
-    /// Index 0 is always the fullscreen clip (no clipping).
-    /// PathDraw.clip_id indexes into this array.
-    pub path_clips:              Vec<RectF>,
-    /// Index of first batch with z_layer >= LAYER_OVERLAY (1000).
-    /// Batches [0..overlay_start_batch_idx) are underlay (drawn before text).
-    /// Batches [overlay_start_batch_idx..] are overlay (drawn after text).
+    /// Ordinary draw batches in the order produced by the batcher.
+    /// The batcher sorts primitives by batch key and insertion key and groups
+    /// adjacent primitives with equal batch keys.
+    pub batches: Vec<DrawBatch>,
+
+    /// Vertex total for primitives assigned to the shared rectangle buffer.
+    pub total_vertices: u32,
+
+    /// Index total for primitives assigned to the shared rectangle buffer.
+    pub total_indices: u32,
+
+    /// Vertex total for primitives assigned to the image buffer.
+    pub total_image_vertices: u32,
+
+    /// Index total for primitives assigned to the image buffer.
+    pub total_image_indices: u32,
+
+    /// Path draws sorted by [`PathSortKey`], each carrying its tessellated mesh.
+    pub paths: Vec<PathDraw>,
+
+    /// Logical clip rectangles addressed by the path draws' `clip_id` values.
+    ///
+    /// When the batcher populates this table, it reserves entry `0` for the
+    /// no-clip placeholder. New output starts with an empty table.
+    pub path_clips: Vec<RectF>,
+
+    /// Stored index of the first ordinary batch whose scalar `key.z_layer`
+    /// is at least `LAYER_OVERLAY`, or `batches.len()` if none qualifies.
     pub overlay_start_batch_idx: usize,
 }
 
 impl FrameBatches {
+    /// Creates empty batch, path, and clip collections with zero counts and
+    /// an overlay index of zero.
     pub fn new() -> Self {
         Self {
             batches:                 Vec::new(),
@@ -779,15 +792,18 @@ impl FrameBatches {
         }
     }
 
+    /// Returns the number of ordinary draw batches.
     pub fn batch_count(&self) -> usize {
         self.batches.len()
     }
 
+    /// Returns whether the ordinary batch list is empty.
+    /// A frame with only path draws also returns `true`.
     pub fn is_empty(&self) -> bool {
         self.batches.is_empty()
     }
 
-    /// SPEC-R-004 Stage 12: Returns true if there are path draws to render.
+    /// Returns whether the path draw list contains any entries.
     pub fn has_paths(&self) -> bool {
         !self.paths.is_empty()
     }
@@ -2685,17 +2701,22 @@ impl Batcher {
         frame
     }
 
-    /// Get collected primitives (for vertex generation)
+    /// Borrows the currently collected non-path primitives.
+    /// Building the batches sorts this collection in place.
     pub fn primitives(&self) -> &[FlatPrimitive] {
         &self.primitives
     }
 
-    /// SPEC-R-004 Stage 12: Get collected path draws.
+    /// Borrows the path draws currently held by the batcher.
+    /// Transferring them to [`FrameBatches::paths`] leaves this view empty
+    /// until more path draws are collected.
     pub fn path_draws(&self) -> &[PathDraw] {
         &self.path_draws
     }
 
-    /// SPEC-R-004 Stage 13: Get collected path clip rects.
+    /// Borrows the batcher's current logical path clip table.
+    /// Transferring it to [`FrameBatches::path_clips`] leaves this view empty
+    /// until the table is populated again.
     pub fn path_clip_rects(&self) -> &[RectF] {
         &self.path_clip_rects
     }
