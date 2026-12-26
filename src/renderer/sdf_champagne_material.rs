@@ -10,6 +10,7 @@ use bytemuck::{Pod, Zeroable};
 
 const SOURCE: &str = include_str!("shaders/button_champagne_v4_sdf.wgsl");
 
+// The Champagne face shader consumes this 128-byte uniform layout.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct ChampagneMaterial {
@@ -38,6 +39,8 @@ impl ChampagneMaterial {
         {
             return Err("ChampagneV4 needs finite face geometry at radius 8 and scale 0.5 through 4");
         }
+
+        // The enabled basis has four hover/press cells. The disabled basis uses its resting cell.
         let (sheen, rim, dim, valley) = match (basis, hovered, pressed) {
             (ChampagneV4Basis::Enabled, false, false) => (0.10, 0.40, 0.0, 0.0),
             (ChampagneV4Basis::Enabled, true, false) => (0.31, 0.76, -0.08, 0.0),
@@ -48,11 +51,14 @@ impl ChampagneMaterial {
                 return Err("disabled ChampagneV4 has only a static cell");
             }
         };
+
+        // Convert the palette stops and the separate highlight to linear color.
         let stops = [(0xF1D1A0, 0.0), (0xEBC597, 0.22), (0xD3A776, 0.66), (0xC69662, 1.0)].map(|(hex, offset)| {
             let color = Color::from_hex(hex);
             [color.r, color.g, color.b, offset]
         });
         let highlight = Color::from_hex(0xFFEDCE);
+
         Ok(Self {
             half_size,
             center,
@@ -73,6 +79,7 @@ impl ChampagneMaterial {
     }
 }
 
+// Champagne uses the shared material layout with one face pipeline.
 pub(super) struct ChampagnePipeline {
     pub(super) face:     wgpu::RenderPipeline,
     pub(super) bindings: wgpu::BindGroupLayout,

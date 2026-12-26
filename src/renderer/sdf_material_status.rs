@@ -11,8 +11,7 @@ use super::{
 
 pub(crate) const CHAMPAGNE_V4_RADIUS: f32 = 8.0;
 
-/// Availability selects the immutable content. Hover and press select a cell
-/// in the same enabled generation.
+// Availability selects the material basis. Hover and press select cells in the enabled basis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChampagneV4Basis {
     Enabled,
@@ -41,12 +40,11 @@ impl SdfMaterialSource {
 pub(crate) struct SdfMaterialRevision(NonZeroU64);
 
 impl SdfMaterialRevision {
-    /// Issued only when ordinary Update first authorizes an SDF request.
     pub(crate) fn initial() -> Self {
         Self(NonZeroU64::MIN)
     }
 
-    /// Call only for changed authored input; equal input retains this value.
+    // The request owner advances the revision when authored input changes.
     pub(crate) fn checked_increment(self) -> Result<Self, SdfMaterialRejection> {
         self.0
             .get()
@@ -71,11 +69,12 @@ pub(crate) struct SdfMaterialKey {
 
 impl PartialEq for SdfMaterialKey {
     fn eq(&self, other: &Self) -> bool {
-        // Attempt identity is observation provenance, not a resource dependency.
+        // Ignore only the frame-attempt provenance in the target metrics.
         let mut left = self.metrics;
         let mut right = other.metrics;
         left.app_frame_attempt = None;
         right.app_frame_attempt = None;
+
         self.tree_lifetime == other.tree_lifetime
             && self.owner == other.owner
             && self.surface == other.surface
@@ -86,14 +85,15 @@ impl PartialEq for SdfMaterialKey {
 }
 
 impl SdfMaterialKey {
-    /// A pending revision may share geometry, never another owner/target basis.
+    // Use normal key equality after aligning the revision.
     pub(crate) fn same_owner_target(&self, other: &Self) -> bool {
         let mut same_revision = other.clone();
         same_revision.revision = self.revision;
         self == &same_revision
     }
-    /// A coarse owner/geometry guard, never full-K equality or texture evidence.
-    /// Staging separately verifies exact local mapping and endpoint uniform bytes.
+
+    // Compare the owner, revision and surface, then face size, scale and active extent.
+    // Staging separately checks the exact local mapping and endpoint uniform bytes.
     pub(crate) fn same_content_geometry_basis(&self, other: &Self) -> bool {
         self.tree_lifetime == other.tree_lifetime
             && self.owner == other.owner
@@ -121,9 +121,11 @@ impl SdfMaterialKey {
         if surface != metrics.surface_id {
             return Err(SdfMaterialRejection::KeyMismatch);
         }
+
         if !matches!(metrics.activity, CustomRenderActivity::Active { .. }) {
             return Err(SdfMaterialRejection::InactiveTarget);
         }
+
         Ok(Self {
             tree_lifetime,
             owner,
@@ -191,9 +193,8 @@ pub(crate) struct SdfMaterialPublication {
 }
 
 impl SdfMaterialPublication {
-    /// The authorized engine/resource owner supplies the current K and exact
-    /// current/withdrawn binding identity. This record cannot issue that authority,
-    /// certify the producer front's lifetime, or verify tree membership.
+    // Use the caller's current key and binding identity at the publication cutoff.
+    // Mount and producer lifetime stay with their existing owners.
     pub(crate) fn new(
         current: &SdfMaterialKey,
         producer_key: SdfMaterialKey,
@@ -209,6 +210,8 @@ impl SdfMaterialPublication {
         if &self.key != current {
             return Err(SdfMaterialRejection::KeyMismatch);
         }
+
+        // Ready and revoked statuses carry a binding identity to verify.
         let identity = match &self.status {
             SdfMaterialStatus::Ready { binding } => Some(binding.identity()),
             SdfMaterialStatus::Unavailable {
@@ -222,15 +225,16 @@ impl SdfMaterialPublication {
                 return Err(SdfMaterialRejection::BindingIdentityMismatch);
             }
         }
+
         if let SdfMaterialStatus::Ready { binding } = &self.status {
             binding.availability().map_err(SdfMaterialRejection::BindingUnavailable)?;
         }
+
         Ok(())
     }
 
-    /// Replaces a CPU publication slot only after complete validation. Missing
-    /// evidence is rejection, not an intentional-absence status or a fallback.
-    /// The engine must separately check is_live_mount before its real commit.
+    // A missing or rejected publication leaves the selected slot intact.
+    // The engine checks mount validity separately before committing.
     pub(crate) fn replace_if_current(
         selected_publication: &mut Option<Self>,
         current: &SdfMaterialKey,
@@ -239,6 +243,7 @@ impl SdfMaterialPublication {
     ) -> Result<(), SdfMaterialRejection> {
         let publication = publication.ok_or(SdfMaterialRejection::MissingEvidence)?;
         publication.validate(current, current_identity)?;
+
         *selected_publication = Some(publication);
         Ok(())
     }

@@ -1,4 +1,4 @@
-//! Admitted static 4E source (P6), not an App producer or Button consumer.
+//! Static Button SDF parameters and the shared material pipeline builders.
 //! The WGSL provenance comment is retained verbatim for byte-identical promotion.
 
 use super::wgpu_renderer::GpuResources;
@@ -6,13 +6,11 @@ use crate::core::scene::Color;
 use bytemuck::{Pod, Zeroable};
 
 pub(super) const SHADER: &str = include_str!("shaders/button_4e_sdf.wgsl");
-/// Left, right, top, bottom. These are only the admitted tested scale profiles.
+// V1/V2 outsets at 1x and 2x, in left, right, top, bottom order.
 pub(super) const OUTSETS_1X: [f32; 4] = [4.4, 4.4, 3.3, 5.5];
 pub(super) const OUTSETS_2X: [f32; 4] = [4.15, 4.15, 3.05, 5.25];
 
-/// V3's finite effect coverage is the face shadow's logical support plus
-/// half a physical pixel of sampling headroom. This reproduces both frozen
-/// 1x/2x mappings exactly while retaining the true target scale.
+// Add half a physical pixel in logical units to the V3 shadow support.
 pub(super) fn v3_outsets(scale: f32) -> Option<[f32; 4]> {
     if !scale.is_finite() || !(0.5..=4.0).contains(&scale) {
         return None;
@@ -20,6 +18,8 @@ pub(super) fn v3_outsets(scale: f32) -> Option<[f32; 4]> {
     let aa = 0.5 / scale;
     Some([3.9 + aa, 3.9 + aa, 2.8 + aa, 5.0 + aa])
 }
+
+// Shared 80-byte uniform layout for the static shadow and face shaders.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct StaticSdfMaterial {
@@ -35,14 +35,15 @@ pub(super) struct StaticSdfMaterial {
 }
 
 impl StaticSdfMaterial {
-    /// Face position/extent must come from the owner's admitted F/E mapping.
-    /// This source does not allocate layout or select a target/clip.
+    // The caller supplies the face half-size and center from its admitted mapping.
     pub(super) fn resting(dark: bool, scale: f32, half_size: [f32; 2], center: [f32; 2]) -> Result<Self, &'static str> {
         let (hex, deltas, opacity) = if dark {
             (0x3F3F3F, [0.025, 0.015, 0.045, 0.040], 0.18)
         } else {
             (0xE5E5E5, [0.032, 0.016, 0.038, 0.048], 0.10)
         };
+
+        // Convert the encoded palette and deltas to linear-light values.
         let base = Color::from_hex(hex);
         let srgb = (hex & 255) as f32 / 255.0;
         let linear = |value: f32| Color::from_srgb(value, value, value, 1.0).r;
@@ -52,6 +53,7 @@ impl StaticSdfMaterial {
             linear((srgb + deltas[2]).min(1.0)) - base.r,
             base.r - linear((srgb - deltas[3]).max(0.0)),
         ];
+
         let material = Self {
             half_size,
             center,
@@ -63,17 +65,21 @@ impl StaticSdfMaterial {
             light_linear,
             shadow: [0.0, 1.1, 1.3, opacity],
         };
+
         material.validate()?;
         Ok(material)
     }
 
     fn validate(&self) -> Result<(), &'static str> {
+        // Check every uniform float for finiteness before comparing ranges.
         if !bytemuck::cast_slice::<Self, f32>(std::slice::from_ref(self))
             .iter()
             .all(|value| value.is_finite())
         {
             return Err("nonfinite material parameter");
         }
+
+        // Check numeric ranges, including the radius limit set by the smaller half-extent.
         if self.pixels_per_logical_unit <= 0.0
             || self.half_size.iter().any(|value| *value <= 0.0)
             || self.radius < 0.0
@@ -85,12 +91,14 @@ impl StaticSdfMaterial {
         {
             return Err("material parameter outside its declared range");
         }
+
         Ok(())
     }
 
-    /// Separate V2 endpoints, keeping the P6 resting constructor and ABI intact.
+    // V2 changes the lighting deltas and pressed endpoint of the resting profile.
     pub(super) fn v2(dark: bool, scale: f32, half_size: [f32; 2], center: [f32; 2], pressed: bool) -> Result<Self, &'static str> {
         let mut material = Self::resting(dark, scale, half_size, center)?;
+
         let srgb: f32 = if dark { 63.0 / 255.0 } else { 229.0 / 255.0 };
         let deltas: [f32; 4] = if dark { [0.030, 0.020, 0.070, 0.065] } else { [0.025, 0.020, 0.060, 0.085] };
         let linear = |value: f32| Color::from_srgb(value, value, value, 1.0).r;
@@ -101,6 +109,7 @@ impl StaticSdfMaterial {
             material.base_linear[0] - linear((srgb - deltas[3]).max(0.0)),
         ];
         material.press_progress = if pressed { 1.0 } else { 0.0 };
+
         material.validate()?;
         Ok(material)
     }
@@ -109,9 +118,10 @@ impl StaticSdfMaterial {
         bytemuck::bytes_of(self)
     }
 
-    /// Separate reference-E profile; the V1/V2 constructors remain reproducible.
+    // Apply the V3 Dark or Light calibration to the resting uniform.
     pub(super) fn v3(dark: bool, scale: f32, half_size: [f32; 2], center: [f32; 2], pressed: bool) -> Result<Self, &'static str> {
         let mut material = Self::resting(dark, scale, half_size, center)?;
+
         let base = if dark {
             let srgb = 72.0 / 255.0;
             let base = Color::from_srgb(srgb, srgb, srgb, 1.0);
@@ -126,14 +136,15 @@ impl StaticSdfMaterial {
             material.shadow[3] = 0.30;
             base
         } else {
-            // HAL-012: center of the lighter encoded face profile.
-            // The private V3 shader owns its directional relief and contact falloff.
+            // HAL-012 Light V3 uses shader-owned relief and contact falloff.
             material.light_linear = [0.0; 4];
             material.shadow = [0.0, 0.0, 1.0, 0.40];
             Color::from_hex(0xD3D5D4)
         };
+
         material.base_linear = [base.r, base.g, base.b, 1.0];
         material.press_progress = if pressed { 1.0 } else { 0.0 };
+
         material.validate()?;
         Ok(material)
     }
@@ -173,6 +184,8 @@ pub(super) fn material_shader_layout(gpu: &GpuResources, source: &str, label: &s
         label:  Some(label),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
+
+    // The material passes share one fragment-visible uniform at binding 0.
     let bindings = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label:   Some("Button SDF material parameters"),
         entries: &[wgpu::BindGroupLayoutEntry {
@@ -186,14 +199,17 @@ pub(super) fn material_shader_layout(gpu: &GpuResources, source: &str, label: &s
             count:      None,
         }],
     });
+
     let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label:              Some("Button SDF private pipeline layout"),
         bind_group_layouts: &[Some(&bindings)],
         immediate_size:     0,
     });
+
     (shader, bindings, layout)
 }
 
+// Each material entry uses the same procedural vertex stage and premultiplied blend.
 pub(super) fn pipeline(gpu: &GpuResources, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, entry: &str) -> wgpu::RenderPipeline {
     gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label:          Some(entry),
