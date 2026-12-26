@@ -3802,7 +3802,6 @@ impl WgpuRenderer {
         }
     }
 
-    /// SPEC-R-013-v2: Build shadow vertex/index buffers AND collect unique shadow params.
     fn build_shadow_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
     ) -> (Vec<ShadowVertex>, Vec<u16>, Vec<(u64, ShadowParamsUniform)>) {
@@ -3818,7 +3817,7 @@ impl WgpuRenderer {
                 params,
             } = &prim.data
             {
-                // Collect unique params
+                // Keep the first uniform for each shadow batch hash.
                 let hash = params.batch_hash();
                 unique_params.entry(hash).or_insert_with(|| ShadowParamsUniform {
                     shape_center:    [params.shape_center.0, params.shape_center.1],
@@ -3829,17 +3828,16 @@ impl WgpuRenderer {
                     spread:          params.spread,
                 });
 
+                // Shadow vertices carry premultiplied color and the supplied offset.
                 let base = vertices.len() as u16;
                 let c = [color.r * color.a, color.g * color.a, color.b * color.a, color.a];
                 let off = [offset.0, offset.1];
 
-                // 4 vertices: top-left, top-right, bottom-right, bottom-left
                 vertices.push(ShadowVertex::new([quad_rect.x, quad_rect.y], c, off));
                 vertices.push(ShadowVertex::new([quad_rect.x + quad_rect.width, quad_rect.y], c, off));
                 vertices.push(ShadowVertex::new([quad_rect.x + quad_rect.width, quad_rect.y + quad_rect.height], c, off));
                 vertices.push(ShadowVertex::new([quad_rect.x, quad_rect.y + quad_rect.height], c, off));
 
-                // 2 triangles
                 indices.push(base);
                 indices.push(base + 1);
                 indices.push(base + 2);
@@ -3849,11 +3847,11 @@ impl WgpuRenderer {
             }
         }
 
+        // Shadow parameters keep the hash map's iteration order for packing.
         let params_vec: Vec<(u64, ShadowParamsUniform)> = unique_params.into_iter().collect();
         (vertices, indices, params_vec)
     }
 
-    /// SPEC-R-013-v2: Upload shadow vertex/index data to dedicated GPU buffers.
     fn update_shadow_gpu_buffers(&mut self, vertices: &[ShadowVertex], indices: &[u16]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
@@ -3874,7 +3872,6 @@ impl WgpuRenderer {
                 usage:              wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
-
             self.shadow_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label:              Some("Shadow Index Buffer"),
                 size:               (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
@@ -3889,19 +3886,19 @@ impl WgpuRenderer {
         if let Some(vb) = self.shadow_vertex_buffer.clone() {
             self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
+
         if let Some(ib) = self.shadow_index_buffer.clone() {
             self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
     }
 
-    /// SPEC-R-013-v2: Upload unique shadow params to uniform buffer.
-    /// Returns hash→byte_offset map for dynamic binding.
     fn upload_shadow_params(&mut self, unique_params: &[(u64, ShadowParamsUniform)]) -> std::collections::HashMap<u64, u32> {
         use std::collections::HashMap;
 
         let mut offsets: HashMap<u64, u32> = HashMap::new();
         let mut buffer_data: Vec<u8> = Vec::new();
 
+        // Pack up to the frame cap with zero padding between dynamic uniform slots.
         for (idx, (hash, uniform)) in unique_params.iter().enumerate() {
             if idx >= MAX_SHADOW_PARAMS_PER_FRAME {
                 break;
@@ -3912,7 +3909,6 @@ impl WgpuRenderer {
 
             let uniform_bytes = bytemuck::bytes_of(uniform);
             buffer_data.extend_from_slice(uniform_bytes);
-            // Pad to alignment
             let aligned =
                 ((buffer_data.len() as u64 + SHADOW_PARAMS_UNIFORM_ALIGNMENT - 1) / SHADOW_PARAMS_UNIFORM_ALIGNMENT * SHADOW_PARAMS_UNIFORM_ALIGNMENT) as usize;
             buffer_data.resize(aligned, 0);
@@ -3925,7 +3921,6 @@ impl WgpuRenderer {
         offsets
     }
 
-    /// SPEC-R-012-v2: Build gradient vertex/index buffers AND collect unique gradient params.
     fn build_gradient_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
         clip_aa_radius: f32,
@@ -3936,13 +3931,15 @@ impl WgpuRenderer {
 
         for prim in primitives.iter() {
             if let PrimitiveData::GradientRect { rect, params, .. } = &prim.data {
-                // Collect unique params
+                // The key includes the clip state. Keep the first uniform for each key.
                 let hash = params.batch_hash_with_clip(prim.clip_state.hash);
                 unique_params.entry(hash).or_insert_with(|| {
+                    // Pack up to eight stops into the fixed shader array.
                     let mut stops = [GradientStopUniform::zeroed(); 8];
                     for (packed, stop) in stops.iter_mut().zip(&params.stops) {
                         *packed = (*stop).into();
                     }
+
                     GradientParamsUniform {
                         rect_origin: [params.rect_origin.0, params.rect_origin.1],
                         rect_size: [params.rect_size.0, params.rect_size.1],
@@ -3966,7 +3963,6 @@ impl WgpuRenderer {
                     }
                 });
 
-                // Build quad vertices
                 let base = vertices.len() as u16;
                 vertices.push(GradientVertex::new([rect.x, rect.y]));
                 vertices.push(GradientVertex::new([rect.x + rect.width, rect.y]));
@@ -3982,12 +3978,12 @@ impl WgpuRenderer {
             }
         }
 
+        // The packing pass assigns gradient slots in hash order.
         let mut params_vec: Vec<(u64, GradientParamsUniform)> = unique_params.into_iter().collect();
         params_vec.sort_by_key(|(hash, _)| *hash);
         (vertices, indices, params_vec)
     }
 
-    /// SPEC-R-012-v2: Upload gradient vertex/index data to dedicated GPU buffers.
     fn update_gradient_gpu_buffers(&mut self, vertices: &[GradientVertex], indices: &[u16]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
@@ -4008,7 +4004,6 @@ impl WgpuRenderer {
                 usage:              wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
-
             self.gradient_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label:              Some("Gradient Index Buffer"),
                 size:               (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
@@ -4023,18 +4018,19 @@ impl WgpuRenderer {
         if let Some(vb) = self.gradient_vertex_buffer.clone() {
             self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
+
         if let Some(ib) = self.gradient_index_buffer.clone() {
             self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
     }
 
-    /// SPEC-R-012-v2: Upload unique gradient params to uniform buffer.
     fn upload_gradient_params(&mut self, unique_params: &[(u64, GradientParamsUniform)]) -> std::collections::HashMap<u64, u32> {
         use std::collections::HashMap;
 
         let mut offsets: HashMap<u64, u32> = HashMap::new();
         let mut buffer_data: Vec<u8> = Vec::new();
 
+        // Record byte offsets while packing the capped, zero-padded uniform stream.
         for (idx, (hash, uniform)) in unique_params.iter().enumerate() {
             if idx >= MAX_GRADIENT_PARAMS_PER_FRAME {
                 break;
@@ -4057,8 +4053,6 @@ impl WgpuRenderer {
         offsets
     }
 
-    /// SPEC-HAL-272: Build CPU-side vertex/index buffers and params map for all
-    /// ColorPickerSv primitives in the given primitive list.
     fn build_color_picker_sv_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
         scale_factor: f32,
@@ -4070,6 +4064,7 @@ impl WgpuRenderer {
         let mut params_map: std::collections::HashMap<u64, (u32, ColorPickerSvParamsUniform)> = std::collections::HashMap::new();
         let mut param_slot: u32 = 0;
 
+        // Apply the target scale to both the quad and its uniform geometry.
         let sx = scale_factor;
         let sy = scale_factor;
 
@@ -4077,6 +4072,8 @@ impl WgpuRenderer {
             if let PrimitiveData::ColorPickerSv { rect, hue, radius } = &prim.data {
                 let params_hash = crate::renderer::batcher::color_picker_sv_params_hash(*rect, *hue, *radius);
                 debug_assert_eq!(prim.key.texture_id, Some(params_hash));
+
+                // Assign a local slot on first use of the rect, hue and radius key.
                 params_map.entry(params_hash).or_insert_with(|| {
                     let slot = param_slot;
                     param_slot += 1;
@@ -4112,14 +4109,16 @@ impl WgpuRenderer {
         (vertices, indices, params_map)
     }
 
-    /// SPEC-HAL-272: Upload ColorPickerSv vertex/index data to GPU, lazily reallocating.
     fn update_color_picker_sv_gpu_buffers(&mut self, vertices: &[ColorPickerSvVertex], indices: &[u32]) {
         if vertices.is_empty() {
             return;
         }
+
         let needed_verts = vertices.len() as u32;
         let needed_idxs = indices.len() as u32;
 
+        // The vertex and index allocations grow independently. Each guard
+        // checks its own buffer and element capacity.
         if self.color_picker_sv_vertex_buffer.is_none() || self.color_picker_sv_vertex_capacity < needed_verts {
             let cap = (needed_verts * 3 / 2).max(64);
             self.color_picker_sv_vertex_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -4130,6 +4129,7 @@ impl WgpuRenderer {
             }));
             self.color_picker_sv_vertex_capacity = cap;
         }
+
         if self.color_picker_sv_index_buffer.is_none() || self.color_picker_sv_index_capacity < needed_idxs {
             let cap = (needed_idxs * 3 / 2).max(64);
             self.color_picker_sv_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -4140,31 +4140,31 @@ impl WgpuRenderer {
             }));
             self.color_picker_sv_index_capacity = cap;
         }
+
         self.stage_buffer_upload(self.color_picker_sv_vertex_buffer.as_ref().unwrap().clone(), 0, bytemuck::cast_slice(vertices));
         self.stage_buffer_upload(self.color_picker_sv_index_buffer.as_ref().unwrap().clone(), 0, bytemuck::cast_slice(indices));
     }
 
-    /// SPEC-HAL-272: Write ColorPickerSv params to the uniform buffer.
-    /// Returns complete parameter hash → dynamic_offset_bytes for this target.
     fn upload_color_picker_sv_params(
         &mut self,
         params_map: &std::collections::HashMap<u64, (u32, ColorPickerSvParamsUniform)>,
         base_slot: u32,
     ) -> std::collections::HashMap<u64, u32> {
         let mut offsets: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+        // The target's base slot places its local slots in the shared uniform buffer.
         for (params_hash, (slot, params)) in params_map {
             let byte_offset = (base_slot + *slot) as u64 * COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT;
             let mut padded = [0u8; COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT as usize];
             let src = bytemuck::bytes_of(params);
             padded[..src.len()].copy_from_slice(src);
+
             self.stage_buffer_upload(self.color_picker_sv_params_buffer.clone(), byte_offset, &padded);
             offsets.insert(*params_hash, byte_offset as u32);
         }
+
         offsets
     }
 
-    /// SPEC-HAL-278: Build CPU-side vertex/index buffers and params map for all
-    /// RadialGauge primitives in the given primitive list.
     fn build_radial_gauge_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
         _scale_factor: f32,
@@ -4198,10 +4198,13 @@ impl WgpuRenderer {
                 tick_color,
             } = &prim.data
             {
+                // Keep the first uniform for the batch's texture ID, using
+                // key zero when the ID is absent.
                 let param_hash = prim.key.texture_id.unwrap_or(0);
                 params_map.entry(param_hash).or_insert_with(|| {
                     let slot = param_slot;
                     param_slot += 1;
+
                     let z = zones;
                     let params = RadialGaugeParamsUniform {
                         track_color:         *track_color,
@@ -4231,9 +4234,11 @@ impl WgpuRenderer {
                         tick_color:          *tick_color,
                         fill_color_negative: *fill_color_negative,
                     };
+
                     (slot, params)
                 });
 
+                // The rect is in the uniform. The vertices form a normalized unit quad.
                 let base = vertices.len() as u32;
                 vertices.extend_from_slice(&[
                     RadialGaugeVertex { position: [0.0, 0.0] },
@@ -4248,14 +4253,16 @@ impl WgpuRenderer {
         (vertices, indices, params_map)
     }
 
-    /// SPEC-HAL-278: Upload RadialGauge vertex/index data to GPU, lazily reallocating.
     fn update_radial_gauge_gpu_buffers(&mut self, vertices: &[RadialGaugeVertex], indices: &[u32]) {
         if vertices.is_empty() {
             return;
         }
+
         let needed_verts = vertices.len() as u32;
         let needed_idxs = indices.len() as u32;
 
+        // The vertex and index allocations grow independently. Each guard
+        // checks its own buffer and element capacity.
         if self.radial_gauge_vertex_buffer.is_none() || self.radial_gauge_vertex_capacity < needed_verts {
             let cap = (needed_verts * 3 / 2).max(64);
             self.radial_gauge_vertex_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -4266,6 +4273,7 @@ impl WgpuRenderer {
             }));
             self.radial_gauge_vertex_capacity = cap;
         }
+
         if self.radial_gauge_index_buffer.is_none() || self.radial_gauge_index_capacity < needed_idxs {
             let cap = (needed_idxs * 3 / 2).max(64);
             self.radial_gauge_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -4276,36 +4284,37 @@ impl WgpuRenderer {
             }));
             self.radial_gauge_index_capacity = cap;
         }
+
         self.stage_buffer_upload(self.radial_gauge_vertex_buffer.as_ref().unwrap().clone(), 0, bytemuck::cast_slice(vertices));
         self.stage_buffer_upload(self.radial_gauge_index_buffer.as_ref().unwrap().clone(), 0, bytemuck::cast_slice(indices));
     }
 
-    /// SPEC-HAL-278: Write RadialGauge params to the uniform buffer.
-    /// Returns param_hash → dynamic_offset_bytes map for draw-time binding.
     fn upload_radial_gauge_params(
         &mut self,
         params_map: &std::collections::HashMap<u64, (u32, RadialGaugeParamsUniform)>,
     ) -> std::collections::HashMap<u64, u32> {
         let mut offsets: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+        // Each gauge slot directly selects an aligned uniform offset.
         for (param_hash, (slot, params)) in params_map {
             let byte_offset = *slot as u64 * RADIAL_GAUGE_PARAMS_UNIFORM_ALIGNMENT;
             let mut padded = [0u8; RADIAL_GAUGE_PARAMS_UNIFORM_ALIGNMENT as usize];
             let src = bytemuck::bytes_of(params);
             padded[..src.len()].copy_from_slice(src);
+
             self.stage_buffer_upload(self.radial_gauge_params_buffer.clone(), byte_offset, &padded);
             offsets.insert(*param_hash, byte_offset as u32);
         }
+
         offsets
     }
 
-    /// SPEC-R-022: Create the SDF rounded rect pipeline.
-    /// Only uses globals at group(0) — all shape params are per-vertex.
     fn create_sdf_rect_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat, globals_layout: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label:  Some("SDF Rect Shader"),
             source: wgpu::ShaderSource::Wgsl(SDF_RECT_SHADER_SRC.into()),
         });
 
+        // Group 0 binds Globals. Shape parameters travel in SdfRectVertex.
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label:              Some("SDF Rect Pipeline Layout"),
             bind_group_layouts: &[Some(globals_layout)],
@@ -4348,7 +4357,6 @@ impl WgpuRenderer {
         })
     }
 
-    /// SPEC-R-022: Build SDF rect vertex/index data from surface primitives.
     fn build_sdf_rect_buffers_from_surface_primitives(primitives: &[crate::renderer::batcher::FlatPrimitive]) -> (Vec<SdfRectVertex>, Vec<u16>) {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
@@ -4370,6 +4378,7 @@ impl WgpuRenderer {
                 let center = [rect_center.0, rect_center.1];
                 let half = [rect_half_size.0, rect_half_size.1];
 
+                // Copy the supplied colors and radius order verbatim to every vertex.
                 let make_vert = |pos: [f32; 2]| SdfRectVertex {
                     position:       pos,
                     fill_color:     fc,
@@ -4397,7 +4406,6 @@ impl WgpuRenderer {
         (vertices, indices)
     }
 
-    /// SPEC-R-022: Upload SDF rect vertex/index data to dedicated GPU buffers.
     fn update_sdf_rect_gpu_buffers(&mut self, vertices: &[SdfRectVertex], indices: &[u16]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
@@ -4418,7 +4426,6 @@ impl WgpuRenderer {
                 usage:              wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
-
             self.sdf_rect_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label:              Some("SDF Rect Index Buffer"),
                 size:               (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
@@ -4433,6 +4440,7 @@ impl WgpuRenderer {
         if let Some(vb) = self.sdf_rect_vertex_buffer.clone() {
             self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
+
         if let Some(ib) = self.sdf_rect_index_buffer.clone() {
             self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
