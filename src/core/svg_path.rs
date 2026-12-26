@@ -24,6 +24,8 @@ pub fn parse_svg_path(d: &str) -> Result<Path, SvgPathError> {
     let mut path = Path::new();
     let bytes = d.as_bytes();
     let mut pos = 0usize;
+
+    // Keep path coordinates, subpath origin, and the controls for smooth curves.
     let mut cx = 0.0f32;
     let mut cy = 0.0f32;
     let mut sx = 0.0f32;
@@ -38,6 +40,7 @@ pub fn parse_svg_path(d: &str) -> Result<Path, SvgPathError> {
             break;
         }
 
+        // Parameters can reuse the previous command. Extra move pairs draw lines.
         let b = bytes[pos];
         let cmd = if b.is_ascii_alphabetic() {
             pos += 1;
@@ -107,11 +110,14 @@ pub fn parse_svg_path(d: &str) -> Result<Path, SvgPathError> {
                 let c2y = next_number(bytes, &mut pos)?;
                 let x = next_number(bytes, &mut pos)?;
                 let y = next_number(bytes, &mut pos)?;
+
+                // Relative coordinates use the current point for both controls and the endpoint.
                 let (ac1x, ac1y, ac2x, ac2y, ax, ay) = if rel {
                     (cx + c1x, cy + c1y, cx + c2x, cy + c2y, cx + x, cy + y)
                 } else {
                     (c1x, c1y, c2x, c2y, x, y)
                 };
+
                 path.cubic_to(ac1x, ac1y, ac2x, ac2y, ax, ay);
                 last_cubic_cp2 = Some((ac2x, ac2y));
                 last_quad_cp = None;
@@ -124,11 +130,14 @@ pub fn parse_svg_path(d: &str) -> Result<Path, SvgPathError> {
                 let c2y = next_number(bytes, &mut pos)?;
                 let x = next_number(bytes, &mut pos)?;
                 let y = next_number(bytes, &mut pos)?;
+
+                // Reflect the previous cubic's second control when available.
                 let (rc1x, rc1y) = match last_cubic_cp2 {
                     Some((lx, ly)) => (2.0 * cx - lx, 2.0 * cy - ly),
                     None => (cx, cy),
                 };
                 let (ac2x, ac2y, ax, ay) = if rel { (cx + c2x, cy + c2y, cx + x, cy + y) } else { (c2x, c2y, x, y) };
+
                 path.cubic_to(rc1x, rc1y, ac2x, ac2y, ax, ay);
                 last_cubic_cp2 = Some((ac2x, ac2y));
                 last_quad_cp = None;
@@ -142,10 +151,13 @@ pub fn parse_svg_path(d: &str) -> Result<Path, SvgPathError> {
                 let x = next_number(bytes, &mut pos)?;
                 let y = next_number(bytes, &mut pos)?;
                 let (aqx, aqy, ax, ay) = if rel { (cx + qx, cy + qy, cx + x, cy + y) } else { (qx, qy, x, y) };
+
+                // Place each cubic control two thirds of the way toward the quadratic control.
                 let cp1x = cx + 2.0 / 3.0 * (aqx - cx);
                 let cp1y = cy + 2.0 / 3.0 * (aqy - cy);
                 let cp2x = ax + 2.0 / 3.0 * (aqx - ax);
                 let cp2y = ay + 2.0 / 3.0 * (aqy - ay);
+
                 path.cubic_to(cp1x, cp1y, cp2x, cp2y, ax, ay);
                 last_quad_cp = Some((aqx, aqy));
                 last_cubic_cp2 = None;
@@ -157,14 +169,17 @@ pub fn parse_svg_path(d: &str) -> Result<Path, SvgPathError> {
                 let x = next_number(bytes, &mut pos)?;
                 let y = next_number(bytes, &mut pos)?;
                 let (ax, ay) = if rel { (cx + x, cy + y) } else { (x, y) };
+                // Reflect the previous quadratic control about the current point when available.
                 let (aqx, aqy) = match last_quad_cp {
                     Some((lx, ly)) => (2.0 * cx - lx, 2.0 * cy - ly),
                     None => (cx, cy),
                 };
+
                 let cp1x = cx + 2.0 / 3.0 * (aqx - cx);
                 let cp1y = cy + 2.0 / 3.0 * (aqy - cy);
                 let cp2x = ax + 2.0 / 3.0 * (aqx - ax);
                 let cp2y = ay + 2.0 / 3.0 * (aqy - ay);
+
                 path.cubic_to(cp1x, cp1y, cp2x, cp2y, ax, ay);
                 last_quad_cp = Some((aqx, aqy));
                 last_cubic_cp2 = None;
@@ -173,6 +188,7 @@ pub fn parse_svg_path(d: &str) -> Result<Path, SvgPathError> {
             }
             b'Z' | b'z' => {
                 path.close();
+                // Resume at the subpath start for the next relative command.
                 cx = sx;
                 cy = sy;
                 last_cubic_cp2 = None;
@@ -206,18 +222,16 @@ fn next_number(bytes: &[u8], pos: &mut usize) -> Result<f32, SvgPathError> {
     let start = *pos;
     let mut has_digit = false;
 
-    // Optional sign
+    // Scan the optional sign and mantissa. Digits on either side of the dot count.
     if *pos < bytes.len() && (bytes[*pos] == b'+' || bytes[*pos] == b'-') {
         *pos += 1;
     }
 
-    // Integer part
     while *pos < bytes.len() && bytes[*pos].is_ascii_digit() {
         has_digit = true;
         *pos += 1;
     }
 
-    // Fractional part (only one dot allowed)
     if *pos < bytes.len() && bytes[*pos] == b'.' {
         *pos += 1;
         while *pos < bytes.len() && bytes[*pos].is_ascii_digit() {
@@ -232,7 +246,7 @@ fn next_number(bytes: &[u8], pos: &mut usize) -> Result<f32, SvgPathError> {
         return Err(SvgPathError::InvalidNumber(s));
     }
 
-    // Exponent part
+    // An exponent marker requires at least one digit after its optional sign.
     if *pos < bytes.len() && (bytes[*pos] == b'e' || bytes[*pos] == b'E') {
         *pos += 1;
         if *pos < bytes.len() && (bytes[*pos] == b'+' || bytes[*pos] == b'-') {
