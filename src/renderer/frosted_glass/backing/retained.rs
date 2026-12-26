@@ -23,16 +23,20 @@ pub(super) struct RetainedPrefix {
     producer:      Arc<AtomicU8>,
     readers:       Vec<Arc<AtomicU8>>,
 }
+
 pub(super) struct PreparedPrefix {
     pub texture:  wgpu::Texture,
     pub view:     wgpu::TextureView,
     pub terminal: Option<PrefixTerminal>,
     pub state:    Arc<AtomicU8>,
 }
+
 fn terminal(state: &Arc<AtomicU8>) -> bool {
     matches!(state.load(Ordering::Acquire), FREE | COMPLETE | CANCELLED)
 }
+
 impl RetainedPrefix {
+    // Reclamation requires settled allocation scopes and terminal producer and reader states.
     fn reclaimable(&self) -> bool {
         self.qualification.load(Ordering::Acquire) != SCOPE_PENDING
             && self
@@ -50,6 +54,8 @@ fn qualify_optional<T>(device: &wgpu::Device, allocate: impl FnOnce() -> T) -> (
     let resource = allocate();
     let memory = memory.pop();
     let validation = validation.pop();
+
+    // Mark the resource ready only when both optional allocation scopes complete cleanly.
     let qualification = Arc::new(AtomicU8::new(SCOPE_PENDING));
     let result = qualification.clone();
     let settle = async move {
@@ -57,37 +63,45 @@ fn qualify_optional<T>(device: &wgpu::Device, allocate: impl FnOnce() -> T) -> (
         let validation = validation.await;
         result.store(if memory.is_none() && validation.is_none() { SCOPE_READY } else { SCOPE_OOM }, Ordering::Release);
     };
+
     #[cfg(not(target_arch = "wasm32"))]
     pollster::block_on(settle);
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_futures::spawn_local(settle);
+
     (resource, qualification)
 }
 
 impl FrostPool {
-    /// Maintain a retained observation without acquiring one, even after device failure.
+    // Maintain prefixes using the existing observation, even after it reports a failure.
     pub fn maintain_observed_device(&mut self) -> bool {
         if self.device_lifetime.is_none() {
             return false;
         }
+
         self.maintain_prefixes();
         true
     }
+
     pub fn observe_device(&mut self, lifetime: crate::renderer::wgpu_renderer::DeviceLifetimeObservation) {
         self.device_lifetime.get_or_insert(lifetime);
         self.maintain_prefixes();
     }
+
     pub(super) fn healthy(&self) -> bool {
         self.device_lifetime.as_ref().is_some_and(|lifetime| lifetime.failure().is_none())
     }
+
     pub(super) fn prefix_resident_bytes(&self) -> u64 {
         self.retained.iter().map(|p| p.bytes).sum()
     }
+
     pub(super) fn maintain_prefixes(&mut self) {
         let healthy = self.healthy();
         if !healthy {
             self.observations.clear();
         }
+
         for p in &mut self.retained {
             let producer = p.producer.load(Ordering::Acquire);
             if p.terminal
@@ -97,11 +111,13 @@ impl FrostPool {
                 p.terminal = None;
                 p.bytes -= TERMINAL_BYTES;
             }
+
             if p.qualification.load(Ordering::Acquire) == SCOPE_OOM
                 && let Some(witness) = &p.witness
             {
                 self.unavailable_prefix.insert(p.surface, witness.clone());
             }
+
             if !healthy
                 || p.qualification.load(Ordering::Acquire) == SCOPE_OOM
                 || matches!(producer, CANCELLED | UNCONFIRMED | SUBMISSION_UNCERTAIN)
@@ -111,10 +127,14 @@ impl FrostPool {
             {
                 p.witness = None;
             }
+
             p.readers.retain(|r| !terminal(r));
         }
+
+        // Withdrawn witnesses keep their storage until the associated uses and scopes settle.
         self.retained.retain(|p| p.witness.is_some() || !p.reclaimable());
     }
+
     pub(super) fn cancel_prefix_preparation(&mut self) {
         for p in self.prepared_prefix.values() {
             let _ = p.state.compare_exchange(PREPARED, CANCELLED, Ordering::AcqRel, Ordering::Acquire);
@@ -122,20 +142,24 @@ impl FrostPool {
         self.prepared_prefix.clear();
         self.current_observations.clear();
     }
+
     pub fn cancel_selected_prefix(&mut self, surface: SurfaceId) {
         if let Some(p) = self.prepared_prefix.remove(&surface) {
             let _ = p.state.compare_exchange(PREPARED, CANCELLED, Ordering::AcqRel, Ordering::Acquire);
         }
+
         if let Some((_, ordinary)) = self.current_observations.get_mut(&surface) {
             *ordinary = true;
         }
         self.maintain_prefixes();
     }
+
     pub fn retire_prefix(&mut self, surface: SurfaceId) {
         self.cancel_selected_prefix(surface);
         self.observations.remove(&surface);
         self.current_observations.remove(&surface);
         self.unavailable_prefix.remove(&surface);
+
         for p in &mut self.retained {
             if p.surface == surface {
                 p.witness = None;
@@ -143,6 +167,7 @@ impl FrostPool {
         }
         self.maintain_prefixes();
     }
+
     pub fn invalidate_prefix_image(&mut self, id: u64) {
         let surfaces: Vec<_> = self
             .observations
@@ -156,50 +181,63 @@ impl FrostPool {
                     .map(|p| p.surface),
             )
             .collect();
+
         for surface in surfaces {
             self.retire_prefix(surface);
         }
     }
-    /// Called only with the final admitted schedule. A mismatch retires before Encode.
+
+    // Select from the final admitted schedule. Activation claims the use later.
     pub fn select_prefix(&mut self, surface: SurfaceId, witness: Option<Arc<PrefixWitness>>) -> Option<PrefixAction> {
         self.maintain_prefixes();
+
         let Some(witness) = witness.filter(|_| self.healthy()) else {
             self.retire_prefix(surface);
             return None;
         };
+
         for p in &mut self.retained {
             if p.surface == surface && p.witness.as_ref().is_some_and(|w| **w != *witness) {
                 p.witness = None;
             }
         }
+
         self.current_observations.insert(surface, (witness.clone(), true));
         if self.unavailable_prefix.get(&surface).is_some_and(|w| **w != *witness) {
             self.unavailable_prefix.remove(&surface);
         }
+
         let p = self.retained.iter().find(|p| p.surface == surface && p.witness.as_ref() == Some(&witness))?;
         if p.qualification.load(Ordering::Acquire) != SCOPE_READY {
             return None;
         }
+
         match p.producer.load(Ordering::Acquire) {
             FREE => Some(PrefixAction::Capture(witness.cutoff)),
             COMPLETE => Some(PrefixAction::Restore(witness.cutoff)),
             _ => None,
         }
     }
-    /// Freeze a lease only after complete plan/resident selection succeeds.
+
+    // Claim a lease after plan and resident admission.
     pub fn activate_prefix(&mut self, surface: SurfaceId, action: PrefixAction) -> bool {
         if !self.healthy() {
             return false;
         }
+
         let Some((witness, _)) = self.current_observations.get(&surface) else {
             return false;
         };
+
         let Some(p) = self.retained.iter_mut().find(|p| p.surface == surface && p.witness.as_ref() == Some(witness)) else {
             return false;
         };
+
         if p.qualification.load(Ordering::Acquire) != SCOPE_READY || action.cutoff() != witness.cutoff {
             return false;
         }
+
+        // Capture claims the producer. Restore creates a separate reader for the completed producer.
         let state = match p.producer.load(Ordering::Acquire) {
             FREE if matches!(action, PrefixAction::Capture(_)) => {
                 p.producer.store(PREPARED, Ordering::Release);
@@ -213,6 +251,7 @@ impl FrostPool {
             }
             _ => return false,
         };
+
         self.prepared_prefix.insert(
             surface,
             PreparedPrefix {
@@ -226,15 +265,19 @@ impl FrostPool {
                     .cloned(),
             },
         );
+
         true
     }
+
     fn observed_prefix(&self, surface: SurfaceId) -> Option<&RetainedPrefix> {
         let (witness, _) = self.current_observations.get(&surface)?;
         self.retained.iter().find(|p| p.surface == surface && p.witness.as_ref() == Some(witness))
     }
+
     pub fn prefix_charge(&self, surface: SurfaceId) -> u64 {
         self.observed_prefix(surface).map_or(0, |p| p.bytes)
     }
+
     pub fn prefix_can_seed(&self, surface: SurfaceId, size: (u32, u32), format: wgpu::TextureFormat) -> bool {
         self.observed_prefix(surface).is_some_and(|p| {
             p.producer.load(Ordering::Acquire) == COMPLETE
@@ -270,6 +313,8 @@ impl FrostPool {
     }
     pub fn prefix_resident_floor(&mut self, selected: &[SurfaceId]) -> u64 {
         self.maintain();
+
+        // Count non-free backing and prefixes that are unreclaimable or selected with a witness.
         let backing = resident_charge(self.entries.iter().filter(|p| p.state.load(Ordering::Acquire) != FREE));
         self.retained
             .iter()
@@ -278,8 +323,10 @@ impl FrostPool {
             .try_fold(backing, u64::checked_add)
             .unwrap_or(u64::MAX)
     }
+
     pub fn decline_prefix(&mut self, surface: SurfaceId) {
         self.cancel_selected_prefix(surface);
+
         for p in &mut self.retained {
             if p.surface == surface && p.reclaimable() {
                 p.witness = None;
@@ -287,6 +334,7 @@ impl FrostPool {
         }
         self.maintain_prefixes();
     }
+
     pub fn close_prefix_selection(&mut self, live: &[SurfaceId]) {
         let missing: Vec<_> = self
             .observations
@@ -295,11 +343,13 @@ impl FrostPool {
             .chain(self.retained.iter().map(|p| p.surface))
             .filter(|id| !live.contains(id))
             .collect();
+
         for surface in missing {
             self.retire_prefix(surface);
         }
     }
-    /// Successful current admission, including asynchronous browser qualification.
+
+    // Count ordinary admissions after preparation qualifies, including asynchronous qualification.
     pub fn admit_prefix_observations(&mut self) {
         for (&surface, (witness, ordinary)) in &self.current_observations {
             if !ordinary {
@@ -312,9 +362,11 @@ impl FrostPool {
                 .map_or(1, |(_, n)| n.saturating_add(1).min(2));
             self.observations.insert(surface, (witness.clone(), next));
         }
+
         // Publication/resume may call this at most once for this preparation.
         self.current_observations.clear();
     }
+
     pub(super) fn evict_idle_prefixes(&mut self) {
         for p in &mut self.retained {
             if p.reclaimable() {
@@ -323,11 +375,13 @@ impl FrostPool {
         }
         self.maintain_prefixes();
     }
-    /// Optional reservation occurs after ALL mandatory backing, never requests a frame.
+
+    // Reserve optional checkpoints from the headroom left after mandatory backing.
     pub fn reserve_prefix_candidates(&mut self, device: &wgpu::Device, mut headroom: u64) {
         if !self.healthy() {
             return;
         }
+
         let mut candidates: Vec<_> = self
             .current_observations
             .iter()
@@ -335,6 +389,7 @@ impl FrostPool {
             .map(|(&surface, (w, _))| (surface, w.clone()))
             .collect();
         candidates.sort_by_key(|(surface, _)| surface.raw());
+
         for (surface, witness) in candidates {
             if self.unavailable_prefix.get(&surface) == Some(&witness)
                 || self.retained.iter().any(|p| p.surface == surface && p.witness.is_some())
@@ -342,12 +397,15 @@ impl FrostPool {
             {
                 continue;
             }
+
             let Some(texture_bytes) = u64::from(witness.size.0).checked_mul(u64::from(witness.size.1)).and_then(|n| n.checked_mul(4)) else {
                 continue;
             };
+
             if texture_bytes > headroom {
                 continue;
             }
+
             self.maintain();
             // Use only a pipeline whose own allocation already qualified. The
             // binding belongs to this exact retained texture for its lifetime.
@@ -357,13 +415,16 @@ impl FrostPool {
                 .iter()
                 .find(|entry| entry.key.format == witness.format && entry.qualification.load(Ordering::Acquire) == SCOPE_READY)
                 .map(|entry| entry.pipelines.clone());
+
             if pipelines.is_none() && self.prepared.contains_key(&surface) {
                 // A pending first allocation will qualify through ordinary Compile.
                 continue;
             }
+
             let requested = terminal_bytes
                 .filter(|&bytes| bytes <= headroom && pipelines.is_some())
                 .unwrap_or(texture_bytes);
+
             if self.resident_bytes().checked_add(requested).is_none_or(|n| n > super::super::RESIDENT_BUDGET) {
                 // FREE scratch is expendable before optional retained allocation.
                 for i in (0..self.entries.len()).rev() {
@@ -377,10 +438,12 @@ impl FrostPool {
                     }
                 }
             }
+
             let available = super::super::RESIDENT_BUDGET - self.resident_bytes();
             if texture_bytes > available {
                 continue;
             }
+
             let ((texture, view), qualification) = qualify_optional(device, || {
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label:                          Some("HAL385 retained optical prefix"),
@@ -400,6 +463,8 @@ impl FrostPool {
                 let view = texture.create_view(&Default::default());
                 (texture, view)
             });
+
+            // Qualify the terminal binding separately when both budgets can cover it.
             let terminal = pipelines.filter(|_| requested > texture_bytes && requested <= available).map(|pipelines| {
                 let ((uniform, group), qualification) = qualify_optional(device, || {
                     // The identity shader has no material reads. Its shared layout
@@ -420,6 +485,7 @@ impl FrostPool {
                     qualification,
                 }
             });
+
             let bytes = if terminal.is_some() { requested } else { texture_bytes };
             self.retained.push(RetainedPrefix {
                 surface,
