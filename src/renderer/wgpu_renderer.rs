@@ -1325,6 +1325,12 @@ impl SuspendedCompile {
     }
 }
 
+/// Renderer that compiles and encodes draw plans for registered targets.
+///
+/// Holds the adapter and shared device and queue alongside its pipelines and
+/// resources. Use [`Self::try_new`] for window-compatible initialization or
+/// [`Self::new_headless`] to initialize without a window. Register targets
+/// separately once the renderer is initialized.
 pub struct WgpuRenderer {
     adapter:                           wgpu::Adapter,
     font_manager:                      crate::platform::font_manager::FontManager,
@@ -1628,17 +1634,26 @@ fn should_use_cpu_fallback(adapter: &wgpu::Adapter) -> bool {
     false
 }
 
-/// A refusal at the GPU initialization boundary for a window.
+/// A refusal returned by [`WgpuRenderer::try_new`] during window initialization.
 #[derive(Debug, thiserror::Error)]
 pub enum RendererInitError {
+    /// Creating the temporary window surface failed.
     #[error("Unable to create the GPU surface.")]
     SurfaceCreation(#[from] wgpu::CreateSurfaceError),
+
+    /// Requesting an adapter compatible with the temporary surface failed.
     #[error("No compatible GPU adapter is available.")]
     AdapterUnavailable(#[from] wgpu::RequestAdapterError),
+
+    /// Requesting a device from the selected adapter failed.
     #[error("Unable to create the GPU device.")]
     DeviceCreation(#[from] wgpu::RequestDeviceError),
+
+    /// The temporary surface reported no texture formats.
     #[error("The GPU surface has no available texture formats.")]
     NoSurfaceFormats,
+
+    /// The temporary surface reported no alpha modes.
     #[error("The GPU surface has no available alpha modes.")]
     NoSurfaceAlphaModes,
 }
@@ -1706,19 +1721,33 @@ mod renderer_init_tests {
 }
 
 impl WgpuRenderer {
-    /// Initialize the GPU renderer for a window.
+    /// Creates a window-compatible renderer using [`Self::try_new`].
+    ///
+    /// The physical dimensions are currently unused. Supply target dimensions
+    /// when registering or resizing the target.
     ///
     /// # Panics
     ///
-    /// Panics when GPU initialization is refused. Use [Self::try_new] to
-    /// handle the refusal.
+    /// Panics if [`Self::try_new`] returns an error, with the message prefix
+    /// `GPU renderer initialization failed`.
     pub async fn new(window: Arc<winit::window::Window>, physical_width: u32, physical_height: u32) -> Self {
         Self::try_new(window, physical_width, physical_height)
             .await
             .expect("GPU renderer initialization failed")
     }
 
-    /// Initialize the GPU renderer for a window, returning initialization refusals.
+    /// Initializes a renderer using the window's current scale factor.
+    ///
+    /// Uses a temporary surface to request a compatible adapter and choose
+    /// the initial format and alpha mode. The surface is dropped before shared
+    /// initialization. The renderer starts with no registered targets, and
+    /// `_physical_width` and `_physical_height` are currently unused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RendererInitError`] if temporary surface creation, the adapter
+    /// request or the device request fails, or if the surface reports no formats
+    /// or alpha modes.
     pub async fn try_new(window: Arc<winit::window::Window>, _physical_width: u32, _physical_height: u32) -> Result<Self, RendererInitError> {
         let scale_factor = window.scale_factor() as f32;
 
@@ -1726,7 +1755,6 @@ impl WgpuRenderer {
             backends: wgpu::Backends::PRIMARY,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
-
         let surface = instance.create_surface(window.clone())?;
 
         let adapter = instance
@@ -1741,7 +1769,7 @@ impl WgpuRenderer {
         #[cfg(target_os = "ios")]
         tracing::info!(adapter = ?adapter.get_info(), "iOS GPU adapter selected");
 
-        // SPEC-R-020 Stage 11: Detect if CPU fallback is needed for this adapter
+        // Some adapters need CPU rounded clipping.
         let use_cpu_fallback = should_use_cpu_fallback(&adapter);
         if use_cpu_fallback {
             tracing::warn!("Halcyon: GPU rounded clipping disabled — CPU fallback active");
@@ -1767,29 +1795,23 @@ impl WgpuRenderer {
         let device = Arc::new(device);
         let queue = Arc::new(queue);
 
-        // SPEC-HAL-081B: Query surface capabilities for format selection.
-        // The temporary surface is used only for adapter/format discovery.
-        // Actual render targets are registered via register_render_target().
+        // Select defaults from the temporary surface's capabilities.
         let (surface_format, default_alpha_mode) = select_initial_surface_capabilities(&surface.get_capabilities(&adapter))?;
         #[cfg(target_arch = "wasm32")]
         let surface_format = web_color_attachment_format(surface_format);
-
-        // Store defaults for render target configuration
         let default_present_mode = wgpu::PresentMode::AutoVsync;
 
-        // SPEC-HAL-081B: Drop the temporary surface - all rendering goes through
-        // registered render targets. The surface was only used for adapter selection
-        // and capability querying.
         drop(surface);
 
         Ok(Self::init_core(instance, &adapter, device, queue, surface_format, default_present_mode, default_alpha_mode, use_cpu_fallback, scale_factor))
     }
 
-    /// Create a headless WgpuRenderer without a window or surface.
+    /// Initializes the renderer without a window or presentation surface.
     ///
-    /// Returns `None` if no GPU adapter is available (e.g. headless CI).
-    /// The renderer can compile draw plans but cannot present to a surface.
-    /// Use `register_headless_render_target()` to register compile-phase targets.
+    /// Returns `None` if the adapter request or device request fails. The
+    /// renderer starts with no registered targets. Use
+    /// [`Self::register_headless_render_target`] to register size and scale
+    /// metadata for Compile.
     pub async fn new_headless() -> Option<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
@@ -1824,18 +1846,20 @@ impl WgpuRenderer {
         let device = Arc::new(device);
         let queue = Arc::new(queue);
 
-        // Headless: use standard sRGB format (no surface caps to query)
+        // Use fixed defaults in the absence of surface capabilities.
         let surface_format = wgpu::TextureFormat::Bgra8UnormSrgb;
         let default_present_mode = wgpu::PresentMode::AutoVsync;
         let default_alpha_mode = wgpu::CompositeAlphaMode::Auto;
 
         let renderer = Self::init_core(instance, &adapter, device, queue, surface_format, default_present_mode, default_alpha_mode, use_cpu_fallback, 1.0);
+
         #[cfg(any(test, feature = "test-harness"))]
         let renderer = {
             let mut renderer = renderer;
             renderer.headless_adapter_info = Some(adapter.get_info());
             renderer
         };
+
         Some(renderer)
     }
 
