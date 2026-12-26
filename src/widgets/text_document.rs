@@ -3,21 +3,18 @@
 //! A minimal text buffer for the TextEdit widget.
 //! Stores UTF-8 text with change tracking for layout invalidation.
 
-/// Simple UTF-8 text document for text editing.
+/// An owned UTF-8 `String` with an explicit version counter.
 ///
-/// Provides basic text storage with version tracking for cache invalidation.
-/// This is a simple String wrapper; more sophisticated implementations
-/// (ropes, piece tables) can be swapped in later.
+/// Positions and ranges use byte offsets. Callers decide how to use the
+/// counter for cache and layout invalidation.
 #[derive(Debug, Clone)]
 pub struct TextDocument {
-    /// The text content
     content: String,
-    /// Version number, incremented on each modification
     version: u64,
 }
 
 impl TextDocument {
-    /// Create a new empty document.
+    /// Create an empty document at version zero.
     pub fn new() -> Self {
         Self {
             content: String::new(),
@@ -25,7 +22,7 @@ impl TextDocument {
         }
     }
 
-    /// Create a document with initial text.
+    /// Create a document with the supplied text and version zero.
     pub fn with_text(text: impl Into<String>) -> Self {
         Self {
             content: text.into(),
@@ -38,7 +35,9 @@ impl TextDocument {
         &self.content
     }
 
-    /// Get the document version (for cache invalidation).
+    /// Return the stored version counter.
+    ///
+    /// The counter also advances for operations such as setting identical text.
     pub fn version(&self) -> u64 {
         self.version
     }
@@ -53,31 +52,38 @@ impl TextDocument {
         self.content.is_empty()
     }
 
-    /// Set the entire text content.
+    /// Replace the entire string and increment the version, even when the
+    /// supplied text matches the current text.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.content = text.into();
         self.version += 1;
     }
 
-    /// Clear all text.
+    /// Empty the string and increment the version, even if it is already empty.
     pub fn clear(&mut self) {
         self.content.clear();
         self.version += 1;
     }
 
-    /// Insert text at the given byte position.
+    /// Insert text at byte offset `pos` and increment the version.
+    ///
+    /// An empty insertion at a valid offset also increments the version.
     ///
     /// # Panics
-    /// Panics if pos is not on a UTF-8 boundary.
+    ///
+    /// Panics if `pos` exceeds the byte length or falls inside a UTF-8 character.
     pub fn insert(&mut self, pos: usize, text: &str) {
         self.content.insert_str(pos, text);
         self.version += 1;
     }
 
-    /// Delete a range of bytes.
+    /// Delete the half-open byte range `start..end` and increment the version
+    /// when `start < end` and `end <= self.len()`. Other ranges are no-ops.
     ///
     /// # Panics
-    /// Panics if the range is not on UTF-8 boundaries.
+    ///
+    /// Panics if either endpoint of a range that passes those checks is inside
+    /// a UTF-8 character.
     pub fn delete(&mut self, start: usize, end: usize) {
         if start < end && end <= self.content.len() {
             self.content.replace_range(start..end, "");
@@ -85,10 +91,17 @@ impl TextDocument {
         }
     }
 
-    /// Replace a range with new text.
+    /// Replace the half-open byte range `start..end` with `text` and increment
+    /// the version when `start <= end` and `end <= self.len()`. Other ranges
+    /// are no-ops.
+    ///
+    /// An empty range at a character boundary inserts at that offset. Replacing
+    /// with identical bytes also increments the version.
     ///
     /// # Panics
-    /// Panics if the range is not on UTF-8 boundaries.
+    ///
+    /// Panics if either endpoint of a range that passes those checks is inside
+    /// a UTF-8 character.
     pub fn replace(&mut self, start: usize, end: usize, text: &str) {
         if start <= end && end <= self.content.len() {
             self.content.replace_range(start..end, text);
@@ -96,16 +109,16 @@ impl TextDocument {
         }
     }
 
-    /// Get a mutable reference to the underlying string.
+    /// Borrow the underlying `String` mutably with caller-managed version tracking.
     ///
-    /// Caller must call `mark_modified()` after making changes.
+    /// Call [`Self::mark_modified`] after changing the string through this borrow.
     pub fn content_mut(&mut self) -> &mut String {
         &mut self.content
     }
 
-    /// Mark the document as modified (increment version).
+    /// Increment the version counter unconditionally.
     ///
-    /// Call this after using `content_mut()`.
+    /// Call this after changing text through [`Self::content_mut`].
     pub fn mark_modified(&mut self) {
         self.version += 1;
     }
