@@ -6032,7 +6032,10 @@ impl WidgetTree {
     }
 
     pub(crate) fn complete_layout_transition_allocations(&mut self, topology: NodeId, roots: &[NodeId]) -> bool {
+        // Clear prior completion before any qualification can return early.
         self.layout_transition_store.invalidate_layout_completion();
+
+        // Require clean layout on the topology and roots, and finite absolute paint rects on the roots.
         if self.node(topology).is_none_or(|node| node.dirty_layout)
             || roots.iter().any(|root| {
                 self.node(*root).is_none_or(|node| node.dirty_layout)
@@ -6043,6 +6046,8 @@ impl WidgetTree {
         {
             return false;
         }
+
+        // Resolve the topology and allocation mounts used to match forest coverage.
         let Some((root, allocations)) = self
             .node(topology)
             .and_then(|node| self.concrete_mount(node.id))
@@ -6050,25 +6055,34 @@ impl WidgetTree {
         else {
             return false;
         };
+
         self.layout_transition_store
             .complete_layout_allocations(root, allocations, self.structure_generation)
     }
 
     /// The App calls this only after final Layout and nondeferred scroll sync.
     pub(crate) fn complete_layout_transition_layout(&mut self, root: NodeId) -> bool {
+        // Clear prior completion even when the current root cannot qualify.
         self.layout_transition_store.invalidate_layout_completion();
+
+        // Require the supplied root to be present with clean layout.
         let Some(node) = self.node(root).filter(|n| !n.dirty_layout) else {
             return false;
         };
+
+        // Require a stored absolute paint rect with finite components.
         if !self
             .get_absolute_paint_rect(root)
             .is_some_and(|r| [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()))
         {
             return false;
         }
+
+        // Bind completion to the concrete mount used for traversal coverage.
         let Some(mount) = self.concrete_mount(node.id) else {
             return false;
         };
+
         self.layout_transition_store.complete_layout(mount, self.structure_generation)
     }
 
