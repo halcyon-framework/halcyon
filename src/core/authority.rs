@@ -52,30 +52,22 @@ pub trait Authority: 'static {}
 // Step 2: Projection Type (SPEC-HAL-190 Section 13.3)
 // ============================================================================
 
-/// Private marker to prevent external construction of Projection.
-///
-/// This struct has no public fields and no public constructor, ensuring
-/// that only the engine (within this crate) can create Projection instances.
+/// Opaque construction marker for [`Projection`] with a private tuple field.
 #[derive(Debug)]
 pub struct SealedMarker(());
 
-/// A read-only, phase-scoped view into parent-owned authority.
+/// A shared view of an authority value issued for an engine phase.
 ///
-/// SPEC-HAL-190 Section 13.3: Projections are issued by the engine during
-/// phase execution. The `'phase` lifetime is tied to the context lifetime,
-/// preventing storage across phases.
-///
-/// # Type Parameters
-///
-/// - `'phase`: The lifetime of the current phase (layout, paint, or event).
-///   When the context dies, the projection becomes invalid.
-/// - `A`: The authority type being projected. Must implement `Authority`.
+/// The `'phase` parameter is the lifetime of the underlying authority borrow.
+/// Rust checks that lifetime when a projection is used or stored in a field.
+/// The engine context is responsible for issuing phase-bound borrows under
+/// SPEC-HAL-190 Section 13.3.
 ///
 /// # Invariants
 ///
-/// - INV-AUTH-PROJECTION-1: No public constructor. Only the engine creates projections.
-/// - INV-AUTH-PROJECTION-2: Does not implement Clone or Copy.
-/// - INV-AUTH-PHASE-BOUND: Attempting to store in a struct field fails to compile.
+/// - The constructor is crate-private (INV-AUTH-PROJECTION-1).
+/// - `Projection` implements neither `Clone` nor `Copy` (INV-AUTH-PROJECTION-2).
+/// - Keep an issued projection within the phase that issued it (INV-AUTH-PHASE-BOUND).
 ///
 /// # Example
 ///
@@ -85,23 +77,15 @@ pub struct SealedMarker(());
 ///         let columns = projection.get().columns();
 ///         // Use columns for layout
 ///     }
-///     // projection cannot escape this scope due to 'phase lifetime
+///     // Rust checks the borrow lifetime. The engine contract limits use to this phase.
 /// }
 /// ```
 pub struct Projection<'phase, A: Authority> {
     inner:   &'phase A,
-    /// Private field with no public constructor.
-    /// Prevents external construction of Projection.
     _sealed: SealedMarker,
 }
 
 impl<'phase, A: Authority> Projection<'phase, A> {
-    /// Engine-only constructor.
-    ///
-    /// This function is pub(crate) to prevent external crates from
-    /// constructing projections.
-    ///
-    /// INV-AUTH-PROJECTION-1: Only the engine can create projections.
     pub(crate) fn new(inner: &'phase A) -> Self {
         Self {
             inner,
@@ -109,18 +93,12 @@ impl<'phase, A: Authority> Projection<'phase, A> {
         }
     }
 
-    /// Read access to the authority.
-    ///
-    /// Returns an immutable reference to the authority state.
-    /// The reference is bounded by the projection's phase lifetime.
+    /// Reborrow the authority immutably for the lifetime of the `&self` borrow.
     #[inline]
     pub fn get(&self) -> &A {
         self.inner
     }
 }
-
-// Explicitly NOT implementing Clone or Copy
-// INV-AUTH-PROJECTION-2: Projection does not implement Clone, Copy, or any lifetime-extending trait
 
 // ============================================================================
 // Step 3: AuthorityProvider Trait (SPEC-HAL-190 Section 13.2)
@@ -148,28 +126,23 @@ impl<'phase, A: Authority> Projection<'phase, A> {
 /// }
 /// ```
 pub trait AuthorityProvider {
-    /// Return a type-erased reference to the authority this widget provides.
+    /// Request shared access to directly owned authority.
     ///
-    /// Called by the engine during tree traversal setup to build the
-    /// authority registry.
-    ///
-    /// Returns:
-    /// - `Some((authority_ref, type_id))` if this widget owns an authority
-    /// - `None` if this widget does not own any authority
+    /// A provider that supplies access returns `Some((authority, type_id))`
+    /// with a type-erased borrow and a type ID stable for the widget's lifetime.
+    /// The default returns `None`.
     fn provided_authority(&self) -> Option<(&dyn Any, TypeId)> {
-        None // Default: widget does not provide authority
+        None
     }
 
-    /// Return a mutable type-erased reference to the authority.
+    /// Request a mutable borrow for the owner's deferred mutation path.
     ///
-    /// Used by the deferred mutation phase to allow authority owners
-    /// to mutate their state after processing intents.
-    ///
-    /// Returns:
-    /// - `Some((authority_ref_mut, type_id))` if this widget owns an authority
-    /// - `None` if this widget does not own any authority
+    /// When supplied, `Some((authority, type_id))` carries a type-erased mutable
+    /// borrow of directly owned authority and a type ID stable for the widget's
+    /// lifetime. Override this method separately to supply mutable access. Its
+    /// default returns `None`.
     fn provided_authority_mut(&mut self) -> Option<(&mut dyn Any, TypeId)> {
-        None // Default: widget does not provide authority
+        None
     }
 }
 
