@@ -121,15 +121,31 @@ pub(crate) mod audit {
     }
 }
 
+/// Failures reported by the offscreen custom-render lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CustomRenderPassError {
-    ZeroSizedTexture { width: u32, height: u32 },
+    /// The requested texture has zero width or zero height.
+    ZeroSizedTexture {
+        /// Requested width in physical pixels.
+        width: u32,
+
+        /// Requested height in physical pixels.
+        height: u32,
+    },
+
+    /// The producer is destroyed, a required texture is absent, or the
+    /// renderer device association is invalid.
     Destroyed,
+
+    /// A live content lease prevents the requested reuse of producer backing.
     ContentPinned,
+
+    /// The GPU queue returned no submission on a non-`wasm32` target.
     SubmissionRejected,
 }
 
 impl std::fmt::Display for CustomRenderPassError {
+    /// Formats the failure, including the requested dimensions for a zero-sized texture.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ZeroSizedTexture { width, height } => write!(f, "custom render pass texture size must be non-zero, got {}x{}", width, height),
@@ -142,6 +158,7 @@ impl std::fmt::Display for CustomRenderPassError {
 
 impl std::error::Error for CustomRenderPassError {}
 
+/// Result of a custom-render lifecycle operation.
 pub type CustomRenderPassResult<T> = Result<T, CustomRenderPassError>;
 
 static NEXT_CUSTOM_RENDER_PRESENTATION_ID: AtomicU64 = AtomicU64::new(1);
@@ -249,26 +266,63 @@ impl CustomRenderAdmission {
     }
 }
 
-/// Low-level custom Image lifecycle. Every front passed to registration or
-/// publication must yield premultiplied-linear RGBA when sampled; filtering,
-/// swapping, registration, and resize perform no alpha conversion.
+/// Offscreen producer operations for ordinary Image sampling (SPEC-HAL-295
+/// and SPEC-HAL-295A).
+///
+/// Every registered or published front must already sample as
+/// premultiplied-linear RGBA (SPEC-HAL-263A). Filtering selects how to sample
+/// that content. The caller explicitly destroys the producer through this
+/// lifecycle.
 pub trait CustomRenderLifecycle {
+    /// Returns the image registration ID for this producer.
     fn texture_id(&self) -> u64;
+
+    /// Returns the stored physical rectangle, including its origin.
     fn physical_rect(&self) -> PhysicalRect;
+
+    /// Queues the current front view for registration by the renderer.
     fn queue_front_registration(&self) -> CustomRenderPassResult<()>;
+
+    /// Clears pending registrations for this producer and registers the
+    /// current front with the supplied renderer.
     fn register_front_now(&self, renderer: &mut WgpuRenderer) -> CustomRenderPassResult<()>;
+
+    /// Creates an encoder and view for recording into the current back texture.
+    /// A live lease on that content can refuse the operation.
     fn begin_frame(&self, label: Option<&str>) -> CustomRenderPassResult<CustomRenderFrame>;
+
+    /// Submits the frame before swapping textures and queuing registration of
+    /// the new front.
     fn submit_and_swap(&mut self, frame: CustomRenderFrame) -> CustomRenderPassResult<()>;
+
+    /// Queues removal of the old front, recreates the texture pair, and
+    /// queues registration of the new front.
     fn resize(&mut self, rect: PhysicalRect) -> CustomRenderPassResult<()>;
+
+    /// Recreates the texture pair and registers the new front with the supplied renderer.
     fn resize_registered(&mut self, renderer: &mut WgpuRenderer, rect: PhysicalRect) -> CustomRenderPassResult<()>;
+
+    /// Consumes the producer, unregisters it from the renderer, and releases its textures.
     fn destroy(self, renderer: &mut WgpuRenderer)
     where
         Self: Sized;
+
+    /// Consumes the producer and queues unregistration, retaining its
+    /// textures in the queued operation.
     fn destroy_deferred(self) -> CustomRenderPassResult<()>
     where
         Self: Sized;
 }
 
+/// Offscreen producer with a front texture for Image sampling and a back
+/// texture for recording (SPEC-HAL-295 and SPEC-HAL-295A).
+///
+/// Record into the back texture, then submit and swap to queue the new
+/// front for registration. Published fronts must already sample as
+/// premultiplied-linear RGBA (SPEC-HAL-263A).
+///
+/// Use [`Self::destroy`] or [`Self::destroy_deferred`] for explicit cleanup.
+/// In debug builds, dropping the producer checks that it was destroyed.
 #[must_use = "call destroy(renderer) before dropping a CustomRenderPass"]
 pub struct CustomRenderPass {
     texture_id:             u64,
@@ -405,8 +459,10 @@ impl Drop for UnadmittedSubmission {
 }
 
 impl CustomRenderPass {
-    /// Creates a nearest-filtered low-level Image producer. Every rendered front
-    /// must yield premultiplied-linear RGBA when sampled.
+    /// Allocates an offscreen texture pair using nearest sampling and queues
+    /// the initial front for registration.
+    ///
+    /// Uses [`Self::new_with_filter`] with nearest filtering selected.
     pub fn new(texture_id: u64, gpu: GpuResources, rect: PhysicalRect) -> CustomRenderPassResult<Self> {
         Self::new_with_filter(texture_id, gpu, rect, true)
     }
@@ -419,8 +475,16 @@ impl CustomRenderPass {
         Self::new_with_filter_and_publication(texture_id, gpu, rect, nearest, false)
     }
 
-    /// Creates a low-level Image producer. `nearest` changes filtering only;
-    /// every rendered front must yield premultiplied-linear RGBA when sampled.
+    /// Allocates front and back textures in the renderer's format using the
+    /// physical dimensions of `rect`. The origin is stored as metadata.
+    /// Queues the newly allocated front for registration.
+    ///
+    /// `nearest` selects nearest or linear sampling. The caller supplies
+    /// premultiplied-linear contents for published fronts.
+    ///
+    /// # Errors
+    ///
+    /// Rejects zero-sized textures and invalid renderer device associations.
     pub fn new_with_filter(texture_id: u64, gpu: GpuResources, rect: PhysicalRect, nearest: bool) -> CustomRenderPassResult<Self> {
         Self::new_with_filter_and_publication(texture_id, gpu, rect, nearest, true)
     }
@@ -508,18 +572,22 @@ impl CustomRenderPass {
         Ok(pass)
     }
 
+    /// Returns the stored Image texture ID used for registration.
     pub fn texture_id(&self) -> u64 {
         self.texture_id
     }
 
+    /// Returns the stored physical rectangle, including its origin.
     pub fn physical_rect(&self) -> PhysicalRect {
         self.rect
     }
 
+    /// Returns the stored `(width, height)` in physical pixels.
     pub fn physical_size(&self) -> (u32, u32) {
         self.rect.size()
     }
 
+    /// Returns the stored output texture format.
     pub fn texture_format(&self) -> wgpu::TextureFormat {
         self.final_format
     }
@@ -529,20 +597,28 @@ impl CustomRenderPass {
         self.front_texture.as_ref().ok_or(CustomRenderPassError::Destroyed)
     }
 
+    /// Returns the number of frame swaps since the texture pair was created.
+    /// Recreating the pair resets the count.
     pub fn swap_count(&self) -> u64 {
         self.swap_count
     }
 
-    /// Queues the current premultiplied-linear front without converting content.
+    /// Queues registration of the current front view using the stored
+    /// sampling preference. The front must already sample as
+    /// premultiplied-linear RGBA.
     pub fn queue_front_registration(&self) -> CustomRenderPassResult<()> {
         let registration = self.front_registration()?;
+
         let mut pending = self.gpu.pending_registrations.lock().unwrap_or_else(|e| e.into_inner());
         pending.push(registration);
         #[cfg(test)]
         audit::record_registration();
+
         Ok(())
     }
 
+    /// Discards pending registrations for this producer and queues removal
+    /// of its Image registration. The live producer keeps its textures.
     pub fn queue_front_unregistration(&self) -> CustomRenderPassResult<()> {
         self.queue_unregistration(Vec::new())
     }
@@ -573,10 +649,13 @@ impl CustomRenderPass {
         Ok(())
     }
 
-    /// Registers the current premultiplied-linear front without converting content.
+    /// Discards pending registrations before looking up the current front.
+    /// Registers the view directly on `renderer` with the stored sampling
+    /// preference. The front must already sample as premultiplied-linear RGBA.
     pub fn register_front_now(&self, renderer: &mut WgpuRenderer) -> CustomRenderPassResult<()> {
         self.discard_pending_registrations();
         let registration = self.front_registration()?;
+
         if registration.nearest {
             renderer.register_image_from_view_nearest(registration.texture_id, registration.view);
         } else {
@@ -584,14 +663,23 @@ impl CustomRenderPass {
         }
         #[cfg(test)]
         audit::record_registration();
+
         Ok(())
     }
 
+    /// Creates a command encoder and back-texture view for offscreen recording.
+    /// The optional `label` names the encoder.
+    ///
+    /// # Errors
+    ///
+    /// Requires a live producer with a back texture. A live lease on the
+    /// back content returns [`CustomRenderPassError::ContentPinned`].
     pub fn begin_frame(&self, label: Option<&str>) -> CustomRenderPassResult<CustomRenderFrame> {
         self.ensure_live()?;
         if self.back_content.as_ref().is_some_and(|content| Arc::strong_count(content) != 1) {
             return Err(CustomRenderPassError::ContentPinned);
         }
+
         let back_texture = self.back_texture.as_ref().ok_or(CustomRenderPassError::Destroyed)?;
         let back_view = back_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label });
@@ -605,7 +693,12 @@ impl CustomRenderPass {
         })
     }
 
-    /// Publishes a frame whose rendered content is already premultiplied-linear.
+    /// Submits the recorded frame to the producer's queue, then swaps the
+    /// front and back textures and their content guards. Advances the swap
+    /// count and queues registration of the new front.
+    ///
+    /// On non-`wasm32` targets, a rejected submission returns before the
+    /// swap. GPU completion is separate from this submission and swap.
     pub fn submit_and_swap(&mut self, frame: CustomRenderFrame) -> CustomRenderPassResult<()> {
         self.submit_and_swap_deferred_registration(frame)?;
         self.queue_front_registration()
@@ -630,11 +723,16 @@ impl CustomRenderPass {
         Ok(())
     }
 
+    /// Recreates both textures for `rect`, even when the rectangle is
+    /// unchanged. Queues unregistration with the old textures retained,
+    /// resets the swap count during recreation, and queues the new front.
     pub fn resize(&mut self, rect: PhysicalRect) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
         Self::validate_rect(rect)?;
+
         let retained_textures = self.take_textures();
         self.queue_unregistration(retained_textures)?;
+
         self.recreate_textures(rect);
         self.queue_front_registration()
     }
@@ -648,30 +746,42 @@ impl CustomRenderPass {
         Ok(())
     }
 
+    /// Discards pending registrations, unregisters the old front on
+    /// `renderer`, and recreates both textures for `rect`. The recreation
+    /// resets the swap count. Registers the new front on that renderer.
     pub fn resize_registered(&mut self, renderer: &mut WgpuRenderer, rect: PhysicalRect) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
         Self::validate_rect(rect)?;
+
         self.discard_pending_registrations();
         renderer.unregister_image(self.texture_id);
+
         self.recreate_textures(rect);
         self.register_front_now(renderer)
     }
 
+    /// Consumes the producer, discards pending registrations, unregisters
+    /// the Image from `renderer`, and releases its textures.
     pub fn destroy(mut self, renderer: &mut WgpuRenderer) {
         self.discard_pending_registrations();
         renderer.unregister_image(self.texture_id);
         #[cfg(test)]
         audit::record_unregistration();
+
         self.release_textures();
     }
 
+    /// Consumes the producer and queues unregistration with the textures
+    /// retained in the queued operation.
     pub fn destroy_deferred(mut self) -> CustomRenderPassResult<()> {
         if self.destroyed {
             return Err(CustomRenderPassError::Destroyed);
         }
+
         let retained_textures = self.take_textures();
         self.queue_unregistration(retained_textures)?;
         self.destroyed = true;
+
         Ok(())
     }
 
@@ -931,6 +1041,8 @@ impl Drop for CustomRenderPass {
     }
 }
 
+/// Offscreen recording frame containing a command encoder and the back
+/// texture view acquired by [`CustomRenderPass::begin_frame`].
 pub struct CustomRenderFrame {
     encoder:                Option<wgpu::CommandEncoder>,
     back_view:              wgpu::TextureView,
@@ -938,6 +1050,8 @@ pub struct CustomRenderFrame {
 }
 
 impl CustomRenderFrame {
+    /// Borrows the frame encoder mutably and the back-texture view for
+    /// recording offscreen commands.
     pub fn encoder_and_view(&mut self) -> (&mut wgpu::CommandEncoder, &wgpu::TextureView) {
         let encoder = self.encoder.as_mut().expect("CustomRenderFrame encoder already finished");
         (encoder, &self.back_view)
