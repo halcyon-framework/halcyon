@@ -3434,42 +3434,35 @@ impl WgpuRenderer {
         self.pending_staging_remaps = pending_remaps;
     }
 
-    /// SPEC-HAL-039: Decide whether we can reuse GPU buffers or must rebuild.
-    ///
-    /// Strategy v1 ("full_overwrite_same_layout"):
-    /// - If there is no previous frame: FullRebuild.
-    /// - If batch count or any batch key differs: FullRebuild.
-    /// - If vertex/index counts per batch differ: FullRebuild.
-    /// - Otherwise: OverwriteRange starting at 0.
+    // Reuse depends on batch layout compatibility. The v1 overwrite replaces
+    // both complete streams from offset zero.
     fn build_gpu_update(&self, prev: Option<&FrameBatches>, curr: &FrameBatches, vertices: Vec<RectVertex>, indices: Vec<u16>) -> GpuUpdate {
-        // No previous layout: full rebuild.
         let Some(prev_batches) = prev else {
             return GpuUpdate::FullRebuild { vertices, indices };
         };
 
-        // Quick structural checks.
+        // Matching batch counts make the pairwise comparison cover every batch.
         if prev_batches.batches.len() != curr.batches.len() {
             return GpuUpdate::FullRebuild { vertices, indices };
         }
 
+        // Both streams also need the same total length.
         if prev_batches.total_vertices != curr.total_vertices || prev_batches.total_indices != curr.total_indices {
             return GpuUpdate::FullRebuild { vertices, indices };
         }
 
-        // Per-batch compatibility.
+        // Each batch pair must have the same key and the same vertex and
+        // index span lengths.
         for (prev_batch, curr_batch) in prev_batches.batches.iter().zip(curr.batches.iter()) {
-            // Batch key must be identical.
             if prev_batch.key != curr_batch.key {
                 return GpuUpdate::FullRebuild { vertices, indices };
             }
 
-            // Geometry span must match.
             if prev_batch.vertex_range.count != curr_batch.vertex_range.count || prev_batch.index_range.count != curr_batch.index_range.count {
                 return GpuUpdate::FullRebuild { vertices, indices };
             }
         }
 
-        // Layout is identical: we can reuse buffers and overwrite in-place.
         GpuUpdate::OverwriteRange {
             vertex_offset: 0,
             vertices,
@@ -3478,17 +3471,13 @@ impl WgpuRenderer {
         }
     }
 
-    /// SPEC-HAL-039: Apply a GPU update to persistent buffers.
-    ///
-    /// - FullRebuild: (re)allocate buffers sized exactly to the data.
-    /// - OverwriteRange: write into existing buffers via the staging upload path.
     fn apply_gpu_update(&mut self, update: GpuUpdate) {
         match update {
             GpuUpdate::FullRebuild { vertices, indices } => {
                 let vertex_count = vertices.len() as u32;
                 let index_count = indices.len() as u32;
 
-                // If there is nothing to draw, drop buffers and return.
+                // An empty rebuild clears the renderer's rect buffers and capacities.
                 if vertex_count == 0 || index_count == 0 {
                     self.vertex_buffer = None;
                     self.index_buffer = None;
@@ -3499,7 +3488,6 @@ impl WgpuRenderer {
 
                 let vertex_size = std::mem::size_of::<RectVertex>() as u64;
                 let index_size = std::mem::size_of::<u16>() as u64;
-
                 let vertex_buffer_size = vertex_size * vertex_count as u64;
                 let index_buffer_size = index_size * index_count as u64;
 
@@ -3509,7 +3497,6 @@ impl WgpuRenderer {
                     usage:              wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }));
-
                 self.index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                     label:              Some("Batched Rect Index Buffer"),
                     size:               index_buffer_size,
@@ -3517,9 +3504,12 @@ impl WgpuRenderer {
                     mapped_at_creation: false,
                 }));
 
+                // Stage each stream in its corresponding rebuilt buffer.
+                // Both uploads start at byte zero.
                 if let Some(vb) = self.vertex_buffer.clone() {
                     self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(&vertices));
                 }
+
                 if let Some(ib) = self.index_buffer.clone() {
                     self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(&indices));
                 }
@@ -3534,7 +3524,6 @@ impl WgpuRenderer {
                 index_offset,
                 indices,
             } => {
-                // If there are no buffers yet or capacity is insufficient, fall back.
                 let vertex_count = vertices.len() as u32;
                 let index_count = indices.len() as u32;
 
@@ -3545,11 +3534,13 @@ impl WgpuRenderer {
                     && need_vertex <= self.vertex_capacity
                     && need_index <= self.index_capacity;
 
+                // Missing or undersized buffers use the same rebuild path.
                 if !can_reuse {
-                    // Fallback: treat as full rebuild.
                     return self.apply_gpu_update(GpuUpdate::FullRebuild { vertices, indices });
                 }
 
+                // Convert both stream offsets from elements to bytes using
+                // the corresponding element widths.
                 if let Some(vb) = self.vertex_buffer.clone() {
                     let byte_offset = vertex_offset as u64 * std::mem::size_of::<RectVertex>() as u64;
                     self.stage_buffer_upload(vb, byte_offset, bytemuck::cast_slice(&vertices));
@@ -3575,9 +3566,7 @@ impl WgpuRenderer {
         target.extend(indices.into_iter().map(|index| index + vertex_base));
     }
 
-    /// SPEC-HAL-029: Build text vertex and index buffers from text quads.
-    /// SPEC-HAL-064 Phase 5: Now computes screen_uv on CPU for pixel-perfect background sampling.
-    /// INV-SIZE-001: Takes explicit parameters for per-target rendering.
+    // Build the text stream for the supplied target's scale and physical extent.
     fn build_text_buffers(text_quads: &[TextQuad], scale_factor: f32, physical_width: u32, physical_height: u32) -> (Vec<TextVertex>, Vec<u32>) {
         let mut vertices = Vec::with_capacity(text_quads.len() * 4);
         let mut indices = Vec::with_capacity(text_quads.len() * 6);
@@ -3586,20 +3575,17 @@ impl WgpuRenderer {
         let phys_h = physical_height as f32;
 
         for quad in text_quads {
-            // Use text_quad_to_ndc_for_target for pixel-perfect text rendering
-            // This converts using physical dimensions to avoid rounding errors
             let (x0, y0, x1, y1) = Self::text_quad_to_ndc_for_target(&quad.pos, scale_factor, physical_width, physical_height);
             let base = vertices.len() as u32;
             let color_array = [quad.color.r, quad.color.g, quad.color.b, quad.color.a];
 
-            // UV coordinates (atlas space)
             let u0 = quad.uv.x;
             let v0 = quad.uv.y;
             let u1 = quad.uv.x + quad.uv.width;
             let v1 = quad.uv.y + quad.uv.height;
 
-            // SPEC-HAL-064 Phase 5: Compute screen_uv on CPU for pixel-perfect background sampling
-            // Convert quad position to physical pixels, then normalize to [0,1]
+            // Preserve normalized screen_uv for the vertex ABI. Current grayscale
+            // shaders sample glyph coverage through the atlas UVs.
             let px_x = quad.pos.x * scale_factor;
             let px_y = quad.pos.y * scale_factor;
             let px_w = quad.pos.width * scale_factor;
@@ -3610,8 +3596,6 @@ impl WgpuRenderer {
             let su1 = (px_x + px_w) / phys_w;
             let sv1 = (px_y + px_h) / phys_h;
 
-            // Add vertices (top-left, top-right, bottom-right, bottom-left)
-            // R-010B FIX: Include per-glyph downsample_u
             vertices.push(TextVertex {
                 position:     [x0, y0],
                 uv:           [u0, v0],
@@ -3641,7 +3625,6 @@ impl WgpuRenderer {
                 downsample_u: quad.downsample_u,
             });
 
-            // Add indices for two triangles
             indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         }
 
@@ -3654,21 +3637,18 @@ impl WgpuRenderer {
         (vertices.len(), indices.into_iter().map(u32::from).collect())
     }
 
-    /// SPEC-HAL-029: Update text GPU buffers.
     fn update_text_gpu_buffers(&mut self, vertices: &[TextVertex], indices: &[u32]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
 
-        // Skip if nothing to render
+        // Empty updates keep the existing allocations.
         if vertex_count == 0 || index_count == 0 {
             return;
         }
 
-        // Check if we need to reallocate
         let need_realloc = self.text_vertex_buffer.is_none() || vertex_count > self.text_vertex_capacity || index_count > self.text_index_capacity;
 
         if need_realloc {
-            // Allocate with some extra capacity to avoid frequent reallocations
             let new_vertex_capacity = (vertex_count * 3 / 2).max(256);
             let new_index_capacity = (index_count * 3 / 2).max(512);
 
@@ -3678,7 +3658,6 @@ impl WgpuRenderer {
                 usage:              wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
-
             self.text_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label:              Some("Text Index Buffer"),
                 size:               (new_index_capacity as usize * std::mem::size_of::<u32>()) as u64,
@@ -3690,10 +3669,11 @@ impl WgpuRenderer {
             self.text_index_capacity = new_index_capacity;
         }
 
-        // Upload data
+        // Stage each text stream at byte zero of its current buffer.
         if let Some(vb) = self.text_vertex_buffer.clone() {
             self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
+
         if let Some(ib) = self.text_index_buffer.clone() {
             self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
@@ -3728,7 +3708,6 @@ impl WgpuRenderer {
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
-    /// SPEC-HAL-263: Emit 4 image vertices + 6 indices for one image quad.
     fn add_image_quad(rect: &RectF, uv_rect: &RectF, tint: &Color, vertices: &mut Vec<ImageVertex>, indices: &mut Vec<u16>) {
         let x0 = rect.x;
         let y0 = rect.y;
@@ -3740,6 +3719,7 @@ impl WgpuRenderer {
         let u1 = uv_rect.x + uv_rect.width;
         let v1 = uv_rect.y + uv_rect.height;
 
+        // The Image vertex payload carries the supplied straight tint.
         let color = [tint.r, tint.g, tint.b, tint.a];
         let base = vertices.len() as u16;
 
@@ -3767,7 +3747,6 @@ impl WgpuRenderer {
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
-    /// SPEC-HAL-263: Build image vertex/index buffers from a surface's primitives.
     fn build_image_buffers_from_surface_primitives(primitives: &[crate::renderer::batcher::FlatPrimitive]) -> (Vec<ImageVertex>, Vec<u16>) {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
@@ -3781,11 +3760,11 @@ impl WgpuRenderer {
         (vertices, indices)
     }
 
-    /// SPEC-HAL-263: Upload image vertex/index data to dedicated GPU buffers.
     fn update_image_gpu_buffers(&mut self, vertices: &[ImageVertex], indices: &[u16]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
 
+        // Empty updates keep the existing allocations.
         if vertex_count == 0 || index_count == 0 {
             return;
         }
@@ -3802,7 +3781,6 @@ impl WgpuRenderer {
                 usage:              wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
-
             self.image_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label:              Some("Image Index Buffer"),
                 size:               (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
@@ -3814,9 +3792,11 @@ impl WgpuRenderer {
             self.image_index_capacity = new_index_capacity;
         }
 
+        // Stage each image stream at byte zero of its current buffer.
         if let Some(vb) = self.image_vertex_buffer.clone() {
             self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
+
         if let Some(ib) = self.image_index_buffer.clone() {
             self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
@@ -4658,34 +4638,18 @@ impl WgpuRenderer {
         }
     }
 
-    /// Convert text quad to NDC using physical coordinates.
-    ///
-    /// For text rendering, we need pixel-perfect alignment between atlas bitmaps
-    /// and screen pixels. Using physical coordinates directly avoids rounding
-    /// errors introduced by logical→physical→logical conversion.
-    ///
-    /// INV-SIZE-001: Takes explicit parameters for per-target rendering.
-    ///
-    /// The input rect from GlyphQuad has:
-    /// - Positions in logical pixels (already scaled back from physical)
-    /// - Dimensions in logical pixels (bitmap_px / scale_factor)
-    ///
-    /// We convert everything to physical pixels and then to NDC using
-    /// physical_width/height to ensure exact pixel mapping.
+    // INV-SIZE-001: Project the logical quad using the target's explicit
+    // scale and physical extent.
     fn text_quad_to_ndc_for_target(rect: &RectF, scale_factor: f32, physical_width: u32, physical_height: u32) -> (f32, f32, f32, f32) {
-        // Convert logical coordinates to physical pixels
-        // Position: logical → physical
         let px_x = rect.x * scale_factor;
         let px_y = rect.y * scale_factor;
-        // Dimensions: logical → physical (restores raw bitmap pixel size)
         let px_w = rect.width * scale_factor;
         let px_h = rect.height * scale_factor;
 
-        // Convert physical pixels to NDC using physical viewport
-        // This avoids rounding errors from logical dimension computation
         let phys_w = physical_width as f32;
         let phys_h = physical_height as f32;
 
+        // Flip the top-left coordinate system's Y axis for NDC.
         let x0 = (px_x / phys_w) * 2.0 - 1.0;
         let y0 = 1.0 - (px_y / phys_h) * 2.0;
         let x1 = ((px_x + px_w) / phys_w) * 2.0 - 1.0;
