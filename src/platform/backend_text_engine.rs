@@ -1,8 +1,8 @@
-//! SPEC-HAL-047 + SPEC-HAL-065: `BackendTextEngine<B>` adapter.
+//! Text shaping with native font metrics and glyph rasterization.
 //!
-//! Wraps any `NativeFontBackend` to implement the existing `TextEngine` trait.
-//! Per SPEC-HAL-065, shaping is handled by TextShaper (rustybuzz), not the backend.
-//! Widgets and layout code continue using `TextEngine` unchanged.
+//! [`BackendTextEngine`] implements [`TextEngine`] by pairing [`TextShaper`] with
+//! a [`NativeFontBackend`]. The shaper selects and positions glyphs. The backend
+//! supplies font metrics and rasterizes glyphs from the same font bytes.
 
 use crate::{
     core::{
@@ -87,32 +87,32 @@ struct ShapeCacheEntry {
     glyph_keys: Vec<GlyphKey>,
 }
 
-/// Adapter that implements `TextEngine` by delegating to a `NativeFontBackend`.
+/// A text engine with an optional ordinary shaper and a separate catalog of faces.
 ///
-/// Per SPEC-HAL-065, shaping is done via TextShaper (rustybuzz), and backends
-/// only handle rasterization. This allows consistent Unicode shaping across platforms.
+/// [`Self::shape_with_keys`] uses the original backend and the shaper installed
+/// by [`Self::set_shaper`]. [`Self::shape_bound_with_keys`] uses the shaper and
+/// native resources of the face selected by a text binding. These two paths
+/// can be configured independently.
 pub struct BackendTextEngine<B: NativeFontBackend> {
     catalog:             Option<FontFaceCatalog>,
     native_faces:        HashMap<u64, B>,
     backend:             B,
-    /// Text shaper using rustybuzz
     shaper:              Option<Arc<TextShaper>>,
-    /// Font ID for glyph keys (from the loaded font)
+    // Ordinary glyph keys use this ID. Bound keys use the selected face's ID.
     font_id:             u64,
     shape_cache:         HashMap<ShapeKey, ShapeCacheEntry>,
     shape_cache_order:   VecDeque<ShapeKey>,
     metrics_cache:       HashMap<MetricsKey, TextMetrics>,
     metrics_cache_order: VecDeque<MetricsKey>,
-    /// Current scale factor (logical → physical).
-    /// Default 1.0, updated by renderer when known.
+    // Both paths share the logical-to-physical scale.
     scale:               f32,
 }
 
 impl<B: NativeFontBackend> BackendTextEngine<B> {
-    /// Create a new BackendTextEngine wrapping the given backend.
+    /// Takes ownership of `backend` with scale `1.0`, ordinary font ID `0` and empty caches.
     ///
-    /// Note: Call `set_shaper` to enable rustybuzz shaping. Without a shaper,
-    /// shaping will return empty runs.
+    /// Construction performs no font discovery. The engine starts without an
+    /// ordinary shaper, a face catalog or any per-face backends.
     pub fn new(backend: B) -> Self {
         Self {
             catalog: None,
@@ -128,39 +128,64 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         }
     }
 
-    /// Set the text shaper (rustybuzz) and font ID for glyph keys.
+    /// Installs the ordinary shaper and the font ID used for its glyph keys.
     ///
-    /// The font_id should match the font used by the backend for rasterization.
+    /// Supply a shaper built from the same registered font bytes as the original
+    /// backend and the corresponding `font_id`. Every call clears the shape and
+    /// metrics caches, even for identical inputs. The face catalog and its native
+    /// resources remain unchanged.
     pub fn set_shaper(&mut self, shaper: Arc<TextShaper>, font_id: u64) {
         self.shaper = Some(shaper);
         self.font_id = font_id;
-        // Clear cache since shaper changed
+
         self.shape_cache.clear();
         self.shape_cache_order.clear();
         self.metrics_cache.clear();
         self.metrics_cache_order.clear();
     }
 
-    /// Check if a shaper is configured.
+    /// Returns whether an ordinary shaper is installed. Admitted faces can
+    /// still shape bound text when this returns `false`.
     pub fn has_shaper(&self) -> bool {
         self.shaper.is_some()
     }
 
-    /// Bootstrap only: all native resources are initialized before control measurement.
+    /// Prepares a native backend for each catalog face during bootstrap, before
+    /// controls are measured.
+    ///
+    /// If `B::from_font_data` returns `None` for any face, this returns
+    /// `TextInputError::FontUnavailable` and leaves the previous catalog and
+    /// backends intact. Success replaces the catalog and its per-face backends
+    /// together. The ordinary shaper, font ID and caches stay unchanged.
     pub fn admit_face_catalog(&mut self, catalog: FontFaceCatalog) -> Result<(), TextInputError> {
         let mut resources = HashMap::new();
+
         for face in catalog.faces() {
             let backend = B::from_font_data(face.binding.data().clone(), face.binding.font_id()).ok_or(TextInputError::FontUnavailable)?;
             resources.insert(face.binding.font_id(), backend);
         }
+
         self.native_faces = resources;
         self.catalog = Some(catalog);
+
         Ok(())
     }
 
+    /// Shapes text with the face selected by `binding` and returns a run in
+    /// logical units with one raster key per glyph in visual order.
+    ///
+    /// The engine uses only the shaping properties of the binding. It requires
+    /// an exact face match in the admitted catalog before reusing a cached run.
+    /// On a miss it uses that face's shaper and native metrics. Each key uses
+    /// the face ID, requested font size, glyph ID and current scale.
+    ///
+    /// Returns `TextInputError::FontUnavailable` if the face is unavailable or
+    /// mismatched. Metric and shaping errors propagate as [`TextInputError`].
     pub fn shape_bound_with_keys(&mut self, text: &str, font_size: f32, binding: &TextBinding) -> Result<(GlyphRun, Vec<GlyphKey>), TextInputError> {
         let binding = binding.shape_binding();
         let binding = binding.as_ref();
+
+        // A matching font ID alone cannot establish the face binding.
         let face = self
             .catalog
             .as_ref()
@@ -168,22 +193,27 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
             .filter(|face| &face.binding == binding.face())
             .ok_or(TextInputError::FontUnavailable)?;
         let shaper = face.shaper.clone();
+
         let mut key = ShapeKey::new(text, font_size);
         key.binding = Some(binding.clone());
+
         if let Some(entry) = self.shape_cache.get(&key) {
             return Ok((entry.run.clone(), entry.glyph_keys.clone()));
         }
+
         let metrics = self.metrics_bound(font_size, binding)?;
         let style = ResolvedTextStyle {
             binding: binding.clone(),
             font_size,
         };
         let run = bound_glyph_run(text, &style, &shaper, metrics, self.scale)?;
+
         let keys: Vec<_> = run
             .glyphs
             .iter()
             .map(|glyph| GlyphKey::new(binding.face().font_id(), font_size, glyph.id, self.scale))
             .collect();
+
         self.insert_cache_entry(
             key,
             ShapeCacheEntry {
@@ -192,6 +222,7 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
                 glyph_keys: keys.clone(),
             },
         );
+
         Ok((run, keys))
     }
 
@@ -257,12 +288,12 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         }
     }
 
-    /// Set the scale factor for shaping.
+    /// Stores the logical-to-physical scale without validation or clamping.
     ///
-    /// Called by the renderer when scale factor changes.
+    /// A change in the `f32` bit pattern clears the shape and metrics caches
+    /// and their eviction order. Identical bits leave all state unchanged.
     pub fn set_scale(&mut self, scale: f32) {
         if self.scale.to_bits() != scale.to_bits() {
-            // Scale changed - invalidate cache
             self.shape_cache.clear();
             self.shape_cache_order.clear();
             self.metrics_cache.clear();
@@ -271,24 +302,25 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         }
     }
 
-    /// Get the current scale factor.
+    /// Returns the stored scale unchanged, even if it is invalid for shaping.
     pub fn scale(&self) -> f32 {
         self.scale
     }
 
-    /// Get the font_id used for glyph keys.
+    /// Returns the ordinary font ID, initially `0`. Bound runs use their own face ID.
     pub fn font_id(&self) -> u64 {
         self.font_id
     }
 
-    /// Get mutable access to the underlying backend.
+    /// Mutably borrows the original backend supplied to [`Self::new`].
     ///
-    /// Needed for renderer to call `rasterize_glyph`.
+    /// Taking this borrow leaves the engine's caches and per-face backends intact.
     pub fn backend_mut(&mut self) -> &mut B {
         &mut self.backend
     }
 
-    /// Get immutable access to the underlying backend.
+    /// Borrows the original backend supplied to [`Self::new`]. Catalog faces
+    /// have separate backends.
     pub fn backend(&self) -> &B {
         &self.backend
     }
@@ -420,9 +452,17 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         self.shape_cache.insert(key, entry);
     }
 
-    /// Shape text and return glyph keys for rasterization.
+    /// Shapes ordinary text and returns a run in logical units with one raster
+    /// key per glyph in visual order.
     ///
-    /// Used by renderer to get positioned glyph keys for atlas lookup.
+    /// With a shaper installed, the engine reuses cached results and builds
+    /// keys using the ordinary font ID and current scale. Without a shaper,
+    /// the run retains the input text and the backend's line height, ascent
+    /// and descent, but has zero width, no glyphs and no keys.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the installed ordinary shaper returns an error.
     pub fn shape_with_keys(&mut self, text: &str, font_size: f32) -> (GlyphRun, Vec<GlyphKey>) {
         let (run, _, keys) = self.shape_internal(text, font_size);
         (run, keys)
