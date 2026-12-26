@@ -1305,6 +1305,7 @@ fn stage_buffer_upload_parts(
     let size = data.len() as u64;
     let copy_alignment = wgpu::COPY_BUFFER_ALIGNMENT;
 
+    // Encoder copies require aligned offsets and sizes. Unaligned ranges use queue writes.
     if destination_offset % copy_alignment != 0 || size % copy_alignment != 0 {
         queue.write_buffer(destination, destination_offset, data);
         return;
@@ -1312,9 +1313,11 @@ fn stage_buffer_upload_parts(
 
     debug_assert!(destination_offset + size <= destination.size(), "SPEC-HAL-040: staging upload would overrun destination buffer");
 
+    // Round up the mapped range. The encoded copy uses the original size.
     let map_size = WgpuRenderer::align_buffer_upload_size(size, wgpu::MAP_ALIGNMENT);
     let handle = staging_pool.alloc(device, gpu_arena, frame_epoch, map_size);
 
+    // Release the mapped view before unmapping the buffer for the copy.
     {
         let mut mapped = handle
             .buffer
@@ -1337,6 +1340,7 @@ fn stage_buffer_upload_parts(
         .as_mut()
         .expect("SPEC-HAL-040: staging upload encoder must exist")
         .copy_buffer_to_buffer(&handle.buffer, 0, destination, destination_offset, size);
+    // Keep the staging handle with the encoded copy until flush.
     staging_upload_handles.push(handle);
 }
 
@@ -3086,37 +3090,25 @@ impl WgpuRenderer {
         self.window_focused
     }
 
-    /// SPEC-HAL-081B: Ensure globals slab buffer can hold at least `required_slots` targets.
-    ///
-    /// If the current capacity is insufficient, the buffer is reallocated to the
-    /// next power of 2 >= required_slots. The bind group is recreated to reference
-    /// the new buffer.
-    ///
-    /// # Growth Strategy
-    ///
-    /// Uses `next_power_of_two()` to minimize reallocations while avoiding
-    /// arbitrary caps. Any number of targets is supported until allocation fails.
+    // The rect and path Globals slabs reserve the same target slots.
+    // Each dynamic uniform binding exposes one Globals record at a time.
     fn ensure_globals_slab_capacity(&mut self, required_slots: usize) {
         if required_slots <= self.globals_slab_capacity {
             return;
         }
 
-        // Grow to next power of 2 (minimum 1)
         let new_capacity = required_slots.max(1).next_power_of_two();
 
         tracing::debug!("SPEC-HAL-081B: Growing globals slab {} -> {} slots", self.globals_slab_capacity, new_capacity);
 
         let new_size = new_capacity as u64 * GLOBALS_UNIFORM_ALIGNMENT;
 
-        // Reallocate rect globals buffer
         self.rect_globals_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Globals Buffer (Multi-Target Slab)"),
             size:               new_size,
             usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-
-        // Recreate rect globals bind group to reference new buffer
         self.rect_globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("Rect Globals Bind Group"),
             layout:  &self.rect_globals_layout,
@@ -3130,15 +3122,12 @@ impl WgpuRenderer {
             }],
         });
 
-        // SPEC-HAL-081B: Also grow path globals buffer (same multi-target slab)
         self.path_globals_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Path Globals Buffer (Multi-Target Slab)"),
             size:               new_size,
             usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-
-        // Recreate path globals bind group to reference new buffer
         self.path_globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("Path Globals Bind Group"),
             layout:  &self.path_renderer.pipeline().bind_group_layouts().globals,
@@ -3155,21 +3144,17 @@ impl WgpuRenderer {
         self.globals_slab_capacity = new_capacity;
     }
 
-    /// SPEC-HAL-081B: Ensure the path clips slab can hold `required_slots` targets,
-    /// each with a per-target slot of at least `required_stride` bytes.
-    ///
-    /// INV-PATH-CLIPS: the slot stride must be >= the largest target's clip bytes so
-    /// no target's clips overrun into the next slot. Both the slot count and the slot
-    /// stride grow on demand and never shrink (mirrors the globals slab — no fixed cap).
+    // INV-PATH-CLIPS: Each target's clip data must fit within its slot stride.
+    // Either an increase in slot count or a larger stride can require a new buffer.
     fn ensure_path_clips_slab_capacity(&mut self, required_slots: usize, required_stride: u64) {
         let new_stride = self.path_clips_slot_stride.max(required_stride);
         let grow_slots = required_slots > self.path_clips_slab_capacity as usize;
         let grow_stride = new_stride > self.path_clips_slot_stride;
+
         if !grow_slots && !grow_stride {
             return;
         }
 
-        // Grow slot count to next power of 2 (never shrink).
         let new_capacity = required_slots.max(self.path_clips_slab_capacity as usize).max(1).next_power_of_two() as u32;
 
         tracing::debug!(
@@ -3182,15 +3167,12 @@ impl WgpuRenderer {
 
         let new_size = new_capacity as u64 * new_stride;
 
-        // Reallocate path clips buffer
         self.path_clips_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label:              Some("Path Clips Buffer (Multi-Target Slab)"),
             size:               new_size,
             usage:              wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-
-        // Recreate path clips bind group to reference new buffer
         self.path_clips_bind_group = self.path_renderer.clips_bind_group(&self.device, &self.path_clips_buffer, new_stride);
 
         self.path_clips_slab_capacity = new_capacity;
@@ -3365,7 +3347,6 @@ impl WgpuRenderer {
         (value + alignment - 1) & !(alignment - 1)
     }
 
-    /// SPEC-HAL-040 Stage 4: Stage a CPU→GPU buffer upload without blocking the frame.
     fn stage_buffer_upload(&mut self, destination: wgpu::Buffer, destination_offset: u64, data: &[u8]) {
         stage_buffer_upload_parts(
             &self.device,
@@ -3394,20 +3375,25 @@ impl WgpuRenderer {
 
         let done = Arc::new(AtomicBool::new(false));
         let done_for_callback = done.clone();
+
+        // Keep the copy sources in pending custody before submitting the batch.
         self.pending_staging_submissions.push(PendingStagingSubmission { done, handles });
         let submission = self.queue.submit(std::iter::once(encoder.finish()));
-        // A missing native acceptance must not recycle these allocations
-        // through a callback for some other queue submission.
+
+        // Require native acceptance before registering the batch's completion callback.
         if !cfg!(target_arch = "wasm32") && submission.is_none() {
             return Err(crate::renderer::RendererCompileError::StagingSubmissionRejected);
         }
+
         crate::renderer::on_submitted_work_done(&self.queue, move || {
             done_for_callback.store(true, Ordering::Release);
         });
+
         Ok(())
     }
 
     fn poll_staging_recycles(&mut self) {
+        // Submission completion makes each staging buffer eligible for a writable remap.
         let _ = self.device.poll(wgpu::PollType::Poll);
 
         let mut pending_submissions = Vec::new();
@@ -3432,6 +3418,7 @@ impl WgpuRenderer {
         }
         self.pending_staging_submissions = pending_submissions;
 
+        // Poll the remaps separately and recycle only buffers with a successful mapping.
         let _ = self.device.poll(wgpu::PollType::Poll);
 
         let mut pending_remaps = Vec::new();
