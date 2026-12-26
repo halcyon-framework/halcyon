@@ -707,30 +707,27 @@ impl Drop for ImageTextureEntry {
     }
 }
 
-/// SPEC-HAL-295: GPU resource handles for widgets that perform custom rendering.
+/// A deferred request to register an existing texture view as an ordinary Image.
 ///
-/// Contains Arc-cloned handles to the shared Device and Queue, plus
-/// the surface format. Multiple widgets can hold their own GpuResources
-/// simultaneously — the Arc clones are cheap and non-exclusive.
-///
-/// Obtained via `WgpuRenderer::gpu_resources()`.
-/// SPEC-HAL-295: Pending texture registration for deferred processing.
-///
-/// Widgets that create offscreen textures (e.g., Plot) push entries
-/// here during layout. The frame loop drains them before compile,
-/// calling register_image_from_view or register_image_from_view_nearest.
-/// The view must yield premultiplied-linear RGBA when sampled. `nearest`
-/// selects filtering only and does not change the color or alpha contract.
+/// Offscreen producers queue the view through their admitted preparation or
+/// lifecycle (SPEC-HAL-266A and SPEC-HAL-295A).
 pub struct PendingImageRegistration {
+    /// Application texture ID under which the renderer registers the view.
     pub texture_id: u64,
-    pub view:       wgpu::TextureView,
-    pub nearest:    bool,
+
+    /// Texture view that already samples as premultiplied-linear RGBA.
+    pub view: wgpu::TextureView,
+
+    /// Selects nearest filtering when true and linear filtering when false.
+    pub nearest: bool,
 }
 
-/// SPEC-HAL-295: Pending texture unregistration for deferred processing.
+/// A deferred request to remove an ordinary Image registration.
 pub struct PendingImageUnregistration {
-    pub texture_id:        u64,
-    /// Widget-owned textures kept alive until the renderer drains this removal.
+    /// Texture ID whose registration is removed when the renderer drains the request.
+    pub texture_id: u64,
+
+    /// Owned textures held until the renderer processes this removal.
     pub retained_textures: Vec<wgpu::Texture>,
 }
 
@@ -784,17 +781,54 @@ struct PendingImageRgba8Entries {
     closed: bool,
 }
 
-/// Synchronous decoded-pixel ingress failures under SPEC-HAL-263A.
+/// Synchronous rejection of decoded RGBA8 Image ingress (SPEC-HAL-263A).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageRgba8RegistrationError {
+    /// Ingress is closed or the resource bundle failed its renderer-device association check.
     RendererDestroyed,
-    ZeroDimensions { width: u32, height: u32 },
-    ByteCountOverflow { width: u32, height: u32 },
-    DataLengthMismatch { expected: usize, actual: usize },
-    DimensionLimitExceeded { width: u32, height: u32, limit: u32 },
+
+    /// The requested width or height is zero.
+    ZeroDimensions {
+        /// Requested width in pixels.
+        width: u32,
+
+        /// Requested height in pixels.
+        height: u32,
+    },
+
+    /// The packed RGBA8 byte count for the dimensions exceeds `usize`.
+    ByteCountOverflow {
+        /// Requested width in pixels.
+        width: u32,
+
+        /// Requested height in pixels.
+        height: u32,
+    },
+
+    /// The supplied bytes do not match the packed RGBA8 size.
+    DataLengthMismatch {
+        /// Required byte count for the dimensions.
+        expected: usize,
+
+        /// Supplied byte count.
+        actual: usize,
+    },
+
+    /// A requested dimension exceeds the device's 2D texture limit.
+    DimensionLimitExceeded {
+        /// Requested width in pixels.
+        width: u32,
+
+        /// Requested height in pixels.
+        height: u32,
+
+        /// Maximum 2D texture dimension reported by the device.
+        limit: u32,
+    },
 }
 
 impl std::fmt::Display for ImageRgba8RegistrationError {
+    /// Formats the rejection using the variant's debug representation.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "Image RGBA8 registration rejected: {self:?}")
     }
@@ -806,27 +840,47 @@ fn image_rgba8_byte_count(width: u32, height: u32) -> Option<usize> {
     usize::try_from(width).ok()?.checked_mul(usize::try_from(height).ok()?)?.checked_mul(4)
 }
 
+/// Shared renderer handles and Image-ingress queues for admitted resource work.
+///
+/// Obtain a bundle through [`WgpuRenderer::gpu_resources`]. Clones share the
+/// renderer's handles and ingress queues. Resource use follows the current
+/// runtime profile's custody rules (SPEC-HAL-295A).
+///
+/// The canonical App drains ordinary Image ingress once after Update, Layout
+/// and all target preparation, before any Paint (SPEC-HAL-263B section 7).
+/// Requests queued after that cutoff wait for the next eligible attempt.
+/// Direct renderer callers drain explicitly.
 #[derive(Clone)]
 pub struct GpuResources {
-    pub device:                                std::sync::Arc<wgpu::Device>,
+    /// Shared device handle for resource work within the renderer's profile.
+    pub device: std::sync::Arc<wgpu::Device>,
+
     #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
-    device_lifetime_owner:                     Arc<RendererDeviceLifetimeOwner>,
-    pub queue:                                 std::sync::Arc<wgpu::Queue>,
-    pub format:                                wgpu::TextureFormat,
-    pub(crate) adapter:                        wgpu::Adapter,
-    /// Deferred low-level texture registrations. Admitted producers queue these
-    /// through their declared lifecycle, and the frame loop drains before
-    /// compile without converting content. Every queued view must already yield
-    /// premultiplied-linear RGBA when sampled.
-    pub pending_registrations:                 std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
-    /// Deferred texture unregistrations. Drained before registrations.
-    pub pending_unregistrations:               std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
-    pending_rgba8_registrations:               Arc<PendingImageRgba8Registrations>,
-    pub image_admission:                       crate::renderer::image_binding::ImageAdmissionMailbox,
-    /// Legacy primary-window scale metadata retained for source compatibility.
-    /// It is not target authority and must not size conforming custom resources;
-    /// SPEC-HAL-266A preparation supplies renderer-owned per-surface metrics.
-    pub scale_factor:                          f32,
+    device_lifetime_owner: Arc<RendererDeviceLifetimeOwner>,
+
+    /// Shared queue handle for admitted offscreen submissions.
+    pub queue: std::sync::Arc<wgpu::Queue>,
+
+    /// Renderer surface texture format captured in this bundle.
+    pub format: wgpu::TextureFormat,
+
+    pub(crate) adapter: wgpu::Adapter,
+
+    /// Shared queue for registering already-created Image texture views.
+    pub pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
+
+    /// Shared queue for deferred Image removals, drained before registrations.
+    pub pending_unregistrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
+
+    pending_rgba8_registrations: Arc<PendingImageRgba8Registrations>,
+
+    /// Mailbox for requests for CPU evidence of an Image registration generation.
+    pub image_admission: crate::renderer::image_binding::ImageAdmissionMailbox,
+
+    /// Legacy scale metadata set to `1.0` by [`WgpuRenderer::gpu_resources`].
+    /// Custom-render sizing uses the target metrics from SPEC-HAL-266A preparation.
+    pub scale_factor: f32,
+
     #[cfg(target_arch = "wasm32")]
     pub(crate) custom_render_preparation_wake: Option<Arc<crate::renderer::gpu_custody::GpuNotify>>,
 }
@@ -932,13 +986,19 @@ impl GpuResources {
         entry.pending = true;
     }
 
-    /// Queues owned decoded straight-sRGB RGBA8 pixels under SPEC-HAL-263A.
-    /// Validation failures queue neither pixels nor admission work. The renderer
-    /// drains removals, low-level views, then these pixels in FIFO order, using
-    /// `register_image_rgba8_srgb` for the sole normalization/upload implementation.
-    /// Each request names its own registration generation, even if a later
-    /// same-ID entry replaces it during that drain. Renderer retirement releases
-    /// queued pixels and rejects further calls before accepting work.
+    /// Queues owned, tightly packed decoded straight-sRGB RGBA8 pixels
+    /// (SPEC-HAL-263A).
+    ///
+    /// The renderer normalizes and uploads these entries in FIFO order during
+    /// the ordinary Image drain, after removals and low-level view registrations.
+    /// The returned request is pending CPU evidence for this entry's registration
+    /// generation. A later registration of the same ID can replace that generation.
+    ///
+    /// # Errors
+    ///
+    /// In order, checks device association, open ingress, nonzero dimensions,
+    /// representable packed byte count, exact data length and the device's
+    /// 2D texture limit. The request and pixels are queued after validation succeeds.
     pub fn queue_image_rgba8_srgb(
         &self,
         texture_id: u64,
@@ -946,20 +1006,26 @@ impl GpuResources {
         height: u32,
         rgba: Vec<u8>,
     ) -> Result<crate::renderer::image_binding::ImageBindingRequest, ImageRgba8RegistrationError> {
+        // Check the renderer association before accessing the shared ingress queue.
         if !self.renderer_device_matches() {
             return Err(ImageRgba8RegistrationError::RendererDestroyed);
         }
+
         let mut pending = self.pending_rgba8_registrations.pending.lock().unwrap_or_else(|error| error.into_inner());
         if pending.closed {
             return Err(ImageRgba8RegistrationError::RendererDestroyed);
         }
+
+        // Validate the packed payload before applying the device's size limit.
         if width == 0 || height == 0 {
             return Err(ImageRgba8RegistrationError::ZeroDimensions { width, height });
         }
+
         let expected = image_rgba8_byte_count(width, height).ok_or(ImageRgba8RegistrationError::ByteCountOverflow { width, height })?;
         if rgba.len() != expected {
             return Err(ImageRgba8RegistrationError::DataLengthMismatch { expected, actual: rgba.len() });
         }
+
         let limit = self.device.limits().max_texture_dimension_2d;
         if width > limit || height > limit {
             return Err(ImageRgba8RegistrationError::DimensionLimitExceeded { width, height, limit });
@@ -976,9 +1042,11 @@ impl GpuResources {
         });
         self.pending_rgba8_registrations.has_items.store(true, std::sync::atomic::Ordering::Release);
         drop(pending);
+
         if newly_pending {
             self.image_admission.notify();
         }
+
         Ok(request)
     }
 
@@ -988,7 +1056,11 @@ impl GpuResources {
         (pending.closed, pending.items.as_ref().map(|entries| entries.iter().map(|entry| entry.rgba.len()).sum()))
     }
 
-    /// Requests CPU evidence from the renderer after its existing queue drain.
+    /// Queues a request for CPU evidence of the registration generation resolved
+    /// for `texture_id` during the ordinary Image drain.
+    ///
+    /// A replacement registration of the same ID revokes evidence for the
+    /// replaced generation (SPEC-HAL-263B).
     pub fn request_image_binding(&self, texture_id: u64) -> crate::renderer::image_binding::ImageBindingRequest {
         self.image_admission.request(texture_id)
     }
@@ -4656,36 +4728,26 @@ impl WgpuRenderer {
     // SPEC-HAL-295: GPU Resource Accessors for Custom Rendering
     // ========================================================================
 
-    /// SPEC-HAL-295: Get a clone of the shared Device handle.
-    ///
-    /// Used by widgets that perform custom GPU rendering (Plot, custom
-    /// render passes). The Arc clone is cheap and allows the widget to
-    /// create pipelines, buffers, and textures independently.
+    /// Clones the shared handle to the renderer's existing device.
     pub fn device(&self) -> std::sync::Arc<wgpu::Device> {
         self.device.clone()
     }
 
-    /// SPEC-HAL-295: Get a clone of the shared Queue handle.
-    ///
-    /// Used by widgets that perform custom GPU rendering. The Arc clone
-    /// allows the widget to submit command buffers independently of
-    /// Halcyon's frame loop.
+    /// Clones the shared handle to the renderer's existing queue.
     pub fn queue(&self) -> std::sync::Arc<wgpu::Queue> {
         self.queue.clone()
     }
 
-    /// SPEC-HAL-295: Get the surface texture format.
-    ///
-    /// Used by widgets creating custom render pipelines — the pipeline's
-    /// color target format must match the surface format.
+    /// Returns the renderer's current surface texture format.
     pub fn surface_format(&self) -> wgpu::TextureFormat {
         self.surface_format
     }
 
-    /// SPEC-HAL-295: Get all GPU resources needed for custom rendering.
+    /// Returns a bundle of cloned device, queue and Image-ingress handles with
+    /// the current surface format.
     ///
-    /// Convenience method that bundles device, queue, and format into
-    /// a single struct for widget initialization.
+    /// On first use, initializes the decoded Image ingress, its presence
+    /// binding layout and the admission mailbox.
     pub fn gpu_resources(&self) -> GpuResources {
         self.pending_rgba8_registrations
             .get_or_init(Default::default)
@@ -4695,6 +4757,7 @@ impl WgpuRenderer {
                 image:   self.image_bind_group_layout.clone(),
                 format:  self.surface_format,
             });
+
         GpuResources {
             device:                                                                                                       self.device.clone(),
             #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
