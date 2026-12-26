@@ -331,44 +331,42 @@ pub struct Modifiers {
     pub meta: bool,
 }
 
-/// Pointer button types
+/// Framework button role supplied by the existing pointer-input owner.
+/// These values describe the three supported roles; constructing one does not poll
+/// hardware, change stored button state or acquire pointer capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerButton {
-    Primary,   // Left mouse button
-    Secondary, // Right mouse button
-    Auxiliary, // Middle mouse button
+    /// Primary role used by the existing left-mouse-button mapping.
+    Primary,
+
+    /// Secondary role used by the existing right-mouse-button mapping.
+    Secondary,
+
+    /// Auxiliary role used by the existing middle-mouse-button mapping.
+    Auxiliary,
 }
 
-// ============================================================================
-// SPEC-HAL-128 Stage 7: Pointer Type (INV-S7-P1)
-// ============================================================================
-
-/// SPEC-HAL-128 Stage 7: Explicit pointer type.
-///
-/// INV-S7-P1: Every PointerEvent MUST carry an explicit PointerType.
-/// Defaulting to Mouse, inferring from device, or omitting is FORBIDDEN.
+/// Explicit Mouse, Touch or Pen classification carried by each pointer event.
+/// The existing contract requires the input owner to supply this value; do not infer
+/// it from another device field or silently default it to Mouse. Static gesture
+/// queries remain separate from candidate admission, arbitration and capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerType {
-    /// Physical mouse device
+    /// Physical mouse classification for the existing static gesture matrix.
     Mouse,
-    /// Touch screen input
+
+    /// Touch-contact classification, separate from a raw touchpad source.
     Touch,
-    /// Stylus/pen input
+
+    /// Stylus or pen classification for the existing static gesture matrix.
     Pen,
 }
 
 impl PointerType {
-    /// SPEC-HAL-128 Stage 7 INV-PT2: Legality is Static.
-    ///
-    /// Gesture legality = (PointerType, GestureKind, optional GestureAxis).
-    /// No widget state, focus, capture, or runtime context involved.
-    ///
-    /// Legality Matrix:
-    /// - Mouse → { Drag, Scroll, Resize, Select, Custom }
-    /// - Touch → { Scroll, Drag, Pinch, Swipe }
-    /// - Pen   → { Draw, Drag, Select }
-    ///
-    /// INV-PT5: Mouse backward compatibility - Custom always allowed for Mouse.
+    /// Tests the existing static pointer-type/gesture matrix.
+    /// Mouse admits Drag, Scroll, Resize, Select and Custom; Touch admits Scroll, Drag,
+    /// Pinch and Swipe; Pen admits Draw, Drag and Select. This query does not inspect
+    /// widget state, focus, capture or axis arbitration, and does not commit a gesture.
     pub fn is_gesture_legal(self, gesture: GestureKind) -> bool {
         match self {
             PointerType::Mouse => matches!(gesture, GestureKind::Drag | GestureKind::Scroll | GestureKind::Resize | GestureKind::Select | GestureKind::Custom),
@@ -379,15 +377,9 @@ impl PointerType {
         }
     }
 
-    /// SPEC-HAL-128 Stage 7 INV-S7-P3: Primary Gesture Per Pointer Type.
-    ///
-    /// Each PointerType has exactly one primary gesture:
-    /// - Mouse → Drag
-    /// - Touch → Scroll
-    /// - Pen   → Draw
-    ///
-    /// Only one primary gesture may commit per session.
-    /// Secondary gestures cannot override a primary once eligible.
+    /// Returns Drag for Mouse, Scroll for Touch and Draw for Pen.
+    /// This identifies the existing primary kind without committing it; session arbitration
+    /// and lifetime remain with the input owner.
     pub fn primary_gesture(self) -> GestureKind {
         match self {
             PointerType::Mouse => GestureKind::Drag,
@@ -396,44 +388,71 @@ impl PointerType {
         }
     }
 
-    /// SPEC-HAL-128 Stage 7: Check if a gesture is the primary for this pointer type.
+    /// Compares the supplied kind with this pointer type's existing primary kind.
     pub fn is_primary_gesture(self, gesture: GestureKind) -> bool {
         self.primary_gesture() == gesture
     }
 }
 
-/// Pointer event kinds
+/// Supplied kind of a pointer observation or qualified higher-level notification.
+/// Constructing a variant does not classify clicks, recognize a drag threshold or
+/// admit pointer capture; the existing input owners produce and route those events.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PointerEventKind {
+    /// Pointer-button Down notification.
     Down,
+
+    /// Pointer-button Up notification.
     Up,
+
+    /// Pointer-motion notification, separate from qualified drag-start activation.
     Move,
+
+    /// Scroll notification carrying the input owner's supplied deltas.
     Scroll {
+        /// Supplied horizontal scroll delta.
         delta_x: f32,
+
+        /// Supplied vertical scroll delta.
         delta_y: f32,
     },
+
+    /// Existing input-owner notification of a classified double click.
     DoubleClick,
+
+    /// Existing input-owner notification of a classified triple click.
     TripleClick,
-    /// SPEC-HAL-128: Drag started (pointer moved beyond threshold while button held).
-    /// INV-LV-RESIZE-ACTIVATION: Resize activation MUST happen via DragStart, not PointerMove.
+
+    /// Drag-start notification after the existing input owner's movement threshold.
+    /// The existing ListView resize-activation contract uses this rather than ordinary Move.
     DragStart,
 }
 
-/// Pointer event with both global and local positions
-///
-/// SPEC-HAL-079: Every PointerEvent MUST carry a PointerId.
-/// SPEC-HAL-128 Stage 7 INV-S7-P1: Every PointerEvent MUST carry an explicit pointer_type.
+/// Owned pointer observation with explicit identity, type and two coordinate spaces.
+/// The input owner supplies root/window and current widget-local positions. This record
+/// performs no coordinate conversion, hit test, type inference or capture admission.
 #[derive(Debug, Clone)]
 pub struct PointerEvent {
-    /// SPEC-HAL-079: Stable pointer identity, persistent from down to up.
-    /// For mouse input, always PointerId::MOUSE.
-    pub id:           PointerId,
-    pub global_pos:   (f32, f32), // root/window space
-    pub local_pos:    (f32, f32), // widget-local space
-    pub kind:         PointerEventKind,
-    pub button:       Option<PointerButton>, // for Down/Up/DoubleClick; None for Move/Scroll
-    pub modifiers:    Modifiers,
-    /// SPEC-HAL-128 Stage 7 INV-S7-P1: Explicit pointer type (REQUIRED)
+    /// Supplied pointer-stream identity; ordinary mouse input uses [`PointerId::MOUSE`].
+    pub id: PointerId,
+
+    /// Coordinates supplied in root/window space.
+    pub global_pos: (f32, f32),
+
+    /// Coordinates supplied in the current widget's local space.
+    pub local_pos: (f32, f32),
+
+    /// Supplied observation or higher-level notification kind.
+    pub kind: PointerEventKind,
+
+    /// Optional button identity supplied for this notification.
+    /// The raw record does not validate consistency between this field and its kind.
+    pub button: Option<PointerButton>,
+
+    /// Modifier flags associated with the supplied pointer observation.
+    pub modifiers: Modifiers,
+
+    /// Required explicit pointer classification; it is not inferred from other fields.
     pub pointer_type: PointerType,
 }
 
@@ -2009,15 +2028,17 @@ impl Default for PointerCapture {
 // SPEC-HAL-128: Pointer Capture Manager
 // ============================================================================
 
-/// SPEC-HAL-128: Unique identifier for a pointer stream.
-///
-/// Mouse = single pointer (id 0).
-/// Touch/stylus may produce multiple pointers (future extension).
+/// Raw pointer-stream identity supplied by the existing input owner.
+/// The mouse constant and `Default` use value `0`. Constructing this value does not
+/// allocate a contact, validate its lifetime or independently grant capture ownership.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct PointerId(pub u64);
+pub struct PointerId(
+    /// Raw owner-supplied stream value; construction does not allocate or validate a contact.
+    pub u64,
+);
 
 impl PointerId {
-    /// The primary mouse pointer (always id 0).
+    /// Conventional primary mouse stream identity with raw value `0`.
     pub const MOUSE: PointerId = PointerId(0);
 }
 
@@ -3257,23 +3278,33 @@ impl Default for ClickTracker {
 // SPEC-HAL-033: Raw Input Types
 // ============================================================================
 
-/// Device type for pointer input
+/// Existing raw mouse/touchpad source classification, distinct from [`PointerType`].
+/// This enum does not classify Touch or Pen contacts or decide gesture legality.
+/// The compatibility default is Mouse; explicit pointer-type admission remains separate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerDevice {
+    /// Raw mouse source classification.
     Mouse,
+
+    /// Raw touchpad source classification, separate from a Touch-contact pointer type.
     Touchpad,
 }
 
 impl Default for PointerDevice {
+    /// Returns the existing Mouse compatibility default.
     fn default() -> Self {
         Self::Mouse
     }
 }
 
-/// Button state for raw input events (pressed vs released)
+/// Supplied pressed/released state on a raw button observation.
+/// The value does not mutate [`PointerButtonsState`] or classify a click by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RawButtonState {
+    /// Raw pressed-state observation.
     Pressed,
+
+    /// Raw released-state observation.
     Released,
 }
 
@@ -3418,19 +3449,29 @@ pub enum ScrollSource {
     Touchpad,
 }
 
-/// Current state of pointer buttons
+/// Stored state of the three supported framework button roles.
+/// The default clears every flag. This value does not poll hardware, validate input
+/// ordering or acquire capture; its methods only read or update the stored flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PointerButtonsState {
-    pub primary:   bool,
+    /// Stored pressed flag for the Primary role.
+    pub primary: bool,
+
+    /// Stored pressed flag for the Secondary role.
     pub secondary: bool,
+
+    /// Stored pressed flag for the Auxiliary role.
     pub auxiliary: bool,
 }
 
 impl PointerButtonsState {
+    /// Constructs the default state with all three stored flags cleared.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Replaces only the selected button role's stored flag.
+    /// This does not route an input event, classify a gesture or change capture.
     pub fn set(&mut self, button: PointerButton, pressed: bool) {
         match button {
             PointerButton::Primary => self.primary = pressed,
@@ -3439,6 +3480,7 @@ impl PointerButtonsState {
         }
     }
 
+    /// Reads the selected button role's stored pressed flag.
     pub fn is_pressed(&self, button: PointerButton) -> bool {
         match button {
             PointerButton::Primary => self.primary,
@@ -3447,6 +3489,7 @@ impl PointerButtonsState {
         }
     }
 
+    /// Returns whether any of the three stored button flags is set.
     pub fn any_pressed(&self) -> bool {
         self.primary || self.secondary || self.auxiliary
     }
