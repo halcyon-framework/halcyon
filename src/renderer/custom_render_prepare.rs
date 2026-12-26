@@ -17,39 +17,74 @@ use crate::{
 use std::{collections::HashMap, sync::Arc};
 use thiserror::Error;
 
-/// Target-dependent custom-render activity for one participant.
+/// Prepared custom-render activity for one participant on a target (SPEC-HAL-266A).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CustomRenderActivity {
+    /// Preparation produced both a full offscreen extent and visible target coverage.
     Active {
-        physical_render_extent:        PhysicalExtent,
+        /// Full offscreen render extent in participant-local physical pixels.
+        ///
+        /// The renderer rounds the full logical size at the target scale,
+        /// independently of absolute position and clipping.
+        physical_render_extent: PhysicalExtent,
+
+        /// Half-open physical target coverage after visibility, viewport and target clipping.
+        ///
+        /// The renderer projects the visible rectangle's absolute edges using
+        /// the shared pixel-center rule. This rectangle can have different
+        /// dimensions from the offscreen render extent.
         physical_composition_coverage: PhysicalRect,
     },
+
+    /// At least one of the render extent and composition coverage is absent.
     Inactive,
 }
 
-/// Immutable post-layout metrics supplied to an admitted custom-render participant.
+/// Post-layout target metrics supplied by the engine for custom-render preparation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CustomRenderTargetMetrics {
-    pub surface_id:             SurfaceId,
-    /// Canonical App attempt association; None for noncanonical preparation.
-    pub app_frame_attempt:      Option<crate::core::frame_realization::AppFrameAttemptId>,
-    pub final_logical_rect:     RectF,
+    /// Surface targeted by this preparation snapshot.
+    pub surface_id: SurfaceId,
+
+    /// Canonical App frame attempt associated with this preparation.
+    /// Noncanonical preparation uses `None`.
+    pub app_frame_attempt: Option<crate::core::frame_realization::AppFrameAttemptId>,
+
+    /// Participant's final rectangle in target-local logical coordinates.
+    pub final_logical_rect: RectF,
+
+    /// Final viewport in target-local logical coordinates.
     pub final_logical_viewport: RectF,
-    pub target_logical_extent:  Size,
-    pub scale_factor:           f32,
+
+    /// Width and height of the whole target in logical units.
+    pub target_logical_extent: Size,
+
+    /// Supplied target scale, in physical pixels per logical unit.
+    pub scale_factor: f32,
+
+    /// Width and height of the whole target in physical pixels.
     pub target_physical_extent: PhysicalExtent,
-    pub activity:               CustomRenderActivity,
+
+    /// Prepared render extent and composition coverage, or an inactive result.
+    pub activity: CustomRenderActivity,
 }
 
-/// Participant-local result consumed by the retained-scene presentation gate.
+/// Participant-local preparation report for the retained-scene presentation
+/// gate (SPEC-HAL-266A).
+///
+/// The report carries a publication-change flag and an optional presentation
+/// binding for the engine to evaluate.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct CustomRenderPreparationOutcome {
+    /// Whether the participant reports a changed front publication.
     pub front_publication_changed: bool,
-    publication:                   Option<CustomRenderPublication>,
-    pub(crate) plot_evidence:      Vec<crate::plot::PlotPreparationEvidence>,
+
+    publication:              Option<CustomRenderPublication>,
+    pub(crate) plot_evidence: Vec<crate::plot::PlotPreparationEvidence>,
 }
 
 impl std::fmt::Debug for CustomRenderPreparationOutcome {
+    /// Formats the change flag and optional presentation binding.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CustomRenderPreparationOutcome")
             .field("front_publication_changed", &self.front_publication_changed)
@@ -59,6 +94,7 @@ impl std::fmt::Debug for CustomRenderPreparationOutcome {
 }
 
 impl CustomRenderPreparationOutcome {
+    /// Stores the supplied change flag with no presentation binding.
     pub const fn new(front_publication_changed: bool) -> Self {
         Self {
             front_publication_changed,
@@ -67,10 +103,12 @@ impl CustomRenderPreparationOutcome {
         }
     }
 
+    /// Creates a report with the change flag set and no presentation binding.
     pub const fn front_publication_changed() -> Self {
         Self::new(true)
     }
 
+    /// Records a presentation binding and keeps the supplied change flag unchanged.
     pub const fn with_presentation_binding(front_publication_changed: bool, presentation_binding: CustomRenderPresentationBinding) -> Self {
         Self {
             front_publication_changed,
@@ -82,6 +120,7 @@ impl CustomRenderPreparationOutcome {
         }
     }
 
+    /// Returns a copy of the reported presentation binding if one is stored.
     pub const fn presentation_binding(&self) -> Option<CustomRenderPresentationBinding> {
         match &self.publication {
             Some(publication) => Some(publication.binding),
