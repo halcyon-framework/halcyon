@@ -4330,57 +4330,77 @@ impl WidgetTree {
         self.nodes.iter().filter(|slot| slot.is_some()).count()
     }
 
-    /// Rebuild the hit-test acceleration grid for a given viewport.
+    /// Rebuild the hit-test candidate grids from the tree's stored paint bounds.
     ///
-    /// SPEC-HAL-032: Must be called once per frame after layout, before events.
-    /// If node_count < HIT_TEST_ACCEL_THRESHOLD, the grid is not built and
-    /// hit-testing falls back to the naive DFS path.
+    /// With host allocations present, clears the global grid and uses each
+    /// qualified concrete host mount's own bounds. Otherwise `viewport` bounds
+    /// candidates for the tree-root fallback grid. Layout supplies the stored
+    /// bounds before this call.
+    ///
+    /// Below the occupied-node acceleration threshold, clears the fallback grid
+    /// or removes each qualified host's grid. Nonpositive host bounds also
+    /// remove that host's grid. The grids supply candidates for final hit checks.
+    ///
+    /// # Panics
+    ///
+    /// Panics in all builds if a published control-subtree order or main-affordance
+    /// declaration fails the current membership checks.
     pub fn rebuild_hit_test_grid(&mut self, viewport: RectF) {
         self.assert_control_subtree_orders_current();
+
         if !self.host_allocations.is_empty() {
-            // Each existing grid uses its actual local host allocation. There
-            // is no union viewport and no implicit choice of the primary host.
+            // Host allocations seed independent grids in their own bounds.
             self.hit_test_grid = None;
             let hosts: Vec<_> = self.host_allocations.iter().map(|(mount, _, _)| mount.clone()).collect();
+
             for mount in hosts {
+                // Resolve the original concrete mount and its stored allocation
+                // before changing this host's grid.
                 if self.concrete_mount(mount.owner()).as_ref() != Some(&mount) {
                     continue;
                 }
+
                 let Some(host) = self.find_by_id(mount.owner()) else {
                     continue;
                 };
+
                 let Some(bounds) = self.get_absolute_paint_rect(host) else {
                     continue;
                 };
+
                 if self.node_count() < HIT_TEST_ACCEL_THRESHOLD || bounds.width <= 0.0 || bounds.height <= 0.0 {
                     self.host_hit_test_grids.remove(&mount.owner());
                     continue;
                 }
+
                 let mut nodes = Vec::new();
                 self.collect_hit_test_nodes_recursive_static(host, (0.0, 0.0), Some(bounds), &mut nodes);
+
                 let entry = self
                     .host_hit_test_grids
                     .entry(mount.owner())
                     .or_insert_with(|| (mount, HitTestGrid::new(bounds, HIT_TEST_CELL_WIDTH, HIT_TEST_CELL_HEIGHT)));
                 entry.1.rebuild(bounds, &nodes);
             }
+
             return;
         }
+
         let count = self.node_count();
 
-        // Below threshold, disable grid and use DFS
+        // A small tree uses the traversal path for the fallback root.
         if count < HIT_TEST_ACCEL_THRESHOLD {
             self.hit_test_grid = None;
             self.hit_test_nodes.clear();
             return;
         }
 
-        // Collect hit-testable nodes with their absolute rects into self.hit_test_nodes
+        // Seed the fallback candidate list with the caller's viewport.
         self.hit_test_nodes.clear();
         if let Some(root_id) = self.root {
-            // Use a temporary vec since we can't pass &mut self.hit_test_nodes while borrowing self
             let mut temp_nodes: Vec<(NodeId, RectF)> = Vec::with_capacity(count);
             self.collect_hit_test_nodes_recursive_static(root_id, (0.0, 0.0), Some(viewport), &mut temp_nodes);
+
             self.hit_test_nodes = temp_nodes;
         }
 
@@ -4389,7 +4409,6 @@ impl WidgetTree {
             return;
         }
 
-        // Create or rebuild grid
         let grid = self
             .hit_test_grid
             .get_or_insert_with(|| HitTestGrid::new(viewport, HIT_TEST_CELL_WIDTH, HIT_TEST_CELL_HEIGHT));
@@ -4733,30 +4752,29 @@ impl WidgetTree {
         None
     }
 
-    /// Recursively collect (NodeId, abs_rect) pairs for hit-testable nodes.
-    ///
-    /// Traverses in paint order (back to front within z-order groups).
-    /// SPEC-HAL-024: Computes absolute coordinates during traversal.
-    /// Static version to avoid borrow conflicts with self.hit_test_nodes.
-    /// SPEC-HAL-088 Stage 3: Collect nodes for hit-test grid using viewport.
-    ///
-    /// The grid stores viewport rects (clipped visible regions) so that
-    /// the grid-accelerated path respects ancestor clipping.
+    // Collect back-to-front grid candidates from stored geometry and inherited clipping.
     fn collect_hit_test_nodes_recursive_static(&self, node_id: NodeId, scroll: (f32, f32), inherited_clip: Option<RectF>, out: &mut Vec<(NodeId, RectF)>) {
         let Some(node) = self.node(node_id) else {
             return;
         };
+
         let Some((region, child_clip)) = self.hit_test_regions(node_id, scroll, inherited_clip) else {
             return;
         };
+
         if node.widget.hit_testable() && region.width > 0.0 && region.height > 0.0 {
             out.push((node_id, region));
         }
+
+        // An empty descendant clip ends the walk after considering the node's own region.
         if child_clip.width <= 0.0 || child_clip.height <= 0.0 {
             return;
         }
+
+        // This node's scroll contributes to the coordinates of its descendants.
         let (sx, sy) = node.widget.scroll_offset().unwrap_or((0.0, 0.0));
         let child_scroll = (scroll.0 + sx, scroll.1 + sy);
+
         for child in self.hit_children_front_to_back(node_id).into_iter().rev() {
             self.collect_hit_test_nodes_recursive_static(child, child_scroll, Some(child_clip), out);
         }
@@ -4846,6 +4864,7 @@ impl WidgetTree {
 
     fn hit_test_regions(&self, node_id: NodeId, scroll: (f32, f32), inherited_clip: Option<RectF>) -> Option<(RectF, RectF)> {
         let node = self.node(node_id)?;
+
         if !self.participates_in_frame(node_id)
             || !crate::core::app::anchored_popover::branch_visible(self, node_id)
             || !self.composite_choice_input_ready(node)
@@ -4853,39 +4872,53 @@ impl WidgetTree {
         {
             return None;
         }
+
+        // Convert stored absolute bounds to the inherited scroll basis.
         let abs = node.absolute_paint_rect;
         let bounds = RectF::new(abs.x - scroll.0, abs.y - scroll.1, abs.width, abs.height);
         let mut region = bounds;
+
         let parent_scrolls = node
             .parent
             .and_then(|id| self.node(id))
             .is_some_and(|parent| parent.widget.scroll_offset().is_some());
+
+        // With a scrolling parent and nonzero inherited scroll, expand each
+        // target axis to the clip if the node has children or its content
+        // exceeds the cached size tolerance on that axis.
         if parent_scrolls && scroll != (0.0, 0.0) {
             if let Some(clip) = inherited_clip {
                 if node.first_child.is_some() || node.content_size.width > node.cached_size.width + 0.5 {
                     region.x = clip.x;
                     region.width = clip.width;
                 }
+
                 if node.first_child.is_some() || node.content_size.height > node.cached_size.height + 0.5 {
                     region.y = clip.y;
                     region.height = clip.height;
                 }
             }
         }
+
         if let Some(clip) = inherited_clip {
             region = region.intersection(&clip).unwrap_or(RectF::zero());
         }
-        // A Visible node's own target region is not a descendant clip.
+
+        // Descendants have a separate clip. Roots and layout-scroll nodes
+        // restrict it to their bounds, and ordinary Clip nodes use the target region.
         let mut child_clip = inherited_clip.unwrap_or(bounds);
         if node.parent.is_none() || node.layout_scroll_offset.is_some() {
             child_clip = child_clip.intersection(&bounds).unwrap_or(RectF::zero());
         } else if node.overflow == OverflowMode::Clip {
             child_clip = child_clip.intersection(&region).unwrap_or(RectF::zero());
         }
+
+        // Convert widget-local clipping through the same scroll basis.
         if let Some(clip) = node.widget.clip_bounds() {
             let clip = RectF::new(abs.x + clip.x - scroll.0, abs.y + clip.y - scroll.1, clip.width, clip.height);
             child_clip = child_clip.intersection(&clip).unwrap_or(RectF::zero());
         }
+
         Some((region, child_clip))
     }
 
