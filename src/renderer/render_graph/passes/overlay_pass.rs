@@ -1,6 +1,7 @@
-//! SPEC-HAL-084: Overlay Pass Executor
+//! Overlay-pass encoding for SPEC-HAL-084.
 //!
-//! Renders overlay-scope commands in immutable cross-pipeline Z order.
+//! The pass loads the existing output and encodes the continuation after
+//! the main prefix in the compiled order from SPEC-HAL-359.
 
 use crate::renderer::render_graph::{
     executor::{FrameConstants, FrameDrawData, PassContext, PassDrawScope, PipelineBuffers, RenderResources},
@@ -9,14 +10,14 @@ use crate::renderer::render_graph::{
     resources::AttachmentHandle,
 };
 
-/// Executor for overlay batches at or above the overlay layer.
+/// Executor for the band-aware continuation selected by [`PassDrawScope::Overlay`].
 pub struct OverlayPassExecutor {
-    /// Handle to the swapchain texture view.
+    /// Graph-local handle used to borrow the output view from bound resources.
     pub output_attachment: AttachmentHandle,
 }
 
 impl OverlayPassExecutor {
-    /// Create a new overlay pass executor.
+    /// Stores the output handle for lookup when the pass has commands to encode.
     pub fn new(output_attachment: AttachmentHandle) -> Self {
         Self { output_attachment }
     }
@@ -65,6 +66,12 @@ impl OverlayPassExecutor {
 }
 
 impl PassExecutor for OverlayPassExecutor {
+    /// Returns `Ok(())` before attachment lookup when the continuation is empty.
+    ///
+    /// Otherwise loads the bound view, starts with a full-target scissor,
+    /// then encodes the continuation and stores the output. The shared
+    /// encoder applies command clipping. A missing binding is reported
+    /// before opening the pass.
     fn execute(&self, ctx: &mut PassContext) -> Result<(), PassExecutionError> {
         if !ctx
             .draw_data
@@ -74,6 +81,7 @@ impl PassExecutor for OverlayPassExecutor {
         {
             return Ok(());
         }
+
         self.encode_with(ctx, |pass, constants, data, resources, buffers| {
             encode_draw_commands_for_scope(pass, constants, data, resources, buffers, PassDrawScope::Overlay);
         })

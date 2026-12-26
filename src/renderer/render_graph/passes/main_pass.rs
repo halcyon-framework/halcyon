@@ -1,7 +1,7 @@
-//! SPEC-HAL-084: Main Pass Executor
+//! Main-pass encoding for SPEC-HAL-084.
 //!
-//! Renders all main-scope content to the swapchain in the immutable
-//! cross-pipeline Z order compiled under SPEC-HAL-359.
+//! The pass clears its bound output attachment and encodes the unbanded main
+//! prefix in the compiled order from SPEC-HAL-359.
 
 use crate::renderer::render_graph::{
     executor::{FrameConstants, FrameDrawData, PassContext, PassDrawScope, PipelineBuffers, RenderResources},
@@ -10,32 +10,18 @@ use crate::renderer::render_graph::{
     resources::AttachmentHandle,
 };
 
-/// Executor for the main render pass.
-///
-/// Renders all content below `LAYER_OVERLAY` to the swapchain surface.
-///
-/// # INV-RG-015 Compliance
-///
-/// This executor receives only:
-/// - Encoder via PassContext
-/// - Bound resources (textures, buffers)
-/// - Draw data (batches, text quads)
-/// - Renderer resources (pipelines, bind groups)
-///
-/// No access to Device, Queue, Surface, or resource pools.
+/// Executor for the unbanded main prefix selected by [`PassDrawScope::MainUnderlay`].
 pub struct MainPassExecutor {
-    /// Handle to the swapchain texture view.
+    /// Graph-local handle used to borrow the output view from bound resources.
     pub output_attachment: AttachmentHandle,
 }
 
 impl MainPassExecutor {
-    /// Create a new main pass executor.
-    ///
-    /// # Arguments
-    /// * `output_attachment` - Handle to the swapchain output attachment.
+    /// Stores the output handle for lookup when the pass executes.
     pub fn new(output_attachment: AttachmentHandle) -> Self {
         Self { output_attachment }
     }
+
     pub(crate) fn encode_with<'a>(
         &self,
         ctx: &'a mut PassContext<'_>,
@@ -79,6 +65,12 @@ impl MainPassExecutor {
 }
 
 impl PassExecutor for MainPassExecutor {
+    /// Clears the bound view to the frame's clear color, starts with a
+    /// full-target scissor, then encodes the main prefix and stores the output.
+    /// The shared encoder applies command clipping.
+    ///
+    /// Reports a missing attachment before opening the pass when the output
+    /// handle has no bound view.
     fn execute(&self, ctx: &mut PassContext) -> Result<(), PassExecutionError> {
         self.encode_with(ctx, |pass, constants, draw_data, render_resources, buffers| {
             encode_draw_commands_for_scope(pass, constants, draw_data, render_resources, buffers, PassDrawScope::MainUnderlay);

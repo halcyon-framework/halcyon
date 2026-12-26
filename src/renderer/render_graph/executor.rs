@@ -71,13 +71,16 @@ impl FrameConstants {
     }
 }
 
-/// Draw range owned by an executor pass within one target.
+/// Pass scope in the compiled draw schedule for one target (SPEC-HAL-359).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PassDrawScope {
-    /// Main pass draws every command below the overlay layer in admitted Z order.
+    /// Initial unbanded commands below `LAYER_OVERLAY`.
     MainUnderlay = 2,
-    /// Overlay pass draws every command at or above the overlay layer in admitted Z order.
+
+    /// The continuation after the main prefix. It includes base overlay
+    /// content, local Main and Overlay content in modal and popover bands,
+    /// and admitted window foreground content.
     Overlay = 3,
 }
 
@@ -88,7 +91,10 @@ impl PassDrawScope {
             Self::Overlay => !command.in_main_underlay(),
         }
     }
-    /// Whether a command's Z index belongs to this pass scope.
+
+    /// Tests a raw Z index against `LAYER_OVERLAY`. Main underlay matches
+    /// values below the threshold and overlay matches values at or above it.
+    /// Actual command classification also uses the effective paint-order band.
     pub const fn contains_z(self, z_index: u32) -> bool {
         match self {
             Self::MainUnderlay => z_index < crate::core::paint::LAYER_OVERLAY,
