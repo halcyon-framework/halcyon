@@ -5,23 +5,15 @@
 //! This module provides deterministic batching of scene graph primitives to minimize
 //! GPU draw calls while maintaining correct Z-order and clip semantics.
 //!
-//! ## Clip Stack Semantics (SPEC-R-001)
+//! ## Clip stack (SPEC-R-001 and SPEC-R-020)
 //!
-//! The batcher maintains a unified clip stack that propagates clip state through
-//! scene graph traversal. Key invariants:
+//! The batcher subtracts cumulative scroll and adds paint translation to the
+//! clip origin before intersecting its rectangle with the effective parent clip.
+//! A disjoint intersection stays on the stack as a zero-area clip.
 //!
-//! - ClipState captures the current effective clip rect and its deterministic hash
-//! - Push clips intersect with parent clip (shrinking or equal)
-//! - Empty intersections produce zero-area RectF (not None)
-//! - Clip hash is deterministic: depends only on stack depth and rect components
-//! - All primitives (rect, text, shapes) use the same clip propagation logic
-//!
-//! ## SPEC-R-001 Implementation Status
-//!
-//! - **Stage 1**: ClipState struct, unified clip stack semantics
-//! - **Stage 2**: FlatPrimitive/DrawBatch use ClipState as single source of truth
-//! - **Stage 3**: Canonical scissor path in renderer with debug invariants
-//! - **Stage 4**: Final cleanup - no legacy clip_rect fields remain in batch/primitive types
+//! [`ClipState`] carries the effective rectangle and the top entry's rounded
+//! metadata. The batcher hashes the stack depth, the exact coordinate bits
+//! of each effective rectangle, and the top entry's radii when present.
 //!
 //! ## SPEC-R-002: Z-Index & Ordering Determinism
 //!
@@ -146,39 +138,29 @@ pub const PATH_SORT_BIAS_CARET: u32 = 300;
 #[cfg(debug_assertions)]
 const MAX_CLIP_STACK_DEPTH: usize = 64;
 
-/// SPEC-R-001: Snapshot of the clip stack state at a point in scene traversal.
+/// Copyable clipping snapshot used for batching (SPEC-R-001 and SPEC-R-020).
 ///
-/// This struct represents the effective clipping region at any point during
-/// scene graph traversal. It captures both the current clip rectangle and
-/// a deterministic hash for batch key generation.
-///
-/// ## Invariants
-///
-/// - `rect` is always the intersection of all clips in the stack
-/// - `hash` is deterministic: same stack produces same hash
-/// - Empty intersections produce zero-area RectF (never None)
-/// - NaN and infinite values are rejected (debug panic)
-///
-/// SPEC-R-020 Stage 3: Added `rounded` field for rounded clip support.
-/// - Rounded corners are NOT intersected (only rects are)
-/// - Hash incorporates rounded values for batch splitting
-/// - None = fast scissor path, Some = GPU mask pipeline
+/// The batcher records the effective logical rectangle using the scroll and
+/// paint translation at each clip's push. The value constructors store the
+/// caller's data directly.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClipState {
-    /// Effective clip rectangle in logical coordinates.
-    /// This is the intersection of all clips in the current stack.
-    pub rect:    RectF,
-    /// SPEC-R-020 Stage 3: Optional rounded corners for the current clip.
-    /// Only the topmost rounded clip in the stack is tracked (no nesting yet).
+    /// Stored logical rectangle. For an active batcher stack this is the
+    /// effective rectangular intersection.
+    pub rect: RectF,
+
+    /// Stored rounded-corner metadata. The batcher uses the top entry's value,
+    /// including `None` above a rounded ancestor. Intersections use rectangle bounds.
     pub rounded: Option<crate::core::scene::RoundedCorners>,
-    /// Deterministic hash of the clip stack state.
-    /// Depends only on stack depth and each rect's exact f32 components.
-    /// SPEC-R-020 Stage 3: Also incorporates rounded corner values if present.
-    pub hash:    u64,
+
+    /// Stored clip hash for batch keys. The batcher computes it from stack depth,
+    /// the exact bits of each effective rectangle, and any radii on the top entry.
+    pub hash: u64,
 }
 
 impl ClipState {
-    /// Create a ClipState with no clipping (full viewport).
+    /// Returns the no-clip marker with a zero rectangle, no rounded metadata,
+    /// and hash `0`.
     pub fn none() -> Self {
         Self {
             rect:    RectF::zero(),
@@ -187,28 +169,30 @@ impl ClipState {
         }
     }
 
-    /// Create a ClipState from a specific rect and hash.
+    /// Stores `rect` and `hash` with no rounded metadata.
     pub fn new(rect: RectF, hash: u64) -> Self {
         Self { rect, rounded: None, hash }
     }
 
-    /// SPEC-R-020 Stage 3: Create a ClipState with rounded corners.
+    /// Stores the supplied rectangle, optional rounded metadata, and hash as given.
     pub fn with_rounded(rect: RectF, rounded: Option<crate::core::scene::RoundedCorners>, hash: u64) -> Self {
         Self { rect, rounded, hash }
     }
 
-    /// Returns true if this clip state has no effective clipping.
+    /// Returns whether the hash is zero, the no-clip marker.
     pub fn is_none(&self) -> bool {
         self.hash == 0
     }
 
-    /// Returns true if the clip rect has zero area.
+    /// Returns whether the stored width or height is `<= 0.0`.
+    /// The zero rectangle returned by [`Self::none`] also satisfies this test.
     pub fn is_empty(&self) -> bool {
         self.rect.width <= 0.0 || self.rect.height <= 0.0
     }
 }
 
 impl Default for ClipState {
+    /// Returns the no-clip snapshot from [`Self::none`].
     fn default() -> Self {
         Self::none()
     }
@@ -989,28 +973,22 @@ impl Batcher {
         self.current_scene_key
     }
 
-    /// SPEC-R-001: Push a clip region onto the stack.
+    /// Projects and pushes a logical clip rectangle (SPEC-R-001).
     ///
-    /// The new clip is intersected with the current effective clip.
-    /// If the intersection is empty, a zero-area rect is pushed (not skipped).
+    /// Subtracts cumulative scroll and adds the current paint translation to
+    /// the origin. If there is a parent clip, the new entry stores the rectangular
+    /// intersection. A disjoint intersection stays active as a zero rectangle.
     ///
-    /// SPEC-R-020 Stage 3: Added rounded parameter for rounded clipping.
-    /// - Rounded corners are NOT intersected (only rects are)
-    /// - Only the topmost rounded clip is tracked
+    /// The new entry carries the supplied `rounded` metadata. Its effective
+    /// rectangle and rounded metadata become the current snapshot.
     ///
-    /// ## Debug Assertions
-    ///
-    /// - Clip rect must be finite (no NaN or infinite)
-    /// - Stack depth must not exceed MAX_CLIP_STACK_DEPTH
-    /// - New clip must shrink or equal the previous clip area
+    /// Debug builds check stack depth and compare the effective area with the
+    /// parent's. They check projected finiteness when `rounded` is `None`.
     pub fn push_clip(&mut self, rect: RectF, rounded: Option<crate::core::scene::RoundedCorners>) {
-        // SPEC-HAL-086: Apply scroll offset to clip rect.
-        // Clips inside a ScrollNode are in content space; shift to screen space
-        // so they match the scroll-adjusted drawing primitives.
-        // Outside ScrollNode, current_scroll_offset is (0,0) → no-op.
+        // Apply the scroll projection from SPEC-HAL-086 and the paint translation
+        // together so this clip uses the same coordinates as the drawn primitives.
         let rect = self.apply_scroll_to_rect(rect);
 
-        // Debug: validate clip rect is finite
         #[cfg(debug_assertions)]
         {
             debug_assert!(
@@ -1021,6 +999,8 @@ impl Batcher {
                 "SPEC-R-001: Clip rect must be finite, got {:?}",
                 rect
             );
+
+            // Check the depth before adding the new entry.
             debug_assert!(
                 self.clip_stack.len() < MAX_CLIP_STACK_DEPTH,
                 "SPEC-R-001: Clip stack depth exceeded {} (current: {})",
@@ -1029,15 +1009,14 @@ impl Batcher {
             );
         }
 
-        // Compute effective clip as intersection with parent
+        // Keep a disjoint child active as a zero rectangle.
         let effective_clip = if let Some(current) = self.current_clip() {
-            // SPEC-R-001: Use RectF::intersection, produce zero-area on empty
             current.intersection(&rect).unwrap_or(RectF::zero())
         } else {
             rect
         };
 
-        // Debug: verify shrinking invariant (new area <= old area)
+        // Check the effective area against the parent's before storing the clip.
         #[cfg(debug_assertions)]
         if let Some(current) = self.current_clip() {
             let current_area = current.width * current.height;
@@ -1045,7 +1024,7 @@ impl Batcher {
             debug_assert!(new_area <= current_area + f32::EPSILON, "SPEC-R-001: Push clip must shrink or equal area (was {}, now {})", current_area, new_area);
         }
 
-        // SPEC-R-020 Stage 3: Push clip with optional rounded corners
+        // Keep the projected source rectangle alongside the effective intersection.
         self.clip_stack.push(ClipStackEntry {
             rect: effective_clip,
             source_rect: rect,
@@ -1054,24 +1033,25 @@ impl Batcher {
         self.update_clip_state();
     }
 
-    /// SPEC-R-001: Pop the top clip region from the stack.
+    /// Pops a clip if present and refreshes the snapshot.
+    /// An empty stack yields [`ClipState::none`].
     pub fn pop_clip(&mut self) {
         self.clip_stack.pop();
         self.update_clip_state();
     }
 
-    /// SPEC-HAL-086 Stage 7: Push a scroll offset onto the stack.
+    /// Pushes `offset` and adds it to the cumulative logical scroll offset.
     ///
-    /// The offset is added to the cumulative scroll offset. All primitives
-    /// added while this offset is on the stack will have their positions
-    /// shifted by -offset (scroll moves content up/left).
+    /// Later projection subtracts the cumulative offset from positions
+    /// (SPEC-HAL-086). Clips already on the stack keep their stored rectangles.
     pub fn push_scroll(&mut self, offset: (f32, f32)) {
         self.scroll_offset_stack.push(offset);
         self.current_scroll_offset.0 += offset.0;
         self.current_scroll_offset.1 += offset.1;
     }
 
-    /// SPEC-HAL-086 Stage 7: Pop the top scroll offset from the stack.
+    /// Removes the last scroll offset if present and subtracts it from the
+    /// cumulative offset.
     pub fn pop_scroll(&mut self) {
         if let Some(offset) = self.scroll_offset_stack.pop() {
             self.current_scroll_offset.0 -= offset.0;
@@ -1079,7 +1059,7 @@ impl Batcher {
         }
     }
 
-    /// SPEC-HAL-086 Stage 7: Get current cumulative scroll offset.
+    /// Returns the stored cumulative logical scroll offset as `(x, y)`.
     pub fn current_scroll(&self) -> (f32, f32) {
         self.current_scroll_offset
     }
@@ -1103,18 +1083,19 @@ impl Batcher {
         Point::new(point.x - scroll_x + self.current_paint_translation.0, point.y - scroll_y + self.current_paint_translation.1)
     }
 
-    /// Get current clip rectangle (None if no clipping active)
+    /// Returns the top entry's effective rectangle, including a zero-area clip.
+    /// An empty stack returns `None`.
     pub fn current_clip(&self) -> Option<RectF> {
         self.clip_stack.last().map(|entry| entry.rect)
     }
 
-    /// SPEC-R-001: Get current clip state (rect + hash snapshot).
+    /// Copies the current clip snapshot, including its rectangle, top-entry
+    /// rounded metadata, and hash.
     pub fn clip_state(&self) -> ClipState {
         self.current_clip_state
     }
 
-    /// Get current clip hash (for batch key generation).
-    /// SPEC-R-001: This must always come from ClipState.hash.
+    /// Returns the current snapshot's stored clip hash for batch keys.
     pub fn clip_hash(&self) -> u64 {
         self.current_clip_state.hash
     }
