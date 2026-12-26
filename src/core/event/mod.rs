@@ -371,25 +371,28 @@ impl InteractionDomainId {
 // SPEC-HAL-176: Keyboard Authority Mode
 // ============================================================================
 
-/// SPEC-HAL-176: Keyboard authority mode.
+/// Stored keyboard-authority mode for one interaction domain (HAL-176, qualified by HAL-328).
 ///
-/// Determines how keyboard events are routed:
-/// - Navigation: keys resolve through binding registry for spatial/structural navigation
-/// - Capture: focused widget owns all keyboard input (except release_capture)
-///
-/// INV-176-MODE-1: Exactly one mode active per interaction domain at all times.
-/// INV-176-MODE-2: Mode transitions occur only via explicit action dispatch.
+/// INV-176-MODE-1: Exactly one mode is active per interaction domain.
+/// INV-176-MODE-2: Explicit mode transitions remain governed by action dispatch;
+/// existing lifecycle retirement follows HAL-328. Constructing a mode value does not
+/// perform a transition, acquire Capture or deliver lifecycle notifications.
+/// The construction-time `UiInteractionPolicy` separately qualifies keyboard delivery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyboardAuthorityMode {
-    /// Keyboard events route through binding registry.
-    /// hjkl/arrows for spatial nav, Tab for structural nav, Enter to activate/enter.
+    /// Navigation interpretation through the existing binding and structural-navigation owners.
+    /// `PointerDriven` still forbids focus-only UI keyboard delivery in this mode;
+    /// selecting Navigation does not override the application interaction policy.
     Navigation,
-    /// Focused widget owns all keyboard input.
-    /// Only release_capture (Escape) is handled by the engine.
+
+    /// Keyboard authority held by the captured widget under the existing HAL-328 input chain.
+    /// Escape releases Capture unconditionally. Tab, modifier-command fallback and native
+    /// reservations retain their framework/App priorities; ordinary text keeps its editing meaning.
     Capture,
 }
 
 impl Default for KeyboardAuthorityMode {
+    /// Returns `Navigation` without dispatching a transition or delivering focus/Capture lifecycle.
     fn default() -> Self {
         // System starts in Navigation mode.
         // INV-176-MODE-3: Default mode is Navigation.
@@ -397,13 +400,20 @@ impl Default for KeyboardAuthorityMode {
     }
 }
 
-/// Construction-time application policy, independent of keyboard authority mode.
+/// Construction-time application interaction policy from HAL-328, separate from keyboard mode.
+///
+/// The default is `NavigationAndCapture`. Policy qualifies UI keyboard delivery and
+/// navigation-only framework cues without replacing actual focus or Capture facts.
+/// This value is not a third authority mode, a skin choice or a runtime toggle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UiInteractionPolicy {
-    /// Existing keyboard navigation and explicit Capture behavior.
+    /// Default policy retaining keyboard navigation and explicit Capture through the existing input owners.
     #[default]
     NavigationAndCapture,
-    /// Pointer UI interaction; widget keyboard delivery requires actual Capture.
+
+    /// Pointer-driven UI policy: ordinary widget keyboard delivery requires actual Capture.
+    /// Explicit Screen/App commands, native reservations, Escape and captured editing/IME
+    /// retain their existing priorities. Navigation-only cues are suppressed without clearing semantic focus.
     PointerDriven,
 }
 
