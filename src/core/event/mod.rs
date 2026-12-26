@@ -3511,18 +3511,42 @@ pub enum RawButtonState {
     Released,
 }
 
-/// Key state for raw input events
+/// Down or Up observation carried by a raw keyboard event.
+///
+/// This tag does not maintain the pressed-key set, infer repetition or execute a binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyState {
+    /// Raw key-down observation.
     Down,
+
+    /// Raw key-up observation.
     Up,
 }
 
-/// Wheel delta for scroll events
+/// Horizontal and vertical wheel displacement before scroll fusion.
+///
+/// Line counts and logical pixel deltas stay distinct. The platform path supplies
+/// logical pixel values; scroll fusion applies its existing device-aware conversion
+/// only to line counts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WheelDelta {
-    Lines(f32, f32),
-    Pixels(f32, f32),
+    /// Wheel displacement expressed as horizontal and vertical line counts.
+    Lines(
+        /// Horizontal line-count component.
+        f32,
+
+        /// Vertical line-count component.
+        f32,
+    ),
+
+    /// Wheel displacement expressed as horizontal and vertical logical pixel deltas.
+    Pixels(
+        /// Horizontal logical pixel component.
+        f32,
+
+        /// Vertical logical pixel component.
+        f32,
+    ),
 }
 
 /// Unique identifier for registered shortcuts
@@ -3537,94 +3561,212 @@ pub enum ShortcutScope {
     WidgetTree(TreeWidgetId),
 }
 
-/// Native contact lifetime transported without desktop click interpretation.
+/// Native contact-lifetime observation transported without desktop click interpretation.
+///
+/// The input owner associates these observations with framework pointer and press
+/// identities; the phase value does not create that lineage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TouchPhase {
+    /// Start observation for a native contact lifetime.
     Started,
+
+    /// Motion observation within a native contact lifetime.
     Moved,
+
+    /// Normal end observation for a native contact lifetime.
     Ended,
+
+    /// Cancellation observation for a native contact lifetime.
     Cancelled,
 }
 
-/// Raw input event from platform layer (pre-fusion)
+/// Platform observations supplied to the existing fusion and UI-intake owners.
 ///
-/// SPEC-HAL-151: All variants carry window_id to identify the originating window.
-/// INV-151-WINDOW-ORIGIN: Every input event MUST carry its originating WindowId.
+/// Every variant retains its originating window identity (HAL-151,
+/// INV-151-WINDOW-ORIGIN). This record does not activate a window, select a domain,
+/// validate a lease or apply geometry. Scale-factor observations have their existing
+/// direct UI-intake path rather than being forwarded by non-relative fusion.
 #[derive(Debug, Clone)]
 pub enum RawInputEvent {
+    /// Native touch-contact observation before framework press qualification.
     Touch {
-        window_id:  WindowId,
-        time:       Instant,
+        /// Originating window supplied by the platform path.
+        window_id: WindowId,
+
+        /// Observation time supplied for this contact sample.
+        time: Instant,
+
+        /// Native contact identifier; this is not a framework PointerId or gesture session.
         contact_id: u64,
-        phase:      TouchPhase,
-        pos:        Point,
+
+        /// Reported phase of the native contact lifetime.
+        phase: TouchPhase,
+
+        /// Reported contact position in the window's logical coordinate space.
+        pos: Point,
     },
+
+    /// Relative-motion sample carrying its issuing lease and normalization epoch.
+    /// Fusion validates the supplied identities and delta before producing routed motion.
     RelativePointerMotion {
-        lease_id:            RelativePointerLeaseId,
+        /// Identity of the lease supplied by the native ingress gate.
+        lease_id: RelativePointerLeaseId,
+
+        /// Normalization-state epoch associated with the issuing lease.
         normalization_epoch: RelativePointerNormalizationEpoch,
-        window_id:           WindowId,
-        pointer_id:          PointerId,
-        time:                Instant,
-        delta:               (f32, f32),
+
+        /// Window bound to the supplied lease.
+        window_id: WindowId,
+
+        /// Pointer identity bound to the supplied lease.
+        pointer_id: PointerId,
+
+        /// Observation time supplied for this relative-motion sample.
+        time: Instant,
+
+        /// Supplied logical x/y displacement in the lease's normalization epoch.
+        /// The raw pair does not itself enforce finiteness or lease admission.
+        delta: (f32, f32),
     },
+
+    /// Raw absolute pointer-motion observation supplied to pointer fusion.
     PointerMoved {
+        /// Originating window supplied by the platform path.
         window_id: WindowId,
-        time:      Instant,
-        device:    PointerDevice,
-        position:  Point,
-        delta:     (f32, f32),
+
+        /// Observation time supplied for this motion sample.
+        time: Instant,
+
+        /// Supplied raw mouse or touchpad source classification.
+        device: PointerDevice,
+
+        /// Reported pointer position in window-logical coordinates.
+        position: Point,
+
+        /// Supplied horizontal and vertical logical motion deltas.
+        delta: (f32, f32),
     },
+
+    /// Raw button observation with its associated pointer position.
     PointerButton {
+        /// Originating window supplied by the platform path.
         window_id: WindowId,
-        time:      Instant,
-        device:    PointerDevice,
-        button:    PointerButton,
-        state:     RawButtonState,
-        position:  Point,
+
+        /// Observation time supplied for this button sample.
+        time: Instant,
+
+        /// Supplied raw mouse or touchpad source classification.
+        device: PointerDevice,
+
+        /// Framework button role reported by the platform mapping.
+        button: PointerButton,
+
+        /// Reported pressed or released state.
+        state: RawButtonState,
+
+        /// Reported pointer position in window-logical coordinates.
+        position: Point,
     },
+
+    /// Raw wheel observation supplied to the existing scroll-fusion owner.
     PointerWheel {
+        /// Originating window supplied by the platform path.
         window_id: WindowId,
-        time:      Instant,
-        device:    PointerDevice,
-        delta:     WheelDelta,
-        position:  Point,
+
+        /// Observation time supplied for this wheel sample.
+        time: Instant,
+
+        /// Source classification used by the existing device-aware line conversion.
+        device: PointerDevice,
+
+        /// Line-based or logical pixel displacement supplied for this sample.
+        delta: WheelDelta,
+
+        /// Reported pointer position in window-logical coordinates.
+        position: Point,
     },
+
+    /// Raw keyboard observation with explicit logical and physical identities.
     Key {
-        window_id:    WindowId,
-        time:         Instant,
-        key_code:     KeyCode,
-        physical_key: PhysicalKeyCode,
-        reservation:  Option<KeyboardKeyReservation>,
-        state:        KeyState,
-        repeat:       bool,
-        modifiers:    Modifiers,
-    },
-    TextInput {
+        /// Originating window supplied by the platform path.
         window_id: WindowId,
-        time:      Instant,
-        text:      String,
+
+        /// Observation time supplied for this key sample.
+        time: Instant,
+
+        /// Logical key identity supplied by the platform mapping.
+        key_code: KeyCode,
+
+        /// Explicit physical key identity; it is not inferred from the logical key.
+        physical_key: PhysicalKeyCode,
+
+        /// Optional observed-key reservation supplied by the existing input owner.
+        reservation: Option<KeyboardKeyReservation>,
+
+        /// Reported key-down or key-up state.
+        state: KeyState,
+
+        /// Repeat flag supplied for this key observation.
+        repeat: bool,
+
+        /// Keyboard modifier snapshot associated with the key observation.
         modifiers: Modifiers,
     },
+
+    /// Direct text-input observation supplied independently of key binding lookup.
+    TextInput {
+        /// Originating window supplied by the platform path.
+        window_id: WindowId,
+
+        /// Observation time supplied for this text input.
+        time: Instant,
+
+        /// Text supplied by the existing text-input owner.
+        text: String,
+
+        /// Keyboard modifier snapshot associated with the text input.
+        modifiers: Modifiers,
+    },
+
+    /// Window-focus observation supplied to the existing domain-lifecycle owner.
     FocusChanged {
+        /// Window identified by the focus observation.
         window_id: WindowId,
-        time:      Instant,
-        focused:   bool,
+
+        /// Observation time supplied for the focus change.
+        time: Instant,
+
+        /// Reported window-focus state; the raw flag does not activate a domain.
+        focused: bool,
     },
-    /// SPEC-HAL-044: Window resize event for constraint updates
+
+    /// Logical size observation supplied for UI constraint updates.
     Resize {
+        /// Window identified by the resize observation.
         window_id: WindowId,
-        width:     f32,
-        height:    f32,
+
+        /// Logical width supplied for UI constraints.
+        width: f32,
+
+        /// Logical height supplied for UI constraints.
+        height: f32,
     },
-    /// SPEC-HAL-266: Scale factor changed (DPR update from OS).
+
+    /// Platform scale-factor observation handled by the existing UI intake.
+    /// The App owner retains effective-density admission and composition (HAL-266).
     ScaleFactorChanged {
-        window_id:    WindowId,
+        /// Window identified by the scale-factor observation.
+        window_id: WindowId,
+
+        /// Reported platform scale-factor input; this record does not compose App UI Scale.
         scale_factor: f32,
     },
 }
 
 impl RawInputEvent {
-    /// SPEC-HAL-151: Get the window ID for this event.
+    /// Returns the window identity stored in any of the ten existing variants.
+    ///
+    /// This query performs no registry lookup, window activation or domain selection.
     pub fn window_id(&self) -> WindowId {
         match self {
             RawInputEvent::Touch { window_id, .. } => *window_id,
