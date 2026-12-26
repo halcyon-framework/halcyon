@@ -174,16 +174,11 @@ impl GradientVertex {
 // SPEC-HAL-163: Surface-Scoped Scene Data
 // ============================================================================
 
-/// SPEC-HAL-163: Per-surface scene data for surface-scoped rendering.
+/// CPU scene data built for one compositor surface (SPEC-HAL-163).
 ///
-/// Each surface has its own scene data, enforcing:
-/// - INV-SCENE-001: SceneGraphs are surface-scoped
-/// - INV-SCENE-002: No cross-surface scene or derived-resource dependency
-///
-/// # Invariants
-///
-/// - No GPU handles — all data is CPU-only
-/// - Surface-owned data never crosses into another surface's plan
+/// Build collects flattened primitives and path draws from that surface's
+/// own scene, with its batches and clear color. The renderer resolves GPU
+/// resources for the surface during Compile.
 #[derive(Debug, Clone)]
 pub struct SurfaceSceneData {
     pub(crate) bloom:                Option<crate::renderer::bloom::BloomOccurrence>,
@@ -208,17 +203,18 @@ pub struct SurfaceSceneData {
 }
 
 impl SurfaceSceneData {
-    /// Check if this surface has any rect batches.
+    /// Returns whether any batch has a pipeline key of `PipelineId::Rect`.
     pub fn has_rect_batches(&self) -> bool {
         self.batches.iter().any(|b| b.key.pipeline == PipelineId::Rect)
     }
 
-    /// Check if this surface has any path draws.
+    /// Returns whether the surface's path draw list contains any records.
     pub fn has_paths(&self) -> bool {
         !self.path_draws.is_empty()
     }
 
-    /// Check if this surface has any content (non-empty).
+    /// Returns whether flattened primitives or path draws are present.
+    /// A valid clear-only surface returns `false`.
     pub fn has_content(&self) -> bool {
         !self.primitives.is_empty() || !self.path_draws.is_empty()
     }
@@ -228,42 +224,18 @@ impl SurfaceSceneData {
 // DrawPlan — Build Phase Output
 // ============================================================================
 
-/// SPEC-HAL-084: Build phase output containing all CPU-only data for rendering.
-/// SPEC-HAL-163: Extended for surface-scoped scene partitioning.
+/// The CPU draw plan produced during Build (SPEC-HAL-084).
 ///
-/// This is the sole input to the Compile phase. It contains:
-/// - Per-surface scene data (primitives, batches, paths, clear_color)
-/// - Compositor surface stack for surface ordering
+/// Stores scene data by `SurfaceId` and always carries a
+/// `SurfaceStackSnapshot<P>` for compositor surface ordering. The type
+/// parameter `P` carries the compositor contract (SPEC-HAL-081A and
+/// SPEC-HAL-081B). Production builds use `MultiSurfaceContract`, including
+/// for a single target.
 ///
-/// # SPEC-HAL-163: Surface-Scoped Scenes
-///
-/// Each surface has its own `SurfaceSceneData` containing:
-/// - Primitives from that surface's SceneGraph
-/// - Batches for that surface only
-/// - Clear color for that surface
-///
-/// This enforces:
-/// - INV-SCENE-001: SceneGraphs are surface-scoped
-/// - INV-SCENE-002: No cross-surface background/text dependency
-/// - INV-SCENE-004: Renderer never sees a mixed scene
-///
-/// # Invariants
-///
-/// - No GPU handles (wgpu::Buffer, wgpu::Texture, etc.)
-/// - All data is CPU-only and can be freely cloned/moved
-/// - Can be constructed without initializing GPU
-/// - SceneGraph/SceneCache consumption happens upstream to produce this
-///
-/// # Text Rendering
-///
-/// Text quads are NOT stored here. Text info is in `primitives` as
-/// `PrimitiveData::Text`. The renderer builds TextQuads during Compile
-/// phase using the glyph atlas (which requires GPU).
-///
-/// # Contract Parameterization (SPEC-HAL-081A)
-///
-/// The `P` type parameter encodes the compositor contract at the type level.
-/// Production code uses `DrawPlan<MultiSurfaceContract>` via `build_multi()`.
+/// Text stays as descriptors in the flattened primitives. Renderer Compile
+/// owns glyph rasterization, atlas admission and final text vertices
+/// (SPEC-HAL-360). Execute consumes the compiled plan. The queries here
+/// describe the CPU input to that process.
 #[derive(Debug, Clone)]
 pub struct DrawPlan<P: Contract = BaseContract> {
     // ========================================================================
@@ -295,22 +267,24 @@ pub struct DrawPlan<P: Contract = BaseContract> {
 }
 
 impl<P: Contract> DrawPlan<P> {
-    /// Get scene data for a specific surface.
+    /// Borrows the scene data stored for this exact surface ID, or returns
+    /// `None` if the plan has no entry for it.
     pub fn surface_scene(&self, id: SurfaceId) -> Option<&SurfaceSceneData> {
         self.surface_data.get(&id)
     }
 
-    /// Check if any surface has rect batches.
+    /// Returns whether any stored surface has a `PipelineId::Rect` batch.
     pub fn has_rect_batches(&self) -> bool {
         self.surface_data.values().any(|s| s.has_rect_batches())
     }
 
-    /// Check if any surface has path draws.
+    /// Returns whether any stored surface has path draw records.
     pub fn has_paths(&self) -> bool {
         self.surface_data.values().any(|s| s.has_paths())
     }
 
-    /// INV-SCENE-005: Check if a surface is empty (valid state).
+    /// Returns `true` for a missing surface or a stored scene with no
+    /// flattened primitives or path draws.
     pub fn is_surface_empty(&self, id: SurfaceId) -> bool {
         self.surface_data.get(&id).map_or(true, |s| !s.has_content())
     }
