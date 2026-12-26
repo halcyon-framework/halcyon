@@ -1,8 +1,9 @@
-//! SPEC-R-004: GPU Path Rendering Pipeline — Stage 6
+//! GPU path pipeline resources, CPU draw data, and shader input layouts (SPEC-R-004).
 //!
-//! Stage 6 adds: Tessellated path upload and draw encoding.
-//! prepare_frame() now accepts PathBatch and uploads to GPU.
-//! encode_draws() now emits real wgpu draw calls.
+//! Borrowed vertex, index, and instance slices supply tessellated path data for
+//! upload. The path renderer uses separate draw commands to select ranges and
+//! instances. The shader follows SPEC-HAL-024 for coordinates and SPEC-HAL-085A
+//! for bindings and fragment output.
 
 use crate::{
     core::paint::PathGradient,
@@ -10,14 +11,10 @@ use crate::{
 };
 use bytemuck::{Pod, Zeroable};
 
-// ============================================================================
-// Constants
-// ============================================================================
-
-/// Instance data flag: fill mode
+/// Classification of a resolved fill mesh in [`PathInstance::stroke_flag`].
 pub const STROKE_FILL_FLAG_FILL: u32 = 0;
 
-/// Instance data flag: stroke mode
+/// Classification of a resolved stroke mesh in [`PathInstance::stroke_flag`].
 pub const STROKE_FILL_FLAG_STROKE: u32 = 1;
 
 /// Minimum vertex buffer capacity
@@ -29,50 +26,61 @@ const MIN_INDEX_CAPACITY: u32 = 128;
 /// Minimum instance buffer capacity
 const MIN_INSTANCE_CAPACITY: u32 = 16;
 
-// ============================================================================
-// Path Batch (CPU-side data container)
-// ============================================================================
-
-/// Temporary container for CPU-side tessellated path data.
+/// Borrowed CPU arrays for uploading tessellated path geometry and instances.
 ///
-/// This is a simple data holder with no logic. Will be replaced by
-/// Scene Batcher integration in R-010.
+/// The lifetime covers the three input slices. The path renderer uses
+/// [`PathDrawCommand`] values separately during encoding.
 pub struct PathBatch<'a> {
-    pub vertices:  &'a [PathVertex],
-    pub indices:   &'a [u32],
+    /// Tessellated vertices supplied for upload.
+    pub vertices: &'a [PathVertex],
+
+    /// Index elements that address the vertex slice.
+    pub indices: &'a [u32],
+
+    /// Per-instance input values selected by the path renderer's draw commands.
     pub instances: &'a [PathInstance],
 }
 
-/// Per-path draw command for correct instanced rendering.
+/// An index range and a single instance selection for a path draw.
 ///
-/// Each path has its own geometry (vertices/indices) and instance data.
-/// We need separate draw calls per path to avoid hover bleed bug where
-/// all paths would be drawn with all instance colors.
+/// The path renderer encodes each included command with base vertex zero
+/// and an instance range of length one.
 #[derive(Debug, Clone, Copy)]
 pub struct PathDrawCommand {
-    /// Start index in the index buffer
+    /// First element of the draw's range in the index buffer.
     pub start_index: u32,
-    /// Number of indices for this path
+
+    /// Number of index elements in the range.
     pub index_count: u32,
-    /// Instance ID (index into instance buffer)
+
+    /// Index of the instance to use for this draw.
     pub instance_id: u32,
 }
 
-/// Owned container for tessellated path data.
+/// Owned CPU arrays and draw commands for tessellated paths.
 ///
-/// This is the owned variant of `PathBatch<'a>` that stores data in vectors.
-/// Use `as_batch()` to get a borrowing `PathBatch<'_>` for `prepare_frame`.
+/// The default starts with four empty vectors. Use [`Self::as_batch`] to
+/// borrow the upload arrays.
 #[derive(Debug, Default)]
 pub struct PathBatchOwned {
-    pub vertices:      Vec<PathVertex>,
-    pub indices:       Vec<u32>,
-    pub instances:     Vec<PathInstance>,
-    /// Per-path draw commands for correct rendering (one draw call per path)
+    /// Tessellated vertices for the batch.
+    pub vertices: Vec<PathVertex>,
+
+    /// Index elements that address the batch's vertices.
+    pub indices: Vec<u32>,
+
+    /// Per-instance input values referenced by draw commands.
+    pub instances: Vec<PathInstance>,
+
+    /// Per-path ranges and instance selections in encoding order.
     pub draw_commands: Vec<PathDrawCommand>,
 }
 
 impl PathBatchOwned {
-    /// Returns a borrowing view into the owned buffers.
+    /// Borrows the vertex, index, and instance vectors as slices for upload.
+    ///
+    /// The view borrows the existing arrays directly. The draw commands stay
+    /// in this batch for separate use during encoding.
     pub fn as_batch(&self) -> PathBatch<'_> {
         PathBatch {
             vertices:  &self.vertices,
@@ -81,7 +89,7 @@ impl PathBatchOwned {
         }
     }
 
-    /// Clears all vectors without shrinking capacity.
+    /// Clears the three upload vectors and the draw commands, retaining their capacities.
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.indices.clear();
@@ -89,12 +97,13 @@ impl PathBatchOwned {
         self.draw_commands.clear();
     }
 
-    /// Returns `true` only if all buffers are empty.
+    /// Returns `true` when all three upload vectors are empty, regardless of
+    /// the draw commands.
     pub fn is_empty(&self) -> bool {
         self.vertices.is_empty() && self.indices.is_empty() && self.instances.is_empty()
     }
 
-    /// Returns `(vertices_len, indices_len, instances_len)`.
+    /// Returns the vertex, index-element, and instance counts, in that order.
     pub fn len(&self) -> (usize, usize, usize) {
         (self.vertices.len(), self.indices.len(), self.instances.len())
     }
@@ -146,26 +155,22 @@ impl PathGradientUniform {
     }
 }
 
-// ============================================================================
-// GPU Vertex Format
-// ============================================================================
-
-/// GPU vertex format for path rendering.
+/// GPU vertex input for tessellated path geometry.
 ///
-/// Each vertex contains only a 2D position. All other attributes
-/// (color, transform, clip) are per-instance.
+/// The shader applies the [`PathInstance`] affine transform before converting
+/// the position to NDC.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct PathVertex {
+    /// Unscrolled `[x, y]` in authored logical coordinates (SPEC-PM-004).
     pub position: [f32; 2],
 }
 
 impl PathVertex {
-    /// Vertex buffer layout for PathVertex (buffer slot 0).
+    /// Returns the per-vertex layout for buffer slot 0.
     ///
-    /// - array_stride: sizeof(PathVertex) = 8 bytes
-    /// - step_mode: Vertex
-    /// - attribute 0: float32x2 (position)
+    /// The stride is 8 bytes, with a `Float32x2` position at byte offset 0
+    /// and shader location 0.
     pub fn vertex_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<PathVertex>() as wgpu::BufferAddress,
@@ -179,41 +184,37 @@ impl PathVertex {
     }
 }
 
-// ============================================================================
-// GPU Instance Format
-// ============================================================================
-
-/// GPU instance format for path rendering.
-///
-/// Each instance carries:
-/// - color: RGBA color
-/// - transform: 3x2 affine matrix (m00 m01 m02 m10 m11 m12)
-/// - clip_id: Index into clip buffer (0 = no clip)
-/// - stroke_flag: 0 = fill, 1 = stroke
+/// Per-instance GPU input for a resolved fill or stroke mesh.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct PathInstance {
-    /// RGBA color
-    pub color:       [f32; 4],
-    /// 3x2 affine matrix stored as [m00, m01, m02, m10, m11, m12]
-    pub transform:   [f32; 6],
-    /// Clip buffer index (0 = no clip)
-    pub clip_id:     u32,
-    /// Fill/stroke flag: 0 = fill, 1 = stroke
+    /// Straight linear RGBA for solid paths. The fragment shader premultiplies
+    /// RGB by alpha for solid output.
+    pub color: [f32; 4],
+
+    /// Row-major affine coefficients `[m00, m01, m02, m10, m11, m12]`.
+    ///
+    /// Before conversion to NDC, the shader computes `x' = m00*x + m01*y + m02`
+    /// and `y' = m10*x + m11*y + m12` in logical coordinates.
+    pub transform: [f32; 6],
+
+    /// Index into the prepared clip buffer. Entry `0` selects the full target
+    /// and uses the same bound clip buffer as the other entries.
+    pub clip_id: u32,
+
+    /// Geometry classification using [`STROKE_FILL_FLAG_FILL`] (`0`) or
+    /// [`STROKE_FILL_FLAG_STROKE`] (`1`).
     pub stroke_flag: u32,
 }
 
 impl PathInstance {
-    /// Instance buffer layout for PathInstance (buffer slot 1).
+    /// Returns the per-instance layout for buffer slot 1 with a 48-byte stride.
     ///
-    /// - array_stride: sizeof(PathInstance) = 48 bytes
-    /// - step_mode: Instance
-    /// - attributes:
-    ///   - location 1: float32x4 (color)
-    ///   - location 2: float32x4 (transform m00 m01 m02 m10)
-    ///   - location 3: float32x2 (transform m11 m12)
-    ///   - location 4: uint32 (clip_id)
-    ///   - location 5: uint32 (stroke_flag)
+    /// - Location 1 uses `Float32x4` at byte 0 for color.
+    /// - Location 2 uses `Float32x4` at byte 16 for `m00`, `m01`, `m02`, and `m10`.
+    /// - Location 3 uses `Float32x2` at byte 32 for `m11` and `m12`.
+    /// - Location 4 uses `Uint32` at byte 40 for the clip index.
+    /// - Location 5 uses `Uint32` at byte 44 for the stroke flag.
     pub fn instance_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<PathInstance>() as wgpu::BufferAddress,
@@ -254,18 +255,14 @@ impl PathInstance {
     }
 }
 
-// ============================================================================
-// Bind Group Layouts
-// ============================================================================
-
-/// Bind group layouts for path pipeline.
-///
-/// Stage 3: Only layout definitions - no actual bind groups created.
+/// Layout handles for the bind groups used by the path shader.
 pub struct PathBindGroupLayouts {
-    /// Layout for global uniforms (viewport, time, etc.)
+    /// Group 0 uses uniform binding 0 for globals with a dynamic offset.
     pub globals: wgpu::BindGroupLayout,
-    /// Layout for target clips and per-draw paint.
-    pub clips:   wgpu::BindGroupLayout,
+
+    /// Group 1 uses clip storage at binding 0 and a path-paint uniform at
+    /// binding 1. Both bindings take dynamic offsets.
+    pub clips: wgpu::BindGroupLayout,
 }
 
 // ============================================================================
