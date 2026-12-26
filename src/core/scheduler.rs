@@ -1,47 +1,47 @@
-// ============================================================================
-// SPEC-HAL-046: Unified High-Frequency Scheduler (UHFS)
-// ============================================================================
-//
-// Fixed-step accumulator scheduler for high-frequency jobs (animations, charts).
-// Runs inside the UI thread, independent of GPU frame rate.
-//
-// Key principles:
-// - Fixed time step (default 120Hz) for deterministic simulation
-// - Virtual time advances by exactly fixed_dt per step
-// - Accumulator-based catchup with max_catchup_steps cap
-// - No blocking, no allocation in hot path
+// SPEC-HAL-046: Fixed-step scheduler driven by supplied frame timestamps.
 
 use crate::core::app::{FrameReason, FrameTime};
 use web_time::Instant;
 
-// ============================================================================
-// Types
-// ============================================================================
-
-/// Monotonic virtual time in seconds.
-/// Advanced only by the scheduler with fixed steps.
+/// A copyable virtual-time value.
+///
+/// The scheduler advances its stored value by the fixed duration of each
+/// executed step.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct VirtualTime(pub f64);
+pub struct VirtualTime(
+    /// Virtual time in seconds.
+    pub f64,
+);
 
-/// Unique identifier for a scheduler job.
+/// Identifier assigned to a job by its scheduler instance.
 pub type SchedulerJobId = u64;
 
-/// Signals and counters from the scheduler.
-/// Updated each frame, read-only for jobs.
+/// Counters and fixed-step settings exposed to jobs.
+///
+/// Each executed step updates the step count before jobs receive these
+/// signals through [`HFContext`].
 #[derive(Debug, Clone, Copy)]
 pub struct SchedulerSignals {
-    /// Number of steps dropped due to overload (accumulator exceeded max_catchup_steps)
+    /// Sum of the pending steps above the per-run cap.
+    ///
+    /// The corresponding time stays in the accumulator, so later calls can
+    /// count some of the same excess again.
     pub dropped_steps: u64,
+
     /// Total steps executed since scheduler creation
-    pub total_steps:   u64,
+    pub total_steps: u64,
+
     /// Configured scheduler frequency in Hz
-    pub sched_hz:      f32,
+    pub sched_hz: f32,
+
     /// Fixed time step in seconds
-    pub fixed_dt:      f32,
+    pub fixed_dt: f32,
 }
 
-/// Minimal event bus for scheduler events.
-/// Placeholder for future chart/animation subsystems.
+/// An insertion-ordered buffer for scheduler events.
+///
+/// Jobs can add events through [`HFContext`]. The buffer can grow as
+/// events are pushed and retains them across steps and runs until drained.
 #[derive(Debug, Default)]
 pub struct EventBus {
     events: Vec<SchedulerEvent>,
@@ -58,51 +58,67 @@ impl EventBus {
         self.events.push(event);
     }
 
-    /// Drain all events from the bus.
+    /// Removes all buffered events and yields them in insertion order.
+    ///
+    /// The returned iterator borrows the bus. Dropping it discards any
+    /// removed events that have yet to be yielded.
     pub fn drain(&mut self) -> impl Iterator<Item = SchedulerEvent> + '_ {
         self.events.drain(..)
     }
 
-    /// Check if the bus has any events.
+    /// Returns `true` when the buffer contains no events.
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
     }
 }
 
-/// Scheduler event type.
-/// Placeholder enum - will be extended by chart/animation subsystems.
+/// An event value carried by the scheduler's [`EventBus`].
 #[derive(Debug, Clone)]
 pub enum SchedulerEvent {
     /// Custom event with a static string identifier (for testing/debugging)
-    Custom(&'static str),
+    Custom(
+        /// Static string identifier carried by the event.
+        &'static str,
+    ),
 }
 
 /// Context passed to high-frequency jobs each fixed step.
 pub struct HFContext<'a> {
     /// Fixed time step in seconds (always the same value)
-    pub dt:            f32,
+    pub dt: f32,
+
     /// Current virtual time in seconds
-    pub virtual_time:  f64,
+    pub virtual_time: f64,
+
     /// Event bus for emitting events
-    pub events:        &'a mut EventBus,
+    pub events: &'a mut EventBus,
+
     /// Scheduler signals (counters, config)
-    pub signals:       &'a SchedulerSignals,
+    pub signals: &'a SchedulerSignals,
+
     /// Actual frame dt from ticker (informational only)
     pub frame_tick_dt: f32,
+
     /// Why this frame was triggered
-    pub frame_reason:  FrameReason,
+    pub frame_reason: FrameReason,
+
     /// UI frame counter
-    pub frame_index:   u64,
+    pub frame_index: u64,
+
     /// ID of the job being run
-    pub job_id:        SchedulerJobId,
+    pub job_id: SchedulerJobId,
 }
 
-/// Configuration for the high-frequency scheduler.
+/// Fixed-step frequency and per-run catch-up limit.
 #[derive(Debug, Clone, Copy)]
 pub struct HighFreqSchedulerConfig {
     /// Target frequency in Hz (default 120.0)
-    pub sched_hz:          f32,
-    /// Maximum steps to run per frame before dropping (default 4)
+    pub sched_hz: f32,
+
+    /// Maximum fixed steps executed per call to [`HighFreqScheduler::run`].
+    ///
+    /// Excess pending steps contribute to [`SchedulerSignals::dropped_steps`]
+    /// with their time still in the accumulator.
     pub max_catchup_steps: u32,
 }
 
@@ -122,25 +138,16 @@ impl Default for HighFreqSchedulerConfig {
     }
 }
 
-// ============================================================================
-// Internal Types
-// ============================================================================
-
-/// Internal representation of a high-frequency job.
 struct HighFreqJob {
     id:       SchedulerJobId,
     active:   bool,
     callback: Box<dyn FnMut(&mut HFContext<'_>)>,
 }
 
-// ============================================================================
-// HighFreqScheduler
-// ============================================================================
-
-/// SPEC-HAL-046: Unified High-Frequency Scheduler.
+/// A fixed-step scheduler advanced by calls to [`Self::run`].
 ///
-/// Fixed-step accumulator scheduler running at a configurable frequency.
-/// Jobs receive a context with fixed dt and virtual time.
+/// Jobs receive the fixed step duration, virtual time, and access to the
+/// scheduler's event buffer.
 pub struct HighFreqScheduler {
     config:       HighFreqSchedulerConfig,
     fixed_dt:     f32,
@@ -154,7 +161,10 @@ pub struct HighFreqScheduler {
 }
 
 impl HighFreqScheduler {
-    /// Create a new scheduler with the given configuration.
+    /// Creates an empty scheduler with the supplied configuration.
+    ///
+    /// Computes the step duration directly as `1.0 / config.sched_hz`.
+    /// Virtual time and counters start at zero.
     pub fn new(config: HighFreqSchedulerConfig) -> Self {
         let fixed_dt = 1.0 / config.sched_hz;
         Self {
@@ -180,10 +190,10 @@ impl HighFreqScheduler {
         Self::new(HighFreqSchedulerConfig::default_120hz())
     }
 
-    /// Register a high-frequency job.
+    /// Appends a job and returns its assigned ID.
     ///
-    /// The job will be called once per fixed step with an HFContext.
-    /// Returns a job ID that can be used to remove the job later.
+    /// Active jobs are called in registration order once per executed step.
+    /// Use the ID with [`Self::remove`] to remove the job.
     pub fn register_hfj<F>(&mut self, f: F) -> SchedulerJobId
     where
         F: FnMut(&mut HFContext<'_>) + 'static,
@@ -198,7 +208,11 @@ impl HighFreqScheduler {
         id
     }
 
-    /// Remove a job by ID.
+    /// Removes jobs matching the supplied ID.
+    ///
+    /// If the job list is empty afterward, clears the last timestamp and
+    /// accumulator. Keeps virtual time, counters, buffered events, and the
+    /// next job ID.
     pub fn remove(&mut self, id: SchedulerJobId) {
         self.jobs.retain(|j| j.id != id);
         if self.jobs.is_empty() {
@@ -232,13 +246,21 @@ impl HighFreqScheduler {
         &mut self.event_bus
     }
 
-    /// SPEC-HAL-046: Run the scheduler for this frame.
+    /// Runs the fixed steps due at the supplied frame timestamp, up to the cap.
     ///
-    /// Computes how many fixed steps to run based on elapsed time,
-    /// caps to max_catchup_steps, and calls all active jobs for each step.
+    /// With no jobs, clears the last timestamp and accumulator. The first
+    /// call with jobs after initialization or reset records the timestamp
+    /// and runs zero steps. Subsequent calls accumulate the nonnegative
+    /// timestamp difference, capped at `0.25` seconds per call.
+    /// `frame_time.dt` is passed to jobs for information.
     ///
-    /// # Arguments
-    /// - `frame_time`: The current frame timing from EngineTicker
+    /// The scheduler counts whole pending steps from the accumulator.
+    /// Steps above the cap contribute to [`SchedulerSignals::dropped_steps`].
+    /// Each executed step consumes one fixed duration, leaving any excess
+    /// accumulated so a later call can count it again.
+    ///
+    /// Each step updates virtual time and `total_steps` before invoking
+    /// active jobs in registration order.
     pub fn run(&mut self, frame_time: &FrameTime) {
         if self.jobs.is_empty() {
             self.last_tick = None;
@@ -246,43 +268,36 @@ impl HighFreqScheduler {
             return;
         }
 
-        // First frame: initialize last_tick and return
+        // Establish the timestamp baseline when jobs first become available.
         let Some(last_tick) = self.last_tick else {
             self.last_tick = Some(frame_time.now);
             return;
         };
 
-        // Compute real frame dt
+        // Limit the contribution of one elapsed interval to the accumulator.
         let frame_dt_sec = frame_time.now.saturating_duration_since(last_tick).as_secs_f32();
-
-        // Clamp to avoid insane accumulators after long stalls (e.g., debugger pause)
         let frame_dt_clamped = frame_dt_sec.min(0.25);
-
-        // Update last_tick
         self.last_tick = Some(frame_time.now);
-
-        // Accumulate time
         self.accumulator += frame_dt_clamped;
 
-        // Compute steps to run
+        // Count whole pending steps before applying the execution cap.
         let mut steps = (self.accumulator / self.fixed_dt).floor() as u32;
         if steps == 0 {
             return;
         }
 
-        // Cap steps and track dropped
+        // Count the excess and retain its accumulated time.
         if steps > self.config.max_catchup_steps {
             self.signals.dropped_steps += (steps - self.config.max_catchup_steps) as u64;
             steps = self.config.max_catchup_steps;
         }
 
-        // Run fixed steps
+        // Advance step time and counters before handing the context to jobs.
         for _ in 0..steps {
             self.accumulator -= self.fixed_dt;
             self.virtual_time.0 += self.fixed_dt as f64;
             self.signals.total_steps += 1;
 
-            // Run all active jobs
             for job in &mut self.jobs {
                 if job.active {
                     let mut cx = HFContext {
