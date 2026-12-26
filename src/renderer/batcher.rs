@@ -644,27 +644,47 @@ pub enum PrimitiveData {
     },
 }
 
-/// SPEC-R-012-v2: Gradient parameters for per-batch uniform binding.
-/// Gradients with identical params batch together.
+/// CPU parameters for a rectangular gradient and its batch grouping hash.
+///
+/// The batcher projects the rectangle by scroll and paint translation before
+/// copying the normalized gradient points and converting the stops.
 #[derive(Debug, Clone)]
 pub struct GradientParamsData {
-    pub rect_origin:   (f32, f32),
-    pub rect_size:     (f32, f32),
-    pub p0:            (f32, f32),
-    pub p1:            (f32, f32),
+    /// Top-left of the projected rectangle in logical coordinates.
+    pub rect_origin: (f32, f32),
+
+    /// Rectangle width and height in logical units.
+    pub rect_size: (f32, f32),
+
+    /// Normalized linear start point or radial center.
+    pub p0: (f32, f32),
+
+    /// Normalized linear end point or radial edge point.
+    pub p1: (f32, f32),
+
+    /// Stored corner radius in logical units.
     pub corner_radius: f32,
-    pub kind:          u32,
-    pub stops:         Vec<GradientStopData>,
+
+    /// Stored kind code. The batcher uses `0` for linear and `1` for radial.
+    pub kind: u32,
+
+    /// Gradient stops in their stored order.
+    pub stops: Vec<GradientStopData>,
 }
 
+/// A gradient stop with a normalized position and premultiplied linear color.
 #[derive(Debug, Clone, Copy)]
 pub struct GradientStopData {
-    /// Linear premultiplied RGBA
-    pub color:  [f32; 4],
+    /// Linear premultiplied RGBA for interpolation.
+    pub color: [f32; 4],
+
+    /// Stored normalized position, conventionally in `0..=1`.
     pub offset: f32,
 }
 
 impl From<&crate::core::paint::ColorStop> for GradientStopData {
+    /// Copies the offset and converts straight linear RGBA to
+    /// `[r * a, g * a, b * a, a]`.
     fn from(stop: &crate::core::paint::ColorStop) -> Self {
         let a = stop.color.a;
         Self {
@@ -675,6 +695,8 @@ impl From<&crate::core::paint::ColorStop> for GradientStopData {
 }
 
 impl GradientParamsData {
+    /// Hashes [`Self::batch_hash`] followed by `clip_hash` in a fresh
+    /// `DefaultHasher`.
     pub fn batch_hash_with_clip(&self, clip_hash: u64) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -683,9 +705,15 @@ impl GradientParamsData {
         hasher.finish()
     }
 
+    /// Computes the grouping hash from the stored gradient parameters.
+    ///
+    /// Hashes the exact bits of the origin, size, two points, and corner radius
+    /// in that order, then the kind and stop count. Each stop contributes the
+    /// exact bits of its offset followed by its RGBA channels, in stored order.
     pub fn batch_hash(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
+
         self.rect_origin.0.to_bits().hash(&mut hasher);
         self.rect_origin.1.to_bits().hash(&mut hasher);
         self.rect_size.0.to_bits().hash(&mut hasher);
@@ -696,6 +724,7 @@ impl GradientParamsData {
         self.p1.1.to_bits().hash(&mut hasher);
         self.corner_radius.to_bits().hash(&mut hasher);
         self.kind.hash(&mut hasher);
+
         self.stops.len().hash(&mut hasher);
         for stop in &self.stops {
             stop.offset.to_bits().hash(&mut hasher);
@@ -704,28 +733,47 @@ impl GradientParamsData {
             stop.color[2].to_bits().hash(&mut hasher);
             stop.color[3].to_bits().hash(&mut hasher);
         }
+
         hasher.finish()
     }
 }
 
-/// SPEC-R-013-v2: Shadow parameters for per-batch uniform binding.
-/// Shadows with identical params batch together.
+/// Geometry parameters carried by the batcher's analytical shadow draws.
+///
+/// These stored values supply the shadow's batch grouping hash.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShadowParamsData {
-    pub shape_center:    (f32, f32),
+    /// Projected logical center of the source shape.
+    pub shape_center: (f32, f32),
+
+    /// Half the source shape's width and height in logical units.
     pub shape_half_size: (f32, f32),
-    pub shape_radius:    f32,
-    pub sigma:           f32,
-    pub mode:            u32,
-    pub spread:          f32,
+
+    /// Corner radius of the source shape in logical units.
+    pub shape_radius: f32,
+
+    /// Gaussian standard deviation in logical units.
+    /// Batcher-produced values use `blur_radius.max(0.5)`.
+    pub sigma: f32,
+
+    /// Stored mode code. The batcher uses `0` for drop, `1` for inner, and
+    /// `2` for ring shadows.
+    pub mode: u32,
+
+    /// Stored shadow spread in logical units.
+    pub spread: f32,
 }
 
 impl ShadowParamsData {
-    /// Compute a hash for batch key grouping.
-    /// Shadows with identical params can batch together.
+    /// Computes the grouping hash from the stored shadow parameters.
+    ///
+    /// Hashes the exact bits of the center, half size, radius, and sigma,
+    /// followed by the mode code and the exact spread bits. Color and offset
+    /// are carried separately by the shadow primitive.
     pub fn batch_hash(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
+
         self.shape_center.0.to_bits().hash(&mut hasher);
         self.shape_center.1.to_bits().hash(&mut hasher);
         self.shape_half_size.0.to_bits().hash(&mut hasher);
@@ -734,6 +782,7 @@ impl ShadowParamsData {
         self.sigma.to_bits().hash(&mut hasher);
         self.mode.hash(&mut hasher);
         self.spread.to_bits().hash(&mut hasher);
+
         hasher.finish()
     }
 }
