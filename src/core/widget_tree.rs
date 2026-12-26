@@ -5187,48 +5187,49 @@ impl WidgetTree {
         self.input_projections.get(&container_id)
     }
 
-    /// SPEC-HAL-131C: Hit-test with projection awareness.
+    /// Hit-test installed input projections after ordinary routing (HAL-131C).
     ///
-    /// For virtualizing containers, this returns a ProjectedHitResult that includes
-    /// the logical item identity (stable across realization cycles).
+    /// Uses the same absolute logical coordinates as [`Self::hit_test`].
+    /// Resolves the winning widget's node and searches its installed projection
+    /// and those of its ancestors. At each projection, subtracts the node's
+    /// stored paint origin and adds the projection's scroll offset before
+    /// checking entries in reverse order.
     ///
-    /// INV-INPUT-PROJECTION-1: Queries projection snapshot, never realized tree.
-    /// INV-INPUT-PROJECTION-2: Does not mutate projection or trigger realization.
-    /// INV-INPUT-IDENTITY-1: Returns logical identity, stable across realization churn.
+    /// Returns the matching entry's logical ID, index and optional realized
+    /// widget ID, with item-local coordinates and content bounds. The container
+    /// ID comes from the projection if present, or from the ordinary hit's widget ID.
+    /// Returns `None` if routing finds no hit, the node cannot be resolved or
+    /// no installed entry matches.
     ///
-    /// Returns None if no hit, or a ProjectedHitResult with logical identity.
+    /// # Panics
+    ///
+    /// Panics in all builds if a published control-subtree order or main-affordance
+    /// declaration fails the current membership checks.
     pub fn hit_test_projected(&self, x: f32, y: f32) -> Option<ProjectedHitResult> {
         self.hit_test_projected_in_root(x, y, None)
     }
 
     pub(crate) fn hit_test_projected_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<ProjectedHitResult> {
-        // First, do a normal hit-test to find the container
+        // Anchor the projection lookup at the ordinary routing winner.
         let hit = self.hit_test_for_routing_in_root(x, y, root)?.0;
-
-        // Find the node for this widget
         let node_id = self.find_node_by_widget_id(hit.widget_id)?;
 
-        // Check if this node has an input projection, or any ancestor does
         let mut current_id = Some(node_id);
+
         while let Some(check_id) = current_id {
             if let Some(projection) = self.input_projections.get(&check_id) {
-                // Found a projection - hit-test within it
                 let node = self.node(check_id)?;
                 let viewport_bounds = node.absolute_paint_rect;
 
-                // Compute viewport-local coordinates.
-                // Note: absolute_paint_rect does NOT include scroll offset.
+                // Map the pointer from the stored paint origin into projection content space.
                 let local_x = x - viewport_bounds.x;
                 let local_y = y - viewport_bounds.y;
-
-                // Transform to content coordinates by adding scroll offset.
                 let content_x = local_x + projection.scroll_offset.0;
                 let content_y = local_y + projection.scroll_offset.1;
 
-                // Search entries in reverse order (front-to-back in paint order)
+                // Later entries take precedence within an installed projection.
                 for entry in projection.entries().iter().rev() {
                     if entry.content_bounds.contains_point(content_x, content_y) {
-                        // Compute local pos within the item
                         let item_local_x = content_x - entry.content_bounds.x;
                         let item_local_y = content_y - entry.content_bounds.y;
 
@@ -5244,37 +5245,25 @@ impl WidgetTree {
                 }
             }
 
-            // Move up to parent
+            // A missed projection can still have a matching ancestor.
             current_id = self.node(check_id).and_then(|n| n.parent);
         }
 
-        // No projection found - return None (use standard hit_test instead)
         None
     }
 
-    // ========================================================================
-    // SPEC-HAL-009: Hit-Testing
-    // SPEC-HAL-088 Stage 3: Hit-testing uses viewport (accounts for ancestor clipping)
-    // SPEC-HAL-032: Grid-accelerated hit-testing
-    // ========================================================================
-
-    /// Hit-test a point against the widget tree.
+    /// Return the routed widget hit at absolute logical coordinates in the host's basis.
     ///
-    /// # Arguments
-    /// - `x`, `y`: **Absolute logical coordinates** (not physical, not relative).
-    ///   Caller must have already divided physical coordinates by `scale_factor`.
+    /// The caller supplies `x` and `y` after any required scale conversion.
+    /// Routing checks anchored-popover priority, overlay regions and then the
+    /// regular tree. Regular hits use scroll-adjusted regions and inherited clips.
+    /// Returns the winning widget's identity and local coordinates, or `None`
+    /// if the point yields no hit.
     ///
-    /// # Returns
-    /// The deepest widget that contains the point, along with local coordinates.
+    /// # Panics
     ///
-    /// # Traversal
-    /// SPEC-HAL-086 Stage 8: First checks overlay hit regions (scrollbars).
-    /// Then walks widgets in paint order / z-order (highest z first for top-most).
-    ///
-    /// # SPEC-HAL-088 Stage 3
-    /// Uses `node.viewport` (computed during layout) for containment tests.
-    /// Viewport accounts for ancestor clipping, so nodes outside their
-    /// clipped visible region are not hittable.
+    /// Panics in all builds if a published control-subtree order or main-affordance
+    /// declaration fails the current membership checks.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
         self.hit_test_for_routing(x, y).map(|(hit, _)| hit)
     }
@@ -5287,9 +5276,13 @@ impl WidgetTree {
 
     pub(crate) fn hit_test_for_routing_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<(HitTestResult, PointerRouteOrigin)> {
         self.assert_control_subtree_orders_current();
+
+        // Check anchored-popover priority before the ordinary passes.
         if let Some(hit) = crate::core::app::anchored_popover::priority_hit(self, x, y, root) {
             return Some(hit);
         }
+
+        // Overlay regions precede ordinary widget targets.
         if let Some(hit) = self.hit_test_overlay_in_root(x, y, root) {
             return Some((hit, PointerRouteOrigin::Overlay));
         }
@@ -5359,12 +5352,13 @@ impl WidgetTree {
 
     fn hit_test_regular_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<HitTestResult> {
         self.assert_control_subtree_orders_current();
+
         let root_id = root.or(self.root)?;
         if !self.participates_in_frame(root_id) {
             return None;
         }
 
-        // SPEC-HAL-032: If we have a grid AND node count is above threshold, use accelerated path
+        // Qualify a host grid by concrete mount. Unallocated roots use the global grid.
         let grid = if let Some(host) = self.allocated_host(root_id) {
             let owner = self.node(host)?.id;
             self.host_hit_test_grids
@@ -5373,12 +5367,13 @@ impl WidgetTree {
         } else {
             self.hit_test_grid.as_ref()
         };
+
+        // A present grid supplies candidates; an empty bucket ends this search.
         if let Some(grid) = grid {
             let point = Point::new(x, y);
             let bucket = grid.query(point);
 
             if bucket.is_empty() {
-                // Definitely nothing under this point
                 return None;
             }
 
@@ -5386,16 +5381,16 @@ impl WidgetTree {
                 if !self.is_descendant_or_same(candidate.node_id, root_id) {
                     continue;
                 }
+
                 if let Some(hit) = self.hit_test_candidate(candidate.node_id, point) {
                     return Some(hit);
                 }
             }
+
             return None;
         }
 
-        // Fallback: original DFS path (for small trees or edge cases)
-        // SPEC-HAL-024 Stage 4: No longer pass parent_abs; use absolute_paint_rect directly
-        // SPEC-HAL-086 Stage 7: Start with (0,0) scroll offset
+        // With no grid, begin the ordinary walk at the selected root.
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
         let result = self.hit_test_node_with_path(root_id, x, y, (0.0, 0.0), &mut path);
 
@@ -5412,28 +5407,36 @@ impl WidgetTree {
         if !self.participates_in_frame(target) {
             return None;
         }
+
+        // Reconstruct the path so each ancestor can contribute its clip and scroll.
         let mut path = Vec::new();
         let mut current = Some(target);
+
         while let Some(id) = current {
             let node = self.node(id)?;
             path.push(id);
             current = node.parent;
         }
+
         path.reverse();
         if let Some(host) = self.allocated_host(target)
             && let Some(start) = path.iter().position(|node| *node == host)
         {
             path.drain(..start);
         }
+
         let mut scroll = (0.0, 0.0);
         let mut clip = None;
+
         for id in path {
             let node = self.node(id)?;
             let (region, child_clip) = self.hit_test_regions(id, scroll, clip)?;
+
             if id == target {
                 if !node.widget.hit_testable() || !Self::hit_test_region_contains(region, point) {
                     return None;
                 }
+
                 let rect = node.absolute_paint_rect;
                 return Some(HitTestResult {
                     widget_id:       node.id,
@@ -5441,14 +5444,17 @@ impl WidgetTree {
                     absolute_bounds: (rect.x, rect.y, rect.width, rect.height),
                 });
             }
+
             if !Self::hit_test_region_contains(child_clip, point) {
                 return None;
             }
+
             clip = Some(child_clip);
             if let Some((x, y)) = node.widget.scroll_offset() {
                 scroll = (scroll.0 + x, scroll.1 + y);
             }
         }
+
         None
     }
 
@@ -5462,29 +5468,26 @@ impl WidgetTree {
         self.hit_test_node_with_path(self.root?, x, y, (0.0, 0.0), &mut Vec::new())
     }
 
-    /// SPEC-HAL-018 Stage 8: Hit-test restricted to a specific subtree.
+    /// Search a participating subtree at absolute logical coordinates in the host's basis.
     ///
-    /// When a modal is active, hit-testing should be restricted to the modal's
-    /// subtree to prevent hits on widgets underneath the modal.
+    /// Starts the ordinary depth-first walk at `subtree_root` with zero
+    /// accumulated scroll and `None` for the inherited clip. The result is
+    /// limited to the requested subtree. A nonparticipating root or a missed
+    /// subtree returns `None`.
     ///
-    /// # Arguments
-    /// - `x`, `y`: **Absolute logical coordinates** (same as hit_test)
-    /// - `subtree_root`: The NodeId to restrict hit-testing to
+    /// Modal scope and capture belong to their routing owners. Anchored-popover
+    /// and overlay priority are part of [`Self::hit_test`] routing.
     ///
-    /// # Returns
-    /// The deepest widget within the subtree that contains the point, or None
-    /// if the point is outside the subtree or no hit-testable widget is found.
+    /// # Panics
     ///
-    /// # Usage
-    /// Called from event routing when a modal is active. The subtree_root is
-    /// typically the modal's root node (last child of ScreenHost).
+    /// Once traversal is entered, panics in all builds if a published
+    /// control-subtree order or main-affordance declaration fails the current
+    /// membership checks. A nonparticipating root returns before that check.
     pub fn hit_test_in_subtree(&self, x: f32, y: f32, subtree_root: NodeId) -> Option<HitTestResult> {
         if !self.participates_in_frame(subtree_root) {
             return None;
         }
-        // Use the DFS path starting from subtree_root instead of tree root
-        // SPEC-HAL-086 Stage 7: Start with (0,0) scroll offset
-        // Note: If subtree is inside a scroll container, caller should compute cumulative offset
+
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
         let result = self.hit_test_node_with_path(subtree_root, x, y, (0.0, 0.0), &mut path);
 
@@ -5497,14 +5500,7 @@ impl WidgetTree {
         result
     }
 
-    /// Hit-test with path tracking for debugging.
-    ///
-    /// SPEC-HAL-088 Stage 3: Uses `node.viewport` for containment tests, which
-    /// accounts for ancestor clipping. Nodes outside their clipped region
-    /// are not hittable.
-    ///
-    /// SPEC-HAL-086 Stage 7: Takes cumulative scroll offset to transform pointer
-    /// coordinates when testing inside scroll containers.
+    // Enter the clipped walk with the supplied scroll offset and no inherited clip.
     fn hit_test_node_with_path(
         &self,
         node_id: NodeId,
@@ -5528,6 +5524,8 @@ impl WidgetTree {
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
         let (region, child_clip) = self.hit_test_regions(node_id, scroll_offset, inherited_clip)?;
+
+        // Either the node's target or the descendant clip can justify visiting this branch.
         let point = Point::new(pointer_x, pointer_y);
         let hits_self = Self::hit_test_region_contains(region, point);
         let visits_children = Self::hit_test_region_contains(child_clip, point);
@@ -5535,12 +5533,9 @@ impl WidgetTree {
             return None;
         }
 
-        // Keep absolute_paint_rect for containment check and local_pos calculations
         let abs_rect = node.absolute_paint_rect;
 
-        // INV-HITTEST-PAINT-SPACE-1: Hit-testing in scroll containers.
-        // abs_rect is in CONTENT space (scroll not applied during layout).
-        // content_coords = pointer + scroll_offset transforms screen → content coords.
+        // Undo inherited scroll to get the pointer in the stored rectangle's content space.
         let content_x = pointer_x + scroll_offset.0;
         let content_y = pointer_y + scroll_offset.1;
 
@@ -5566,19 +5561,17 @@ impl WidgetTree {
             );
         }
 
-        // Add to path (use actual widget rect, not clipped viewport)
+        // Record the stored rectangle in the hit path.
         path.push((node_id, abs_rect));
 
-        // INV-HITTEST-PROJECTION-CHAIN-1: Get this node's scroll offset for children.
-        // If this node provides scroll_offset (e.g., ScrollArea), accumulate it.
-        // Children's abs_rect is in CONTENT space, so we need to transform pointer coords.
+        // The current node's scroll contributes to its descendants.
         let child_scroll_offset = if let Some((sx, sy)) = node.widget.scroll_offset() {
             (scroll_offset.0 + sx, scroll_offset.1 + sy)
         } else {
             scroll_offset
         };
 
-        // Try children with accumulated scroll offset
+        // Visit children front to back when the descendant clip contains the pointer.
         if visits_children {
             for child_id in self.hit_children_front_to_back(node_id) {
                 if let Some(result) = self.hit_test_node_with_path_clipped(child_id, pointer_x, pointer_y, child_scroll_offset, path, Some(child_clip)) {
@@ -5587,14 +5580,13 @@ impl WidgetTree {
             }
         }
 
-        // No child hit - check if this node is hit-testable
+        // After the child search, the node itself can supply the hit.
         if !hits_self || !node.widget.hit_testable() {
             path.pop(); // Remove from path since we're not the target
             return None;
         }
 
-        // This node is the target
-        // SPEC-HAL-086 Stage 7: local_pos is in content coordinates relative to abs_rect
+        // Express the content point relative to the stored rectangle.
         let local_x = content_x - abs_rect.x;
         let local_y = content_y - abs_rect.y;
 
