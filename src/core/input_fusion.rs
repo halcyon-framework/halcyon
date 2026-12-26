@@ -1,7 +1,15 @@
-// SPEC-HAL-033: Input Fusion Engine
-//
-// Converts raw platform input events into fused, high-level events suitable for widget routing.
-// Handles multi-click detection, drag recognition, scroll normalization, and shortcut matching.
+//! Stateful raw-input fusion, stored input observations and registry-local shortcut matching.
+//!
+//! The current implementation classifies and coalesces supported input before the
+//! existing router. Qualified output retains press provenance and original touch facts;
+//! legacy unqualified drains refuse to discard an attached original press.
+//! Relative samples use the existing external gate without owning its semantic lease.
+//! Domain admission, widget routing, frame pacing, App scale composition and native
+//! backend conformance remain with their current owners.
+//!
+//! HAL-033/036 describe the historical fusion/coalescing design; current window,
+//! keyboard, touch and relative-input contracts qualify that vocabulary. This module
+//! adds no low-latency toggle, alternate input pipeline or performance guarantee.
 
 use crate::core::{
     app::{EngineTicker, FrameTime},
@@ -178,7 +186,9 @@ struct ButtonDragState {
     press_time: Option<Instant>,
 }
 
-/// Pointer fusion state - tracks position, buttons, clicks, and drags
+/// State backing InputFusion's absolute pointer position, button roles, per-device/button
+/// click history and threshold-classified drag. Creating it does not poll hardware,
+/// reserve a physical press, arbitrate a gesture or acquire capture.
 #[derive(Debug)]
 pub struct PointerFusionState {
     /// Current pointer position
@@ -198,12 +208,15 @@ pub struct PointerFusionState {
 }
 
 impl Default for PointerFusionState {
+    /// Constructs the same cleared pointer state as `Self::new`.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl PointerFusionState {
+    /// Constructs zero position, cleared button/click/drag state and the Mouse device category.
+    /// No device state is queried and no pointer or gesture owner is installed.
     pub fn new() -> Self {
         Self {
             current_pos: Point::zero(),
@@ -307,7 +320,8 @@ impl PointerFusionState {
 // Keyboard Fusion State
 // ============================================================================
 
-/// Keyboard fusion state - tracks pressed keys and modifiers
+/// Stored logical/physical pressed-key sets and modifier snapshot used by InputFusion.
+/// These are fusion observations, distinct from domain keyboard Capture or hardware polling.
 #[derive(Debug)]
 pub struct KeyboardFusionState {
     /// Currently pressed keys
@@ -318,12 +332,14 @@ pub struct KeyboardFusionState {
 }
 
 impl Default for KeyboardFusionState {
+    /// Constructs the same empty keyboard observation state as `Self::new`.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl KeyboardFusionState {
+    /// Constructs empty logical and physical key sets with all modifier flags cleared.
     pub fn new() -> Self {
         Self {
             pressed_keys:          HashSet::new(),
@@ -337,7 +353,10 @@ impl KeyboardFusionState {
 // Scroll Fusion State
 // ============================================================================
 
-/// Scroll fusion state - handles wheel delta normalization
+/// Wheel normalization state used by InputFusion.
+/// Line deltas use the existing device-specific gain multiplied by the stored factor;
+/// logical pixel deltas pass through unchanged. This state owns neither App UI Scale
+/// nor renderer density, scroll-container offsets or gesture capture.
 #[derive(Debug)]
 pub struct ScrollFusionState {
     // Reserved for future accumulation of sub-pixel deltas
@@ -348,6 +367,7 @@ pub struct ScrollFusionState {
 }
 
 impl Default for ScrollFusionState {
+    /// Constructs the existing unit normalization factor and zeroed reserved residual fields.
     fn default() -> Self {
         Self {
             _residual_x:  0.0,
@@ -358,11 +378,14 @@ impl Default for ScrollFusionState {
 }
 
 impl ScrollFusionState {
+    /// Constructs the default wheel-normalization state.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Set the device scale factor for DPI-aware scroll normalization
+    /// Stores the supplied line-wheel normalization factor unchanged.
+    /// This setter performs no finite/range validation or App/renderer density admission;
+    /// logical pixel deltas are not rescaled by this factor.
     pub fn set_scale_factor(&mut self, scale: f32) {
         self.scale_factor = scale;
     }
@@ -390,18 +413,29 @@ impl ScrollFusionState {
 // Shortcut Fusion State
 // ============================================================================
 
-/// A key chord (single key + modifiers) for shortcut matching
+/// One explicit logical or physical binding identity with a modifier snapshot.
+/// Constructors store a match value; they do not register a shortcut or perform
+/// observed-response, focus, native-reservation or routing admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyChord {
-    pub key:       crate::core::event::BindingKey,
+    /// Stored logical or physical binding key; no physical identity is inferred from logical text.
+    pub key: crate::core::event::BindingKey,
+
+    /// Stored modifier flags compared by the existing shortcut matcher.
     pub modifiers: Modifiers,
 }
 
 impl KeyChord {
+    /// Stores the supplied logical key and modifier snapshot without shortcut registration.
     pub fn new(key: KeyCode, modifiers: Modifiers) -> Self {
         Self { key: key.into(), modifiers }
     }
 
+    /// Stores a known physical key and the supplied modifier snapshot without shortcut registration.
+    /// This generic constructor does not perform observed-response or native-reservation admission.
+    ///
+    /// # Errors
+    /// Returns `UnknownPhysicalKey` only when the supplied identity is `PhysicalKeyCode::Unknown`.
     pub fn physical(key: crate::core::event::PhysicalKeyCode, modifiers: Modifiers) -> Result<Self, crate::core::event::UnknownPhysicalKey> {
         crate::runtime::actions::Shortcut::from_physical_key_and_modifiers(key, modifiers).map(|shortcut| Self { key: shortcut.key, modifiers })
     }
@@ -415,7 +449,9 @@ struct ShortcutEntry {
     chord: KeyChord,
 }
 
-/// Shortcut fusion state - manages registered shortcuts
+/// Ordered registry-local shortcut entries used by InputFusion's existing matcher.
+/// Matching retains insertion priority, existing ASCII character case folding and exact
+/// modifier comparison. Stored scope tags do not themselves validate focus or subtree membership.
 #[derive(Debug)]
 pub struct ShortcutFusionState {
     shortcuts: Vec<ShortcutEntry>,
@@ -423,12 +459,14 @@ pub struct ShortcutFusionState {
 }
 
 impl Default for ShortcutFusionState {
+    /// Constructs the same empty shortcut registry as `Self::new`.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl ShortcutFusionState {
+    /// Constructs an empty registry with the next shortcut number initialized to one.
     pub fn new() -> Self {
         Self {
             shortcuts: Vec::new(),
@@ -436,15 +474,20 @@ impl ShortcutFusionState {
         }
     }
 
-    /// Register a new shortcut, returns its ID
+    /// Appends the supplied scope/chord and returns the next registry-local shortcut ID.
+    /// Duplicate registrations remain separate entries; this operation does not validate
+    /// focus/subtree membership or invoke an action.
     pub fn register(&mut self, scope: ShortcutScope, chord: KeyChord) -> ShortcutId {
         let id = ShortcutId(self.next_id);
         self.next_id += 1;
+
         self.shortcuts.push(ShortcutEntry { id, scope, chord });
+
         id
     }
 
-    /// Unregister a shortcut by ID
+    /// Removes entries with the supplied registry-local ID, leaving the next-ID counter unchanged.
+    /// An absent ID changes no entries.
     pub fn unregister(&mut self, id: ShortcutId) {
         self.shortcuts.retain(|e| e.id != id);
     }
@@ -581,7 +624,13 @@ struct TouchPressQualification<'a> {
     tree:     &'a crate::core::widget_tree::WidgetTree,
 }
 
-/// Main input fusion engine - converts raw events to fused events
+/// Stateful conversion of raw observations into fused input values and qualified envelopes.
+///
+/// Retain the instance across input batches to preserve current click, drag, contact and
+/// coalescing state. The qualified methods retain original press provenance; legacy
+/// `Vec<FusedInputEvent>` drains refuse an emission that would discard that provenance.
+/// Domain resolution, widget routing, semantic lease ownership and frame scheduling stay
+/// with their existing owners. No public method here grants a native backend capability.
 #[derive(Debug)]
 pub struct InputFusion {
     physical_presses:      [Option<Rc<PhysicalGesturePress>>; 3],
@@ -611,12 +660,16 @@ pub struct InputFusion {
 }
 
 impl Default for InputFusion {
+    /// Constructs the same fresh fusion state as `Self::new`.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl InputFusion {
+    /// Constructs fresh pointer/keyboard/scroll/shortcut state with no contacts or pending events.
+    /// The current origin starts at PRIMARY and the existing diagnostic instance ID is allocated.
+    /// This does not register a window, route input or begin an App frame.
     pub fn new() -> Self {
         let fusion_id = NEXT_FUSION_ID.fetch_add(1, Ordering::Relaxed);
         tracing::debug!("[FUSION] created id={}", fusion_id);
@@ -643,18 +696,20 @@ impl InputFusion {
         }
     }
 
-    /// Register a keyboard shortcut
+    /// Appends a chord to this fusion instance's registry and returns its registry-local ID.
+    /// This preserves existing duplicate/insertion-order behavior and does not invoke an action.
     pub fn register_shortcut(&mut self, scope: ShortcutScope, chord: KeyChord) -> ShortcutId {
         self.shortcut_state.register(scope, chord)
     }
 
-    /// Unregister a keyboard shortcut
+    /// Removes the supplied registry-local shortcut ID without rewinding the allocation counter.
     pub fn unregister_shortcut(&mut self, id: ShortcutId) {
         self.shortcut_state.unregister(id);
     }
 
-    /// SPEC-HAL-033 Phase 2: Set device scale factor for DPI-aware scroll normalization
-    /// Call this when scale factor changes (e.g., window moved to different display)
+    /// Stores the supplied line-wheel normalization factor through the existing scroll state.
+    /// The value is not validated here; logical pixel deltas pass through unchanged.
+    /// This does not compose App UI Scale, configure renderer density or normalize a relative lease.
     pub fn set_scale_factor(&mut self, scale: f32) {
         self.scroll_state.set_scale_factor(scale);
     }
@@ -663,10 +718,13 @@ impl InputFusion {
     // SPEC-HAL-036: Coalescing API
     // ========================================================================
 
-    /// SPEC-HAL-036: Flush any pending coalesced events
+    /// Appends pending pointer, scroll, drag-update and relative-motion batches in the existing
+    /// flush order, consuming those pending slots without clearing the caller's output.
+    /// Use the qualified drain for pending work carrying original press provenance.
     ///
-    /// Emits pending pointer move and scroll events. Called automatically
-    /// before non-coalescable events (button press/release, keys, etc.)
+    /// # Panics
+    /// Panics if an emitted event would discard original physical-press provenance
+    /// through the legacy unqualified output vector.
     pub fn flush(&mut self, out: &mut Vec<FusedInputEvent>) {
         self.flush_impl(out);
     }
@@ -678,6 +736,8 @@ impl InputFusion {
         self.flush_pending_relative_pointer(out);
     }
 
+    /// Appends and consumes the existing pending batches as qualified envelopes,
+    /// retaining their original press/native/touch facts. This does not route them to widgets.
     pub fn flush_with_gesture_sessions(&mut self, out: &mut Vec<SessionQualifiedInput>) {
         self.flush_impl(out);
     }
@@ -688,10 +748,18 @@ impl InputFusion {
         self.cancel_touch_contacts(window_id, time, out);
     }
 
+    /// Flushes the existing pending batches into qualified output.
+    /// The frame-time and ticker arguments are currently unused; this operation neither
+    /// advances the ticker nor starts or requests another frame.
     pub fn process_frame_with_gesture_sessions(&mut self, _frame_time: &FrameTime, _ticker: &mut EngineTicker, out: &mut Vec<SessionQualifiedInput>) {
         self.flush_impl(out);
     }
 
+    /// Processes one raw observation using the supplied domain, gesture registry and tree
+    /// for original press qualification, plus the optional externally owned relative ingress gate.
+    /// Appends available qualified output and can retain coalesced work for a later flush.
+    /// The public wrapper supplies no native-geometry sample; existing private intake owns that fact.
+    /// Domain/routing admission and semantic relative-lease ownership remain separate.
     pub fn process_raw_with_gesture_sessions(
         &mut self,
         raw: RawInputEvent,
@@ -772,9 +840,12 @@ impl InputFusion {
             })
     }
 
-    /// SPEC-HAL-042: Called once per frame, before layout/render.
-    /// Flushes all coalesced batches (pointer, scroll, drag).
-    /// Pushes fused events into `out` in correct order.
+    /// Flushes pending batches through the existing legacy unqualified drain.
+    /// The frame-time and ticker arguments are currently unused; no frame is started or scheduled.
+    ///
+    /// # Panics
+    /// Panics if an emitted event would discard original physical-press provenance
+    /// through the legacy unqualified output vector.
     #[allow(unused_variables)]
     pub fn process_frame(&mut self, frame_time: &FrameTime, ticker: &mut EngineTicker, out: &mut Vec<FusedInputEvent>) {
         self.flush(out);
@@ -869,15 +940,25 @@ impl InputFusion {
         }
     }
 
-    /// Process a raw input event, producing zero or more fused events
+    /// Processes one raw observation through the legacy unqualified output path without
+    /// a relative ingress gate. Appends available events and can retain coalesced work;
+    /// this call neither qualifies a new registry press nor routes input to widgets.
+    ///
+    /// # Panics
+    /// Panics if an emitted event would discard original physical-press provenance
+    /// through the legacy unqualified output vector.
     pub fn process_raw(&mut self, raw: RawInputEvent, out: &mut Vec<FusedInputEvent>) {
         self.process_raw_with_relative_ingress(raw, None, out);
     }
 
-    /// Process raw input with an externally owned relative-pointer ingress gate.
+    /// Processes one raw observation through legacy unqualified output with an externally
+    /// owned relative ingress gate. Existing validation/ordering can discard inadmissible
+    /// relative samples; fusion never creates, stores, renews or terminates the semantic lease.
+    /// Available events are appended and coalesced work can remain pending.
     ///
-    /// InputFusion validates and orders against this immutable gate but never
-    /// creates, stores, renews, or terminates the semantic lease.
+    /// # Panics
+    /// Panics if an emitted event would discard original physical-press provenance
+    /// through the legacy unqualified output vector.
     pub fn process_raw_with_relative_ingress(
         &mut self,
         raw: RawInputEvent,
@@ -1645,27 +1726,35 @@ impl InputFusion {
         self.pointer_state.drag_state = Default::default();
     }
 
-    /// Cancel any active drag operation (e.g., on ESC or capture loss)
+    /// Ends only the stored active classified drag, appending a cancelled DragEnd with the
+    /// existing current-time observation. Button flags and potential-drag tracking are not
+    /// cleared by this helper; complete input cancellation retains its existing owner.
+    ///
+    /// # Panics
+    /// Panics if an emitted event would discard original physical-press provenance
+    /// through the legacy unqualified output vector.
     pub fn cancel_drag(&mut self, out: &mut Vec<FusedInputEvent>) {
         self.cancel_active_drag(Instant::now(), out);
     }
 
-    /// Get current pointer position
+    /// Copies the stored absolute pointer position in window-logical coordinates.
+    /// This is not hardware polling or a reconstruction of current touch/relative motion.
     pub fn pointer_position(&self) -> Point {
         self.pointer_state.current_pos
     }
 
-    /// Get current button state
+    /// Copies the stored pointer button-role flags without polling hardware or changing capture.
     pub fn button_state(&self) -> PointerButtonsState {
         self.pointer_state.buttons
     }
 
-    /// Check if a drag is currently active
+    /// Reports whether fusion retains an active threshold-classified pointer drag.
+    /// This query does not establish that a gesture candidate won or owns capture.
     pub fn is_dragging(&self) -> bool {
         self.pointer_state.active_drag.is_some()
     }
 
-    /// Get current modifier state
+    /// Copies fusion's stored keyboard-modifier snapshot without polling hardware.
     pub fn modifiers(&self) -> Modifiers {
         self.keyboard_state.modifiers
     }
