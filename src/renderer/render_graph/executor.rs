@@ -1,7 +1,8 @@
-//! SPEC-HAL-084: Pass Execution Context and Compiled Graph
+//! Prepared inputs for render graph pass encoding (SPEC-HAL-084).
 //!
-//! PassContext provides constrained access to pass executors.
-//! CompiledGraph is the Compile phase output, ready for Execute.
+//! The Compile phase bundles the topology and resource bindings. Execute
+//! combines that bundle with target draw data, renderer resources and the
+//! caller's command encoder to build each pass context.
 
 use super::{
     resources::{AttachmentHandle, BufferHandle},
@@ -103,22 +104,22 @@ impl PassDrawScope {
     }
 }
 
-/// Per-target execution data consumed by RenderGraph passes.
-///
-/// This uses raw renderer-local scene keys instead of compositor surface handles so
-/// RenderGraph stays a command encoder and never owns presentation routing.
+/// Target key and dynamic binding offsets for encoding draws on one target.
 #[derive(Debug, Clone, Copy)]
 pub struct TargetDrawContext {
-    /// Raw SceneKey for the compositor target currently being encoded.
-    pub scene_key:         u64,
-    /// Dynamic offset for target-scoped globals bind groups.
-    pub globals_offset:    u32,
-    /// Dynamic offset for target-scoped path clip bind groups.
+    /// Raw renderer-local scene key for this target.
+    pub scene_key: u64,
+
+    /// Dynamic byte offset for this target's globals.
+    pub globals_offset: u32,
+
+    /// Dynamic byte offset for this target's path clip data.
     pub path_clips_offset: u32,
 }
 
 impl TargetDrawContext {
-    /// Create target-scoped execution data.
+    /// Stores the scene key and offsets as supplied. A debug assertion checks
+    /// that the scene key is nonzero.
     pub fn new(scene_key: u64, globals_offset: u32, path_clips_offset: u32) -> Self {
         debug_assert!(scene_key != 0, "target scene_key must be non-zero");
         Self {
@@ -128,159 +129,200 @@ impl TargetDrawContext {
         }
     }
 
-    /// Whether a path draw belongs to this target.
+    /// Returns whether the path draw's scene key equals the stored key.
     pub fn path_matches(self, path: &PathDraw) -> bool {
         path.scene_key.get() == self.scene_key
     }
 }
 
-/// Per-frame draw data from the Batcher.
-///
-/// This provides read-only access to batches and related draw information.
-/// Executors use this to know what to draw, but cannot modify it.
+/// Prepared draw inputs for one target. The frame data and recorded per-target
+/// schedule are borrowed for encoding (SPEC-HAL-359).
 #[derive(Clone, Copy)]
 pub struct FrameDrawData<'a> {
-    /// Target currently being encoded.
-    pub target:                                 TargetDrawContext,
-    /// Reference to the frame batches from Batcher.
-    pub frame_batches:                          &'a FrameBatches,
-    /// Mapping from clip state hash to dynamic offset in clip buffer.
-    pub rounded_clip_offsets:                   &'a HashMap<u64, u32>,
-    /// Shadow params dynamic offsets keyed by batch param hash.
-    pub shadow_params_offsets:                  &'a HashMap<u64, u32>,
-    /// Gradient params dynamic offsets keyed by batch param hash.
-    pub gradient_params_offsets:                &'a HashMap<u64, u32>,
+    /// Scene key and binding offsets for the target being encoded.
+    pub target: TargetDrawContext,
+
+    /// Prepared frame batches referenced by this target's draw commands.
+    pub frame_batches: &'a FrameBatches,
+
+    /// Dynamic offsets in the rounded-clip buffer, keyed by clip-state hash.
+    pub rounded_clip_offsets: &'a HashMap<u64, u32>,
+
+    /// Dynamic offsets for shadow parameters, keyed by batch parameter hash.
+    pub shadow_params_offsets: &'a HashMap<u64, u32>,
+
+    /// Dynamic offsets for gradient parameters, keyed by batch parameter hash.
+    pub gradient_params_offsets: &'a HashMap<u64, u32>,
+
     pub(crate) analytic_surface_params_offsets: &'a HashMap<u64, u32>,
-    /// ColorPicker SV params dynamic offsets keyed by hue bits.
-    pub color_picker_sv_params_offsets:         &'a HashMap<u64, u32>,
-    /// RadialGauge params dynamic offsets keyed by param hash.
-    pub radial_gauge_params_offsets:            &'a HashMap<u64, u32>,
-    /// Text quads for this target.
-    pub text_quads:                             &'a [TextQuad],
-    /// Offset into the frame-global text index buffer, measured in quads.
-    pub text_quad_offset:                       u32,
-    /// Offset into the frame-global path draw command list.
-    pub path_draw_offset:                       usize,
-    /// SPEC-HAL-359: Cross-pipeline commands for this target in admitted Z order.
-    pub(crate) draw_commands:                   &'a [SurfaceDrawCommand],
-    pub(crate) draw_ranges:                     &'a crate::renderer::compiled_draw_plan::SurfaceDrawRanges,
+
+    /// Dynamic offsets for color picker saturation/value parameters, keyed
+    /// by the batch parameter hash.
+    pub color_picker_sv_params_offsets: &'a HashMap<u64, u32>,
+
+    /// Dynamic offsets for radial gauge parameters, keyed by batch parameter hash.
+    pub radial_gauge_params_offsets: &'a HashMap<u64, u32>,
+
+    /// Prepared text quads for this target.
+    pub text_quads: &'a [TextQuad],
+
+    /// This target's offset into the frame-wide text index buffer, in quads.
+    pub text_quad_offset: u32,
+
+    /// This target's starting index in the frame-wide path draw command list.
+    pub path_draw_offset: usize,
+
+    // Compiled per-target commands and their pass ranges (SPEC-HAL-359).
+    pub(crate) draw_commands: &'a [SurfaceDrawCommand],
+    pub(crate) draw_ranges:   &'a crate::renderer::compiled_draw_plan::SurfaceDrawRanges,
 }
 
-/// Renderer-owned resources passed to executors.
-///
-/// These are long-lived resources owned by WgpuRenderer, not per-frame.
-/// Executors receive read-only access; they cannot create or destroy.
-///
-/// # Invariant (INV-RG-015)
-///
-/// This does NOT include Device, Queue, Surface, or resource pools.
-/// Only pre-created GPU objects that executors need for encoding.
+/// Prepared pipeline and binding borrows supplied by the renderer for pass
+/// encoding (SPEC-HAL-084, INV-RG-015).
 #[derive(Clone, Copy)]
 pub struct RenderResources<'a> {
-    /// Rect rendering pipeline.
-    pub rect_pipeline:                             &'a wgpu::RenderPipeline,
-    /// Target-scoped globals bind group shared by non-path pipelines.
-    pub rect_globals_bind_group:                   &'a wgpu::BindGroup,
-    /// Rounded clip bind group.
-    pub rounded_clip_bind_group:                   &'a wgpu::BindGroup,
-    /// Shadow rendering pipeline.
-    pub shadow_pipeline:                           &'a wgpu::RenderPipeline,
-    /// Shadow params bind group.
-    pub shadow_params_bind_group:                  &'a wgpu::BindGroup,
-    /// Gradient rendering pipeline.
-    pub gradient_pipeline:                         &'a wgpu::RenderPipeline,
-    /// Gradient params bind group.
-    pub gradient_params_bind_group:                &'a wgpu::BindGroup,
+    /// Render pipeline for rectangle draws.
+    pub rect_pipeline: &'a wgpu::RenderPipeline,
+
+    /// Target globals bind group shared by rectangle and other non-path draws.
+    pub rect_globals_bind_group: &'a wgpu::BindGroup,
+
+    /// Bind group for prepared rounded-clip data.
+    pub rounded_clip_bind_group: &'a wgpu::BindGroup,
+
+    /// Render pipeline for shadow draws.
+    pub shadow_pipeline: &'a wgpu::RenderPipeline,
+
+    /// Bind group for prepared shadow parameters.
+    pub shadow_params_bind_group: &'a wgpu::BindGroup,
+
+    /// Render pipeline for gradient draws.
+    pub gradient_pipeline: &'a wgpu::RenderPipeline,
+
+    /// Bind group for prepared gradient parameters.
+    pub gradient_params_bind_group: &'a wgpu::BindGroup,
+
     pub(crate) analytic_surface_pipeline:          Option<&'a wgpu::RenderPipeline>,
     pub(crate) analytic_surface_params_bind_group: Option<&'a wgpu::BindGroup>,
-    /// ColorPicker SV rendering pipeline.
-    pub color_picker_sv_pipeline:                  &'a wgpu::RenderPipeline,
-    /// ColorPicker SV params bind group.
-    pub color_picker_sv_params_bind_group:         &'a wgpu::BindGroup,
-    /// RadialGauge rendering pipeline.
-    pub radial_gauge_pipeline:                     &'a wgpu::RenderPipeline,
-    /// RadialGauge params bind group.
-    pub radial_gauge_params_bind_group:            &'a wgpu::BindGroup,
-    /// Optional SDF rect rendering pipeline.
-    pub sdf_rect_pipeline:                         Option<&'a wgpu::RenderPipeline>,
-    /// Optional analytic shape rendering pipeline.
-    pub shape_pipeline:                            Option<&'a wgpu::RenderPipeline>,
-    /// Image rendering pipeline.
-    pub image_pipeline:                            &'a wgpu::RenderPipeline,
-    pub(crate) presence_terminal_pipelines:        &'a HashMap<u64, &'a wgpu::RenderPipeline>,
-    /// Image texture bind groups keyed by texture id.
-    pub image_bind_groups:                         &'a HashMap<u64, &'a wgpu::BindGroup>,
-    /// Image index buffer capacity for execute-phase invariant checks.
-    pub image_index_capacity:                      u32,
-    /// Path globals bind group.
-    pub path_globals_bind_group:                   &'a wgpu::BindGroup,
-    /// Path clips bind group.
-    pub path_clips_bind_group:                     &'a wgpu::BindGroup,
-    /// Path renderer for encoding path draws.
-    pub path_renderer:                             &'a crate::renderer::PathRenderer,
-    /// Text pipeline (contains the render pipeline).
-    pub text_pipeline:                             &'a TextPipeline,
-    /// Text bind group (atlas + background texture).
-    pub text_bind_group:                           &'a wgpu::BindGroup,
+
+    /// Render pipeline for the color picker saturation/value surface.
+    pub color_picker_sv_pipeline: &'a wgpu::RenderPipeline,
+
+    /// Bind group for prepared saturation/value parameters.
+    pub color_picker_sv_params_bind_group: &'a wgpu::BindGroup,
+
+    /// Render pipeline for radial gauge draws.
+    pub radial_gauge_pipeline: &'a wgpu::RenderPipeline,
+
+    /// Bind group for prepared radial gauge parameters.
+    pub radial_gauge_params_bind_group: &'a wgpu::BindGroup,
+
+    /// Optional render pipeline for signed-distance-field rectangle draws.
+    pub sdf_rect_pipeline: Option<&'a wgpu::RenderPipeline>,
+
+    /// Optional render pipeline for analytic shape draws.
+    pub shape_pipeline: Option<&'a wgpu::RenderPipeline>,
+
+    /// Render pipeline for image draws.
+    pub image_pipeline: &'a wgpu::RenderPipeline,
+
+    pub(crate) presence_terminal_pipelines: &'a HashMap<u64, &'a wgpu::RenderPipeline>,
+
+    /// Prepared image texture bind groups keyed by texture ID.
+    pub image_bind_groups: &'a HashMap<u64, &'a wgpu::BindGroup>,
+
+    /// Image index-buffer capacity used to check draw ranges during encoding.
+    pub image_index_capacity: u32,
+
+    /// Bind group for target globals in path encoding.
+    pub path_globals_bind_group: &'a wgpu::BindGroup,
+
+    /// Bind group for path clip data.
+    pub path_clips_bind_group: &'a wgpu::BindGroup,
+
+    /// Path renderer used to encode the prepared path draws.
+    pub path_renderer: &'a crate::renderer::PathRenderer,
+
+    /// Text draw pipeline and its text-resource layout.
+    pub text_pipeline: &'a TextPipeline,
+
+    /// Text resource bind group at slot 1 with the glyph atlas texture,
+    /// filtering sampler and text-parameter uniform.
+    pub text_bind_group: &'a wgpu::BindGroup,
 }
 
-/// Renderer-owned GPU buffers passed to executors.
+/// Optional borrows of prepared vertex and index buffers for pass encoding.
+/// A field set to `None` supplies no buffer for that role.
 #[derive(Clone, Copy)]
 pub struct PipelineBuffers<'a> {
-    /// Rect vertex buffer.
-    pub rect_vertex_buffer:                    Option<&'a wgpu::Buffer>,
-    /// Rect index buffer.
-    pub rect_index_buffer:                     Option<&'a wgpu::Buffer>,
-    /// Shadow vertex buffer.
-    pub shadow_vertex_buffer:                  Option<&'a wgpu::Buffer>,
-    /// Shadow index buffer.
-    pub shadow_index_buffer:                   Option<&'a wgpu::Buffer>,
-    /// Gradient vertex buffer.
-    pub gradient_vertex_buffer:                Option<&'a wgpu::Buffer>,
-    /// Gradient index buffer.
-    pub gradient_index_buffer:                 Option<&'a wgpu::Buffer>,
+    /// Vertex buffer for rectangle draws.
+    pub rect_vertex_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Index buffer for rectangle draws.
+    pub rect_index_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Vertex buffer for shadow draws.
+    pub shadow_vertex_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Index buffer for shadow draws.
+    pub shadow_index_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Vertex buffer for gradient draws.
+    pub gradient_vertex_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Index buffer for gradient draws.
+    pub gradient_index_buffer: Option<&'a wgpu::Buffer>,
+
     pub(crate) analytic_surface_vertex_buffer: Option<&'a wgpu::Buffer>,
     pub(crate) analytic_surface_index_buffer:  Option<&'a wgpu::Buffer>,
-    /// ColorPicker SV vertex buffer.
-    pub color_picker_sv_vertex_buffer:         Option<&'a wgpu::Buffer>,
-    /// ColorPicker SV index buffer.
-    pub color_picker_sv_index_buffer:          Option<&'a wgpu::Buffer>,
-    /// RadialGauge vertex buffer.
-    pub radial_gauge_vertex_buffer:            Option<&'a wgpu::Buffer>,
-    /// RadialGauge index buffer.
-    pub radial_gauge_index_buffer:             Option<&'a wgpu::Buffer>,
-    /// SDF rect vertex buffer.
-    pub sdf_rect_vertex_buffer:                Option<&'a wgpu::Buffer>,
-    /// SDF rect index buffer.
-    pub sdf_rect_index_buffer:                 Option<&'a wgpu::Buffer>,
-    /// Shape vertex buffer.
-    pub shape_vertex_buffer:                   Option<&'a wgpu::Buffer>,
-    /// Shape index buffer.
-    pub shape_index_buffer:                    Option<&'a wgpu::Buffer>,
-    /// Image vertex buffer.
-    pub image_vertex_buffer:                   Option<&'a wgpu::Buffer>,
-    /// Image index buffer.
-    pub image_index_buffer:                    Option<&'a wgpu::Buffer>,
-    /// Text vertex buffer.
-    pub text_vertex_buffer:                    Option<&'a wgpu::Buffer>,
-    /// Text index buffer.
-    pub text_index_buffer:                     Option<&'a wgpu::Buffer>,
+
+    /// Vertex buffer for color picker saturation/value draws.
+    pub color_picker_sv_vertex_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Index buffer for color picker saturation/value draws.
+    pub color_picker_sv_index_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Vertex buffer for radial gauge draws.
+    pub radial_gauge_vertex_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Index buffer for radial gauge draws.
+    pub radial_gauge_index_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Vertex buffer for signed-distance-field rectangle draws.
+    pub sdf_rect_vertex_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Index buffer for signed-distance-field rectangle draws.
+    pub sdf_rect_index_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Vertex buffer for analytic shape draws.
+    pub shape_vertex_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Index buffer for analytic shape draws.
+    pub shape_index_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Vertex buffer for image draws.
+    pub image_vertex_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Index buffer for image draws.
+    pub image_index_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Vertex buffer for text draws.
+    pub text_vertex_buffer: Option<&'a wgpu::Buffer>,
+
+    /// Index buffer for text draws.
+    pub text_index_buffer: Option<&'a wgpu::Buffer>,
 }
 
-/// Read-only view of bound physical resources.
-///
-/// Pass executors can look up bound textures/buffers by handle.
-/// They cannot create, modify, or retain these resources.
+/// Prepared resource bindings for pass encoding, with attachment and buffer
+/// maps keyed by graph-local handles.
 pub struct BoundResources {
     pub(crate) frosted:     Option<crate::renderer::frosted_glass::backing::FrostedPassResources>,
-    /// Bound texture views by attachment handle.
     pub(crate) attachments: HashMap<AttachmentHandle, wgpu::TextureView>,
-    /// Bound buffers by buffer handle.
     pub(crate) buffers:     HashMap<BufferHandle, wgpu::Buffer>,
 }
 
 impl BoundResources {
-    /// Create empty bound resources.
+    /// Creates empty attachment and buffer maps and leaves the frosted binding absent.
     pub fn new() -> Self {
         Self {
             frosted:     None,
@@ -289,76 +331,75 @@ impl BoundResources {
         }
     }
 
-    /// Get a bound texture view by handle.
+    /// Borrows the texture view for `handle` if it is present in the attachment map.
     pub fn get_attachment(&self, handle: AttachmentHandle) -> Option<&wgpu::TextureView> {
         self.attachments.get(&handle)
     }
 
-    /// Get a bound buffer by handle.
+    /// Borrows the buffer for `handle` if it is present in the buffer map.
     pub fn get_buffer(&self, handle: BufferHandle) -> Option<&wgpu::Buffer> {
         self.buffers.get(&handle)
     }
 }
 
 impl Default for BoundResources {
+    /// Creates an empty binding bundle, equivalent to [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Constrained context provided to pass executors.
+/// Command-encoding inputs for one pass (SPEC-HAL-084, INV-RG-015).
 ///
-/// # Invariant (INV-RG-015)
-///
-/// This context intentionally does NOT provide:
-/// - `&wgpu::Device` — resource creation belongs in Compile
-/// - `&wgpu::Queue` — submission belongs in platform layer
-/// - `&wgpu::Surface` — presentation belongs in platform layer
-/// - Resource pools — allocation belongs in Compile
-/// - SceneCache — consumed upstream by Batcher
-/// - Graph structure — executors are sandboxed
+/// The context brings together the caller's encoder and prepared draw and
+/// resource views. Allocation, submission and presentation remain outside
+/// the pass context.
 pub struct PassContext<'a> {
-    /// Graph pass name currently being executed.
-    pub pass_name:        &'static str,
-    /// Command encoder for GPU command recording.
-    pub encoder:          &'a mut wgpu::CommandEncoder,
-    /// Read-only view of bound physical resources (textures, buffers by handle).
-    pub resources:        &'a BoundResources,
-    /// Per-frame constants (viewport, scale, clear_color, etc.).
-    pub constants:        FrameConstants,
-    /// Per-frame draw data from Batcher.
-    pub draw_data:        FrameDrawData<'a>,
-    /// Renderer-owned resources (pipelines, bind groups).
+    /// Static name of the pass being encoded.
+    pub pass_name: &'static str,
+
+    /// Mutable borrow of the caller's command encoder.
+    pub encoder: &'a mut wgpu::CommandEncoder,
+
+    /// Shared borrow of the graph's prepared resource bindings.
+    pub resources: &'a BoundResources,
+
+    /// Per-frame constants supplied by value to this pass.
+    pub constants: FrameConstants,
+
+    /// Prepared draw data for this pass's target.
+    pub draw_data: FrameDrawData<'a>,
+
+    /// Prepared pipeline and binding borrows supplied by the renderer.
     pub render_resources: RenderResources<'a>,
-    /// Renderer-owned GPU buffers.
-    pub buffers:          PipelineBuffers<'a>,
+
+    /// Prepared vertex and index buffer borrows supplied by the renderer.
+    pub buffers: PipelineBuffers<'a>,
 }
 
-/// The output of RenderGraph::compile().
+/// Compile-phase bundle for pass encoding (SPEC-HAL-084).
 ///
-/// Contains the topology plus bound physical resources.
-/// Ready for Execute phase.
+/// It borrows the topology, owns the prepared binding container and stores the
+/// per-frame constants. [`RenderGraph::compile`](super::graph::RenderGraph::compile)
+/// takes the attachment views from its caller.
 pub struct CompiledGraph<'a> {
-    /// The graph topology (passes, order, descriptors).
     pub(crate) topology:        &'a RenderGraphTopology,
-    /// Bound physical resources from pools.
     pub(crate) bound_resources: BoundResources,
-    /// Per-frame constants.
     pub(crate) constants:       FrameConstants,
 }
 
 impl CompiledGraph<'_> {
-    /// Get the topology.
+    /// Borrows the Build-phase topology held by this bundle.
     pub fn topology(&self) -> &RenderGraphTopology {
         self.topology
     }
 
-    /// Get the bound resources.
+    /// Borrows the prepared resource bindings.
     pub fn resources(&self) -> &BoundResources {
         &self.bound_resources
     }
 
-    /// Get the frame constants.
+    /// Returns a copy of the stored per-frame constants.
     pub fn constants(&self) -> FrameConstants {
         self.constants
     }
