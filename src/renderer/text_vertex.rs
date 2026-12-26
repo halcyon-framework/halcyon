@@ -1,29 +1,44 @@
-//! Text vertex definition for text rendering pipeline.
+//! Vertex format shared by the renderer's text pipelines (SPEC-HAL-085A).
+//!
+//! Both pipelines use [`TextVertex`] for grayscale glyphs and solid text geometry.
 
 use bytemuck::{Pod, Zeroable};
 
-/// Vertex for text quad rendering (uses atlas texture)
+/// Five per-vertex attributes for glyph quads and solid text geometry.
 ///
-/// `screen_uv` is retained for vertex-layout compatibility while the current
-/// text shaders do not sample a background texture.
-/// R-010B FIX: Added downsample_u for per-glyph downsample offset.
+/// The renderer resolves glyph texture coordinates during Compile and manages
+/// atlas residency for the compiled plan.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct TextVertex {
-    /// Position in NDC
-    pub position:     [f32; 2],
-    /// UV coordinates in atlas space (0..1)
-    pub uv:           [f32; 2],
-    /// Color as packed RGBA (r, g, b, a)
-    pub color:        [f32; 4],
-    /// Screen-space UV retained for vertex-layout compatibility.
-    /// Computed on CPU as (phys_x / surface_width, phys_y / surface_height)
-    pub screen_uv:    [f32; 2],
-    /// R-010B FIX: Per-glyph downsample offset in UV space
+    /// CPU-provided normalized device coordinates. The vertex shaders use
+    /// these directly with clip Z of zero and W of one.
+    pub position: [f32; 2],
+
+    /// Normalized glyph atlas coordinates for grayscale coverage sampling.
+    pub uv: [f32; 2],
+
+    /// Straight foreground RGBA components as floating-point values.
+    /// The fragment shaders multiply RGB by the resulting alpha to produce
+    /// premultiplied output.
+    pub color: [f32; 4],
+
+    /// Screen-space UVs retained for vertex layout compatibility. The
+    /// non-macOS vertex stage forwards them. Both fragment shaders leave
+    /// them unused.
+    pub screen_uv: [f32; 2],
+
+    /// Signed coverage selector for the current text shaders.
+    ///
+    /// Negative values select solid backgrounds and carets. Nonnegative
+    /// values sample grayscale coverage at `uv`, regardless of magnitude.
     pub downsample_u: f32,
 }
 
 impl TextVertex {
+    /// Returns the per-vertex buffer layout with a stride of
+    /// `size_of::<TextVertex>()` bytes. Shader locations 0 through 4 follow
+    /// field order, at byte offsets 0, 8, 16, 32 and 40.
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<TextVertex>() as wgpu::BufferAddress,
@@ -44,15 +59,13 @@ impl TextVertex {
                     shader_location: 2,
                     format:          wgpu::VertexFormat::Float32x4, // color
                 },
-                // screen_uv retained at shader location 3 for layout compatibility
                 wgpu::VertexAttribute {
-                    offset:          32, // 16 (color offset) + 16 (color size)
+                    offset:          32,
                     shader_location: 3,
                     format:          wgpu::VertexFormat::Float32x2, // screen_uv
                 },
-                // R-010B FIX: downsample_u for per-glyph offset
                 wgpu::VertexAttribute {
-                    offset:          40, // 32 (screen_uv offset) + 8 (screen_uv size)
+                    offset:          40,
                     shader_location: 4,
                     format:          wgpu::VertexFormat::Float32, // downsample_u
                 },
