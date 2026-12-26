@@ -491,7 +491,12 @@ pub struct FlatPrimitive {
     pub order_key: u32,
 }
 
-/// Primitive vertex/index data
+/// CPU-side primitive payload used in draw planning.
+///
+/// Each variant stores geometry or material values. The enclosing
+/// [`FlatPrimitive`] carries the clip snapshot and ordering metadata.
+/// Projection, resource admission, and realization belong to the batcher
+/// and renderer that consume these records.
 #[derive(Debug, Clone)]
 pub enum PrimitiveData {
     /// HAL385: an order barrier, not ordinary geometry or an Image binding.
@@ -517,128 +522,279 @@ pub enum PrimitiveData {
         bounds:     RectF,
         appearance: crate::core::paint::LocalAmbientGlowAppearance,
     },
-    /// Rectangle: 4 vertices, 6 indices
-    Rect { rect: RectF, color: Color },
-    /// Border rectangle: fill + stroke with optional rounded corners.
-    /// INV-BORDER-GEOMETRY-01: Border conforms to shape geometry.
-    BorderRect {
-        rect:         RectF,
-        fill_color:   Color,
-        border_color: Color,
-        border_width: f32,
-        radius:       f32,
-    },
-    /// Rounded rectangle.
-    /// SPEC-HAL-085: Routes through rect pipeline with shader-based corner AA.
-    /// Shape silhouette is computed in fragment shader, not tessellated geometry.
-    RoundedRect { rect: RectF, color: Color, radius: f32 },
-    /// Text with optional background spans (selection/caret)
-    /// SPEC-EXIT-A1: backgrounds rendered before glyphs via downsample_u sentinel
-    Text {
-        binding:     Option<crate::core::text_engine::TextBinding>,
-        position:    crate::core::math::Point,
-        text:        String,
-        font_size:   f32,
-        color:       Color,
-        /// SPEC-EXIT-A1: Background spans for selection/caret (rendered with downsample_u < 0)
-        backgrounds: Vec<TextBackgroundSpan>,
-    },
-    /// Image quad
-    Image {
-        rect:       RectF,
-        texture_id: u64,
-        uv_rect:    RectF,
-        tint:       Color,
-    },
-    // SPEC-R-003: Shape primitives (Stage 1 scaffold - no rendering yet)
-    /// Circle shape
-    Circle {
-        center: crate::core::math::Point,
-        radius: f32,
-        color:  Color,
-    },
-    /// Ellipse shape
-    Ellipse {
-        center: crate::core::math::Point,
-        radii:  crate::core::math::Point,
-        color:  Color,
-    },
-    /// Line segment
-    Line {
-        a:     crate::core::math::Point,
-        b:     crate::core::math::Point,
-        width: f32,
+
+    /// Filled rectangle geometry and color.
+    Rect {
+        /// Rectangle bounds in logical coordinates.
+        rect: RectF,
+
+        /// Straight linear fill color.
         color: Color,
     },
-    /// Polyline (connected line segments)
-    Polyline {
-        points: Vec<crate::core::math::Point>,
-        width:  f32,
-        color:  Color,
+
+    /// Rectangle with fill and border values.
+    ///
+    /// The border follows the shape geometry under INV-BORDER-GEOMETRY-01.
+    BorderRect {
+        /// Rectangle bounds in logical coordinates.
+        rect: RectF,
+
+        /// Straight linear fill color.
+        fill_color: Color,
+
+        /// Straight linear border color.
+        border_color: Color,
+
+        /// Border width in logical units.
+        border_width: f32,
+
+        /// Uniform corner radius in logical units.
+        radius: f32,
     },
-    /// SPEC-HAL-358: Shared contour geometry plus inline front ranges.
+
+    /// Filled rectangle with a uniform corner radius.
+    RoundedRect {
+        /// Rectangle bounds in logical coordinates.
+        rect: RectF,
+
+        /// Straight linear fill color.
+        color: Color,
+
+        /// Corner radius in logical units.
+        radius: f32,
+    },
+
+    /// Text and associated background spans for later realization.
+    Text {
+        /// Optional text binding. `None` represents unbound text intake.
+        binding: Option<crate::core::text_engine::TextBinding>,
+
+        /// Text origin in logical paint coordinates.
+        position: crate::core::math::Point,
+
+        /// Owned source text.
+        text: String,
+
+        /// Font size in logical units.
+        font_size: f32,
+
+        /// Straight linear text color.
+        color: Color,
+
+        /// Logical background spans for effects such as selection and caret.
+        backgrounds: Vec<TextBackgroundSpan>,
+    },
+
+    /// Image quad with a raw texture identifier.
+    Image {
+        /// Destination rectangle in logical coordinates.
+        rect: RectF,
+
+        /// Raw texture ID. The enclosing batch key carries image generation metadata.
+        texture_id: u64,
+
+        /// Source rectangle in normalized texture coordinates.
+        uv_rect: RectF,
+
+        /// Straight linear RGBA tint.
+        tint: Color,
+    },
+
+    /// Circle geometry and its paint color.
+    Circle {
+        /// Center in logical coordinates.
+        center: crate::core::math::Point,
+
+        /// Radius in logical units.
+        radius: f32,
+
+        /// Straight linear fill color.
+        color: Color,
+    },
+
+    /// Ellipse geometry and its paint color.
+    Ellipse {
+        /// Center in logical coordinates.
+        center: crate::core::math::Point,
+
+        /// Horizontal and vertical radii in logical units.
+        radii: crate::core::math::Point,
+
+        /// Straight linear fill color.
+        color: Color,
+    },
+
+    /// Line-segment geometry and its stroke color.
+    Line {
+        /// First endpoint in logical coordinates.
+        a: crate::core::math::Point,
+
+        /// Second endpoint in logical coordinates.
+        b: crate::core::math::Point,
+
+        /// Stroke width in logical units.
+        width: f32,
+
+        /// Straight linear stroke color.
+        color: Color,
+    },
+
+    /// Connected line segments in point order.
+    Polyline {
+        /// Ordered logical points forming the segments.
+        points: Vec<crate::core::math::Point>,
+
+        /// Stroke width in logical units.
+        width: f32,
+
+        /// Straight linear stroke color.
+        color: Color,
+    },
+
+    /// Shared contour geometry and zoned material (SPEC-HAL-358).
     LuminousContour {
-        points:        Arc<[Point]>,
-        core_width:    f32,
-        color:         Color,
-        appearance:    LuminousContourAppearance,
-        fronts:        LuminousContourFronts,
-        total_length:  f32,
+        /// Shared authored points in logical coordinates.
+        points: Arc<[Point]>,
+
+        /// Core width in logical units.
+        core_width: f32,
+
+        /// Straight linear source color.
+        color: Color,
+
+        /// Checked zoned appearance supplied by the contour node.
+        appearance: LuminousContourAppearance,
+
+        /// Checked front positions, extents, and intensities along the contour.
+        fronts: LuminousContourFronts,
+
+        /// Total arc length in logical units.
+        total_length: f32,
+
+        /// Cumulative logical scroll offset captured at collection time.
         scroll_offset: (f32, f32),
     },
-    /// SPEC-R-013-v2: Shadow effect (drop, inner, ring)
+
+    /// Analytical shadow parameters and the quad that carries them.
     Shadow {
-        /// Expanded quad rect (includes blur expansion)
+        /// Logical draw quad, expanded by the producer when needed for falloff.
         quad_rect: RectF,
-        /// Shadow color (premultiplied RGBA)
-        color:     Color,
-        /// Shadow offset for SDF evaluation
-        offset:    (f32, f32),
-        /// Shadow params for per-batch uniform
-        params:    ShadowParamsData,
+
+        /// Straight linear shadow color as supplied.
+        color: Color,
+
+        /// Logical offset used when evaluating the shadow distance field.
+        offset: (f32, f32),
+
+        /// Shape, blur, mode, and spread parameters for the shadow.
+        params: ShadowParamsData,
     },
-    /// SPEC-R-012-v2: Gradient-filled rectangle
-    GradientRect { rect: RectF, radius: f32, params: GradientParamsData },
-    /// SPEC-HAL-272: Saturation/value square for the color picker.
-    /// `rect`   — bounding rect in logical pixels
-    /// `hue`    — hue in 0..1
-    /// `radius` — corner radius in logical pixels (0.0 = sharp)
-    ColorPickerSv { rect: RectF, hue: f32, radius: f32 },
-    /// SPEC-HAL-278: Radial gauge arc.
+
+    /// Rectangle with gradient parameters for draw preparation.
+    GradientRect {
+        /// Projected rectangle in logical coordinates.
+        rect: RectF,
+
+        /// Corner radius in logical units.
+        radius: f32,
+
+        /// Gradient geometry and ordered stops with premultiplied linear colors.
+        params: GradientParamsData,
+    },
+
+    /// Saturation-value area of a color picker (SPEC-HAL-272).
+    ColorPickerSv {
+        /// Projected rectangle in logical coordinates.
+        rect: RectF,
+
+        /// Hue in turns, with `1.0` representing a full turn.
+        hue: f32,
+
+        /// Corner radius in logical units.
+        radius: f32,
+    },
+
+    /// Radial gauge display payload (SPEC-HAL-278).
     RadialGauge {
-        rect:                RectF,
-        fill:                f32,
-        thickness:           f32,
-        track_color:         [f32; 4],
-        fill_color:          [f32; 4],
+        /// Projected rectangle in logical coordinates.
+        rect: RectF,
+
+        /// Normalized fill position along the arc.
+        fill: f32,
+
+        /// Ring thickness as a normalized size fraction.
+        thickness: f32,
+
+        /// Supplied track RGBA color.
+        track_color: [f32; 4],
+
+        /// Supplied fill RGBA color.
+        fill_color: [f32; 4],
+
+        /// RGBA color supplied for negative fill.
         fill_color_negative: [f32; 4],
-        start_angle:         f32,
-        sweep_angle:         f32,
-        origin_fill:         f32,
-        mode:                u32,
-        fill_style:          u32,
-        zone_count:          u32,
-        zones:               [(f32, f32, [f32; 4]); 4],
-        major_divisions:     u32,
-        minor_per_major:     u32,
-        tick_length_major:   f32,
-        tick_length_minor:   f32,
-        tick_color:          [f32; 4],
+
+        /// Start angle in turns, with `1.0` representing a full circle.
+        start_angle: f32,
+
+        /// Arc sweep in turns.
+        sweep_angle: f32,
+
+        /// Normalized origin position along the arc.
+        origin_fill: f32,
+
+        /// Mode bits for needle versus arc (bit 0) and the value pointer (bit 1).
+        mode: u32,
+
+        /// Codes `0` through `4` select solid, zone-colored, value interpolation,
+        /// intensity ramp, and reverse ramp in that order.
+        fill_style: u32,
+
+        /// Supplied zone count.
+        zone_count: u32,
+
+        /// Four zone records, each with normalized arc endpoints and an RGBA color.
+        zones: [(f32, f32, [f32; 4]); 4],
+
+        /// Number of major tick divisions.
+        major_divisions: u32,
+
+        /// Minor tick divisions per major division.
+        minor_per_major: u32,
+
+        /// Major tick length as a normalized size fraction.
+        tick_length_major: f32,
+
+        /// Minor tick length as a normalized size fraction.
+        tick_length_minor: f32,
+
+        /// Supplied RGBA color for the ticks.
+        tick_color: [f32; 4],
     },
-    /// SPEC-R-022: SDF-evaluated rounded rect (fill + optional border).
-    /// Shape evaluated analytically in fragment shader — no tessellation.
+
+    /// Signed-distance rounded rectangle with fill and optional border (SPEC-R-022 §11).
     SdfRect {
-        /// Expanded quad rect (rect + 1px AA padding on each side)
-        quad_rect:      RectF,
-        fill_color:     Color,
-        border_color:   Color,
-        /// Rect center for SDF evaluation (in logical coords)
-        rect_center:    (f32, f32),
-        /// Rect half-size for SDF evaluation
+        /// Logical candidate quad. The ordinary producer adds `1.0` logical unit
+        /// of antialiasing padding on each side.
+        quad_rect: RectF,
+
+        /// Fill color stored as premultiplied linear RGBA by the ordinary producer.
+        fill_color: Color,
+
+        /// Border color stored as premultiplied linear RGBA by the ordinary producer.
+        border_color: Color,
+
+        /// Center in logical coordinates for distance evaluation.
+        rect_center: (f32, f32),
+
+        /// Half-width and half-height in logical units.
         rect_half_size: (f32, f32),
-        /// [top-left, top-right, bottom-right, bottom-left].
-        radii:          [f32; 4],
-        border_width:   f32,
+
+        /// Logical radii in top-left, top-right, bottom-right, bottom-left order.
+        radii: [f32; 4],
+
+        /// Border width in logical units.
+        border_width: f32,
     },
 }
 
@@ -1569,14 +1725,23 @@ impl Batcher {
         }
     }
 
-    /// SPEC-HAL-358: Route an explicit luminous contour through ShapePipeline.
+    /// Records a luminous contour for the shape pipeline (SPEC-HAL-358).
+    ///
+    /// Skips the contour only when source alpha is below `0.001` and
+    /// `front_opacity_boost()` equals `0.0`.
+    ///
+    /// Clones the shared point `Arc` and records the width, color, appearance,
+    /// fronts, and arc length. The record uses the node's Z index, the current
+    /// clip and cumulative scroll offset, and the next insertion order.
     pub fn add_luminous_contour(&mut self, node: &LuminousContourNode) {
         if node.color().a < 0.001 && node.appearance().front_opacity_boost() == 0.0 {
             return;
         }
+
         let clip_state = self.clip_state();
         let key = DrawBatchKey::shape(clip_state.hash, ShapeType::LuminousContour as u8, node.z_index());
         let order_key = self.next_order_key();
+
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::LuminousContour {
