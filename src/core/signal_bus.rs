@@ -22,16 +22,8 @@
 use crate::core::event::{InteractionDomainId, WindowId};
 use std::collections::VecDeque;
 
-// ============================================================================
-// INV-XWIN-008: Bounded queue capacity (drop-oldest policy)
-// ============================================================================
-
 /// Default queue capacity. Exceeding this triggers drop-oldest.
 pub const SIGNAL_BUS_DEFAULT_CAPACITY: usize = 256;
-
-// ============================================================================
-// Addressing Types (SPEC-HAL-161 § 4.2, § 5.2, § 5.3)
-// ============================================================================
 
 /// Signal source identifier.
 ///
@@ -39,9 +31,17 @@ pub const SIGNAL_BUS_DEFAULT_CAPACITY: usize = 256;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SignalSource {
     /// Signal originated from a specific window.
-    Window(WindowId),
+    Window(
+        /// Engine identifier for the sending window.
+        WindowId,
+    ),
+
     /// Signal originated from a specific interaction domain.
-    Domain(InteractionDomainId),
+    Domain(
+        /// Engine identifier for the sending interaction domain.
+        InteractionDomainId,
+    ),
+
     /// Signal originated from the engine itself (system-level).
     System,
 }
@@ -52,11 +52,20 @@ pub enum SignalSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SignalTarget {
     /// Deliver to a specific window.
-    Window(WindowId),
+    Window(
+        /// Engine identifier for the intended window.
+        WindowId,
+    ),
+
     /// Deliver to a specific interaction domain.
-    Domain(InteractionDomainId),
+    Domain(
+        /// Engine identifier for the intended interaction domain.
+        InteractionDomainId,
+    ),
+
     /// Broadcast to all windows (explicit fan-out).
     BroadcastWindows,
+
     /// Broadcast to all domains (explicit fan-out).
     BroadcastDomains,
 }
@@ -66,15 +75,13 @@ pub enum SignalTarget {
 pub enum SignalKind {
     /// A request expecting a response.
     Request,
+
     /// A response to a previous request.
     Response,
+
     /// A one-way notification.
     Notification,
 }
-
-// ============================================================================
-// Payload Types (SPEC-HAL-161 § 5.5 — Typed Payload Law)
-// ============================================================================
 
 /// INV-XWIN-007: Typed payload law.
 ///
@@ -88,7 +95,10 @@ pub enum SignalPayload {
     Empty,
 
     /// Dialog result: confirmed with optional string value.
-    DialogConfirm { value: Option<String> },
+    DialogConfirm {
+        /// Optional string supplied with the confirmation.
+        value: Option<String>,
+    },
 
     /// Dialog result: cancelled.
     DialogCancel,
@@ -108,15 +118,12 @@ pub enum SignalPayload {
     /// No dynamic downcasting. Interpretation is caller's responsibility.
     Custom {
         /// Application-defined message type ID.
-        id:   u32,
+        id: u32,
+
         /// Byte payload (stable, inspectable).
         data: Vec<u8>,
     },
 }
-
-// ============================================================================
-// Envelope (SPEC-HAL-161 § 5.1)
-// ============================================================================
 
 /// Signal envelope wrapping source, target, kind, and payload.
 ///
@@ -124,11 +131,14 @@ pub enum SignalPayload {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalEnvelope {
     /// Who sent this signal.
-    pub source:  SignalSource,
+    pub source: SignalSource,
+
     /// Who should receive this signal.
-    pub target:  SignalTarget,
+    pub target: SignalTarget,
+
     /// Request/response/notification kind.
-    pub kind:    SignalKind,
+    pub kind: SignalKind,
+
     /// Typed payload.
     pub payload: SignalPayload,
 }
@@ -144,7 +154,7 @@ impl SignalEnvelope {
         Self::new(SignalSource::System, SignalTarget::Window(window), SignalKind::Notification, payload)
     }
 
-    /// Create a notification from one window to another.
+    /// Builds a window-to-window envelope with the supplied kind and payload.
     pub fn window_to_window(from: WindowId, to: WindowId, kind: SignalKind, payload: SignalPayload) -> Self {
         Self::new(SignalSource::Window(from), SignalTarget::Window(to), kind, payload)
     }
@@ -155,36 +165,16 @@ impl SignalEnvelope {
     }
 }
 
-// ============================================================================
-// Signal Bus (SPEC-HAL-161 § 4.1)
-// ============================================================================
-
-/// System-scoped signal bus for cross-window communication.
+/// Pending signal queue with FIFO collection and drop-oldest overflow.
 ///
-/// # Invariants
-///
-/// - INV-XWIN-001: Engine-internal only; no OS authority.
-/// - INV-XWIN-002: No implicit fan-out; only explicit targets.
-/// - INV-XWIN-003: Delivery only via `drain_pending()` in Signal Delivery Phase.
-/// - INV-XWIN-005: FIFO ordering; deterministic delivery.
-/// - INV-XWIN-008: Bounded queue with drop-oldest policy.
-///
-/// # Phase Guard
-///
-/// The bus does NOT deliver signals itself. The caller MUST:
-/// 1. Call `drain_pending()` only in the Signal Delivery Phase.
-/// 2. Not call `drain_pending()` during layout/scene/paint/routing.
-///
-/// The bus provides `is_delivery_safe()` as a debug assertion hook.
+/// The caller resolves the targets and dispatches pending envelopes in the
+/// Signal Delivery Phase defined by HAL-161. The bus flag covers the local
+/// queue drain and clears before the caller receives the envelopes.
 #[derive(Debug)]
 pub struct SignalBus {
-    /// Pending signals awaiting delivery (FIFO queue).
     queue:         VecDeque<SignalEnvelope>,
-    /// Maximum queue capacity (INV-XWIN-008).
     capacity:      usize,
-    /// Count of signals dropped due to capacity overflow.
     dropped_count: u64,
-    /// Phase guard: set to true during delivery to detect re-entrancy.
     delivering:    bool,
 }
 
@@ -194,9 +184,10 @@ impl SignalBus {
         Self::with_capacity(SIGNAL_BUS_DEFAULT_CAPACITY)
     }
 
-    /// Create a new signal bus with specified capacity.
+    /// Creates an empty bus with the supplied capacity in envelopes.
     ///
-    /// INV-XWIN-008: When capacity is exceeded, oldest signals are dropped.
+    /// A zero capacity takes the overflow path on every enqueue and retains
+    /// the latest envelope.
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             queue: VecDeque::with_capacity(capacity),
@@ -206,14 +197,12 @@ impl SignalBus {
         }
     }
 
-    /// Enqueue a signal for delivery.
+    /// Appends the envelope and reports whether the queue was below capacity.
     ///
-    /// INV-XWIN-008: If queue is at capacity, the oldest signal is dropped.
-    /// INV-XWIN-004: Enqueueing is always safe; no re-entrancy risk.
-    ///
-    /// Returns `true` if the signal was enqueued, `false` if an old signal was dropped.
+    /// At or above capacity, removes the oldest envelope if present,
+    /// increments the overflow count, appends the new envelope, and returns
+    /// `false`. Below capacity, appends the envelope and returns `true`.
     pub fn enqueue(&mut self, envelope: SignalEnvelope) -> bool {
-        // INV-XWIN-008: Drop-oldest policy
         if self.queue.len() >= self.capacity {
             self.queue.pop_front();
             self.dropped_count += 1;
@@ -225,23 +214,19 @@ impl SignalBus {
         }
     }
 
-    /// Drain all pending signals for delivery.
+    /// Moves all pending envelopes into an owned vector in FIFO order.
     ///
-    /// # Phase Requirement (INV-XWIN-003)
+    /// Sets the local drain flag during collection and clears it before
+    /// returning. The caller dispatches the returned envelopes in the
+    /// Signal Delivery Phase.
     ///
-    /// This method MUST ONLY be called in the Signal Delivery Phase:
-    /// - AFTER input routing completes
-    /// - BEFORE run_single_frame() (layout/scene/paint)
+    /// # Panics
     ///
-    /// The caller is responsible for phase correctness.
-    ///
-    /// # Re-entrancy Guard (INV-XWIN-004)
-    ///
-    /// Debug builds will panic if called while already delivering.
+    /// In debug builds, panics if the local drain flag is already set.
     pub fn drain_pending(&mut self) -> Vec<SignalEnvelope> {
-        // INV-XWIN-004: Re-entrancy guard
         debug_assert!(!self.delivering, "INV-XWIN-004 VIOLATION: SignalBus::drain_pending() called during delivery (re-entrancy)");
 
+        // Scope the flag to queue collection before returning the envelopes.
         self.delivering = true;
         let signals: Vec<_> = self.queue.drain(..).collect();
         self.delivering = false;
@@ -249,17 +234,14 @@ impl SignalBus {
         signals
     }
 
-    /// Check if delivery is currently in progress.
-    ///
-    /// Used by debug assertions to detect INV-XWIN-004 violations.
+    /// Returns whether the local queue drain flag is set.
     pub fn is_delivering(&self) -> bool {
         self.delivering
     }
 
-    /// Check if it's safe to call `drain_pending()`.
+    /// Returns whether the local queue drain flag is clear.
     ///
-    /// Returns `false` if delivery is already in progress (re-entrancy).
-    /// Callers SHOULD assert this in debug builds before delivery.
+    /// The caller determines when dispatch is allowed.
     pub fn is_delivery_safe(&self) -> bool {
         !self.delivering
     }
@@ -269,7 +251,9 @@ impl SignalBus {
         self.queue.len()
     }
 
-    /// Get the number of signals dropped due to capacity overflow.
+    /// Counts enqueues that took the overflow path.
+    ///
+    /// At zero capacity, this includes enqueues with no old envelope to remove.
     pub fn dropped_count(&self) -> u64 {
         self.dropped_count
     }
@@ -284,9 +268,7 @@ impl SignalBus {
         self.queue.is_empty()
     }
 
-    /// Clear all pending signals without delivering.
-    ///
-    /// Use with caution; signals will be lost.
+    /// Removes pending envelopes and preserves capacity, overflow count, and drain flag.
     pub fn clear(&mut self) {
         self.queue.clear();
     }
@@ -298,17 +280,12 @@ impl Default for SignalBus {
     }
 }
 
-// ============================================================================
-// Signal Endpoint (SPEC-HAL-161 § 4.3)
-// ============================================================================
-
 /// A pure data handle identifying a signal receiver.
 ///
 /// INV-XWIN-001: Endpoints do not own state or imply authority.
 /// They are opaque tokens for addressing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SignalEndpoint {
-    /// Unique endpoint ID.
     id: u64,
 }
 
@@ -324,19 +301,23 @@ impl SignalEndpoint {
     }
 }
 
-/// Generator for unique endpoint IDs.
+/// A per-instance counter for creating endpoint values.
+///
+/// The derived default starts at `0`. [`Self::new`] starts at `1`.
 #[derive(Debug, Default)]
 pub struct SignalEndpointAllocator {
     next_id: u64,
 }
 
 impl SignalEndpointAllocator {
-    /// Create a new allocator.
+    /// Creates an allocator whose first ID is `1`.
     pub fn new() -> Self {
         Self { next_id: 1 }
     }
 
-    /// Allocate a new unique endpoint.
+    /// Returns an endpoint with the current ID and increments the local counter.
+    ///
+    /// The counter uses ordinary `u64` addition.
     pub fn allocate(&mut self) -> SignalEndpoint {
         let id = self.next_id;
         self.next_id += 1;
