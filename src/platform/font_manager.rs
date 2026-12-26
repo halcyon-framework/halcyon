@@ -439,28 +439,30 @@ pub struct FontAsset {
     pub data: Arc<Vec<u8>>,
 }
 
-/// Platform-specific font handle for rasterization.
+/// Platform-specific rasterizer state stored with a [`LoadedFontFace`].
 ///
-/// Each platform backend uses its native API to rasterize glyphs.
-/// The handle wraps the platform-specific font object created from
-/// the same bytes used by rustybuzz for shaping.
+/// The build target determines which variants are available. Currently only
+/// the Windows variant carries a native font object.
 pub enum PlatformFontHandle {
-    /// Windows DirectWrite (IDWriteFontFace equivalent via dwrote)
+    /// A DirectWrite font face for rasterization on Windows.
     #[cfg(windows)]
-    DirectWrite { font_face: dwrote::FontFace },
-    /// Apple CoreText (CTFontRef)
+    DirectWrite {
+        /// The native face. [`FontManager`] creates it from the registered font
+        /// bytes at face index `0` with font simulations disabled.
+        font_face: dwrote::FontFace,
+    },
+
+    /// Core Text placeholder for macOS and iOS. It stores no `CTFont`.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    CoreText {
-        // CTFont created from our font data
-        // font: core_text::font::CTFont,
-    },
-    /// Linux/Unix FreeType (FT_Face)
+    CoreText {},
+
+    /// FreeType placeholder for Unix targets other than macOS and iOS.
+    /// It stores no `FT_Face`.
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
-    FreeType {
-        // FT_Face created from our font data
-        // face: freetype::Face,
-    },
-    /// Placeholder for platforms without native handle yet
+    FreeType {},
+
+    /// No native rasterizer handle. [`FontManager`] currently uses this
+    /// variant on all non-Windows targets.
     None,
 }
 
