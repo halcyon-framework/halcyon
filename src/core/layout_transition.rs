@@ -80,99 +80,95 @@ use std::collections::{HashMap, HashSet};
 //
 // ============================================================================
 
-/// SPEC-HAL-078A: Authorization decision for a layout transition candidate.
-///
-/// Each candidate must be explicitly classified. No silent fallback.
+/// The decision for one layout transition candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthorizationDecision {
-    /// Candidate is allowed to proceed to conflict resolution and binding.
+    /// The candidate passed this gate and can proceed to the remaining
+    /// qualification, conflict resolution and binding steps.
     Allowed,
-    /// Candidate is denied. Transition will not be created.
+
+    /// The candidate is refused for the given reason.
     Denied(DenialReason),
-    /// Candidate is deferred for later evaluation (future use).
+
+    /// Reserved decision carrying a deferral reason as data. The current
+    /// single-candidate gate returns allowed or denied decisions.
     Deferred(DeferralReason),
 }
 
-/// SPEC-HAL-078A: Reasons for denying a transition candidate.
-///
-/// Stage 1 enforcement includes identity, authority, and geometry checks.
-/// Debug-inspectable, no runtime cost when not observed.
+/// The reason a candidate failed an authorization check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenialReason {
-    /// AUTH-DENY-1: TreeWidgetId not present in previous frame.
-    /// Identity continuity requires presence in both frames.
+    /// The previous geometry buffer has no entry for the candidate's ID.
     IdentityNotInPrevious,
-    /// AUTH-DENY-2: TreeWidgetId not present in current frame.
-    /// Identity continuity requires presence in both frames.
+
+    /// The current geometry buffer has no entry for the candidate's ID.
     IdentityNotInCurrent,
-    /// AUTH-DENY-3: Transition creation attempted under LayoutAuthority.
-    /// SPEC-HAL-145: Transition operations are forbidden during layout phase.
+
+    /// Layout authority was active. This denial check is compiled only with
+    /// debug assertions.
     LayoutAuthorityActive,
-    /// AUTH-DENY-4: From rect is not a valid layout-authored snapshot.
-    /// Geometry sanity: from rect must originate from layout.
+
+    /// The candidate's `from` rectangle compares unequal to the previous entry.
     FromRectInvalid,
-    /// AUTH-DENY-5: To rect is not a valid layout-authored snapshot.
-    /// Geometry sanity: to rect must originate from layout.
+
+    /// The candidate's `to` rectangle compares unequal to the current entry.
     ToRectInvalid,
-    /// AUTH-DENY-6: Reparented widget (same ID but different parent path).
-    /// SPEC-HAL-078A Section 7: Semantic identity changed even if ID did not.
+
+    /// The candidate's ID is in the caller's reparented set.
     ReparentedWidget,
-    /// AUTH-DENY-7: Widget has active input capture.
-    /// SPEC-HAL-078A AUTH-COND-3: Non-interactive widgets only.
+
+    /// The candidate's ID is in the caller's input-capture set.
     ActiveInputCapture,
-    /// AUTH-DENY-8: Virtualized node (identity continuity is false).
-    /// SPEC-HAL-078A AUTH-DENY-1: Rects are recycled in virtualization.
+
+    /// The candidate's ID is in the caller's virtualized set.
     VirtualizedNode,
 }
 
-/// SPEC-HAL-078A: Reasons for deferring a transition candidate.
-///
-/// Deferred candidates may be re-evaluated in a future frame or stage.
-/// Placeholder for future extensions.
+/// Reasons carried by the reserved deferred decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeferralReason {
-    /// Deferred due to pending structural change.
+    /// A structural change is pending.
     PendingStructuralChange,
-    /// Deferred due to transition already in progress for this widget.
+
+    /// A transition for the same widget is already in progress.
     TransitionInProgress,
 }
 
-/// SPEC-HAL-078A: Debug information for a denied transition.
-///
-/// Debug-only. No runtime cost in release builds.
+/// An owned record of one candidate denial, available with debug assertions.
 #[derive(Debug, Clone, Copy)]
 #[cfg(debug_assertions)]
 pub struct AuthorizationDenialRecord {
-    /// Widget that was denied
+    /// The tree-managed ID of the denied candidate.
     pub widget_id: TreeWidgetId,
-    /// The denial reason
-    pub reason:    DenialReason,
+
+    /// The reason recorded for the denial.
+    pub reason: DenialReason,
 }
 
-/// SPEC-HAL-078A: Context for authorization checks.
+/// Borrowed geometry records and caller-supplied policy sets for authorization.
 ///
-/// Provides read-only access to tree state needed for authorization.
-/// Does not own any data - references are borrowed for the authorization pass.
+/// The caller supplies the facts checked by the gate. The context provides
+/// direct access to the recorded geometry and the declared set membership.
 pub struct AuthorizationContext<'a> {
-    /// Layout transition store for geometry snapshot verification.
-    pub store:           &'a LayoutTransitionStore,
-    /// Set of widget IDs that have been reparented this frame.
-    /// Empty if reparenting detection is not available.
-    pub reparented_ids:  &'a HashSet<TreeWidgetId>,
-    /// Set of widget IDs with active input capture.
-    /// Empty if input capture detection is not available.
-    pub captured_ids:    &'a HashSet<TreeWidgetId>,
-    /// Set of widget IDs that are virtualized.
-    /// Empty if virtualization detection is not available.
+    /// The store supplying previous and current buffer entries.
+    pub store: &'a LayoutTransitionStore,
+
+    /// IDs the caller reports as reparented.
+    pub reparented_ids: &'a HashSet<TreeWidgetId>,
+
+    /// IDs the caller reports as having active input capture.
+    pub captured_ids: &'a HashSet<TreeWidgetId>,
+
+    /// IDs the caller reports as virtualized.
     pub virtualized_ids: &'a HashSet<TreeWidgetId>,
 }
 
 impl<'a> AuthorizationContext<'a> {
-    /// Create a minimal authorization context with just the store.
+    /// Borrow `store` and use the same shared empty set for all three policy inputs.
     ///
-    /// For testing or when reparenting/capture detection is not available.
+    /// This supplies empty sets to the checker. Gathering policy facts
+    /// belongs to the caller.
     pub fn minimal(store: &'a LayoutTransitionStore) -> Self {
-        // We use a 'static empty set to avoid lifetime issues
         static EMPTY_SET: std::sync::LazyLock<HashSet<TreeWidgetId>> = std::sync::LazyLock::new(HashSet::new);
         Self {
             store,
@@ -187,25 +183,20 @@ impl<'a> AuthorizationContext<'a> {
 // SPEC-HAL-078A Stage 1.5: Authorization Functions
 // ============================================================================
 
-/// SPEC-HAL-078A: Authorize a single transition candidate.
+/// Check one transition candidate against recorded geometry and supplied policy facts.
 ///
-/// This is the SINGLE CHOKE POINT for all transition authorization.
-/// No transition may reach Stage 2 without passing this function.
+/// Call outside Layout authority. In builds with debug assertions, the gate
+/// first denies active Layout authority. It then requires a previous and
+/// current buffer entry, compares the endpoints in that order using `RectF`
+/// equality, and checks reparenting, input capture and virtualization in that
+/// order. It returns the first denial or `Allowed`.
 ///
-/// MECHANICAL LAWS ENFORCED (Stage 1):
-/// 1. Identity continuity: TreeWidgetId present in both frames
-/// 2. Authority legality: Not under LayoutAuthority
-/// 3. Geometry sanity: from and to rects are valid layout snapshots
-///
-/// AUTH-INV-2: Pure function with no side effects.
-/// AUTH-INV-4: Same input → same output.
+/// This check reads its inputs and returns a decision. Concrete mount
+/// qualification, final-layout completion and conflict resolution belong
+/// to the engine steps that handle them.
 #[inline]
 pub fn authorize_candidate(candidate: &LayoutTransitionCandidate, ctx: &AuthorizationContext) -> AuthorizationDecision {
-    // ========================================================================
-    // LAW 1: Authority legality
-    // Transition creation must occur OUTSIDE LayoutAuthority.
-    // SPEC-HAL-145: Layout → Transition → Paint are mutually exclusive phases.
-    // ========================================================================
+    // HAL-145: Callers keep transition admission outside Layout. Check it in debug builds.
     #[cfg(debug_assertions)]
     {
         if crate::core::rect_authority::is_layout_authority_active() {
@@ -213,61 +204,41 @@ pub fn authorize_candidate(candidate: &LayoutTransitionCandidate, ctx: &Authoriz
         }
     }
 
-    // ========================================================================
-    // LAW 2: Identity continuity
-    // Same TreeWidgetId must exist in both previous and current frames.
-    // ========================================================================
-
-    // Check previous frame presence via store
+    // Require both recorded entries for the same ID before comparing endpoints.
     if ctx.store.get_previous(candidate.id).is_none() {
         return AuthorizationDecision::Denied(DenialReason::IdentityNotInPrevious);
     }
 
-    // Check current frame presence via store
     if ctx.store.get_current(candidate.id).is_none() {
         return AuthorizationDecision::Denied(DenialReason::IdentityNotInCurrent);
     }
 
-    // ========================================================================
-    // LAW 3: Geometry sanity
-    // from and to rects must both be layout-authored snapshots.
-    // We verify by comparing against the store's recorded geometry.
-    // ========================================================================
-
-    // Verify from rect matches stored previous geometry
+    // Match each endpoint to its own buffer's recorded rectangle.
     if let Some(stored_from) = ctx.store.get_previous(candidate.id) {
         if stored_from != candidate.from {
             return AuthorizationDecision::Denied(DenialReason::FromRectInvalid);
         }
     }
 
-    // Verify to rect matches stored current geometry
     if let Some(stored_to) = ctx.store.get_current(candidate.id) {
         if stored_to != candidate.to {
             return AuthorizationDecision::Denied(DenialReason::ToRectInvalid);
         }
     }
 
-    // ========================================================================
-    // Additional Stage 1 Checks (from SPEC-HAL-078A Section 7-8)
-    // ========================================================================
-
-    // AUTH-DENY-5: Reparented widgets
+    // Apply the HAL-078A exclusions in order using the caller's policy sets.
     if ctx.reparented_ids.contains(&candidate.id) {
         return AuthorizationDecision::Denied(DenialReason::ReparentedWidget);
     }
 
-    // AUTH-COND-3: Non-interactive widget (active input capture denied)
     if ctx.captured_ids.contains(&candidate.id) {
         return AuthorizationDecision::Denied(DenialReason::ActiveInputCapture);
     }
 
-    // AUTH-DENY-1: Virtualized nodes
     if ctx.virtualized_ids.contains(&candidate.id) {
         return AuthorizationDecision::Denied(DenialReason::VirtualizedNode);
     }
 
-    // All checks passed - candidate is authorized
     AuthorizationDecision::Allowed
 }
 
