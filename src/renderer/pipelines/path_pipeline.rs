@@ -265,23 +265,24 @@ pub struct PathBindGroupLayouts {
     pub clips: wgpu::BindGroupLayout,
 }
 
-// ============================================================================
-// Path Pipeline
-// ============================================================================
-
-/// GPU path rendering pipeline.
+/// GPU resources for indexed drawing of tessellated paths (SPEC-R-004).
 ///
-/// Stage 6: Real GPU pipeline with buffer management and draw encoding.
-/// prepare_frame() uploads tessellated data, encode_draws() emits draw calls.
+/// Owns the render pipeline, its layouts, and the optional geometry buffers.
+/// [`Self::prepare_frame`] records the input counts and queues buffer writes.
+/// [`Self::encode_draws`] records a low-level indexed draw into a caller's pass.
 pub struct PathPipeline {
-    /// Pipeline layout
-    pub layout:             wgpu::PipelineLayout,
-    /// Vertex buffer layouts (position + instance)
-    pub vertex_layouts:     Vec<wgpu::VertexBufferLayout<'static>>,
-    /// Bind group layouts
+    /// Pipeline layout used to create the path render pipeline.
+    pub layout: wgpu::PipelineLayout,
+
+    /// Input layouts in buffer-slot order, with [`PathVertex`] in slot 0 and
+    /// [`PathInstance`] in slot 1.
+    pub vertex_layouts: Vec<wgpu::VertexBufferLayout<'static>>,
+
+    /// Layouts for group 0 globals and group 1 clips and path paint.
     pub bind_group_layouts: PathBindGroupLayouts,
-    /// Render pipeline for path drawing
-    pub render_pipeline:    wgpu::RenderPipeline,
+
+    /// Render pipeline used when encoding indexed path draws.
+    pub render_pipeline: wgpu::RenderPipeline,
 
     /// GPU vertex buffer (None until first ensure_vertex_capacity call)
     vertex_buffer:   Option<wgpu::Buffer>,
@@ -298,28 +299,27 @@ pub struct PathPipeline {
     /// Current instance buffer capacity in instances
     instance_capacity: u32,
 
-    /// Actual uploaded vertex count (for draw calls)
-    pub vertex_count:   u32,
-    /// Actual uploaded index count (for draw calls)
-    pub index_count:    u32,
-    /// Actual uploaded instance count (for draw calls)
+    /// Vertex count recorded at frame preparation before the empty-slice check.
+    pub vertex_count: u32,
+
+    /// Index element count recorded at frame preparation before the empty-slice check.
+    pub index_count: u32,
+
+    /// Instance count recorded at frame preparation before the empty-slice check.
     pub instance_count: u32,
 }
 
 impl PathPipeline {
-    /// Create a new path pipeline.
+    /// Creates the path render pipeline for `surface_format` on `device`.
     ///
-    /// Stage 4: Creates layouts and a real render pipeline with shaders.
-    /// The pipeline is compiled and ready, but frame/draw APIs remain no-ops.
+    /// Uses a triangle list with counterclockwise front faces, no culling, and
+    /// premultiplied over blending. Creates the shader, the input and dynamic
+    /// bind-group layouts, and the solid-paint uniform buffer.
     ///
-    /// # Arguments
-    /// * `device` - The wgpu device for resource creation
-    /// * `_queue` - The wgpu queue (unused in Stage 4)
-    /// * `config` - Surface configuration for format
-    /// Create a path pipeline for the given surface format.
+    /// Geometry buffers start unallocated with zero capacities and frame counts.
+    /// `_queue` is unused during creation.
     pub fn create_with_format(device: &wgpu::Device, _queue: &wgpu::Queue, surface_format: wgpu::TextureFormat) -> Self {
-        // Create bind group layout for globals (viewport uniforms)
-        // SPEC-HAL-081B: Enable dynamic offset for per-target globals binding
+        // SPEC-HAL-081B: The dynamic globals offset selects the current target.
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Path Pipeline Globals Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -334,8 +334,8 @@ impl PathPipeline {
             }],
         });
 
-        // Create bind group layout for clips (clip rectangles buffer)
-        // SPEC-HAL-081B: has_dynamic_offset=true for per-target clip slabs
+        // SPEC-HAL-081B: The dynamic clip offset selects a target's clip slab.
+        // A separate dynamic uniform offset selects the path paint.
         let clips_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("Path Pipeline Clips Layout"),
             entries: &[
@@ -367,23 +367,18 @@ impl PathPipeline {
             clips:   clips_layout,
         };
 
-        // Create pipeline layout
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label:              Some("Path Pipeline Layout"),
             bind_group_layouts: &[Some(&bind_group_layouts.globals), Some(&bind_group_layouts.clips)],
             immediate_size:     0,
         });
 
-        // Build vertex buffer layouts
         let vertex_layouts = vec![PathVertex::vertex_buffer_layout(), PathInstance::instance_buffer_layout()];
-
-        // Create shader module from WGSL source
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label:  Some("Path Shader"),
             source: wgpu::ShaderSource::Wgsl(PATH_SHADER_SOURCE.into()),
         });
 
-        // Create render pipeline
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label:          Some("Path Render Pipeline"),
             layout:         Some(&layout),
@@ -443,21 +438,18 @@ impl PathPipeline {
         }
     }
 
-    // ========================================================================
-    // Buffer Capacity Management
-    // ========================================================================
-
-    /// Ensure vertex buffer has at least `min_vertices` capacity.
+    /// Ensures capacity for at least `min_vertices` vertices.
     ///
-    /// Uses grow-double strategy: new_capacity = max(min_required, old_capacity * 2, MIN_SIZE).
-    /// Allocates a new buffer if current capacity is insufficient.
+    /// If capacity is insufficient, replaces the buffer with capacity equal to
+    /// the largest of the request, the previous capacity doubled with saturation,
+    /// and the internal vertex minimum. Upload the desired contents after growth.
+    /// A zero minimum is satisfied even before allocation.
     pub fn ensure_vertex_capacity(&mut self, device: &wgpu::Device, min_vertices: u32) {
         if self.vertex_capacity >= min_vertices {
             return;
         }
 
         let new_capacity = min_vertices.max(self.vertex_capacity.saturating_mul(2)).max(MIN_VERTEX_CAPACITY);
-
         let size = (new_capacity as usize) * std::mem::size_of::<PathVertex>();
 
         self.vertex_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
@@ -466,21 +458,21 @@ impl PathPipeline {
             usage:              wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::VERTEX,
             mapped_at_creation: false,
         }));
-
         self.vertex_capacity = new_capacity;
     }
 
-    /// Ensure index buffer has at least `min_indices` capacity.
+    /// Ensures capacity for at least `min_indices` index elements.
     ///
-    /// Uses grow-double strategy: new_capacity = max(min_required, old_capacity * 2, MIN_SIZE).
-    /// Allocates a new buffer if current capacity is insufficient.
+    /// If capacity is insufficient, replaces the buffer with capacity equal to
+    /// the largest of the request, the previous capacity doubled with saturation,
+    /// and the internal index minimum. Upload the desired contents after growth.
+    /// A zero minimum is satisfied even before allocation.
     pub fn ensure_index_capacity(&mut self, device: &wgpu::Device, min_indices: u32) {
         if self.index_capacity >= min_indices {
             return;
         }
 
         let new_capacity = min_indices.max(self.index_capacity.saturating_mul(2)).max(MIN_INDEX_CAPACITY);
-
         let size = (new_capacity as usize) * std::mem::size_of::<u32>();
 
         self.index_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
@@ -489,21 +481,21 @@ impl PathPipeline {
             usage:              wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::INDEX,
             mapped_at_creation: false,
         }));
-
         self.index_capacity = new_capacity;
     }
 
-    /// Ensure instance buffer has at least `min_instances` capacity.
+    /// Ensures capacity for at least `min_instances` instances.
     ///
-    /// Uses grow-double strategy: new_capacity = max(min_required, old_capacity * 2, MIN_SIZE).
-    /// Allocates a new buffer if current capacity is insufficient.
+    /// If capacity is insufficient, replaces the buffer with capacity equal to
+    /// the largest of the request, the previous capacity doubled with saturation,
+    /// and the internal instance minimum. Upload the desired contents after growth.
+    /// A zero minimum is satisfied even before allocation.
     pub fn ensure_instance_capacity(&mut self, device: &wgpu::Device, min_instances: u32) {
         if self.instance_capacity >= min_instances {
             return;
         }
 
         let new_capacity = min_instances.max(self.instance_capacity.saturating_mul(2)).max(MIN_INSTANCE_CAPACITY);
-
         let size = (new_capacity as usize) * std::mem::size_of::<PathInstance>();
 
         self.instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
@@ -512,18 +504,16 @@ impl PathPipeline {
             usage:              wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::VERTEX,
             mapped_at_creation: false,
         }));
-
         self.instance_capacity = new_capacity;
     }
 
-    // ========================================================================
-    // Buffer Upload
-    // ========================================================================
-
-    /// Upload vertex data to GPU.
+    /// Queues a write of `data` at byte offset 0 in the allocated vertex buffer.
+    ///
+    /// Frame counts are recorded separately by [`Self::prepare_frame`].
     ///
     /// # Panics
-    /// Panics if `ensure_vertex_capacity` was not called with sufficient capacity.
+    ///
+    /// Panics if the vertex buffer is absent or `data.len()` exceeds its capacity.
     pub fn upload_vertices(&mut self, queue: &wgpu::Queue, data: &[PathVertex]) {
         let buffer = self.vertex_buffer.as_ref().expect("upload_vertices called without ensure_vertex_capacity");
 
@@ -532,10 +522,13 @@ impl PathPipeline {
         queue.write_buffer(buffer, 0, bytemuck::cast_slice(data));
     }
 
-    /// Upload index data to GPU.
+    /// Queues a write of `data` at byte offset 0 in the allocated index buffer.
+    ///
+    /// Frame counts are recorded separately by [`Self::prepare_frame`].
     ///
     /// # Panics
-    /// Panics if `ensure_index_capacity` was not called with sufficient capacity.
+    ///
+    /// Panics if the index buffer is absent or `data.len()` exceeds its capacity.
     pub fn upload_indices(&mut self, queue: &wgpu::Queue, data: &[u32]) {
         let buffer = self.index_buffer.as_ref().expect("upload_indices called without ensure_index_capacity");
 
@@ -544,10 +537,13 @@ impl PathPipeline {
         queue.write_buffer(buffer, 0, bytemuck::cast_slice(data));
     }
 
-    /// Upload instance data to GPU.
+    /// Queues a write of `data` at byte offset 0 in the allocated instance buffer.
+    ///
+    /// Frame counts are recorded separately by [`Self::prepare_frame`].
     ///
     /// # Panics
-    /// Panics if `ensure_instance_capacity` was not called with sufficient capacity.
+    ///
+    /// Panics if the instance buffer is absent or `data.len()` exceeds its capacity.
     pub fn upload_instances(&mut self, queue: &wgpu::Queue, data: &[PathInstance]) {
         let buffer = self.instance_buffer.as_ref().expect("upload_instances called without ensure_instance_capacity");
 
@@ -596,33 +592,34 @@ impl PathPipeline {
         self.instance_buffer.is_some()
     }
 
-    /// Get readonly access to bind group layouts.
+    /// Borrows the layout handles for globals and for clips and path paint.
     pub fn bind_group_layouts(&self) -> &PathBindGroupLayouts {
         &self.bind_group_layouts
     }
 
-    /// Get readonly access to vertex buffer (for PathRenderer draw encoding).
+    /// Borrows the current vertex buffer if one has been allocated.
     pub fn vertex_buffer(&self) -> Option<&wgpu::Buffer> {
         self.vertex_buffer.as_ref()
     }
 
-    /// Get readonly access to index buffer (for PathRenderer draw encoding).
+    /// Borrows the current index buffer if one has been allocated.
     pub fn index_buffer(&self) -> Option<&wgpu::Buffer> {
         self.index_buffer.as_ref()
     }
 
-    /// Get readonly access to instance buffer (for PathRenderer draw encoding).
+    /// Borrows the current instance buffer if one has been allocated.
     pub fn instance_buffer(&self) -> Option<&wgpu::Buffer> {
         self.instance_buffer.as_ref()
     }
 
-    /// Get readonly access to render pipeline (for PathRenderer draw encoding).
+    /// Borrows the path render pipeline.
     pub fn render_pipeline(&self) -> &wgpu::RenderPipeline {
         &self.render_pipeline
     }
 
-    /// Bind clips for the low-level solid path APIs. When encoding with a dynamic
-    /// clip offset, the binding must describe one clip slot.
+    /// Creates group 1 from the caller's clip storage and the pipeline's solid-paint
+    /// uniform. For encoding with a dynamic clip offset, size the binding for a
+    /// single clip slot.
     pub fn create_clips_bind_group(&self, device: &wgpu::Device, clips: wgpu::BufferBinding<'_>) -> wgpu::BindGroup {
         self.bind_clips_and_materials(device, clips, None)
     }
@@ -648,13 +645,11 @@ impl PathPipeline {
         })
     }
 
-    // ========================================================================
-    // Frame API (Stage 6: Real Upload + Draw)
-    // ========================================================================
-
-    /// Prepare frame data for rendering.
+    /// Records counts from the three slices in `batch` and queues their uploads.
     ///
-    /// Resizes GPU buffers if needed and uploads tessellated path data.
+    /// The counts are set before checking for empty slices. If any slice is empty,
+    /// preparation returns before allocation or upload. Otherwise it grows the
+    /// buffers as needed and queues a write for each slice at byte offset 0.
     pub fn prepare_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, batch: &PathBatch) {
         self.prepare_frame_with_upload(device, batch, |destination, data| {
             queue.write_buffer(destination, 0, data);
@@ -689,28 +684,32 @@ impl PathPipeline {
         upload(self.instance_buffer.as_ref().expect("path instance capacity must provide a buffer"), bytemuck::cast_slice(batch.instances));
     }
 
-    /// Encode draw commands into a render pass.
+    /// Encodes a single low-level indexed draw into `pass`.
     ///
-    /// Binds pipeline, bind groups, buffers, and emits indexed draw call.
+    /// Returns early if the index or instance count is zero, or if any of the
+    /// three geometry buffers is absent. Otherwise binds `globals_bg` at group 0
+    /// and `clips_bg` at group 1 with all dynamic offsets set to zero.
     ///
-    /// # Arguments
-    /// * `pass` - The render pass to encode into
-    /// * `globals_bg` - Bind group for globals (group 0)
-    /// * `clips_bg` - Group 1 created by `create_clips_bind_group`
+    /// The draw uses `Uint32` indices, base vertex zero, and the full index range
+    /// for each instance in the prepared counts. The path renderer handles
+    /// per-path [`PathDrawCommand`] ranges through its own encoder.
     pub fn encode_draws<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, globals_bg: &'a wgpu::BindGroup, clips_bg: &'a wgpu::BindGroup) {
-        // Skip if nothing to draw
         if self.index_count == 0 || self.instance_count == 0 {
             return;
         }
 
+        // All three geometry buffers must be available before changing pass state.
+        // They supply positions, indices, and per-instance inputs respectively.
         let vertex_buffer = match &self.vertex_buffer {
             Some(b) => b,
             None => return,
         };
+
         let index_buffer = match &self.index_buffer {
             Some(b) => b,
             None => return,
         };
+
         let instance_buffer = match &self.instance_buffer {
             Some(b) => b,
             None => return,
@@ -722,6 +721,7 @@ impl PathPipeline {
         pass.set_vertex_buffer(0, vertex_buffer.slice(..));
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
         pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+
         pass.draw_indexed(0..self.index_count, 0, 0..self.instance_count);
     }
 }
