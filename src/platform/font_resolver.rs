@@ -1,7 +1,9 @@
-//! SPEC-HAL-049: Font Resolution Pipeline
+//! Select a registered font face by family and style or by character coverage.
 //!
-//! Deterministic font resolution from logical styles to concrete LoadedFontFace objects.
-//! Works only with fonts registered in FontManager; never consults OS APIs.
+//! [`FontResolver::resolve`] matches a font stack without examining text.
+//! Use [`FontResolver::find_fallback_for_char`] for a separate character query.
+//! Both return [`ResolvedFontFace`] metadata on success. Neither query loads
+//! fonts or searches the operating system.
 
 use crate::platform::font_manager::{FontFaceCatalog, FontFamily, FontManager, FontStack, FontWeight, ResolvedFontFace};
 
@@ -10,22 +12,33 @@ enum RegistryView<'a> {
     Catalog(&'a FontFaceCatalog),
 }
 
-/// Font resolver for deterministic style-to-face mapping (SPEC-049 §5).
+/// Selects faces from a borrowed [`FontManager`] or [`FontFaceCatalog`].
 ///
-/// Borrows a FontManager and provides pure resolution logic.
-/// Never touches OS APIs; all faces come from the FontManager registry.
+/// Both views exclude the dedicated default UI Medium and UI caption faces.
+///
+/// Generic name heuristics, last-resort selection and character fallback use
+/// the same score. Start with `900` minus the absolute numeric weight difference.
+/// Add `1000` if the italic flags match and one point per 100 characters in
+/// the stored coverage map, rounding down. The highest score wins, with ties
+/// going to the lowest font ID.
 pub struct FontResolver<'a> {
     view: RegistryView<'a>,
 }
 
 impl<'a> FontResolver<'a> {
-    /// Create a new FontResolver backed by a FontManager.
+    /// Borrow the manager without copying its registry. Matching uses the
+    /// weight and italic flag supplied at registration.
     pub fn new(font_manager: &'a FontManager) -> Self {
         Self {
             view: RegistryView::Manager(font_manager),
         }
     }
 
+    /// Borrow an immutable catalog without copying it.
+    ///
+    /// [`FontManager::face_catalog`] captures the weight and italic flag parsed
+    /// from each face. These can differ from the registered values. Later
+    /// registrations leave the snapshot unchanged.
     pub fn with_catalog(catalog: &'a FontFaceCatalog) -> Self {
         Self {
             view: RegistryView::Catalog(catalog),
@@ -59,21 +72,28 @@ impl<'a> FontResolver<'a> {
         }
     }
 
-    /// Resolve a font stack to a concrete face (SPEC-049 §5 resolution pipeline).
+    /// Try the families in `stack` in order and return metadata for the first
+    /// match, falling back to other registered faces if needed.
     ///
-    /// Resolution stages:
-    /// 1. Primary matching within FontManager (stack order)
-    /// 2. Generic fallback families (SansSerif → SystemUI → Serif → Monospace)
-    /// 3. Last-resort fallback (highest coverage face)
+    /// Named families require a case-sensitive name match and the requested
+    /// italic flag. The closest numeric weight wins, then the lowest font ID.
+    /// A generic family first tries its exact category name by the same rules.
+    /// If that fails, the resolver scores faces whose registered names suggest
+    /// the category.
+    ///
+    /// If the stack is empty or no entry matches, the resolver tries `SansSerif`,
+    /// `SystemUI`, `Serif` and `Monospace` in that order. As a last resort, it
+    /// chooses the highest-scoring face across all families. It returns `None`
+    /// only when no face is eligible.
+    ///
+    /// This query does not check whether the selected face covers any particular text.
     pub fn resolve(&self, stack: &FontStack, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
-        // Stage 1: Primary matching within stack
         for family in stack.iter() {
             if let Some(face) = self.resolve_family(family, weight, italic) {
                 return Some(face);
             }
         }
 
-        // Stage 2: Generic fallback families
         let fallback_order = [FontFamily::SansSerif, FontFamily::SystemUI, FontFamily::Serif, FontFamily::Monospace];
 
         for family in &fallback_order {
@@ -82,27 +102,25 @@ impl<'a> FontResolver<'a> {
             }
         }
 
-        // Stage 3: Last-resort fallback - any face with best coverage
+        // The last resort scores style and coverage together, regardless of family.
         self.find_best_coverage_face(weight, italic)
     }
 
-    /// Find a fallback face that covers a specific codepoint (SPEC-049 §5 Stage 4).
+    /// Return metadata for the highest-scoring eligible face whose stored
+    /// coverage map contains `ch`, or `None` if no such face exists.
     ///
-    /// Used during shaping when a glyph is missing from the primary face.
-    /// Searches all registered faces for one that covers the codepoint.
+    /// The lower font ID wins a tie. The coverage check uses only the stored
+    /// map. Paragraph layout still has to shape and accept the entire source cluster.
     pub fn find_fallback_for_char(&self, ch: char, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
-        // Collect faces that cover this codepoint
         let mut candidates: Vec<ResolvedFontFace> = self.faces().into_iter().filter(|face| face.coverage_map.covers(ch)).collect();
 
         if candidates.is_empty() {
             return None;
         }
 
-        // Sort by style match quality, then by coverage count
         candidates.sort_by(|a, b| {
             let a_score = self.style_match_score(a, weight, italic);
             let b_score = self.style_match_score(b, weight, italic);
-            // Higher score is better, so reverse
             b_score.cmp(&a_score).then_with(|| a.font_id.cmp(&b.font_id))
         });
 
