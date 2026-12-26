@@ -4388,57 +4388,68 @@ impl ScrollIntentAdmission {
     }
 }
 
-/// SPEC-HAL-151: Per-window interaction state.
+/// Interaction state owned by one window/domain under HAL-151.
 ///
-/// Contains all state that was previously global in EventRouter.
-/// Each window/domain has its own isolated instance of this state.
-///
-/// INV-151-DOMAIN-ISOLATION: State does not leak between domains.
+/// The registry associates each state with its domain. Focus, pointer capture,
+/// gesture arbitration, scrolling and keyboard authority retain their existing owners
+/// and domain boundaries (INV-151-DOMAIN-ISOLATION).
 /// INV-151-SINGLE-DOMAIN-PER-EVENT: Each event routes to exactly one domain.
+/// Constructing this state alone does not register a window or admit an event for routing.
 pub struct InteractionDomainState {
-    ui_interaction_policy:                 UiInteractionPolicy,
-    /// Focus manager for this domain
-    pub focus_manager:                     FocusManager,
-    /// Legacy pointer capture (retained for compatibility)
-    pub pointer_capture:                   PointerCapture,
-    /// SPEC-HAL-128: Per-pointer capture manager
-    pub pointer_capture_manager:           PointerCaptureManager,
-    /// SPEC-HAL-128 Stage 2: Gesture candidate registry
-    pub gesture_registry:                  GestureRegistry,
+    ui_interaction_policy: UiInteractionPolicy,
+
+    /// Focus state and traversal manager belonging to this interaction domain.
+    pub focus_manager: FocusManager,
+
+    /// Existing compatibility pointer-capture state for this domain.
+    pub pointer_capture: PointerCapture,
+
+    /// Per-pointer capture manager for this domain (HAL-128).
+    pub pointer_capture_manager: PointerCaptureManager,
+
+    /// Gesture-candidate registry used by this domain's existing arbitration owner (HAL-128).
+    pub gesture_registry: GestureRegistry,
+
     pub(crate) relative_pointer_authority: Option<Box<dyn crate::core::relative_pointer_authority::RelativePointerLeaseControl>>,
-    pub(crate) native_geometry: Option<Box<native_geometry::NativeGeometryOwner>>,
-    /// Currently hovered widget in this domain
-    pub hovered_widget:                    Option<TreeWidgetId>,
-    /// SPEC-HAL-241: Drag and drop state for this domain
-    pub drag_drop:                         DragDropState,
-    /// SPEC-HAL-038: Scroll capture owner (distinct from pointer capture).
-    /// An absent touch source denotes the existing wheel routing authority.
-    pub scroll_capture_owner:              Option<TreeWidgetId>,
-    scroll_touch_source:                   Rc<RefCell<Option<TouchScrollAuthority>>>,
-    /// SPEC-HAL-176: Current keyboard authority mode for this domain.
-    pub keyboard_mode:                     KeyboardAuthorityMode,
-    /// SPEC-HAL-176: Timestamp of the most recent `KeyDown` consumed by
-    /// `dispatch_engine_action`. The platform layer timestamps each paired
-    /// `Key` + `TextInput` emission with the same `Instant`; matching on
-    /// `time` lets the engine swallow the paired `TextInput` from a press
-    /// whose Key half was a binding/mode-switch, preventing characters from
-    /// leaking into focused input controls. Cleared by any subsequent
-    /// `TextInput` (matched or not) and overwritten by the next consumed
-    /// `KeyDown`. `None` outside the short window between a consumed
-    /// `KeyDown` and its paired `TextInput`.
-    pub swallow_text_at:                   Option<web_time::Instant>,
+    pub(crate) native_geometry:            Option<Box<native_geometry::NativeGeometryOwner>>,
+
+    /// Stored hovered-widget identity for this domain, or `None` when no widget is recorded.
+    pub hovered_widget: Option<TreeWidgetId>,
+
+    /// Drag-and-drop state retained by this interaction domain (HAL-241).
+    pub drag_drop: DragDropState,
+
+    /// Stored scroll-capture owner, distinct from pointer capture.
+    /// An absent touch source retains the existing wheel-routing interpretation.
+    pub scroll_capture_owner: Option<TreeWidgetId>,
+
+    scroll_touch_source: Rc<RefCell<Option<TouchScrollAuthority>>>,
+
+    /// Current keyboard-authority mode retained for this domain (HAL-328).
+    /// Reading or storing the mode does not itself deliver focus or capture lifecycle events.
+    pub keyboard_mode: KeyboardAuthorityMode,
+
+    /// Timestamp used by existing App/router paths to suppress an exact paired `TextInput`.
+    /// Command consumption and applicable native-key reservations can store this marker.
+    /// Each subsequent text observation takes and clears it; only a matching timestamp
+    /// suppresses that observation. A later consuming key can replace the marker.
+    pub swallow_text_at: Option<web_time::Instant>,
 }
 
 impl InteractionDomainState {
-    /// Create a new interaction domain state with default values.
+    /// Constructs a standalone PRIMARY-domain state with the default interaction policy.
+    /// This does not register or activate a window.
     pub fn new() -> Self {
         Self::with_ui_interaction_policy(UiInteractionPolicy::default())
     }
 
+    /// Constructs a standalone PRIMARY-domain state with the supplied interaction policy.
+    /// The normal per-domain owners keep their existing initial values; no window is registered or activated.
     pub fn with_ui_interaction_policy(policy: UiInteractionPolicy) -> Self {
         Self::new_for_domain(InteractionDomainId::PRIMARY, policy)
     }
 
+    /// Copies the interaction policy stored for this domain without changing it.
     pub fn ui_interaction_policy(&self) -> UiInteractionPolicy {
         self.ui_interaction_policy
     }
@@ -4529,27 +4540,23 @@ impl InteractionDomainState {
 }
 
 impl Default for InteractionDomainState {
+    /// Constructs the same standalone default-policy state as `Self::new`.
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// SPEC-HAL-151: Registry of interaction domains.
+/// HAL-151 registry of window/domain mappings and their owned interaction states.
 ///
-/// Maps windows to their interaction domains and owns domain state.
-/// Provides the lookup required before routing any event.
-///
-/// INV-151-DOMAIN-RESOLVE: Every event MUST resolve to a domain before routing.
-/// INV-151-NO-DEFAULT-DOMAIN: Events without a valid domain are dropped.
+/// Lookup, stored active-window selection and routing admission are distinct operations.
+/// INV-151-DOMAIN-RESOLVE and INV-151-NO-DEFAULT-DOMAIN keep unknown-window lookup
+/// from falling back to PRIMARY. The active-window predicate alone does not establish
+/// that a mapping or state exists.
 pub struct InteractionDomains {
     ui_interaction_policy: UiInteractionPolicy,
-    /// Maps WindowId to its primary interaction domain
     primary_by_window:     HashMap<WindowId, InteractionDomainId>,
-    /// Owns the actual domain state
     state_by_domain:       HashMap<InteractionDomainId, InteractionDomainState>,
-    /// Currently active window (receives input)
     active_window:         Option<WindowId>,
-    /// Next domain ID for allocation
     next_domain_id:        u64,
 }
 
@@ -4560,11 +4567,13 @@ pub(crate) struct PreparedInteractionDomainUnregistration {
 }
 
 impl InteractionDomains {
-    /// Create a new registry with primary window/domain pre-registered.
+    /// Constructs the registry with the default interaction policy and PRIMARY registered and active.
     pub fn new() -> Self {
         Self::with_ui_interaction_policy(UiInteractionPolicy::default())
     }
 
+    /// Constructs the registry with the supplied policy, PRIMARY registered and active,
+    /// and the next domain number initialized to one. Later registrations receive the stored policy.
     pub fn with_ui_interaction_policy(ui_interaction_policy: UiInteractionPolicy) -> Self {
         let mut domains = Self {
             ui_interaction_policy,
@@ -4583,52 +4592,50 @@ impl InteractionDomains {
         domains
     }
 
-    /// Get the domain ID for a window.
+    /// Copies the domain ID mapped to the supplied window, or `None` when it is unregistered.
+    /// No domain is created and there is no PRIMARY fallback.
     pub fn domain_for_window(&self, window_id: WindowId) -> Option<InteractionDomainId> {
         self.primary_by_window.get(&window_id).copied()
     }
 
-    /// Get mutable reference to domain state.
-    ///
-    /// INV-151-DOMAIN-RESOLVE: Returns None if domain doesn't exist.
+    /// Borrows the state stored for a domain ID, or returns `None` when it is absent.
+    /// INV-151-DOMAIN-RESOLVE: This lookup does not create replacement state.
     pub fn state_mut(&mut self, domain_id: InteractionDomainId) -> Option<&mut InteractionDomainState> {
         self.state_by_domain.get_mut(&domain_id)
     }
 
-    /// Get immutable reference to domain state.
+    /// Borrows the state stored for a domain ID, or returns `None` when it is absent.
     pub fn state(&self, domain_id: InteractionDomainId) -> Option<&InteractionDomainState> {
         self.state_by_domain.get(&domain_id)
     }
 
-    /// Resolve window to domain state (convenience method).
-    ///
-    /// Returns None if window has no registered domain.
+    /// Resolves a window mapping and borrows its domain state.
+    /// Returns `None` when either entry is absent, without registration, activation or PRIMARY fallback.
     pub fn resolve_window_mut(&mut self, window_id: WindowId) -> Option<&mut InteractionDomainState> {
         let domain_id = self.primary_by_window.get(&window_id).copied()?;
         self.state_by_domain.get_mut(&domain_id)
     }
 
-    /// Get the currently active window.
+    /// Copies the currently stored active-window selection; `None` means no window is selected.
     pub fn active_window(&self) -> Option<WindowId> {
         self.active_window
     }
 
-    /// Set the active window.
-    ///
-    /// Called when window focus changes. Only the active window receives
-    /// pointer/keyboard input. FocusChanged events update this.
+    /// Replaces only the stored active-window selection.
+    /// This setter does not validate registration or deliver focus/capture teardown.
     pub fn set_active_window(&mut self, window_id: Option<WindowId>) {
         self.active_window = window_id;
     }
 
-    /// Check if a window is the currently active one.
+    /// Compares the supplied window with the stored active selection without checking registration.
     pub fn is_active_window(&self, window_id: WindowId) -> bool {
         self.active_window == Some(window_id)
     }
 
-    /// Register a new window with a new domain.
-    ///
-    /// Returns the assigned domain ID.
+    /// Allocates the next domain ID, maps the supplied window to it and stores fresh state
+    /// using this registry's interaction policy. This does not select the active window.
+    /// An existing window mapping is replaced without removing its previous domain-state entry;
+    /// this method does not perform duplicate-registration validation.
     pub fn register_window(&mut self, window_id: WindowId) -> InteractionDomainId {
         let domain_id = InteractionDomainId(self.next_domain_id);
         self.next_domain_id += 1;
@@ -4670,53 +4677,57 @@ impl InteractionDomains {
         }
     }
 
-    /// Get the primary domain state (convenience for single-window mode).
+    /// Borrows the stored PRIMARY-domain state without selecting or registering a window.
+    ///
+    /// # Panics
+    /// Panics if the PRIMARY-domain state is absent.
     pub fn primary_state_mut(&mut self) -> &mut InteractionDomainState {
         self.state_by_domain
             .get_mut(&InteractionDomainId::PRIMARY)
             .expect("Primary domain must always exist")
     }
 
-    /// Get the primary domain state immutably.
+    /// Borrows the stored PRIMARY-domain state without selecting or registering a window.
+    ///
+    /// # Panics
+    /// Panics if the PRIMARY-domain state is absent.
     pub fn primary_state(&self) -> &InteractionDomainState {
         self.state_by_domain
             .get(&InteractionDomainId::PRIMARY)
             .expect("Primary domain must always exist")
     }
 
-    /// SPEC-HAL-151: Check if an event should be routed based on active window.
+    /// Evaluates the active-window predicate from HAL-151 (INV-151-ACTIVE-WINDOW-GATE).
     ///
-    /// Returns true if the event should be routed, false if it should be dropped.
-    /// Events from non-active windows are dropped, EXCEPT:
-    /// - FocusChanged (needed to switch active window)
-    /// - Resize (window size changes regardless of focus)
-    /// - Tick (timer events are global)
-    ///
-    /// INV-151-ACTIVE-WINDOW-GATE: Only active window receives input events.
+    /// `FocusChanged`, `Resize` and `Tick` pass this predicate regardless of active selection.
+    /// Every other variant passes only when its originating window equals the stored active
+    /// window. This query does not resolve a domain, validate registration or dispatch input.
     pub fn should_route_event(&self, event: &FusedInputEvent) -> bool {
-        // Always route these event types regardless of active window
+        // Lifecycle exemptions do not replace the separate domain lookup.
         match event {
             FusedInputEvent::FocusChanged { .. } | FusedInputEvent::Resize { .. } | FusedInputEvent::Tick { .. } => return true,
             _ => {}
         }
 
-        // For all other events, check active window
+        // Retain the origin check separately from the lifecycle exemptions.
         let event_window_id = event.window_id();
+
         match self.active_window {
             Some(active) => active == event_window_id,
             None => false, // No active window, drop all non-exempt events
         }
     }
 
-    /// SPEC-HAL-151: Handle FocusChanged event and perform domain teardown if needed.
+    /// Updates stored window activation and performs this helper's local focus-loss teardown.
     ///
-    /// On focus gain: sets active_window to the event's window.
-    /// On focus loss for the active window: clears active_window and tears down domain state.
+    /// Gain stores the supplied window without registration validation. Loss of the stored
+    /// active window clears that selection and, when its state exists, releases the stored
+    /// captures, gesture candidates, hover, scroll capture and focus. Loss of another window
+    /// does not perform that teardown. The result is the supplied window's registered state,
+    /// or `None` when lookup fails.
     ///
-    /// Returns the domain state for the event's window if it should be routed,
-    /// or None if the domain doesn't exist (event should be dropped).
-    ///
-    /// INV-151-FOCUS-TEARDOWN: Focus loss cancels all pointer sessions and clears state.
+    /// The existing App/router focus path performs lifecycle delivery before this helper;
+    /// this method alone does not replace that complete HAL-151 focus transition.
     pub fn handle_focus_changed(&mut self, window_id: WindowId, focused: bool) -> Option<&mut InteractionDomainState> {
         if focused {
             // Window gained focus - make it active
@@ -4731,7 +4742,7 @@ impl InteractionDomains {
 
                 // Perform teardown on the domain state
                 if let Some(domain_state) = self.resolve_window_mut(window_id) {
-                    // INV-151-FOCUS-TEARDOWN: Clear all interaction state
+                    // Release this helper's stored capture, gesture, hover, scroll and focus state.
                     domain_state.pointer_capture_manager.cancel_all_captures();
                     domain_state.pointer_capture.release();
                     domain_state.gesture_registry.clear_all();
@@ -4743,12 +4754,13 @@ impl InteractionDomains {
             }
         }
 
-        // Return domain state for routing
+        // Resolve the supplied window after this helper's local state update.
         self.resolve_window_mut(window_id)
     }
 }
 
 impl Default for InteractionDomains {
+    /// Constructs the same default-policy PRIMARY registry as `Self::new`.
     fn default() -> Self {
         Self::new()
     }
