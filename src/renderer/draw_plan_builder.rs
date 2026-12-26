@@ -21,58 +21,138 @@ use crate::{
 };
 use std::{collections::HashMap, marker::PhantomData};
 
-/// HAL-388: final composed-scene admission, before any GPU Compile/acquisition.
+/// Frosted Glass admission refusals for the final composed scene during CPU Build
+/// under SPEC-HAL-385.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrostedGlassBuildRefusal {
-    InvalidClip { depth: usize },
-    UnsupportedClip { depth: usize },
+    /// An inherited clip has non-finite or out-of-domain geometry or corner radii.
+    InvalidClip {
+        /// One-based position of the invalid clip in the full inherited stack.
+        depth: usize,
+    },
+
+    /// The inherited stack contains a second clip with positive corner rounding.
+    UnsupportedClip {
+        /// One-based position of that second rounded clip in the full inherited stack.
+        depth: usize,
+    },
+
+    /// The selected Frosted Glass geometry or appearance failed Build admission.
     InvalidGeometry,
+
+    /// The Frosted Glass marker shares its effective order with another
+    /// executable primitive or a nonempty path.
     AmbiguousOrder,
-    OccurrenceLimit { limit: usize, requested: usize },
+
+    /// The accumulated Frosted Glass occurrence count exceeded the full-plan limit.
+    OccurrenceLimit {
+        /// Frosted Glass occurrence limit for the full plan.
+        limit: usize,
+
+        /// Accumulated count observed at refusal across the surfaces processed so far.
+        requested: usize,
+    },
 }
 
+/// A CPU draw-plan refusal and its source context.
+///
+/// [`DrawPlanBuilder::build_multi`] reports the affected surface and includes
+/// the original scene node when available.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DrawPlanBuildError {
+    /// The surface's Bloom request failed Build admission.
     Bloom {
+        /// Surface being built at refusal.
         surface_id: SurfaceId,
-        node_key:   Option<crate::core::scene_identity::SceneNodeKey>,
-        reason:     crate::renderer::BloomBuildRefusal,
+
+        /// Original scene node key, when available.
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+
+        /// Typed reason for refusing Bloom at Build.
+        reason: crate::renderer::BloomBuildRefusal,
     },
+
+    /// Frosted Glass failed scene or full-plan admission.
     FrostedGlass {
+        /// Surface being built at refusal.
         surface_id: SurfaceId,
-        node_key:   Option<crate::core::scene_identity::SceneNodeKey>,
-        reason:     FrostedGlassBuildRefusal,
+
+        /// Original scene node key, when available. The full-plan limit refusal
+        /// leaves this unset.
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+
+        /// Typed reason for refusing Frosted Glass at Build.
+        reason: FrostedGlassBuildRefusal,
     },
+
+    /// Analytic surface admission encountered a second inherited clip with
+    /// positive corner rounding.
     UnsupportedAnalyticSurfaceClip {
-        surface_id:         SurfaceId,
-        node_key:           Option<crate::core::scene_identity::SceneNodeKey>,
+        /// Surface being built at refusal.
+        surface_id: SurfaceId,
+
+        /// Original scene node key, when available.
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+
+        /// One-based position of that second rounded clip in the full inherited stack.
         rounded_clip_depth: usize,
     },
+
+    /// An inherited clip selected for analytic surface admission has invalid
+    /// geometry or corner radii.
     InvalidAnalyticSurfaceClip {
-        surface_id:         SurfaceId,
-        node_key:           Option<crate::core::scene_identity::SceneNodeKey>,
+        /// Surface being built at refusal.
+        surface_id: SurfaceId,
+
+        /// Original scene node key, when available.
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+
+        /// One-based position of the invalid clip in the full inherited stack,
+        /// including entries skipped during validation.
         rounded_clip_depth: usize,
     },
+
+    /// Analytic surface geometry, scale, or projection failed Build admission.
     InvalidAnalyticSurfaceTarget {
+        /// Surface being built at refusal.
         surface_id: SurfaceId,
-        node_key:   Option<crate::core::scene_identity::SceneNodeKey>,
+
+        /// Original scene node key, when available.
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
     },
+
+    /// The accumulated analytic surface count exceeded the full-plan limit.
     AnalyticSurfaceCapacityExceeded {
+        /// Surface being built at refusal.
         surface_id: SurfaceId,
-        limit:      usize,
-        requested:  usize,
+
+        /// Analytic surface limit for the full plan.
+        limit: usize,
+
+        /// Accumulated count observed at refusal across the surfaces processed so far.
+        requested: usize,
     },
+
+    /// Local Ambient Glow inherited a clip with positive corner rounding.
     UnsupportedLocalAmbientGlowClip {
-        surface_id:         SurfaceId,
-        node_key:           Option<crate::core::scene_identity::SceneNodeKey>,
+        /// Surface being built at refusal.
+        surface_id: SurfaceId,
+
+        /// Original scene node key, when available.
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+
+        /// One-based position of the first rounded clip in the full inherited stack.
         rounded_clip_depth: usize,
     },
 }
+
 impl std::fmt::Display for DrawPlanBuildError {
+    /// Writes the Build refusal prefix followed by this error's debug representation.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "DrawPlan Build refused: {self:?}")
     }
 }
+
 impl std::error::Error for DrawPlanBuildError {}
 
 /// Builds CPU draw plans using its own batcher.
