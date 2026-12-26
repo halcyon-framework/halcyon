@@ -242,23 +242,15 @@ where
     merged
 }
 
-// ============================================================================
-// SPEC-R-020 Stage 14: Dynamic Uniform Buffer Constants for Per-Batch Clips
-// ============================================================================
-
-/// Initial backing for rounded clip uniforms. Compile sizes it for admitted demand.
+// Initial rounded clip slots. Compile sizes the buffer for admitted demand.
 const INITIAL_ROUNDED_CLIP_SLOTS: u64 = 64;
 
 const SHADOW_PARAMS_UNIFORM_ALIGNMENT: u64 = 256;
 
-/// SPEC-HAL-081B: Alignment for globals uniform buffer dynamic offsets.
-/// WGPU's default `min_uniform_buffer_offset_alignment` is 256 bytes.
-/// Globals is 80 bytes, so each slot is padded to 256 bytes.
+// Byte stride of each Globals uniform slot.
 const GLOBALS_UNIFORM_ALIGNMENT: u64 = 256;
 
-/// SPEC-HAL-081B: Alignment for path clips storage buffer dynamic offsets.
-/// WGPU's default `min_storage_buffer_offset_alignment` is 256 bytes.
-/// Each target's clips are padded to this alignment for dynamic offset binding.
+// Alignment for per-target path clip storage offsets.
 const PATH_CLIPS_SLAB_ALIGNMENT: u64 = 256;
 
 /// SPEC-HAL-030A: Canonical window-surface queue-depth hint.
@@ -316,38 +308,25 @@ fn window_surface_configuration(
     }
 }
 
-/// SPEC-R-013-v2: Shadow shader source.
 const SHADOW_SHADER_SRC: &str = include_str!("shaders/shadow.wgsl");
 
-/// SPEC-R-012-v2: Gradient shader source.
+// Prefix the Gradient shader with the shared stop declarations and helpers.
 const GRADIENT_SHADER_SRC: &str = concat!(include_str!("shaders/gradient_stops.wgsl"), "\n", include_str!("shaders/gradient.wgsl"));
-/// SPEC-HAL-272: ColorPicker SV shader source.
+
 const COLOR_PICKER_SV_SHADER_SRC: &str = include_str!("shaders/color_picker_sv.wgsl");
-/// SPEC-HAL-278: RadialGauge shader source.
 const RADIAL_GAUGE_SHADER_SRC: &str = include_str!("shaders/radial_gauge.wgsl");
-/// SPEC-R-022: SDF RoundedRect shader source.
 const SDF_RECT_SHADER_SRC: &str = include_str!("shaders/sdf_rect.wgsl");
 
-/// SPEC-R-013-v2: Maximum number of unique shadow param sets per frame.
-/// Each takes one aligned slot (256 bytes) in the shadow params buffer.
+// Shadow parameter buffer capacity in aligned records.
 const MAX_SHADOW_PARAMS_PER_FRAME: usize = 64;
 
-/// SPEC-HAL-081B: Per-target slot size for path clips slab buffer.
-/// 1024 bytes = 64 ClipRectUniforms (63 actual clips + 1 fullscreen).
-/// Must be a multiple of PATH_CLIPS_SLAB_ALIGNMENT.
+// Initial and minimum byte stride of a target's path clip slot.
 const PATH_CLIPS_SLOT_SIZE: u64 = 1024;
 
-/// SPEC-HAL-081B: Initial number of per-target slots in path clips slab.
 const INITIAL_PATH_CLIPS_SLAB_CAPACITY: u32 = 4;
 
-// RectVertex moved to crate::renderer::draw_plan (SPEC-HAL-084)
-
-// ============================================================================
-// SPEC-R-004: Path Pipeline Uniform Types
-// ============================================================================
-
-/// Existing 16-byte text-parameter ABI shared by both grayscale shaders.
-/// Scalar coverage uses gamma_g; the other lanes remain for compatibility.
+// The 16-byte text uniform keeps all three gamma lanes in the ABI.
+// Grayscale coverage uses gamma_g.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct TextGlobalsUniform {
@@ -357,11 +336,7 @@ struct TextGlobalsUniform {
     _pad:    f32,
 }
 
-// SPEC-HAL-085: PathGlobalsUniform is now replaced by shared Globals struct
-// Path pipeline uses the same Globals as rect pipeline
-
-/// Clip rectangle for path pipeline.
-/// Must match WGSL: struct ClipRect { min: vec2<f32>, max: vec2<f32> }
+// Path clip min and max corners in physical pixels, matching the 16-byte WGSL record.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct ClipRectUniform {
@@ -369,38 +344,22 @@ struct ClipRectUniform {
     max: [f32; 2],
 }
 
-// ============================================================================
-// SPEC-HAL-085: Global Uniform Types (Shared Across All Pipelines)
-// ============================================================================
-
-/// SPEC-HAL-085 Section 6.1: Canonical Global Uniforms
-/// Must match WGSL: struct Globals
-///
-/// This is shared by ALL pipelines at @group(0) @binding(0).
-/// Total size: 80 bytes (mat4x4=64 + vec2=8 + f32=4 + u32=4)
+// Shared 80-byte Globals uniform for projection and target state.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct Globals {
-    /// Absolute Logical → NDC transform matrix
+    // Logical-to-NDC projection and the physical target extent in pixels.
     view_proj:    [[f32; 4]; 4],
-    /// Physical surface size in pixels
     surface_size: [f32; 2],
-    /// Frame time in seconds (SPEC-HAL-041)
+
+    // Time starts at zero. Bit 0 of flags enables rounded clipping.
     time_seconds: f32,
-    /// Global debug flags:
-    /// - bit 0: rounded_clip_enabled
     flags:        u32,
 }
 
 impl Globals {
-    /// Create globals with orthographic projection for 2D UI.
-    ///
-    /// The view_proj matrix converts from logical coordinates (origin top-left, y-down)
-    /// to NDC (origin center, y-up, range -1..1).
     fn new(logical_width: f32, logical_height: f32, physical_width: f32, physical_height: f32, rounded_clip_enabled: bool) -> Self {
-        // Orthographic projection: logical coords → NDC
-        // NDC x = (logical_x / half_width) - 1.0
-        // NDC y = 1.0 - (logical_y / half_height)
+        // Project top-left, y-down logical coordinates to NDC.
         let view_proj = [
             [2.0 / logical_width, 0.0, 0.0, 0.0],
             [0.0, -2.0 / logical_height, 0.0, 0.0],
@@ -419,58 +378,37 @@ impl Globals {
     }
 }
 
-/// Rounded clip parameters for rect pipeline.
-/// Must match WGSL: struct RoundedClip
-/// SPEC-HAL-085: Pipeline-specific resources at @group(1) @binding(0)
-/// SPEC-R-020 Stage 9: Added precomputed corner zone bounds for GPU optimization
+// The 80-byte RoundedClip uniform includes the precomputed inner and outer bounds.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub(crate) struct RoundedClipUniform {
-    /// Clip rectangle in logical coordinates: [x, y, width, height]
-    rect_logical:      [f32; 4],
-    /// Corner radii in logical coordinates: [tl, tr, bl, br]
-    radii_logical:     [f32; 4],
-    /// SPEC-R-020 Stage 9: Precomputed inner safe zone start (local coords)
-    /// inner_min.x = max(tl, bl), inner_min.y = max(tl, tr)
-    inner_min:         [f32; 2],
-    /// SPEC-R-020 Stage 9: Precomputed inner safe zone end (local coords)
-    /// inner_max.x = width - max(tr, br), inner_max.y = height - max(bl, br)
-    inner_max:         [f32; 2],
-    /// SPEC-R-020 Stage 9: Precomputed outer bounds start (local coords, AA-expanded)
-    /// outer_min = [-aa, -aa] where aa = 1.0
-    outer_min:         [f32; 2],
-    /// SPEC-R-020 Stage 9: Precomputed outer bounds end (local coords, AA-expanded)
-    /// outer_max = [width + aa, height + aa] where aa = 1.0
-    outer_max:         [f32; 2],
-    /// SPEC-HAL-085: AA radius moved from globals to pipeline-specific
+    // Logical rectangle [x, y, width, height] and corner radii [TL, TR, BL, BR].
+    rect_logical:  [f32; 4],
+    radii_logical: [f32; 4],
+
+    // Clip-local inner zone and AA-expanded outer bounds.
+    inner_min: [f32; 2],
+    inner_max: [f32; 2],
+    outer_min: [f32; 2],
+    outer_max: [f32; 2],
+
+    // AA width in logical pixels and explicit WGSL padding.
     aa_radius_logical: f32,
-    /// Alignment padding to reach 80 bytes (WGSL uniform 16-byte alignment)
     _padding:          [f32; 3],
 }
 
 impl RoundedClipUniform {
-    /// SPEC-R-020 Stage 9+12+13: Construct uniform with CPU-precomputed corner zone bounds
-    ///
-    /// # Arguments
-    /// * `rect_logical` - [x, y, width, height] in logical coordinates
-    /// * `radii_logical` - [tl, tr, bl, br] corner radii in logical coordinates
-    /// * `aa` - AA band width in logical pixels (Stage 12: parameterized)
-    ///
-    /// Stage 13: Inner bounds are now AA-aware, ensuring the safe zone is fully inside
-    /// the 100% coverage region for all corners (accounting for smoothstep AA band).
     pub(crate) fn new(rect_logical: [f32; 4], radii_logical: [f32; 4], aa: f32) -> Self {
         let [_x, _y, width, height] = rect_logical;
         let [tl, tr, bl, br] = radii_logical;
-        let aa = aa.max(0.0); // Ensure non-negative
+        let aa = aa.max(0.0);
 
-        // Stage 13: Per-corner AA-extended radii for inner safe zone computation
+        // Use AA-extended corner radii when computing the inner zone.
         let tl_ext = tl + aa;
         let tr_ext = tr + aa;
         let bl_ext = bl + aa;
         let br_ext = br + aa;
 
-        // Inner safe zone (AA-aware): guaranteed full coverage, no corner testing needed
-        // Points here are at least `aa` away from any curved corner arc
         let inner_min_x = tl_ext.max(bl_ext).min(width);
         let inner_min_y = tl_ext.max(tr_ext).min(height);
         let inner_max_x = (width - tr_ext.max(br_ext)).max(0.0);
@@ -478,8 +416,7 @@ impl RoundedClipUniform {
         let inner_min = [inner_min_x, inner_min_y];
         let inner_max = [inner_max_x, inner_max_y];
 
-        // Outer bounds (AA-expanded rect for early reject)
-        // Points outside this are guaranteed fully outside radius+AA
+        // Expand the outer bounds by the same AA width.
         let outer_min = [-aa, -aa];
         let outer_max = [width + aa, height + aa];
 
@@ -496,30 +433,24 @@ impl RoundedClipUniform {
     }
 }
 
-/// SPEC-R-013-v2: Shadow pipeline per-batch uniform.
-/// Must match WGSL: struct ShadowParams
+// Per-batch Shadow parameters matching the WGSL record.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct ShadowParamsUniform {
-    /// Shape center in logical coordinates
+    // Center, half-size, corner radius, and Gaussian sigma in logical units.
     shape_center:    [f32; 2],
-    /// Shape half-size in logical coordinates
     shape_half_size: [f32; 2],
-    /// Corner radius (logical pixels)
     shape_radius:    f32,
-    /// Gaussian sigma (logical pixels)
     sigma:           f32,
-    /// Shadow mode: 0=drop, 1=inner, 2=ring
-    mode:            u32,
-    /// Spread (logical pixels)
-    spread:          f32,
+
+    // Mode is 0 for drop, 1 for inner, or 2 for ring. Spread is in logical pixels.
+    mode:   u32,
+    spread: f32,
 }
 
 use super::gradient_stops::GradientStopUniform;
 
-/// SPEC-R-012-v2: Gradient pipeline per-batch uniform.
-/// Must match WGSL: struct GradientParams
-/// 384 bytes, including the existing clip projection, within a 512-byte aligned slot.
+// The 384-byte Gradient uniform contains a 48-byte header, eight 32-byte stops, and an 80-byte clip.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct GradientParamsUniform {
@@ -535,8 +466,7 @@ struct GradientParamsUniform {
     clip:          RoundedClipUniform,
 }
 
-/// SPEC-HAL-272: Per-instance uniform for the color-picker SV pipeline.
-/// Size: 32 bytes (8 × f32). Aligned slot: 256 bytes.
+// The 32-byte ColorPicker SV uniform describes one instance.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct ColorPickerSvParamsUniform {
@@ -547,64 +477,64 @@ struct ColorPickerSvParamsUniform {
     _pad:          [f32; 2],
 }
 
-/// SPEC-HAL-278: Per-instance uniform for the radial gauge pipeline.
-/// Size: 240 bytes. Aligned slot: 256 bytes.
-/// Zone ranges are vec4 (xy=range, zw=unused) to match WGSL vec4 alignment.
+// The 256-byte RadialGauge uniform includes the tick parameters and negative fill color.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct RadialGaugeParamsUniform {
-    track_color:         [f32; 4], // 16 bytes
-    fill_color:          [f32; 4], // 16 bytes
-    rect_origin:         [f32; 2], // 8 bytes
-    rect_size:           [f32; 2], // 8 bytes
-    fill:                f32,      // 4 bytes
-    thickness:           f32,      // 4 bytes
-    start_angle:         f32,      // 4 bytes
-    sweep_angle:         f32,      // 4 bytes
-    origin_fill:         f32,      // 4 bytes
-    zone_count:          u32,      // 4 bytes
-    mode:                u32,      // 4 bytes
-    fill_style:          u32,      // 0=solid, 1=zone-colored, 2=value-lerp
-    zone0_range:         [f32; 4], // xy = start, end; zw = 0 (16 bytes)
-    zone0_color:         [f32; 4], // 16 bytes
-    zone1_range:         [f32; 4],
-    zone1_color:         [f32; 4],
-    zone2_range:         [f32; 4],
-    zone2_color:         [f32; 4],
-    zone3_range:         [f32; 4],
-    zone3_color:         [f32; 4],
-    // Tick marks (32 bytes)
-    major_divisions:     u32,      // 4 @ 208
-    minor_per_major:     u32,      // 4 @ 212
-    tick_length_major:   f32,      // 4 @ 216
-    tick_length_minor:   f32,      // 4 @ 220
-    tick_color:          [f32; 4], // 16 @ 224
-    fill_color_negative: [f32; 4], // 16 @ 240 — total: 256
+    track_color: [f32; 4],
+    fill_color:  [f32; 4],
+    rect_origin: [f32; 2],
+    rect_size:   [f32; 2],
+    fill:        f32,
+    thickness:   f32,
+    start_angle: f32,
+    sweep_angle: f32,
+    origin_fill: f32,
+    zone_count:  u32,
+    mode:        u32,
+
+    // Fill style is 0 for solid, 1 for zone color, or 2 for value interpolation.
+    fill_style: u32,
+
+    // Each vec4 range stores start and end in x and y, with padding in z and w.
+    zone0_range: [f32; 4],
+    zone0_color: [f32; 4],
+    zone1_range: [f32; 4],
+    zone1_color: [f32; 4],
+    zone2_range: [f32; 4],
+    zone2_color: [f32; 4],
+    zone3_range: [f32; 4],
+    zone3_color: [f32; 4],
+
+    // Tick divisions, lengths, and color.
+    major_divisions:   u32,
+    minor_per_major:   u32,
+    tick_length_major: f32,
+    tick_length_minor: f32,
+    tick_color:        [f32; 4],
+
+    fill_color_negative: [f32; 4],
 }
 
-/// SPEC-R-012-v2: Maximum number of unique gradient param sets per frame.
+// Record capacity of the shared Gradient parameter table.
 const MAX_GRADIENT_PARAMS_PER_FRAME: usize = 512;
 
-/// SPEC-R-012-v2: Alignment for gradient params uniform buffer.
-/// GradientParamsUniform is 288 bytes. Next aligned boundary at 512 bytes
-/// (must be multiple of min_uniform_buffer_offset_alignment = 256).
+// Byte stride for the 384-byte Gradient records.
 const GRADIENT_PARAMS_UNIFORM_ALIGNMENT: u64 = 512;
 
-/// SPEC-HAL-272: Maximum number of unique color-picker SV param sets per frame.
+// Shared ColorPicker SV parameter capacity in records.
 const MAX_COLOR_PICKER_SV_PARAMS_PER_FRAME: usize = 64;
 
-/// SPEC-HAL-272: Aligned slot size for color-picker SV params buffer.
-/// ColorPickerSvParamsUniform is 32 bytes. Aligned to 256 bytes.
+// Byte stride for the 32-byte SV records.
 const COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT: u64 = 256;
 
-/// SPEC-HAL-278: Maximum number of unique radial gauge param sets per frame.
+// RadialGauge parameter buffer capacity in records.
 const MAX_RADIAL_GAUGE_PARAMS_PER_FRAME: usize = 64;
 
-/// SPEC-HAL-278: Aligned slot size for radial gauge params buffer.
-/// RadialGaugeParamsUniform is 64 bytes (vec4s first for WGSL alignment). Aligned to 256 bytes.
+// Byte stride for the 256-byte RadialGauge records.
 const RADIAL_GAUGE_PARAMS_UNIFORM_ALIGNMENT: u64 = 256;
 
-/// SPEC-HAL-272: Vertex type for the color-picker SV pipeline (position only).
+// Position-only input for the ColorPicker SV pipeline.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct ColorPickerSvVertex {
@@ -625,7 +555,7 @@ impl ColorPickerSvVertex {
     }
 }
 
-/// SPEC-HAL-278: Vertex type for the radial gauge pipeline (position only).
+// Position-only input for the RadialGauge pipeline.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct RadialGaugeVertex {
@@ -646,18 +576,12 @@ impl RadialGaugeVertex {
     }
 }
 
-// ============================================================================
-// SPEC-HAL-029: Text Vertex imported from pipelines::text_pipeline
-// ============================================================================
-
-/// SPEC-HAL-039: GPU buffer update strategy for a frame.
+// Rect buffer update selected using the current and previous batch layouts.
 enum GpuUpdate {
     /// Allocate (or reallocate) buffers and upload entire contents.
     FullRebuild { vertices: Vec<RectVertex>, indices: Vec<u16> },
-    /// Reuse existing buffers and overwrite a contiguous range.
-    ///
-    /// v1 uses offset = 0 and covers the whole range, but the shape allows
-    /// per-batch deltas later.
+
+    // Reuse the buffers. The current producer overwrites the full geometry at offset zero.
     OverwriteRange {
         vertex_offset: u32,
         vertices:      Vec<RectVertex>,
@@ -666,24 +590,7 @@ enum GpuUpdate {
     },
 }
 
-/// WGPU-based renderer
-///
-/// # Multi-Surface Architecture (SPEC-HAL-081B)
-///
-/// The renderer operates in multi-surface mode only. All rendering goes through
-/// registered render targets via `compile_multi()` / `render_multi()`.
-///
-/// To render to a window:
-/// 1. Create surface: `renderer.create_surface_for_window(window)`
-/// 2. Register target: `renderer.register_render_target(surface_id, surface, size, scale)`
-/// 3. Build draw plan: `draw_plan_builder.build_multi(&scene, compositor.snapshot_multi())`
-/// 4. Compile: `renderer.compile_multi(&draw_plan)`
-/// 5. Render: `renderer.render_multi(compiled)`
-
-/// SPEC-HAL-263: Per-texture GPU resource entry.
-///
-/// Owns all GPU handles for an image texture: Texture + TextureView + BindGroup.
-/// Single `image_textures: HashMap<u64, ImageTextureEntry>` is the source of truth.
+// Select linear or nearest sampling for an image binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ImageSampling {
     Linear,
