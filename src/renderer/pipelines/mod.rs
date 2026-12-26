@@ -1,8 +1,11 @@
-//! SPEC-R-003: GPU Path Rendering Pipeline Modules
+//! GPU pipelines and shader inputs for paths, analytic shapes and text.
 //!
-//! This module contains pipeline implementations for shape rendering.
-//! The shape module owns the analytic SDF shader/pipeline contract; renderer
-//! buffer generation and draw routing are integrated separately.
+//! - [`path_pipeline`] provides GPU resources and vertex layouts for tessellated paths.
+//! - [`shape_pipeline`] defines the analytic SDF shapes and their pipeline (SPEC-R-003).
+//! - [`text_pipeline`] builds the grayscale atlas [`TextPipeline`](text_pipeline::TextPipeline)
+//!   bundle, which includes the pipeline and its resource layout.
+//!
+//! The renderer owns buffer generation and draw routing.
 
 pub(crate) mod analytic_surface;
 pub mod path_pipeline;

@@ -1,3 +1,15 @@
+//! Offscreen rendering and ordinary Image publication (SPEC-HAL-295A).
+//!
+//! Widgets use [`CustomRenderAdmission`] to opt into
+//! [per-target preparation](super::custom_render_prepare). The engine
+//! supplies the final target metrics and resolves the reported
+//! [`CustomRenderPresentationBinding`] for ordinary Image composition.
+//!
+//! [`CustomRenderPass`] owns a front and back texture. Use a
+//! [`CustomRenderFrame`] to record into the back texture, then submit and swap
+//! to queue the front for registration. [`CustomRenderLifecycle`] covers
+//! registration, resizing and explicit cleanup.
+
 use crate::renderer::wgpu_renderer::{GpuResources, HdrFinalCustody, PendingImageRegistration, PendingImageUnregistration, WgpuRenderer};
 use std::{
     num::NonZeroU64,

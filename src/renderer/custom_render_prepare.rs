@@ -1,3 +1,14 @@
+//! Per-target preparation of participant-local GPU resources (SPEC-HAL-266A).
+//!
+//! The engine invokes the [`CustomRenderParticipant`] callback after final
+//! logical layout and before Paint. [`CustomRenderTargetMetrics`] supplies
+//! the target geometry and distinguishes the full offscreen render extent
+//! from clipped composition coverage.
+//!
+//! A [`CustomRenderPreparationOutcome`] reports front-publication changes
+//! and an optional binding. See the [offscreen lifecycle](super::custom_render_pass)
+//! for widget opt-in, frame recording and explicit cleanup.
+
 use crate::{
     compositor::SurfaceId,
     core::{
