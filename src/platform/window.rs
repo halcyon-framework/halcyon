@@ -472,7 +472,9 @@ mod startup_visibility_windows {
 // SPEC-HAL-033: HalcyonEvent - Unified event wrapper for window and raw input
 // ============================================================================
 
-/// Convert winit ModifiersState to Halcyon Modifiers
+/// Copy the aggregate Control, Alt, Shift and Super flags from winit.
+///
+/// The Super flag becomes `meta`.
 pub fn convert_modifiers(modifiers: &winit::keyboard::ModifiersState) -> Modifiers {
     Modifiers {
         ctrl:  modifiers.control_key(),
@@ -491,17 +493,29 @@ pub struct ModifierKeyTracker {
 }
 
 impl ModifierKeyTracker {
+    /// Store the supplied modifier snapshot and reconcile the tracked sides.
+    ///
+    /// An inactive modifier clears both sides. An active modifier with no
+    /// tracked side down is recorded as a separate hold.
     pub fn observe_snapshot(&mut self, snapshot: Modifiers) {
         self.snapshot = snapshot;
+
         for (pair, active) in [snapshot.shift, snapshot.ctrl, snapshot.alt, snapshot.meta].into_iter().enumerate() {
             if !active {
                 self.held[pair * 2] = false;
                 self.held[pair * 2 + 1] = false;
             }
+
+            // Preserve a reported hold with no tracked side down.
             self.unobserved_held[pair] = active && !self.held[pair * 2] && !self.held[pair * 2 + 1];
         }
     }
 
+    /// Update one physical modifier side and return the resulting snapshot.
+    ///
+    /// The pair is active while either side is held or the last aggregate
+    /// snapshot recorded an active modifier with no side down. Other keys
+    /// return the current snapshot.
     pub fn update_key(&mut self, key: PhysicalKeyCode, down: bool) -> Modifiers {
         let index = match key {
             PhysicalKeyCode::ShiftLeft => 0,
@@ -514,6 +528,8 @@ impl ModifierKeyTracker {
             PhysicalKeyCode::SuperRight => 7,
             _ => return self.snapshot,
         };
+
+        // Recompute just the aggregate flag for the affected pair.
         self.held[index] = down;
         let pair = index / 2;
         let active = self.held[pair * 2] || self.held[pair * 2 + 1] || self.unobserved_held[pair];
@@ -524,22 +540,21 @@ impl ModifierKeyTracker {
             3 => self.snapshot.meta = active,
             _ => unreachable!(),
         }
+
         self.snapshot
     }
 
+    /// Reset the tracked sides, separate holds and aggregate snapshot to their defaults.
     pub fn clear(&mut self) {
         *self = Self::default();
     }
 }
 
-/// Update modifier state from a KeyboardInput event.
+/// Overwrite one aggregate modifier flag from a physical left or right key.
 ///
-/// Winit sends KeyboardInput BEFORE ModifiersChanged for modifier key releases.
-/// This causes stale modifiers when converting pointer events that immediately
-/// follow a modifier key release. Call this BEFORE processing the event to ensure
-/// current_modifiers is accurate.
-///
-/// Returns true if the event was a modifier key (and modifiers were updated).
+/// A press sets the flag and a release clears it, regardless of the other
+/// side. Returns `true` for recognized modifier key events and `false` for
+/// other input. [`ModifierKeyTracker`] tracks the two sides separately.
 pub fn update_modifiers_from_key_event(event: &WinitWindowEvent, current_modifiers: &mut Modifiers) -> bool {
     if let WinitWindowEvent::KeyboardInput { event: key_event, .. } = event {
         let is_pressed = matches!(key_event.state, ElementState::Pressed);
@@ -564,6 +579,7 @@ pub fn update_modifiers_from_key_event(event: &WinitWindowEvent, current_modifie
             _ => {}
         }
     }
+
     false
 }
 
@@ -572,18 +588,24 @@ pub fn update_modifiers_from_key_event(event: &WinitWindowEvent, current_modifie
 pub enum HalcyonEvent {
     /// Window lifecycle events (resize, close, scale factor)
     Window(WindowEvent),
+
     /// Raw input events for fusion processing
     RawInput(RawInputEvent),
 }
 
-/// Convert winit events to HalcyonEvent (SPEC-HAL-033)
-/// Returns HalcyonEvent::Window for window lifecycle events,
-/// and HalcyonEvent::RawInput for pointer/keyboard/focus events.
+/// Convert a winit window event into lifecycle or raw input events.
 ///
-/// SPEC-HAL-151: All raw input events now carry window_id for multi-window support.
+/// The caller supplies the window ID, scale, cached window-local logical
+/// cursor position and modifier snapshot. One call to `Instant::now` supplies
+/// the timestamp for raw events from this conversion.
 ///
-/// The `current_modifiers` parameter should be updated by tracking
-/// `WindowEvent::ModifiersChanged` events in your event loop.
+/// Unsupported input returns an empty vector. A supported non-keyboard
+/// event returns one event. Keyboard input always emits its `Key` first,
+/// carrying the physical identity and mapped logical code. A recognized
+/// clipboard shortcut annotates that `Key` with a reservation. A press
+/// with nonempty text containing no control characters also emits a
+/// `TextInput` next, regardless of reservation. Clipboard handling belongs
+/// to the downstream consumer.
 pub fn convert_window_event(
     event: &WinitWindowEvent,
     window_id: WindowId,
@@ -603,8 +625,7 @@ pub(crate) fn convert_window_event_at(
     time: Instant,
 ) -> Vec<HalcyonEvent> {
     match event {
-        // Window lifecycle events -> HalcyonEvent::Window
-        // SPEC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
+        // SPEC-HAL-024: Convert the physical size before rounding logical dimensions.
         WinitWindowEvent::Resized(size) => {
             let logical = physical_xy_to_logical_point(size.width as f64, size.height as f64, scale_factor as f64);
 
@@ -647,6 +668,7 @@ pub(crate) fn convert_window_event_at(
                 winit::event::TouchPhase::Cancelled => TouchPhase::Cancelled,
             };
             let pos = physical_xy_to_logical_point(touch.location.x, touch.location.y, scale_factor as f64);
+
             vec![HalcyonEvent::RawInput(RawInputEvent::Touch {
                 window_id,
                 time,
@@ -679,7 +701,7 @@ pub(crate) fn convert_window_event_at(
             })]
         }
 
-        // SPEC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
+        // Keep line deltas in lines and convert physical pixel deltas to logical units.
         WinitWindowEvent::MouseWheel { delta, .. } => {
             let wheel_delta = match delta {
                 winit::event::MouseScrollDelta::LineDelta(x, y) => WheelDelta::Lines(*x, *y),
@@ -699,19 +721,7 @@ pub(crate) fn convert_window_event_at(
         }
 
         WinitWindowEvent::KeyboardInput { event, .. } => {
-            // SPEC-HAL-038 Stage 6 / SPEC-HAL-176: Foundational keyboard
-            // emission. Every keyboard event becomes a paired Key event
-            // (Down/Up) with HalcyonKeyCode. On Press, if the event has
-            // composed text, a SECONDARY TextInput event is emitted.
-            //
-            // Key events are the canonical stream — bindings dispatch
-            // through them. TextInput is for typing into focused input
-            // controls only; it never triggers framework bindings.
-            //
-            // Clipboard keys retain identity with a reserved disposition.
-            // The existing TextInput clipboard consumer still owns the operation.
-
-            // Step 1: Map physical_key to a HalcyonKeyCode.
+            // Derive the logical key code from known control positions first.
             let control_key = match event.physical_key {
                 PhysicalKey::Code(WinitKeyCode::Enter) => Some(HalcyonKeyCode::Enter),
                 PhysicalKey::Code(WinitKeyCode::Tab) => Some(HalcyonKeyCode::Tab),
@@ -749,9 +759,7 @@ pub(crate) fn convert_window_event_at(
             let halcyon_key_code: Option<HalcyonKeyCode> = if let Some(ck) = control_key {
                 Some(ck)
             } else {
-                // Character key: extract char from logical_key, fall back
-                // to physical_key mapping if logical_key is non-character
-                // (e.g., dead keys on some platforms).
+                // Check the first logical character before the legacy physical fallback.
                 let ch = match &event.logical_key {
                     winit::keyboard::Key::Character(s) => s.chars().next().map(|c| c.to_ascii_lowercase()),
                     _ => None,
@@ -764,9 +772,7 @@ pub(crate) fn convert_window_event_at(
                     .map(HalcyonKeyCode::Character)
             };
 
-            // Step 2: Determine if this is a clipboard shortcut combo —
-            // those emit TextInput only (existing carve-out, preserved
-            // verbatim so TextField clipboard behavior is unchanged).
+            // SPEC-HAL-176: Clipboard reservation annotates the original Key.
             let is_clipboard_shortcut = if current_modifiers.ctrl || current_modifiers.alt || current_modifiers.meta {
                 let ch = match &event.logical_key {
                     winit::keyboard::Key::Character(s) => s.chars().next(),
@@ -778,8 +784,8 @@ pub(crate) fn convert_window_event_at(
                 false
             };
 
+            // Emit Key first with the physical identity and mapped logical code.
             let mut events: Vec<HalcyonEvent> = Vec::new();
-
             let key_state = match event.state {
                 ElementState::Pressed => KeyState::Down,
                 ElementState::Released => KeyState::Up,
@@ -795,26 +801,8 @@ pub(crate) fn convert_window_event_at(
                 modifiers: current_modifiers,
             }));
 
-            // Step 4: On Press with non-empty composed text, emit
-            // secondary TextInput event. For Capture mode this drives
-            // text insertion in TextField/TextArea. For Navigation mode
-            // it's a no-op (widgets don't consume Text events in
-            // Navigation), but emitting it preserves IME-composition
-            // semantics and the clipboard-shortcut path.
-            //
-            // SPEC-HAL-038 §6 / SPEC-HAL-176: TextInput carries TYPABLE
-            // text only. winit's `event.text` field is non-empty for
-            // control keys on some platforms — Backspace ("\u{8}"),
-            // Delete ("\u{7f}"), Enter ("\r"/"\n"), Tab ("\t"), Escape
-            // ("\u{1b}"). These keys are dispatched as Key events via
-            // Step 3; emitting them as TextInput too would cause
-            // TextField/TextArea to insert the Cc character as literal
-            // text, corrupting the buffer's grapheme bookkeeping.
-            //
-            // Filter: drop any string containing ANY Cc (General_Category
-            // =Control) character. Space (U+0020, category Zs) passes —
-            // typing spaces is unaffected. Letters, digits, symbols,
-            // combining marks, IME composed text all pass.
+            // Check press text independently of the reservation. Append only
+            // nonempty strings with no control characters.
             if event.state == ElementState::Pressed {
                 if let Some(text) = &event.text {
                     if !text.is_empty() && text.chars().all(|c| !c.is_control()) {
@@ -843,6 +831,10 @@ pub(crate) fn convert_window_event_at(
     }
 }
 
+/// Map a winit physical key position to its Halcyon position code.
+///
+/// Unidentified and unlisted positions return `PhysicalKeyCode::Unknown`.
+/// Logical text is resolved separately.
 pub fn convert_physical_key(key: PhysicalKey) -> PhysicalKeyCode {
     macro_rules! positions {
         ($($position:ident),+ $(,)?) => {
@@ -979,9 +971,7 @@ pub fn convert_physical_key(key: PhysicalKey) -> PhysicalKeyCode {
     )
 }
 
-/// Map physical key codes to lowercase ASCII characters for legacy logical UI input.
-/// Used when logical_key produces a control character
-/// (e.g., Ctrl+S → "\x13") and we need the actual letter.
+// Map supported physical positions to lowercase ASCII for the legacy logical fallback.
 fn physical_key_to_char(code: WinitKeyCode) -> Option<char> {
     match code {
         WinitKeyCode::KeyA => Some('a'),
