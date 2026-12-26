@@ -1,12 +1,8 @@
-//! SPEC-R-004: GPU Path Renderer - CPU Path Layer
+//! CPU path geometry and draw data (SPEC-R-004).
 //!
-//! This module implements the CPU-side path subsystem for vector graphics rendering.
-//! It provides path construction, curve flattening, monotone triangulation, and stroke generation.
-//!
-//! Stage 1: Path commands, flattening, fill mesh generation.
-//! Stage 2: Stroke mesh generation with caps and joins.
-//!
-//! CPU-only - no GPU code, batching, or renderer integration.
+//! Paths store commands in logical coordinates. CPU geometry preparation
+//! flattens curves, tessellates compound fills and expands strokes. Path
+//! draw records carry this geometry into rendering.
 
 use crate::{
     compositor::SceneKey,
@@ -17,52 +13,60 @@ use crate::{
 mod fill;
 pub(super) use fill::FillContours;
 
-/// Winding test used to fill the combined contours of a path (SPEC-R-004 §13).
+/// Fill rule applied to all contours of a compound path (SPEC-R-004 §13).
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub enum FillRule {
-    /// Fill where the sum of the signed contour crossings is nonzero.
+    /// Fill where the sum of signed contour crossings is nonzero. This is
+    /// the default rule.
     #[default]
     NonZero,
-    /// Fill where the number of contour crossings is odd.
+
+    /// Fill where the combined contours have an odd number of crossings.
     EvenOdd,
 }
 
-/// A refusal to emit or tessellate a filled path (SPEC-R-004 §13).
+/// A refusal during fill preparation or scene emission (SPEC-R-004 §13).
 #[derive(Copy, Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PathFillError {
+    /// The path commands are invalid or cannot be represented as fill geometry.
     #[error("invalid path commands or unrepresentable path geometry")]
     InvalidSource,
+
+    /// The scale is invalid or the projected geometry cannot be represented.
     #[error("invalid device scale or unrepresentable pixel projection")]
     InvalidScale,
+
+    /// Tessellation failed for the filled contours.
     #[error("path fill tessellation failed")]
     TessellationFailed,
+
+    /// Tessellation produced an invalid fill mesh.
     #[error("invalid tessellated path mesh")]
     InvalidMesh,
+
+    /// The paint sink cannot emit the requested fill rule.
     #[error("paint sink does not support the requested path fill rule")]
     UnsupportedSink,
 }
 
-// ============================================================================
-// SPEC-R-004 Stage 17: Path Debug Mode
-// ============================================================================
-
-/// Debug visualization mode for path geometry.
-///
-/// Used to emit CPU-side overlay primitives showing path internals.
-/// This is purely for developer debugging - no shader or pipeline changes.
+/// Selects a diagnostic overlay for path geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathDebugMode {
-    /// No debug visualization.
+    /// Leave path diagnostics off.
     None,
-    /// Show path vertices as small markers.
+
+    /// Mark path vertices.
     Vertices,
-    /// Show path edges (line segments between vertices).
+
+    /// Display the path edges.
     Edges,
-    /// Show triangulation (outline each triangle in the mesh).
+
+    /// Outline the tessellated triangles.
     Triangles,
 }
 
 impl Default for PathDebugMode {
+    /// Leaves the diagnostic overlay off by selecting [`Self::None`].
     fn default() -> Self {
         Self::None
     }
@@ -72,24 +76,28 @@ impl Default for PathDebugMode {
 /// Curves are subdivided until the deviation from the true curve is less than this value.
 const FLATTEN_TOLERANCE: f32 = 0.25;
 
-// ============================================================================
-// PathCommand - Individual path operations
-// ============================================================================
-
-/// A single command in a path definition.
+/// An authored path command in logical coordinates.
+///
+/// Filling closes each contour implicitly. An explicit [`Self::Close`] also
+/// records the closing connection for stroke expansion.
 #[derive(Debug, Clone)]
 pub enum PathCommand {
-    /// Begin a new subpath at the given point.
+    /// Begins a separate subpath at `(x, y)`, in that argument order.
     MoveTo(f32, f32),
-    /// Draw a line from the current point to the given point.
+
+    /// Draws a line from the current point to the endpoint `(x, y)`.
     LineTo(f32, f32),
-    /// Draw a quadratic Bézier curve.
-    /// Parameters: control point (cx, cy), end point (x, y)
+
+    /// Draws a quadratic Bézier from the current point. Arguments are the
+    /// control point `(cx, cy)` followed by the endpoint `(x, y)`.
     QuadTo(f32, f32, f32, f32),
-    /// Draw a cubic Bézier curve.
-    /// Parameters: control point 1 (c1x, c1y), control point 2 (c2x, c2y), end point (x, y)
+
+    /// Draws a cubic Bézier from the current point. Arguments are the first
+    /// control point `(c1x, c1y)`, the second control point `(c2x, c2y)`,
+    /// then the endpoint `(x, y)`.
     CubicTo(f32, f32, f32, f32, f32, f32),
-    /// Close the current subpath by drawing a line to the subpath start.
+
+    /// Closes the current subpath with a segment to its starting point.
     Close,
 }
 
@@ -573,22 +581,17 @@ impl Path {
     }
 }
 
-// ============================================================================
-// PathMesh - Triangulated path output
-// ============================================================================
-
-/// A triangulated mesh representation of a path.
-///
-/// This is the CPU-side output of path triangulation, ready to be uploaded
-/// to the GPU for rendering (in Stage 2+).
+/// CPU geometry for a triangulated path fill.
 #[derive(Debug, Clone)]
 pub struct PathMesh {
-    /// Vertex positions as [x, y] pairs.
+    /// Vertex positions as `[x, y]` pairs in logical path coordinates.
     pub vertices: Vec<[f32; 2]>,
-    /// Triangle indices (groups of 3).
-    pub indices:  Vec<u32>,
-    /// Axis-aligned bounding box of the mesh.
-    pub bounds:   RectF,
+
+    /// Vertex indices in groups of three, one group per triangle.
+    pub indices: Vec<u32>,
+
+    /// Axis-aligned bounds of the vertices in logical coordinates.
+    pub bounds: RectF,
 }
 
 // ============================================================================
@@ -739,47 +742,55 @@ impl PathDraw {
     }
 }
 
-// ============================================================================
-// Stage 2: Stroke Types
-// ============================================================================
-
-/// Line join style for stroke corners.
+/// Corner treatment used when expanding a path stroke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StrokeJoin {
-    /// Sharp corner (may be clamped by miter limit).
+    /// Use a pointed miter. A miter-length ratio above the limit falls back
+    /// to a bevel.
     Miter,
-    /// Rounded corner with arc.
+
+    /// Round join selection. The current CPU expansion uses symmetric
+    /// miter offsets for this variant.
     Round,
-    /// Flat diagonal corner.
+
+    /// Bevel the corner using offsets from the adjacent segment normals.
     Bevel,
 }
 
-/// Line cap style for stroke endpoints.
+/// Endpoint treatment for open stroked subpaths. Closed subpaths join
+/// back to their start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StrokeCap {
-    /// No extension beyond endpoint.
+    /// End the stroke at the path endpoint.
     Butt,
-    /// Semicircular cap.
+
+    /// Add a triangulated semicircle centered at the endpoint.
     Round,
-    /// Rectangular extension by half stroke width.
+
+    /// Extend the stroke by half its width along the outward tangent.
     Square,
 }
 
-/// Parameters controlling stroke appearance.
+/// Parameters used to build a CPU stroke mesh.
 #[derive(Debug, Clone, Copy)]
 pub struct StrokeParams {
     /// Stroke width in logical pixels.
-    pub width:       f32,
-    /// Join style for corners.
-    pub join:        StrokeJoin,
-    /// Cap style for open path endpoints.
-    pub cap:         StrokeCap,
-    /// Miter limit in width units. When miter length exceeds this * width,
-    /// the join falls back to bevel. SPEC-R-004 default is 4.0.
+    pub width: f32,
+
+    /// Corner treatment where segments join.
+    pub join: StrokeJoin,
+
+    /// Endpoint treatment for open subpaths.
+    pub cap: StrokeCap,
+
+    /// Limit on miter length as a multiple of half the stroke width.
+    /// [`StrokeJoin::Miter`] uses a bevel when the ratio exceeds this limit.
     pub miter_limit: f32,
 }
 
 impl Default for StrokeParams {
+    /// Uses a width of 1.0 logical pixel, miter joins, butt caps and a miter
+    /// limit of 4.0 half-widths.
     fn default() -> Self {
         Self {
             width:       1.0,
@@ -790,15 +801,18 @@ impl Default for StrokeParams {
     }
 }
 
-/// A triangulated mesh representation of a stroked path.
+/// CPU triangle geometry expanded from a path stroke.
 #[derive(Debug, Clone)]
 pub struct StrokeMesh {
-    /// Vertex positions as [x, y] pairs.
+    /// Expanded vertex positions as `[x, y]` pairs in logical coordinates.
     pub vertices: Vec<[f32; 2]>,
-    /// Triangle indices (groups of 3).
-    pub indices:  Vec<u32>,
-    /// Axis-aligned bounding box (includes stroke width expansion).
-    pub bounds:   RectF,
+
+    /// Vertex indices in groups of three, one group per triangle.
+    pub indices: Vec<u32>,
+
+    /// Axis-aligned bounds of the emitted stroke vertices, including the
+    /// expansion at joins and caps.
+    pub bounds: RectF,
 }
 
 // ============================================================================
