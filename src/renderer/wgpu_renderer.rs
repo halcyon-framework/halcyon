@@ -1364,51 +1364,57 @@ impl SuspendedCompile {
 /// [`Self::new_headless`] to initialize without a window. Register targets
 /// separately once the renderer is initialized.
 pub struct WgpuRenderer {
-    adapter:                           wgpu::Adapter,
-    font_manager:                      crate::platform::font_manager::FontManager,
-    // SPEC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
-    instance:                          wgpu::Instance,
-    device:                            Arc<wgpu::Device>,
+    adapter:      wgpu::Adapter,
+    font_manager: crate::platform::font_manager::FontManager,
+
+    // Retain the instance for later surface creation (SPEC-HAL-081B).
+    instance: wgpu::Instance,
+
+    device:                Arc<wgpu::Device>,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics"))]
-    device_lifetime_owner:             Arc<RendererDeviceLifetimeOwner>,
-    queue:                             Arc<wgpu::Queue>,
-    // Surface format determined at construction (from adapter capabilities)
-    surface_format:                    wgpu::TextureFormat,
-    // Present mode and alpha mode defaults (can be overridden per-target)
-    default_present_mode:              wgpu::PresentMode,
-    default_alpha_mode:                wgpu::CompositeAlphaMode,
-    rect_pipeline:                     wgpu::RenderPipeline,
-    // SPEC-R-020 Stage 4: Rect pipeline uniform buffers and bind groups
-    rect_globals_buffer:               wgpu::Buffer,
-    rect_globals_bind_group:           wgpu::BindGroup,
-    // DEBUG: Store layout for per-draw buffer test
-    rect_globals_layout:               wgpu::BindGroupLayout,
-    // SPEC-HAL-081B: Current capacity of globals slab buffer (in aligned slots).
-    // Grows dynamically to accommodate any number of render targets.
-    globals_slab_capacity:             usize,
-    rounded_clip_buffer:               wgpu::Buffer,
-    rounded_clip_bind_group:           wgpu::BindGroup,
-    rounded_clip_layout:               wgpu::BindGroupLayout,
-    rounded_clip_stride:               u64,
-    // SPEC-R-013-v2: Shadow pipeline
-    shadow_pipeline:                   wgpu::RenderPipeline,
-    shadow_params_buffer:              wgpu::Buffer,
-    shadow_params_bind_group:          wgpu::BindGroup,
-    shadow_vertex_buffer:              Option<wgpu::Buffer>,
-    shadow_index_buffer:               Option<wgpu::Buffer>,
-    shadow_vertex_capacity:            u32,
-    shadow_index_capacity:             u32,
-    // SPEC-R-012-v2: Gradient pipeline
-    gradient_pipeline:                 wgpu::RenderPipeline,
-    analytic_surface:                  Option<crate::renderer::pipelines::analytic_surface::AnalyticSurfacePipeline>,
-    frosted_glass:                     crate::renderer::frosted_glass::FrostPool,
-    gradient_params_buffer:            wgpu::Buffer,
-    gradient_params_bind_group:        wgpu::BindGroup,
-    gradient_vertex_buffer:            Option<wgpu::Buffer>,
-    gradient_index_buffer:             Option<wgpu::Buffer>,
-    gradient_vertex_capacity:          u32,
-    gradient_index_capacity:           u32,
-    // SPEC-HAL-272: ColorPicker SV pipeline
+    device_lifetime_owner: Arc<RendererDeviceLifetimeOwner>,
+    queue:                 Arc<wgpu::Queue>,
+
+    // Constructor-supplied format and per-target presentation defaults.
+    surface_format:       wgpu::TextureFormat,
+    default_present_mode: wgpu::PresentMode,
+    default_alpha_mode:   wgpu::CompositeAlphaMode,
+
+    // Rect bindings include the Globals layout shared with other pipelines.
+    rect_pipeline:           wgpu::RenderPipeline,
+    rect_globals_buffer:     wgpu::Buffer,
+    rect_globals_bind_group: wgpu::BindGroup,
+    rect_globals_layout:     wgpu::BindGroupLayout,
+
+    // Allocated Globals slab capacity in aligned target slots.
+    globals_slab_capacity: usize,
+
+    rounded_clip_buffer:     wgpu::Buffer,
+    rounded_clip_bind_group: wgpu::BindGroup,
+    rounded_clip_layout:     wgpu::BindGroupLayout,
+    rounded_clip_stride:     u64,
+
+    // Shadow geometry and parameters.
+    shadow_pipeline:          wgpu::RenderPipeline,
+    shadow_params_buffer:     wgpu::Buffer,
+    shadow_params_bind_group: wgpu::BindGroup,
+    shadow_vertex_buffer:     Option<wgpu::Buffer>,
+    shadow_index_buffer:      Option<wgpu::Buffer>,
+    shadow_vertex_capacity:   u32,
+    shadow_index_capacity:    u32,
+
+    // Gradient resources and optical state.
+    gradient_pipeline:          wgpu::RenderPipeline,
+    analytic_surface:           Option<crate::renderer::pipelines::analytic_surface::AnalyticSurfacePipeline>,
+    frosted_glass:              crate::renderer::frosted_glass::FrostPool,
+    gradient_params_buffer:     wgpu::Buffer,
+    gradient_params_bind_group: wgpu::BindGroup,
+    gradient_vertex_buffer:     Option<wgpu::Buffer>,
+    gradient_index_buffer:      Option<wgpu::Buffer>,
+    gradient_vertex_capacity:   u32,
+    gradient_index_capacity:    u32,
+
+    // ColorPicker SV geometry and parameters.
     color_picker_sv_pipeline:          wgpu::RenderPipeline,
     color_picker_sv_params_buffer:     wgpu::Buffer,
     color_picker_sv_params_bind_group: wgpu::BindGroup,
@@ -1416,84 +1422,86 @@ pub struct WgpuRenderer {
     color_picker_sv_index_buffer:      Option<wgpu::Buffer>,
     color_picker_sv_vertex_capacity:   u32,
     color_picker_sv_index_capacity:    u32,
-    // SPEC-HAL-278: RadialGauge pipeline
-    radial_gauge_pipeline:             wgpu::RenderPipeline,
-    radial_gauge_params_buffer:        wgpu::Buffer,
-    radial_gauge_params_bind_group:    wgpu::BindGroup,
-    radial_gauge_vertex_buffer:        Option<wgpu::Buffer>,
-    radial_gauge_index_buffer:         Option<wgpu::Buffer>,
-    radial_gauge_vertex_capacity:      u32,
-    radial_gauge_index_capacity:       u32,
-    // SPEC-R-022: SDF RoundedRect pipeline
-    sdf_rect_pipeline:                 Option<wgpu::RenderPipeline>,
-    sdf_rect_vertex_buffer:            Option<wgpu::Buffer>,
-    sdf_rect_index_buffer:             Option<wgpu::Buffer>,
-    sdf_rect_vertex_capacity:          u32,
-    sdf_rect_index_capacity:           u32,
-    // SPEC-R-003 Stage 2B: Analytic shape pipeline geometry buffers
-    shape_pipeline:                    ShapePipeline,
-    shape_vertex_buffer:               Option<wgpu::Buffer>,
-    shape_index_buffer:                Option<wgpu::Buffer>,
-    shape_vertex_capacity:             u32,
-    shape_index_capacity:              u32,
+
+    // RadialGauge geometry and parameters.
+    radial_gauge_pipeline:          wgpu::RenderPipeline,
+    radial_gauge_params_buffer:     wgpu::Buffer,
+    radial_gauge_params_bind_group: wgpu::BindGroup,
+    radial_gauge_vertex_buffer:     Option<wgpu::Buffer>,
+    radial_gauge_index_buffer:      Option<wgpu::Buffer>,
+    radial_gauge_vertex_capacity:   u32,
+    radial_gauge_index_capacity:    u32,
+
+    // SDF rectangle geometry.
+    sdf_rect_pipeline:        Option<wgpu::RenderPipeline>,
+    sdf_rect_vertex_buffer:   Option<wgpu::Buffer>,
+    sdf_rect_index_buffer:    Option<wgpu::Buffer>,
+    sdf_rect_vertex_capacity: u32,
+    sdf_rect_index_capacity:  u32,
+
+    // Analytic shape geometry.
+    shape_pipeline:        ShapePipeline,
+    shape_vertex_buffer:   Option<wgpu::Buffer>,
+    shape_index_buffer:    Option<wgpu::Buffer>,
+    shape_vertex_capacity: u32,
+    shape_index_capacity:  u32,
+
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    text_engine:                       BackendTextEngine<CoreTextBackend>,
+    text_engine: BackendTextEngine<CoreTextBackend>,
     #[cfg(target_os = "windows")]
-    text_engine:                       BackendTextEngine<DirectWriteBackend>,
+    text_engine: BackendTextEngine<DirectWriteBackend>,
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios")), not(target_arch = "wasm32")))]
-    text_engine:                       BackendTextEngine<FreeTypeBackend>,
+    text_engine: BackendTextEngine<FreeTypeBackend>,
     #[cfg(target_arch = "wasm32")]
-    text_engine:                       BackendTextEngine<GlyphonBackend>,
+    text_engine: BackendTextEngine<GlyphonBackend>,
 
-    // SPEC-HAL-039: Persistent batched geometry buffers (rect pipeline)
-    vertex_buffer: Option<wgpu::Buffer>,
-    index_buffer:  Option<wgpu::Buffer>,
-
-    // Capacities in elements (not bytes)
+    // Rect geometry and element capacities.
+    vertex_buffer:   Option<wgpu::Buffer>,
+    index_buffer:    Option<wgpu::Buffer>,
     vertex_capacity: u32,
     index_capacity:  u32,
 
-    // SPEC-HAL-263: Dedicated image pipeline geometry buffers
+    // Image geometry and element capacities.
     image_vertex_buffer:   Option<wgpu::Buffer>,
     image_index_buffer:    Option<wgpu::Buffer>,
     image_vertex_capacity: u32,
     image_index_capacity:  u32,
 
-    // SPEC-HAL-263: Image pipeline (texture-sampled quads)
-    image_pipeline:              wgpu::RenderPipeline,
-    image_bind_group_layout:     wgpu::BindGroupLayout,
-    image_sampler:               wgpu::Sampler,
-    nearest_sampler:             wgpu::Sampler,
-    /// SPEC-HAL-263: Per-texture GPU resources (single source of truth).
-    /// Each entry owns Texture + TextureView + BindGroup.
-    /// Invariant: image_textures.len() == number of registered textures.
-    image_textures:              std::collections::HashMap<u64, ImageTextureEntry>,
+    // Image pipeline bindings and samplers.
+    image_pipeline:          wgpu::RenderPipeline,
+    image_bind_group_layout: wgpu::BindGroupLayout,
+    image_sampler:           wgpu::Sampler,
+    nearest_sampler:         wgpu::Sampler,
+
+    // Image registrations hold a view and bind group, with a texture for owned registrations.
+    image_textures: std::collections::HashMap<u64, ImageTextureEntry>,
+
     #[cfg(any(test, feature = "test-harness"))]
-    headless_adapter_info:       Option<wgpu::AdapterInfo>,
+    headless_adapter_info: Option<wgpu::AdapterInfo>,
+
     // Unauthenticated registration and removal paths must reject these IDs.
-    protected_sdf_texture_ids:   std::collections::HashSet<u64>,
-    sdf_texture_reservations:    std::collections::HashMap<u64, sdf_image_reservation::SdfReservationState>,
-    next_sdf_texture_id:         Option<u64>,
-    /// Shared registration queue (same Arc as GpuResources clones)
-    pending_registrations:       std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
-    /// Shared unregistration queue (same Arc as GpuResources clones)
-    pending_unregistrations:     std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
+    protected_sdf_texture_ids: std::collections::HashSet<u64>,
+    sdf_texture_reservations:  std::collections::HashMap<u64, sdf_image_reservation::SdfReservationState>,
+    next_sdf_texture_id:       Option<u64>,
+
+    // GpuResources clones share the ordinary registration and removal queues.
+    pending_registrations:   std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
+    pending_unregistrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
+
     pending_rgba8_registrations: std::sync::OnceLock<Arc<PendingImageRgba8Registrations>>,
     image_admission:             std::sync::OnceLock<crate::renderer::image_binding::ImageAdmissionMailbox>,
 
-    // Last frame's batch layout, for SPEC-039 diffing
+    // Previous batch layout used for Rect buffer compatibility checks.
     last_batches: Option<FrameBatches>,
 
-    // Window focus state - skip rendering when unfocused to avoid macOS 1s throttle
+    // Application-provided advisory focus state.
     window_focused: bool,
 
-    // SPEC-R-020 Stage 10: Global toggle for GPU rounded clipping
+    // GPU rounded clip settings. The AA radius is in logical pixels.
     gpu_rounded_clips_enabled: bool,
+    rounded_clip_aa_radius:    f32,
 
-    // SPEC-R-020 Stage 12: AA radius for rounded clips, in logical pixels
-    rounded_clip_aa_radius: f32,
-
-    // SPEC-HAL-029: Glyph atlas and text rendering pipeline
+    // Glyph atlas, text geometry, and text bindings.
     glyph_atlas:          GlyphAtlas,
     text_pipeline:        TextPipeline,
     text_bind_group:      wgpu::BindGroup,
@@ -1501,80 +1509,57 @@ pub struct WgpuRenderer {
     text_index_buffer:    Option<wgpu::Buffer>,
     text_vertex_capacity: u32,
     text_index_capacity:  u32,
-    // R-010: Text globals buffer for gamma-aware rendering
     text_globals_buffer:  wgpu::Buffer,
 
-    // SPEC-R-004: Path rendering (owns PathPipeline + PathBatchOwned)
-    path_renderer:            PathRenderer,
-    // Bind groups for path rendering
-    path_globals_buffer:      wgpu::Buffer,
-    path_globals_bind_group:  wgpu::BindGroup,
-    path_clips_buffer:        wgpu::Buffer,
-    path_clips_bind_group:    wgpu::BindGroup,
-    /// SPEC-HAL-081B: Number of per-target clip slots in the slab buffer.
-    /// Each slot is `path_clips_slot_stride` bytes and contains one target's clips.
+    // Path renderer and its per-target uniform and clip bindings.
+    path_renderer:           PathRenderer,
+    path_globals_buffer:     wgpu::Buffer,
+    path_globals_bind_group: wgpu::BindGroup,
+    path_clips_buffer:       wgpu::Buffer,
+    path_clips_bind_group:   wgpu::BindGroup,
+
+    // Clip slab capacity counts target slots. Stride is measured in bytes, aligned to
+    // PATH_CLIPS_SLAB_ALIGNMENT, with a floor of PATH_CLIPS_SLOT_SIZE.
     path_clips_slab_capacity: u32,
-    /// SPEC-HAL-081B / INV-PATH-CLIPS: byte stride of each per-target clip slot.
-    /// Grows on demand to fit the frame's largest clip count; never shrinks.
-    /// Floor = PATH_CLIPS_SLOT_SIZE. Always a multiple of PATH_CLIPS_SLAB_ALIGNMENT.
     path_clips_slot_stride:   u64,
 
-    // SPEC-HAL-264: Vector mesh cache (content-addressed tessellation cache)
-    mesh_cache:          MeshCache,
-    // SPEC-HAL-264: Frame counter for mesh cache LRU eviction
-    frame_counter:       u64,
+    // Mesh-cache age advances during current-plan rendering and in advance_frame.
+    mesh_cache:    MeshCache,
+    frame_counter: u64,
+
     current_preparation: Option<Arc<()>>,
     preparation_gate:    Option<crate::renderer::RendererPreparationIdentity>,
     suspended_compile:   Option<SuspendedCompile>,
 
-    // SPEC-HAL-029: Rasterization counter for debugging
     #[cfg(debug_assertions)]
     rasterization_count: std::cell::Cell<u32>,
 
-    // SPEC-HAL-084: Phase ordering enforcement (debug only).
-    // Tracks the epoch at which compile_multi() was last called, and whether render_multi() consumed it.
-    // Invariants:
-    // - compile_multi() must be called before render_multi() in a frame
-    // - render_multi() must not be called twice for the same compile_multi() output
+    // Debug phase checks track the last Compile epoch and whether Render consumed it.
     #[cfg(debug_assertions)]
     last_compile_epoch: std::cell::Cell<Option<u64>>,
     #[cfg(debug_assertions)]
     compile_consumed:   std::cell::Cell<bool>,
 
-    // SPEC-HAL-040 Stage 1: Frame Epoch — monotonically increasing per successful GPU frame.
-    // This is the canonical source of truth for resource lifetimes in later stages of SPEC-HAL-040.
+    // Resource epoch advanced by advance_frame.
     frame_epoch: FrameEpoch,
 
-    // SPEC-HAL-040 Stage 2: Unified GPU resource arena for tracking resource lifetimes.
-    // This is the central registry for all GPU resources - holds metadata only, not actual handles.
+    // Lifetime metadata for registered GPU resources.
     gpu_arena: GpuResourceArena,
 
-    // SPEC-HAL-040 Stage 4: Staging buffer pool for CPU→GPU uploads.
-    // Reuses buffers across frames instead of allocating new ones each time.
+    // Reusable upload buffers and the state for submitting and remapping them.
     staging_pool:                StagingBufferPool,
     staging_upload_encoder:      Option<wgpu::CommandEncoder>,
     staging_upload_handles:      Vec<crate::renderer::staging_pool::StagingBufferHandle>,
     pending_staging_submissions: Vec<PendingStagingSubmission>,
     pending_staging_remaps:      Vec<PendingStagingRemap>,
 
-    // SPEC-HAL-040 Stage 7: Pipeline & BindGroup revalidation tracking.
-    // Incremented when any event occurs that may invalidate pipelines/bind groups.
+    // Pipeline revalidation tracks generations, atlas texture identity, and surface format.
     pipeline_generation:                u64,
-    // The generation at which pipelines were last validated/rebuilt.
     last_validated_pipeline_generation: u64,
-    // Track atlas texture ID to detect when it changes (growth).
     last_atlas_texture_id:              GpuResourceId,
-    // Track surface format to detect when it changes (reconfigure).
     last_surface_format:                wgpu::TextureFormat,
 
-    // ========================================================================
-    // SPEC-HAL-081B: Multi-Surface Rendering (Unified Path)
-    // ========================================================================
-    //
-    // All rendering goes through registered render targets.
-    // There is no implicit primary surface.
-    //
-    /// Registry for all render targets.
+    // Registered render targets (SPEC-HAL-081B).
     multi_targets: crate::renderer::render_target::RenderTargetRegistry,
 }
 
@@ -1582,42 +1567,49 @@ impl Drop for WgpuRenderer {
     fn drop(&mut self) {
         self.invalidate_compile_preparation();
         self.close_loading_presence();
-        // Terminal registry disposal precedes release; a callback owns only the
-        // textures/opaque charges, never a strong Device/Queue reference.
+
         if let Some(shared) = self.pending_rgba8_registrations.get() {
-            // Serialize shutdown against first-ever HDR custody creation too;
-            // the lazy sidecar need not have existed before renderer teardown.
+            // Hold the removal lock while closing decoded ingress and checking lazy HDR custody.
             let mut removals = self.pending_unregistrations.lock().unwrap_or_else(|e| e.into_inner());
             shared.pending.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+
             if let Some(custodies) = shared.hdr_finals.get() {
                 let mut state = custodies.lock().unwrap_or_else(|e| e.into_inner());
                 state.closed = true;
                 let held = std::mem::take(&mut state.entries);
+
                 for id in held.keys() {
                     if let Some(entry) = self.image_textures.remove(id) {
                         entry.revoke(crate::renderer::image_binding::ImageBindingFailure::Unregistered);
                     }
                 }
-                // Each record already retains the exact native texture pair.
-                // Dispose queued duplicates of those handles only after removal.
+
+                // Held records already retain their texture pairs, so discard matching queued removals.
                 removals.retain(|removal| !held.contains_key(&removal.texture_id));
+
                 drop(state);
                 drop(removals);
+
+                // After both locks are released, the completion callback captures only the held records.
                 crate::renderer::on_submitted_work_done(&self.queue, move || drop(held));
             }
         }
+
         let cancelled_pixels = if let Some(queue) = self.pending_rgba8_registrations.get() {
             let mut pending = queue.pending.lock().unwrap_or_else(|error| error.into_inner());
             pending.closed = true;
             let entries = pending.items.take().unwrap_or_default();
             queue.has_items.store(false, std::sync::atomic::Ordering::Release);
             let had_entries = !entries.is_empty();
+
+            // Release the queue lock before disposing of cancelled pixels.
             drop(pending);
             drop(entries);
             had_entries
         } else {
             false
         };
+
         if let Some(mailbox) = self.image_admission.get() {
             mailbox.close();
             if cancelled_pixels {
