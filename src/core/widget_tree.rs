@@ -3188,7 +3188,9 @@ impl WidgetTree {
     }
 
     fn nearest_scroll_area_ancestor(&self, node_id: NodeId) -> Option<NodeId> {
+        // Start at the parent to find an enclosing scroll owner.
         let mut current = self.parent(node_id);
+
         while let Some(id) = current {
             let node = self.node(id)?;
             if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
@@ -3196,6 +3198,7 @@ impl WidgetTree {
             }
             current = node.parent;
         }
+
         None
     }
 
@@ -3224,17 +3227,22 @@ impl WidgetTree {
         let height = target.rect.height;
         let mut current = node_id;
 
+        // Sum local origins below the selected owner. A different ScrollArea
+        // would cross the ownership boundary for this content rectangle.
         loop {
             let node = self.node(current)?;
             x += node.rect.x;
             y += node.rect.y;
             let parent = node.parent?;
+
             if parent == scroll_id {
                 break;
             }
+
             if self.node(parent)?.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
                 return None;
             }
+
             current = parent;
         }
 
@@ -3247,20 +3255,25 @@ impl WidgetTree {
     /// the live tree. Returns false without mutation when ownership, visibility,
     /// geometry, or active-scroll requirements are not satisfied.
     pub fn begin_layout_scroll_anchor(&mut self, anchor_node: NodeId, affected_region_node: NodeId, intent: LayoutScrollAnchorIntent) -> bool {
+        // Keep the anchor inside the affected subtree.
         if !self.is_descendant_or_same(anchor_node, affected_region_node) {
             return false;
         }
 
+        // Both nodes must have the same nearest scroll owner.
         let Some(scroll_id) = self.nearest_scroll_area_ancestor(anchor_node) else {
             return false;
         };
+
         if self.nearest_scroll_area_ancestor(affected_region_node) != Some(scroll_id) {
             return false;
         }
 
+        // Resolve the anchor rectangle and obtain the scroll owner's snapshot.
         let Some(anchor_rect) = self.layout_anchor_content_rect(scroll_id, anchor_node) else {
             return false;
         };
+
         let Some((visual_x, effective_visual_y, scrollport_size)) = self
             .node(scroll_id)
             .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
@@ -3269,21 +3282,26 @@ impl WidgetTree {
             return false;
         };
 
+        // Require overlap with the current scrollport in content coordinates.
         let viewport = RectF::new(visual_x, effective_visual_y, scrollport_size.width, scrollport_size.height);
         let intersects = anchor_rect.x < viewport.x + viewport.width
             && anchor_rect.x + anchor_rect.width > viewport.x
             && anchor_rect.y < viewport.y + viewport.height
             && anchor_rect.y + anchor_rect.height > viewport.y;
+
         if !intersects {
             return false;
         }
 
+        // Capture tree identities and the viewport-relative Y before the handoff.
         let Some(anchor) = self.node(anchor_node).map(|node| node.id) else {
             return false;
         };
+
         let Some(affected_region) = self.node(affected_region_node).map(|node| node.id) else {
             return false;
         };
+
         let transaction = LayoutScrollAnchorTransaction {
             anchor,
             affected_region,
@@ -3292,10 +3310,13 @@ impl WidgetTree {
             scrollport_size,
         };
 
+        // The ScrollArea owns the transaction after the tree captures its inputs.
         let Some(scroll) = self.node_mut(scroll_id).and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>()) else {
             return false;
         };
+
         scroll.begin_layout_anchor_transaction(transaction);
+
         true
     }
 
