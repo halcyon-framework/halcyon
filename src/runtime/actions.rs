@@ -1,7 +1,7 @@
-// ============================================================================
-// SPEC-HAL-020: Action System - Stage 1 (Core Types & Registry)
-// Stage 2: Action Handlers & Execution
-// ============================================================================
+//! Action identities, shortcut values and the canonical definition registry.
+//! Typed requests and operations are exposed alongside the existing legacy descriptor
+//! path. Construction, registration, effective input matching and qualified execution
+//! remain separate responsibilities; see [`ActionRegistry`] and [`AppAction`].
 
 use crate::{
     core::event::{KeyCode, Modifiers},
@@ -12,137 +12,205 @@ use std::collections::HashMap;
 mod semantic;
 pub use semantic::*;
 
-// ============================================================================
-// ActionId
-// ============================================================================
-
-/// Unique identifier for an action.
-///
-/// This is a simple u64 wrapper used as a stable reference to registered actions.
-/// Actions are identified by this ID throughout the action system.
+/// Stable raw identifier used to index action definitions and bindings.
+/// The numeric value is stored unchanged; constructing an ID neither registers an
+/// operation nor admits execution. Reserved engine-range classification is provided
+/// by [`Self::is_engine_action`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct ActionId(pub u64);
+pub struct ActionId(
+    /// Raw assigned identifier; construction performs no range or registration validation.
+    pub u64,
+);
 
-/// SPEC-HAL-176: Well-known engine action IDs.
-///
-/// These IDs are reserved for engine-level actions that are executed
-/// directly by the event router (which has full context: tree, domain_state,
-/// focus manager). They do NOT use ActionHandler — the router matches
-/// on the ActionId and executes the appropriate logic.
-///
-/// App-level actions (theme toggle, command palette) use IDs starting at 1000+.
 impl ActionId {
     // -- Spatial navigation (SPEC-HAL-176 §6) --
+    /// Reserved engine identity for leftward focus navigation.
     pub const FOCUS_LEFT: Self = Self(100);
+
+    /// Reserved engine identity for rightward focus navigation.
     pub const FOCUS_RIGHT: Self = Self(101);
+
+    /// Reserved engine identity for upward focus navigation.
     pub const FOCUS_UP: Self = Self(102);
+
+    /// Reserved engine identity for downward focus navigation.
     pub const FOCUS_DOWN: Self = Self(103);
 
     // -- Structural navigation (SPEC-HAL-126) --
+    /// Reserved engine identity for forward structural focus navigation.
     pub const FOCUS_NEXT: Self = Self(110);
+
+    /// Reserved engine identity for backward structural focus navigation.
     pub const FOCUS_PREV: Self = Self(111);
 
     // -- Mode transitions (SPEC-HAL-176 §5) --
+    /// Reserved engine identity for entering the focused widget's interaction mode.
     pub const ENTER_WIDGET: Self = Self(120);
+
+    /// Reserved engine identity for releasing the current keyboard Capture.
     pub const RELEASE_CAPTURE: Self = Self(121);
+
+    /// Reserved engine identity for leaving the current focus scope.
     pub const EXIT_SCOPE: Self = Self(122);
 
     // -- Activation (SPEC-HAL-176 §5.4) --
+    /// Reserved engine identity for activating the qualified focused target.
     pub const ACTIVATE: Self = Self(130);
 
     // -- Plot actions (SPEC-HAL-297) --
     // Range 2000-2099 reserved for Plot/Chart tools.
     // 2000-2009: Tool activation
+    /// Existing plot consumer identity for choosing the pointer tool.
     pub const PLOT_TOOL_POINTER: Self = Self(2000);
+
+    /// Existing plot consumer identity for choosing the measurement tool.
     pub const PLOT_TOOL_MEASURE: Self = Self(2001);
+
+    /// Existing plot consumer identity for choosing the horizontal-line tool.
     pub const PLOT_TOOL_HLINE: Self = Self(2002);
+
+    /// Existing plot consumer identity for choosing the rectangle tool.
     pub const PLOT_TOOL_RECT: Self = Self(2003);
+
+    /// Existing plot consumer identity for choosing the trend-line tool.
     pub const PLOT_TOOL_TRENDLINE: Self = Self(2004);
+
+    /// Existing plot consumer identity for choosing the Fibonacci tool.
     pub const PLOT_TOOL_FIBONACCI: Self = Self(2005);
 
     // 2010-2019: Plot navigation/view actions
-    /// Clear selection / deactivate tool.
+    /// Existing plot consumer identity for clearing its active tool or selection.
     pub const PLOT_CLEAR: Self = Self(2010);
-    /// Reset view to default (Home or double-click). Re-enables auto-follow.
+
+    /// Existing plot consumer identity for resetting its view.
     pub const PLOT_RESET_VIEW: Self = Self(2011);
-    /// Zoom in at viewport center.
+
+    /// Existing plot consumer identity for zooming in.
     pub const PLOT_ZOOM_IN: Self = Self(2012);
-    /// Zoom out from viewport center.
+
+    /// Existing plot consumer identity for zooming out.
     pub const PLOT_ZOOM_OUT: Self = Self(2013);
-    /// Toggle toolbar visibility.
+
+    /// Existing plot consumer identity for toggling its toolbar.
     pub const PLOT_TOGGLE_TOOLBAR: Self = Self(2014);
     // 2020-2049: Reserved for consumer-defined tool actions.
 
     // -- Node flow editor actions (SPEC-HAL-294 §7) --
     // Range 2200-2299 reserved for node graph / node flow editor actions.
+    /// Existing node-flow consumer identity for deleting selected items.
     pub const NODE_FLOW_DELETE_SELECTED: Self = Self(2200);
+
+    /// Existing node-flow consumer identity for selecting all items.
     pub const NODE_FLOW_SELECT_ALL: Self = Self(2201);
+
+    /// Existing node-flow consumer identity for duplicating selected items.
     pub const NODE_FLOW_DUPLICATE_SELECTED: Self = Self(2202);
+
+    /// Existing node-flow consumer identity for copying selected items.
     pub const NODE_FLOW_COPY_SELECTED: Self = Self(2203);
+
+    /// Existing node-flow consumer identity for pasting items.
     pub const NODE_FLOW_PASTE: Self = Self(2204);
+
+    /// Existing node-flow consumer identity for cutting selected items.
     pub const NODE_FLOW_CUT_SELECTED: Self = Self(2205);
+
+    /// Existing node-flow consumer identity for undo.
     pub const NODE_FLOW_UNDO: Self = Self(2206);
+
+    /// Existing node-flow consumer identity for redo.
     pub const NODE_FLOW_REDO: Self = Self(2207);
+
+    /// Existing node-flow consumer identity for opening search.
     pub const NODE_FLOW_OPEN_SEARCH: Self = Self(2208);
+
+    /// Existing node-flow consumer identity for cancelling its current interaction.
     pub const NODE_FLOW_CANCEL: Self = Self(2209);
+
+    /// Existing node-flow consumer identity for fitting its view to content.
     pub const NODE_FLOW_ZOOM_TO_FIT: Self = Self(2210);
+
+    /// Existing node-flow consumer identity for resetting its view.
     pub const NODE_FLOW_RESET_VIEW: Self = Self(2211);
+
+    /// Existing node-flow consumer identity for zooming in.
     pub const NODE_FLOW_ZOOM_IN: Self = Self(2212);
+
+    /// Existing node-flow consumer identity for zooming out.
     pub const NODE_FLOW_ZOOM_OUT: Self = Self(2213);
+
+    /// Existing node-flow consumer identity for a leftward nudge.
     pub const NODE_FLOW_NUDGE_LEFT: Self = Self(2220);
+
+    /// Existing node-flow consumer identity for a rightward nudge.
     pub const NODE_FLOW_NUDGE_RIGHT: Self = Self(2221);
+
+    /// Existing node-flow consumer identity for an upward nudge.
     pub const NODE_FLOW_NUDGE_UP: Self = Self(2222);
+
+    /// Existing node-flow consumer identity for a downward nudge.
     pub const NODE_FLOW_NUDGE_DOWN: Self = Self(2223);
+
+    /// Existing node-flow consumer identity for its fast leftward nudge.
     pub const NODE_FLOW_NUDGE_LEFT_FAST: Self = Self(2224);
+
+    /// Existing node-flow consumer identity for its fast rightward nudge.
     pub const NODE_FLOW_NUDGE_RIGHT_FAST: Self = Self(2225);
+
+    /// Existing node-flow consumer identity for its fast upward nudge.
     pub const NODE_FLOW_NUDGE_UP_FAST: Self = Self(2226);
+
+    /// Existing node-flow consumer identity for its fast downward nudge.
     pub const NODE_FLOW_NUDGE_DOWN_FAST: Self = Self(2227);
 
-    /// Check if this is an engine-level action that the event router handles.
+    /// Tests the reserved numeric interval `100..200`.
+    /// This is a range check, not a check that a particular engine action is implemented
+    /// or currently admissible. It does not consult the registry.
     pub fn is_engine_action(self) -> bool {
         self.0 >= 100 && self.0 < 200
     }
 
-    /// Whether this action is spatial navigation (widget gets first dibs on TextInput).
-    ///
-    /// Spatial nav actions are deferred to the widget-first-dibs + fallback path
-    /// for TextInput events. Mode transitions (ENTER_WIDGET, etc.) are consumed
-    /// immediately by dispatch_engine_action.
+    /// Recognizes the existing navigation IDs `100..=103` and `110..=111`.
+    /// The event router uses this classification for its existing widget-first text-input
+    /// path; this query itself neither moves focus nor dispatches an action.
     pub fn is_spatial_navigation(self) -> bool {
         matches!(self.0, 100..=103 | 110..=111)
     }
 }
 
-// ============================================================================
-// ActionHandler (Stage 2)
-// ============================================================================
-
-/// Stage 2: Function pointer type for action handlers.
-///
-/// Action handlers take mutable access to AppContext and execute the action's logic.
-/// This is a function pointer (not a closure) for simplicity and Send-ability.
+/// Legacy application handler function receiving the supplied mutable app context.
+/// This function-pointer compatibility path is distinct from typed [`AppAction`]
+/// evaluation and execution. Merely storing a pointer does not invoke it.
 pub type ActionHandler = fn(&mut crate::core::app::AppContext);
 
-// ============================================================================
-// Shortcut (data only)
-// ============================================================================
-
-/// Keyboard shortcut definition for actions.
-///
-/// Represents a key combination (key + modifiers) that can trigger an action.
-/// This is a data-only struct - no parsing logic or helpers in Stage 1.
+/// Raw logical or physical key identity plus four exact modifier requirements.
+/// Constructors store a shortcut value; registration, effective binding precedence
+/// and input admission remain separate. Physical response recording has its own
+/// observed-input admission through [`Self::from_physical_response`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Shortcut {
-    pub key:   crate::core::event::BindingKey,
-    pub ctrl:  bool,
-    pub alt:   bool,
+    /// Logical or physical key identity compared by the existing binding-key matcher.
+    pub key: crate::core::event::BindingKey,
+
+    /// Whether Control must be held; `false` requires Control to be absent.
+    pub ctrl: bool,
+
+    /// Whether Alt must be held; `false` requires Alt to be absent.
+    pub alt: bool,
+
+    /// Whether Shift must be held; `false` requires Shift to be absent.
     pub shift: bool,
-    pub meta:  bool,
+
+    /// Whether Meta must be held; `false` requires Meta to be absent.
+    pub meta: bool,
 }
 
 impl Shortcut {
-    /// Admission for training/recording from observed input, distinct from generic bindings.
+    /// Records a physical shortcut only from an admitted observed key response.
+    /// The existing support check requires an initial non-repeated Down with a known
+    /// non-modifier physical identity and no applicable reservation. Its typed refusal
+    /// propagates; success neither registers a binding nor promises future OS delivery.
     pub fn from_physical_response(
         observation: Option<&crate::core::event::KeyEvent>,
         reservation: Option<crate::core::event::KeyboardKeyReservation>,
@@ -152,6 +220,9 @@ impl Shortcut {
         Self::from_physical_key_and_modifiers(key.physical_key, key.modifiers).map_err(|_| crate::core::event::PhysicalBindingUnavailable::UnknownPhysicalKey)
     }
 
+    /// Stores a known physical key and copies all supplied modifier flags.
+    /// Returns `UnknownPhysicalKey` only for `PhysicalKeyCode::Unknown`. This generic
+    /// constructor does not perform observed-response or OS-reservation admission.
     pub fn from_physical_key_and_modifiers(
         key: crate::core::event::PhysicalKeyCode,
         modifiers: Modifiers,
@@ -159,6 +230,7 @@ impl Shortcut {
         if key == crate::core::event::PhysicalKeyCode::Unknown {
             return Err(crate::core::event::UnknownPhysicalKey);
         }
+
         Ok(Self {
             key:   crate::core::event::BindingKey::Physical(key),
             ctrl:  modifiers.ctrl,
@@ -168,6 +240,9 @@ impl Shortcut {
         })
     }
 
+    /// Compares key identity and all four modifier flags against the supplied event.
+    /// This checks neither Down/Up nor repeat state and does not resolve binding priority,
+    /// current context or action availability.
     pub fn matches_key_event(&self, event: &crate::core::event::KeyEvent) -> bool {
         self.key.matches(event.key_code, event.physical_key)
             && self.ctrl == event.modifiers.ctrl
@@ -176,7 +251,8 @@ impl Shortcut {
             && self.meta == event.modifiers.meta
     }
 
-    /// Create a new shortcut with the given key and modifier flags.
+    /// Stores a logical key with the exact supplied modifier flags.
+    /// The key is not validated here, and the shortcut is not registered.
     pub fn new(key: KeyCode, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Self {
         Self {
             key: key.into(),
@@ -187,7 +263,7 @@ impl Shortcut {
         }
     }
 
-    /// Create a shortcut with no modifiers.
+    /// Stores a logical key with all four modifier requirements set to `false`.
     pub fn key_only(key: KeyCode) -> Self {
         Self {
             key:   key.into(),
@@ -198,10 +274,7 @@ impl Shortcut {
         }
     }
 
-    /// Stage 2: Create a shortcut from key code and Modifiers struct.
-    ///
-    /// This helper bridges the gap between fused input events (which use Modifiers)
-    /// and the action system's Shortcut representation.
+    /// Stores the supplied logical key and copies all four modifier flags.
     pub fn from_key_and_modifiers(key: KeyCode, modifiers: Modifiers) -> Self {
         Self {
             key:   key.into(),
@@ -212,9 +285,7 @@ impl Shortcut {
         }
     }
 
-    /// Stage 3: Create a Ctrl+Shift+key shortcut.
-    ///
-    /// Convenience helper for registering common shortcut patterns.
+    /// Stores a logical key requiring Control and Shift, with Alt and Meta absent.
     pub fn ctrl_shift(key: KeyCode) -> Self {
         Self {
             key:   key.into(),
@@ -225,14 +296,9 @@ impl Shortcut {
         }
     }
 
-    /// Stage 7: Create a platform-aware command shortcut.
-    ///
-    /// Uses Cmd (meta) on macOS, Ctrl on Windows/Linux.
-    /// This respects platform conventions for standard shortcuts.
-    ///
-    /// # Arguments
-    /// * `key` - The key code (e.g., KeyCode::Character('p'))
-    /// * `shift` - Whether Shift is required
+    /// Stores a command shortcut selected by the compilation target.
+    /// macOS builds require Meta; other targets require Control. Alt is absent and the
+    /// supplied Shift requirement is preserved. This does not inspect a browser's host OS.
     ///
     /// # Examples
     /// ```ignore
@@ -263,24 +329,29 @@ impl Shortcut {
         }
     }
 
-    /// Format as human-readable display string: "Ctrl+Shift+S", "Alt+F4", "Enter".
-    ///
-    /// Canonical format used by PropertyEditor keybind display,
-    /// command palette, and serialization. Order: Ctrl → Alt → Shift → Meta → Key.
+    /// Builds owned display text in Control, Alt, Shift, Meta, key order.
+    /// Logical characters use Unicode uppercase, which may expand a character. Physical
+    /// keys use a `Physical:` prefix and their debug identity. This display format is not
+    /// the binding configuration's serialization or parsing contract.
     pub fn to_display_string(&self) -> String {
         let mut result = String::new();
+
         if self.ctrl {
             result.push_str("Ctrl+");
         }
+
         if self.alt {
             result.push_str("Alt+");
         }
+
         if self.shift {
             result.push_str("Shift+");
         }
+
         if self.meta {
             result.push_str("Meta+");
         }
+
         let key = match self.key {
             crate::core::event::BindingKey::Logical(key) => key,
             crate::core::event::BindingKey::Physical(key) => {
@@ -288,6 +359,7 @@ impl Shortcut {
                 return result;
             }
         };
+
         match key {
             KeyCode::Character(c) => {
                 for uc in c.to_uppercase() {
@@ -322,50 +394,53 @@ impl Shortcut {
             KeyCode::F12 => result.push_str("F12"),
             _ => result.push_str(&format!("{:?}", key)),
         }
+
         result
     }
 }
 
-// ============================================================================
-// ActionScope
-// ============================================================================
-
-/// Scope in which an action is valid.
-///
-/// - `Global`: Action is available throughout the application
-/// - `Screen`: Action is only available on the current screen
-/// - `Widget`: Action is only available when a specific widget has focus
+/// Legacy descriptor scope used for metadata and scope-filtered iteration.
+/// The compatibility executor accepts only non-engine Global handlers. These values
+/// do not implement contextual provider resolution or authorize Screen/Widget
+/// handlers to execute through [`ActionRegistry::execute`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionScope {
+    /// Application-wide legacy scope; the compatibility executor additionally checks the ID.
     Global,
+
+    /// Legacy screen-scoped metadata, available through scope-filtered iteration.
     Screen,
+
+    /// Legacy widget-scoped metadata, available through scope-filtered iteration.
     Widget,
 }
 
-// ============================================================================
-// Action
-// ============================================================================
-
-/// Definition of an action in the action system.
-///
-/// An action represents a named operation that can be triggered by shortcuts,
-/// the command palette, or programmatically.
-///
-/// Stage 2: Includes handler function for execution.
+/// Legacy action descriptor with static metadata, an optional shortcut and a handler.
+/// [`ActionRegistry::try_add`] validates registration compatibility and records a unit
+/// definition. Typed operations use [`AppAction`] instead; constructing this record
+/// does not register its shortcut or execute its handler.
 pub struct Action {
-    pub id:          ActionId,
-    pub name:        &'static str,
-    pub description: &'static str,
-    pub category:    &'static str,
-    pub shortcut:    Option<Shortcut>,
-    pub scope:       ActionScope,
-    /// Stage 2: Handler function that executes this action's logic.
-    pub handler:     ActionHandler,
-}
+    /// Assigned ID offered to the registry; the engine numeric range is refused by `try_add`.
+    pub id: ActionId,
 
-// ============================================================================
-// ActionRegistry
-// ============================================================================
+    /// Static legacy name, also used as the generated unit definition's default label.
+    pub name: &'static str,
+
+    /// Static explanatory text included in legacy search and generated definition metadata.
+    pub description: &'static str,
+
+    /// Static presentation category preserved in the generated definition.
+    pub category: &'static str,
+
+    /// Optional shortcut offered as an ordinary System/Normal binding on fresh registration.
+    pub shortcut: Option<Shortcut>,
+
+    /// Legacy metadata scope, also used by the compatibility handler eligibility check.
+    pub scope: ActionScope,
+
+    /// Legacy function pointer invoked only through an eligible existing execution path.
+    pub handler: ActionHandler,
+}
 
 struct RegisteredAction {
     definition: ActionDefinition,
@@ -373,12 +448,18 @@ struct RegisteredAction {
     app:        Option<std::sync::Arc<dyn AppOperation>>,
 }
 
-/// Canonical definition index and owner of the application's binding tables.
+/// Canonical action definition index with typed operations, legacy descriptors and bindings.
+/// Definitions retain first-registration order. Legacy iteration/search excludes typed-only
+/// entries, and compatibility execution invokes only non-engine Global legacy handlers.
+/// Typed resolution, subject qualification and execution remain with their existing owners.
 pub struct ActionRegistry {
-    actions:              HashMap<ActionId, RegisteredAction>,
-    order:                Vec<ActionId>,
-    app_order:            Vec<ActionId>,
-    revision:             usize,
+    actions:   HashMap<ActionId, RegisteredAction>,
+    order:     Vec<ActionId>,
+    app_order: Vec<ActionId>,
+    revision:  usize,
+
+    /// This registry's binding table, editable independently through its existing API.
+    /// Changing a binding does not register an action definition or admit its execution.
     pub binding_registry: BindingRegistry,
 }
 
@@ -387,7 +468,7 @@ impl ActionRegistry {
         self.revision
     }
 
-    /// Create a new empty registry.
+    /// Constructs an empty definition index and binding table without installing built-ins.
     pub fn new() -> Self {
         Self {
             actions:          HashMap::new(),
@@ -398,18 +479,22 @@ impl ActionRegistry {
         }
     }
 
-    /// Add an action to the registry.
-    ///
-    /// If the action has a shortcut, also registers the shortcut mapping.
-    /// Stage 4: Also adds to the ordered list for stable iteration.
+    /// Attempts legacy registration and discards any refusal.
+    /// Use [`Self::try_add`] when the caller must observe rejection; this convenience method
+    /// does not overwrite conflicting definitions or promise successful registration.
     pub fn add(&mut self, action: Action) {
         let _ = self.try_add(action);
     }
 
+    /// Registers a legacy descriptor or accepts its exact existing duplicate.
+    /// The engine numeric range and conflicting registration kinds return `InvalidRequest`.
+    /// Duplicate compatibility compares all descriptor metadata, shortcut, scope and handler
+    /// function identity. A fresh shortcut is added at System/Normal without a tag.
     pub fn try_add(&mut self, action: Action) -> Result<(), ActionRefusal> {
         if action.id.is_engine_action() {
             return Err(ActionRefusal::InvalidRequest);
         }
+
         self.add_legacy(action)
     }
 
@@ -420,6 +505,7 @@ impl ActionRegistry {
 
     fn add_legacy(&mut self, action: Action) -> Result<(), ActionRefusal> {
         let id = action.id;
+
         if let Some(previous) = self.actions.get(&id) {
             return match &previous.legacy {
                 Some(legacy)
@@ -447,9 +533,11 @@ impl ActionRegistry {
         }
 
         let definition = ActionKey::unit(id).definition(action.name, action.name, action.description, action.category);
+
         if action.scope == ActionScope::Global && !id.is_engine_action() {
             self.app_order.push(id);
         }
+
         self.actions.insert(
             id,
             RegisteredAction {
@@ -460,14 +548,21 @@ impl ActionRegistry {
         );
         self.order.push(id);
         self.revision += 1;
+
         Ok(())
     }
 
+    /// Registers a typed definition without installing an operation or binding.
+    /// Invalid definitions, engine-range IDs and conflicting registrations return
+    /// `InvalidRequest`. Repeating an equal non-legacy definition succeeds without
+    /// reordering it or replacing an existing typed operation.
     pub fn register(&mut self, definition: ActionDefinition) -> Result<(), ActionRefusal> {
         let id = definition.id;
+
         if id.is_engine_action() || !definition.valid() {
             return Err(ActionRefusal::InvalidRequest);
         }
+
         if let Some(previous) = self.actions.get(&id) {
             return if previous.legacy.is_none() && previous.definition == definition {
                 Ok(())
@@ -475,6 +570,7 @@ impl ActionRegistry {
                 Err(ActionRefusal::InvalidRequest)
             };
         }
+
         self.actions.insert(
             id,
             RegisteredAction {
@@ -485,18 +581,25 @@ impl ActionRegistry {
         );
         self.order.push(id);
         self.revision += 1;
+
         Ok(())
     }
 
-    /// Install a typed operation in the canonical application definition index.
+    /// Installs a typed operation whose key, definition and payload signature agree.
+    /// An equal pre-registered non-legacy definition may acquire its operation here.
+    /// Repeating an equivalent operation, including its type and three callback identities,
+    /// is accepted without replacement; conflicting operations return `InvalidRequest`.
+    /// Registration neither evaluates nor executes the command and installs no shortcut.
     pub fn register_app_action<P>(&mut self, operation: AppAction<P>) -> Result<(), ActionRefusal>
     where
         P: Eq + serde::Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
     {
         let definition = operation.definition;
+
         if let Some(previous) = self.actions.get(&definition.id).and_then(|entry| entry.app.as_ref()) {
             return if previous.equivalent(&operation) { Ok(()) } else { Err(ActionRefusal::InvalidRequest) };
         }
+
         if definition.id != operation.key.id()
             || definition.signature_differs(operation.key)
             || self
@@ -506,10 +609,12 @@ impl ActionRegistry {
         {
             return Err(ActionRefusal::InvalidRequest);
         }
+
         self.register(definition)?;
         self.actions.get_mut(&definition.id).unwrap().app = Some(std::sync::Arc::new(operation));
         self.app_order.push(definition.id);
         self.revision += 1;
+
         Ok(())
     }
 
@@ -517,10 +622,12 @@ impl ActionRegistry {
         self.actions.get(&id)?.app.clone()
     }
 
+    /// Borrows the canonical definition for any registered kind, or returns `None`.
     pub fn definition(&self, id: ActionId) -> Option<&ActionDefinition> {
         self.actions.get(&id).map(|registered| &registered.definition)
     }
 
+    /// Iterates canonical definitions of all registration kinds in first-registration order.
     pub fn definitions(&self) -> impl Iterator<Item = &ActionDefinition> {
         self.order.iter().filter_map(|&id| self.definition(id))
     }
@@ -529,6 +636,7 @@ impl ActionRegistry {
         self.app_order.iter().copied()
     }
 
+    /// Borrows a registered legacy descriptor; typed-only or absent entries return `None`.
     pub fn legacy_action(&self, id: ActionId) -> Option<&Action> {
         self.actions.get(&id)?.legacy.as_ref()
     }
@@ -538,36 +646,35 @@ impl ActionRegistry {
         (!id.is_engine_action() && action.scope == ActionScope::Global).then_some(action.handler)
     }
 
+    /// Validates and atomically replaces authored binding configuration entries.
+    /// Entries naming an action require a registered non-engine ID; removal entries do not.
+    /// The binding registry owns the remaining validation; ordinary registrations remain
+    /// in place. Failure leaves the previous authored configuration unchanged.
     pub fn load_binding_configuration(&mut self, json: &str) -> Result<(), crate::runtime::binding_registry::BindingConfigurationError> {
         let actions = &self.actions;
         self.binding_registry
             .load_configuration_json(json, |id| !id.is_engine_action() && actions.contains_key(&id))
     }
 
-    /// Stage 2: Find an action ID by its keyboard shortcut.
-    ///
-    /// Returns Some(ActionId) if a shortcut is bound, None otherwise.
-    /// Reads the effective layered binding table.
+    /// Looks up the effective action ID for this exact stored input pattern.
+    /// A result proves a binding match, not handler eligibility, provider resolution or
+    /// current executability. It does not register or execute anything.
     pub fn find_action_by_shortcut(&self, shortcut: &Shortcut) -> Option<ActionId> {
         self.binding_registry.lookup(&InputPattern::from(shortcut))
     }
 
-    /// Stage 2: Execute an action by its ID.
-    ///
-    /// Looks up the action in the registry and calls its handler with the given context.
-    /// If the action is not found, this is a silent no-op.
+    /// Invokes an existing non-engine Global legacy handler with the supplied context.
+    /// Missing, typed-only, engine-range and other legacy scopes are silent no-ops.
+    /// This compatibility method is not the typed semantic resolver or executor.
     pub fn execute(&self, id: ActionId, cx: &mut crate::core::app::AppContext) {
         if let Some(handler) = self.app_handler(id) {
             handler(cx);
         }
     }
 
-    /// Stage 2: Try to execute an action by shortcut.
-    ///
-    /// Looks up the shortcut, executes the bound action if found, and returns true.
-    /// If no action is bound to this shortcut, returns false.
-    ///
-    /// This is the primary entry point for keyboard shortcut dispatch.
+    /// Calls the effective shortcut's eligible non-engine Global legacy handler.
+    /// Returns `true` only when that handler was called; a binding alone is insufficient.
+    /// The return value does not acknowledge business success or typed command execution.
     pub fn try_execute_shortcut(&self, shortcut: &Shortcut, cx: &mut crate::core::app::AppContext) -> bool {
         if let Some(handler) = self.find_action_by_shortcut(shortcut).and_then(|id| self.app_handler(id)) {
             handler(cx);
@@ -577,42 +684,26 @@ impl ActionRegistry {
         }
     }
 
-    /// Stage 4: Return all registered actions in registration order.
-    ///
-    /// This iterator respects the order in which actions were added via `add()`.
-    /// No allocations are performed; the iterator filters over the action list.
+    /// Iterates only legacy descriptors in first-registration order.
+    /// Typed-only definitions and typed operations are excluded.
     pub fn all(&self) -> impl Iterator<Item = &Action> {
         self.order.iter().filter_map(|&id| self.legacy_action(id))
     }
 
-    /// Stage 4: Return actions filtered by scope.
-    ///
-    /// Returns an iterator over actions matching the given scope (Global, Screen, or Widget).
-    /// Actions are returned in registration order.
+    /// Filters legacy descriptors by their stored scope in first-registration order.
+    /// Filtering is not contextual availability or execution admission.
     pub fn by_scope(&self, scope: ActionScope) -> impl Iterator<Item = &Action> {
         self.all().filter(move |a| a.scope == scope)
     }
 
-    /// Stage 4: Case-insensitive prefix/substring search on name and description.
-    ///
-    /// This is a basic search implementation for Stage 4. Fuzzy matching will be added in Stage 5.
-    ///
-    /// # Search behavior:
-    /// - Empty query: returns all actions in registration order
-    /// - Non-empty query: case-insensitive match on:
-    ///   - Name starts with query (prefix match)
-    ///   - Name contains query (substring match)
-    ///   - Description contains query (substring match)
-    ///
-    /// # Performance:
-    /// - No allocations except for `to_lowercase()` conversions
-    /// - Caller provides a mutable Vec buffer for output
-    /// - Results respect registration order
+    /// Replaces the caller's buffer with case-insensitive legacy name/description matches.
+    /// Results retain registration order; an empty query returns all legacy descriptors.
+    /// Lowercasing and buffer growth may allocate. Categories and typed-only definitions
+    /// are not searched.
     pub fn search_basic<'a>(&'a self, query: &str, out: &mut Vec<&'a Action>) {
         out.clear();
 
         if query.is_empty() {
-            // Empty query: return all actions
             out.extend(self.all());
             return;
         }
@@ -698,29 +789,18 @@ impl ActionRegistry {
         score
     }
 
-    /// Stage 5: Fuzzy search with ranked results.
-    ///
-    /// Returns actions sorted by relevance score (descending).
-    /// Each result is a tuple of (action reference, score).
-    ///
-    /// # Scoring:
-    /// - Name match score × 2
-    /// - Description match score × 1
-    /// - Actions with score > 0 are included
-    /// - Results sorted by total score (descending)
-    /// - Equal scores preserve registration order (stable sort)
-    ///
-    /// Empty query returns all actions with score=1.
+    /// Replaces the caller's buffer with positively scored legacy descriptors.
+    /// Scores use twice the shared name score plus the description score. Results sort by
+    /// descending total score, preserving registration order for ties. An empty query returns
+    /// all legacy descriptors with score `1`; typed-only entries are not searched.
     pub fn search_fuzzy<'a>(&'a self, query: &str, out: &mut Vec<(&'a Action, i32)>) {
         out.clear();
 
         if query.is_empty() {
-            // Empty query: return all actions with score=1
             out.extend(self.all().map(|action| (action, 1)));
             return;
         }
 
-        // Score each action
         for a in self.all() {
             let name_score = Self::fuzzy_score(query, a.name);
             let desc_score = Self::fuzzy_score(query, a.description);
@@ -735,19 +815,14 @@ impl ActionRegistry {
         out.sort_by(|a, b| b.1.cmp(&a.1));
     }
 
-    /// Stage 5: Unified search interface.
-    ///
-    /// Dispatches to basic or fuzzy search based on query length:
-    /// - Query length < 2: uses basic search (Stage 4)
-    /// - Query length >= 2: uses fuzzy search (Stage 5)
-    ///
-    /// Returns only action references (scores discarded).
+    /// Replaces the caller's buffer with legacy matches using the existing search policy.
+    /// Queries shorter than two UTF-8 bytes use basic search; all others use fuzzy ranking
+    /// and discard scores. Fuzzy dispatch uses a temporary ranked vector. This threshold
+    /// is byte length, not Unicode character count.
     pub fn search<'a>(&'a self, query: &str, out: &mut Vec<&'a Action>) {
         if query.len() < 2 {
-            // Short query: use basic search
             self.search_basic(query, out);
         } else {
-            // Longer query: use fuzzy search
             let mut ranked: Vec<(&Action, i32)> = Vec::new();
             self.search_fuzzy(query, &mut ranked);
             out.clear();
@@ -757,6 +832,7 @@ impl ActionRegistry {
 }
 
 impl Default for ActionRegistry {
+    /// Constructs the same empty registry as [`Self::new`], without built-in actions or bindings.
     fn default() -> Self {
         Self::new()
     }
