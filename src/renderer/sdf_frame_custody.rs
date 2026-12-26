@@ -34,8 +34,7 @@ struct RetainedImageUse {
     cpu: SdfImageCpuUse,
 }
 
-/// Clones share the original CPU use until every retained/assembled reference
-/// has gone away. They never silently cancel an independently queued frame use.
+// Scene and plan clones share a single queued CPU use for the retained Image.
 #[derive(Clone)]
 pub(crate) struct SdfImageReference(Arc<RetainedImageUse>);
 
@@ -53,16 +52,15 @@ impl SdfImageReference {
     }
 }
 
-/// Engine scene/cache ownership only. SceneGraph itself remains pure render data.
-/// Empty ordinary scenes allocate no custody table.
+// Per-surface custody lives alongside scene data. The table is absent until
+// the first reference is retained.
 #[derive(Clone, Default)]
 pub(crate) struct SdfSceneCustody {
     surfaces: Option<Box<HashMap<SurfaceId, Vec<SdfImageReference>>>>,
 }
 
 impl SdfSceneCustody {
-    /// Combine resource-issued custody from disjoint retained surface owners
-    /// for the one multi-target frame plan. This does not copy scene content.
+    // Combining surface custody for frame assembly shares each original CPU use.
     pub(crate) fn retain_scene(&mut self, other: &Self) {
         if let Some(surfaces) = &other.surfaces {
             for references in surfaces.values() {
@@ -77,10 +75,10 @@ impl SdfSceneCustody {
         self.surfaces.as_ref().is_none_or(|surfaces| surfaces.is_empty())
     }
 
-    /// The engine must pair this resource-issued reference with the actual Image
-    /// emission, and replace/remove it only after old retained E is removed.
+    // The scene owner pairs this reference with its actual Image emission.
     pub(crate) fn retain_reference(&mut self, reference: SdfImageReference) {
         let references = self.surfaces.get_or_insert_with(Default::default).entry(reference.surface()).or_default();
+
         if !references
             .iter()
             .any(|old| old.0.key == reference.0.key && old.identity() == reference.identity())
@@ -89,16 +87,18 @@ impl SdfSceneCustody {
         }
     }
 
-    /// Called by the retained owner only after its old Image/E is removed.
-    /// Cloned scenes/plans keep their independent shared reference alive.
+    // Once the owner removes the Image, release its exact key and binding identity.
+    // Other scenes or plans can still hold the shared reference.
     pub(crate) fn release_after_removal(&mut self, key: &SdfMaterialKey, identity: ImageBindingIdentity) {
         let Some(surfaces) = self.surfaces.as_mut() else {
             return;
         };
+
         surfaces.retain(|_, references| {
             references.retain(|reference| &reference.0.key != key || reference.identity() != identity);
             !references.is_empty()
         });
+
         if surfaces.is_empty() {
             self.surfaces = None;
         }
@@ -115,6 +115,7 @@ impl SdfSceneCustody {
             })
     }
 
+    // List stored pairs. The presence queries check current validity.
     pub(crate) fn references(&self) -> Vec<(SdfMaterialKey, ImageBindingIdentity)> {
         self.surfaces
             .iter()
@@ -136,10 +137,13 @@ impl SdfSceneCustody {
         let Some(surfaces) = self.surfaces.as_mut() else {
             return;
         };
+
         surfaces.retain(|surface, references| {
             let Some(data) = compiled.surface_compiled_data(*surface) else {
                 return false;
             };
+
+            // Match compiled Image batches by texture ID and generation on this surface.
             references.retain(|reference| {
                 let identity = reference.identity();
                 data.frame_batches.batches.iter().any(|batch| {
@@ -150,11 +154,14 @@ impl SdfSceneCustody {
             });
             !references.is_empty()
         });
+
         if surfaces.is_empty() {
             self.surfaces = None;
         }
     }
 
+    // Fork a new queued use per reference on this surface. On error, collection
+    // drops any uses already forked.
     pub(super) fn output_uses(&self, surface: SurfaceId) -> Result<Vec<SdfImageCpuUse>, SdfImageCustodyError> {
         self.surfaces
             .as_ref()
@@ -166,8 +173,7 @@ impl SdfSceneCustody {
     }
 }
 
-/// Consuming this wrapper is the only SDF-aware Compile ingress. Cloning it
-/// preserves the retained reference while each produced output gets its own use.
+// Compile carries retained scene custody alongside the ordinary draw plan.
 #[derive(Clone)]
 pub(crate) struct SdfFramePlan {
     pub(super) plan:    DrawPlan<MultiSurfaceContract>,
@@ -224,14 +230,15 @@ impl SdfCompiledFrame {
     }
 }
 
-/// Dropping an unsubmitted native output cancels exactly its CPU uses. The
-/// public SurfaceTexture output shape and all ordinary call sites stay valid.
+// Each output holds its own CPU uses for renderer submission. Dropping an
+// unsubmitted output cancels only those queued uses.
 pub(crate) struct SdfRenderOutput {
-    // Separate HAL381 custody, not SDF admission or a different frame owner.
+    // Loading presence and HUD companions carry their own submission custody.
     pub(super) presence:  Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>,
     pub(super) companion: Option<crate::renderer::wgpu_renderer::spatial_hud::PresentationCompanionUse>,
-    pub(super) output:    MultiTargetRenderOutput,
-    pub(super) custody:   Vec<SdfImageCpuUse>,
+
+    pub(super) output:  MultiTargetRenderOutput,
+    pub(super) custody: Vec<SdfImageCpuUse>,
 }
 
 impl SdfRenderOutput {

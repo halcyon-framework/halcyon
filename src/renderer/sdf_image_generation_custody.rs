@@ -66,8 +66,7 @@ pub(super) struct SdfImageGenerationCustody {
 }
 
 impl SdfImageGenerationCustody {
-    /// The admitted resource owner supplies its producer, current binding and
-    /// same baseline GPU resources. This helper grants no producer admission.
+    // Retain the already-admitted producer and its original binding, Device and Queue.
     pub(super) fn new(producer: CustomRenderPass, binding: ImageBinding, gpu: &GpuResources) -> Self {
         Self {
             producer: Some(producer),
@@ -95,9 +94,11 @@ impl SdfImageGenerationCustody {
         if producer.texture_id() != self.identity().texture_id() {
             return Err(SdfImageCustodyError::IdentityMismatch);
         }
+
         if self.uses.uncertified.load(Ordering::Acquire) {
             return Err(SdfImageCustodyError::Uncertified);
         }
+
         self.binding.availability().map_err(SdfImageCustodyError::Unavailable)
     }
 
@@ -105,21 +106,26 @@ impl SdfImageGenerationCustody {
         if self.retirement_requested {
             return Err(SdfImageCustodyError::Retiring);
         }
+
         if !Arc::ptr_eq(&self.device, &gpu.device) || !Arc::ptr_eq(&self.queue, &gpu.queue) {
             return Err(SdfImageCustodyError::QueueMismatch);
         }
+
         self.validate()
     }
 
     pub(super) fn acquire(&self) -> Result<SdfImageCpuUse, SdfImageCustodyError> {
         self.validate()?;
+
         if self.retirement_requested {
             return Err(SdfImageCustodyError::Retiring);
         }
+
         self.uses
             .cpu
             .try_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_add(1))
             .map_err(|_| SdfImageCustodyError::CounterOverflow)?;
+
         Ok(SdfImageCpuUse {
             binding:  self.binding.clone(),
             queue:    self.queue.clone(),
@@ -130,14 +136,18 @@ impl SdfImageGenerationCustody {
 
     pub(super) fn poll_nonblocking(&self) -> Result<(), SdfImageCustodyError> {
         self.validate()?;
+
         if self.device.poll(wgpu::PollType::Poll).is_err() {
             self.uses.uncertified.store(true, Ordering::Release);
             return Err(SdfImageCustodyError::PollFailed);
         }
+
         let mut submitted = self.uses.submitted.lock().map_err(|_| {
             self.uses.uncertified.store(true, Ordering::Release);
             SdfImageCustodyError::Uncertified
         })?;
+
+        // Keep submissions whose original Queue completion is still unobserved.
         submitted.retain(|completion| !completion.observed());
         Ok(())
     }
@@ -158,13 +168,14 @@ impl SdfImageGenerationCustody {
 
     pub(super) fn retire_if_ready(&mut self, renderer: &mut WgpuRenderer) -> Result<bool, SdfImageCustodyError> {
         self.retirement_requested = true;
+
         if self.producer.is_none() {
             return Ok(true);
         }
+
         self.poll_nonblocking()?;
-        // Reserved Button generations retain the same writer record moved at
-        // admission. Sampling/CPU settlement cannot certify producer writes,
-        // including an admitted front that was never sampled.
+
+        // Reserved fronts must finish the original producer writes, even when never sampled.
         if self.reservation.is_some()
             && !self
                 .producer
@@ -175,9 +186,11 @@ impl SdfImageGenerationCustody {
         {
             return Ok(false);
         }
+
         if self.uses.cpu.load(Ordering::Acquire) != 0 {
             return Ok(false);
         }
+
         let submitted = self.uses.submitted.lock().map_err(|_| {
             self.uses.uncertified.store(true, Ordering::Release);
             SdfImageCustodyError::Uncertified
@@ -186,12 +199,13 @@ impl SdfImageGenerationCustody {
             return Ok(false);
         }
         drop(submitted);
-        // destroy() unregisters by texture ID, so never apply it to another
-        // generation that an external registrar may have installed meanwhile.
+
+        // Confirm the current Image generation before unregistering by texture ID.
         let current = renderer.admit_image(self.identity().texture_id()).map_err(SdfImageCustodyError::Admission)?;
         if current.identity() != self.identity() {
             return Err(SdfImageCustodyError::IdentityMismatch);
         }
+
         if let Some(reservation) = self.reservation.as_ref() {
             let certificate = SdfImageRetirementCertificate { identity: self.identity() };
             renderer
@@ -200,12 +214,14 @@ impl SdfImageGenerationCustody {
             self.reservation = None;
             return Ok(true);
         }
+
         self.producer.take().expect("validated retained producer").destroy(renderer);
+
         Ok(true)
     }
 }
 
-/// Constructed only after writer, CPU and sampling custody have independently settled.
+// Binds reserved retirement to the generation whose producer writes and uses have settled.
 pub(super) struct SdfImageRetirementCertificate {
     identity: ImageBindingIdentity,
 }
@@ -219,8 +235,7 @@ impl SdfImageRetirementCertificate {
 impl Drop for SdfImageGenerationCustody {
     fn drop(&mut self) {
         if let Some(producer) = self.producer.take() {
-            // No registrar is available in Drop. Retain the actual producer,
-            // including its fronts, rather than assert or invent safe shutdown.
+            // Keep the producer and its GPU resources alive when retirement is uncertified.
             std::mem::forget(producer);
             tracing::error!(
                 identity = ?self.identity(),
@@ -236,18 +251,15 @@ pub(super) enum SdfMaterialProducerRecordError {
     Publication(super::sdf_material_status::SdfMaterialRejection),
 }
 
-/// One immutable K/publication around an already admitted resource generation.
-/// This does not allocate texture IDs, prepare a material, request admission or
-/// authenticate a bare admission receipt against producer inputs.
+// Pairs an immutable publication with custody of its admitted Image generation.
 pub(super) struct SdfMaterialProducerRecord {
     generation:  SdfImageGenerationCustody,
     publication: super::sdf_material_status::SdfMaterialPublication,
 }
 
 impl SdfMaterialProducerRecord {
-    /// The resource owner must already have consumed genuine completed admission
-    /// evidence for this frozen front. Pending registration is not sufficient.
-    /// Rejection returns custody intact; no producer is implicitly dropped.
+    // The caller supplies completed admission for this front. Every failure returns
+    // custody of the original generation.
     pub(super) fn from_admitted_generation(
         current: &super::sdf_material_status::SdfMaterialKey,
         prepared_key: super::sdf_material_status::SdfMaterialKey,
@@ -258,12 +270,15 @@ impl SdfMaterialProducerRecord {
         if generation.reservation.as_ref().is_some_and(|reservation| reservation.key() != &prepared_key) {
             return Err((SdfMaterialProducerRecordError::Publication(super::sdf_material_status::SdfMaterialRejection::KeyMismatch), generation));
         }
+
         if generation.retirement_requested {
             return Err((SdfMaterialProducerRecordError::Custody(SdfImageCustodyError::Retiring), generation));
         }
+
         if let Err(error) = generation.validate() {
             return Err((SdfMaterialProducerRecordError::Custody(error), generation));
         }
+
         let publication = match SdfMaterialPublication::new(
             current,
             prepared_key,
@@ -277,15 +292,16 @@ impl SdfMaterialProducerRecord {
                 return Err((SdfMaterialProducerRecordError::Publication(error), generation));
             }
         };
+
         Ok(Self { generation, publication })
     }
 
-    /// The engine gate must revalidate this immutable snapshot at its cutoff.
+    // The engine revalidates this snapshot at its publication cutoff.
     pub(super) fn publication(&self) -> &super::sdf_material_status::SdfMaterialPublication {
         &self.publication
     }
 
-    /// Acquire only for an actual admitted Image scene/draw-plan use.
+    // Acquire a use for an admitted Image in the scene or draw plan.
     pub(super) fn acquire(&self) -> Result<SdfImageCpuUse, SdfImageCustodyError> {
         self.generation.acquire()
     }
@@ -294,6 +310,7 @@ impl SdfMaterialProducerRecord {
         self.generation.retire_if_ready(renderer)
     }
 }
+
 enum CpuTerminal {
     Queued,
     Handoff,
@@ -313,15 +330,16 @@ impl SdfImageCpuUse {
         &self.binding
     }
 
-    /// Duplicate an already-held scene reference for its actual output command.
-    /// The original remains queued for retained/cache/plan clones; this terminal
-    /// alone transfers to GPU custody or cancels with the unsubmitted output.
+    // Give the output its own queued CPU use. Retained scene and plan references
+    // keep sharing their original use.
     pub(super) fn fork_queued_reference(&self) -> Result<Self, SdfImageCustodyError> {
         self.validate_retained_reference()?;
+
         self.uses
             .cpu
             .try_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_add(1))
             .map_err(|_| SdfImageCustodyError::CounterOverflow)?;
+
         Ok(Self {
             binding:  self.binding.clone(),
             queue:    self.queue.clone(),
@@ -341,25 +359,30 @@ impl SdfImageCpuUse {
         if self.uses.uncertified.load(Ordering::Acquire) {
             return Err(SdfImageCustodyError::Uncertified);
         }
+
         if !Arc::ptr_eq(queue, &self.queue) {
             return Err(SdfImageCustodyError::QueueMismatch);
         }
+
         self.binding.availability().map_err(SdfImageCustodyError::Unavailable)
     }
 
+    // Mark the handoff before the renderer submits.
     pub(super) fn begin_submission(&mut self) {
         self.terminal = CpuTerminal::Handoff;
     }
 
-    /// Called by the renderer only after its ordinary sampling submit returns.
+    // The renderer calls this after the sampling submission returns.
     pub(super) fn register_submitted(mut self, queue: &Arc<wgpu::Queue>) -> Result<SdfImageSamplingCompletion, SdfImageCustodyError> {
         if !matches!(self.terminal, CpuTerminal::Handoff) {
             self.uses.uncertified.store(true, Ordering::Release);
             return Err(SdfImageCustodyError::Uncertified);
         }
+
         if !Arc::ptr_eq(queue, &self.queue) {
             return Err(SdfImageCustodyError::QueueMismatch);
         }
+
         let completion = SdfImageSamplingCompletion {
             completed:                     Arc::new(AtomicBool::new(false)),
             #[cfg(test)]
@@ -376,12 +399,16 @@ impl SdfImageCpuUse {
             .lock()
             .map_err(|_| SdfImageCustodyError::Uncertified)?
             .push(completion.clone());
+
+        // Register completion on the original Queue before releasing the CPU use.
         let callback = completion.completed.clone();
         crate::renderer::on_submitted_work_done(queue, move || {
             callback.store(true, Ordering::Release);
         });
+
         self.uses.cpu.fetch_sub(1, Ordering::Release);
         self.terminal = CpuTerminal::Submitted;
+
         Ok(completion)
     }
 }
@@ -393,8 +420,8 @@ impl Drop for SdfImageCpuUse {
                 self.uses.cpu.fetch_sub(1, Ordering::Release);
             }
             CpuTerminal::Handoff => {
-                // Submission may have happened without an installed certificate.
-                // Keep CPU custody outstanding and prohibit retirement.
+                // A submit may have happened without a completion callback. Keep
+                // the CPU use outstanding so retirement cannot proceed.
                 self.uses.uncertified.store(true, Ordering::Release);
             }
             CpuTerminal::Submitted => {}
