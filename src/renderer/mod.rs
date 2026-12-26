@@ -106,45 +106,32 @@ pub use render_graph::{
     RenderGraphBuilder, RenderGraphTopology, RenderPassNode, RenderPassNodeId, ResourceDescriptor, ResourceRef,
 };
 
-// ============================================================================
-// SPEC-HAL-040 Stage 1: Frame Epoch Model
-// ============================================================================
-
-/// SPEC-HAL-040: Monotonically increasing frame counter for GPU resource lifetimes.
+/// A numeric epoch in the renderer's local frame sequence.
 ///
-/// This is the canonical source of truth for resource lifetimes in the renderer.
-/// Each successful frame rendered via `render_multi()` advances the epoch by exactly 1.
-///
-/// ## Semantics
-///
-/// - Epoch is renderer-local, not tied to wall time.
-/// - Strictly monotonic: each successful frame increments by 1.
-/// - Used to tag: resource creation epoch, last-used epoch, safe destruction epoch.
-/// - Never decremented or intentionally wrapped. Overflow is "undefined behavior /
-///   practically impossible" (would require ~584 billion years at 1M fps).
-///
-/// ## Invariants
-///
-/// - Epoch advances only after `queue.submit()` and `queue.present(output)` succeed.
-/// - Epoch does NOT advance on skipped frames (unfocused, surface error before submit).
-/// - Only `WgpuRenderer::advance_frame()` may advance the epoch.
+/// Resource metadata and preparation records store this value (SPEC-HAL-040
+/// and SPEC-HAL-360). The renderer advances its live counter during frame
+/// maintenance. Submission, presentation and GPU completion have separate
+/// evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FrameEpoch(pub u64);
+pub struct FrameEpoch(
+    /// Raw epoch number for renderer-local bookkeeping.
+    pub u64,
+);
 
 impl FrameEpoch {
-    /// Create epoch 0 (initial value for new renderer).
+    /// Returns an epoch value of zero.
     #[inline]
     pub const fn zero() -> Self {
         Self(0)
     }
 
-    /// Advance to the next epoch.
+    /// Returns a new value computed as `self.0 + 1` using ordinary `u64` addition.
     #[inline]
     pub const fn next(self) -> Self {
         Self(self.0 + 1)
     }
 
-    /// Get the raw epoch value.
+    /// Returns the stored epoch number.
     #[inline]
     pub const fn value(self) -> u64 {
         self.0
