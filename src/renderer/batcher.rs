@@ -472,25 +472,23 @@ impl DrawBatch {
     }
 }
 
-/// Flattened primitive ready for batching
+/// CPU-side primitive record used for batching.
 ///
-/// SPEC-R-001 Stage 2: Each primitive carries a ClipState snapshot captured
-/// at insertion time. This ensures clip_state.hash == key.clip_hash.
-///
-/// SPEC-R-002: Each primitive has an order_key for deterministic intra-batch sorting.
+/// The batcher pairs the key's clip hash with the clip snapshot it captures
+/// at insertion time.
 #[derive(Debug, Clone)]
 pub struct FlatPrimitive {
-    /// Batch key for this primitive
-    pub key:        DrawBatchKey,
-    /// Primitive data
-    pub data:       PrimitiveData,
-    /// SPEC-R-001 Stage 2: ClipState snapshot at primitive insertion time.
-    /// Invariant: clip_state.hash == key.clip_hash
+    /// Full grouping and sort key for this primitive.
+    pub key: DrawBatchKey,
+
+    /// Pipeline-specific payload for this primitive.
+    pub data: PrimitiveData,
+
+    /// Logical clip snapshot captured at primitive insertion.
     pub clip_state: ClipState,
-    /// SPEC-R-002: Monotonically increasing insertion order key.
-    /// Used for deterministic ordering within batches.
-    /// NOT part of DrawBatchKey - only used for intra-batch sorting.
-    pub order_key:  u32,
+
+    /// Insertion-order tiebreaker used after comparing the full batch keys.
+    pub order_key: u32,
 }
 
 /// Primitive vertex/index data
@@ -879,17 +877,13 @@ pub(super) enum AnalyticSurfaceRefusal {
     },
 }
 
-/// Batcher: accumulates primitives and produces optimized draw batches
+/// Collects flat primitives and tessellated path draws for CPU draw planning.
 ///
-/// SPEC-R-001: The batcher maintains a unified clip stack that tracks the effective
-/// clipping region during scene graph traversal. All primitives receive consistent
-/// clip state through ClipState snapshots.
+/// Tracks clipping, cumulative scroll, and paint translation as it collects
+/// geometry. Path draws are stored separately from flat primitives.
 ///
-/// SPEC-R-002: The batcher assigns monotonically increasing order_key values to
-/// primitives at insertion time, enabling deterministic intra-batch sorting.
-///
-/// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
-/// translation to all primitives within scroll containers.
+/// `Default` constructs an empty accumulator. The renderer's draw-plan
+/// builder resets it for each surface and supplies the compositor's scene key.
 pub struct Batcher {
     modal_band:                 Option<crate::core::paint::ModalPaintBand>,
     has_bloom:                  bool,
@@ -900,56 +894,32 @@ pub struct Batcher {
     analytic_surface_count:     usize,
     local_ambient_glow_refusal: Option<LocalAmbientGlowClipRefusal>,
     control_subtree_order:      Option<Arc<[ControlSubtreeMember]>>,
-    /// Flattened primitives collected during scene traversal
     primitives:                 Vec<FlatPrimitive>,
-    /// SPEC-R-001: Stack of effective clip rectangles.
-    /// Each entry is the intersection of all parent clips up to that point.
-    /// SPEC-R-020 Stage 3: Now stores rect + optional rounded corners.
-    clip_stack:                 Vec<ClipStackEntry>,
-    /// SPEC-R-001: Current clip state (snapshot of stack top + hash).
-    /// Updated on every push_clip/pop_clip operation.
-    current_clip_state:         ClipState,
-    /// SPEC-HAL-086 Stage 7: Stack of scroll offsets for nested scroll containers.
-    /// Each entry is a single scroll container's offset.
-    scroll_offset_stack:        Vec<(f32, f32)>,
-    /// SPEC-HAL-086 Stage 7: Current cumulative scroll offset (sum of stack).
-    /// Applied to all primitive positions during insertion.
-    current_scroll_offset:      (f32, f32),
-    current_paint_translation:  (f32, f32),
-    /// Next batch ID
-    next_batch_id:              u32,
-    /// SPEC-R-002: Next order key to assign to primitives.
-    /// Incremented after each primitive insertion.
-    next_order_key:             u32,
-    /// SPEC-R-004 Stage 18: Next insertion order for path draws.
-    /// Incremented after each path insertion for deterministic ordering.
-    next_path_order:            u32,
-    /// SPEC-R-004 Stage 12: Accumulated path draws.
-    /// Path draws are kept separate from batched primitives because they use
-    /// a different pipeline with tessellated geometry.
-    path_draws:                 Vec<PathDraw>,
-    /// SPEC-R-004 Stage 13: Maps ClipState.hash → clip_id for path rendering.
-    /// Index 0 is reserved for "no clip" (fullscreen).
-    path_clip_registry:         HashMap<u64, u32>,
-    /// SPEC-R-004 Stage 13: Ordered list of unique clip rects for path rendering.
-    /// Index corresponds to clip_id. Index 0 is fullscreen (placeholder).
-    path_clip_rects:            Vec<RectF>,
-    /// SPEC-HAL-081A: Current compositor surface scene_key.
-    /// All batches and path draws created during this frame will be tagged with this key.
-    ///
-    /// **Contract Strictness**: This is set via `begin_frame(scene_key)` and is mandatory.
-    /// The scene_key MUST come from the compositor snapshot, not from defaults.
-    /// The type is non-optional - "unset scene key" is unrepresentable by construction.
-    current_scene_key:          SceneKey,
+
+    // Clip stack changes refresh the effective clip snapshot.
+    clip_stack:         Vec<ClipStackEntry>,
+    current_clip_state: ClipState,
+
+    // Subsequent projections subtract cumulative scroll and add paint translation.
+    scroll_offset_stack:       Vec<(f32, f32)>,
+    current_scroll_offset:     (f32, f32),
+    current_paint_translation: (f32, f32),
+
+    next_batch_id:   u32,
+    next_order_key:  u32,
+    next_path_order: u32,
+
+    // The path clip registry maps clip hashes to nonzero IDs. ID 0 has no
+    // rectangle entry, and nonzero ID n uses path_clip_rects[n - 1].
+    path_draws:         Vec<PathDraw>,
+    path_clip_registry: HashMap<u64, u32>,
+    path_clip_rects:    Vec<RectF>,
+
+    // Frame setup replaces the constructor's BASE placeholder with the compositor key.
+    current_scene_key: SceneKey,
 }
 
 impl Batcher {
-    /// Create a new Batcher.
-    ///
-    /// # SPEC-HAL-081A Visibility
-    ///
-    /// This is `pub(crate)` to prevent external crates from constructing batchers.
-    /// Only `DrawPlanBuilder` within the renderer crate should create batchers.
     pub(crate) fn new() -> Self {
         Self {
             modal_band:                 None,
@@ -973,7 +943,6 @@ impl Batcher {
             path_draws:                 Vec::new(),
             path_clip_registry:         HashMap::new(),
             path_clip_rects:            Vec::new(),
-            // SPEC-HAL-081A: Placeholder - will be overwritten by begin_frame(scene_key)
             current_scene_key:          SceneKey::BASE,
         }
     }
@@ -2846,6 +2815,9 @@ impl Batcher {
 }
 
 impl Default for Batcher {
+    /// Creates an empty accumulator with no active clip and zero offsets and
+    /// counters. The initial scene key is the `SceneKey::BASE` placeholder.
+    /// The renderer supplies the compositor's key during frame setup.
     fn default() -> Self {
         Self::new()
     }
