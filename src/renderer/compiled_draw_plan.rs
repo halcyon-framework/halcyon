@@ -134,40 +134,13 @@ impl SurfaceDrawRanges {
     }
 }
 
-/// SPEC-HAL-084: Compile phase output containing GPU-ready data.
+/// A compiled payload for one renderer frame under compositor contract `P`.
 ///
-/// **Note:** This generic struct is retained for type-level contract enforcement.
-/// Production rendering uses `MultiTargetDrawPlan` via `compile_multi()`/`render_multi()`.
+/// It carries an acquired surface texture, prepared drawing data and a
+/// `SurfaceStackSnapshot<P>` (SPEC-HAL-084 and SPEC-HAL-081A). Resource use
+/// follows the renderer's frame and preparation lifetime.
 ///
-/// # Contract Parameterization (SPEC-HAL-081A)
-///
-/// The `P` type parameter encodes the compositor contract at the type level.
-/// This prevents incompatible code from accidentally using the wrong compiled plans.
-///
-/// # Lifetime
-///
-/// CompiledDrawPlan is valid only for the frame it was compiled for.
-/// It holds references to GPU resources that may be reused or invalidated
-/// in subsequent frames.
-///
-/// # Type-Level Enforcement (SPEC-HAL-084)
-///
-/// This type is designed to prevent misuse at compile time:
-///
-/// 1. **No Clone**: Contains `wgpu::SurfaceTexture` which is not Clone.
-///    Prevents using the same compiled plan twice.
-///
-/// 2. **Move semantics**: `render_multi()` takes plans by value, not reference.
-///    After render, the plan is consumed and cannot be reused.
-///
-/// 3. **No public constructor**: All fields are `pub(crate)`.
-///    Only the renderer can create instances.
-///
-/// 4. **Frame-scoped**: The `surface_output` field ties this to a specific
-///    surface texture acquisition, preventing cross-frame storage.
-///
-/// 5. **Contract-scoped**: The contract parameter ensures plans can't be
-///    accidentally used with incompatible rendering logic.
+/// Production multi-target rendering consumes [`MultiTargetDrawPlan`].
 pub struct CompiledDrawPlan<P: Contract = BaseContract> {
     // ========================================================================
     // Surface State (from compile phase)
@@ -225,18 +198,18 @@ pub struct CompiledDrawPlan<P: Contract = BaseContract> {
 }
 
 impl<P: Contract> CompiledDrawPlan<P> {
-    /// Check if there are any rect batches to render.
+    /// Returns whether any stored frame batch uses `PipelineId::Rect`.
     pub fn has_rect_batches(&self) -> bool {
         use crate::renderer::batcher::PipelineId;
         self.frame_batches.batches.iter().any(|b| b.key.pipeline == PipelineId::Rect)
     }
 
-    /// Check if there are any text quads to render.
+    /// Returns whether the payload contains text quads.
     pub fn has_text(&self) -> bool {
         !self.text_quads.is_empty()
     }
 
-    /// Check if there are any path draws.
+    /// Returns whether the frame batches contain path draw records.
     pub fn has_paths(&self) -> bool {
         !self.frame_batches.paths.is_empty()
     }
@@ -250,11 +223,11 @@ impl<P: Contract> CompiledDrawPlan<P> {
 // SPEC-HAL-163: Per-Surface Compiled Data
 // ============================================================================
 
-/// SPEC-HAL-163: Per-surface compiled rendering data.
+/// Drawing data prepared during Compile for one surface (SPEC-HAL-163).
 ///
-/// Each surface has its own frame batches, text quads, and clear color.
-/// This enforces INV-SCENE-001 (surface-scoped scenes) and INV-SCENE-002
-/// (no cross-surface dependency).
+/// Frame batches, text quads, draw commands and text evidence belong to
+/// this surface. Cloning copies the stored data. The renderer manages
+/// the buffers and atlas residency for its current preparation.
 #[derive(Debug, Clone)]
 pub struct SurfaceCompiledData {
     pub(crate) text_realization:                crate::renderer::text_realization::SurfaceTextRealization,
@@ -285,36 +258,23 @@ pub struct SurfaceCompiledData {
 }
 
 impl SurfaceCompiledData {
-    /// Text preparation evidence for this surface; not a presentation receipt.
+    /// Borrows this surface's stored text preparation record. Its outcome
+    /// and counts describe the result of Compile.
     pub fn text_realization(&self) -> &crate::renderer::text_realization::SurfaceTextRealization {
         &self.text_realization
     }
 }
 
-/// SPEC-HAL-081B: Multi-target compile phase output.
-/// SPEC-HAL-163: Extended for surface-scoped scene partitioning.
+/// Production Compile result for multi-target rendering (SPEC-HAL-081B).
 ///
-/// A purely declarative GPU work description. Contains target descriptors
-/// (metadata only) and per-surface batch data, but NO acquired textures or ownership.
-/// Texture acquisition is an execution-time concern handled by `render_multi()`.
+/// Stores the compositor snapshot, ordered target descriptors and compiled
+/// data keyed by surface ID (SPEC-HAL-163). In Execute, the renderer checks
+/// its current preparation and each surface's prepared text before acquiring
+/// the corresponding target.
 ///
-/// # SPEC-HAL-163: Surface Isolation
-///
-/// Each surface has its own `SurfaceCompiledData` containing:
-/// - Frame batches specific to that surface
-/// - Text quads specific to that surface
-/// - Clear color for that surface
-///
-/// This enforces:
-/// - INV-SCENE-001: SceneGraphs are surface-scoped
-/// - INV-SCENE-002: No cross-surface background/text dependency
-/// - INV-SCENE-004: Renderer never sees a mixed scene
-///
-/// # Invariants
-///
-/// - INV-MT-001: One TargetDescriptor per base surface in snapshot
-/// - INV-MT-002: Targets are in compositor z-order (lowest to highest)
-/// - INV-MT-003: Overlays are never present (filtered by compositor)
+/// A later Compile or frame advance ends this plan's resource validity
+/// (SPEC-HAL-360). Its queries describe the stored descriptors and prepared
+/// payload. Acquisition and encoded output are determined in Execute.
 ///
 /// # Usage
 ///
@@ -364,38 +324,40 @@ pub struct MultiTargetDrawPlan {
 }
 
 impl MultiTargetDrawPlan {
-    /// Complete-required text preparation for a surface in this plan. Its
-    /// resource validity ends on the renderer's next Compile or frame advance.
+    /// Borrows the text preparation record for this exact surface ID, or
+    /// returns `None` if the plan has no compiled entry for it.
     pub fn text_realization(&self, id: SurfaceId) -> Option<&crate::renderer::text_realization::SurfaceTextRealization> {
         self.surface_data.get(&id).map(SurfaceCompiledData::text_realization)
     }
 
-    /// Get the number of render targets.
+    /// Counts the target descriptors stored for this preparation.
     pub fn target_count(&self) -> usize {
         self.target_descriptors.len()
     }
 
-    /// Check if there are any targets to render.
+    /// Returns whether the stored target descriptor list is nonempty.
     pub fn has_targets(&self) -> bool {
         !self.target_descriptors.is_empty()
     }
 
-    /// Iterate over target descriptors in z-order.
+    /// Yields borrowed target descriptors in their stored compositor z-order.
     pub fn targets(&self) -> impl Iterator<Item = &TargetDescriptor> {
         self.target_descriptors.iter()
     }
 
-    /// Get a target descriptor by SurfaceId.
+    /// Borrows the first stored descriptor with this surface ID, or returns
+    /// `None` if there is no match.
     pub fn get_target(&self, id: SurfaceId) -> Option<&TargetDescriptor> {
         self.target_descriptors.iter().find(|t| t.surface_id == id)
     }
 
-    /// SPEC-HAL-163: Get compiled data for a specific surface.
+    /// Borrows the compiled data for this exact surface ID, or returns
+    /// `None` if the plan has no such entry.
     pub fn surface_compiled_data(&self, id: SurfaceId) -> Option<&SurfaceCompiledData> {
         self.surface_data.get(&id)
     }
 
-    /// Check if any surface has rect batches.
+    /// Returns whether any stored surface has a `PipelineId::Rect` batch.
     pub fn has_rect_batches(&self) -> bool {
         use crate::renderer::batcher::PipelineId;
         self.surface_data
@@ -403,12 +365,12 @@ impl MultiTargetDrawPlan {
             .any(|data| data.frame_batches.batches.iter().any(|b| b.key.pipeline == PipelineId::Rect))
     }
 
-    /// Check if any surface has text quads.
+    /// Returns whether any stored surface contains text quads.
     pub fn has_text(&self) -> bool {
         self.surface_data.values().any(|data| !data.text_quads.is_empty())
     }
 
-    /// Check if any surface has path draws.
+    /// Returns whether any stored surface's frame batches contain path draws.
     pub fn has_paths(&self) -> bool {
         self.surface_data.values().any(|data| !data.frame_batches.paths.is_empty())
     }
