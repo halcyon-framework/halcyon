@@ -40,38 +40,37 @@ use std::collections::HashMap;
 // RectVertex — CPU vertex data for rect pipeline
 // ============================================================================
 
-/// Vertex for rect quad rendering.
-///
-/// This is CPU-only data that gets uploaded to GPU buffers during Compile phase.
-/// Position is in NDC (normalized device coordinates), color is linear RGBA.
+/// Per-vertex input for a rectangle quad.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct RectVertex {
-    /// Position in NDC (-1..1)
+    /// Quad corner in Absolute Logical coordinates. The vertex shader
+    /// projects it with `view_proj`.
     pub position: [f32; 2],
-    /// Color as packed RGBA (linear, not sRGB)
-    pub color:    [f32; 4],
+
+    /// Straight linear RGBA as four floating-point components. The fragment
+    /// shader premultiplies RGB by its final alpha.
+    pub color: [f32; 4],
 }
 
 impl RectVertex {
-    /// Create a new RectVertex.
+    /// Copies the supplied logical position and straight linear RGBA color.
     pub fn new(position: [f32; 2], color: [f32; 4]) -> Self {
         Self { position, color }
     }
 
-    /// Get the wgpu vertex buffer layout for RectVertex.
+    /// Returns the 24-byte per-vertex layout. Position is `Float32x2` at
+    /// location 0, byte offset 0. Color is `Float32x4` at location 1, byte offset 8.
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<RectVertex>() as wgpu::BufferAddress,
             step_mode:    wgpu::VertexStepMode::Vertex,
             attributes:   &[
-                // position: vec2<f32> @ location(0)
                 wgpu::VertexAttribute {
                     offset:          0,
                     shader_location: 0,
                     format:          wgpu::VertexFormat::Float32x2,
                 },
-                // color: vec4<f32> @ location(1)
                 wgpu::VertexAttribute {
                     offset:          std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
                     shader_location: 1,
@@ -82,20 +81,24 @@ impl RectVertex {
     }
 }
 
-/// SPEC-R-013-v2: Shadow pipeline vertex.
-/// Position in logical coords, premultiplied color, shadow offset.
+/// Per-vertex input for the shadow shader's quad and distance calculation.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct ShadowVertex {
-    /// Quad corner position (logical coordinates)
-    pub position:      [f32; 2],
-    /// Shadow color (premultiplied RGBA)
-    pub color:         [f32; 4],
-    /// Shadow offset applied to SDF evaluation point
+    /// Quad corner in Absolute Logical coordinates. The vertex shader uses
+    /// it for projection and forwards it for the distance calculation.
+    pub position: [f32; 2],
+
+    /// Premultiplied RGBA shadow color to which the shader applies coverage.
+    pub color: [f32; 4],
+
+    /// Horizontal and vertical offset in logical pixels. The fragment shader
+    /// subtracts it from the logical position before evaluating the distance.
     pub shadow_offset: [f32; 2],
 }
 
 impl ShadowVertex {
+    /// Copies the logical position, premultiplied RGBA color and logical offset.
     pub fn new(position: [f32; 2], color: [f32; 4], shadow_offset: [f32; 2]) -> Self {
         Self {
             position,
@@ -104,24 +107,24 @@ impl ShadowVertex {
         }
     }
 
+    /// Returns the 32-byte per-vertex layout. Locations 0 through 2 carry
+    /// position (`Float32x2`), color (`Float32x4`) and offset (`Float32x2`)
+    /// at byte offsets 0, 8 and 24.
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ShadowVertex>() as wgpu::BufferAddress,
             step_mode:    wgpu::VertexStepMode::Vertex,
             attributes:   &[
-                // position: vec2<f32> @ location(0)
                 wgpu::VertexAttribute {
                     offset:          0,
                     shader_location: 0,
                     format:          wgpu::VertexFormat::Float32x2,
                 },
-                // color: vec4<f32> @ location(1)
                 wgpu::VertexAttribute {
                     offset:          8,
                     shader_location: 1,
                     format:          wgpu::VertexFormat::Float32x4,
                 },
-                // shadow_offset: vec2<f32> @ location(2)
                 wgpu::VertexAttribute {
                     offset:          24,
                     shader_location: 2,
@@ -132,26 +135,31 @@ impl ShadowVertex {
     }
 }
 
-/// SPEC-R-012-v2: Gradient pipeline vertex.
-/// Position only — all gradient computation in fragment shader from uniforms.
+/// Position-only vertex for the rectangular gradient pipeline (SPEC-HAL-085A §6.8).
+///
+/// Per-draw uniforms supply gradient stops, geometry, kind and clip data.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct GradientVertex {
-    /// Quad corner position (logical coordinates)
+    /// Quad corner in Absolute Logical coordinates. The vertex shader
+    /// projects the corner and forwards its logical position.
     pub position: [f32; 2],
 }
 
 impl GradientVertex {
+    /// Copies the supplied logical position.
     pub fn new(position: [f32; 2]) -> Self {
         Self { position }
     }
 
+    /// Returns the 8-byte per-vertex layout with a single `Float32x2` position
+    /// at location 0, byte offset 0.
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<GradientVertex>() as wgpu::BufferAddress,
             step_mode:    wgpu::VertexStepMode::Vertex,
             attributes:   &[
-                // position: vec2<f32> @ location(0)
+                // Interpolated in logical space for gradient evaluation.
                 wgpu::VertexAttribute {
                     offset:          0,
                     shader_location: 0,
