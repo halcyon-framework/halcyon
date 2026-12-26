@@ -257,9 +257,15 @@ pub struct NodeSnapshot {
     pub content_key:        Option<WidgetContentKey>,
 }
 
-/// Node ID for internal tree indexing
+/// A reusable storage index local to one widget tree.
+///
+/// The tree can assign the same slot to a later node. It resolves membership
+/// and tracks engine widget identity and concrete mounts separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NodeId(pub usize);
+pub struct NodeId(
+    /// Raw slot index in the tree's node storage.
+    pub usize,
+);
 
 /// Explicit external placement of a closed ordinary-control subtree scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,19 +323,14 @@ struct ControlSubtreeAffordances {
 /// Semantic key for dynamic children (lists, tables)
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum WidgetKey {
+    /// A numeric semantic key supplied for a dynamic child.
     U64(u64),
+
+    /// A string semantic key supplied for a dynamic child.
     String(String),
 }
 
-/// A node in the widget tree
-/// SPEC-HAL-024: Stores ONLY relative logical coordinates (rect)
-/// SPEC-HAL-024 Stage 2: Also stores absolute_xy computed during layout traversal
-/// SPEC-HAL-024 Stage 3: Also stores absolute_paint_rect (absolute_xy + size)
-/// SPEC-HAL-026: Stores dirty flags for layout invalidation
-/// SPEC-HAL-086 Stage 5: Stores layout_scroll_offset for scroll-aware position computation
-/// A mutable node borrow grants state/props access, not node substitution.
-/// Do not move, swap, or replace this owning node through a borrow. Concrete
-/// replacement and topology changes belong to WidgetTree's owner operations.
+// Installed role for a closed resident cell family.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ResidentCellHost {
     #[default]
@@ -347,9 +348,23 @@ struct SplitPaneParticipation {
     revision:  u64,
 }
 
+/// An owning node in the widget tree.
+///
+/// Stores the parent-relative logical rect and the absolute position and
+/// paint rect derived during layout (SPEC-HAL-024). The node records dirty
+/// flags for invalidation (SPEC-HAL-026) and the layout scroll offset for
+/// scroll-aware position computation (SPEC-HAL-086).
+///
+/// The tree owns the node and its widget. Use a mutable node borrow to
+/// update the existing state and properties while keeping the node in place.
+/// Concrete replacement and topology changes belong to `WidgetTree` owner
+/// operations.
 pub struct WidgetNode {
-    pub(crate) id:                       TreeWidgetId,
-    pub key:                             Option<WidgetKey>,
+    pub(crate) id: TreeWidgetId,
+
+    /// Optional semantic key stored for this node.
+    pub key: Option<WidgetKey>,
+
     pub(crate) widget:                   Box<dyn Widget>,
     pub(crate) parent:                   Option<NodeId>,
     pub(crate) first_child:              Option<NodeId>,
@@ -364,9 +379,13 @@ pub struct WidgetNode {
     pub(crate) cell_editor_presentation: crate::core::appearance::CellEditorPresentation,
     pub(crate) widget_layout_lease:      bool,
     rect:                                RectF, // Relative to parent, in logical pixels (SPEC-HAL-141: private)
-    pub z_order:                         i16,
+
+    /// Stored order among sibling nodes.
+    pub z_order: i16,
+
     /// Flex layout parameters for this node
-    pub flex:                            FlexParams,
+    pub flex: FlexParams,
+
     pub(crate) control_alignment_member: bool,
     pub(crate) control_parts_cache:      Option<Box<crate::core::layout::ControlPartsLayoutCache>>,
     // SPEC-HAL-024 Stage 2: Absolute Logical position (top-left)
@@ -376,45 +395,57 @@ pub struct WidgetNode {
     /// SPEC-HAL-024 Stage 3: Absolute Logical paint rect (top-left and size).
     /// Derived from `absolute_xy` and `rect.width/height` after layout.
     absolute_paint_rect:                 RectF, // SPEC-HAL-141: private
+
     // SPEC-HAL-026: Dirty flag fields for layout invalidation
     /// Whether this widget needs layout recomputation
-    pub dirty_layout:                    bool,
+    pub dirty_layout: bool,
+
     /// Whether this widget's own paint output must be regenerated.
-    pub dirty_paint:                     bool,
+    pub dirty_paint: bool,
+
     /// Whether this widget's retained subtree composition must be regenerated.
-    pub dirty_composition:               bool,
+    pub dirty_composition: bool,
+
     /// Constraints from last layout pass (for change detection)
-    pub last_constraints:                Option<Constraints>,
+    pub last_constraints: Option<Constraints>,
+
     /// Cached size from last layout pass
-    cached_size:                         Size, // SPEC-HAL-141: private
+    cached_size:  Size, // SPEC-HAL-141: private
     /// Content size from last layout pass (for scroll extent calculation)
     /// This is the intrinsic content size, which may exceed cached_size
-    content_size:                        Size,
+    content_size: Size,
+
     // SPEC-HAL-035: Widget diff optimizer fields
     /// Snapshot from previous frame for diffing. None if never diffed.
-    pub last_snapshot:                   Option<NodeSnapshot>,
+    pub last_snapshot: Option<NodeSnapshot>,
+
     /// Last computed dirty classification for this node.
-    pub dirty_flags:                     WidgetDirty,
+    pub dirty_flags: WidgetDirty,
+
     /// SPEC-HAL-086 Stage 5: Scroll offset from layout result.
     /// Used during absolute position computation to shift children.
     /// None for non-scroll widgets.
-    pub layout_scroll_offset:            Option<(f32, f32)>,
+    pub layout_scroll_offset: Option<(f32, f32)>,
+
     // SPEC-HAL-088 Stage 1: Overflow and viewport fields
     /// SPEC-HAL-088: Overflow mode for this node's children.
     /// Determines whether children can paint outside the node's layout rect.
     /// Stage 1: Always initialized to Visible; per-widget overrides come in later stages.
-    pub overflow:                        OverflowMode,
+    pub overflow: OverflowMode,
+
     /// Optional context included in the local F9 tree snapshot.
-    pub diagnostic_hint:                 String,
+    pub diagnostic_hint: String,
+
     /// SPEC-HAL-088: Computed viewport rect for this node.
     /// After layout, this equals `absolute_rect`. Stage 2 will implement
     /// ancestor-intersection logic to compute the true visible region.
     /// Used by hit-testing (Stage 3) and scene clipping (Stage 4).
-    viewport:                            RectF, // SPEC-HAL-141: private
+    viewport: RectF, // SPEC-HAL-141: private
+
     /// DEBUG: Last completed layout epoch for paint-without-layout detection.
     /// A nonzero epoch remains valid while layout is clean.
     #[cfg(any(debug_assertions, test))]
-    pub layout_epoch:                    u64,
+    pub layout_epoch: u64,
 }
 
 impl WidgetNode {
@@ -449,6 +480,10 @@ impl WidgetNode {
     ///     node.widget = Box::new(Label::new("replacement"));
     /// }
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics in every build if this node is a registered composite editor child.
     pub fn widget_mut(&mut self) -> &mut dyn Widget {
         assert!(!self.composite_editor_child, "HAL-101: a registered composite editor is writable only through CompositeEditorOwnerContext");
         self.widget.as_mut()
