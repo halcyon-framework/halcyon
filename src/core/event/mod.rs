@@ -233,8 +233,11 @@ pub(crate) struct PendingTouchTap {
     pub popup_rows:     Option<crate::core::math::RectF>,
 }
 
-/// Immutable normalized input with registry-minted physical press provenance.
-/// Cloning preserves the payload and seal; it never reserves another press.
+/// Fused-input envelope with an immutable payload and optional registry-issued press provenance.
+///
+/// Cloning retains the shared payload, existing provenance and emission identity;
+/// it does not reserve another press or deliver an event. Reading the payload or
+/// copying its touch facts does not admit input to another window, domain or widget.
 #[derive(Debug, Clone)]
 pub struct SessionQualifiedInput {
     event:                      Rc<FusedInputEvent>,
@@ -242,15 +245,19 @@ pub struct SessionQualifiedInput {
     ordinal:                    u64,
     registered_global_shortcut: Option<ShortcutId>,
     touch_motion:               Option<QualifiedTouchMotion>,
-    pub(crate) native_pointer:   Option<native_geometry::NativePointerBatch>,
+    pub(crate) native_pointer:  Option<native_geometry::NativePointerBatch>,
 }
 
 impl SessionQualifiedInput {
+    /// Borrows the stored fused payload without copying, routing or consuming it.
+    /// This query does not advance the envelope's delivery state.
     pub fn event(&self) -> &FusedInputEvent {
         &self.event
     }
 
-    /// Motion facts from this envelope's original ingress sample.
+    /// Copies the original qualified touch facts when this envelope carries them.
+    /// `None` means no such facts were stored; they are not reconstructed from a fused
+    /// position. Copying them does not reserve another press or advance delivery state.
     pub fn touch_motion(&self) -> Option<QualifiedTouchMotion> {
         self.touch_motion
     }
@@ -325,33 +332,38 @@ pub use crate::core::event_router::Direction;
 // SPEC-HAL-151: Window Identity & Interaction Domains
 // ============================================================================
 
-/// SPEC-HAL-151: Opaque window identifier.
+/// Framework window identity carried by input observations and window/domain mappings (HAL-151).
 ///
-/// Wraps the OS/platform window identity. In single-window mode, all events
-/// use `WindowId::PRIMARY`. Multi-window support requires each window to have
-/// a unique WindowId assigned at creation.
-///
-/// INV-151-WINDOW-ORIGIN: Every input event MUST carry its originating WindowId.
+/// INV-151-WINDOW-ORIGIN: Input retains the originating window identity.
+/// The public integer wrapper does not validate uniqueness, register a window or
+/// resolve a native handle; those responsibilities remain with the existing owners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct WindowId(pub u64);
+pub struct WindowId(
+    /// Stored framework window number; construction performs no ownership validation.
+    pub u64,
+);
 
 impl WindowId {
-    /// The primary (and currently only) window.
-    /// Single-window mode uses this for all events.
+    /// Zero-valued identity of the primary framework window, distinct from additional windows.
+    /// Reading this constant does not create, register or activate a window.
     pub const PRIMARY: WindowId = WindowId(0);
 }
 
-/// SPEC-HAL-151: Interaction domain identifier.
+/// Identity of an isolated input-routing state in the interaction-domain registry (HAL-151).
 ///
-/// An interaction domain is an isolated input routing context. Typically 1:1
-/// with windows, but modal overlays may create nested domains.
-///
-/// INV-151-DOMAIN-ISOLATION: Capture/focus/gesture state MUST NOT leak between domains.
+/// INV-151-DOMAIN-ISOLATION keeps focus, capture and gesture state within its domain.
+/// Constructing the public integer wrapper does not create a state, establish a
+/// window mapping or grant routing admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct InteractionDomainId(pub u64);
+pub struct InteractionDomainId(
+    /// Stored interaction-domain number; construction performs no registry lookup.
+    pub u64,
+);
 
 impl InteractionDomainId {
-    /// The primary interaction domain (maps to PRIMARY window).
+    /// Zero-valued identity of the primary interaction domain.
+    /// The normal registry constructor registers it with the primary window;
+    /// the constant itself creates no state or mapping.
     pub const PRIMARY: InteractionDomainId = InteractionDomainId(0);
 }
 
