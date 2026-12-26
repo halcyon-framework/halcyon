@@ -1,12 +1,12 @@
-//! SPEC-HAL-051: Unified Font Loading & Asset Management
-//! SPEC-HAL-049: Font Collections, Fallback Rules & Font Resolution
+//! Register fonts explicitly and look up the faces available to a [`FontManager`].
 //!
-//! Provides the single, universal font pipeline for Halcyon:
-//! - Loading fonts from file, memory, embedded assets
-//! - Registering fonts into the engine at runtime
-//! - Creating LoadedFontFace objects with complete cross-platform metadata
-//! - Ensuring byte-for-byte consistent input to rustybuzz (shaping) and backends (rasterization)
-//! - Deterministic font resolution and fallback (049)
+//! Load a file with [`FontManager::load_font_file`] or pass shared bytes to
+//! [`FontManager::load_font_memory`]. To supply the family, weight and italic
+//! flag yourself, register a [`FontAsset`] with [`FontManager::register_font_asset`].
+//!
+//! Pass the returned ID to [`FontManager::get`] or use [`FontManager::find`]
+//! to match a registered family and style. [`FontManager::face_catalog`]
+//! captures the current faces for text layout.
 
 use crate::core::{text_engine::FontFaceBinding, text_shaper::TextShaper};
 use sha2::{Digest, Sha256};
@@ -22,7 +22,11 @@ pub(crate) struct CatalogFace {
     pub resolved: ResolvedFontFace,
 }
 
-/// Immutable manager-created view. No platform handles or mutable registry cross threads.
+/// An immutable snapshot of font bindings, shapers and face metadata.
+///
+/// The default catalog is empty. Clones share the captured maps, which retain
+/// no platform handles. After registering more fonts, call
+/// [`FontManager::face_catalog`] again to include them in a new snapshot.
 #[derive(Debug, Clone, Default)]
 pub struct FontFaceCatalog {
     faces:             Arc<HashMap<u64, CatalogFace>>,
@@ -590,22 +594,31 @@ impl LoadedFontFace {
     }
 }
 
-/// Main font registry.
+/// A registry of loaded faces indexed by ID and family name.
 ///
-/// All font resolution pulls from here. Backends never load fonts
-/// by name from the OS; they only use LoadedFontFace objects.
+/// Lookups use only faces registered with this manager. Cloning the manager
+/// copies its maps and shares the loaded faces through `Arc`. Later registrations
+/// affect only the manager receiving them.
 #[derive(Debug, Default, Clone)]
 pub struct FontManager {
-    /// Loaded fonts by font_id
     loaded:            HashMap<u64, Arc<LoadedFontFace>>,
-    /// Family name -> list of font_ids (for weight/style matching)
     families:          HashMap<String, Vec<u64>>,
-    // Admitted for the default-family Medium request, outside generic matching.
+    // Both dedicated UI faces stay out of ordinary family matching.
     default_ui_medium: Option<u64>,
     ui_caption:        Option<u64>,
 }
 
 impl FontManager {
+    /// Build a fresh [`FontFaceCatalog`] from the current registry.
+    ///
+    /// Each binding keeps the registered ID, family name and shared font bytes.
+    /// The binding and copied metadata use the weight and italic flag parsed
+    /// from face index `0`. The catalog shares the shapers and copies the
+    /// family index and dedicated UI face IDs.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a registered face can no longer be parsed from its stored bytes.
     pub fn face_catalog(&self) -> FontFaceCatalog {
         FontFaceCatalog {
             faces:             Arc::new(
@@ -615,9 +628,12 @@ impl FontManager {
                         let parsed = ttf_parser::Face::parse(&face.data, 0).expect("admitted face remains immutable");
                         let weight = FontWeight::from_value(parsed.weight().to_number());
                         let italic = parsed.is_italic();
+
+                        // Keep the registered style intact and use the parsed style in the snapshot.
                         let mut resolved = ResolvedFontFace::from_loaded(face);
                         resolved.weight = weight;
                         resolved.italic = italic;
+
                         (
                             id,
                             CatalogFace {
@@ -634,7 +650,8 @@ impl FontManager {
             ui_caption:        self.ui_caption,
         }
     }
-    /// Create a new empty FontManager.
+
+    /// Create an empty registry with no dedicated UI face IDs, equivalent to `Self::default()`.
     pub fn new() -> Self {
         Self::default()
     }
@@ -667,11 +684,21 @@ impl FontManager {
         self.ui_caption == Some(id)
     }
 
-    /// Register a font asset and return the stable font_id.
+    /// Register face index `0` and return its ID.
     ///
-    /// Creates the TextShaper and platform handle from the same font data.
+    /// The loaded face keeps the asset's family, weight and italic flag. It uses
+    /// the first readable PostScript name or falls back to the family name.
+    /// The shaper, platform handle and coverage map use the same font bytes.
+    ///
+    /// Successful registration replaces any face stored under the same ID
+    /// and always appends the ID to the family index.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FontLoadError::InvalidFont`] if parsing fails,
+    /// [`FontLoadError::ShaperCreationFailed`] if the shaper cannot be built,
+    /// or the error from platform handle creation.
     pub fn register_font_asset(&mut self, asset: FontAsset) -> Result<u64, FontLoadError> {
-        // Parse font metadata using ttf-parser
         let face = ttf_parser::Face::parse(&asset.data, 0).map_err(|_| FontLoadError::InvalidFont)?;
 
         let postscript_name = face
@@ -683,16 +710,10 @@ impl FontManager {
 
         let units_per_em = face.units_per_em();
 
-        // Create TextShaper from the same font data
+        // Finish resource construction before changing either registry index.
         let shaper = TextShaper::new(asset.data.clone(), units_per_em).ok_or(FontLoadError::ShaperCreationFailed)?;
-
-        // Generate stable font_id
         let font_id = Self::compute_font_id(&asset.family_name, &postscript_name, asset.weight, asset.italic, &asset.data);
-
-        // Create platform handle (platform-specific)
         let platform_handle = Self::create_platform_handle(asset.data.clone())?;
-
-        // Build coverage map for fallback resolution (SPEC-049)
         let coverage_map = CoverageMap::from_font_data(&asset.data);
 
         let loaded_face = LoadedFontFace {
@@ -708,22 +729,30 @@ impl FontManager {
             coverage_map,
         };
 
-        // Store in registry
         let face_arc = Arc::new(loaded_face);
-        self.loaded.insert(font_id, face_arc);
 
-        // Update family index
+        self.loaded.insert(font_id, face_arc);
         self.families.entry(asset.family_name).or_default().push(font_id);
 
         Ok(font_id)
     }
 
-    /// Load a font from file path.
+    /// Read `path`, register face index `0` and return its ID.
+    ///
+    /// The family name comes from the first family record, or `"Unknown"` if
+    /// that record is missing or unreadable. The manager converts the OS/2
+    /// weight with `FontWeight::from_value`, using `Regular` when the table is
+    /// absent, and reads the italic flag from the face.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FontLoadError::IoError`] with the file read error message,
+    /// [`FontLoadError::InvalidFont`] on parse failure, or an error from
+    /// [`Self::register_font_asset`].
     pub fn load_font_file(&mut self, path: &str) -> Result<u64, FontLoadError> {
         let data = std::fs::read(path).map_err(|e| FontLoadError::IoError(e.to_string()))?;
         let data = Arc::new(data);
 
-        // Extract family name from font
         let face = ttf_parser::Face::parse(&data, 0).map_err(|_| FontLoadError::InvalidFont)?;
 
         let family_name = face
@@ -733,15 +762,12 @@ impl FontManager {
             .and_then(|n| n.to_string())
             .unwrap_or_else(|| "Unknown".to_string());
 
-        // Detect weight from OS/2 table
         let weight = face
             .tables()
             .os2
             .map(|os2| FontWeight::from_value(os2.weight().to_number()))
             .unwrap_or(FontWeight::Regular);
 
-        // Detect italic from head table's macStyle field
-        // Bit 1 of macStyle indicates italic
         let italic = face.is_italic();
 
         let asset = FontAsset {
@@ -754,7 +780,18 @@ impl FontManager {
         self.register_font_asset(asset)
     }
 
-    /// Load a font from memory.
+    /// Register face index `0` from shared bytes and return its ID.
+    ///
+    /// A supplied family name is used verbatim, including an empty string.
+    /// With `None`, the first family record supplies the name, or `"Unknown"`
+    /// if missing or unreadable. As in [`Self::load_font_file`], the OS/2
+    /// weight defaults to `Regular` when the table is absent and the face
+    /// supplies the italic flag.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FontLoadError::InvalidFont`] if parsing fails and propagates
+    /// errors from [`Self::register_font_asset`].
     pub fn load_font_memory(&mut self, data: Arc<Vec<u8>>, family_name: Option<String>) -> Result<u64, FontLoadError> {
         let face = ttf_parser::Face::parse(&data, 0).map_err(|_| FontLoadError::InvalidFont)?;
 
@@ -772,7 +809,6 @@ impl FontManager {
             .map(|os2| FontWeight::from_value(os2.weight().to_number()))
             .unwrap_or(FontWeight::Regular);
 
-        // Detect italic from head table's macStyle field
         let italic = face.is_italic();
 
         let asset = FontAsset {
@@ -785,14 +821,17 @@ impl FontManager {
         self.register_font_asset(asset)
     }
 
-    /// Get a loaded font face by font_id.
+    /// Clone the shared handle to the face registered under `font_id`, or return `None`.
     pub fn get(&self, font_id: u64) -> Option<Arc<LoadedFontFace>> {
         self.loaded.get(&font_id).cloned()
     }
 
-    /// Find a font face by family name, weight, and italic.
+    /// Find a registered face by case-sensitive family name and exact italic flag.
     ///
-    /// Returns the best match from registered fonts.
+    /// Excludes the dedicated default UI Medium and UI caption faces. Among
+    /// the remaining matches, the smallest absolute difference in numeric
+    /// weight wins. Ties go to the lower font ID. Returns a cloned `Arc`
+    /// or `None` if no face qualifies.
     pub fn find(&self, family_name: &str, weight: FontWeight, italic: bool) -> Option<Arc<LoadedFontFace>> {
         let font_ids = self.families.get(family_name)?;
 
@@ -805,28 +844,28 @@ impl FontManager {
             .cloned()
     }
 
-    /// Get all loaded font faces.
+    /// Borrow all registered face handles in unspecified order.
     pub fn all_faces(&self) -> impl Iterator<Item = &Arc<LoadedFontFace>> {
         self.loaded.values()
     }
 
-    /// Enumerate all faces (SPEC-049 requirement for fallback logic).
-    ///
-    /// Alias for `all_faces()`.
+    /// Iterate over the same borrowed handles as [`Self::all_faces`], in unspecified order.
     pub fn faces(&self) -> impl Iterator<Item = &Arc<LoadedFontFace>> {
         self.loaded.values()
     }
 
-    /// Look up a face by id (SPEC-049 requirement for renderer/backends).
-    ///
-    /// Alias for `get()`.
+    /// Delegate to [`Self::get`] for a cloned face handle or `None` if the ID is unknown.
     pub fn get_face(&self, font_id: u64) -> Option<Arc<LoadedFontFace>> {
         self.get(font_id)
     }
 
-    /// Register a font from raw bytes (SPEC-049 required API).
+    /// Build a [`FontAsset`] with the supplied family name, weight, italic flag
+    /// and bytes, then register it and return its ID.
     ///
-    /// Convenience method that wraps `load_font_memory`.
+    /// # Panics
+    ///
+    /// Panics if registration fails. Use [`Self::register_font_asset`] directly
+    /// to handle the error.
     pub fn load_font_bytes(&mut self, data: Arc<Vec<u8>>, family_name: String, weight: FontWeight, italic: bool) -> u64 {
         let asset = FontAsset {
             family_name,
@@ -834,10 +873,11 @@ impl FontManager {
             italic,
             data,
         };
+
         self.register_font_asset(asset).expect("Failed to load font from bytes")
     }
 
-    /// Get all registered family names.
+    /// Borrow the registered family names in unspecified order.
     pub fn family_names(&self) -> impl Iterator<Item = &String> {
         self.families.keys()
     }
@@ -896,16 +936,19 @@ impl FontManager {
     }
 }
 
-/// Errors that can occur during font loading.
+/// Failures while reading or registering a font.
 #[derive(Debug, Clone)]
 pub enum FontLoadError {
-    /// Font data is invalid or corrupted
+    /// The parser could not read face index `0` from the supplied data.
     InvalidFont,
-    /// Failed to create TextShaper from font data
+
+    /// The text shaper could not be constructed from the font data.
     ShaperCreationFailed,
-    /// Failed to create platform-specific font handle
+
+    /// The platform could not create a native font handle.
     PlatformHandleFailed,
-    /// I/O error while reading font file
+
+    /// Reading the font file failed. The string contains the I/O error message.
     IoError(String),
 }
 
