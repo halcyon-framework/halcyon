@@ -17,26 +17,39 @@ enum CounterCommand {
     Reset,
 }
 
+/// The count and visible failure for one independent counter.
+#[derive(Default)]
+pub(crate) struct CounterState {
+    /// The last valid count, preserved on overflow and cleared by Reset.
+    pub(crate) count: u64,
+
+    failure: Option<&'static str>,
+}
+
+impl CounterState {
+    fn reduce(&mut self, command: CounterCommand) {
+        match command {
+            CounterCommand::Increment => match self.count.checked_add(1) {
+                Some(next) => self.count = next,
+                None => self.failure = Some("Count limit reached"),
+            },
+            CounterCommand::Reset => {
+                self.count = 0;
+                self.failure = None;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct Counter {
-    pub count:     u64,
+    /// Application state shared by command reduction and label projection.
+    pub(crate) state: CounterState,
+
     commands:      LocalCommands<CounterCommand>,
     pub output:    Option<WidgetHandle<Label>>,
     pub increment: Option<WidgetHandle<Button>>,
     pub reset:     Option<WidgetHandle<Button>>,
-    failure:       Option<&'static str>,
-}
-
-impl Default for Counter {
-    fn default() -> Self {
-        Self {
-            count:     0,
-            commands:  LocalCommands::new(),
-            output:    None,
-            increment: None,
-            reset:     None,
-            failure:   None,
-        }
-    }
 }
 
 impl Counter {
@@ -53,7 +66,7 @@ impl Counter {
         };
 
         let output = children
-            .mount(widget(Label::new(format!("{title}: {}", self.count))).capture())
+            .mount(widget(Label::new(format!("{title}: {}", self.state.count))).capture())
             .expect("counter readout construction");
         let increment = children
             .mount(widget(Button::with_text("Increment").on_click(emitter.callback(CounterCommand::Increment))).capture())
@@ -68,74 +81,61 @@ impl Counter {
     }
 
     fn flush(&mut self, cx: &mut ScreenContext<'_>, title: &str) {
-        if self.output.is_none() {
+        let Some(output) = self.output.as_ref() else {
             return;
-        }
+        };
 
-        let Self {
-            count,
-            commands,
-            output,
-            failure,
-            ..
-        } = self;
-
-        let result = commands.settle(cx, |work, cx| {
-            match work {
-                LocalCommandWork::Command(CounterCommand::Increment) => match count.checked_add(1) {
-                    Some(next) => *count = next,
-                    None => *failure = Some("Count limit reached"),
-                },
-                LocalCommandWork::Command(CounterCommand::Reset) => {
-                    *count = 0;
-                    *failure = None;
-                }
-                LocalCommandWork::ProjectOnly => {}
-            }
-
-            let text = failure.map_or_else(|| format!("{title}: {count}"), |message| format!("{title}: {count} — {message}"));
-
-            let Some((tree, output)) = cx.tree.as_deref_mut().zip(output.as_ref()) else {
-                return LocalCommandProjection::Refused;
-            };
-
-            match tree.set_label_text(output, text) {
-                Ok(_) => LocalCommandProjection::Complete,
-                Err(error) => {
-                    eprintln!("Counter projection refused: {error}");
-
-                    LocalCommandProjection::Refused
-                }
-            }
-        });
+        let result = self
+            .commands
+            .settle_with(cx, &mut self.state, CounterState::reduce, |state, cx| project_counter(cx, output, title, state));
 
         match result {
-            Err(LocalCommandSettleError::Suspended) => return,
             Ok(settlement) => {
-                if settlement.report.has_failures() {
-                    *failure = Some("Counter reported an error");
+                let failed = settlement.report.has_failures();
+
+                if failed {
+                    self.state.failure = Some("Counter reported an error");
                 }
 
                 if settlement.state == LocalCommandSettlementState::ProjectionRefused {
-                    failure.get_or_insert("Counter view unavailable");
+                    self.state.failure.get_or_insert("Counter view unavailable");
 
                     return;
                 }
+
+                if !failed || settlement.state == LocalCommandSettlementState::Retired {
+                    return;
+                }
             }
+            Err(LocalCommandSettleError::Suspended) => return,
             Err(error) => {
-                *failure = Some("Counter unavailable");
+                self.state.failure = Some("Counter unavailable");
                 eprintln!("Counter settlement refused: {error}");
             }
         }
 
-        if let Some(message) = *failure {
-            let Some((tree, output)) = cx.tree.as_deref_mut().zip(output.as_ref()) else {
-                return;
-            };
+        if project_counter(cx, output, title, &self.state) == LocalCommandProjection::Refused {
+            eprintln!("Counter failure presentation unavailable");
+        }
+    }
+}
 
-            if let Err(error) = tree.set_label_text(output, format!("{title}: {count} — {message}")) {
-                eprintln!("Counter failure presentation refused: {error}");
-            }
+fn project_counter(cx: &mut ScreenContext<'_>, output: &WidgetHandle<Label>, title: &str, state: &CounterState) -> LocalCommandProjection {
+    let Some(tree) = cx.tree.as_deref_mut() else {
+        return LocalCommandProjection::Refused;
+    };
+
+    let text = match state.failure {
+        Some(message) => format!("{title}: {} — {message}", state.count),
+        None => format!("{title}: {}", state.count),
+    };
+
+    match tree.set_label_text(output, text) {
+        Ok(_) => LocalCommandProjection::Complete,
+        Err(error) => {
+            eprintln!("Counter projection refused: {error}");
+
+            LocalCommandProjection::Refused
         }
     }
 }

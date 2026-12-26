@@ -2,8 +2,8 @@
 doc-id: halcyon-guide-local-commands
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 560d403bc4d4ed264e66407becd82e273ad8bd2b
-verified-at: 2026-12-21
+halcyon-revision: c336447e305656531bd3a5cd0d537ba1a3960822
+verified-at: 2026-12-26
 governing-specs:
   - SPEC-HAL-407
   - SPEC-HAL-409
@@ -13,109 +13,191 @@ governing-specs:
 
 # Local commands in an ordinary application
 
-This page accompanies the **0.288.0-beta source candidate** based on the revision
-above. The local-command API is added by this candidate; the base commit alone
-and older published packages do not provide it. Use the complete source checkout
-containing this module and its matching examples. No registry publication is
-implied.
+This guide covers the **0.292.0-beta checkout candidate**. It adds
+`LocalCommands::settle_with` to the source at the revision above. Use the
+matching checkout. The base revision alone lacks the adapter and the guide
+makes no registry publication claim.
 
-Start with [Hello World](../../examples/hello_world.rs) for a counter, or
-[local_commands](../../examples/local_commands.rs) for two independent counters
-and an editor with Submit and Clear. Both are complete ordinary App/Screen
-programs using public imports. From that checkout's root:
+Run these three programs from the checkout root in order.
 
-```text
+| Step | Example | What it adds |
+| --- | --- | --- |
+| 1 | [Hello World](../../examples/hello_world.rs) | One weak callback, explicit counter state and checked retained output |
+| 2 | [Command order](../../examples/command_order.rs) | Distinct commands whose accepted order changes the result |
+| 3 | [Local commands](../../examples/local_commands.rs) | Two independent component scopes and an editor's values-before-command protocol |
+
+~~~sh
 cargo run --locked --example hello_world
+cargo run --locked --example command_order
 cargo run --locked --example local_commands
-```
+~~~
 
-The examples own their application state and retained handles. They use the
-ordinary Screen lifecycle, intrinsic layout, Button callbacks, FormBinder value
-slots and checked widget setters. They require no application-written shared
-pending queue, second Screen trait or registration mechanism.
+For a separate Cargo application, start with [Getting started](getting-started.md#current-source-your-first-native-application).
+That source recipe copies the actual Hello World file. Its published 0.280 recipe
+has a separate API and qualification scope.
 
-## Connect a callback to its receiving component
+## 1. Connect a click to a counter
 
-Store `LocalCommands<C>` alongside the component's model. Fixed `Copy` commands
-use `LocalCommands::new()`; a command needs no `Default` or `Debug` implementation.
-During actual Screen construction, bind it with
-`ScreenFrameContext::bind_local_commands`, or use `bind_local_commands_to` with
-the component's checked mounted handle. The corresponding operations are also
-available during ordinary `ScreenContext` settlement.
+Each click means “add one”, so the command can be the unit value `()`.
+Hello World stores its application `Counter`, its `LocalCommands<()>` receiver
+and the handle of its count Label. In `mount`, bind the receiver to the screen
+and pass a weak emitter to the Button.
 
-Binding returns a `LocalCommandEmitter<C>`. Give the Button
-`emitter.callback(command)` for a fixed command, or map an immutable callback
-input with `emitter.emit(owned_command)`. The callback captures emission authority
-only; the model and tree stay with their existing owners.
+~~~rust
+let increment = cx.bind_local_commands(&mut self.commands).expect("Hello World construction owner");
+let button = Button::with_text("Click me").on_click(increment.callback(()));
+~~~
 
-The receiver and its weak, cloneable emitters are UI-local. An emitter names one
-original receiving scope. Removing its anchor, retiring its entry or closing its
-window does not redirect an old emitter to a successor. Manually assembled
-contexts without the actual containing owner refuse binding. The ordinary
-pre-mount flush has no binding yet; the examples use the absence of their
-retained output to distinguish that initial state from a later access refusal.
+The callback asks to enqueue a command. It needs no access to the counter,
+the widget tree or a live screen context. Admission leaves the actual increment
+to the screen.
 
-## Reduce and project at ordinary settlement
+In `flush_pending_actions`, Hello World first checks that the status Label has
+mounted. Then it passes explicit state and two operations to `settle_with`.
 
-Forward each participating component's settlement once from
-`Screen::flush_pending_actions`. Call `commands.settle(cx, reducer)` there.
-`LocalCommandWork::Command(C)` transfers one accepted command to application
-code. The application applies its domain rule and projects required current
-output through the supplied live context. Return `LocalCommandProjection::Complete`
-only when that required projection is current.
+~~~rust
+let result = self
+    .commands
+    .settle_with(cx, &mut self.counter, Counter::increment, |counter, cx| counter.project(cx, status));
+~~~
 
-Hello World uses checked addition and `WidgetTree::set_label_text`. The two
-counters have separate intakes and retained labels. Equal Label text creates no
-new retained work through the existing setter. Neither example reconstructs its
-Screen to update a count.
+For each delivered command, `Counter::increment` applies checked addition and
+`Counter::project` publishes the resulting text with `WidgetTree::set_label_text`.
+An overflow keeps the last count and shows **Count limit reached**. The error
+message can be fully displayed even though the increment failed.
 
-For editor commands, first take preceding FormBinder values, finish that borrow,
-and apply them to the model. Then settle commands. The editor example projects
-Clear through `set_text_field_text` before later input is interpreted; Submit
-reads the preceding current model value. A registered composite editor instead
-uses `ScreenContext::with_composite_editors` and its qualified owner transaction.
-An internal child handle does not grant that authority.
+The two callbacks solve a practical problem. If the count changes but the
+Label cannot yet be updated, a later retry must show that same count without
+adding one again. On recovery the receiver calls only `project`. An empty
+checkpoint calls neither operation.
 
-If required projection refuses after the domain operation changed state, return
-`Refused`. The operation is not replayed. That scope blocks new emission and
-dependent input until a genuine later checkpoint can retry
-`LocalCommandWork::ProjectOnly`. Retry the outstanding projection there, without
-reapplying the command. No extra `Screen::update` or periodic retry is required.
-Budget exhaustion preserves valid pending input; projection refusal cancels the
-dependent current tail. Independently eligible owners retain their input.
+The screen checks `result` for new receipt failures and access errors. It uses
+the same checked projection for a new failure message when the view is
+available. An old message alone triggers no work. Equal captions add no
+retained work and the original Label stays mounted.
 
-## Bound work and observe refusal
+## 2. Try Add1, Double and Reset in different orders
 
-Default limits are 256 queued commands, 65,536 charged bytes per payload,
-262,144 aggregate queued bytes and 64 items per settlement. The existing App
-owner shares a 64-command budget across an actual window attempt. Eligible
-backlog continues through the ordinary display-rate pacer, without manufacturing
-Paint, Layout or one Forced render per message.
+The [command_order source](../../examples/command_order.rs) uses an explicit
+`Copy` enum and the same `settle_with` pattern. Start each sequence with Reset.
 
-For owned payloads, `with_payload_cost` takes checked limits and a plain function
-returning a conservative additional retained-resource charge. Include retained
-capacity and attributable shared resources; `size_of` alone does not measure a
-String or a resource graph. Unknown cost or overflow refuses admission.
+| Sequence | Current count |
+| --- | --- |
+| Reset → Add1 → Double | 2 |
+| Reset → Double → Add1 | 1 |
 
-`try_emit` returns the original unadmitted payload and a typed reason on refusal.
-`QueuedNotificationUnavailable` still means the command was admitted.
-`emit` and `callback` record their bounded outcomes for the owner. Observe the
-receipt returned by settlement, `take_report`, or retirement; do not silently
-discard capacity refusal. Exact counters become explicitly lower-bounded if
-their precision is exhausted. No receipt is a domain-success acknowledgment.
+Every accepted activation retains its per-scope order, including when ordinary
+checkpoints run between activations. Addition and multiplication are checked.
+Failure leaves the count unchanged and is visible in the Label. Reset clears
+both the count and the application's arithmetic failure.
 
-For an explicit subject change, settle or cancel the old subject's work, call
-`retire`, and retire the actual subject-bound field and callback descendants.
-Bind fresh intakes and value slots for the new subject. The Screen, outer form
-and scroll content may survive. `on_leave` is not a universal subject destructor,
-and an old emitter or value writer must never become the new subject's producer.
+A single “changed” flag could not represent those two sequences. The example
+uses the same receipt, suspension, retirement and retry policy as Hello World.
 
-## Source and qualification boundaries
+## 3. Two independent scopes
+
+The two Counter instances in [local_commands](../../examples/local_commands.rs)
+each own their count, receiver and retained output. Each binds with
+`bind_local_commands_to` to its own checked container and forwards settlement
+once. Increment and Reset remain ordered within that receiver. One counter
+cannot drain the other's commands.
+
+Each `Counter` keeps its receiver and widget handles alongside one `CounterState`.
+The state holds the count and any failure message. Both callbacks use that
+same state during settlement.
+
+~~~rust
+let result = self
+    .commands
+    .settle_with(cx, &mut self.state, CounterState::reduce, |state, cx| project_counter(cx, output, title, state));
+~~~
+
+`CounterState::reduce` increments the count or resets both fields.
+`project_counter` reads the result and updates that counter's Label. The
+adapter borrows the state only for this call and requires no framework trait,
+`'static`, `Clone`, `Debug` or `Default` bound.
+
+## 4. Editor values and the full projection-only protocol
+
+The same example keeps Editor on the lower-level `settle` API to show
+`Command` versus `ProjectOnly` explicitly. First it takes preceding FormBinder
+output, finishes that storage borrow and applies the owned draft. Then it
+settles Submit and Clear.
+
+~~~rust
+let result = commands.settle(cx, |work, cx| {
+    match work {
+        LocalCommandWork::Command(EditorCommand::Submit) => submitted.clone_from(draft),
+        LocalCommandWork::Command(EditorCommand::Clear) => {
+            draft.clear();
+            *replace_field = true;
+        }
+        LocalCommandWork::ProjectOnly => {}
+    }
+
+    project_editor(cx, field.as_ref(), output.as_ref(), draft, submitted, replace_field, *failure)
+});
+~~~
+
+Clear publishes the required TextField replacement before later input is
+interpreted. Submit sees the current draft. Typing `ab`, clicking Clear and
+then typing `x` leaves `x` in both the model and the editor. A registered composite
+editor instead needs `ScreenContext::with_composite_editors` and its owning
+transaction. An internal child handle does not grant that authority.
+
+| Operation | When to use it |
+| --- | --- |
+| `settle_with(cx, state, reduce, project)` | Pass explicit state and let the adapter call only the projector on recovery |
+| `settle(cx, callback)` | Inspect the complete `LocalCommandWork` protocol explicitly, as Editor does |
+
+Both forms use the same receiver and settlement loop. They return the same
+result and report and preserve the same ownership checks and budgets.
+
+## Failure, retry and bounded work
+
+Inspect the returned report even if the scope is blocked. `has_failures()`
+covers refused emissions, notification failures and missed forwarding.
+Suspension preserves the original receiver's eligibility rules. Retirement
+ends that scope. A settlement access error remains an explicit error.
+
+Return `Complete` only when the required projection is current. If the view
+cannot be updated, return `Refused`. A delivered command stays delivered.
+The affected scope blocks dependent input and refuses new emissions with
+`CheckpointBlocked`. A later eligible input, recovery or reconstruction
+checkpoint may offer `ProjectOnly`. Idle, repaint and animation alone do not
+retry the projection.
+
+The framework checks the receiving window, screen entry and mount. It fixes
+the eligible set of commands at the start of the checkpoint. Default limits
+are 256 queued commands, 65,536 charged bytes per payload and 262,144 aggregate
+queued bytes. A receiver can settle up to 64 commands within the window's
+shared budget of 64 per attempt. When that budget runs out, ordinary pacing
+continues the backlog and preserves valid dependent input. A refused projection
+instead cancels the affected remainder of the current input.
+
+Fixed `Copy` commands need no application metering. Owned resource-bearing
+payloads use `with_payload_cost` and a truthful conservative additional charge.
+`try_emit` returns the original unadmitted payload on refusal.
+`QueuedNotificationUnavailable` still means admission, so sending it again
+would duplicate accepted work. Callback emission records bounded outcomes for
+the live receiver. Receipt counters distinguish `Exact` from `AtLeast`.
+The example still uses checked arithmetic for its application count.
+
+For a subject change, settle or intentionally cancel old work, retire the old
+intake and subject-bound descendants, then bind fresh. Weak emitters name only
+their original scope. Suspension is not destruction, and `on_leave` is not a
+universal subject destructor.
+
+## Source and qualification boundary
+
+On 2026-12-26 all three checkout examples passed `cargo check --locked`.
+The [application tests](../../src/tests/app/local_commands_tests.rs) routed
+clicks through the ordinary input path and checked the retained counts,
+the two command orders and Clear followed by typing and Submit. They also
+verified that a blocked projection can recover without a second reduction.
 
 The [public module](../../src/model/local_commands.rs) owns intake, limits and
-receipts. [Application owner tests](../../src/tests/app/local_commands_tests.rs)
-exercise the same public example through actual raw intake, checked projection,
-retarget, modal participation, shared budgets and the real UI-thread loop.
-The governing contract is [HAL-425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md).
-Managed semantic operations keep their separate provider/request/subject owner;
-a genuinely local command does not bypass that qualification.
+receipts. The governing contract is [HAL425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md).
+These checks cover the source and routed application behavior. Platform input
+and physical display were outside their scope. Managed actions retain their
+existing provider, request and subject checks.

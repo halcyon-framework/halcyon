@@ -14,48 +14,44 @@ governing-specs:
   - SPEC-HAL-406
   - SPEC-HAL-407
   - SPEC-HAL-408
+  - SPEC-HAL-409
   - SPEC-HAL-410
+  - SPEC-HAL-425F
 ---
 
 # Getting started
 
 Start with the current-source counter below if you are working from a Halcyon
-checkout. It shows the complete application, then explains how its state and
+checkout. It links the complete application and explains how its state and
 mounted controls fit together. The [published-package recipe](#published-package-native-and-web)
 is a separate native and Web application pinned to published `0.280.0-beta`.
 
 ## Current source: your first native application
 
-This section uses the checked-out source at `f575c417d5898663a3dee9a4c16c23c5ba872501`.
-It uses typed widget handles, composition recipes, `Screen::mount` and
-`WidgetTree::set_label_text`. These APIs are also available in published
-`0.280.0-beta`, used by the separate recipe below. They were absent from the
-older published `0.274.0-beta` crate; that immutable package has not changed.
-A matching version string in a local manifest does not establish a package's
-contents.
+The **0.292.0-beta checkout candidate** adds `LocalCommands::settle_with` to
+the source at `c336447e305656531bd3a5cd0d537ba1a3960822`. Use the matching
+checkout for this counter. The separate published 0.280.0-beta recipe below
+uses only the APIs available in that release.
 
-From the Halcyon checkout root, run the complete
-[Hello World example](../../examples/hello_world.rs):
+From the checkout root, run [Hello World](../../examples/hello_world.rs):
 
 ~~~sh
 cargo run --locked -p halcyon-rs --example hello_world
 ~~~
 
-A 440 × 260 logical-pixel window shows **Hello, world!**, **Click me**, and
-**Clicks: 0**. Each activation increases the count. Close the window before
-continuing with the separate application below.
-
-This source recipe is native. The existing [published native/Web recipe](#published-package-native-and-web),
-[Web Showcase](../../examples/web_showcase/README.md), and
-[Web TODO](../../examples/todo/README.md) describe their own browser entry points.
-The native `main` below is not a browser bootstrap.
+A 440 × 260 logical-pixel window starts with **Hello, world!**, **Click me** and
+**Clicks: 0**. Activations increment the application counter. Close the window
+before continuing with the separate Cargo application below. This source
+`main` is native; the [published native/Web recipe](#published-package-native-and-web),
+[Web Showcase](../../examples/web_showcase/README.md) and
+[Web TODO](../../examples/todo/README.md) retain their own browser entry points.
 
 ### Create a separate Cargo application
 
 Start in the same Halcyon checkout root. On macOS, the native build requires
-Rust/Cargo and Apple's Xcode command-line tools. The qualification environment
-for this section is identified below; it does not establish a Windows or Linux
-runtime result.
+Rust/Cargo and Apple's Xcode command-line tools. The older qualification records
+below keep their own dated source and platform scope; they do not establish a
+native runtime result for this checkout candidate.
 
 ~~~sh
 mkdir halcyon-counter && cd halcyon-counter && mkdir src
@@ -98,175 +94,95 @@ requires no application-level dependency patches.
 
 ### The complete program
 
-This is the complete [canonical source](../../examples/hello_world.rs) copied
-to `src/main.rs` above. Its opening comment describes the source-tree example
-command; your separate application's command is `cargo run --locked --bin halcyon-counter`.
-
-~~~rust
-//! A small example of a native screen and a button that updates a counter.
-//! Run with `cargo run --example hello_world`.
-
-use halcyon::{
-    core::composition::{build, flex, widget},
-    prelude::*,
-};
-use std::{cell::Cell, rc::Rc};
-
-fn main() {
-    let config = AppConfig::new("Halcyon - Hello World").with_size(440.0, 260.0);
-    App::new(config).run(HelloWorld {
-        clicks:         0,
-        pending_clicks: Rc::new(Cell::new(0)),
-        status:         None,
-    });
-}
-
-struct HelloWorld {
-    clicks:         u64,
-    pending_clicks: Rc<Cell<u64>>,
-    status:         Option<WidgetHandle<Label>>,
-}
-
-impl Screen for HelloWorld {
-    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
-        let pending_clicks = Rc::clone(&self.pending_clicks);
-        let button = Button::with_text("Click me").on_click(move || {
-            pending_clicks.set(pending_clicks.get().checked_add(1).expect("pending click count overflow"));
-        });
-        self.status = Some(
-            cx.mount(flex(
-                Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0),
-                build(|scope| {
-                    scope.mount(widget(Label::new("Hello, world!")))?;
-                    scope.mount(widget(button))?;
-                    scope.mount(widget(Label::new(format!("Clicks: {}", self.clicks))).capture())
-                }),
-            ))
-            .expect("Hello World composition"),
-        );
-    }
-
-    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-        let pending = self.pending_clicks.replace(0);
-        if pending == 0 {
-            return;
-        }
-        self.clicks = self.clicks.checked_add(pending).expect("click count overflow");
-        let status = self.status.as_ref().expect("mounted HelloWorld status");
-        let tree = cx.tree.as_deref_mut().expect("HelloWorld post-route tree");
-        tree.set_label_text(status, format!("Clicks: {}", self.clicks))
-            .expect("current HelloWorld status mount");
-    }
-
-    fn take_rebuild_flag(&mut self) -> bool {
-        false
-    }
-}
-~~~
+The [Hello World source](../../examples/hello_world.rs) is the complete program
+you just copied. Follow its `mount` and `flush_pending_actions` methods as you
+read the next two sections. The command at the top of the file runs the
+checkout example. In the new application, use `cargo run --locked --bin halcyon-counter`.
 
 ### What the Screen owns
 
-`App::run` takes the `HelloWorld` Screen. That Screen contains application state,
-a callback handoff and an identity for a mounted control:
+`HelloWorld` keeps three values between clicks.
 
 | Field | Purpose |
 | --- | --- |
-| `clicks: u64` | The application count. |
-| `pending_clicks: Rc<Cell<u64>>` | An instance-local count of Button activations awaiting the Screen's normal settlement hook. The callback and Screen share this sink. |
-| `status: Option<WidgetHandle<Label>>` | The identity of the installed status Label; `None` before mounting. |
+| `counter: Counter` | Application-owned click count and visible failure text |
+| `commands: LocalCommands<()>` | The bounded instance-local receiving scope |
+| `status: Option<WidgetHandle<Label>>` | A handle to the installed count Label, absent before mounting |
 
-**The Screen does not own the Label through `status`, and the handle is not a
-reference to it.** `WidgetTree` owns the installed widget. The typed handle
-identifies that particular installation in that particular tree. Keeping or
-cloning a handle does not keep a removed widget alive. A later mount captures
-a new handle.
-
-`Rc<Cell<u64>>` is only the callback-to-Screen handoff in this small example.
-The callback records an activation without borrowing the Screen or the tree.
-The application count remains in `clicks`; there is no global store or
-automatic property observation.
+The Button callback holds a weak emitter for this receiver. It can submit a
+click without borrowing the counter or the tree. `WidgetTree` owns the Label.
+The handle identifies one installed Label and cannot keep it alive after removal.
 
 ### Mount and settle
 
-1. **`main` starts the application.** It chooses the title and initial size,
-   then supplies one Screen instance using the default Theme and material policy.
-2. **`mount` creates the UI structure.** `flex` describes the column and
-   `widget` describes each child. `cx.mount` consumes this recipe and installs
-   the widgets in the tree. Padding and spacing are explicit; the children use
-   their intrinsic sizes. `build` returns only the changing Label's captured
-   `WidgetHandle<Label>`, which the Screen stores in `status`.
-3. **The Button callback records intent.** It increments the pending count.
-   The framework retains its ordinary event handling; no input override is needed.
-4. **`flush_pending_actions` reduces and projects.** At the framework's
-   post-route settlement boundary, the Screen drains the pending count once.
-   Zero pending clicks return before formatting. Otherwise it adds every pending
-   increment to `clicks` and passes the caption to `tree.set_label_text` through
-   the supplied live tree. The column and Button stay mounted.
+1. `main` starts the App with a `HelloWorld` screen and the default Theme.
+2. `mount` binds the receiver to the screen, creates the greeting and Button,
+   and captures the count Label's handle.
+3. Activating **Click me** asks the emitter to enqueue one `()` command.
+   Each accepted command asks for one increment.
+4. After the screen has mounted, `flush_pending_actions` passes the counter and
+   two operations to the receiver.
 
-`Screen::mount` returns `()` because its job is to install the Screen's
-structure. The separate `cx.mount(...)` operation returns the recipe's captured
-values, which the Screen stores for later use. The legacy `Screen::build`
-bridge remains supported; this example needs no placeholder Widget.
+~~~rust
+let result = self
+    .commands
+    .settle_with(cx, &mut self.counter, Counter::increment, |counter, cx| counter.project(cx, status));
+~~~
 
-`flush_pending_actions` obtains `&mut WidgetTree` from `cx.tree` at this cut.
-`set_label_text` checks that the handle still names this Label, then compares
-its current text with the requested caption. Equal text returns `Ok(false)`.
-For changed text the call moves the formatted String into the Label, records
-layout invalidation (which includes paint), and returns `Ok(true)`. The
-normal frame performs the necessary layout and paint. The call does not
-subscribe to `clicks` or request a new frame.
+`Counter::increment` adds one using checked arithmetic. `Counter::project`
+shows the current count or failure message through `WidgetTree::set_label_text`.
+If the view needs a later retry, only `project` runs. The same click cannot add
+one twice.
 
-No displayed-count mirror or separate `update` projection is needed. This
-static Screen returns `false` from `take_rebuild_flag`; the engine still
-performs its initial mount. Ordinary count changes update the retained Label.
-The legacy default rebuild behavior remains supported, so the explicit
-`false` override preserves this example's static structure without a flag.
+The checked setter leaves equal text alone and marks changed text for ordinary
+layout and paint. The Button and Label stay mounted. `take_rebuild_flag` returns
+`false` and the example needs no separate `update` call to display the count.
 
 ### Why the example uses expect
 
-The fixed recipe must mount successfully, the `u64` counters must not overflow,
-and the live tree and current status handle must be available during post-route
-settlement. The corresponding `expect` calls assert those invariants rather
-than silently skipping a missing projection target.
+Only the fixed construction owner and composition use `expect`. At the numeric
+limit the count stays unchanged and the Label shows **Count limit reached**.
+The screen inspects the settlement result, records receipt or access failures
+and presents them through the same checked setter when the output is available.
+A suspended screen waits. A blocked projection waits for an eligible checkpoint.
+A retired receiver cannot submit work to a replacement screen.
 
-A removable inspector has a different lifetime. A delayed result for a removed
-widget can return `RetiredMount`; discard work for that retired view rather
-than finding a new widget by an old numeric slot. Wrong-tree, wrong-type and
-missing-owner-context errors instead indicate an integration error. The
-[typed access guide](data-and-update-patterns.md#current-source-update-a-mounted-widget)
-explains these outcomes and links to the complete public consumer tests.
-The counter's `expect` is not a blanket policy for dynamic views.
+For dynamic target retirement and the existing access-error distinctions, see
+[typed access](data-and-update-patterns.md#current-source-update-a-mounted-widget).
+A retained handle does not authorize access to a removed or replacement view.
 
 ### Make one change, then continue
 
-In your application's `src/main.rs`, change only
-`Label::new("Hello, world!")` to
+Change `Label::new("Hello, world!")` in your application's `src/main.rs` to
 `Label::new("Hello from my app!")`. Close the running application and run:
 
 ~~~sh
 cargo run --locked --bin halcyon-counter
 ~~~
 
-The greeting changes while the same Button/count flow still works. You now
-own the application source; the framework stays a dependency.
-
-For the next native exercise,
-[build a resizable workspace](application-structure.md#build-a-resizable-workspace).
-It shows how to mount independently authored panes with ordinary layouts and
-keep them mounted when their placement changes. For explicit typed access,
-dynamic retirement and owned editor values, use
-[Data and update patterns](data-and-update-patterns.md). The complete
-[Hosted TODO](../../examples/hosted_todo/README.md) shows the supported concrete
-parent/child Screen integration and its forwarding responsibilities. Its
-stated limits still apply; this counter does not qualify arbitrary embedding
-or retained child-window attachment.
+For the next steps, use the [local-command progression](local-commands.md):
+ordered Add1/Double/Reset, two independent counters, then editor Clear/Submit.
+The [examples index](examples-index.md#current-source-command-settlement-2026-12-26)
+lists their exact commands. [Application structure](application-structure.md#build-a-resizable-workspace)
+and [Hosted TODO](../../examples/hosted_todo/README.md) retain their separately
+scoped layout and child-Screen exercises.
 
 ### Source contract and qualification scope
 
-The contracts below are **binding / implemented** at `f575c417d5898663a3dee9a4c16c23c5ba872501`.
-The complete program is owned by [Hello World](../../examples/hello_world.rs).
-The displayed copy is checked against that file and is not maintained as a
-separate implementation.
+[HAL425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
+defines how the receiver accepts and settles commands. The
+[local-command owner tests](../../src/tests/app/local_commands_tests.rs)
+verified on 2026-12-26 that three routed clicks produce **Clicks: 3** on the
+same Label and that overflow preserves the count. The checkout example also
+passed its locked compile check and both counter tests. The separate app and
+native window observations below belong to their dated revisions.
+
+#### Historical source qualification (2026-12-09 and 2026-12-04)
+
+The following evidence belongs to its named earlier programs and revisions.
+It is retained as history and does not qualify the new `settle_with` program.
+The contracts below were binding/implemented at
+`f575c417d5898663a3dee9a4c16c23c5ba872501`.
 
 | Contract | Governing source | Implementation |
 | --- | --- | --- |

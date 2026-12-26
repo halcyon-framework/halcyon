@@ -1,5 +1,6 @@
-//! A small example of a native screen and a button that updates a counter.
-//! Run with `cargo run --example hello_world`.
+//! A native screen with one local command and a retained counter.
+//! Run with `cargo run --locked --example hello_world`.
+//! Continue with `command_order`, then `local_commands` for an editor.
 
 use halcyon::{
     core::composition::{build, flex, widget},
@@ -7,21 +8,51 @@ use halcyon::{
 };
 
 fn main() {
-    let config = AppConfig::new("Halcyon - Hello World").with_size(440.0, 260.0);
-
-    App::new(config).run(HelloWorld {
-        clicks:   0,
-        commands: LocalCommands::new(),
-        status:   None,
-        failure:  None,
-    });
+    App::new(AppConfig::new("Halcyon - Hello World").with_size(440.0, 260.0)).run(HelloWorld::default());
 }
 
-struct HelloWorld {
-    clicks:   u64,
+#[derive(Default)]
+struct Counter {
+    clicks:  u64,
+    failure: Option<&'static str>,
+}
+
+impl Counter {
+    fn increment(&mut self, (): ()) {
+        match self.clicks.checked_add(1) {
+            Some(next) => self.clicks = next,
+            None => self.failure = Some("Count limit reached"),
+        }
+    }
+
+    fn text(&self) -> String {
+        match self.failure {
+            Some(message) => format!("Clicks: {} — {message}", self.clicks),
+            None => format!("Clicks: {}", self.clicks),
+        }
+    }
+
+    fn project(&self, cx: &mut ScreenContext<'_>, status: &WidgetHandle<Label>) -> LocalCommandProjection {
+        let Some(tree) = cx.tree.as_deref_mut() else {
+            return LocalCommandProjection::Refused;
+        };
+
+        match tree.set_label_text(status, self.text()) {
+            Ok(_) => LocalCommandProjection::Complete,
+            Err(error) => {
+                eprintln!("Hello World projection refused: {error}");
+
+                LocalCommandProjection::Refused
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct HelloWorld {
+    counter:  Counter,
     commands: LocalCommands<()>,
     status:   Option<WidgetHandle<Label>>,
-    failure:  Option<&'static str>,
 }
 
 impl Screen for HelloWorld {
@@ -35,7 +66,7 @@ impl Screen for HelloWorld {
                 build(|scope| {
                     scope.mount(widget(Label::new("Hello, world!")))?;
                     scope.mount(widget(button))?;
-                    scope.mount(widget(Label::new(format!("Clicks: {}", self.clicks))).capture())
+                    scope.mount(widget(Label::new(self.counter.text())).capture())
                 }),
             ))
             .expect("Hello World composition"),
@@ -43,69 +74,66 @@ impl Screen for HelloWorld {
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-        if self.status.is_none() {
+        let Some(status) = self.status.as_ref() else {
             return;
-        }
+        };
 
-        let Self {
-            commands,
-            clicks,
-            status,
-            failure,
-        } = self;
-
-        let result = commands.settle(cx, |work, cx| {
-            if let LocalCommandWork::Command(()) = work {
-                match clicks.checked_add(1) {
-                    Some(next) => *clicks = next,
-                    None => *failure = Some("Count limit reached"),
-                }
-            }
-
-            let text = failure.map_or_else(|| format!("Clicks: {clicks}"), |message| format!("Clicks: {clicks} — {message}"));
-
-            let Some((tree, status)) = cx.tree.as_deref_mut().zip(status.as_ref()) else {
-                return LocalCommandProjection::Refused;
-            };
-
-            match tree.set_label_text(status, text) {
-                Ok(_) => LocalCommandProjection::Complete,
-                Err(error) => {
-                    eprintln!("Hello World projection refused: {error}");
-                    LocalCommandProjection::Refused
-                }
-            }
-        });
+        // Recovery projects the current counter without incrementing it again.
+        let result = self
+            .commands
+            .settle_with(cx, &mut self.counter, Counter::increment, |counter, cx| counter.project(cx, status));
 
         match result {
-            Err(LocalCommandSettleError::Suspended) => return,
+            Ok(settlement) if !settlement.report.has_failures() => return,
             Ok(settlement) => {
-                if settlement.report.has_failures() {
-                    *failure = Some("Counter reported an error");
-                }
+                self.counter.failure = Some("Counter reported an error");
 
-                if settlement.state == LocalCommandSettlementState::ProjectionRefused {
+                if matches!(settlement.state, LocalCommandSettlementState::ProjectionRefused | LocalCommandSettlementState::Retired) {
                     return;
                 }
             }
+            Err(LocalCommandSettleError::Suspended) => return,
             Err(error) => {
-                *failure = Some("Counter unavailable");
+                self.counter.failure = Some("Counter unavailable");
                 eprintln!("Hello World settlement refused: {error}");
             }
         }
 
-        if let Some(message) = *failure {
-            let Some((tree, status)) = cx.tree.as_deref_mut().zip(status.as_ref()) else {
-                return;
-            };
-
-            if let Err(error) = tree.set_label_text(status, format!("Clicks: {clicks} — {message}")) {
-                eprintln!("Hello World failure presentation refused: {error}");
-            }
+        if self.counter.project(cx, status) == LocalCommandProjection::Refused {
+            eprintln!("Hello World failure presentation unavailable");
         }
     }
 
     fn take_rebuild_flag(&mut self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn screen(clicks: u64) -> HelloWorld {
+        HelloWorld {
+            counter: Counter { clicks, ..Default::default() },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn ordinary_counter_state_keeps_every_increment() {
+        let mut counter = Counter::default();
+        counter.increment(());
+        counter.increment(());
+        assert_eq!(counter.text(), "Clicks: 2");
+    }
+
+    #[test]
+    fn checked_overflow_is_visible_and_never_wraps() {
+        let mut counter = screen(u64::MAX).counter;
+        counter.increment(());
+        counter.increment(());
+        assert_eq!(counter.clicks, u64::MAX);
+        assert_eq!(counter.text(), format!("Clicks: {} — Count limit reached", u64::MAX));
     }
 }

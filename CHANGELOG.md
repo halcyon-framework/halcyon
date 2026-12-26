@@ -8,6 +8,11 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.292.0-beta] - 2026-12-26
+
+- Add LocalCommands::settle_with with explicit call-scoped state, separate command reduction and projection-only retry through the existing settlement owner.
+- Simplify Hello World and independent counters; add an ordered-command example and a progressive first-application/local-command guide while retaining the editor's full settlement protocol.
+
 ## [0.291.1-beta] - 2026-12-25
 
 - Improve destructive Toolbar button text contrast on hover and press in Dark mode, including when selected.

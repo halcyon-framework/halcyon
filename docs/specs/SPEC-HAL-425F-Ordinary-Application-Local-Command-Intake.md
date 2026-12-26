@@ -2,8 +2,8 @@
 
 - **Author:** JC
 - **Date:** 2026-12-20
-- **Revision:** 4
-- **Revised:** 2026-12-21
+- **Revision:** 5
+- **Revised:** 2026-12-26
 - **Status:** ACCEPTED / ACTIVE - technical contract adopted for implementation. Delivery remains unqualified until section 8 is satisfied; adoption is not a claim that the capability is present.
 - **Layer:** Ordinary application command emission and existing Screen settlement.
 - **Depends on:** HAL-002/002A, HAL-406, HAL-407, HAL-408, HAL-409, HAL-410 and HAL-425.
@@ -393,6 +393,7 @@ contract declarations, not a standalone program.
 | Fixed-payload construction | LocalCommands::<C>::new() -> Self and with_limits(limits: LocalCommandLimits) -> Self, available for C: Copy + 'static. Default delegates to new. Construction does not bind or schedule. |
 | Owned-payload construction | LocalCommands::<C>::with_payload_cost(limits: LocalCommandLimits, cost: fn(&C) -> Option<usize>) -> Self for C: 'static. The function supplies the conservative additional retained-resource charge defined in section 9.6; no closure-captured application state. |
 | Settlement | settle(&mut self, cx: &mut ScreenContext<'_>, reduce: impl FnMut(LocalCommandWork<C>, &mut ScreenContext<'_>) -> LocalCommandProjection) -> Result<LocalCommandSettlement, LocalCommandSettleError>. This is called by the containing ordinary flush_pending_actions implementation. |
+| State/reduce/project settlement | settle_with<S>(&mut self, cx: &mut ScreenContext<'_>, state: &mut S, reduce: impl FnMut(&mut S, C), project: impl FnMut(&mut S, &mut ScreenContext<'_>) -> LocalCommandProjection) -> Result<LocalCommandSettlement, LocalCommandSettleError>. This delegates to settle under section 9.1.1. |
 | Outcome observation | take_report(&mut self) -> LocalCommandReport consumes the accumulated bounded receipt without consuming commands, granting execution or changing model/UI state. |
 | Explicit retirement | retire(&mut self) -> LocalCommandRetirement marks the current scope retired before releasing queued payloads, cancels remaining accepted work under that scope and returns its report. It is idempotent and does not mutate widgets or navigation. |
 
@@ -472,6 +473,26 @@ is_empty is true only when every counter is Exact(0). has_failures is true
 for any nonzero refusal, notification-failure or settlement-not-forwarded
 counter. Ordinary accepted/delivered counts and explicit cancellation alone
 are not failures. Precision remains explicit in each LocalCommandCount.
+
+### 9.1.1 DEC-425F-SETTLE-WITH - Separate command reduction from projection
+
+LocalCommands<C> additionally exposes:
+
+```rust
+pub fn settle_with<S>(
+    &mut self,
+    cx: &mut ScreenContext<'_>,
+    state: &mut S,
+    reduce: impl FnMut(&mut S, C),
+    project: impl FnMut(&mut S, &mut ScreenContext<'_>) -> LocalCommandProjection,
+) -> Result<LocalCommandSettlement, LocalCommandSettleError>
+```
+
+This is an ergonomic adapter over the existing settle operation, not a second drain or execution owner. For each delivered Command(C), call reduce(state, command) once, then project(state, cx). For ProjectOnly, call project alone. An empty, ineligible or already-forwarded checkpoint does not gain an extra reducer or projection call. Preserve the underlying receiver/window budgets, frozen prefixes, original owner checks, refusal/input disposition and consumed report unchanged.
+
+The explicit state reference is call-scoped and need not be static or implement any framework trait, Clone, Debug or Default. Application state, command meaning and required projection remain application-owned. Domain refusal is represented by that application's state; Complete certifies required projection only. project may update application-owned projection bookkeeping; it does not gain any widget/editor authority absent from the supplied lawful context.
+
+The full settlement Result and report are returned unchanged. The caller still observes failure, suspension and retirement under its declared policy; the adapter cannot discard receipts, invent success, replay a reduced command, retry autonomously or certify rendering.
 
 ### 9.2 DEC-425F-SCOPE - Actual owner and fresh receiving scope
 

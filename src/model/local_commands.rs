@@ -858,6 +858,40 @@ impl<C: 'static> LocalCommands<C> {
             report: self.take_report(),
         })
     }
+
+    /// Settle with separate application-state reduction and required projection callbacks.
+    ///
+    /// Delegates directly to [`Self::settle`]. Each delivered command calls `reduce`
+    /// once, then `project`; a projection-only retry calls `project` alone. Empty,
+    /// ineligible or already-forwarded checkpoints gain no extra callback. The
+    /// original owner, frozen-prefix, budget and refusal rules remain unchanged.
+    ///
+    /// `state` is borrowed only for this call and requires no `'static`, framework
+    /// trait, `Clone`, `Debug` or `Default` bound. Command meaning, domain refusal
+    /// and projection bookkeeping remain application-owned. A completed projection
+    /// certifies the required current view, not domain success or presentation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the full settlement result and consumed receipt unchanged from
+    /// [`Self::settle`], including its admission errors and blocked/retired states.
+    /// The caller must observe failures; this adapter neither replays a reduced
+    /// command nor schedules a projection retry.
+    pub fn settle_with<S>(
+        &mut self,
+        cx: &mut ScreenContext<'_>,
+        state: &mut S,
+        mut reduce: impl FnMut(&mut S, C),
+        mut project: impl FnMut(&mut S, &mut ScreenContext<'_>) -> LocalCommandProjection,
+    ) -> Result<LocalCommandSettlement, LocalCommandSettleError> {
+        self.settle(cx, |work, cx| {
+            if let LocalCommandWork::Command(command) = work {
+                reduce(state, command);
+            }
+
+            project(state, cx)
+        })
+    }
 }
 
 /// Weak UI-local emission capability for one original receiving scope only.

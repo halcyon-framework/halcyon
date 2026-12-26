@@ -13,6 +13,12 @@ use crate::{
 #[path = "../../../examples/local_commands.rs"]
 mod ordinary;
 
+#[path = "../../../examples/hello_world.rs"]
+mod hello;
+
+#[path = "../../../examples/command_order.rs"]
+mod ordered;
+
 #[derive(Default)]
 struct Observed {
     counts:    [u64; 2],
@@ -50,7 +56,7 @@ impl Screen for PublicScreen {
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         self.ordinary.flush_pending_actions(cx);
         let mut observed = self.observed.borrow_mut();
-        observed.counts = self.ordinary.counters.each_ref().map(|counter| counter.count);
+        observed.counts = self.ordinary.counters.each_ref().map(|counter| counter.state.count);
         observed.draft.clone_from(&self.ordinary.editor.draft);
         observed.submitted.clone_from(&self.ordinary.editor.submitted);
     }
@@ -294,6 +300,77 @@ fn editor_clear_projects_before_later_same_batch_input_without_an_extra_update()
     f.click(&buttons[4]);
     f.frame();
     assert_eq!(f.observed.borrow().submitted, "x");
+}
+
+#[test]
+fn hello_world_routes_real_clicks_retains_output_and_shows_checked_overflow() {
+    let mut f = Fixture::with_screen(Box::new(hello::tests::screen(0)), Rc::default());
+    let children = f.tree.children(f.app.base_screen_node.unwrap());
+    assert_eq!(children.len(), 3);
+    let button = f.tree.widget_handle::<Button>(children[1]).unwrap();
+    let output = f.tree.widget_handle::<Label>(children[2]).unwrap();
+    let original = f.tree.resolve_widget(&output).unwrap();
+
+    for _ in 0..3 {
+        f.click(&button);
+    }
+    f.frame();
+
+    assert_eq!(f.tree.read_widget(&output, |label| label.text.clone()).unwrap(), "Clicks: 3");
+    assert_eq!(f.tree.resolve_widget(&output).unwrap(), original);
+    assert!(!f.app.has_pending_local_commands());
+
+    f.frame();
+    assert_eq!(f.tree.read_widget(&output, |label| label.text.clone()).unwrap(), "Clicks: 3");
+
+    let mut overflow = Fixture::with_screen(Box::new(hello::tests::screen(u64::MAX)), Rc::default());
+    let children = overflow.tree.children(overflow.app.base_screen_node.unwrap());
+    let button = overflow.tree.widget_handle::<Button>(children[1]).unwrap();
+    let output = overflow.tree.widget_handle::<Label>(children[2]).unwrap();
+
+    overflow.click(&button);
+    overflow.click(&button);
+    overflow.frame();
+    assert_eq!(overflow.tree.read_widget(&output, |label| label.text.clone()).unwrap(), format!("Clicks: {} — Count limit reached", u64::MAX));
+    assert!(!overflow.app.has_pending_local_commands());
+}
+
+#[test]
+fn command_order_routes_noncommuting_sequences_and_reset_clears_domain_failure() {
+    let mut f = Fixture::with_screen(Box::new(ordered::tests::screen(0)), Rc::default());
+    let children = f.tree.children(f.app.base_screen_node.unwrap());
+    assert_eq!(children.len(), 4);
+    let buttons: Vec<_> = children[..3].iter().map(|&node| f.tree.widget_handle::<Button>(node).unwrap()).collect();
+    let output = f.tree.widget_handle::<Label>(children[3]).unwrap();
+    let original = f.tree.resolve_widget(&output).unwrap();
+
+    for index in [2, 0, 1] {
+        f.click(&buttons[index]);
+    }
+    f.frame();
+    assert_eq!(f.tree.read_widget(&output, |label| label.text.clone()).unwrap(), "Count: 2");
+
+    for index in [2, 1, 0] {
+        f.click(&buttons[index]);
+    }
+    f.frame();
+    assert_eq!(f.tree.read_widget(&output, |label| label.text.clone()).unwrap(), "Count: 1");
+    assert_eq!(f.tree.resolve_widget(&output).unwrap(), original);
+    assert!(!f.app.has_pending_local_commands());
+
+    let mut overflow = Fixture::with_screen(Box::new(ordered::tests::screen(u64::MAX)), Rc::default());
+    let children = overflow.tree.children(overflow.app.base_screen_node.unwrap());
+    let double = overflow.tree.widget_handle::<Button>(children[1]).unwrap();
+    let reset = overflow.tree.widget_handle::<Button>(children[2]).unwrap();
+    let output = overflow.tree.widget_handle::<Label>(children[3]).unwrap();
+
+    overflow.click(&double);
+    overflow.frame();
+    assert_eq!(overflow.tree.read_widget(&output, |label| label.text.clone()).unwrap(), format!("Count: {} — Count limit reached", u64::MAX));
+
+    overflow.click(&reset);
+    overflow.frame();
+    assert_eq!(overflow.tree.read_widget(&output, |label| label.text.clone()).unwrap(), "Count: 0");
 }
 
 struct CommandScreen<C: 'static> {
@@ -1633,6 +1710,165 @@ fn projection_only_recovery_never_replays_commands_or_periodically_retries_a_blo
     assert!(!f.app.has_pending_local_commands());
     f.checkpoint();
     assert_eq!(projected.get(), 2, "the consumed recovery epoch is not another retry");
+}
+
+#[test]
+fn settle_with_keeps_call_scoped_state_fifo_receipts_guards_and_projection_only_retry() {
+    struct CallState<'a> {
+        order:       &'a mut Vec<u8>,
+        projections: &'a mut usize,
+        ready:       bool,
+    }
+
+    impl CallState<'_> {
+        fn reduce(&mut self, command: u8) {
+            self.order.push(command);
+        }
+
+        fn project(&mut self, _: &mut ScreenContext<'_>) -> LocalCommandProjection {
+            *self.projections += 1;
+
+            if self.ready { LocalCommandProjection::Complete } else { LocalCommandProjection::Refused }
+        }
+    }
+
+    #[derive(Default)]
+    struct Observations {
+        order:       Vec<u8>,
+        projections: usize,
+        settlements: Vec<LocalCommandSettlement>,
+        error:       Option<LocalCommandSettleError>,
+    }
+
+    struct AdapterScreen {
+        commands:    LocalCommands<u8>,
+        order:       Vec<u8>,
+        projections: usize,
+        emitter:     Rc<RefCell<Option<LocalCommandEmitter<u8>>>>,
+        observed:    Rc<RefCell<Observations>>,
+        ready:       Rc<Cell<bool>>,
+        bind:        bool,
+    }
+
+    impl Screen for AdapterScreen {
+        fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+            if self.bind {
+                *self.emitter.borrow_mut() = Some(cx.bind_local_commands(&mut self.commands).unwrap());
+            }
+
+            cx.mount(crate::core::composition::widget(Label::new("State adapter owner"))).unwrap();
+        }
+
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            // This state has borrowed fields and implements no framework or derived traits.
+            let mut state = CallState {
+                order:       &mut self.order,
+                projections: &mut self.projections,
+                ready:       self.ready.get(),
+            };
+            let first = self.commands.settle_with(cx, &mut state, CallState::reduce, CallState::project);
+            let before_second = (state.order.len(), *state.projections);
+            let second = self.commands.settle_with(cx, &mut state, CallState::reduce, CallState::project);
+            assert_eq!((state.order.len(), *state.projections), before_second, "forwarding twice adds no callback");
+            assert_eq!(first.err(), second.err());
+
+            if let Ok(second) = second {
+                assert_eq!(second.delivered, 0);
+                assert!(second.report.is_empty());
+            }
+
+            let mut observed = self.observed.borrow_mut();
+            observed.order.clone_from(&self.order);
+            observed.projections = self.projections;
+            observed.error = first.err();
+
+            if let Ok(settlement) = first {
+                observed.settlements.push(settlement);
+            }
+        }
+
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+    }
+
+    let unbound = Rc::new(RefCell::new(Observations::default()));
+    let mut f = Fixture::with_screen(
+        Box::new(AdapterScreen {
+            commands:    LocalCommands::new(),
+            order:       Vec::new(),
+            projections: 0,
+            emitter:     Rc::default(),
+            observed:    unbound.clone(),
+            ready:       Rc::new(Cell::new(true)),
+            bind:        false,
+        }),
+        Rc::default(),
+    );
+    f.checkpoint();
+    assert_eq!(unbound.borrow().error, Some(LocalCommandSettleError::NoSettlementOwner));
+    assert!(unbound.borrow().order.is_empty());
+    assert_eq!(unbound.borrow().projections, 0);
+
+    let observed = Rc::new(RefCell::new(Observations::default()));
+    let emitter = Rc::new(RefCell::new(None));
+    let ready = Rc::new(Cell::new(false));
+    let mut f = Fixture::with_screen(
+        Box::new(AdapterScreen {
+            commands:    LocalCommands::new(),
+            order:       Vec::new(),
+            projections: 0,
+            emitter:     emitter.clone(),
+            observed:    observed.clone(),
+            ready:       ready.clone(),
+            bind:        true,
+        }),
+        Rc::default(),
+    );
+    f.checkpoint();
+    assert_eq!(observed.borrow().projections, 0, "an empty checkpoint adds no projection");
+
+    let emit = emitter.borrow().as_ref().unwrap().clone();
+    emit.try_emit(1).unwrap();
+    emit.try_emit(2).unwrap();
+    f.checkpoint();
+
+    {
+        let observed = observed.borrow();
+        assert_eq!(observed.order, [1]);
+        assert_eq!(observed.projections, 1);
+        let receipt = observed.settlements.last().unwrap();
+        assert_eq!(receipt.delivered, 1);
+        assert_eq!(receipt.report.accepted(), LocalCommandCount::Exact(2));
+        assert_eq!(receipt.report.delivered(), LocalCommandCount::Exact(1));
+        assert_eq!(receipt.state, LocalCommandSettlementState::ProjectionRefused);
+    }
+
+    assert_eq!(emit.try_emit(3).err().unwrap().reason, LocalCommandRefusal::CheckpointBlocked);
+    f.checkpoint();
+    assert_eq!(observed.borrow().projections, 1, "an idle checkpoint does not retry");
+    assert_eq!(
+        observed
+            .borrow()
+            .settlements
+            .last()
+            .unwrap()
+            .report
+            .refused(LocalCommandRefusal::CheckpointBlocked),
+        LocalCommandCount::Exact(1),
+    );
+
+    ready.set(true);
+    f.click_point(Point::new(5.0, 5.0));
+    f.frame();
+    assert_eq!(observed.borrow().order, [1, 2], "ProjectOnly never reduces the first command again");
+    assert_eq!(observed.borrow().projections, 3, "one retry plus the previously undelivered command");
+    assert!(!f.app.has_pending_local_commands());
+
+    f.checkpoint();
+    let observed = observed.borrow();
+    assert_eq!(observed.projections, 3, "an empty checkpoint must not project");
+    assert!(observed.settlements.last().unwrap().report.is_empty(), "the previous report was consumed");
 }
 
 #[test]

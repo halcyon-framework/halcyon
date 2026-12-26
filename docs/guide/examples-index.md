@@ -11,7 +11,31 @@ governing-specs:
 
 # Examples Index
 
-## Current beginner entry points (2026-11-25)
+## Current source: command settlement (2026-12-26)
+
+This progression describes the 0.292.0-beta checkout candidate based on
+`c336447e305656531bd3a5cd0d537ba1a3960822` plus the settlement/examples change. It does
+not update historical target totals or claim registry publication.
+
+| Example | Next step |
+| --- | --- |
+| [hello_world](../../examples/hello_world.rs) | Explicit counter state, a weak emitter and separate reduction/projection |
+| [command_order](../../examples/command_order.rs) | Add1, Double and Reset preserve observable per-scope order |
+| [local_commands](../../examples/local_commands.rs) | Independent counters and the editor's values-before-command/full retry protocol |
+
+~~~sh
+cargo run --locked --example hello_world
+cargo run --locked --example command_order
+cargo run --locked --example local_commands
+~~~
+
+Start with [the first application](getting-started.md#current-source-your-first-native-application)
+and continue through [the progressive local-command recipe](local-commands.md).
+All three targets passed a locked compile check on 2026-12-26. The application
+tests checked the retained counts and the editor's Clear and Submit behavior.
+Earlier examples below retain their own source and build dates.
+
+## Beginner entry points at 2026-11-25
 
 The Halcyon `0.270.3-beta` source tree exposes **109 Cargo examples**. The 2026-11-24 inventory recorded 119 targets before ten older examples were retired. The three introductory examples below were added after the July 2026 inventory. Their source paths and Cargo target discovery were checked, and all three linked in the focused native build.
 
@@ -29,11 +53,10 @@ cargo run --locked -p halcyon-rs --example listview_basic
 cargo run --locked -p halcyon-rs --example treeview_basic
 ```
 
-The current-source `hello_world` counter uses the unreleased HAL-407 typed
-widget access API. See [the complete update flow](data-and-update-patterns.md#current-source-update-a-mounted-widget)
-for handle ownership, pending activation settlement and retained invalidation.
-This source change does not repin the historical inventories below or claim
-that the API exists in the published `0.274.0-beta` crate.
+For the current 0.292 checkout counter, use the [command-settlement progression](#current-source-command-settlement-2026-12-26)
+above. The [typed update guide](data-and-update-patterns.md#current-source-update-a-mounted-widget)
+retains its own dated source scope. This does not repin the historical inventories
+below or claim that the API exists in the published `0.274.0-beta` crate.
 
 See [Showcase](../../examples/showcase/README.md) for tab navigation and modal overlays.
 
