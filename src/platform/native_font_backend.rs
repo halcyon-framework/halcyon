@@ -1,57 +1,62 @@
-//! SPEC-HAL-047 + SPEC-HAL-065 + SPEC-HAL-066: Native text backend trait and shared types.
+//! CPU font metrics and glyph rasterization for native backends.
 //!
-//! Platform-agnostic interface used by the renderer and platform-specific
-//! implementations (DirectWrite, CoreText, FreeType).
+//! `TextShaper` selects and positions glyphs. [`NativeFontBackend`] provides
+//! metrics for layout and rasterizes each requested glyph from the same face.
 //!
-//! Per SPEC-HAL-065, backends perform RASTERIZATION ONLY.
-//! All text shaping is handled by TextShaper (rustybuzz).
-//!
-//! Per SPEC-HAL-066, all backends produce normalized GlyphBitmap output
-//! with explicit format tagging for grayscale or subpixel rendering.
+//! During Compile, the renderer requests and checks each [`GlyphBitmap`],
+//! manages atlas admission and GPU uploads, and determines whether the
+//! surface's text is complete.
 
 use crate::{
     core::text_engine::TextMetrics,
     renderer::glyph_atlas::{GlyphKey, GlyphMetrics},
 };
 
-/// Glyph bitmap format for atlas storage.
-///
-/// Per SPEC-HAL-066, all rasterizers output one of these formats.
-/// Grayscale is the current default; SubpixelRGB is reserved for SPEC-HAL-064.
+/// Coverage format requested by a [`GlyphKey`] and returned in a [`GlyphBitmap`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum GlyphFormat {
-    /// Single-channel grayscale coverage (R8).
-    /// `data.len() == width * height`
+    /// Single-channel grayscale coverage (R8), the current default.
+    /// Each pixel occupies one byte.
     #[default]
     Grayscale,
-    /// RGB subpixel coverage (RGBA8 or RGB8).
-    /// Reserved for SPEC-HAL-064 macOS/Windows subpixel rendering.
-    /// `data.len() == width * height * 4` (RGBA) or `width * height * 3` (RGB)
+
+    /// Per-channel LCD coverage packed into four bytes per pixel: red, green,
+    /// blue and an unused fourth byte. The atlas consumes the RGB channels.
+    /// The rasterizer and text pipeline must support the requested format.
     SubpixelRgb,
 }
 
-/// Rasterized glyph bitmap produced by a native backend.
+/// An owned CPU bitmap for one raster request.
 ///
-/// Per SPEC-HAL-066, this is the unified output format for all platforms.
-/// Pixels are tightly packed according to the format field.
+/// The backend supplies matching fields. Constructing this value performs
+/// no validation. Cloning it copies the pixel buffer.
 #[derive(Debug, Clone)]
 pub struct GlyphBitmap {
-    pub key:     GlyphKey,
+    /// The original request key, including face, glyph, size, scale, format
+    /// and horizontal subpixel bin.
+    pub key: GlyphKey,
+
+    /// Bitmap width and height in pixels, bearings and horizontal advance.
     pub metrics: GlyphMetrics,
-    pub pixels:  Vec<u8>,
-    /// Pixel format (grayscale R8 or subpixel RGB).
-    pub format:  GlyphFormat,
+
+    /// Tightly packed coverage bytes: one byte per bitmap pixel for
+    /// [`GlyphFormat::Grayscale`] and four for [`GlyphFormat::SubpixelRgb`].
+    pub pixels: Vec<u8>,
+
+    /// Coverage format of `pixels`. It must match `key.format`.
+    pub format: GlyphFormat,
 }
 
-/// Platform-agnostic interface for font metrics and glyph rasterization.
+/// Provides layout metrics and rasterizes already shaped glyphs on the CPU.
 ///
-/// Per SPEC-HAL-065, backends no longer perform text shaping.
-/// All shaping is done by TextShaper (rustybuzz) before calling rasterize_glyph.
-///
-/// - `font_size` is in logical pixels.
-/// - `scale` converts logical → physical (OS scale factor).
+/// Implementations must use the same font bytes and face identity as the
+/// shaper so that each glyph ID refers to the same glyph in both operations.
 pub trait NativeFontBackend {
-    /// Bootstrap a backend-owned face from manager-admitted immutable bytes.
+    /// Tries to create a backend for a face from the font manager's admitted
+    /// immutable bytes and matching font ID during bootstrap.
+    ///
+    /// This constructor is available to `Sized` implementations. The default
+    /// returns `None` without creating a resource.
     fn from_font_data(_data: std::sync::Arc<Vec<u8>>, _font_id: u64) -> Option<Self>
     where
         Self: Sized,
@@ -59,14 +64,20 @@ pub trait NativeFontBackend {
         None
     }
 
-    /// Return font metrics for the given size.
+    /// Returns layout metrics in logical pixels. `font_size` is also in logical
+    /// pixels, and `scale` maps logical pixels to physical pixels.
     fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics;
 
-    /// Rasterize a single glyph into an R8 bitmap.
+    /// Rasterizes the shaped glyph at the supplied scale and returns an owned
+    /// bitmap for renderer validation, or `None` if rasterization is unavailable.
+    /// A valid bitmap must match the requested key and format.
     ///
-    /// The glyph_id in the GlyphKey comes from TextShaper output.
-    /// Implementations must use the same font that was used for shaping.
-    /// A valid no-ink glyph has zero width/height and empty pixels (SPEC-HAL-360).
-    /// `None` reports unavailability, never successful no-ink realization.
+    /// For a nonzero glyph ID with no ink, return `Some` with both bitmap
+    /// dimensions zero and an empty pixel buffer (HAL360). A positive-sized
+    /// bitmap filled with zeros does not establish a no-ink result. The
+    /// renderer handles glyph ID zero separately as a missing glyph.
+    ///
+    /// Returning `Some` alone does not establish atlas admission, complete
+    /// text realization, submission or presentation.
     fn rasterize_glyph(&mut self, key: &GlyphKey, scale: f32) -> Option<GlyphBitmap>;
 }
