@@ -5200,17 +5200,14 @@ impl WidgetTree {
         Some(RectF::new(abs_x, abs_y, node.rect.width, node.rect.height))
     }
 
-    // ========================================================================
-    // SPEC-HAL-131C: Input Projection for Virtualization
-    // ========================================================================
-
-    /// SPEC-HAL-131C: Clear all input projections (called at start of frame).
+    /// Removes all input projections stored in the tree.
     ///
-    /// INV-INPUT-PROJECTION-2: Projections are rebuilt each frame during layout.
+    /// The post-layout population path uses this when rebuilding the full set.
     pub fn clear_input_projections(&mut self) {
         self.input_projections.clear();
     }
 
+    // A partial rebuild drops projections keyed at or below these roots.
     pub(crate) fn clear_input_projections_in_roots(&mut self, roots: &[NodeId]) {
         let removed: Vec<_> = self
             .input_projections
@@ -5223,16 +5220,16 @@ impl WidgetTree {
         }
     }
 
-    /// SPEC-HAL-131C: Register or update an input projection for a container.
+    /// Stores the snapshot under the container's `NodeId`, replacing any
+    /// snapshot already stored for that key.
     ///
-    /// INV-PROJECTION-SNAPSHOT-1: Called during layout_tree() only.
+    /// The value's optional [`InputProjection::container_id`] is a widget ID.
+    /// Layout prepares the snapshot for read-only input queries.
     pub fn set_input_projection(&mut self, container_id: NodeId, projection: InputProjection) {
         self.input_projections.insert(container_id, projection);
     }
 
-    /// SPEC-HAL-131C: Get input projection for a container (immutable).
-    ///
-    /// INV-INPUT-PROJECTION-1: Input queries projection snapshot, never realized tree.
+    /// Borrows the snapshot installed under the container's `NodeId`, if present.
     pub fn get_input_projection(&self, container_id: NodeId) -> Option<&InputProjection> {
         self.input_projections.get(&container_id)
     }

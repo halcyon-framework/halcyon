@@ -1582,22 +1582,34 @@ impl Default for CaptureMode {
     }
 }
 
-// ============================================================================
-// SPEC-HAL-009: Hit-Testing
-// ============================================================================
-
-/// Hit test result
+/// A widget hit returned by [`WidgetTree::hit_test`].
+///
+/// The result records the hit owner's tree identity and local coordinates.
+/// For logical items, [`WidgetTree::hit_test_projected`] reads installed
+/// snapshots and can find an item without a realized widget.
 #[derive(Debug, Clone)]
 pub struct HitTestResult {
-    pub widget_id:       TreeWidgetId,
-    pub local_pos:       (f32, f32),
-    pub absolute_bounds: (f32, f32, f32, f32), // (x, y, width, height)
+    /// The hit owner's widget ID in the tree.
+    pub widget_id: TreeWidgetId,
+
+    /// The hit point in the owner's local coordinates.
+    ///
+    /// Regular hits add inherited scroll to the host point before
+    /// subtracting the stored paint origin. Overlay hits subtract the
+    /// current overlay owner's origin directly. That local point can lie
+    /// outside the owner rectangle.
+    pub local_pos: (f32, f32),
+
+    /// The owner rectangle as `(x, y, width, height)`.
+    ///
+    /// A regular hit reports the stored paint rectangle. An overlay hit
+    /// reports the current overlay owner's rectangle. The tree evaluates
+    /// clipping and interactive regions separately.
+    pub absolute_bounds: (f32, f32, f32, f32),
 }
 
-/// Internal provenance for a routed pointer hit.
-///
-/// Overlay provenance is kept separate from `PointerEvent`: it is resolved by
-/// the engine hit-test authority, not supplied by the platform input source.
+// Hit testing records whether the hit came from regular or overlay routing.
+// The platform's pointer event carries the input point separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PointerRouteOrigin {
     Regular,
