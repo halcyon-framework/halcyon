@@ -17,16 +17,19 @@ Already have a question? [Look it up in the FAQ](faq.md#questions-that-come-up-w
 
 ## Learn by building
 
-Use the native `0.294.0-beta` source checkout at
-`4955837d47253a2ebac715e2bb4bb9e92e5e5546` with default features for the
-path from **First window** through **Concurrent work**. Run the repository
-examples from the checkout root. Build the copied counter and the review in
-the separate `halcyon-counter` project inside the checkout.
+Use the native `0.295.0-beta` source checkout with default features. Run the
+repository examples from the checkout root. Build the copied counter and the
+review in the separate `halcyon-counter` project inside the checkout.
+
+The three local-command examples and their routed readout and required-editor
+checks passed on 2026-12-27. The earlier **First window** through **Concurrent
+work** qualification used `0.294.0-beta` at
+`4955837d47253a2ebac715e2bb4bb9e92e5e5546`.
 
 | Level | Try this | Check your understanding |
 | --- | --- | --- |
 | First window | [Build the counter](getting-started.md#current-source-your-first-native-application) and [change its increment](getting-started.md#make-one-change-then-continue) | How can you check the new increment and overflow without opening a window? |
-| Interaction | [Follow a click into a label](data-and-update-patterns.md#follow-one-write) and [order commands and settle an edit](local-commands.md) | Why can the same label write happen twice while a click counts once? |
+| Interaction | [Follow a click into a label](data-and-update-patterns.md#follow-one-write) and [order commands and settle an edit](local-commands.md) | Why can a count write wait while a failed Clear must fence dependent input? |
 | Forms | [Validate a title](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field) | Which title does Save check if another letter follows in the same batch? |
 | Application structure | [Add a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps) | Which controls stay mounted when you change pages? |
 | Editable review | [Review and reserve a shipment](application-structure.md#review-and-reserve-a-shipment) | Which action asks for a new reservation? |
@@ -207,14 +210,14 @@ reverification before supporting current implementation claims.
 
 ## Document Registry
 
-Use the revision in [Learn by building](#learn-by-building) for the
+Use the source checkout in [Learn by building](#learn-by-building) for the
 first exercises. The [question paths](#go-deeper-by-following-one-question)
 and headless test use a separate pin. The source tree has since
 advanced. The `stale` marker records that revision difference. The checks in each row apply to its named scope.
 
 | Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
-| [local-commands.md](local-commands.md) | first-class | `0.293.0-beta` checked projection recipe. Earlier `0.292.0-beta` compile and routed evidence retained | `ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721` (checked projection), `b6945ecbf40837cd08723d8a7588f087657851c2` (failure cases), `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-27 (checked projection and failure cases), 2026-12-26 | SPEC-HAL-407/409/410/425F | Command order, receipts, checked writes and projection-only recovery |
+| [local-commands.md](local-commands.md) | first-class | `0.295.0-beta` examples and routed independent readout and required editor. Earlier checked projection and compile evidence retained | `0.295.0-beta` source checkout, `ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721` (0.293 checked projection), `b6945ecbf40837cd08723d8a7588f087657851c2` (failure cases), `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-27 (readout and prior projection cases), 2026-12-26 | SPEC-HAL-407/409/410/425F | Command order, receipts, checked writes and projection-only recovery |
 | [document-workspace.md](document-workspace.md) | first-class | `stale` · Native example compiled, workspace and replacement tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-407/408/409/410/420 | Edit a record, switch its view and close or reopen its document |
 | [background-jobs.md](background-jobs.md) | first-class | `0.293.0-beta` input-repair exercise. Earlier `0.292.0-beta` native compile, model and worker evidence retained | `4ce67389b61b3cf04b0a1d1ab8ee04b458117c5f` (input repair), `29388647dd6dc9e5bbea177c94b09425194b16c4` (earlier example) | 2026-12-27 (input repair), 2026-12-26 (earlier example) | SPEC-HAL-407/409/410/411 | Check late results, release capacity and wake the UI |
 | [shared-depth-viewport.md](shared-depth-viewport.md) | first-class | `stale` · Native example compiled, headless GPU and association tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-266A/295A/357 | Move an embedded plane and query the committed target |

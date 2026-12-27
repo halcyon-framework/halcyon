@@ -18,7 +18,7 @@ the view could not accept an update. What should the next attempt do?
 It should write **8**. Adding one again would invent a click.
 
 This guide shows where to put those two operations. Use the
-[native checkout for Learn by building](index.md#learn-by-building).
+[`0.295.0-beta` native source checkout](index.md#learn-by-building).
 All three examples include their complete imports and application entry point.
 
 Run these three programs from the checkout root in order.
@@ -56,7 +56,7 @@ the widget tree or a live screen context. Admission leaves the actual increment
 to the screen.
 
 In `flush_pending_actions`, Hello World first checks that the status Label has
-mounted. Then it passes explicit state and two operations to `settle_with`.
+mounted. Then it passes explicit state and two operations to `settle_readout_with`.
 
 ~~~rust
 let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
@@ -68,7 +68,7 @@ let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
 };
 
 // Recovery projects the current counter without incrementing it again.
-let result = self.commands.settle_with(cx, &mut self.counter, Counter::increment, project);
+let result = self.commands.settle_readout_with(cx, &mut self.counter, Counter::increment, project);
 ~~~
 
 For each delivered command, `Counter::increment` uses checked addition.
@@ -82,10 +82,11 @@ tree. Both a changed write and an equal write return `Complete`. A failed
 write delivers the original error to the callback and returns `Refused`.
 With no tree it returns `Refused` and skips both callbacks.
 
-The two callbacks solve a practical problem. If the count changes but the
-Label cannot yet be updated, a later retry must show that same count without
-adding one again. On recovery the receiver calls only `project`. An empty
-checkpoint calls neither operation.
+The count Label only reports state. If its write fails, the receiver still
+accepts new commands. The next successful projection writes the latest count.
+On an eligible recovery the receiver calls only `project` before delivering
+further commands. Without queued work or a recovery opportunity, neither
+callback runs.
 
 The screen checks `result` for new receipt failures and access errors. It uses
 the same checked projection for a new failure message when the view is
@@ -94,15 +95,15 @@ retained work and the original Label stays mounted.
 
 ### Read the result at three levels
 
-**Reduction** applies a command to your state. **Projection** writes the
-required values from that state into the current widgets. **Settlement**
+**Reduction** applies a command to your state. **Projection** writes values
+from that state into the current widgets. **Settlement**
 is the receiver's work for this opportunity to process commands. Halcyon
 can offer another opportunity before a later input in the same frame.
 
 | Question | Where to look | Example answer |
 | --- | --- | --- |
 | Did the application accept the operation? | Your state after `Counter::increment` | The count was already at `u64::MAX`. The counter recorded an error. |
-| Is the required view state current? | `LocalCommandProjection` from the screen's `project` | The label has the limit message, so projection is `Complete`. |
+| Is the view state current? | `LocalCommandProjection` from the screen's `project` | The label has the limit message, so projection is `Complete`. |
 | What work remains for this receiver? | `LocalCommandSettlement.state` on `Ok` | With an empty queue and that message in place, settlement is also `Complete`. |
 
 A delivery count of one means one transfer to application code. It says
@@ -113,10 +114,10 @@ settle the scope. There is no settlement to unpack in that branch.
 
 ### What if application work fails?
 
-The reducer in `settle_with` returns `()`. If a business rule refuses a
+The reducer in `settle_readout_with` returns `()`. If a business rule refuses a
 change, leave state in a form the view can display and return normally.
 Halcyon then calls the projector. A panic that unwinds out of the reducer
-skips that call and the ordinary return from `settle_with`. Halcyon cannot
+skips the projection and the ordinary settlement return. Halcyon cannot
 undo a partial model update or a request already sent to a server.
 
 For example, a Save command can hand an operation to your application and
@@ -128,7 +129,7 @@ the projector because recovery can invoke it again. See
 ## 2. Try Add1, Double and Reset in different orders
 
 The [command_order source](../../examples/command_order.rs) uses an explicit
-`Copy` enum and the same `settle_with` pattern. Start each sequence with Reset.
+`Copy` enum and the same `settle_readout_with` pattern. Start each sequence with Reset.
 
 | Sequence | Current count |
 | --- | --- |
@@ -156,13 +157,13 @@ The state holds the count and any failure message. Both callbacks use that
 same state during settlement.
 
 ~~~rust
-let result = self.commands.settle_with(cx, &mut self.state, CounterState::reduce, project);
+let result = self.commands.settle_readout_with(cx, &mut self.state, CounterState::reduce, project);
 ~~~
 
 `CounterState::reduce` increments the count or resets both fields.
 `CounterState::text` derives that counter's caption. Each view's `project`
 closure uses the same checked write pattern as Hello World with its own
-handle and title. `settle_with` borrows the state only for this call and
+handle and title. `settle_readout_with` borrows the state only for this call and
 requires no framework trait, `'static`, `Clone`, `Debug` or `Default` bound.
 
 ## 4. Editor values and the full projection-only protocol
@@ -198,7 +199,7 @@ Try this in the lower editor. Begin with an empty draft.
 | Type `x` and press Submit | `x` | `x` |
 
 `replace_field` records the unfinished TextField write. In
-[`project_editor`](../../examples/local_commands.rs#L294), a refused field
+[`project_editor`](../../examples/local_commands.rs#L288), a refused field
 write leaves that flag set. A successful write clears it before the checked
 Label write. If only the readout fails, `ProjectOnly` finishes the readout
 while keeping the field's completed effect. The flag `projected` is local to
@@ -213,11 +214,12 @@ transaction. An internal child handle does not grant that authority.
 
 | Operation | When to use it |
 | --- | --- |
-| `settle_with(cx, state, reduce, project)` | Pass explicit state and let the adapter call only the projector on recovery |
-| `settle(cx, callback)` | Inspect the complete `LocalCommandWork` protocol explicitly, as Editor does |
+| `settle_readout_with(cx, state, reduce, project)` | Report independent output, such as a count that does not guide input |
+| `settle_with(cx, state, reduce, project)` | Project a decision or editor state that later input depends on |
+| `settle(cx, callback)` | Handle `Command` and `ProjectOnly` explicitly under the required policy, as Editor does |
 
-Both forms use the same receiver and settlement loop. They return the same
-result and report and preserve the same ownership checks and budgets.
+All three methods use the same receiver, ownership checks and delivery budget.
+Choose one policy per receiving scope. A Label can also show a required decision.
 
 ## What if the reducer cannot finish?
 
@@ -242,7 +244,7 @@ It returns `()`. It has no separate success channel.
 | --- | --- |
 | Did the request enter this receiver? | The emission outcome. A queued command may still be waiting. |
 | Did the application accept the operation? | Your state or application result. The counter keeps its checked overflow in `failure`. |
-| Does the required widget state agree with that decision? | Your `LocalCommandProjection`. `Complete` includes a successful equal-value write. |
+| Does the widget state agree with that decision? | Your `LocalCommandProjection`. `Complete` includes a successful equal-value write. |
 | How far did this attempt get? | `Result<LocalCommandSettlement, LocalCommandSettleError>`. On `Ok` inspect `delivered`, `state` and `report`. |
 | Has the person seen the result? | None of these answers that. Layout, rendering and presentation are separate work. |
 
@@ -250,14 +252,14 @@ It returns `()`. It has no separate success channel.
 
 Assume one eligible command, no other work or delivery failures, and a
 live scope. Start at the maximum count. The first row describes one click in the
-[overflow case](../../src/tests/app/local_commands_tests.rs#L363).
+[overflow case](../../src/tests/app/local_commands_tests.rs#L376).
 The remaining rows describe what changing the callbacks would mean.
 
 | What the application does | Next call | What the caller can observe |
 | --- | --- | --- |
 | Keeps the count, records the limit and returns normally | Project the limit message | A successful write permits `Ok` with one delivery and state `Complete`. |
 | Returns early after changing only part of its state | Project that state | Same protocol. Halcyon cannot infer that the application left a field inconsistent. |
-| Updates state, then cannot write a required label | Projector returns `Refused` | One delivery and state `ProjectionRefused`. Recovery finishes the outstanding writes. |
+| Updates state, then cannot write the independent count | Projector returns `Refused` | One delivery and state `ProjectionRefused`. Later input still routes and recovery writes the latest count. |
 | Panics inside reduction | Control leaves the call | No normal projection or settlement result from this call. With panic abort the process terminates. |
 
 Follow the path that visits the projector twice for one delivered
@@ -270,12 +272,12 @@ flowchart TD
     B -->|"Normal return"| C["Write current view state"]
     B -->|"Panic"| D["No settlement returned"]
     C -->|"Complete"| E["Finish this command"]
-    C -->|"Refused"| F["Blocked projection"]
+    C -->|"Refused"| F["Outstanding projection"]
     F -.->|"ProjectOnly"| C
 ~~~
 
-The [delivery loop and adapter](../../src/model/local_commands.rs#L865-L938)
-remove the command and charge delivery **before** calling your code.
+The [delivery loop](../../src/model/local_commands.rs#L822-L875)
+removes the command and charges delivery **before** calling your code.
 There is no transaction around it. Returning a domain error from a helper
 is useful only if the reducer handles it. An unwind supplies no rollback
 or automatic replay guarantee. Treat a panic as a program failure.
@@ -293,12 +295,12 @@ Use these checks to separate counter behavior from receiver recovery.
 ~~~sh
 cargo test --locked --example hello_world
 cargo test --locked --lib hello_world_routes_real_clicks_retains_output_and_shows_checked_overflow
+cargo test --locked --lib independent_counter_readout_refusal_keeps_routed_input_and_recovers_the_latest_count
 cargo test --locked --lib settle_with_keeps_call_scoped_state_fifo_receipts_guards_and_projection_only_retry
 ~~~
 
-The example checks plain Rust state. The routed test checks the actual
-label. The final test makes recovery observable without relying on a
-window or a second physical click.
+The example checks plain Rust state. The routed tests check the installed
+labels and input delivery. The final test checks required recovery and receipts.
 
 ## Failure, retry and bounded work
 
@@ -307,20 +309,23 @@ covers refused emissions, notification failures and missed forwarding.
 Suspension preserves the original receiver's eligibility rules. Retirement
 ends that scope. A settlement access error remains an explicit error.
 
-Return `Complete` only when the required projection is current. If the view
-cannot be updated, return `Refused`. A delivered command stays delivered.
-The affected scope blocks dependent input and refuses new emissions with
-`CheckpointBlocked`. A later eligible input, recovery or reconstruction
-checkpoint may offer `ProjectOnly`. Idle, repaint and animation alone do not
-retry the projection.
+Return `Complete` when the projection is current. A failed write returns
+`Refused` with the command still delivered. With required settlement, the
+scope cancels the affected input tail, fences dependent input and refuses new
+emissions with `CheckpointBlocked`. With independent readout settlement, the
+output stays outstanding while input and FIFO delivery continue.
+
+A genuine input, dependency recovery or reconstruction can offer
+`ProjectOnly`. A refused readout requests no frame of its own. Idle, repaint
+and animation alone do not retry either kind of projection.
 
 The framework checks the receiving window, screen entry and mount. It fixes
 the eligible set of commands at the start of the checkpoint. Default limits
 are 256 queued commands, 65,536 charged bytes per payload and 262,144 aggregate
 queued bytes. A receiver can settle up to 64 commands within the window's
 shared budget of 64 per attempt. When that budget runs out, ordinary pacing
-continues the backlog and preserves valid dependent input. A refused projection
-instead cancels the affected remainder of the current input.
+continues the backlog and preserves valid dependent input. An outstanding
+readout still reports `ProjectionRefused` while that backlog continues.
 
 Fixed `Copy` commands need no application metering. Owned resource-bearing
 payloads use `with_payload_cost` and a truthful conservative additional charge.
@@ -346,9 +351,13 @@ projects the same count.
 | Increment runs, checked write is refused | 8 | 7 | 1 | 1 | 1 | `ProjectionRefused` |
 | A later eligible retry writes 8 | 8 | 8 | 0 | 1 | 0 | `Complete` |
 
-`Pending` means queued work remains, for example after using the available
-budget. `Retired` means this receiver's original scope has ended. Rebinding
-a replacement view cannot rescue a callback from the previous one.
+If another click runs before recovery, the next successful write shows 9.
+The receiver has no saved copy of the old caption to replay.
+
+`Pending` reports queued work when there is no outstanding refusal. A live
+scope with an outstanding projection reports `ProjectionRefused` even when
+no retry was offered. `Retired` takes precedence when the original scope ends.
+Rebinding a replacement view cannot rescue a callback from the previous one.
 
 Run the application-level checks from the same checkout.
 
@@ -356,9 +365,17 @@ Run the application-level checks from the same checkout.
 cargo test --locked --lib local_commands_tests
 ~~~
 
-The [adapter test](../../src/tests/app/local_commands_tests.rs#L396) covers
+The [adapter test](../../src/tests/app/local_commands_tests.rs#L409) covers
 no tree, changed and equal writes, and the original wrong-tree error.
-The [editor recovery test](../../src/tests/app/local_commands_tests.rs#L314)
+The [counter test](../../src/tests/app/local_commands_tests.rs#L849) removes
+the first label. Both counters increment and both Escape edges reach the
+normal input path in the same batch. Escape down dismisses the focused
+button's navigation cue and Escape up reaches the Screen. A fresh click
+works while the label is absent. Recovery shows the latest value without
+another increment.
+The [required editor test](../../src/tests/app/local_commands_tests.rs#L910)
+refuses the field replacement itself and cancels the dependent input.
+The [editor recovery test](../../src/tests/app/local_commands_tests.rs#L327)
 lets the TextField replacement succeed and makes the Label write fail. After
 recovery the Label updates and the already replaced field stays mounted and
 keeps its current content. The same-batch Clear test verifies that the next
@@ -368,10 +385,15 @@ keystroke uses the cleared field.
 
 The examples use the **binding**
 [HAL-425F checked projection contract](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md#912-dec-425f-checked---report-checked-widget-projection).
-See [`LocalCommandProjection::checked`](../../src/model/local_commands.rs#L478)
-for the adapter and [`LocalCommands::settle`](../../src/model/local_commands.rs#L805)
-for the retry branch. The counter's arithmetic policy belongs to the
+See [`LocalCommandProjection::checked`](../../src/model/local_commands.rs#L484)
+for the adapter and [`settle_readout_with`](../../src/model/local_commands.rs#L928)
+for independent readouts under [HAL-425F §9.1.3](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md#913-dec-425f-readout---independent-output-2026-12-27).
+The counter's arithmetic policy belongs to the
 [example](../../examples/hello_world.rs#L20-L34).
+
+The `0.295.0-beta` source checkout was checked with default features on
+2026-12-27. The three example targets and the routed independent-readout
+and required-editor cases passed.
 
 The checked projection examples were qualified at `0.293.0-beta` in
 `ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721`.
@@ -391,5 +413,5 @@ These checks cover the source and routed application behavior. Platform input
 and physical display were outside their scope. Managed actions retain their
 existing provider, request and subject checks.
 
-Use the same pattern to [move through a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps)
+Use required settlement to [move through a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps)
 or [switch documents while an edit is pending](document-workspace.md).

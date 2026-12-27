@@ -87,7 +87,7 @@ impl Screen for CommandOrder {
             )
         };
 
-        let result = self.commands.settle_with(cx, &mut self.count, Count::apply, project);
+        let result = self.commands.settle_readout_with(cx, &mut self.count, Count::apply, project);
 
         match result {
             Ok(settlement) if !settlement.report.has_failures() => return,

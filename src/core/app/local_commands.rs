@@ -10,7 +10,9 @@ use crate::{
         widget::Widget,
         widget_tree::{NodeId, WidgetHandle, WidgetMountToken, WidgetTree},
     },
-    model::local_commands::{LocalCommandBindError, LocalCommandEmitter, LocalCommandRefusal, LocalCommandReport, LocalCommandSettleError, LocalCommands},
+    model::local_commands::{
+        LocalCommandBindError, LocalCommandEmitter, LocalCommandProjection, LocalCommandRefusal, LocalCommandReport, LocalCommandSettleError, LocalCommands,
+    },
 };
 use std::{
     cell::{Cell, RefCell},
@@ -78,11 +80,17 @@ struct ScopeBinding {
     projection_epoch: Rc<()>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProjectionPolicy {
+    Readout,
+    Required,
+}
+
 pub(crate) struct CommandScope {
     binding:            RefCell<Option<ScopeBinding>>,
     retired:            Cell<bool>,
     pub(crate) queued:  Cell<usize>,
-    pub(crate) blocked: Cell<bool>,
+    projection:         Cell<Option<ProjectionPolicy>>,
     pub(crate) visited: Cell<bool>,
     pub(crate) report:  RefCell<LocalCommandReport>,
     cap:                usize,
@@ -100,7 +108,7 @@ impl CommandScope {
             binding: RefCell::new(None),
             retired: Cell::new(false),
             queued: Cell::new(0),
-            blocked: Cell::new(false),
+            projection: Cell::new(None),
             visited: Cell::new(false),
             report: RefCell::new(LocalCommandReport::default()),
             cap,
@@ -115,11 +123,30 @@ impl CommandScope {
 
     pub(crate) fn retire(&self) {
         self.retired.set(true);
-        self.blocked.set(false);
+        self.projection.set(None);
     }
 
-    pub(crate) fn refuse_projection(&self) {
-        self.blocked.set(true);
+    pub(crate) fn projection_outstanding(&self) -> bool {
+        self.projection.get().is_some()
+    }
+
+    fn blocks_input(&self) -> bool {
+        self.projection.get() == Some(ProjectionPolicy::Required)
+    }
+
+    pub(crate) fn record_projection(&self, policy: ProjectionPolicy, outcome: LocalCommandProjection) {
+        match outcome {
+            LocalCommandProjection::Complete => self.projection.set(None),
+            LocalCommandProjection::Refused => self.refuse_projection(policy),
+        }
+    }
+
+    fn refuse_projection(&self, policy: ProjectionPolicy) {
+        // INV-425F-READOUT: a failed retry preserves an outstanding required refusal.
+        if !self.blocks_input() {
+            self.projection.set(Some(policy));
+        }
+
         let mut binding = self.binding.borrow_mut();
         if let Some(binding) = binding.as_mut()
             && let Some(entry) = binding.entry.upgrade()
@@ -177,7 +204,7 @@ impl CommandScope {
             return Err(LocalCommandRefusal::Suspended);
         }
 
-        if self.blocked.get() {
+        if self.blocks_input() {
             return Err(LocalCommandRefusal::CheckpointBlocked);
         }
 
@@ -206,13 +233,13 @@ impl CommandScope {
 
     pub(crate) fn receipt_notice(&self) {
         self.receipt_pending.set(true);
-        if self.eligible() && !self.blocked.get() {
+        if self.eligible() && !self.blocks_input() {
             self.notify();
         }
     }
 
     pub(crate) fn notify(&self) -> bool {
-        if !self.eligible() || self.blocked.get() {
+        if !self.eligible() || self.blocks_input() {
             return true;
         }
 
@@ -235,7 +262,7 @@ impl CommandScope {
     }
 
     pub(crate) fn take_permit(&self) -> bool {
-        if !self.eligible() || self.blocked.get() || self.permits.get() == 0 || self.frozen.get() == 0 {
+        if !self.eligible() || self.blocks_input() || self.permits.get() == 0 || self.frozen.get() == 0 {
             return false;
         }
 
@@ -301,7 +328,7 @@ impl CommandRegistry {
             if std::sync::Weak::ptr_eq(identity, &Arc::downgrade(&scope.notice_identity)) {
                 scope.notice_outstanding.set(false);
 
-                return scope.eligible() && !scope.blocked.get() && (scope.queued.get() != 0 || scope.receipt_pending.get());
+                return scope.eligible() && !scope.blocks_input() && (scope.queued.get() != 0 || scope.receipt_pending.get());
             }
         }
 
@@ -335,7 +362,7 @@ impl CommandRegistry {
     fn recover_entry(&self, entry: &Rc<EntryIdentity>, window: WindowId) {
         if self.scopes().iter().any(|scope| {
             scope.eligible()
-                && scope.blocked.get()
+                && scope.projection_outstanding()
                 && scope
                     .binding
                     .borrow()
@@ -349,7 +376,7 @@ impl CommandRegistry {
     pub(super) fn dependency_recovered(&self, window: Option<WindowId>) {
         let mut entries = Vec::new();
         for scope in self.scopes() {
-            if !scope.eligible() || !scope.blocked.get() {
+            if !scope.eligible() || !scope.projection_outstanding() {
                 continue;
             }
 
@@ -381,11 +408,7 @@ impl CommandRegistry {
                 return false;
             }
 
-            if scope.blocked.get() {
-                scope.recovery_pending()
-            } else {
-                scope.queued.get() != 0 || scope.receipt_pending.get()
-            }
+            (scope.projection_outstanding() && scope.recovery_pending()) || (!scope.blocks_input() && (scope.queued.get() != 0 || scope.receipt_pending.get()))
         })
     }
 
@@ -588,10 +611,10 @@ impl CommandRegistry {
             scope.receipt_pending.set(false);
             scope
                 .frozen
-                .set(if scope.blocked.get() && !recovery { 0 } else { scope.queued.get().min(scope.cap) });
+                .set(if scope.blocks_input() && !recovery { 0 } else { scope.queued.get().min(scope.cap) });
             scope.permits.set(0);
             scope.visited.set(false);
-            scope.project.set(scope.blocked.get() && recovery);
+            scope.project.set(scope.projection_outstanding() && recovery);
         }
 
         let mut allocated = 0;
@@ -656,7 +679,7 @@ impl Drop for CheckpointGuard {
             unused += scope_unused;
             if !scope.visited.get() && (scope_unused != 0 || scope.project.get()) && scope.eligible() {
                 scope.report.borrow_mut().not_forwarded();
-                scope.refuse_projection();
+                scope.refuse_projection(ProjectionPolicy::Required);
                 tracing::warn!("INV-425F-PARTICIPATION: containing Screen did not forward local command settlement");
             }
         }
@@ -831,7 +854,7 @@ impl AppRoot {
                 continue;
             }
 
-            if scope.blocked.get() {
+            if scope.blocks_input() {
                 return InputFence::ProjectionRefused;
             }
             pending |= scope.queued.get() != 0;

@@ -2,7 +2,7 @@
 
 - **Author:** JC
 - **Date:** 2026-12-20
-- **Revision:** 6
+- **Revision:** 7
 - **Revised:** 2026-12-27
 - **Status:** ACCEPTED / ACTIVE - technical contract adopted for implementation. Delivery remains unqualified until section 8 is satisfied; adoption is not a claim that the capability is present.
 - **Layer:** Ordinary application command emission and existing Screen settlement.
@@ -393,7 +393,8 @@ contract declarations, not a standalone program.
 | Fixed-payload construction | LocalCommands::<C>::new() -> Self and with_limits(limits: LocalCommandLimits) -> Self, available for C: Copy + 'static. Default delegates to new. Construction does not bind or schedule. |
 | Owned-payload construction | LocalCommands::<C>::with_payload_cost(limits: LocalCommandLimits, cost: fn(&C) -> Option<usize>) -> Self for C: 'static. The function supplies the conservative additional retained-resource charge defined in section 9.6; no closure-captured application state. |
 | Settlement | settle(&mut self, cx: &mut ScreenContext<'_>, reduce: impl FnMut(LocalCommandWork<C>, &mut ScreenContext<'_>) -> LocalCommandProjection) -> Result<LocalCommandSettlement, LocalCommandSettleError>. This is called by the containing ordinary flush_pending_actions implementation. |
-| State/reduce/project settlement | settle_with<S>(&mut self, cx: &mut ScreenContext<'_>, state: &mut S, reduce: impl FnMut(&mut S, C), project: impl FnMut(&mut S, &mut ScreenContext<'_>) -> LocalCommandProjection) -> Result<LocalCommandSettlement, LocalCommandSettleError>. This delegates to settle under section 9.1.1. |
+| State/reduce/project settlement | settle_with<S>(&mut self, cx: &mut ScreenContext<'_>, state: &mut S, reduce: impl FnMut(&mut S, C), project: impl FnMut(&mut S, &mut ScreenContext<'_>) -> LocalCommandProjection) -> Result<LocalCommandSettlement, LocalCommandSettleError>. This uses the same settlement owner as settle under section 9.1.1. |
+| Independent readout | settle_readout_with has the signature and checkpoint rules in section 9.1.3. |
 | Outcome observation | take_report(&mut self) -> LocalCommandReport consumes the accumulated bounded receipt without consuming commands, granting execution or changing model/UI state. |
 | Explicit retirement | retire(&mut self) -> LocalCommandRetirement marks the current scope retired before releasing queued payloads, cancels remaining accepted work under that scope and returns its report. It is idempotent and does not mutate widgets or navigation. |
 
@@ -438,9 +439,9 @@ an intentional no-op when its original receiver is no longer available;
 capacity/resource refusal while the receiver exists is always owner-readable.
 
 LocalCommandWork<C> is Command(C) or ProjectOnly. The latter asks the same
-application reducer to retry its outstanding required projection without
+application callback to retry its outstanding projection without
 reapplying any previously delivered command. LocalCommandProjection is
-Complete or Refused. Complete certifies the application's required projection
+Complete or Refused. Complete certifies the application's projection
 for that checkpoint, not successful domain validation or physical display.
 
 LocalCommandSettlement has public delivered: usize, state:
@@ -507,7 +508,7 @@ pub fn checked(
 ```
 
 This function translates an ordinary HAL-407 checked property write into the
-existing required projection outcome. It borrows only the supplied context for
+existing projection outcome. It borrows only the supplied context for
 the call. Without a tree it returns Refused and invokes neither callback.
 With a tree it invokes write once. Both Ok(false) and Ok(true) mean Complete.
 The boolean describes change, and equal output is already current. On Err,
@@ -518,9 +519,53 @@ For several writes the caller must propagate each required failure and keep
 any necessary progress. Earlier successful effects survive a later refusal.
 The adapter performs no validation of its own, grants no editor or mutation
 authority, retains nothing and does not invalidate, log, schedule, retry or
-settle work. Only returning the outcome through settle or settle_with gives
-it the checkpoint meaning in section 9.4. Application success, rendering and
-presentation remain separate facts.
+settle work. Returning the outcome through settle or settle_with applies
+the required projection rules in section 9.4. Returning it through
+settle_readout_with applies section 9.1.3. Application success, rendering
+and presentation remain separate facts.
+
+### 9.1.3 DEC-425F-READOUT - Independent output (2026-12-27)
+
+A receiver whose entire projection only reports state may use this method
+on LocalCommands<C>. The application owns that classification. A Label can
+carry a required decision just as easily as an independent count.
+
+```rust
+pub fn settle_readout_with<S>(
+    &mut self,
+    cx: &mut ScreenContext<'_>,
+    state: &mut S,
+    reduce: impl FnMut(&mut S, C),
+    project: impl FnMut(&mut S, &mut ScreenContext<'_>) -> LocalCommandProjection,
+) -> Result<LocalCommandSettlement, LocalCommandSettleError>
+```
+
+**INV-425F-READOUT.** This adapter uses the same settlement owner and
+delivery rules as settle_with. Each delivered command runs reduce once
+and then project. A readout refusal records outstanding output on this
+scope. It cannot cancel an input tail, reject an emission, stop FIFO
+delivery or request its own frame. Subsequent projections write the latest
+state. Only the outstanding output can be superseded, never a command.
+
+A genuine eligible recovery opportunity offers ProjectOnly once before
+further delivery. A failed retry leaves the readout outstanding. An equal
+or changed successful projection clears it. Ordinary idle traversal, paint
+and animation alone do not retry. Suspension and retirement retain §9.5.
+There is no new queue, retained callback or transfer to a successor.
+
+A live scope with outstanding output reports ProjectionRefused, including
+when no retry was offered. The delivery count and receipts remain exact
+under their existing rules. Any queued work still participates in normal
+budget continuation and input preservation. Retirement takes precedence.
+
+Use settle or settle_with for any projection needed to interpret input or
+preserve an interaction, including editor replacement, focus, availability,
+selection and mixed transactions. Keep the same policy for a receiving
+scope. A required failure or missing settlement forwarding retains the full
+§9.4 fence. The readout adapter cannot demote an outstanding required
+refusal. Verify independent same-batch and fresh input, same-scope FIFO,
+recovery without replay, truthful refusal, no idle retry, and the required
+editor and forwarding fences.
 
 ### 9.2 DEC-425F-SCOPE - Actual owner and fresh receiving scope
 
@@ -646,7 +691,8 @@ input proceed. Application domain refusal may still be a completed checkpoint
 when it is handled and the required current view is projected. It must not be
 misreported as successful domain execution.
 
-On Refused, the model may already have changed. Latch ProjectionRefused,
+For a required projection, Refused retains the following input fence.
+The model may already have changed. Latch ProjectionRefused,
 stop that stream and report actual delivered work. Never requeue or repeat
 those domain commands to repair the view. Preserve other accepted pending
 commands under their original scope, but do not execute them past the blocked
@@ -665,6 +711,10 @@ request or periodic retry. Actual dependency recovery, owner reconstruction,
 new input or explicit scope retirement can supply that next opportunity.
 A new input triggers a projection opportunity, not permission to route stale
 data when that opportunity fails.
+
+For independent readouts under §9.1.3, the same genuine opportunities
+permit projection-only recovery without an input fence. The queue retains
+its ordinary budget and ordering constraints in either case.
 
 Budget exhaustion is different from projection refusal: preserve the
 unconsumed qualified tail and resume normally, rather than cancelling valid

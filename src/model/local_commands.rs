@@ -10,8 +10,10 @@
 //! Callbacks hold a weak [`LocalCommandEmitter`], not model or widget access.
 //! The containing Screen explicitly forwards settlement from
 //! [`Screen::flush_pending_actions`](crate::core::app::Screen::flush_pending_actions),
-//! applies application rules and performs required checked projection. Inspect
-//! the returned [`LocalCommandReport`] for admission and integration failures.
+//! applies application rules and projects their results through checked writes.
+//! Use required settlement for views that govern later input and
+//! [`LocalCommands::settle_readout_with`] for independent output. Inspect the
+//! returned [`LocalCommandReport`] for admission and integration failures.
 //! Admission, reducer delivery and a completed projection are separate facts;
 //! none certifies domain success, rendering or presentation.
 //!
@@ -56,7 +58,10 @@
 #![deny(missing_docs, rustdoc::broken_intra_doc_links)]
 
 use crate::core::{
-    app::{ScreenContext, local_commands::CommandScope},
+    app::{
+        ScreenContext,
+        local_commands::{CommandScope, ProjectionPolicy},
+    },
     widget_tree::{WidgetAccessError, WidgetTree},
 };
 use std::{
@@ -382,8 +387,8 @@ impl LocalCommandReport {
         self.notification_failures
     }
 
-    /// Eligible checkpoints whose containing hook did not forward settlement
-    /// despite an admitted prefix and usable work budget.
+    /// Eligible checkpoints whose containing hook omitted a forwarding call
+    /// with a permitted command prefix or an offered projection-only recovery.
     pub fn settlement_not_forwarded(&self) -> LocalCommandCount {
         self.settlement_not_forwarded
     }
@@ -439,22 +444,23 @@ pub enum LocalCommandWork<C> {
         C,
     ),
 
-    /// Retry the outstanding required projection without reapplying a command.
+    /// Retry the outstanding projection without reapplying a command.
     /// This is offered only on a genuine later eligible recovery/input opportunity.
     ProjectOnly,
 }
 
-/// The reducer's report about its required checkpoint projection.
+/// The application callback's result for a checkpoint projection.
 ///
-/// This describes whether later dependent input may use the current view, not
-/// whether a domain operation succeeded or a renderer presented the result.
+/// The settlement method determines how a refusal affects input. The outcome
+/// reports the state of the view separately from domain success or presentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalCommandProjection {
-    /// Required checked model-to-view projection is current for this checkpoint.
+    /// The projected view is current for this checkpoint.
     Complete,
 
-    /// Required projection could not complete; already delivered commands stay delivered.
-    /// The scope blocks dependent input and awaits a lawful projection-only retry.
+    /// The view could not be brought current. Already delivered commands stay delivered.
+    /// Required settlement fences dependent input. An independent readout waits
+    /// for recovery while delivery and input continue under the ordinary budget.
     Refused,
 }
 
@@ -471,9 +477,9 @@ impl LocalCommandProjection {
     /// The adapter allocates and retains nothing. The checked write owns access
     /// validation, mutation and invalidation. For multiple required writes, the
     /// caller propagates refusal and keeps any needed progress. Earlier writes
-    /// survive a later refusal. Returning the outcome from [`LocalCommands::settle`]
-    /// or [`LocalCommands::settle_with`] gives it checkpoint meaning. The adapter
-    /// itself does no settlement, scheduling or retry.
+    /// survive a later refusal. Return the outcome through [`LocalCommands::settle`],
+    /// [`LocalCommands::settle_with`] or [`LocalCommands::settle_readout_with`] to
+    /// apply that method's policy. The adapter does no settlement, scheduling or retry.
     #[must_use]
     pub fn checked(
         cx: &mut ScreenContext<'_>,
@@ -502,15 +508,18 @@ impl LocalCommandProjection {
 /// Remaining work at a settlement boundary, separate from domain success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalCommandSettlementState {
-    /// No queued command or refused required projection remains at this boundary.
+    /// No queued command or outstanding projection remains at this boundary.
     Complete,
 
     /// Queued commands remain beyond the frozen prefix, available permits or cap.
     /// Valid dependent input is preserved while ordinary paced continuation proceeds.
     Pending,
 
-    /// Required projection is still blocked, possibly without a retry being offered.
-    /// Ordinary idle, repaint or animation opportunities do not trigger polling retries.
+    /// A required projection or independent readout remains outstanding.
+    ///
+    /// This takes precedence over [`Pending`](Self::Pending), even without a
+    /// retry opportunity. Only a required refusal fences dependent input.
+    /// Queued readout work continues under the ordinary budget.
     ProjectionRefused,
 
     /// The original scope is retired; remaining original queued work is cancelled.
@@ -524,11 +533,11 @@ pub struct LocalCommandSettlement {
     /// This counts delivery rather than domain commits or presented frames.
     pub delivered: usize,
 
-    /// Whether work is complete, pending, projection-blocked or retired.
+    /// Whether work is complete, queued, awaiting projection or retired.
     pub state: LocalCommandSettlementState,
 
     /// Accumulated observations consumed at this return, including prior emissions.
-    /// Inspect failures even when `state` is projection-blocked.
+    /// Inspect failures even when `state` reports a projection refusal.
     pub report: LocalCommandReport,
 }
 
@@ -736,7 +745,7 @@ impl<C: 'static> LocalCommands<C> {
 
     /// Consume accumulated observations and reset their counters to exact zero.
     ///
-    /// Commands, required projection and scope eligibility are unchanged. Reading
+    /// Commands, outstanding projection and scope eligibility are unchanged. Reading
     /// a receipt does not schedule another checkpoint or acknowledge domain work.
     /// Later emissions/deliveries accumulate in the next report interval.
     pub fn take_report(&mut self) -> LocalCommandReport {
@@ -805,90 +814,48 @@ impl<C: 'static> LocalCommands<C> {
     pub fn settle(
         &mut self,
         cx: &mut ScreenContext<'_>,
-        mut reduce: impl FnMut(LocalCommandWork<C>, &mut ScreenContext<'_>) -> LocalCommandProjection,
+        reduce: impl FnMut(LocalCommandWork<C>, &mut ScreenContext<'_>) -> LocalCommandProjection,
+    ) -> Result<LocalCommandSettlement, LocalCommandSettleError> {
+        self.settle_at_checkpoint(cx, ProjectionPolicy::Required, reduce)
+    }
+
+    fn settle_at_checkpoint(
+        &mut self,
+        cx: &mut ScreenContext<'_>,
+        policy: ProjectionPolicy,
+        mut work: impl FnMut(LocalCommandWork<C>, &mut ScreenContext<'_>) -> LocalCommandProjection,
     ) -> Result<LocalCommandSettlement, LocalCommandSettleError> {
         let scope = self.queue.scope.clone();
         cx.app.local_commands.validate_settlement(&scope)?;
 
-        if scope.is_retired() {
-            self.queue.cancel();
-
-            return Ok(LocalCommandSettlement {
-                delivered: 0,
-                state:     LocalCommandSettlementState::Retired,
-                report:    self.take_report(),
-            });
-        }
-
-        // Once-only forwarding also prevents a nested component from recursively draining.
-        if scope.visited.replace(true) {
-            let state = if scope.blocked.get() {
-                LocalCommandSettlementState::ProjectionRefused
-            } else if scope.queued.get() != 0 {
-                LocalCommandSettlementState::Pending
-            } else {
-                LocalCommandSettlementState::Complete
-            };
-
-            return Ok(LocalCommandSettlement {
-                delivered: 0,
-                state,
-                report: self.take_report(),
-            });
-        }
-
-        if scope.blocked.get() {
-            if !scope.may_retry_projection() {
-                return Ok(LocalCommandSettlement {
-                    delivered: 0,
-                    state:     LocalCommandSettlementState::ProjectionRefused,
-                    report:    self.take_report(),
-                });
-            }
-
-            let projection = reduce(LocalCommandWork::ProjectOnly, cx);
-            if projection == LocalCommandProjection::Refused {
-                scope.refuse_projection();
-            } else {
-                scope.blocked.set(false);
-            }
-
-            if scope.blocked.get() {
-                return Ok(LocalCommandSettlement {
-                    delivered: 0,
-                    state:     LocalCommandSettlementState::ProjectionRefused,
-                    report:    self.take_report(),
-                });
-            }
-        }
-
         let mut delivered = 0;
-        while scope.take_permit() {
-            let next = self.queue.items.borrow_mut().pop_front();
-            let Some((command, charge)) = next else {
-                break;
-            };
-
-            self.queue.bytes.set(self.queue.bytes.get() - charge);
-            scope.queued.set(scope.queued.get() - 1);
-            scope.report.borrow_mut().delivered_one();
-            delivered += 1;
-
-            let projection = reduce(LocalCommandWork::Command(command), cx);
-            if projection == LocalCommandProjection::Refused {
-                scope.refuse_projection();
-                break;
+        // Each scope gets one forwarding pass through this frozen checkpoint.
+        if !scope.is_retired() && !scope.visited.replace(true) {
+            if scope.projection_outstanding() && scope.may_retry_projection() {
+                let outcome = work(LocalCommandWork::ProjectOnly, cx);
+                scope.record_projection(policy, outcome);
             }
 
-            if scope.is_retired() {
-                self.queue.cancel();
-                break;
+            while scope.take_permit() {
+                let next = self.queue.items.borrow_mut().pop_front();
+                let Some((command, charge)) = next else {
+                    break;
+                };
+
+                self.queue.bytes.set(self.queue.bytes.get() - charge);
+                scope.queued.set(scope.queued.get() - 1);
+                scope.report.borrow_mut().delivered_one();
+                delivered += 1;
+
+                let outcome = work(LocalCommandWork::Command(command), cx);
+                scope.record_projection(policy, outcome);
             }
         }
 
         let state = if scope.is_retired() {
+            self.queue.cancel();
             LocalCommandSettlementState::Retired
-        } else if scope.blocked.get() {
+        } else if scope.projection_outstanding() {
             LocalCommandSettlementState::ProjectionRefused
         } else if scope.queued.get() != 0 {
             LocalCommandSettlementState::Pending
@@ -905,8 +872,9 @@ impl<C: 'static> LocalCommands<C> {
 
     /// Settle with separate application-state reduction and required projection callbacks.
     ///
-    /// Delegates directly to [`Self::settle`]. Each delivered command calls `reduce`
-    /// once, then `project`; a projection-only retry calls `project` alone. Empty,
+    /// Uses the required checkpoint policy of [`Self::settle`]. Each delivered
+    /// command calls `reduce` once, then `project`. A projection-only retry calls
+    /// `project` alone. Empty,
     /// ineligible or already-forwarded checkpoints gain no extra callback. The
     /// original owner, frozen-prefix, budget and refusal rules remain unchanged.
     ///
@@ -925,10 +893,57 @@ impl<C: 'static> LocalCommands<C> {
         &mut self,
         cx: &mut ScreenContext<'_>,
         state: &mut S,
+        reduce: impl FnMut(&mut S, C),
+        project: impl FnMut(&mut S, &mut ScreenContext<'_>) -> LocalCommandProjection,
+    ) -> Result<LocalCommandSettlement, LocalCommandSettleError> {
+        self.settle_with_policy(cx, state, ProjectionPolicy::Required, reduce, project)
+    }
+
+    /// Settle commands whose entire projection is an independent readout (HAL-425F §9.1.3).
+    ///
+    /// Forward once from the actual containing Screen's action flush with its
+    /// supplied context. Apply preceding owned values first and keep one policy
+    /// for the receiving scope. Use [`Self::settle_with`] or [`Self::settle`]
+    /// for input dependencies such as editor contents, focus and availability.
+    ///
+    /// Every command delivered from the frozen prefix calls `reduce` once,
+    /// then `project`. A readout refusal leaves output outstanding and keeps
+    /// admission, budget continuation and independent input available. The
+    /// refusal requests no frame. At a genuine recovery opportunity, `project`
+    /// runs once before delivery. Idle traversal, repaint and animation alone
+    /// do not request retries.
+    /// A successful equal or changed write clears the refusal. Project current
+    /// state so recovery never repeats a command or restores a stale value.
+    ///
+    /// An outstanding readout returns [`LocalCommandSettlementState::ProjectionRefused`]
+    /// ahead of `Pending`. The report still counts each delivered command.
+    /// Retirement takes precedence and cancels remaining original work. An
+    /// outstanding required refusal retains its input fence through failed retries.
+    /// This call borrows `state` and retains neither callback.
+    ///
+    /// # Errors
+    ///
+    /// Uses the owner, phase, mount and suspension checks of [`Self::settle`].
+    /// Entry errors deliver no command and leave the accumulated receipt intact.
+    pub fn settle_readout_with<S>(
+        &mut self,
+        cx: &mut ScreenContext<'_>,
+        state: &mut S,
+        reduce: impl FnMut(&mut S, C),
+        project: impl FnMut(&mut S, &mut ScreenContext<'_>) -> LocalCommandProjection,
+    ) -> Result<LocalCommandSettlement, LocalCommandSettleError> {
+        self.settle_with_policy(cx, state, ProjectionPolicy::Readout, reduce, project)
+    }
+
+    fn settle_with_policy<S>(
+        &mut self,
+        cx: &mut ScreenContext<'_>,
+        state: &mut S,
+        policy: ProjectionPolicy,
         mut reduce: impl FnMut(&mut S, C),
         mut project: impl FnMut(&mut S, &mut ScreenContext<'_>) -> LocalCommandProjection,
     ) -> Result<LocalCommandSettlement, LocalCommandSettleError> {
-        self.settle(cx, |work, cx| {
+        self.settle_at_checkpoint(cx, policy, |work, cx| {
             if let LocalCommandWork::Command(command) = work {
                 reduce(state, command);
             }

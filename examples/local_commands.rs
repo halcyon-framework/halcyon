@@ -96,7 +96,7 @@ impl Counter {
             LocalCommandProjection::checked(cx, |tree| tree.set_label_text(output, state.text(title)), |error| eprintln!("Counter projection refused: {error}"))
         };
 
-        let result = self.commands.settle_with(cx, &mut self.state, CounterState::reduce, project);
+        let result = self.commands.settle_readout_with(cx, &mut self.state, CounterState::reduce, project);
 
         match result {
             Ok(settlement) => {
@@ -106,13 +106,7 @@ impl Counter {
                     self.state.failure = Some("Counter reported an error");
                 }
 
-                if settlement.state == LocalCommandSettlementState::ProjectionRefused {
-                    self.state.failure.get_or_insert("Counter view unavailable");
-
-                    return;
-                }
-
-                if !failed || settlement.state == LocalCommandSettlementState::Retired {
+                if !failed || matches!(settlement.state, LocalCommandSettlementState::ProjectionRefused | LocalCommandSettlementState::Retired) {
                     return;
                 }
             }

@@ -72,7 +72,7 @@ impl Screen for HelloWorld {
         };
 
         // Recovery projects the current counter without incrementing it again.
-        let result = self.commands.settle_with(cx, &mut self.counter, Counter::increment, project);
+        let result = self.commands.settle_readout_with(cx, &mut self.counter, Counter::increment, project);
 
         match result {
             Ok(settlement) if !settlement.report.has_failures() => return,

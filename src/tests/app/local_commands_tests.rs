@@ -1,13 +1,14 @@
 use super::*;
 use crate::{
     core::{
+        composition::{build, flex, widget},
         event::{KeyCode, KeyState, Modifiers, PhysicalKeyCode, PointerButton, PointerDevice, RawButtonState},
         paint::Color,
-        widget_tree::WidgetHandle,
+        widget_tree::{WidgetAccessError, WidgetHandle},
     },
     model::local_commands::*,
     platform::font_manager_text_engine::FontManagerTextEngine,
-    widgets::{button::Button, label::Label, text_field::TextField},
+    widgets::{button::Button, flex::Flex, label::Label, text_field::TextField},
 };
 
 #[path = "../../../examples/local_commands.rs"]
@@ -28,10 +29,12 @@ struct Observed {
     field:     Option<WidgetHandle<TextField>>,
     labels:    Vec<WidgetHandle<Label>>,
     updates:   usize,
-    escapes:   usize,
+    escapes:   Vec<KeyState>,
 
-    editor_readout:      Option<WidgetHandle<Label>>,
-    next_editor_readout: Option<WidgetHandle<Label>>,
+    editor_readout:       Option<WidgetHandle<Label>>,
+    next_counter_readout: Option<WidgetHandle<Label>>,
+    next_editor_field:    Option<WidgetHandle<TextField>>,
+    next_editor_readout:  Option<WidgetHandle<Label>>,
 }
 
 struct PublicScreen {
@@ -58,6 +61,14 @@ impl Screen for PublicScreen {
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        if let Some(readout) = self.observed.borrow_mut().next_counter_readout.take() {
+            self.ordinary.counters[0].output = Some(readout);
+        }
+
+        if let Some(field) = self.observed.borrow_mut().next_editor_field.take() {
+            self.ordinary.editor.field = Some(field);
+        }
+
         if let Some(readout) = self.observed.borrow_mut().next_editor_readout.take() {
             self.ordinary.editor.output = Some(readout);
         }
@@ -74,8 +85,10 @@ impl Screen for PublicScreen {
     }
 
     fn handle_input(&mut self, event: &FusedInputEvent, _: &mut ScreenContext<'_>) -> bool {
-        if matches!(event, FusedInputEvent::KeyDown { key_code: KeyCode::Escape, .. } | FusedInputEvent::KeyUp { key_code: KeyCode::Escape, .. }) {
-            self.observed.borrow_mut().escapes += 1;
+        match event {
+            FusedInputEvent::KeyDown { key_code: KeyCode::Escape, .. } => self.observed.borrow_mut().escapes.push(KeyState::Down),
+            FusedInputEvent::KeyUp { key_code: KeyCode::Escape, .. } => self.observed.borrow_mut().escapes.push(KeyState::Up),
+            _ => {}
         }
 
         false
@@ -833,27 +846,108 @@ fn one_inflight_command_releases_capacity_and_reentrant_work_waits_for_the_next_
 }
 
 #[test]
-fn actual_retained_projection_refusal_cancels_the_dependent_tail_but_not_top_modal_input() {
+fn independent_counter_readout_refusal_keeps_routed_input_and_recovers_the_latest_count() {
     let mut f = Fixture::new();
-    f.escape();
-    f.frame();
-    assert_eq!(f.observed.borrow().escapes, 2, "unblocked ordinary Escape reaches the actual Screen path");
-    let buttons = f.observed.borrow().buttons.clone();
-    let label = f.observed.borrow().labels[0].clone();
-    f.tree.remove_node(f.tree.resolve_widget(&label).unwrap());
+    let (buttons, labels, field) = {
+        let observed = f.observed.borrow();
+        (observed.buttons.clone(), observed.labels.clone(), observed.field.clone().unwrap())
+    };
+    let increment = f.tree.resolve_widget(&buttons[0]).unwrap();
+    let peer = f.tree.resolve_widget(&buttons[2]).unwrap();
+    let input = f.tree.resolve_widget(&field).unwrap();
+    let removed = f.tree.resolve_widget(&labels[0]).unwrap();
+    let parent = f.tree.parent(removed).unwrap();
+    f.tree.remove_node(removed);
+    assert!(!f.domains.primary_state().focus_manager.navigation_cue_dismissed(&f.tree));
+
     f.click(&buttons[0]);
     f.click(&buttons[2]);
     f.escape();
     f.frame();
-    assert_eq!(f.observed.borrow().counts, [1, 0]);
+
+    assert_eq!(f.observed.borrow().counts, [1, 1]);
+    let focus = &f.domains.primary_state().focus_manager;
+    assert_eq!(focus.focused(), f.tree.widget_id_for_node(peer));
+    assert!(focus.navigation_cue_dismissed(&f.tree), "Escape down reached the existing focus-cue owner");
+    assert_eq!(f.observed.borrow().escapes, [KeyState::Up], "Escape up reached the Screen");
+    assert_eq!(f.tree.read_widget(&labels[1], |label| label.text.clone()).unwrap(), "Second counter: 1");
+    assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::Ready);
+    assert!(f.fused.is_empty());
+    assert!(!f.app.has_pending_local_commands());
+    assert!(!f.domains.primary_state().pointer_capture_manager.is_any_captured());
+
+    f.click(&buttons[0]);
+    f.frame();
+    assert_eq!(f.observed.borrow().counts, [2, 1]);
+    assert!(!f.app.has_pending_local_commands());
+    assert!(!f.domains.primary_state().focus_manager.navigation_cue_dismissed(&f.tree));
+
+    let slot = f.tree.add_child(parent, Box::new(Label::new("stale readout")), None, 0);
+    let current = f.tree.widget_handle::<Label>(slot).unwrap();
+    f.observed.borrow_mut().next_counter_readout = Some(current.clone());
+    f.checkpoint();
+    assert_eq!(f.tree.read_widget(&current, |label| label.text.clone()).unwrap(), "stale readout");
+    assert!(!f.app.has_pending_local_commands());
+
+    f.escape();
+    f.frame();
+    assert_eq!(f.observed.borrow().counts, [2, 1]);
+    let focus = &f.domains.primary_state().focus_manager;
+    assert_eq!(focus.focused(), f.tree.widget_id_for_node(increment));
+    assert!(focus.navigation_cue_dismissed(&f.tree));
+    assert_eq!(f.observed.borrow().escapes, [KeyState::Up, KeyState::Up]);
+    assert_eq!(f.tree.read_widget(&current, |label| label.text.clone()).unwrap(), "First counter: 2");
+    assert_eq!(f.tree.read_widget(&labels[1], |label| label.text.clone()).unwrap(), "Second counter: 1");
+    assert!(f.tree.resolve_widget(&labels[0]).is_err());
+    assert_eq!(f.tree.resolve_widget(&current).unwrap(), slot);
+    assert_eq!(f.tree.resolve_widget(&buttons[0]).unwrap(), increment);
+    assert_eq!(f.tree.resolve_widget(&field).unwrap(), input);
+    assert!(f.fused.is_empty());
+    assert!(!f.app.has_pending_local_commands());
+}
+
+#[test]
+fn actual_retained_projection_refusal_cancels_the_dependent_tail_but_not_top_modal_input() {
+    let mut f = Fixture::new();
+    f.escape();
+    f.frame();
+    let escape_pair = [KeyState::Down, KeyState::Up];
+    assert_eq!(f.observed.borrow().escapes, escape_pair, "unblocked ordinary Escape reaches the actual Screen path");
+    let buttons = f.observed.borrow().buttons.clone();
+    let field = f.observed.borrow().field.clone().unwrap();
+    let readout = f.observed.borrow().editor_readout.clone().unwrap();
+    let center = f.center(&field);
+    f.click_point(center);
+    f.frame();
+    f.text("ab");
+    f.frame();
+    assert_eq!(f.observed.borrow().draft, "ab");
+    assert_eq!(f.tree.read_widget(&readout, |label| label.text.clone()).unwrap(), "Draft: ab\nSubmitted: ");
+
+    // Keep the mounted editor and binder. Make only its checked replacement refuse.
+    let mut wrong_tree = WidgetTree::new();
+    let wrong = wrong_tree.create_root(Box::new(TextField::new().with_text("Other tree")), None, 0);
+    f.observed.borrow_mut().next_editor_field = Some(wrong_tree.widget_handle(wrong).unwrap());
+
+    f.click(&buttons[5]);
+    f.click(&buttons[0]);
+    f.click_point(center);
+    f.text("cancelled");
+    f.escape();
+    f.frame();
+
+    assert_eq!(f.observed.borrow().counts, [0, 0]);
+    assert!(f.observed.borrow().draft.is_empty(), "Clear reduced before its required replacement refused");
+    assert_eq!(f.tree.read_widget(&field, |field| field.text().to_owned()).unwrap(), "ab");
+    assert_eq!(f.tree.read_widget(&readout, |label| label.text.clone()).unwrap(), "Draft: ab\nSubmitted: ");
     assert!(f.fused.is_empty(), "refused dependent input is cancelled, not stored for replay");
     assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::ProjectionRefused);
     assert!(!f.app.has_pending_local_commands(), "projection refusal alone cannot drive continuation");
     assert!(!f.domains.primary_state().pointer_capture_manager.is_any_captured());
-    assert_eq!(f.observed.borrow().escapes, 2, "the refused tail cannot introduce an Escape shortcut");
+    assert_eq!(f.observed.borrow().escapes, escape_pair, "the refused tail cannot introduce an Escape shortcut");
     f.escape();
     f.frame();
-    assert_eq!(f.observed.borrow().escapes, 2, "fresh ordinary Escape still cannot cross a refused projection");
+    assert_eq!(f.observed.borrow().escapes, escape_pair, "fresh ordinary Escape still cannot cross a refused projection");
 
     let modal = Rc::new(RefCell::new(Observed::default()));
     f.app.open_modal(Box::new(PublicScreen {
@@ -866,7 +960,25 @@ fn actual_retained_projection_refusal_cancels_the_dependent_tail_but_not_top_mod
     f.click(&current);
     f.frame();
     assert_eq!(modal.borrow().counts, [1, 0]);
-    assert_eq!(f.observed.borrow().counts, [1, 0], "a refused domain command was never replayed");
+    assert_eq!(f.observed.borrow().counts, [0, 0], "modal input must not run the cancelled base command");
+    assert_eq!(f.tree.read_widget(&field, |field| field.text().to_owned()).unwrap(), "ab");
+
+    assert!(f.app.close_modal());
+    f.app.rebuild_active_view(&mut f.tree);
+    f.observed.borrow_mut().next_editor_field = Some(field.clone());
+    f.checkpoint();
+    assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::ProjectionRefused);
+
+    f.escape();
+    f.frame();
+    assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::Ready);
+    assert_eq!(f.observed.borrow().escapes, [KeyState::Down, KeyState::Up, KeyState::Down, KeyState::Up]);
+    assert_eq!(f.observed.borrow().counts, [0, 0]);
+    assert!(f.observed.borrow().draft.is_empty());
+    assert_eq!(f.tree.read_widget(&field, |field| field.text().to_owned()).unwrap(), "");
+    assert_eq!(f.tree.read_widget(&readout, |label| label.text.clone()).unwrap(), "Draft: \nSubmitted: \nEditor view unavailable");
+    assert!(f.fused.is_empty());
+    assert!(!f.app.has_pending_local_commands());
 
     use crate::{
         core::{
@@ -2576,4 +2688,262 @@ fn form_field_save_keeps_padded_title_and_last_feedback_until_another_save() {
     assert_eq!(f.tree.resolve_widget(&form.title), Ok(title_node));
     assert_eq!(f.tree.resolve_widget(&form.feedback), Ok(feedback_node));
     assert!(!f.app.has_pending_local_commands());
+}
+
+#[derive(Default)]
+struct ReadoutProbe {
+    emitter:         Option<LocalCommandEmitter<u8>>,
+    output:          Option<WidgetHandle<Label>>,
+    reduced:         Vec<u8>,
+    projected:       Vec<u8>,
+    changed:         Vec<bool>,
+    errors:          Vec<WidgetAccessError>,
+    settlements:     Vec<LocalCommandSettlement>,
+    required:        bool,
+    skip_forwarding: bool,
+}
+
+impl ReadoutProbe {
+    fn project(&mut self, cx: &mut ScreenContext<'_>) -> LocalCommandProjection {
+        let value = self.reduced.last().copied().unwrap_or(0);
+        self.projected.push(value);
+        let output = self.output.as_ref().unwrap();
+
+        LocalCommandProjection::checked(
+            cx,
+            |tree| tree.set_label_text(output, value.to_string()).inspect(|changed| self.changed.push(*changed)),
+            |error| self.errors.push(error),
+        )
+    }
+
+    fn refuse_writes(&mut self) -> WidgetTree {
+        let mut other = WidgetTree::new();
+        let root = other.create_root(Box::new(Label::new("other tree")), None, 0);
+        self.output = Some(other.widget_handle(root).unwrap());
+
+        other
+    }
+}
+
+struct ReadoutProbeScreen {
+    commands: LocalCommands<u8>,
+    probe:    Rc<RefCell<ReadoutProbe>>,
+}
+
+impl Screen for ReadoutProbeScreen {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        let output = cx
+            .mount(flex(Flex::column(), build(|scope| scope.mount(widget(Label::new("0")).capture()))))
+            .unwrap();
+        let emitter = cx.bind_local_commands_to(&mut self.commands, &output).unwrap();
+        let mut probe = self.probe.borrow_mut();
+        probe.emitter = Some(emitter);
+        probe.output = Some(output);
+    }
+
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        let mut probe = self.probe.borrow_mut();
+        if probe.skip_forwarding {
+            return;
+        }
+
+        let reduce = |probe: &mut ReadoutProbe, command| probe.reduced.push(command);
+        let result = if probe.required {
+            self.commands.settle_with(cx, &mut *probe, reduce, ReadoutProbe::project)
+        } else {
+            self.commands.settle_readout_with(cx, &mut *probe, reduce, ReadoutProbe::project)
+        };
+        probe.settlements.push(result.unwrap());
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        false
+    }
+}
+
+fn readout_probe() -> (Fixture, Rc<RefCell<ReadoutProbe>>) {
+    let probe = Rc::new(RefCell::new(ReadoutProbe::default()));
+    let screen = ReadoutProbeScreen {
+        commands: LocalCommands::new(),
+        probe:    probe.clone(),
+    };
+
+    (Fixture::with_screen(Box::new(screen), Rc::default()), probe)
+}
+
+#[test]
+fn readout_refusal_keeps_fifo_budget_and_recovers_latest_state_with_an_equal_write() {
+    let (mut f, probe) = readout_probe();
+    let (emit, output) = {
+        let probe = probe.borrow();
+        (probe.emitter.clone().unwrap(), probe.output.clone().unwrap())
+    };
+    let _wrong_tree = probe.borrow_mut().refuse_writes();
+
+    {
+        let _attempt = f.app.context.local_commands.attempt();
+        for value in 1..=65 {
+            assert_eq!(emit.try_emit(value).unwrap(), LocalCommandAdmission::Queued);
+        }
+        f.checkpoint();
+        {
+            let probe = probe.borrow();
+            let cut: Vec<_> = (1..=64).collect();
+            assert_eq!(probe.reduced, cut);
+            assert_eq!(probe.projected, cut);
+            let receipt = probe.settlements.last().unwrap();
+            assert_eq!(receipt.delivered, 64);
+            assert_eq!(receipt.report.accepted(), LocalCommandCount::Exact(65));
+            assert_eq!(receipt.report.delivered(), LocalCommandCount::Exact(64));
+            assert_eq!(receipt.state, LocalCommandSettlementState::ProjectionRefused);
+        }
+        assert!(f.app.has_pending_local_commands());
+        assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::BudgetPending);
+
+        assert_eq!(emit.try_emit(66).unwrap(), LocalCommandAdmission::Queued);
+        f.checkpoint();
+        let probe = probe.borrow();
+        let receipt = probe.settlements.last().unwrap();
+        assert_eq!(receipt.delivered, 0);
+        assert_eq!(receipt.report.accepted(), LocalCommandCount::Exact(1));
+        assert_eq!(receipt.report.delivered(), LocalCommandCount::Exact(0));
+        assert_eq!(receipt.state, LocalCommandSettlementState::ProjectionRefused);
+        assert_eq!(probe.projected.len(), 64, "another checkpoint cannot create permits or a retry");
+    }
+
+    // A genuine input offers a retry first. Its refusal cannot strand the remaining commands.
+    let before = probe.borrow().settlements.len();
+    f.escape();
+    f.frame();
+    {
+        let probe = probe.borrow();
+        assert_eq!(probe.reduced, (1..=66).collect::<Vec<_>>());
+        assert_eq!(&probe.projected[64..], &[64, 65, 66]);
+        let receipt = &probe.settlements[before];
+        assert_eq!(receipt.delivered, 2);
+        assert_eq!(receipt.report.accepted(), LocalCommandCount::Exact(0));
+        assert_eq!(receipt.report.delivered(), LocalCommandCount::Exact(2));
+        assert_eq!(receipt.state, LocalCommandSettlementState::ProjectionRefused);
+        assert_eq!(probe.errors, vec![WidgetAccessError::WrongTree; 67]);
+    }
+    assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::Ready);
+    assert!(!f.app.has_pending_local_commands());
+
+    assert_eq!(f.tree.set_label_text(&output, "66"), Ok(true));
+    probe.borrow_mut().output = Some(output.clone());
+    f.checkpoint();
+    f.ticker.notify_reason(FrameReason::Animation);
+    f.frame();
+    assert_eq!(probe.borrow().projected.len(), 67, "idle and animation supply no recovery");
+    assert_eq!(probe.borrow().settlements.last().unwrap().state, LocalCommandSettlementState::ProjectionRefused);
+
+    let before = probe.borrow().settlements.len();
+    f.escape();
+    f.frame();
+    {
+        let probe = probe.borrow();
+        assert_eq!(probe.reduced, (1..=66).collect::<Vec<_>>());
+        assert_eq!(&probe.projected[64..], &[64, 65, 66, 66]);
+        assert_eq!(probe.changed, [false], "a real equal write completes the latest readout");
+        assert_eq!(probe.settlements[before].state, LocalCommandSettlementState::Complete);
+        assert_eq!(probe.settlements[before].delivered, 0);
+        assert!(probe.settlements[before].report.is_empty());
+    }
+    assert!(!f.app.has_pending_local_commands());
+
+    // A newer command can also finish the readout without a separate recovery opportunity.
+    let _wrong_tree = probe.borrow_mut().refuse_writes();
+    emit.try_emit(67).unwrap();
+    f.checkpoint();
+    assert_eq!(probe.borrow().settlements.last().unwrap().state, LocalCommandSettlementState::ProjectionRefused);
+
+    probe.borrow_mut().output = Some(output.clone());
+    emit.try_emit(68).unwrap();
+    f.checkpoint();
+    assert_eq!(probe.borrow().settlements.last().unwrap().state, LocalCommandSettlementState::Complete);
+    assert_eq!(f.tree.read_widget(&output, |label| label.text.clone()).unwrap(), "68");
+
+    f.escape();
+    f.frame();
+    let probe = probe.borrow();
+    assert_eq!(probe.reduced, (1..=68).collect::<Vec<_>>());
+    assert_eq!(&probe.projected[68..], &[67, 68], "the older readout cannot be retried after a newer write");
+    assert_eq!(probe.changed, [false, true]);
+    assert!(!f.app.has_pending_local_commands());
+}
+
+#[test]
+fn refused_readout_retry_cannot_demote_an_outstanding_required_checkpoint() {
+    let (mut f, probe) = readout_probe();
+    let (emit, output) = {
+        let mut probe = probe.borrow_mut();
+        probe.required = true;
+        (probe.emitter.clone().unwrap(), probe.output.clone().unwrap())
+    };
+    let _wrong_tree = probe.borrow_mut().refuse_writes();
+    emit.try_emit(1).unwrap();
+    emit.try_emit(2).unwrap();
+    f.checkpoint();
+    assert_eq!(probe.borrow().reduced, [1]);
+    assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::ProjectionRefused);
+
+    probe.borrow_mut().required = false;
+    f.escape();
+    f.frame();
+    assert_eq!(probe.borrow().projected, [1, 1]);
+    assert_eq!(probe.borrow().reduced, [1]);
+    assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::ProjectionRefused);
+    assert_eq!(emit.try_emit(3).unwrap_err().reason, LocalCommandRefusal::CheckpointBlocked);
+    assert!(!f.app.has_pending_local_commands());
+
+    probe.borrow_mut().output = Some(output.clone());
+    f.escape();
+    f.frame();
+    assert_eq!(probe.borrow().projected, [1, 1, 1, 2]);
+    assert_eq!(probe.borrow().reduced, [1, 2]);
+    assert_eq!(f.tree.read_widget(&output, |label| label.text.clone()).unwrap(), "2");
+    assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::Ready);
+    assert!(!f.app.has_pending_local_commands());
+}
+
+#[test]
+fn stale_readout_does_not_excuse_missing_forwarding_or_outlive_its_anchor() {
+    for skip_forwarding in [false, true] {
+        let (mut f, probe) = readout_probe();
+        let (emit, output) = {
+            let probe = probe.borrow();
+            (probe.emitter.clone().unwrap(), probe.output.clone().unwrap())
+        };
+        let _wrong_tree = probe.borrow_mut().refuse_writes();
+        emit.try_emit(1).unwrap();
+        f.checkpoint();
+        assert_eq!(probe.borrow().settlements.last().unwrap().state, LocalCommandSettlementState::ProjectionRefused);
+
+        emit.try_emit(2).unwrap();
+        assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::BudgetPending);
+        if skip_forwarding {
+            probe.borrow_mut().skip_forwarding = true;
+            f.checkpoint();
+            assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::ProjectionRefused);
+            assert_eq!(emit.try_emit(3).unwrap_err().reason, LocalCommandRefusal::CheckpointBlocked);
+            assert!(!f.app.has_pending_local_commands());
+        }
+
+        f.tree.remove_node(f.tree.resolve_widget(&output).unwrap());
+        probe.borrow_mut().skip_forwarding = false;
+        f.checkpoint();
+        {
+            let probe = probe.borrow();
+            let receipt = probe.settlements.last().unwrap();
+            assert_eq!(receipt.state, LocalCommandSettlementState::Retired);
+            assert_eq!(receipt.delivered, 0);
+            assert_eq!(receipt.report.cancelled(), LocalCommandCount::Exact(1));
+            assert_eq!(receipt.report.settlement_not_forwarded(), LocalCommandCount::Exact(u64::from(skip_forwarding)));
+            assert_eq!(probe.reduced, [1]);
+            assert_eq!(probe.projected, [1]);
+        }
+        assert_eq!(emit.try_emit(4).unwrap_err().reason, LocalCommandRefusal::Retired);
+        assert_eq!(f.app.local_command_input_fence(), local_commands::InputFence::Ready);
+        assert!(!f.app.has_pending_local_commands());
+    }
 }

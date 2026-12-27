@@ -185,7 +185,7 @@ job keeps its own outcome.
 ## Current source: update a mounted widget
 
 Start with the complete [Hello World counter](../../examples/hello_world.rs)
-in the [native checkout for Learn by building](index.md#learn-by-building).
+in the [`0.295.0-beta` checkout for Learn by building](index.md#learn-by-building).
 Run the example from the checkout root. The [form exercise](#current-source-show-validation-beside-a-retained-field)
 uses the same checkout.
 Earlier TextField and editor material retains its own
@@ -224,7 +224,7 @@ The button already has a callback that queues a command for this screen.
 
 During [`HelloWorld::flush_pending_actions`](../../examples/hello_world.rs#L61-L75),
 the screen passes its counter, `Counter::increment` and this closure to
-`settle_with`.
+`settle_readout_with`.
 
 ~~~rust
 let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
@@ -237,7 +237,7 @@ let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
 ~~~
 
 `counter.text()` formats the count and any arithmetic error. The
-[`checked` adapter](../../src/model/local_commands.rs#L462-L499)
+[`checked` adapter](../../src/model/local_commands.rs#L468-L505)
 borrows the tree for the call. If the context has no tree, it returns
 `Refused` and skips both callbacks. With a tree, it calls the setter once.
 The setter checks that the handle still refers to this mount before
@@ -249,9 +249,11 @@ comparing the text.
 | `Ok(false)` | The label already has the text. This write adds no dirty work. | `Complete` |
 | `Err(error)` | The setter refused the write. | Report the original error and return `Refused`. |
 
-For a delivered click, `settle_with` runs the increment operation before
-the write. A refusal leaves the counter's result in place. A later
-projection-only retry calls the closure alone with the current counter.
+For a delivered click, `settle_readout_with` runs the increment operation
+before the write. A refusal leaves the result in place and the Button can
+still accept input. Recovery calls the closure alone with the latest count.
+Keep required settlement for writes that affect input, such as clearing an
+editor before the next character or validating a submitted value.
 [Local commands](local-commands.md#trace-a-failed-projection)
 traces that second call.
 
@@ -273,7 +275,8 @@ The following operations are **implemented**. Their contracts are **binding**.
   [checked label write](../../src/core/widget_tree/typed_access.rs#L527-L555) and the
   [readout and progress writes](../../src/core/widget_tree/typed_access.rs#L649-L697).
 - [HAL-425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) covers
-  [command settlement with `settle_with`](../../src/model/local_commands.rs#L906-L938).
+  [independent readout settlement](../../src/model/local_commands.rs#L928) and
+  [required settlement](../../src/model/local_commands.rs#L814).
 
 ### Choose the right update for an editor
 
@@ -442,11 +445,11 @@ cargo run --locked --bin form_field
 The help reads **Use at least 5 characters.** Save `"  abcd  "` to see
 **Enter at least 5 characters.** Insert a fifth letter before the trailing
 spaces and Save again to clear it. Both example tests passed with the
-changed minimum in a separate native project.
+changed minimum in a separate native project at the earlier `0.294.0-beta` pin.
 
-The [one-batch test](../../src/tests/app/local_commands_tests.rs#L2494)
+The [one-batch test](../../src/tests/app/local_commands_tests.rs#L2606)
 routes `ab`, Save and the later `c` before one frame. The
-[padded-title test](../../src/tests/app/local_commands_tests.rs#L2525)
+[padded-title test](../../src/tests/app/local_commands_tests.rs#L2637)
 checks both strings, equal feedback and retained identities. Run those
 tests from the checkout root on the original example with its default of `3`.
 

@@ -31,7 +31,7 @@ is a separate native and Web application pinned to published `0.280.0-beta`.
 You will build a small window, make one button change a number and check
 what happens when the number cannot grow any further. Use the
 [native checkout for Learn by building](index.md#learn-by-building) with
-Rust and Cargo. The counter uses `settle_with` and
+Rust and Cargo. The counter uses `settle_readout_with` and
 `LocalCommandProjection::checked`.
 
 Run [Hello World](../../examples/hello_world.rs) from the checkout root.
@@ -165,13 +165,16 @@ let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
 };
 
 // Recovery projects the current counter without incrementing it again.
-let result = self.commands.settle_with(cx, &mut self.counter, Counter::increment, project);
+let result = self.commands.settle_readout_with(cx, &mut self.counter, Counter::increment, project);
 ~~~
 
 `Counter::increment` adds one using checked arithmetic. It uses only
 application state. The screen's `project` closure owns the Label write and the
-typed-error diagnostic. When settlement offers a later retry, it runs only
-`project`, so the same click cannot add one twice.
+typed-error diagnostic. The label only reports the count. If the write is
+refused, further clicks still count. On a later eligible recovery, settlement
+runs only `project` to write the latest count without adding another click.
+Use [required settlement](local-commands.md#failure-retry-and-bounded-work)
+when the write determines how later input is interpreted.
 
 `checked` returns `Complete` both when the label already has the text and
 when the setter installs new text. The setter leaves equal text alone and
@@ -242,8 +245,11 @@ covers the separate case of embedding a child screen.
 
 [HAL-425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
 defines command settlement and the checked projection adapter. The
-[local-command owner tests](../../src/tests/app/local_commands_tests.rs#L363)
-exercise three routed clicks on the retained Label and check overflow.
+[`0.295.0-beta` source checkout](index.md#learn-by-building) was checked
+with default features. The [Hello World test](../../src/tests/app/local_commands_tests.rs#L376)
+exercises three routed clicks on the retained Label and checks overflow. The
+[independent readout test](../../src/tests/app/local_commands_tests.rs#L849)
+checks that a refused count write leaves peer input and Escape working.
 The [local-command guide](local-commands.md#trace-a-failed-projection) follows
 a failed write through recovery.
 
