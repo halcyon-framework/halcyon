@@ -1562,29 +1562,21 @@ pub enum InputPipelinePhase {
     PostProcess,
 }
 
-// ============================================================================
-// SPEC-HAL-079: Capture Modes
-// ============================================================================
-
-/// SPEC-HAL-079: Capture mode for pointer events.
-///
-/// Determines how capture behaves when the pointer moves.
-///
-/// INV-PC-MODE-EXPLICIT: Capture mode is set explicitly, never implicitly.
-/// INV-PC-MODE-HARD-PRIORITY: Hard capture always takes priority over Soft.
+/// Mode recorded with a pointer capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CaptureMode {
-    /// Widget receives all pointer events regardless of position.
-    /// Released only on: pointer-up, explicit cancel, widget destruction.
-    /// This is the default and existing behavior.
+    /// Keeps the owner as the target for ordinary pointer moves even when
+    /// the pointer leaves its bounds. Release or cancellation ends capture.
     Hard,
-    /// Widget receives events first IF pointer still intersects bounds.
-    /// Auto-released when pointer exits widget bounds (uses current layout rect).
-    /// Entry is explicit (on PointerDown or activation), never on hover.
+
+    /// Lets the router release capture when the pointer leaves the owner's
+    /// bounds. [`PointerCaptureManager::check_soft_capture_exit`] also releases
+    /// capture if the owner or its geometry is missing.
     Soft,
 }
 
 impl Default for CaptureMode {
+    /// Returns `CaptureMode::Hard`.
     fn default() -> Self {
         CaptureMode::Hard
     }
@@ -2179,17 +2171,19 @@ impl Default for FocusManager {
     }
 }
 
-// ============================================================================
-// SPEC-HAL-009: Pointer Capture
-// ============================================================================
-
-/// Pointer capture - for drag operations
+/// Mouse capture compatibility record for an interaction domain.
+///
+/// Per-pointer ownership lives in [`PointerCaptureManager`]. Updating this
+/// record changes only its recorded mouse widget and button.
 pub struct PointerCapture {
+    /// Widget ID recorded for mouse capture, if present.
     pub captured_widget: Option<TreeWidgetId>,
+    /// Button recorded for mouse capture, if present.
     pub button:          Option<PointerButton>,
 }
 
 impl PointerCapture {
+    /// Creates an empty record with both fields set to `None`.
     pub fn new() -> Self {
         Self {
             captured_widget: None,
@@ -2197,26 +2191,31 @@ impl PointerCapture {
         }
     }
 
+    /// Replaces both the recorded widget and the recorded button.
     pub fn capture(&mut self, widget_id: TreeWidgetId, button: PointerButton) {
         self.captured_widget = Some(widget_id);
         self.button = Some(button);
     }
 
+    /// Clears the recorded widget and button.
     pub fn release(&mut self) {
         self.captured_widget = None;
         self.button = None;
     }
 
+    /// Returns whether `widget_id` is the value recorded in `captured_widget`.
     pub fn is_captured_by(&self, widget_id: TreeWidgetId) -> bool {
         self.captured_widget == Some(widget_id)
     }
 
+    /// Returns whether `captured_widget` is set.
     pub fn is_captured(&self) -> bool {
         self.captured_widget.is_some()
     }
 }
 
 impl Default for PointerCapture {
+    /// Returns an empty mouse compatibility record.
     fn default() -> Self {
         Self::new()
     }
@@ -2240,90 +2239,76 @@ impl PointerId {
     pub const MOUSE: PointerId = PointerId(0);
 }
 
-/// SPEC-HAL-128: Error returned when capture request fails.
+/// Refusal from a pointer capture request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureError {
-    /// Another widget already holds capture for this pointer (INV-PC2).
-    AlreadyCaptured { by: TreeWidgetId },
+    /// A different widget already owns this pointer's capture.
+    AlreadyCaptured {
+        /// The current owner recorded by the manager.
+        by: TreeWidgetId,
+    },
 }
 
-/// SPEC-HAL-128: Pointer Capture Manager
+/// Per-pointer capture records for an interaction domain.
 ///
-/// Provides global, per-pointer capture tracking with the following invariants:
+/// This manager stores at most one owner for each pointer. Widget callbacks use
+/// [`capture_pointer_with_mode`](crate::core::widget::EventContext::capture_pointer_with_mode)
+/// and [`release_pointer`](crate::core::widget::EventContext::release_pointer)
+/// on `EventContext` to record requests. The router decides admission and
+/// delivery. [`Self::current_capture_with_mode`] reads the stored owner and mode.
 ///
-/// INV-PC1 — Explicit Capture Only
-///   Pointer capture occurs ONLY via explicit request.
-///   PointerDown alone MUST NOT capture.
-///
-/// INV-PC2 — Per-Pointer Exclusivity
-///   At most one widget may capture a PointerId.
-///
-/// INV-PC3 — Capture Lifetime
-///   Capture ends ONLY on:
-///     - pointer up
-///     - explicit cancel
-///     - widget destruction
-///     - SPEC-HAL-079: soft capture auto-releases when pointer exits bounds
-///
-/// INV-PC6 — Guaranteed Pointer-Up Delivery
-///   If a widget captures a pointer, it MUST receive pointer-up,
-///   even if pointer leaves window bounds.
-///
-/// SPEC-HAL-079: CaptureMode support (Soft vs Hard).
-/// INV-PC-MODE-EXPLICIT: Capture mode is set explicitly, never implicitly.
-/// INV-PC-MODE-HARD-PRIORITY: Hard capture always takes priority over Soft.
-///
+/// Qualified touch-scroll capture transfer uses a separate router path.
 pub struct PointerCaptureManager {
-    /// Per-pointer capture state: PointerId -> (capturing widget, mode)
     captures: std::collections::HashMap<PointerId, CaptureEntry>,
 }
 
-/// SPEC-HAL-079: Internal capture entry storing widget and mode.
 #[derive(Debug)]
 struct CaptureEntry {
     widget_id:   TreeWidgetId,
     mode:        CaptureMode,
+    // Binds a qualified touch capture to the original press and mount.
     touch_press: Option<(TouchPressIdentity, WidgetMountToken)>,
 }
 
 impl PointerCaptureManager {
+    /// Creates a manager with no capture entries.
     pub fn new() -> Self {
         Self {
             captures: std::collections::HashMap::new(),
         }
     }
 
-    /// Request capture for a pointer by a widget.
+    /// Requests `Hard` capture for `widget_id` in this manager.
     ///
-    /// INV-PC1: Capture is explicit only - this is the sole entry point.
-    /// INV-PC2: Returns error if another widget already has capture.
-    /// SPEC-HAL-079: Mode defaults to Hard for backward compatibility.
+    /// An unowned pointer takes `CaptureMode::Hard`. An entry already owned
+    /// by `widget_id` keeps its current mode. Both cases return `Ok(())`.
     ///
-    /// Returns `Ok(())` on success, `Err(CaptureError::AlreadyCaptured)` if
-    /// another widget holds capture for this pointer.
+    /// # Errors
+    ///
+    /// Returns [`CaptureError::AlreadyCaptured`] if another widget owns the pointer.
     pub fn request_capture(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId) -> Result<(), CaptureError> {
         self.request_capture_with_mode(pointer_id, widget_id, CaptureMode::Hard)
     }
 
-    /// SPEC-HAL-079: Request capture with explicit mode.
+    /// Requests capture with the given `mode` in this manager.
     ///
-    /// INV-PC1: Capture is explicit only - this is the sole entry point.
-    /// INV-PC2: Returns error if another widget already has capture.
-    /// INV-PC-MODE-EXPLICIT: Mode is explicitly specified.
+    /// An unowned pointer records `widget_id` and `mode`. An entry already
+    /// owned by `widget_id` keeps its original mode. Both return `Ok(())`.
     ///
-    /// Returns `Ok(())` on success, `Err(CaptureError::AlreadyCaptured)` if
-    /// another widget holds capture for this pointer.
+    /// # Errors
+    ///
+    /// Returns [`CaptureError::AlreadyCaptured`] naming the current owner when
+    /// another widget owns the pointer, regardless of either capture mode.
     pub fn request_capture_with_mode(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId, mode: CaptureMode) -> Result<(), CaptureError> {
-        // INV-PC2: Check if already captured by another widget
         if let Some(existing) = self.captures.get(&pointer_id) {
             if existing.widget_id != widget_id {
                 return Err(CaptureError::AlreadyCaptured { by: existing.widget_id });
             }
-            // Already captured by same widget - no-op success
+
+            // Same-owner requests keep the stored mode and touch association.
             return Ok(());
         }
 
-        // INV-PC1: Explicit capture granted
         self.captures.insert(
             pointer_id,
             CaptureEntry {
@@ -2355,12 +2340,13 @@ impl PointerCaptureManager {
         })
     }
 
-    /// HAL-396 §5: publish a previously validated touch-scroll capture.
+    // Publish the touch-scroll capture after the router qualifies the transfer.
     pub(crate) fn capture_touch_scroll(&mut self, press: TouchPressIdentity, former_mount: Option<&WidgetMountToken>, winner: WidgetMountToken) {
         assert!(
             self.current_capture(press.pointer)
                 .is_none_or(|owner| { owner == winner.owner() || former_mount.is_some_and(|mount| self.owns_touch_press(press, mount)) })
         );
+
         self.captures.insert(
             press.pointer,
             CaptureEntry {
@@ -2371,12 +2357,7 @@ impl PointerCaptureManager {
         );
     }
 
-    /// Release capture for a pointer by the owning widget.
-    ///
-    /// INV-PC3: Explicit release is one way capture ends.
-    ///
-    /// Only succeeds if the widget currently holds the capture.
-    /// If another widget holds capture, or no capture exists, this is a no-op.
+    /// Removes the pointer's entry only if `widget_id` is its recorded owner.
     pub fn release_capture(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId) {
         if let Some(existing) = self.captures.get(&pointer_id) {
             if existing.widget_id == widget_id {
@@ -2386,63 +2367,44 @@ impl PointerCaptureManager {
         }
     }
 
-    /// Cancel capture for a pointer unconditionally.
+    /// Removes the pointer's entry regardless of its recorded owner.
     ///
-    /// INV-PC3: Explicit cancel is one way capture ends.
-    ///
-    /// Used for:
-    /// - Pointer up events (automatic release)
-    /// - ESC cancellation
-    /// - Widget destruction
+    /// This clears only the manager entry. The router's
+    /// [tree-aware cancellation](crate::core::event_router::EventRouter::cancel_pointer_session_with_tree)
+    /// handles widget notifications and gesture session cleanup.
     pub fn cancel_capture(&mut self, pointer_id: PointerId) {
         if let Some(entry) = self.captures.remove(&pointer_id) {
             tracing::debug!("SPEC-HAL-128: Cancelled capture for pointer {:?} (was {:?})", pointer_id.0, entry.widget_id.0);
         }
     }
 
-    /// Query which widget currently captures a pointer.
-    ///
-    /// Returns `None` if the pointer is not captured.
+    /// Returns the stored owner, or `None` when this pointer has no entry.
     pub fn current_capture(&self, pointer_id: PointerId) -> Option<TreeWidgetId> {
         self.captures.get(&pointer_id).map(|e| e.widget_id)
     }
 
-    /// SPEC-HAL-079: Query capture with mode info.
-    ///
-    /// Returns `None` if the pointer is not captured.
+    /// Returns the stored owner and mode, or `None` when the pointer has no entry.
     pub fn current_capture_with_mode(&self, pointer_id: PointerId) -> Option<(TreeWidgetId, CaptureMode)> {
         self.captures.get(&pointer_id).map(|e| (e.widget_id, e.mode))
     }
 
-    /// Check if a pointer is currently captured.
+    /// Returns whether this manager has a capture entry for the pointer.
     pub fn is_captured(&self, pointer_id: PointerId) -> bool {
         self.captures.contains_key(&pointer_id)
     }
 
-    /// Check if a specific widget holds capture for a pointer.
+    /// Returns whether the pointer's capture entry names `widget_id`.
     pub fn is_captured_by(&self, pointer_id: PointerId, widget_id: TreeWidgetId) -> bool {
         self.captures.get(&pointer_id).map(|e| e.widget_id == widget_id).unwrap_or(false)
     }
 
-    /// SPEC-HAL-145 / SPEC-HAL-078A: Whether any pointer is currently captured
-    /// in this domain.
-    ///
-    /// Used by the frame pipeline to suppress layout-transition binding while
-    /// the user is direct-manipulating (drag, drag-scroll, drag-select, etc.).
-    /// During direct manipulation, layout transitions would introduce a
-    /// 300ms-eased lag between input and visual response — the wrong contract.
-    /// Layout transitions exist for non-user-driven layout changes only.
-    ///
-    /// Allocation-free (unlike `active_pointers()` which returns a `Vec`).
+    /// Returns whether this manager has any capture entries, without allocating
+    /// a pointer snapshot.
     pub fn is_any_captured(&self) -> bool {
         !self.captures.is_empty()
     }
 
-    /// Release all captures held by a specific widget.
-    ///
-    /// INV-PC3: Widget destruction releases captures.
-    ///
-    /// Called when a widget is removed from the tree.
+    /// Removes all entries in this manager whose recorded owner is `widget_id`.
     pub fn release_all_for_widget(&mut self, widget_id: TreeWidgetId) {
         self.captures.retain(|pointer_id, entry| {
             if entry.widget_id == widget_id {
@@ -2454,18 +2416,14 @@ impl PointerCaptureManager {
         });
     }
 
-    /// SPEC-HAL-128 Stage 6: Get all currently active (captured) pointer IDs.
-    ///
-    /// Used by `cancel_all_pointer_sessions` and other multi-pointer operations
-    /// to iterate over all active pointers without hardcoding PointerId::MOUSE.
+    /// Returns an owned snapshot of the captured pointer IDs in unspecified order.
     pub fn active_pointers(&self) -> Vec<PointerId> {
         self.captures.keys().copied().collect()
     }
 
-    /// SPEC-HAL-151: Cancel all captures unconditionally.
+    /// Clears every capture entry in this manager.
     ///
-    /// Used for domain teardown on focus loss.
-    /// INV-151-FOCUS-TEARDOWN: All captures must be released when window loses focus.
+    /// Widget notifications and gesture session cleanup belong to the router.
     pub fn cancel_all_captures(&mut self) {
         let count = self.captures.len();
         self.captures.clear();
@@ -2474,39 +2432,34 @@ impl PointerCaptureManager {
         }
     }
 
-    /// SPEC-HAL-079: Check and auto-release soft captures that pointer has exited.
+    /// Removes a soft capture if the owner or its geometry is missing or the
+    /// pointer is outside its stored paint rectangle.
     ///
-    /// Called during PointerMove processing.
+    /// Compares `pointer_pos` directly to the stored unscrolled absolute paint
+    /// rectangle. The left and top edges are inside. The right and bottom
+    /// edges are outside.
     ///
-    /// CRITICAL: Queries CURRENT layout rect from tree, never uses cached bounds.
-    /// This ensures correctness after layout rebuilds.
-    ///
-    /// Returns true if a soft capture was released.
+    /// Returns `true` when it removes the soft entry. An inside soft capture,
+    /// a hard capture, and an absent entry return `false`. This check updates
+    /// the manager only. The router owns widget notifications and delivery.
     pub fn check_soft_capture_exit(&mut self, pointer_id: PointerId, pointer_pos: (f32, f32), tree: &crate::core::widget_tree::WidgetTree) -> bool {
-        // Check if there's a soft capture for this pointer
         let should_release = if let Some(entry) = self.captures.get(&pointer_id) {
             if entry.mode == CaptureMode::Soft {
-                // Query CURRENT layout rect from tree (not cached)
                 if let Some(node_id) = tree.find_node_by_widget_id(entry.widget_id) {
                     if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
-                        // Check if pointer is outside widget bounds
                         let (px, py) = pointer_pos;
                         let inside = px >= abs_rect.x && px < abs_rect.x + abs_rect.width && py >= abs_rect.y && py < abs_rect.y + abs_rect.height;
                         !inside
                     } else {
-                        // Widget has no bounds - release
                         true
                     }
                 } else {
-                    // Widget not in tree anymore - release
                     true
                 }
             } else {
-                // Hard capture - don't auto-release
                 false
             }
         } else {
-            // No capture
             false
         };
 
@@ -2522,6 +2475,7 @@ impl PointerCaptureManager {
 }
 
 impl Default for PointerCaptureManager {
+    /// Returns an empty manager.
     fn default() -> Self {
         Self::new()
     }
