@@ -20,6 +20,13 @@ use std::{cell::RefCell, rc::Rc};
 
 const ORDER_BOOK_TEXT_LAYER: ZIndex = LAYER_CONTENT + 7;
 
+/// The scrollable rows of an [`OrderBook`](crate::widgets::order_book::OrderBook).
+///
+/// Create the body with [`OrderBook::create_body`](crate::widgets::order_book::OrderBook::create_body)
+/// on the book that will receive its events. It shares that book's display
+/// data, draws asks in reverse order above the spread and bids in supplied
+/// order below it. The surrounding [`ScrollArea`](crate::widgets::scroll_area::ScrollArea)
+/// owns scrolling and clipping.
 pub struct OrderBookBody {
     id:               WidgetInternalId,
     pub(crate) state: Rc<RefCell<OrderBookState>>,

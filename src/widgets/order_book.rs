@@ -1,9 +1,6 @@
-// SPEC-HAL-303: OrderBook Widget — Projection-Only Tabular Ladder
-//
-// Container widget: header + ScrollArea(OrderBookBody) + ratio bar.
-// Follows the ListView tree pattern with Rc<RefCell<OrderBookState>>.
-//
-// INV-303-0: Projection-only. No book state ownership.
+// The application owns the book. These widgets share display snapshots and
+// interaction state so row input can reach the same container that paints
+// the background (draft SPEC-HAL-303, INV-303-0 and INV-303-2).
 
 use crate::{
     core::{
@@ -273,10 +270,17 @@ pub(crate) fn format_total(config: &OrderBookConfig, total: f64) -> String {
 
 // ── OrderBook container widget ──
 
-/// SPEC-HAL-303: Tabular order book ladder widget.
+/// Displays supplied bids and asks on opposite sides of a spread.
 ///
-/// Tree: OrderBook → ScrollArea → OrderBookBody.
-/// INV-303-0: Projection-only. Does not own book state.
+/// Use [`Self::create_body`] before mounting the book. Install a [`ScrollArea`]
+/// as its first child, then mount the body as that area's content. If you use
+/// [`ScrollArea::new_unwired`], call [`ScrollArea::wire_content`] once with the
+/// body node before the first layout. Pass the scroll area's own node to
+/// [`Self::set_scroll_area`] so the book can center the spread.
+///
+/// The application owns the source data and decides what a row press means.
+/// Read row interactions through [`Self::take_events`]. The complete tree
+/// assembly is in `examples/order_book.rs`.
 pub struct OrderBook {
     id:                   WidgetInternalId,
     state:                Rc<RefCell<OrderBookState>>,
@@ -294,6 +298,7 @@ pub struct OrderBook {
 }
 
 impl OrderBook {
+    /// Creates an empty book with default display settings. The row body is mounted separately.
     pub fn new() -> Self {
         Self {
             id:                   WidgetInternalId::new(),
@@ -307,27 +312,36 @@ impl OrderBook {
         }
     }
 
+    /// Replaces the display settings shared with this book's row body.
     pub fn with_config(self, config: OrderBookConfig) -> Self {
         self.state.borrow_mut().config = config;
         self
     }
 
-    /// Create the body widget. Shares state with this container via Rc.
+    /// Creates a new [`OrderBookBody`] sharing this book's display data and event queue.
+    /// Mount it under this book's [`ScrollArea`]. A body from a different book
+    /// would paint that book's rows and report interactions to it.
     pub fn create_body(&self) -> OrderBookBody {
         OrderBookBody::new(self.state.clone())
     }
 
+    /// Installs a new receiver and returns the book with its bounded update sender.
+    /// The channel holds four messages. A widget update drains available messages,
+    /// keeping the latest bids, asks and last price independently. A snapshot
+    /// replaces both sides in that sequence.
     pub fn with_update_channel(mut self) -> (Self, crossbeam_channel::Sender<OrderBookUpdate>) {
         let (tx, rx) = crossbeam_channel::bounded(UPDATE_CHANNEL_CAPACITY);
         self.update_rx = Some(rx);
         (self, tx)
     }
 
-    /// Set the ScrollArea NodeId for programmatic scroll control.
+    /// Records the [`ScrollArea`] node used for spread centering during layout.
+    /// This takes the viewport's ID. [`ScrollArea::wire_content`] takes the body's ID.
     pub fn set_scroll_area(&mut self, id: NodeId) {
         self.scroll_area_id = Some(id);
     }
 
+    /// Replaces the ask rows and compares them with the previous asks for change highlights.
     pub fn set_asks(&mut self, asks: BookSide) {
         let mut state = self.state.borrow_mut();
         let old: Vec<(f64, f64)> = state.asks.levels.iter().map(|l| (l.price, l.quantity)).collect();
@@ -335,6 +349,7 @@ impl OrderBook {
         state.asks = asks;
     }
 
+    /// Replaces the bid rows and compares them with the previous bids for change highlights.
     pub fn set_bids(&mut self, bids: BookSide) {
         let mut state = self.state.borrow_mut();
         let old: Vec<(f64, f64)> = state.bids.levels.iter().map(|l| (l.price, l.quantity)).collect();
@@ -342,6 +357,7 @@ impl OrderBook {
         state.bids = bids;
     }
 
+    /// Replaces both sides. If the book was empty, the first snapshot skips change detection.
     pub fn set_book(&mut self, bids: BookSide, asks: BookSide) {
         let mut state = self.state.borrow_mut();
         if !state.bids.levels.is_empty() || !state.asks.levels.is_empty() {
@@ -354,29 +370,39 @@ impl OrderBook {
         state.asks = asks;
     }
 
+    /// Stores the last price. The supplied direction sets the spread color.
     pub fn set_last_price(&mut self, price: f64, direction: PriceDirection) {
         let mut state = self.state.borrow_mut();
         state.last_price = price;
         state.last_direction = direction;
     }
 
+    /// Applies [`Self::set_asks`] and returns the book.
     pub fn with_asks(mut self, asks: BookSide) -> Self {
         self.set_asks(asks);
         self
     }
+
+    /// Applies [`Self::set_bids`] and returns the book.
     pub fn with_bids(mut self, bids: BookSide) -> Self {
         self.set_bids(bids);
         self
     }
+
+    /// Applies [`Self::set_last_price`] and returns the book.
     pub fn with_last_price(mut self, price: f64, direction: PriceDirection) -> Self {
         self.set_last_price(price, direction);
         self
     }
 
+    /// Drains the pending row events in arrival order. A press on a level
+    /// queues [`OrderBookEvent::LevelClicked`] on pointer down. The spread
+    /// has no level to select. The queue retains the latest 128 events.
     pub fn take_events(&mut self) -> Vec<OrderBookEvent> {
         std::mem::take(&mut self.state.borrow_mut().pending_events)
     }
 
+    /// Records a sweep for the supplied side and price interval. The marker decays during updates.
     pub fn mark_sweep(&mut self, min_price: f64, max_price: f64, side: BookSideKind) {
         self.state.borrow_mut().sweeps.push((min_price, max_price, side, 1.0));
     }
