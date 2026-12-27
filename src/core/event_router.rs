@@ -769,34 +769,23 @@ impl EventRouter {
         self.clipboard.as_mut().map(|c| c as *mut _).unwrap_or(std::ptr::null_mut())
     }
 
-    // =========================================================================
-    // DEPRECATED PATH — Lifecycle-correct, do not extend
-    // =========================================================================
-    //
-    // route_pointer_event is the legacy entry point before InputFusion.
-    // It still has correct capture lifecycle (teardown on PointerUp), but:
-    //   - Does NOT use four-phase pipeline
-    //   - Does NOT have phase guards
-    //   - Should NOT be extended with new features
-    //
-    // All new work uses route_input_event with FusedInputEvent.
-    // =========================================================================
+    // Legacy pointer and key wrappers share the widget dispatch phase guard.
 
-    /// Route a pointer event through the widget tree (DEPRECATED)
+    /// Routes a legacy pointer event using the domain's mouse capture and session slot.
     ///
-    /// SPEC-HAL-009 Section 6.1: Pointer Event Routing
-    /// SPEC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos conversion
+    /// `Down` starts a session and uses existing capture or a hit test.
+    /// A hit selects a target for dispatch. Capture is decided separately.
+    /// Without capture, `Move` can update hover and `Up` skips widget delivery.
+    /// Any captured `Up` delivery precedes final gesture resolution and teardown.
     ///
-    /// Pointer capture semantics:
-    /// - On PointerDown: hit-test to find target, set capture to that widget
-    /// - On Move/Up while captured: route ONLY to captured widget (no hit-test)
-    /// - On PointerUp: auto-release capture after delivery
-    /// - Scroll/Wheel: never capture, always hit-test
+    /// `Scroll` bypasses capture routing and returns before that final handling.
+    /// Active touch scrolling can suppress it. This entry supplies no animation.
     ///
-    /// SPEC-HAL-128 Stage 3.H: Single resolution point - gesture commit resolution happens
-    /// exactly once at the end of this function, after all dispatch phases complete.
+    /// # Panics
     ///
-    /// SPEC-HAL-151: Accepts domain state explicitly for interaction isolation.
+    /// This entry dispatches in the current phase. In debug builds, reaching
+    /// widget dispatch outside `Routing` panics. The wrapper supplies no text
+    /// engine, so a callback calling `EventContext::text_engine()` panics.
     #[deprecated(since = "0.1.3", note = "Use route_input_event with FusedInputEvent instead")]
     pub fn route_pointer_event(&mut self, tree: &mut WidgetTree, event: PointerEvent, domain_state: &mut InteractionDomainState) {
         self.validate_capture_target(tree, PointerId::MOUSE, domain_state);
@@ -887,7 +876,7 @@ impl EventRouter {
                     if tree.find_node_by_widget_id(captured_id).is_none() {
                         tracing::warn!("SPEC-HAL-128 Stage 5: Captured widget {:?} destroyed, cancelling session", captured_id.0);
                         self.cancel_pointer_session(PointerId::MOUSE, CancellationReason::WidgetDestroyed, domain_state);
-                        // Fall through to non-captured handling
+                        // This cancelled event skips the hit-test branch.
                     } else {
                         // Exclusive capture: route directly to captured widget, no hit-testing
                         // Compute local_pos relative to captured widget
@@ -965,7 +954,7 @@ impl EventRouter {
         }
     }
 
-    /// Route scroll events (never captured, always hit-test)
+    // An active touch-scroll source suppresses this legacy scroll path.
     fn route_scroll_event(&mut self, tree: &mut WidgetTree, event: PointerEvent, domain_state: &mut InteractionDomainState) {
         if domain_state.touch_scroll_source().is_some() {
             return;
@@ -984,8 +973,16 @@ impl EventRouter {
         }
     }
 
-    /// Route a key event to the focused widget
-    /// SPEC-HAL-009 Section 6.2: Keyboard Event Routing
+    /// Offers a legacy key event at `Target` to the focused widget, if any.
+    ///
+    /// Forwards the optional animation context. Binding lookup and general
+    /// keyboard policy are outside this entry point.
+    ///
+    /// # Panics
+    ///
+    /// This entry dispatches in the current phase. In debug builds, reaching
+    /// widget dispatch outside `Routing` panics. The wrapper supplies no text
+    /// engine, so a callback calling `EventContext::text_engine()` panics.
     #[deprecated(since = "0.1.3", note = "Use route_input_event with FusedInputEvent instead")]
     pub fn route_key_event(
         &mut self,
@@ -1007,8 +1004,6 @@ impl EventRouter {
         if let Some(focused_id) = domain_state.focus_manager.focused() {
             self.route_to_widget(tree, focused_id, &Event::Key(event), None, domain_state, animation);
         }
-        // If no widget is focused, key events are dropped
-        // TODO: Could add global key handler here
     }
 
     fn clear_focused_read_only_selection_on_outside_down(
@@ -5431,7 +5426,7 @@ fn collect_children(tree: &WidgetTree, parent_id: NodeId) -> Vec<NodeId> {
 // ============================================================================
 
 impl EventRouter {
-    /// SPEC-HAL-241: Walk up from a hit widget to find the first ancestor that accepts a drop.
+    // Check the hit itself, then its parents, for the first widget that accepts the payload type.
     fn find_eligible_drop_target(tree: &WidgetTree, start: TreeWidgetId, payload_type: std::any::TypeId) -> Option<TreeWidgetId> {
         let mut current_node = tree.find_node_by_widget_id(start);
         while let Some(node_id) = current_node {
@@ -5443,24 +5438,24 @@ impl EventRouter {
         None
     }
 
-    /// Route a fused input event through the widget tree
-    /// SPEC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
-    /// SPEC-HAL-038 Stage 2: Added optional root parameter for Tab navigation
-    /// SPEC-HAL-021 Stage 5: Animation capability injection for target widget input.
-    #[allow(deprecated)] // Uses deprecated route_pointer_event/route_key_event internally during transition
-    /// SPEC-HAL-021 Stage 3: Route input event with optional animation capability.
+    #[allow(deprecated)]
+    /// Routes a bare fused input payload.
     ///
-    /// # Arguments
-    /// * `tree` - The widget tree to route through
-    /// * `event` - The fused input event to route
-    /// * `root` - Optional root node for focus scope (Tab navigation)
-    /// * `text_engine` - Text engine for synchronous layout cache rebuild (INV-TEXT-GEOM-PHASE)
-    /// * `animation` - Optional animation capability from TransitionLayer
-    /// * `domain_state` - Interaction domain state (SPEC-HAL-151)
+    /// Pass a whole `SessionQualifiedInput` to [`Self::route_session_input_event`]
+    /// when available. The bare payload omits the original press provenance,
+    /// delivery identity, and qualified touch motion.
     ///
-    /// SPEC-HAL-151: All interaction state is passed explicitly via domain_state.
-    /// INV-TL-2: Router accepts animation capability but does not own or create it.
-    /// Animation capability is forwarded to target widget interactions and hover lifecycle.
+    /// Supply the tree, optional input root, and interaction domain for the
+    /// same input context. Hit testing and navigation use `root` where
+    /// applicable. The routing path determines whether callbacks receive
+    /// the text engine or the optional animation context.
+    ///
+    /// # Panics
+    ///
+    /// Panics in all builds when the domain has an active absolute-geometry
+    /// watch and the payload is a pointer down, move or up, a touch down,
+    /// move, up or cancel, or a drag start, update or end. In that case the
+    /// guard requires the press provenance missing from a bare payload.
     pub fn route_input_event(
         &mut self,
         tree: &mut WidgetTree,
@@ -5482,6 +5477,13 @@ impl EventRouter {
     ///
     /// Preparation can discard a replayed delivery or a press from another tree,
     /// window, or domain before dispatch.
+    ///
+    /// # Panics
+    ///
+    /// Panics in all builds if an absolute-geometry watch is active in the
+    /// domain and the envelope lacks press provenance for a pointer down,
+    /// move or up, a touch down, move, up or cancel, or a drag start,
+    /// update or end.
     pub fn route_session_input_event(
         &mut self,
         tree: &mut WidgetTree,
