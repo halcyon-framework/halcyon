@@ -203,22 +203,34 @@ impl Model {
         self.views.retain(|view| view.lifetime != lifetime);
     }
 
+    fn reject_source(&mut self, reason: Refusal) -> Refusal {
+        self.input_error = Some(reason);
+        for view in &mut self.views {
+            view.preview = None;
+        }
+
+        // A queued reply can arrive after the editor returns to the same bytes.
+        for record in &mut self.active {
+            if matches!(record.ticket.owner, RequestOwner::Preview(_)) && record.state == RequestState::Pending {
+                record.state = RequestState::Canceled;
+            }
+        }
+
+        reason
+    }
+
     pub fn edit_source(&mut self, source: String) -> Result<bool, Refusal> {
         if source.len() > INPUT_LIMIT {
-            self.input_error = Some(Refusal::InputTooLarge);
-            for view in &mut self.views {
-                view.preview = None;
-            }
-            return Err(Refusal::InputTooLarge);
+            return Err(self.reject_source(Refusal::InputTooLarge));
         }
+
         if source == self.source.as_ref() {
             self.input_error = None;
             return Ok(false);
         }
 
         let Some(next) = self.revision.0.checked_add(1) else {
-            self.input_error = Some(Refusal::IdentityExhausted);
-            return Err(Refusal::IdentityExhausted);
+            return Err(self.reject_source(Refusal::IdentityExhausted));
         };
         self.source = Arc::from(source);
         self.revision = Revision(next);
@@ -324,7 +336,7 @@ impl Model {
             if record.state == RequestState::Superseded {
                 return Some(Admission::Superseded);
             }
-            if record.state == RequestState::Canceled || self.input_error.is_some() {
+            if record.state == RequestState::Canceled {
                 return Some(Admission::Canceled);
             }
             if record.ticket.revision != self.revision {
@@ -453,10 +465,35 @@ mod identity_tests {
         model.next_job = u64::MAX - 1;
         assert!(matches!(model.start_jobs(), Err(Refusal::IdentityExhausted)));
         assert_eq!(model.outstanding(), 0);
+
         let source = Arc::clone(&model.source);
         model.revision = Revision(u64::MAX);
+        let success = |work: &Work| Completion {
+            ticket: work.ticket,
+            result: Ok(analyze(&work.input)),
+        };
+        let visible = model.preview(view).unwrap();
+        assert_eq!(model.admit(success(&visible)), Admission::Accepted);
+        let pending = model.preview(view).unwrap();
+        assert_eq!(model.view(view).unwrap().preview.unwrap().ticket, visible.ticket);
+
         assert_eq!(model.edit_source("different".into()), Err(Refusal::IdentityExhausted));
         assert_eq!(model.source, source);
         assert_eq!(model.revision, Revision(u64::MAX));
+        assert!(model.view(view).unwrap().preview.is_none());
+        assert_eq!(model.view(view).unwrap().pending, Some(pending.ticket));
+        assert!(model.should_cancel(pending.ticket));
+        assert!(matches!(model.preview(view), Err(Refusal::IdentityExhausted)));
+
+        assert_eq!(model.edit_source(source.to_string()), Ok(false));
+        assert_eq!(model.input_error, None);
+        assert_eq!(model.revision, Revision(u64::MAX));
+        assert!(Arc::ptr_eq(&model.source, &source));
+        assert!(model.should_cancel(pending.ticket));
+
+        assert_eq!(model.admit(success(&pending)), Admission::Canceled);
+        assert!(model.view(view).unwrap().preview.is_none());
+        assert!(model.view(view).unwrap().pending.is_none());
+        assert_eq!(model.outstanding(), 0);
     }
 }

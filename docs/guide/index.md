@@ -34,8 +34,10 @@ Halcyon checkout. You can go straight to the task you need.
 | GPU integration | [Compose two objects with shared depth](shared-depth-viewport.md) | What work changes when only the camera moves? |
 | Rendering and input | [Test a hit without a window](shared-depth-viewport.md#prove-the-timing-without-a-window) | Is a hit still valid between requesting and preparing a new frame? |
 
-The counter and local-command paths use the current `0.293.0-beta` checkout
-with default features. The other dated exercises in this table keep the
+The counter and local-command paths and the
+[background-jobs input-repair exercise](background-jobs.md#repair-an-edit-without-reviving-an-old-preview)
+use the current `0.293.0-beta` checkout with default features.
+The other dated exercises in this table keep the
 `0.292.0-beta` source revision `29388647dd6dc9e5bbea177c94b09425194b16c4`.
 Run Cargo commands
 from the repository root unless an exercise puts you in its own project.
@@ -214,7 +216,7 @@ advanced. The `stale` marker records that revision difference. The checks in eac
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
 | [local-commands.md](local-commands.md) | first-class | Current `0.293.0-beta` checkout recipe. Earlier `0.292.0-beta` compile and routed evidence retained | `b6945ecbf40837cd08723d8a7588f087657851c2` (failure cases), `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-27 (failure cases), 2026-12-26 | SPEC-HAL-407/409/410/425F | Command order, receipts, checked writes and projection-only recovery |
 | [document-workspace.md](document-workspace.md) | first-class | `stale` · Native example compiled, workspace and replacement tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-407/408/409/410/420 | Edit a record, switch its view and close or reopen its document |
-| [background-jobs.md](background-jobs.md) | first-class | `stale` · Native example compiled, model and worker tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-407/409/410/411 | Check late results, release capacity and wake the UI |
+| [background-jobs.md](background-jobs.md) | first-class | Current `0.293.0-beta` checkout input-repair exercise. Earlier `0.292.0-beta` native compile, model and worker evidence retained | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-407/409/410/411 | Check late results, release capacity and wake the UI |
 | [shared-depth-viewport.md](shared-depth-viewport.md) | first-class | `stale` · Native example compiled, headless GPU and association tests passed | `29388647dd6dc9e5bbea177c94b09425194b16c4` | 2026-12-26 | SPEC-HAL-266A/295A/357 | Move an embedded plane and query the committed target |
 | [custom-render-pass.md](custom-render-pass.md) | first-class | `stale` · Native headless test and green variant passed | `b6945ecbf40837cd08723d8a7588f087657851c2` | 2026-12-27 | SPEC-HAL-040/263A/266A/295A/355 | Record a triangle, check two Image pixels and verify registration lifetime |
 | [diagnosing-a-frame.md](diagnosing-a-frame.md) | first-class | `stale` · Audited Showcase compiled, readout and atlas checks passed | `b6945ecbf40837cd08723d8a7588f087657851c2` | 2026-12-27 | SPEC-HAL-029/040/042/066/266A/295A/354/355/357/360 | Distinguish cadence from timing and model texture memory |

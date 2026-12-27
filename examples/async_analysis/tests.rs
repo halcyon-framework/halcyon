@@ -171,6 +171,67 @@ fn exact_utf8_stats_and_input_boundary_never_silently_analyze_old_or_truncated_t
 }
 
 #[test]
+fn rejected_edit_keeps_pending_previews_canceled_after_identical_repair() {
+    let (mut model, primary) = model_with_view();
+    let peer = model.open_view().unwrap();
+    let views = [primary, peer];
+    for view in views {
+        let visible = model.preview(view).unwrap();
+        assert_eq!(model.admit(complete(&visible)), Admission::Accepted);
+    }
+
+    let superseded = model.preview(primary).unwrap();
+    let previews = views.map(|view| model.preview(view).unwrap());
+    let [first_job, second_job] = model.start_jobs().unwrap();
+    let document = model.document;
+    let revision = model.revision;
+    let source = model.source.clone();
+    assert_eq!(model.outstanding(), 5);
+
+    assert_eq!(model.edit_source("x".repeat(model::INPUT_LIMIT + 1)), Err(Refusal::InputTooLarge));
+    for (view, work) in views.into_iter().zip(&previews) {
+        assert!(model.view(view).unwrap().preview.is_none());
+        assert_eq!(model.view(view).unwrap().pending, Some(work.ticket));
+        assert!(model.should_cancel(work.ticket));
+    }
+    assert!(matches!(model.preview(primary), Err(Refusal::InputTooLarge)));
+    assert!(matches!(model.start_jobs(), Err(Refusal::InputTooLarge)));
+    assert!(!model.should_cancel(first_job.ticket));
+    assert!(!model.should_cancel(second_job.ticket));
+    assert_eq!(model.admit(complete(&second_job)), Admission::Accepted);
+
+    assert_eq!(model.edit_source(source.to_string()), Ok(false));
+    assert_eq!(model.input_error, None);
+    assert_eq!(model.document, document);
+    assert_eq!(model.revision, revision);
+    assert!(std::sync::Arc::ptr_eq(&model.source, &source));
+
+    assert_eq!(model.admit(complete(&superseded)), Admission::Superseded);
+    for (view, work) in views.into_iter().zip(&previews) {
+        assert!(model.should_cancel(work.ticket));
+        assert_eq!(model.view(view).unwrap().pending, Some(work.ticket));
+        assert_eq!(model.admit(complete(work)), Admission::Canceled);
+        assert_eq!(model.admit(complete(work)), Admission::Duplicate);
+        assert!(model.view(view).unwrap().preview.is_none());
+        assert!(model.view(view).unwrap().pending.is_none());
+    }
+    assert_eq!(model.admit(complete(&first_job)), Admission::Accepted);
+    assert_eq!(model.jobs[0].last, Some(complete(&first_job)));
+    assert_eq!(model.jobs[1].last, Some(complete(&second_job)));
+    assert!(model.jobs.iter().all(|slot| slot.pending.is_none()));
+    assert_eq!(model.outstanding(), 0);
+
+    for view in views {
+        let fresh = model.preview(view).unwrap();
+        assert_eq!(fresh.ticket.revision, revision);
+        assert!(!model.should_cancel(fresh.ticket));
+        assert_eq!(model.admit(complete(&fresh)), Admission::Accepted);
+        assert_eq!(model.view(view).unwrap().preview.unwrap().ticket, fresh.ticket);
+    }
+    assert_eq!(model.outstanding(), 0);
+}
+
+#[test]
 fn actual_open_refusal_ends_the_refmut_and_failed_native_open_retires_its_candidate() {
     let mut screen = screen();
     screen.shared.borrow_mut().model.open_view().unwrap();
@@ -286,6 +347,85 @@ fn real_pool_leases_are_bounded_and_settlement_admits_at_most_four_records() {
         assert_eq!(app.transport.as_ref().unwrap().pool.thread_count(), 2);
         assert_eq!(app.leases.len(), 0);
     }
+}
+
+#[test]
+fn published_preview_stays_canceled_through_mounted_source_repair() {
+    let mut screen = screen();
+    let (wake, notified) = mpsc::channel();
+    screen.shared.borrow_mut().transport = Some(Transport::new(move || wake.send(()).is_ok()).unwrap());
+
+    let mut app = AppContext::new(Theme::light());
+    let mut tree = WidgetTree::new();
+    let parent_node = tree.create_root(Box::new(Flex::column()), None, 0);
+    screen.mount(&mut ScreenFrameContext {
+        app: &mut app,
+        tree: &mut tree,
+        parent_node,
+    });
+    let readouts = &screen.mounted.as_ref().unwrap().readouts;
+    let preview = readouts[1].clone();
+    let admission = readouts[6].clone();
+    let preview_node = tree.resolve_widget(&preview).unwrap();
+    let writer = screen.source_form.source.writer();
+    let (ticket, source, revision) = {
+        let mut application = screen.shared.borrow_mut();
+        application.preview(screen.lifetime).unwrap();
+        let model = &application.model;
+        (model.view(screen.lifetime).unwrap().pending.unwrap(), model.source.clone(), model.revision)
+    };
+
+    // The worker sets its publication terminal before signaling this wake.
+    notified.recv_timeout(Duration::from_secs(5)).unwrap();
+    {
+        let application = screen.shared.borrow();
+        assert_eq!(application.transport.as_ref().unwrap().ingress.pending(), 1);
+        assert_eq!(application.leases.len(), 1);
+        let lease = &application.leases[0];
+        assert_eq!(lease.ticket, ticket);
+        assert!(lease.terminal_ready());
+        assert_eq!(lease.terminal_failure(), None);
+        assert!(!application.model.should_cancel(ticket));
+    }
+
+    let mut screens = ScreenStack::new();
+    let mut modals = ModalStack::new();
+    {
+        let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+        writer.set("x".repeat(model::INPUT_LIMIT + 1));
+        screen.drain_source(&cx);
+        assert_eq!(screen.shared.borrow().model.input_error, Some(Refusal::InputTooLarge));
+
+        writer.set(source.to_string());
+        screen.drain_source(&cx);
+        {
+            let application = screen.shared.borrow();
+            assert_eq!(application.model.input_error, None);
+            assert_eq!(application.model.revision, revision);
+            assert!(std::sync::Arc::ptr_eq(&application.model.source, &source));
+            assert!(application.model.should_cancel(ticket));
+            assert_eq!(application.model.view(screen.lifetime).unwrap().pending, Some(ticket));
+            assert_eq!(application.transport.as_ref().unwrap().ingress.pending(), 1);
+            assert_eq!(application.leases.len(), 1);
+        }
+
+        screen.flush_pending_actions(&mut cx);
+    }
+    screen.update(&mut tree);
+
+    let application = screen.shared.borrow();
+    let view = application.model.view(screen.lifetime).unwrap();
+    assert_eq!(application.model.last_admission, Some((ticket, Admission::Canceled)));
+    assert_eq!(view.last, Some(Admission::Canceled));
+    assert!(view.pending.is_none() && view.preview.is_none());
+    assert_eq!(application.model.outstanding(), 0);
+    assert!(application.leases.is_empty());
+    assert_eq!(application.transport.as_ref().unwrap().ingress.pending(), 0);
+    drop(application);
+
+    assert_eq!(tree.resolve_widget(&preview), Ok(preview_node));
+    assert_eq!(tree.read_widget(&preview, |label| label.text.clone()).unwrap(), "Preview: no current result");
+    assert_eq!(tree.read_widget(&admission, |label| label.text.clone()).unwrap(), format!("Admission request {}: Canceled", ticket.request.0));
 }
 
 #[test]

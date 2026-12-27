@@ -18,7 +18,7 @@ second window and opens it again. A result arrives. Should the application
 keep it? Try two operations on the same text that need different answers.
 
 Run [Async Analysis](../../examples/async_analysis.rs) from the
-`0.292.0-beta` source checkout with default features on a native desktop.
+current `0.293.0-beta` source checkout with default features on a native desktop.
 This exercise runs entirely on your machine.
 
 ~~~sh
@@ -84,7 +84,7 @@ A revision identifies the input. It cannot distinguish two requests for
 the same input. A window title cannot distinguish a closed preview owner
 from its replacement. The ticket gives each decision its own field.
 
-Follow [`Model::admit`](../../examples/async_analysis/model.rs#L307-L395).
+Follow [`Model::admit`](../../examples/async_analysis/model.rs#L356-L407).
 Admission means deciding whether an arriving message can change the
 application's state.
 
@@ -94,12 +94,14 @@ application's state.
 | Correct preview ticket, document edited since dispatch | `StaleRevision` | Finish the obsolete request without displaying its counts. |
 | A later preview was requested by the same live view | `Superseded` | Leave the newer request alone, even at the same revision. |
 | Preview belonged to a closed view | `RetiredOwner` | Never transfer it to a new view. |
+| The current preview was canceled before settlement | `Canceled` | Consume its reply and leave the preview empty if an edit has cleared it. |
 | Correct, successful job for an earlier document revision | `Accepted` | Update that job's slot with its own revision. |
 | Exact repeat of a recently finished ticket | `Duplicate` | Leave the result unchanged. |
 
-Each row isolates one condition. For overlapping preview conditions the
-example checks retirement, supersession, cancellation or invalid input,
-then revision. It remembers 16 finished tickets. Once an ID falls out of
+Each row isolates one condition. After ticket validation, the
+[preview disposition](../../examples/async_analysis/model.rs#L331-L347)
+checks retirement, supersession, recorded cancellation, then revision.
+The model remembers 16 finished tickets. Once an ID falls out of
 that history a late repeat is unknown, which still leaves the data alone.
 
 ### Reproduce the race without racing the mouse
@@ -133,7 +135,7 @@ assert_eq!(model.view(view).unwrap().pending, Some(c.ticket));
 ~~~
 
 C must still be pending. Look for the check
-[`view.pending == Some(ticket)`](../../examples/async_analysis/model.rs#L366-L379).
+[`view.pending == Some(ticket)`](../../examples/async_analysis/model.rs#L378-L391).
 Clearing a spinner on *any* completion would make this test fail even if
 the final text looked right. The second test closes a view with three
 requests outstanding and delivers their results in a controlled order.
@@ -144,6 +146,30 @@ Admission still returns `Canceled`. Signaling the worker saves work when
 possible. Checking the ticket protects the view even if the worker has
 already finished.
 
+### Repair an edit without reviving an old preview
+
+Use the current `0.293.0-beta` checkout. Run these tests from its root
+to control when the reply is delivered.
+
+~~~sh
+cargo test --locked --example async_analysis rejected_edit_keeps_pending_previews_canceled_after_identical_repair
+cargo test --locked --example async_analysis published_preview_stays_canceled_through_mounted_source_repair
+~~~
+
+The [two-view test](../../examples/async_analysis/tests.rs#L174) rejects a
+65,537-byte draft, clears both previews and then restores the original
+bytes. The revision stays the same and each canceled request's successful
+reply is consumed as `Canceled`. New work is refused while the draft is
+invalid. The two document jobs already admitted still finish for their
+original snapshot, and a fresh preview succeeds after repair.
+
+The [mounted test](../../examples/async_analysis/tests.rs#L353) waits for
+the worker to publish one successful reply before rejecting and repairing
+the edit through the source form. The primary view's retained label still
+reads **Preview: no current result** after settlement. Its admission
+readout shows **Canceled**, and the queue, lease and outstanding request
+are cleared.
+
 ## Connect a worker to the screen
 
 Trace one request through these five places in the example.
@@ -153,7 +179,9 @@ Trace one request through these five places in the example.
    [checking the action again](../../examples/async_analysis.rs#L547-L568).
    Unchanged bytes keep the revision. Input above 65,536 bytes stays in the
    editor with an error. The last valid snapshot is preserved and new
-   analysis is refused until the input is valid.
+   analysis is refused until the input is valid. [Rejecting the edit](../../examples/async_analysis/model.rs#L206-L242)
+   clears the views' previews and cancels pending preview tickets. Restoring
+   the previous bytes clears the edit error while those tickets remain canceled.
 2. [Register the request](../../examples/async_analysis.rs#L85-L150).
    Check capacity, allocate the ticket and record the pending owner.
    Clone the `Arc<str>` so a later edit cannot change the worker's input.
@@ -225,8 +253,10 @@ and drain path. If an old ticket was rejected, inspect the newer one.
 
 ## Scope and further reading
 
-The native example compiled and its model, worker, lifecycle and projection
-tests passed on macOS arm64 at the pinned revision. The desktop walkthrough
+The native `0.292.0-beta` example at
+`29388647dd6dc9e5bbea177c94b09425194b16c4` compiled and its model, worker,
+lifecycle and projection tests passed on macOS arm64. The input-repair
+exercise uses the current `0.293.0-beta` checkout. The desktop walkthrough
 is a manual exercise. The worker pool, limits, ticket types and choice of
 which results to retain are application code (authority **none**,
 implementation **implemented**). These narrower framework contracts are
@@ -234,9 +264,9 @@ implementation **implemented**). These narrower framework contracts are
 
 | Operation | Contract | Source |
 | --- | --- | --- |
-| Wake the UI and check results at use | [HAL-409 sections 5–6](../specs/SPEC-HAL-409-Application-State-and-Communication.md) | [`UiWakeHandle`](../../src/core/app.rs#L8331), [application admission](../../examples/async_analysis/model.rs#L344-L395) |
+| Wake the UI and check results at use | [HAL-409 sections 5–6](../specs/SPEC-HAL-409-Application-State-and-Communication.md) | [`UiWakeHandle`](../../src/core/app.rs#L8331), [application admission](../../examples/async_analysis/model.rs#L356-L407) |
 | Attach another screen and settle its local input | [HAL-410](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md), [HAL-411 section 3](../specs/SPEC-HAL-411-Retained-Window-View-Attachment.md) | [Opening the view](../../examples/async_analysis.rs#L283-L310) |
-| Write through a current handle | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Per-view projection test](../../examples/async_analysis/tests.rs#L292-L367) |
+| Write through a current handle | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Per-view projection test](../../examples/async_analysis/tests.rs#L432-L506) |
 
 See [local command recovery](local-commands.md#trace-a-failed-projection)
 and [switching a document editor](document-workspace.md) for the two
