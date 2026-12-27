@@ -212,6 +212,17 @@ been removed when another Screen becomes active. Its old handles remain
 retired; returning to that Screen mounts fresh widgets. A stored Screen object
 does not certify live UI attachment.
 
+**INV-410-BASE-RETIRE (2026-12-27).** Each base activation ends with
+one on_leave. Clearing inactive history must not repeat it. At the next
+ordinary construction traversal, an empty base stack retires its previous
+mounted root through WidgetTree exactly once, even with a modal present.
+A recycled slot cannot authorize removal of a different logical root.
+Replacing only the widget at that same logical root preserves teardown ownership.
+The host, independent siblings and surviving modal mounts stay attached.
+If a base is revealed or installed, ordinary replacement mounts it with
+fresh identity. Verify queued final Pop, Clear over history, modal survival,
+stale read and write refusal, repeated traversal and return to history.
+
 ### 4.1 Plain components
 
 Prefer the public component operations of HAL-408 for reusable subviews that

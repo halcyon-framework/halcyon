@@ -733,6 +733,7 @@ pub(super) struct WindowComposition {
     overlays:        OverlayRoot,
     root:            NodeId,
     base:            Option<NodeId>,
+    base_mount:      Option<crate::core::widget_tree::WidgetMountToken>,
     teardowns:       Vec<NodeId>,
     dismiss_pointer: bool,
     dismiss_touches: HashSet<(WindowId, crate::core::event::PointerId)>,
@@ -903,6 +904,7 @@ impl WindowComposition {
         swap(&mut self.overlays, &mut root.overlay_root);
         swap(&mut self.root, &mut root.root_node);
         swap(&mut self.base, &mut root.base_screen_node);
+        swap(&mut self.base_mount, &mut root.base_screen_mount);
         swap(&mut self.teardowns, &mut root.pending_widget_teardowns);
         swap(&mut self.dismiss_pointer, &mut root.modal_dismiss_pointer_sequence_active);
         swap(&mut self.dismiss_touches, &mut root.modal_dismiss_touch_sequences);
@@ -1008,6 +1010,7 @@ impl AppRoot {
                         overlays: OverlayRoot::new(),
                         root: host,
                         base: None,
+                        base_mount: None,
                         teardowns: Vec::new(),
                         dismiss_pointer: false,
                         dismiss_touches: HashSet::new(),

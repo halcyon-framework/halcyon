@@ -46,6 +46,7 @@ impl AppRoot {
             overlay_root: OverlayRoot::new(),
             root_node,
             base_screen_node: None,
+            base_screen_mount: None,
             pending_widget_teardowns: Vec::new(),
             modal_dismiss_pointer_sequence_active: false,
             modal_dismiss_touch_sequences: std::collections::HashSet::new(),
@@ -240,11 +241,16 @@ impl AppRoot {
         old
     }
 
-    /// Clear all screens.
+    /// Clear the base screen stack.
     ///
-    /// Stage 6: Calls on_leave on each screen in reverse order (top-to-bottom).
+    /// Calls `on_leave` for entered screens from top to bottom. Drops inactive
+    /// history and retires the mounted base at the next construction traversal.
     pub fn clear_screens(&mut self) {
         for mut entry in std::mem::take(&mut self.screens.stack).into_iter().rev() {
+            if !entry.entered {
+                continue;
+            }
+
             let mut cx = ScreenContext {
                 window_binding:    self.window_context_binding(&entry.action_lifetime, false),
                 composite_editors: None,
@@ -404,6 +410,17 @@ impl AppRoot {
         }
     }
 
+    fn retire_base_mount(&mut self, tree: &mut WidgetTree) {
+        let (Some(node), Some(mount)) = (self.base_screen_node.take(), self.base_screen_mount.take()) else {
+            return;
+        };
+
+        // INV-410-BASE-RETIRE: a widget-only replacement preserves this logical root.
+        if tree.owns_mount_tree(&mount) && tree.find_by_id(mount.owner()) == Some(node) {
+            tree.remove_node(node);
+        }
+    }
+
     /// SPEC-HAL-018 Stage 4/10/12: Rebuild the subtree under `root_node` to reflect
     /// the current base screen + modals.
     ///
@@ -417,7 +434,7 @@ impl AppRoot {
     ///
     /// # Stage 12 behavior (incremental rebuild)
     /// - Only rebuilds screens/modals that have needs_rebuild = true
-    /// - Base screen widget tracked in AppRoot::base_screen_node
+    /// - Retires the tracked base mount when the base stack is empty
     /// - Modal widgets tracked per-entry in ScreenEntry::mounted_node
     /// - When rebuilding, removes only that screen's subtree (not all children)
     /// - Skips build entirely for screens that don't need rebuild
@@ -430,10 +447,13 @@ impl AppRoot {
             tree.remove_node(node);
         }
 
-        // Early return: if no screens and no modals, nothing to rebuild.
-        if self.screens.is_empty() && self.modals.is_empty() {
-            self.publish_modal_composition(tree);
-            return;
+        if self.screens.is_empty() {
+            self.retire_base_mount(tree);
+
+            if self.modals.is_empty() {
+                self.publish_modal_composition(tree);
+                return;
+            }
         }
 
         // Stage 12/15: Build base screen conditionally.
@@ -449,10 +469,7 @@ impl AppRoot {
                 #[cfg(debug_assertions)]
                 tracing::debug!(target: "halcyon::core::app", "rebuild_active_view: base screen REBUILDING");
 
-                // Remove old base screen widget if any (tracked in AppRoot)
-                if let Some(old_node) = self.base_screen_node.take() {
-                    tree.remove_node(old_node);
-                }
+                self.retire_base_mount(tree);
 
                 // Build and mount new widget.
                 let before_children = tree.children(self.root_node);
@@ -475,11 +492,16 @@ impl AppRoot {
                 let after_children = tree.children(self.root_node);
                 let mounted_children: Vec<NodeId> = after_children.iter().copied().filter(|node| !before_children.contains(node)).collect();
                 assert_eq!(mounted_children.len(), 1, "INV-REBUILD-ROOT: base Screen::mount must mount exactly one root widget");
-                self.base_screen_node = mounted_children.first().copied();
-                entry.mounted_node = self.base_screen_node;
-                self.context
-                    .local_commands
-                    .complete_mount(&entry.local_commands, tree, self.base_screen_node.expect("one Screen root"));
+                let node = mounted_children[0];
+                let mount = tree
+                    .widget_id_for_node(node)
+                    .and_then(|owner| tree.concrete_mount(owner))
+                    .expect("INV-410-BASE-RETIRE: base Screen root must have a concrete mount");
+
+                self.base_screen_node = Some(node);
+                self.base_screen_mount = Some(mount);
+                entry.mounted_node = Some(node);
+                self.context.local_commands.complete_mount(&entry.local_commands, tree, node);
 
                 // Mark root dirty so layout re-runs for new children
                 tree.mark_layout_dirty(self.root_node);

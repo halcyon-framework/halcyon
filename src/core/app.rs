@@ -9425,10 +9425,9 @@ pub struct AppRoot {
     /// and input capture semantics.
     pub overlay_root:                      OverlayRoot,
     root_node:                             NodeId,
-    /// SPEC-HAL-018 Stage 12: The currently mounted base screen widget.
-    /// Only ONE base screen widget should be in the tree at a time.
-    /// When the screen stack changes (push/pop/replace), this is updated.
+    // The base root slot and its tree-qualified identity witness move together.
     base_screen_node:                      Option<NodeId>,
+    base_screen_mount:                     Option<crate::core::widget_tree::WidgetMountToken>,
     /// SPEC-HAL-018 Stage 12 / SPEC-HAL-127 Stage 4.2: Pending widget teardowns.
     ///
     /// When modals are closed, their mounted NodeIds are queued here for

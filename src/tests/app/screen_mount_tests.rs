@@ -4,13 +4,19 @@ use crate::{
         composition::{build, flex, widget},
         event::{InteractionDomainState, PointerButton, PointerDevice},
         widget::{Widget, WidgetDowncast},
-        widget_tree::WidgetHandle,
+        widget_tree::{WidgetAccessError, WidgetHandle},
     },
     platform::font_manager_text_engine::FontManagerTextEngine,
     widgets::{button::Button, flex::Flex, label::Label},
 };
 
 type Log = Rc<RefCell<Vec<String>>>;
+
+#[derive(Clone, Copy)]
+enum BaseNavigation {
+    Pop,
+    Clear,
+}
 
 #[derive(Clone)]
 struct Probe {
@@ -22,6 +28,8 @@ struct Probe {
     pending:       Rc<Cell<u32>>,
     displayed:     Rc<Cell<Option<u32>>>,
     mounts:        Rc<RefCell<Option<(WidgetHandle<Flex>, WidgetHandle<Label>, WidgetHandle<Button>)>>>,
+    navigation:    Rc<Cell<Option<BaseNavigation>>>,
+    leaves:        Rc<Cell<u32>>,
 }
 
 impl Probe {
@@ -35,6 +43,8 @@ impl Probe {
             pending: Rc::new(Cell::new(0)),
             displayed: Rc::new(Cell::new(None)),
             mounts: Rc::new(RefCell::new(None)),
+            navigation: Rc::new(Cell::new(None)),
+            leaves: Rc::new(Cell::new(0)),
         }
     }
 
@@ -95,8 +105,16 @@ impl Screen for MountOnly {
     fn update(&mut self, tree: &mut WidgetTree) {
         self.0.update(tree);
     }
-    fn flush_pending_actions(&mut self, _: &mut ScreenContext<'_>) {
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         self.0.flush();
+        match self.0.navigation.take() {
+            Some(BaseNavigation::Pop) => cx.nav_pop_screen(),
+            Some(BaseNavigation::Clear) => cx.nav_clear_screens(),
+            None => {}
+        }
+    }
+    fn on_leave(&mut self, _: &mut ScreenContext<'_>) {
+        self.0.leaves.set(self.0.leaves.get() + 1);
     }
     fn take_rebuild_flag(&mut self) -> bool {
         self.0.rebuild_calls.set(self.0.rebuild_calls.get() + 1);
@@ -157,6 +175,39 @@ fn captions(nodes: &[SceneNode]) -> Vec<String> {
         }
     }
     out
+}
+
+fn click_mounted_button(app: &mut AppRoot, tree: &mut WidgetTree, text: &mut FontManagerTextEngine, button: NodeId) {
+    let pos = tree.get_absolute_paint_rect(button).unwrap().center();
+    let mut router = EventRouter::new();
+    let mut domain = InteractionDomainState::new();
+    router.sync_focus_scopes(tree, &app.modal_mounted_nodes(), &mut domain);
+
+    for event in [
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        },
+        FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        },
+    ] {
+        router.route_input_event(tree, event, Some(app.active_input_root_node()), text, None, &mut domain, &mut app.context.registry.binding_registry);
+    }
+}
+
+fn assert_retired_label(tree: &mut WidgetTree, label: &WidgetHandle<Label>) {
+    assert_eq!(tree.resolve_widget(label), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.read_widget(label, |label| label.text.clone()), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.set_label_text(label, "retired"), Err(WidgetAccessError::RetiredMount));
 }
 
 #[test]
@@ -278,37 +329,7 @@ fn retained_base_and_two_modals_update_in_order_without_granting_covered_actions
     assert!(!frame(&app, &mut tree).scene_built, "settled projection reuses its published scene");
     drop(frame);
     let button = tree.resolve_widget(&top.mounts.borrow().as_ref().unwrap().2).unwrap();
-    let pos = tree.get_absolute_paint_rect(button).unwrap().center();
-    let mut router = EventRouter::new();
-    let mut domain = InteractionDomainState::new();
-    router.sync_focus_scopes(&mut tree, &app.modal_mounted_nodes(), &mut domain);
-    for event in [
-        FusedInputEvent::PointerDown {
-            window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos,
-            device: PointerDevice::Mouse,
-            button: PointerButton::Primary,
-            click_count: 1,
-        },
-        FusedInputEvent::PointerUp {
-            window_id: WindowId::PRIMARY,
-            time: Instant::now(),
-            pos,
-            device: PointerDevice::Mouse,
-            button: PointerButton::Primary,
-        },
-    ] {
-        router.route_input_event(
-            &mut tree,
-            event,
-            Some(app.active_input_root_node()),
-            &mut text,
-            None,
-            &mut domain,
-            &mut app.context.registry.binding_registry,
-        );
-    }
+    click_mounted_button(&mut app, &mut tree, &mut text, button);
     log.borrow_mut().clear();
     app.flush_pending_actions_all(&mut tree);
     assert_eq!(&*log.borrow(), &["top:flush", "base:flush"]);
@@ -370,6 +391,196 @@ fn inactive_screen_does_not_update_and_return_remounts_fresh_identity() {
     assert!(tree.resolve_widget(&gone).is_err());
     assert!(tree.resolve_widget(&retired).is_err());
     assert!(tree.resolve_widget(&original.label()).is_ok());
+}
+
+#[test]
+fn queued_final_pop_retires_the_base_on_the_first_traversal() {
+    let (mut app, mut tree, root) = app();
+    let host = tree.widget_handle::<ScreenHost>(root).unwrap();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let base = Probe::new("base", &log);
+    app.push_screen(Box::new(MountOnly(base.clone())));
+    app.rebuild_active_view(&mut tree);
+    let base_node = base.root(&tree);
+    let label = base.label();
+
+    base.navigation.set(Some(BaseNavigation::Pop));
+    app.flush_pending_actions_all(&mut tree);
+    assert_eq!(app.screens.len(), 1);
+    app.process_nav_queue();
+    assert!(app.screens.is_empty());
+    assert_eq!(tree.children(root), [base_node]);
+    assert_eq!(tree.read_widget(&label, |label| label.text.clone()), Ok("base:0".to_owned()));
+
+    for _ in 0..2 {
+        app.rebuild_active_view(&mut tree);
+        assert_eq!(tree.resolve_widget(&host), Ok(root));
+        assert!(tree.children(root).is_empty());
+        assert_eq!(app.active_input_root_node(), root);
+        assert_eq!(base.leaves.get(), 1);
+        assert_retired_label(&mut tree, &label);
+    }
+}
+
+#[test]
+fn queued_final_pop_retires_logical_base_after_widget_only_replacement() {
+    let (mut app, mut tree, host) = app();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let base = Probe::new("base", &log);
+    app.push_screen(Box::new(MountOnly(base.clone())));
+    app.rebuild_active_view(&mut tree);
+    let root = base.root(&tree);
+    let owner = tree.widget_id_for_node(root).unwrap();
+    let original = tree.widget_handle::<Flex>(root).unwrap();
+    let child = base.label();
+    let child_node = tree.resolve_widget(&child).unwrap();
+
+    base.navigation.set(Some(BaseNavigation::Pop));
+    app.flush_pending_actions_all(&mut tree);
+    app.process_nav_queue();
+    assert!(app.screens.is_empty());
+
+    tree.replace_widget_only(root, Box::new(Flex::column()));
+    assert_eq!(tree.find_by_id(owner), Some(root));
+    assert_eq!(tree.resolve_widget(&original), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.resolve_widget(&child), Ok(child_node));
+    let replacement = tree.widget_handle::<Flex>(root).unwrap();
+    assert_eq!(tree.resolve_widget(&replacement), Ok(root));
+
+    app.rebuild_active_view(&mut tree);
+    assert!(tree.children(host).is_empty());
+    assert_eq!(tree.find_by_id(owner), None);
+    assert_eq!(tree.resolve_widget(&replacement), Err(WidgetAccessError::RetiredMount));
+    assert_retired_label(&mut tree, &child);
+}
+
+#[test]
+fn queued_clear_retires_the_current_base_and_leaves_each_activation_once() {
+    let (mut app, mut tree, root) = app();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let covered = Probe::new("covered", &log);
+    let active = Probe::new("active", &log);
+    app.push_screen(Box::new(MountOnly(covered.clone())));
+    app.rebuild_active_view(&mut tree);
+    let covered_label = covered.label();
+
+    app.push_screen(Box::new(MountOnly(active.clone())));
+    app.rebuild_active_view(&mut tree);
+    let active_node = active.root(&tree);
+    let active_label = active.label();
+    assert_eq!((covered.leaves.get(), active.leaves.get()), (1, 0));
+    assert_retired_label(&mut tree, &covered_label);
+
+    active.navigation.set(Some(BaseNavigation::Clear));
+    app.flush_pending_actions_all(&mut tree);
+    assert_eq!(app.screens.len(), 2);
+    app.process_nav_queue();
+    assert!(app.screens.is_empty());
+    assert_eq!(tree.children(root), [active_node]);
+
+    for _ in 0..2 {
+        app.rebuild_active_view(&mut tree);
+        assert!(tree.children(root).is_empty());
+        assert_eq!((covered.leaves.get(), active.leaves.get()), (1, 1));
+        assert_retired_label(&mut tree, &covered_label);
+        assert_retired_label(&mut tree, &active_label);
+    }
+}
+
+#[test]
+fn final_base_pop_keeps_the_retained_modal_and_its_input_route() {
+    let (mut app, mut tree, root) = app();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let base = Probe::new("base", &log);
+    let modal = Probe::new("modal", &log);
+    app.push_screen(Box::new(MountOnly(base.clone())));
+    app.open_modal(Box::new(MountOnly(modal.clone())));
+    app.rebuild_active_view(&mut tree);
+    let base_label = base.label();
+    let modal_root = modal.root(&tree);
+    let modal_label = modal.label();
+    let modal_label_node = tree.resolve_widget(&modal_label).unwrap();
+    let button = tree.resolve_widget(&modal.mounts.borrow().as_ref().unwrap().2).unwrap();
+
+    base.navigation.set(Some(BaseNavigation::Pop));
+    app.flush_pending_actions_all(&mut tree);
+    app.process_nav_queue();
+    assert!(app.screens.is_empty());
+    app.rebuild_active_view(&mut tree);
+    assert_retired_label(&mut tree, &base_label);
+    assert_eq!(tree.children(root), [modal_root]);
+    assert_eq!(tree.resolve_widget(&modal_label), Ok(modal_label_node));
+    assert_eq!(app.active_input_root_node(), modal_root);
+
+    let mut text = FontManagerTextEngine::new_with_system_ui();
+    let mut frames = RetainedSceneTestHarness::new();
+    let frame =
+        frames.frame(&mut tree, root, Constraints::tight(Size::new(400.0, 240.0)), &app.context.theme, &mut text, &crate::core::icons::builtin_registry());
+    assert!(frame.scene_built);
+    click_mounted_button(&mut app, &mut tree, &mut text, button);
+    app.flush_pending_actions_all(&mut tree);
+    assert_eq!(modal.value.get(), 1);
+
+    app.rebuild_active_view(&mut tree);
+    assert_retired_label(&mut tree, &base_label);
+    assert_eq!(tree.children(root), [modal_root]);
+    assert_eq!(tree.resolve_widget(&modal_label), Ok(modal_label_node));
+    assert_eq!(tree.read_widget(&modal_label, |label| label.text.clone()), Ok("modal:1".to_owned()));
+    assert_eq!(app.active_input_root_node(), modal_root);
+    assert_eq!((base.leaves.get(), modal.leaves.get()), (1, 0));
+}
+
+#[test]
+fn recycled_base_slot_preserves_independent_sibling_on_final_pop_and_replacement() {
+    for reveal in [false, true] {
+        let (mut app, mut tree, root) = app();
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let previous = Probe::new("previous", &log);
+        let previous_label = if reveal {
+            app.push_screen(Box::new(MountOnly(previous.clone())));
+            app.rebuild_active_view(&mut tree);
+            Some(previous.label())
+        } else {
+            None
+        };
+        let base = Probe::new("base", &log);
+        app.push_screen(Box::new(MountOnly(base.clone())));
+        app.rebuild_active_view(&mut tree);
+        let old_root = base.root(&tree);
+        let base_label = base.label();
+
+        base.navigation.set(Some(BaseNavigation::Pop));
+        app.flush_pending_actions_all(&mut tree);
+        app.process_nav_queue();
+        assert_eq!(app.screens.is_empty(), !reveal);
+
+        // Retire the descendants first so the next allocation reuses the root slot.
+        for child in tree.children(old_root) {
+            tree.remove_node(child);
+        }
+        tree.remove_node(old_root);
+        let sibling_node = tree.add_child(root, Box::new(Label::new("independent")), None, 200);
+        assert_eq!(sibling_node, old_root);
+        let sibling = tree.widget_handle::<Label>(sibling_node).unwrap();
+
+        for _ in 0..2 {
+            app.rebuild_active_view(&mut tree);
+            assert_retired_label(&mut tree, &base_label);
+            assert_eq!(tree.resolve_widget(&sibling), Ok(sibling_node));
+            assert_eq!(tree.read_widget(&sibling, |label| label.text.clone()), Ok("independent".to_owned()));
+
+            if let Some(retired) = previous_label.as_ref() {
+                assert_retired_label(&mut tree, retired);
+                assert!(tree.resolve_widget(&previous.label()).is_ok());
+                assert_ne!(previous.root(&tree), sibling_node);
+                assert_eq!(tree.children(root).len(), 2);
+            } else {
+                assert_eq!(tree.children(root), [sibling_node]);
+            }
+        }
+        assert_eq!(tree.set_label_text(&sibling, "still attached"), Ok(true));
+        assert_eq!(base.leaves.get(), 1);
+    }
 }
 
 struct Nested {
