@@ -149,6 +149,11 @@ pub struct WidgetHandle<W: Widget + ?Sized> {
 }
 
 impl<W: Widget + ?Sized> WidgetHandle<W> {
+    #[cfg(feature = "inspector")]
+    pub(crate) fn inspector_mount(&self) -> &WidgetMountToken {
+        &self.mount
+    }
+
     /// Retain the same mount for heterogeneous storage, without a widget borrow.
     /// Recover a concrete type with [`WidgetTree::typed_widget_handle`]. Erasure
     /// changes neither mount validation nor operation-owner restrictions.
@@ -301,6 +306,21 @@ impl Drop for WidgetUpdate<'_> {
             } else if self.effects.paint && !self.effects.layout {
                 self.tree.mark_paint_dirty(self.node);
             }
+        }
+
+        #[cfg(feature = "inspector")]
+        if self.effects.layout_subtree || self.effects.layout || self.effects.paint_subtree || self.effects.paint {
+            // SPEC-HAL-426 INV-426-PROPERTY mirrors the applied calls, including during unwind.
+            use crate::core::inspector::{InspectorInvalidation, InspectorObservation};
+            self.tree.observe_inspector_node(self.node, || {
+                let effects = &self.effects;
+                InspectorObservation::Invalidation(InspectorInvalidation {
+                    layout_subtree: effects.layout_subtree,
+                    layout:         effects.layout && !effects.layout_subtree,
+                    paint_subtree:  effects.paint_subtree && !effects.layout_subtree,
+                    paint:          effects.paint && !effects.layout && !effects.layout_subtree && !effects.paint_subtree,
+                })
+            });
         }
     }
 }
@@ -541,7 +561,7 @@ impl WidgetTree {
     /// into the setter without a second copy. The setter retains its existing
     /// selection-text costs. Custom input conversions may have their own costs.
     pub fn set_label_text<'a>(&mut self, handle: &WidgetHandle<Label>, text: impl Into<Cow<'a, str>>) -> Result<bool, WidgetAccessError> {
-        self.update_widget(handle, |label, effects| {
+        let result = self.update_widget(handle, |label, effects| {
             let text = text.into();
 
             if label.text.as_str() == text.as_ref() {
@@ -551,7 +571,10 @@ impl WidgetTree {
             label.set_text(text.into_owned());
             effects.invalidate_layout();
             true
-        })
+        });
+        #[cfg(feature = "inspector")]
+        crate::core::inspector::observe_property(self, handle.inspector_mount(), crate::core::inspector::InspectorProperty::LabelText, &result);
+        result
     }
 
     /// Project still-image content into the exact ordinary ImageView (HAL-416).
@@ -563,17 +586,23 @@ impl WidgetTree {
     /// Resource admission/revocation remains independent. This neither uploads
     /// pixels nor requests a frame, callback, focus or subtree invalidation.
     pub fn set_image_view_content(&mut self, handle: &WidgetHandle<ImageView>, content: Option<ImageContent>) -> Result<bool, WidgetAccessError> {
-        self.update_widget(handle, |view, effects| match view.project_content(content) {
-            ContentChange::Unchanged => false,
-            ContentChange::Paint => {
-                effects.invalidate_paint();
-                true
+        let result = self.update_widget(handle, |view, effects| {
+            let change = view.project_content(content);
+            match change {
+                ContentChange::Unchanged => false,
+                ContentChange::Paint => {
+                    effects.invalidate_paint();
+                    true
+                }
+                ContentChange::Layout => {
+                    effects.invalidate_layout();
+                    true
+                }
             }
-            ContentChange::Layout => {
-                effects.invalidate_layout();
-                true
-            }
-        })
+        });
+        #[cfg(feature = "inspector")]
+        crate::core::inspector::observe_property(self, handle.inspector_mount(), crate::core::inspector::InspectorProperty::ImageViewContent, &result);
+        result
     }
 
     /// Project a value into this exact ordinary TextField (HAL-407 section 14).
@@ -588,13 +617,16 @@ impl WidgetTree {
     /// Neither path emits user-edit callbacks or requests a frame. Disabled,
     /// read-only and unfocused ordinary fields retain programmatic eligibility.
     pub fn set_text_field_text(&mut self, handle: &WidgetHandle<TextField>, text: &str) -> Result<bool, WidgetAccessError> {
-        self.update_widget(handle, |field, effects| {
+        let result = self.update_widget(handle, |field, effects| {
             let changed = field.set_text_if_changed(text);
             if changed {
                 effects.invalidate_layout();
             }
             changed
-        })
+        });
+        #[cfg(feature = "inspector")]
+        crate::core::inspector::observe_property(self, handle.inspector_mount(), crate::core::inspector::InspectorProperty::TextFieldText, &result);
+        result
     }
 
     /// Projects exact UTF-8 bytes into one mounted StatusBadge (HAL-407 §16).
@@ -611,7 +643,7 @@ impl WidgetTree {
     /// owner-role and type checks before conversion, including for equal input.
     /// Refusal performs no conversion, mutation or invalidation.
     pub fn set_status_badge_text<'a>(&mut self, handle: &WidgetHandle<StatusBadge>, text: impl Into<Cow<'a, str>>) -> Result<bool, WidgetAccessError> {
-        self.update_widget(handle, |badge, effects| {
+        let result = self.update_widget(handle, |badge, effects| {
             let text = text.into();
 
             if badge.text() == text.as_ref() {
@@ -621,7 +653,10 @@ impl WidgetTree {
             badge.set_text(text.into_owned());
             effects.invalidate_layout();
             true
-        })
+        });
+        #[cfg(feature = "inspector")]
+        crate::core::inspector::observe_property(self, handle.inspector_mount(), crate::core::inspector::InspectorProperty::StatusBadgeText, &result);
+        result
     }
 
     /// Projects exact UTF-8 label bytes into one mounted LabelValueReadout (HAL-407 §16).
@@ -639,7 +674,7 @@ impl WidgetTree {
     /// Returns [`Self::update_widget`]'s checked phase/tree/mount/lease/role/type
     /// refusal before input conversion or property access, even for equal text.
     pub fn set_readout_label<'a>(&mut self, handle: &WidgetHandle<LabelValueReadout>, label: impl Into<Cow<'a, str>>) -> Result<bool, WidgetAccessError> {
-        self.update_widget(handle, |readout, effects| {
+        let result = self.update_widget(handle, |readout, effects| {
             let label = label.into();
 
             if readout.label() == label.as_ref() {
@@ -649,7 +684,10 @@ impl WidgetTree {
             readout.set_label(label.into_owned());
             effects.invalidate_layout();
             true
-        })
+        });
+        #[cfg(feature = "inspector")]
+        crate::core::inspector::observe_property(self, handle.inspector_mount(), crate::core::inspector::InspectorProperty::ReadoutLabel, &result);
+        result
     }
 
     /// Projects exact UTF-8 value bytes into one mounted LabelValueReadout (HAL-407 §16).
@@ -667,7 +705,7 @@ impl WidgetTree {
     /// Uses [`Self::update_widget`]'s existing phase/tree/mount/lease/role/type
     /// admission before conversion, including when the supplied value is equal.
     pub fn set_readout_value<'a>(&mut self, handle: &WidgetHandle<LabelValueReadout>, value: impl Into<Cow<'a, str>>) -> Result<bool, WidgetAccessError> {
-        self.update_widget(handle, |readout, effects| {
+        let result = self.update_widget(handle, |readout, effects| {
             let value = value.into();
 
             if readout.value() == value.as_ref() {
@@ -677,7 +715,10 @@ impl WidgetTree {
             readout.set_value(value.into_owned());
             effects.invalidate_layout();
             true
-        })
+        });
+        #[cfg(feature = "inspector")]
+        crate::core::inspector::observe_property(self, handle.inspector_mount(), crate::core::inspector::InspectorProperty::ReadoutValue, &result);
+        result
     }
 
     /// Projects a determinate value using the ProgressBar owner's clamp (HAL-407 §16).
@@ -695,13 +736,16 @@ impl WidgetTree {
     /// Uses [`Self::update_widget`]'s existing phase/tree/mount/lease/role/type
     /// admission before comparing or mutating the scalar, even for equal input.
     pub fn set_progress_value(&mut self, handle: &WidgetHandle<ProgressBar>, value: f32) -> Result<bool, WidgetAccessError> {
-        self.update_widget(handle, |progress, effects| {
+        let result = self.update_widget(handle, |progress, effects| {
             let changed = progress.set_value_if_changed(value);
             if changed {
                 effects.invalidate_paint();
             }
             changed
-        })
+        });
+        #[cfg(feature = "inspector")]
+        crate::core::inspector::observe_property(self, handle.inspector_mount(), crate::core::inspector::InspectorProperty::ProgressValue, &result);
+        result
     }
 
     fn capture_widget_node(&self, node: NodeId) -> Result<&WidgetNode, WidgetAccessError> {

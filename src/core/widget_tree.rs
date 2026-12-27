@@ -81,6 +81,14 @@ impl WidgetMountToken {
     pub(crate) fn is_live(&self) -> bool {
         self.live.load(Ordering::Acquire)
     }
+
+    #[cfg(feature = "inspector")]
+    pub(crate) fn inspector_target(&self) -> crate::core::inspector::InspectorTarget {
+        crate::core::inspector::InspectorTarget {
+            widget_id:        self.owner,
+            mount_generation: self.generation,
+        }
+    }
 }
 
 impl PartialEq for WidgetMountToken {
@@ -657,6 +665,8 @@ struct InstalledInputProjection {
 /// }
 /// ```
 pub struct WidgetTree {
+    #[cfg(feature = "inspector")]
+    pub(crate) inspector_state:                crate::core::inspector::InspectorState,
     pub(crate) anchored_popover:               crate::core::app::anchored_popover::State,
     modal_composition:                         HashMap<NodeId, crate::core::app::ModalCompositionDeclaration>,
     /// HAL-411: admitted host-local geometry inputs, not window ownership.
@@ -1905,6 +1915,38 @@ impl WidgetTree {
                 .is_some_and(|node| node.widget.absolute_drag_geometry_dependency() == Some(watch.declaration))
     }
 
+    /// Borrows the optional Inspector controls for this tree.
+    ///
+    /// Each tree starts inactive. The control is available with the non-default
+    /// `inspector` feature and leaves widget access, input and frame scheduling
+    /// with their existing owners.
+    #[cfg(feature = "inspector")]
+    pub fn inspector(&mut self) -> crate::core::inspector::Inspector<'_> {
+        crate::core::inspector::Inspector::new(self)
+    }
+
+    #[cfg(feature = "inspector")]
+    pub(crate) fn observe_inspector_node(&self, node: NodeId, observation: impl FnOnce() -> crate::core::inspector::InspectorObservation) {
+        if !self.inspector_state.is_enabled() {
+            return;
+        }
+
+        if let Some(node) = self.node(node) {
+            // Read the existing concrete generation without allocating a mount token.
+            let target = crate::core::inspector::InspectorTarget {
+                widget_id:        node.id,
+                mount_generation: node.concrete_mount.generation,
+            };
+            self.inspector_state.record(target, observation, None);
+        }
+    }
+
+    #[cfg(feature = "inspector")]
+    pub(crate) fn observe_inspector_layout(&self, node: NodeId, constraints: Constraints, result: LayoutResult) {
+        // SPEC-HAL-426 INV-426-REALIZATION is called only after genuine layout delivery.
+        self.observe_inspector_node(node, || crate::core::inspector::InspectorObservation::Layout { constraints, result });
+    }
+
     /// Create an empty retained widget tree with no root or widget nodes.
     ///
     /// For direct tree construction, insert the root with [`Self::create_root`].
@@ -1915,6 +1957,8 @@ impl WidgetTree {
             host_allocations:                          Vec::new(),
             tree_lifetime:                             WidgetTreeLifetimeToken(Arc::new(())),
             next_concrete_mount_generation:            0,
+            #[cfg(feature = "inspector")]
+            inspector_state:                          Default::default(),
             pending_widget_availability:               None,
             pending_split_pane_placements:             Vec::new(),
             shared_surface_owners:                     Vec::new(),
@@ -2377,6 +2421,8 @@ impl WidgetTree {
             if let Some(mut node) = self.nodes[current_id.0].take() {
                 removed_any = true;
                 node.concrete_mount.retire();
+                #[cfg(feature = "inspector")]
+                self.inspector_state.retire_mount();
                 // SPEC-HAL-131C INV-PROJECTION-MOUNT-1 retires each removed owner's installation.
                 self.input_projections.remove(&current_id);
                 node.widget.on_unmount();
@@ -5120,6 +5166,8 @@ impl WidgetTree {
         // Retire the old concrete instance before installing and mounting its replacement.
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             node.concrete_mount.retire();
+            #[cfg(feature = "inspector")]
+            self.inspector_state.retire_mount();
             // SPEC-HAL-131C INV-PROJECTION-MOUNT-1 retires the installation despite the retained widget ID.
             self.input_projections.remove(&node_id);
             node.widget.on_unmount();

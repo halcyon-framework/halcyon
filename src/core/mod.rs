@@ -25,6 +25,8 @@ pub mod icon_palette;
 pub mod icons;
 pub mod input_fusion;
 pub mod input_projection;
+#[cfg(feature = "inspector")]
+pub mod inspector;
 pub mod interaction_fuzz;
 pub mod layout;
 pub mod layout_transition;

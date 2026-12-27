@@ -828,11 +828,25 @@ impl<C: 'static> LocalCommands<C> {
         let scope = self.queue.scope.clone();
         cx.app.local_commands.validate_settlement(&scope)?;
 
+        #[cfg(feature = "inspector")]
+        use crate::core::inspector::{WorkKind, WorkPolicy};
+        #[cfg(feature = "inspector")]
+        let inspection_policy = match policy {
+            ProjectionPolicy::Required => WorkPolicy::Required,
+            ProjectionPolicy::Readout => WorkPolicy::Readout,
+        };
+
         let mut delivered = 0;
         // Each scope gets one forwarding pass through this frozen checkpoint.
         if !scope.is_retired() && !scope.visited.replace(true) {
             if scope.projection_outstanding() && scope.may_retry_projection() {
+                #[cfg(feature = "inspector")]
+                let inspection = cx.tree.as_deref().and_then(|tree| tree.inspector_state.begin_work(WorkKind::ProjectOnly, inspection_policy));
                 let outcome = work(LocalCommandWork::ProjectOnly, cx);
+                #[cfg(feature = "inspector")]
+                if let Some(inspection) = inspection {
+                    inspection.complete(outcome.into());
+                }
                 scope.record_projection(policy, outcome);
             }
 
@@ -847,7 +861,13 @@ impl<C: 'static> LocalCommands<C> {
                 scope.report.borrow_mut().delivered_one();
                 delivered += 1;
 
+                #[cfg(feature = "inspector")]
+                let inspection = cx.tree.as_deref().and_then(|tree| tree.inspector_state.begin_work(WorkKind::Command, inspection_policy));
                 let outcome = work(LocalCommandWork::Command(command), cx);
+                #[cfg(feature = "inspector")]
+                if let Some(inspection) = inspection {
+                    inspection.complete(outcome.into());
+                }
                 scope.record_projection(policy, outcome);
             }
         }

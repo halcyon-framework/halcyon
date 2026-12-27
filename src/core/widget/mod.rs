@@ -531,6 +531,8 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
+        #[cfg(feature = "inspector")]
+        self.tree.observe_inspector_layout(child_id, constraints, result);
 
         size
     }
@@ -670,6 +672,8 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
+        #[cfg(feature = "inspector")]
+        self.tree.observe_inspector_layout(child_id, constraints, result);
 
         result
     }
@@ -748,6 +752,8 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
+        #[cfg(feature = "inspector")]
+        self.tree.observe_inspector_layout(child_id, constraints, result);
     }
 
     /// Re-lays out a child under supplied constraints while preserving its old x/y.
@@ -818,6 +824,8 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
+        #[cfg(feature = "inspector")]
+        self.tree.observe_inspector_layout(child_id, constraints, result);
     }
 
     /// Marks layout dirty through the tree using a `TreeWidgetId`, with ordinary upward

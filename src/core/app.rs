@@ -1863,7 +1863,8 @@ fn qualify_tab_strip_reveal(
     let node = tree.find_by_id(owner).filter(|node| {
         tree.is_descendant_or_same(*node, allocation_root) && tree.is_descendant_or_same(*node, input_root) && tree.participates_in_frame(*node)
     })?;
-    let stored = tree.node(node).filter(|node| node.layout_epoch > 0 && !node.dirty_layout)?;
+    // SPEC-HAL-420 requires completed layout. The cached constraints are available in every profile.
+    let stored = tree.node(node).filter(|node| node.last_constraints.is_some() && !node.dirty_layout)?;
     let bar = stored.widget.as_any().downcast_ref::<crate::widgets::tab_bar::TabBar>()?;
     if !bar.is_composed() || !bar.navigation_enabled() || bar.roving_target() != Some(request.tab) || bar.primary_rect(request.tab).is_none() {
         return None;
@@ -3546,6 +3547,16 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
             };
         }
     }
+    #[cfg(feature = "inspector")]
+    if physical_owner.is_none()
+        && crate::core::inspector::InspectorInput::consumes_tail(tree, input.event(), || {
+            inspector_input_root(app, tree, state, input, relative_facts).is_some() && !inspector_key_claimed(app, tree, input)
+        })
+    {
+        finish_inspector_key(tree, state, input);
+        return true.into();
+    }
+
     let key_focus = matches!(input.event(), FusedInputEvent::KeyDown { .. } | FusedInputEvent::KeyUp { .. })
         .then(|| state.focus_manager.focused_mount(tree))
         .flatten();
@@ -3556,10 +3567,68 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
         crate::core::widget_availability::observe_keyboard_boundary(tree, state, input.event(), true);
     }
     let current = prepare_session_input_for_app(tree, router, state, input);
+    #[cfg(feature = "inspector")]
+    if !consumed
+        && current
+        && physical_owner.is_none()
+        && crate::core::inspector::InspectorInput::is_command(input.event())
+        && let Some(root) = inspector_input_root(app, tree, state, input, relative_facts)
+        && !inspector_key_claimed(app, tree, input)
+        && crate::core::inspector::InspectorInput::handle(tree, input.event(), root, router.hovered(state), state.focus_manager.focused())
+    {
+        finish_inspector_key(tree, state, input);
+        return true.into();
+    }
+
     if consumed || !current {
         input.finish_delivery(true);
     }
     (consumed || !current).into()
+}
+
+#[cfg(feature = "inspector")]
+fn inspector_input_root(
+    app: &AppRoot,
+    tree: &WidgetTree,
+    state: &crate::core::event::InteractionDomainState,
+    input: &crate::core::event::SessionQualifiedInput,
+    window_facts: Option<crate::core::event_router::RelativePointerWindowFacts>,
+) -> Option<NodeId> {
+    // SPEC-HAL-426 INV-426-INPUT leaves qualified Capture, modal and overlay input with their owners.
+    let window = input.event().window_id();
+    let root = app.active_input_root_node();
+    (state.keyboard_mode == KeyboardAuthorityMode::Navigation
+        && window == app.composition_window
+        && window_facts.is_some_and(|facts| facts.focused_window_id == Some(window))
+        && app.modals.is_empty()
+        && app.overlay_root.is_empty()
+        && !anchored_popover::admitted(tree)
+        && !anchored_popover::pending_publication(tree, root)
+        && tree.participates_in_frame(root))
+    .then_some(root)
+}
+
+#[cfg(feature = "inspector")]
+fn inspector_key_claimed(app: &AppRoot, tree: &WidgetTree, input: &crate::core::event::SessionQualifiedInput) -> bool {
+    input.registered_global_shortcut().is_some()
+        || input.event().key_event().is_some_and(|key| {
+            app.reserves_key(tree, &key)
+                || app
+                    .context
+                    .registry
+                    .binding_registry
+                    .lookup_key(key.key_code, key.physical_key, key.modifiers)
+                    .is_some()
+        })
+}
+
+#[cfg(feature = "inspector")]
+fn finish_inspector_key(tree: &mut WidgetTree, state: &mut crate::core::event::InteractionDomainState, input: &crate::core::event::SessionQualifiedInput) {
+    crate::core::widget_availability::observe_keyboard_boundary(tree, state, input.event(), true);
+    if let FusedInputEvent::KeyDown { time, .. } = input.event() {
+        state.swallow_text_at = Some(*time);
+    }
+    input.finish_delivery(true);
 }
 
 fn finish_captured_app_key(
@@ -5291,6 +5360,8 @@ fn layout_node(
     }
     tree.set_layout_scroll_offset(node_id, result.scroll_offset);
     tree.mark_paint_dirty(node_id);
+    #[cfg(feature = "inspector")]
+    tree.observe_inspector_layout(node_id, constraints, result);
 
     // SPEC-HAL-026: Size change propagation - mark parent dirty if size changed
     if size != size_before {
@@ -5817,6 +5888,8 @@ struct SdfOutputMaterialBasis {
 
 #[derive(Default)]
 struct RetainedSceneCache {
+    #[cfg(feature = "inspector")]
+    inspector_panel:        Option<Box<crate::core::inspector::PanelSnapshot>>,
     entries:                HashMap<TreeWidgetId, RetainedWidgetScene>,
     paint_root:             Option<crate::core::widget_tree::WidgetMountToken>,
     context_key:            Option<RetainedPaintContextKey>,
@@ -7060,6 +7133,10 @@ impl RetainedPaintEnvironment<'_> {
             cx.paint_focus_indicator_for(widget_id, visual_rect);
             cx.scene.clear_current_painting_widget();
         }
+        #[cfg(feature = "inspector")]
+        // SPEC-HAL-426 INV-426-REALIZATION sees completed local paint only.
+        self.tree
+            .observe_inspector_node(node_id, || crate::core::inspector::InspectorObservation::LocalPaint { rect: visual_rect });
         let mut image_dependencies = local_builder.take_admitted_image_dependencies();
         let local_scene = local_builder.build();
         #[cfg(debug_assertions)]
@@ -7228,7 +7305,16 @@ fn paint_tree_reusing(
                     .filter(|_| !tree.has_modal_composition_for(root) || tooltip_render.owner().is_some()),
                 tooltip_owner: tooltip_render.owner(),
             };
-            if retained_cache.transient_state.as_ref() == Some(&transient_state) {
+            let transients_unchanged = retained_cache.transient_state.as_ref() == Some(&transient_state);
+            #[cfg(feature = "inspector")]
+            let transients_unchanged = transients_unchanged && {
+                // SPEC-HAL-426 INV-426-PANEL allows clean reuse when inspector output is stable.
+                let panel = root_scene.window_popups.is_empty()
+                    .then(|| crate::core::inspector::snapshot_panel(tree, root, scale_factor, interpolated_rects))
+                    .flatten();
+                retained_cache.inspector_panel.as_deref() == panel.as_ref()
+            };
+            if transients_unchanged {
                 tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
                 return RetainedPaintOutcome {
                     scene:               None,
@@ -7321,6 +7407,24 @@ fn paint_tree_reusing(
             transient,
         );
     }
+
+    #[cfg(feature = "inspector")]
+    let transient_changed = {
+        // Fresh local paint can complete the visible facts after the clean-frame check.
+        let panel = root_scene
+            .window_popups
+            .is_empty()
+            .then(|| crate::core::inspector::snapshot_panel(tree, root, scale_factor, interpolated_rects))
+            .flatten();
+        let changed = retained_cache.inspector_panel.as_deref() != panel.as_ref();
+        if changed {
+            retained_cache.inspector_panel = panel.map(Box::new);
+        }
+        if let Some(panel) = retained_cache.inspector_panel.as_deref() {
+            crate::core::inspector::paint_panel(&mut scene_builder, text_engine, theme, panel);
+        }
+        transient_changed || changed
+    };
 
     RetainedPaintOutcome {
         scene: Some(scene_builder.build()),
@@ -8921,6 +9025,9 @@ mod ui_wake_tests;
 #[cfg(test)]
 #[path = "../tests/app/local_commands_tests.rs"]
 mod local_commands_tests;
+
+#[cfg(all(test, feature = "inspector"))]
+mod inspector_tests;
 
 // Engine-owned resources lent only to the synchronous post-route editor operation.
 struct CompositeEditorScreenResources<'a> {
