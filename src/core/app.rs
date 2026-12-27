@@ -5269,10 +5269,10 @@ fn layout_node(
     // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
     widget.pre_layout();
 
-    // SPEC-HAL-154: Sealing enforcement is handled by LayoutContext dispatchers
-    // (layout_child, layout_child_full, relayout_child_with_size, relayout_child_with_constraints)
-    // which are the actual paths through which widgets get laid out.
-    // Root widget sealing happens when it's laid out as a child of the window.
+    // A layout root has no parent dispatcher to seal it (SPEC-HAL-154 INV-SEAL-1).
+    if let Some(dw) = widget.deferred_wiring_mut() {
+        crate::core::deferred_wiring::enforce_deferred_wiring(dw);
+    }
 
     // SPEC-HAL-086 Stage 2: Call layout with children slice, extract size from LayoutResult
     let result = widget.layout(&mut cx, constraints, &children);

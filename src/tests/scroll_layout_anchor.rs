@@ -109,6 +109,41 @@ fn layout_scroll_fixture(tree: &mut WidgetTree, root: NodeId, size: Size) {
 }
 
 #[test]
+fn root_layout_seals_scroll_area_before_paint_and_relayout() {
+    use crate::core::{app::RetainedSceneTestHarness, icon::IconRegistry};
+
+    let (mut tree, root, content) = mount_scroll_content(Box::new(AnchorTestWidget::new()));
+    let content_identity = tree.node(content).unwrap().id();
+    let owner = scroll(&tree, root);
+    let wiring = owner.deferred_wiring().unwrap();
+    assert!(wiring.is_fully_wired());
+    assert!(!wiring.is_sealed());
+    assert_eq!(owner.content(), content);
+
+    let mut harness = RetainedSceneTestHarness::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    for size in [Size::new(240.0, 80.0), Size::new(220.0, 100.0)] {
+        let frame = harness.frame(&mut tree, root, Constraints::tight(size), &theme, &mut text_engine, &icons);
+        assert!(frame.scene_built);
+        let owner = scroll(&tree, root);
+        assert!(owner.deferred_wiring().unwrap().is_sealed());
+        assert_eq!(owner.content(), content);
+        assert_eq!(tree.node(content).unwrap().id(), content_identity);
+        assert_eq!(tree.get_rect(root), Some(RectF::new(0.0, 0.0, size.width, size.height)));
+    }
+}
+
+#[test]
+#[should_panic(expected = "Layout called before deferred wiring complete")]
+fn root_layout_refuses_incomplete_scroll_wiring() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(ScrollArea::new_unwired()), None, 0);
+    layout_scroll_fixture(&mut tree, root, Size::new(240.0, 80.0));
+}
+
+#[test]
 fn post_layout_realize_guard_zero_nonresolver_applies_direct_request() {
     let mut content = AnchorTestWidget::new();
     content.logical_height = 120.0;
@@ -347,7 +382,8 @@ fn retained_frame_resolves_anchor_after_projection_before_paint() {
 #[should_panic(expected = "post-layout anchors: invalid ScrollArea content pair")]
 fn post_layout_realize_guard_rejects_missing_wired_content() {
     let (mut tree, scroll_id, content_id) = mount_scroll_content(Box::new(AnchorTestWidget::new()));
-    layout_scroll_fixture(&mut tree, scroll_id, Size::new(240.0, 80.0));
+    // Remove during construction. After the first layout SPEC-HAL-154 INV-SEAL-2 blocks removal at the owner.
+    assert!(!scroll(&tree, scroll_id).deferred_wiring().unwrap().is_sealed());
     tree.remove_node(content_id);
     post_layout_resolve_scroll_anchors(&mut tree);
 }
