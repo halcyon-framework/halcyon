@@ -4735,11 +4735,8 @@ impl EventRouter {
         true
     }
 
-    /// SPEC-HAL-326: Tree-structured directional navigation.
-    ///
-    /// Returns the TreeWidgetId to focus, or None if no
-    /// tree-based navigation is possible (falls back to
-    /// geometric).
+    // Find a directional target through the tree structure. The caller decides
+    // whether a miss can fall back to spatial navigation.
     fn navigate_tree_structured(tree: &WidgetTree, focused_id: TreeWidgetId, direction: Direction) -> Option<TreeWidgetId> {
         let focused_node_id = tree.find_node_by_widget_id(focused_id)?;
 
@@ -4778,12 +4775,18 @@ impl EventRouter {
     // SPEC-HAL-038 Stage 6: Keyboard Activation
     // ========================================================================
 
-    /// SPEC-HAL-038 Stage 6: Attempt to activate the focused widget via keyboard.
+    /// Delivers keyboard activation to the focused widget if it participates
+    /// in the frame and accepts keyboard activation.
     ///
-    /// Checks if the focused widget accepts keyboard activation (Enter/Space).
-    /// If so, calls `on_keyboard_activate()` on the widget.
+    /// Returns `true` if `on_keyboard_activate` ran. This reports delivery only.
+    /// The application owns the outcome. The callback receives the optional
+    /// animation context and sees `None` from `EventContext::keyboard_activation_key()`.
+    /// Any continuous frame request from the callback reaches the router.
     ///
-    /// Returns true if activation occurred, false otherwise.
+    /// # Panics
+    ///
+    /// This path supplies no text engine. Calling `EventContext::text_engine()`
+    /// in the callback panics.
     pub fn activate_focused_widget(
         &mut self,
         tree: &mut WidgetTree,
@@ -4852,12 +4855,28 @@ impl EventRouter {
     // SPEC-HAL-176: Engine Action Dispatch
     // ========================================================================
 
-    /// SPEC-HAL-176: Execute an engine-level action.
+    /// Dispatches an already resolved engine action without an original key fact.
     ///
-    /// Called by process_frame when binding lookup resolves to an engine ActionId.
-    /// The router has full context (tree, domain_state, focus) to execute these.
+    /// Tab and vertical focus navigation require `root`. Left and Right yield
+    /// to ordinary widget routing. Up and Down also yield for a qualified
+    /// vertical `TabBar`. `EXIT_SCOPE` uses [`Self::handle_escape`].
     ///
-    /// Returns true if the action was handled.
+    /// After checking resident editor readiness, `ENTER_WIDGET` prefers
+    /// Capture to activation. A scope declaration alone yields no action
+    /// here. `ACTIVATE` on a `DropdownMenu` delegates to entry when focus is
+    /// at or within `root` in Navigation under `NavigationAndCapture`.
+    ///
+    /// Returns `true` for an action handled here, including `RELEASE_CAPTURE`
+    /// in Navigation. `false` covers deliberate fallthrough, unsupported
+    /// actions, and unavailable targets. Capture entry and release forward
+    /// the supplied text engine to their lifecycle callbacks.
+    ///
+    /// # Panics
+    ///
+    /// Callbacks without a text engine panic if they call
+    /// `EventContext::text_engine()`. See [`Self::activate_focused_widget`],
+    /// [`Self::request_focus_for_widget`] and [`Self::handle_escape`] for
+    /// activation and focus callback limits.
     pub fn handle_engine_action(
         &mut self,
         tree: &mut WidgetTree,
@@ -4980,7 +4999,7 @@ impl EventRouter {
                     // accepts_keyboard_activation() → fire activation.
                     return self.activate_focused_widget_with_key(tree, domain_state, animation, activation_key);
                 }
-                // defines_focus_scope → Phase 3 (push scope, not yet implemented)
+                // A scope declaration alone does not push a scope on this path.
                 false
             }
             ActionId::RELEASE_CAPTURE => {
@@ -5036,22 +5055,23 @@ impl EventRouter {
     // SPEC-HAL-038 Stage 7: Hover Lifecycle
     // ========================================================================
 
-    /// SPEC-HAL-038 Stage 7: Update hover state and fire lifecycle methods.
-    /// SPEC-HAL-021 Stage 4: Animation capability injection for hover enter/leave.
+    /// Updates the hover target stored in the supplied domain.
     ///
-    /// This handles the transition between hovered widgets:
-    /// - If new_hovered differs from current, fire on_hover_leave on old and on_hover_enter on new
-    /// - Respects focus scope boundaries (hover is cleared if new target is outside active scope)
+    /// Filters out effectively disabled targets. With an active focus scope,
+    /// the target must resolve to its root or a descendant. Without a scope,
+    /// an unresolved ID can become the stored target.
     ///
-    /// # Arguments
-    /// * `tree` - The widget tree
-    /// * `new_hovered` - The new hovered widget (if any)
-    /// * `animation` - Optional animation capability from TransitionLayer
+    /// When the resulting ID changes, sends `on_hover_leave` to the live old
+    /// widget and then `on_hover_enter` to the live new widget. Each notified
+    /// widget is marked paint dirty before the effective ID is stored.
     ///
-    /// INV-TL-2: Router accepts animation capability but does not own or create it.
-    /// Animation capability is injected ONLY for on_hover_enter and on_hover_leave.
+    /// A dispatched leave takes the optional animation context even if the
+    /// callback leaves it unused. Enter receives it only if no leave ran.
     ///
-    /// Called by PointerMove routing.
+    /// # Panics
+    ///
+    /// Hover callbacks receive no text engine. Calling
+    /// `EventContext::text_engine()` in either callback panics.
     pub fn update_hover(
         &mut self,
         tree: &mut WidgetTree,
@@ -5061,7 +5081,7 @@ impl EventRouter {
     ) {
         use crate::core::widget::EventContext;
 
-        // Check scope boundary: if new_hovered is outside active scope, treat as None
+        // Filter targets disabled by effective availability.
         let new_hovered = new_hovered.filter(|owner| {
             !tree
                 .find_node_by_widget_id(*owner)
@@ -5092,9 +5112,8 @@ impl EventRouter {
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
 
-        // SPEC-HAL-021 Stage 4: Animation capability is consumed by the first callback that uses it.
-        // We split the Option so on_hover_leave gets first chance, then on_hover_enter.
-        // In practice, one or the other fires (not both in typical transitions).
+        // Leaving a live widget takes the animation slot before enter,
+        // even if the leave callback never uses it.
         let mut animation = animation;
 
         // Fire on_hover_leave on previous
@@ -5180,20 +5199,18 @@ impl EventRouter {
         domain_state.hovered_widget = effective_new;
     }
 
-    /// SPEC-HAL-038 Stage 7: Clear hover state.
-    /// SPEC-HAL-021 Stage 4: No animation capability for scope/window-level clears.
+    /// Clears the domain's hover through [`Self::update_hover`] with no target
+    /// or animation. A live previous target receives `on_hover_leave`.
     ///
-    /// Fires on_hover_leave on the currently hovered widget (if any) and clears hover.
-    /// Called when a scope is popped, the pointer leaves the window, or the
-    /// window loses focus.
+    /// # Panics
     ///
-    /// Note: Animation capability is NOT injected here because this is not a
-    /// direct hover transition from user pointer movement.
+    /// See [`Self::update_hover`] for the hover callback's text-engine limitation.
     pub fn clear_hover(&mut self, tree: &mut WidgetTree, domain_state: &mut InteractionDomainState) {
         self.update_hover(tree, None, None, domain_state);
     }
 
-    /// SPEC-HAL-038 Stage 7: Get the currently hovered widget.
+    /// Returns the domain's stored hover ID. Hit testing and liveness checks
+    /// are separate operations.
     pub fn hovered(&self, domain_state: &InteractionDomainState) -> Option<TreeWidgetId> {
         domain_state.hovered_widget
     }
