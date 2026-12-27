@@ -11,6 +11,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.296.3-beta] - 2026-12-27
+
+- Resolve pointer hits on virtual rows at the visible scroll position, including inside nested scroll areas.
+
 ## [0.296.2-beta] - 2026-12-27
 
 - Apply resolved scroll anchors without waiting for an unrelated layout pass.

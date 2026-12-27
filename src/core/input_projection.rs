@@ -121,7 +121,10 @@ impl InputProjection {
         // Convert the viewport-local point to content space.
         let content_x = local_x + self.scroll_offset.0;
         let content_y = local_y + self.scroll_offset.1;
+        self.hit_test_content(content_x, content_y)
+    }
 
+    pub(crate) fn hit_test_content(&self, content_x: f32, content_y: f32) -> Option<&InputProjectionEntry> {
         // Later additions take precedence when bounds overlap.
         // SPEC-HAL-131B INV-INPUT-PROJ-3 derives each hit from this snapshot and point.
         // SPEC-HAL-131C INV-INPUT-PROJECTION-2 reads entries without mutation or realization.
@@ -191,9 +194,9 @@ pub struct ProjectedHitResult {
 
     /// The hit point relative to the logical item's origin.
     ///
-    /// The tree subtracts the projection node's stored paint origin from
-    /// the host point, adds the snapshot's scroll offset, then subtracts
-    /// the item's content-space origin.
+    /// The tree maps the host point using the node's stored paint origin and
+    /// current visual scroll for engine snapshots or the supplied offset for
+    /// explicit snapshots, then subtracts the matched item's content-space origin.
     pub local_pos: (f32, f32),
 
     /// The item's recorded bounds in content space, before the scroll transform.

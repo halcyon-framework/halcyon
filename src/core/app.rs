@@ -1686,16 +1686,6 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
             }
         });
 
-        // Only a direct parent ScrollArea supplies the logical scroll offset.
-        if let Some(parent_id) = node.parent {
-            if let Some(parent_node) = tree.node(parent_id) {
-                if let Some(scroll) = parent_node.widget.as_any().downcast_ref::<ScrollArea>() {
-                    let offset = scroll.logical_offset();
-                    projection.set_scroll_offset(offset.x, offset.y);
-                }
-            }
-        }
-
         // Read bounds and IDs for all logical indices. The range limits widget lookup.
         let realized_range = provider.realized_range();
 
@@ -1731,7 +1721,7 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
 
         // Publish the completed snapshot under the provider node's key.
         // SPEC-HAL-131C INV-PROJECTION-SNAPSHOT-1 publishes the finished snapshot at the post-layout step.
-        tree.set_input_projection(node_id, projection);
+        tree.install_engine_input_projection(node_id, projection);
     }
 }
 

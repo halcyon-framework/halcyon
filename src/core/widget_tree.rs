@@ -639,6 +639,11 @@ struct PendingTextHandoff {
     kind:  TextHandoffOwner,
 }
 
+struct InstalledInputProjection {
+    snapshot:     InputProjection,
+    engine_built: bool,
+}
+
 /// The widget tree - manages all widgets and their relationships.
 ///
 /// Owning Box extraction is engine-internal. Public clients borrow widget state
@@ -717,9 +722,9 @@ pub struct WidgetTree {
     aligned_order_book_nodes:                  Vec<NodeId>,
     menu_surface_nodes:                        Vec<NodeId>,
     /// SPEC-HAL-131C: Input projection snapshots for virtualizing containers.
-    /// INV-PROJECTION-SNAPSHOT-1: Computed during layout_tree(), read-only after.
-    /// Maps container NodeId -> InputProjection for all registered virtualizing containers.
-    input_projections:                         HashMap<NodeId, InputProjection>,
+    /// SPEC-HAL-131C INV-PROJECTION-SNAPSHOT-1: Published after layout, read-only during input.
+    /// Maps each provider NodeId to the snapshot and its scroll source.
+    input_projections:                         HashMap<NodeId, InstalledInputProjection>,
     /// SPEC-HAL-078 Stage 0: Persistent storage for last-frame authoritative geometry.
     /// Updated during compute_absolute_paint_rects, queried for transition detection.
     /// LT-INV-12: Zero cost when idle (buffer reuse, no per-frame allocation).
@@ -5226,27 +5231,55 @@ impl WidgetTree {
         }
     }
 
-    /// Stores the snapshot under the container's `NodeId`, replacing any
+    /// Stores an explicit snapshot under the container's `NodeId`, replacing any
     /// snapshot already stored for that key.
     ///
     /// The value's optional [`InputProjection::container_id`] is a widget ID.
-    /// Layout prepares the snapshot for read-only input queries.
+    /// Projected hits use the node's stored paint origin and the supplied
+    /// [`InputProjection::scroll_offset`].
     pub fn set_input_projection(&mut self, container_id: NodeId, projection: InputProjection) {
-        self.input_projections.insert(container_id, projection);
+        self.input_projections.insert(
+            container_id,
+            InstalledInputProjection {
+                snapshot:     projection,
+                engine_built: false,
+            },
+        );
+    }
+
+    pub(crate) fn install_engine_input_projection(&mut self, container_id: NodeId, mut projection: InputProjection) {
+        // SPEC-HAL-352 INV-352-VIRT-1 keeps the published sample in the effective visual basis.
+        let (scroll_x, scroll_y) = self.direct_projection_scroll(container_id).map_or((0.0, 0.0), |(_, offset)| offset);
+        projection.set_scroll_offset(scroll_x, scroll_y);
+        self.input_projections.insert(
+            container_id,
+            InstalledInputProjection {
+                snapshot:     projection,
+                engine_built: true,
+            },
+        );
+    }
+
+    fn direct_projection_scroll(&self, node_id: NodeId) -> Option<(NodeId, (f32, f32))> {
+        let parent_id = self.node(node_id)?.parent?;
+        let scroll = self.node(parent_id)?.widget.as_any().downcast_ref::<ScrollArea>()?;
+        let visual_x = scroll.scroll_container()?.visual_offset().0;
+        Some((parent_id, (visual_x, scroll.effective_visual_scroll_y())))
     }
 
     /// Borrows the snapshot installed under the container's `NodeId`, if present.
     pub fn get_input_projection(&self, container_id: NodeId) -> Option<&InputProjection> {
-        self.input_projections.get(&container_id)
+        self.input_projections.get(&container_id).map(|installed| &installed.snapshot)
     }
 
     /// Hit-test installed input projections after ordinary routing (HAL-131C).
     ///
     /// Uses the same absolute logical coordinates as [`Self::hit_test`].
     /// Resolves the winning widget's node and searches its installed projection
-    /// and those of its ancestors. At each projection, subtracts the node's
-    /// stored paint origin and adds the projection's scroll offset before
-    /// checking entries in reverse order.
+    /// and those of its ancestors. Each query uses the node's stored paint
+    /// origin. Engine snapshots use current visual scroll. Snapshots installed
+    /// with [`Self::set_input_projection`] use the supplied offset. Both check
+    /// entries in reverse insertion order.
     ///
     /// Returns the matching entry's logical ID, index and optional realized
     /// widget ID, with item-local coordinates and content bounds. The container
@@ -5272,33 +5305,34 @@ impl WidgetTree {
         // SPEC-HAL-131C INV-INPUT-PROJECTION-2 leaves snapshots and realization untouched during lookup.
         while let Some(check_id) = current_id {
             // SPEC-HAL-131C INV-INPUT-PROJECTION-1 resolves an item using the installed entries.
-            if let Some(projection) = self.input_projections.get(&check_id) {
-                let node = self.node(check_id)?;
-                let viewport_bounds = node.absolute_paint_rect;
+            if let Some(installed) = self.input_projections.get(&check_id) {
+                let viewport_bounds = self.node(check_id)?.absolute_paint_rect;
+                let projection = &installed.snapshot;
 
-                // Map the pointer from the stored paint origin into projection content space.
-                let local_x = x - viewport_bounds.x;
-                let local_y = y - viewport_bounds.y;
-                let content_x = local_x + projection.scroll_offset.0;
-                let content_y = local_y + projection.scroll_offset.1;
+                let (scroll_x, scroll_y) = if !installed.engine_built {
+                    projection.scroll_offset
+                } else if let Some((parent_id, (direct_x, direct_y))) = self.direct_projection_scroll(check_id) {
+                    // Keep the direct scroll separate from the ancestor scene offsets (SPEC-HAL-352 INV-352-GEOM-1).
+                    // The direct effective Y applies even when the content owns translation (SPEC-HAL-352 INV-352-VIRT-4).
+                    let (outer_x, outer_y) = self.cumulative_scroll_offset(parent_id);
+                    (direct_x + outer_x, direct_y + outer_y)
+                } else {
+                    self.cumulative_scroll_offset(check_id)
+                };
+                let content_x = x - viewport_bounds.x + scroll_x;
+                let content_y = y - viewport_bounds.y + scroll_y;
 
-                // Later entries take precedence within an installed projection.
-                for entry in projection.entries().iter().rev() {
-                    if entry.content_bounds.contains_point(content_x, content_y) {
-                        let item_local_x = content_x - entry.content_bounds.x;
-                        let item_local_y = content_y - entry.content_bounds.y;
-
-                        // SPEC-HAL-131B INV-INPUT-PROJ-1 takes the logical target from the matched entry.
-                        // SPEC-HAL-131B INV-INPUT-PROJ-2 takes identity from the matched entry across slot reuse.
-                        return Some(ProjectedHitResult {
-                            logical_item_id:    Some(entry.logical_id),
-                            logical_index:      Some(entry.logical_index),
-                            realized_widget_id: entry.realized_widget,
-                            container_id:       projection.container_id.unwrap_or(hit.widget_id),
-                            local_pos:          (item_local_x, item_local_y),
-                            item_bounds:        entry.content_bounds,
-                        });
-                    }
+                if let Some(entry) = projection.hit_test_content(content_x, content_y) {
+                    // SPEC-HAL-131B INV-INPUT-PROJ-1 takes the logical target from the matched entry.
+                    // SPEC-HAL-131B INV-INPUT-PROJ-2 takes identity from the matched entry across slot reuse.
+                    return Some(ProjectedHitResult {
+                        logical_item_id:    Some(entry.logical_id),
+                        logical_index:      Some(entry.logical_index),
+                        realized_widget_id: entry.realized_widget,
+                        container_id:       projection.container_id.unwrap_or(hit.widget_id),
+                        local_pos:          (content_x - entry.content_bounds.x, content_y - entry.content_bounds.y),
+                        item_bounds:        entry.content_bounds,
+                    });
                 }
             }
 
@@ -6176,7 +6210,7 @@ impl WidgetTree {
         let virtualized_ids: HashSet<TreeWidgetId> = self
             .input_projections
             .values()
-            .flat_map(|proj| proj.entries().iter().filter_map(|e| e.realized_widget))
+            .flat_map(|installed| installed.snapshot.entries().iter().filter_map(|e| e.realized_widget))
             .collect();
 
         let overlay_ids: HashSet<TreeWidgetId> = self.overlay_hit_regions.iter().map(|entry| entry.region.widget_id).collect();

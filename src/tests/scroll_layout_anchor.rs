@@ -429,6 +429,248 @@ fn resolved_list_anchor_drives_scroll_without_external_invalidation() {
 }
 
 #[test]
+fn projected_hit_tracks_the_visible_list() {
+    use crate::core::{
+        app::RetainedSceneTestHarness,
+        icon::IconRegistry,
+        input_projection::{InputProjectionEntry, LogicalItemId},
+        rect_authority::UpdateAuthorityGuard,
+    };
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_height(20.0);
+    list.set_item_count(10);
+    let (mut tree, scroll_id, content_id) = mount_scroll_content(Box::new(list));
+    scroll_mut(&mut tree, scroll_id).set_anchor_at_viewport_y(4, 10.0);
+
+    let mut harness = RetainedSceneTestHarness::new();
+    let constraints = Constraints::tight(Size::new(240.0, 80.0));
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    let advance = |tree: &mut WidgetTree| {
+        let _authority = UpdateAuthorityGuard::enter();
+        tree.update_scroll_animations(1.0 / 60.0);
+    };
+    assert!(harness.frame(&mut tree, scroll_id, constraints, &theme, &mut text_engine, &icons).scene_built);
+    advance(&mut tree);
+    assert!(harness.frame(&mut tree, scroll_id, constraints, &theme, &mut text_engine, &icons).scene_built);
+
+    let node = tree.node(content_id).unwrap();
+    let widget_id = node.id();
+    let presented_y = node.widget.as_any().downcast_ref::<List>().unwrap().scroll_y();
+    let owner = scroll(&tree, scroll_id);
+    assert_eq!(presented_y, owner.visual_scroll_y());
+    let target_y = owner.scroll_container().unwrap().target_offset().1;
+    assert_eq!(target_y, 70.0);
+    assert!(presented_y > 0.0 && target_y - presented_y > 20.0);
+
+    let rect = tree.get_absolute_paint_rect(content_id).unwrap();
+    // Sample just inside a row so the next ordinary Update can cross its edge.
+    let view_y = ((presented_y + 32.0) / 20.0).floor() * 20.0 + 19.0 - presented_y;
+    let (x, y) = (rect.x + 12.0, rect.y + view_y);
+    let index_at = |offset_y: f32| ((view_y + offset_y) / 20.0).floor() as usize;
+    let presented_index = index_at(presented_y);
+    assert!(view_y > 0.0 && view_y < 80.0);
+    assert_ne!(presented_index, index_at(target_y));
+
+    let check_hit = |tree: &WidgetTree, offset_y: f32| {
+        let content_y = view_y + offset_y;
+        let index = index_at(offset_y);
+        let bounds = RectF::new(0.0, index as f32 * 20.0, rect.width, 20.0);
+        let ordinary = tree.hit_test(x, y).expect("ordinary hit on the List");
+        assert_eq!(ordinary.widget_id, widget_id);
+        assert!((ordinary.local_pos.0 - 12.0).abs() < 0.001);
+        assert!((ordinary.local_pos.1 - content_y).abs() < 0.001);
+
+        let projected = tree.hit_test_projected(x, y).expect("projected hit on a logical row");
+        assert_eq!(projected.logical_index, Some(index), "visible List content Y {content_y}, projected item-local point {:?}", projected.local_pos);
+        assert_eq!(projected.logical_item_id, Some(LogicalItemId::new(index as u64 + 1)));
+        assert_eq!(projected.container_id, widget_id);
+        assert_eq!(projected.item_bounds, bounds);
+        assert!((projected.local_pos.0 - 12.0).abs() < 0.001);
+        assert!((projected.local_pos.1 - (content_y - bounds.y)).abs() < 0.001);
+    };
+    check_hit(&tree, presented_y);
+
+    let published = tree.get_input_projection(content_id).unwrap().clone();
+    assert_eq!(published.viewport_bounds, rect);
+    assert_eq!(published.scroll_offset, (0.0, presented_y));
+    let entry = published.hit_test(12.0, view_y).expect("published projection contains the displayed row");
+    assert_eq!(entry.logical_index, presented_index);
+    assert_eq!(entry.logical_id, LogicalItemId::new(presented_index as u64 + 1));
+
+    advance(&mut tree);
+    let live_y = scroll(&tree, scroll_id).visual_scroll_y();
+    assert!(live_y > presented_y && live_y < target_y);
+    assert_ne!(index_at(live_y), presented_index);
+    check_hit(&tree, live_y);
+
+    scroll_mut(&mut tree, scroll_id).scroll_to_y(95.0);
+    let owner = scroll(&tree, scroll_id);
+    assert_eq!(owner.scroll_container().unwrap().target_offset().1, 95.0);
+    assert_eq!(owner.visual_scroll_y(), live_y);
+    assert_ne!(index_at(95.0), index_at(live_y));
+    for _ in 0..2 {
+        check_hit(&tree, live_y);
+    }
+
+    let installed = tree.get_input_projection(content_id).unwrap();
+    assert_eq!(installed.viewport_bounds, published.viewport_bounds);
+    assert_eq!(installed.scroll_offset, published.scroll_offset);
+    let fields = |entry: &InputProjectionEntry| (entry.logical_id, entry.content_bounds, entry.realized_widget, entry.logical_index);
+    assert!(installed.entries().iter().map(fields).eq(published.entries().iter().map(fields)));
+    assert_eq!(installed.hit_test(12.0, view_y).unwrap().logical_index, presented_index);
+}
+
+#[test]
+fn projected_hit_accounts_for_outer_scroll() {
+    use crate::{
+        core::{app::RetainedSceneTestHarness, icon::IconRegistry, input_projection::LogicalItemId, rect_authority::UpdateAuthorityGuard},
+        widgets::container::Container,
+    };
+
+    let mut tree = WidgetTree::new();
+    let outer_id = tree.create_root(Box::new(ScrollArea::new_unwired()), None, 0);
+    // Give the column a finite layout so its inner scroll area receives a tight viewport.
+    let outer_content = tree.add_child(outer_id, Box::new(Container::empty().with_height(260.0)), None, 0);
+    scroll_mut(&mut tree, outer_id).wire_content(outer_content);
+    let column_id = tree.add_child(outer_content, Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0);
+    let spacer = tree.add_child(column_id, Box::new(AnchorTestWidget::new()), None, 0);
+    tree.set_flex(spacer, FlexParams::fixed(60.0));
+    let inner_id = tree.add_child(column_id, Box::new(ScrollArea::new_unwired()), None, 0);
+    tree.set_flex(inner_id, FlexParams::fixed(80.0));
+    let tail = tree.add_child(column_id, Box::new(AnchorTestWidget::new()), None, 0);
+    tree.set_flex(tail, FlexParams::fixed(120.0));
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_height(20.0);
+    list.set_item_count(10);
+    let content_id = tree.add_child(inner_id, Box::new(list), None, 0);
+    scroll_mut(&mut tree, inner_id).wire_content(content_id);
+
+    let mut harness = RetainedSceneTestHarness::new();
+    let constraints = Constraints::tight(Size::new(240.0, 100.0));
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    assert!(harness.frame(&mut tree, outer_id, constraints, &theme, &mut text_engine, &icons).scene_built);
+    scroll_mut(&mut tree, outer_id).scroll_to_y(30.0);
+    scroll_mut(&mut tree, inner_id).scroll_to_y(23.0);
+    assert!(tree.any_scroll_needs_animation());
+    for _ in 0..64 {
+        if !tree.any_scroll_needs_animation() {
+            break;
+        }
+        {
+            let _authority = UpdateAuthorityGuard::enter();
+            tree.update_scroll_animations(1.0 / 60.0);
+        }
+        assert!(harness.frame(&mut tree, outer_id, constraints, &theme, &mut text_engine, &icons).scene_built);
+    }
+    assert!(!tree.any_scroll_needs_animation());
+
+    let outer_y = scroll(&tree, outer_id).visual_scroll_y();
+    let inner_y = scroll(&tree, inner_id).visual_scroll_y();
+    assert_eq!((outer_y, inner_y), (30.0, 23.0));
+    let node = tree.node(content_id).unwrap();
+    let list_y = node.widget.as_any().downcast_ref::<List>().unwrap().scroll_y();
+    assert_eq!(list_y, inner_y);
+    let rect = tree.get_absolute_paint_rect(content_id).unwrap();
+    let (x, y) = (rect.x + 12.0, rect.y - outer_y + 19.0);
+    let content_y = (y + outer_y - rect.y) + list_y;
+    assert!(y > 0.0 && y < 100.0);
+    let ordinary = tree.hit_test(x, y).expect("ordinary hit inside the nested List");
+    assert_eq!(ordinary.widget_id, node.id());
+    assert!((ordinary.local_pos.1 - content_y).abs() < 0.001);
+
+    let installed = tree.get_input_projection(content_id).unwrap();
+    assert_eq!(installed.viewport_bounds, rect);
+    assert_eq!(installed.scroll_offset, (0.0, inner_y));
+    let index = (content_y / 20.0).floor() as usize;
+    assert_ne!(index, ((content_y - outer_y) / 20.0).floor() as usize);
+    assert_eq!(installed.hit_test(12.0, 19.0).unwrap().logical_index, index);
+
+    let projected = tree.hit_test_projected(x, y).expect("projected hit inside the nested List");
+    assert_eq!(projected.logical_index, Some(index), "nested List content Y {content_y}, projected item-local point {:?}", projected.local_pos);
+    assert_eq!(projected.logical_item_id, Some(LogicalItemId::new(index as u64 + 1)));
+    assert_eq!(projected.container_id, node.id());
+    assert_eq!(projected.item_bounds, RectF::new(0.0, index as f32 * 20.0, rect.width, 20.0));
+    assert!((projected.local_pos.0 - 12.0).abs() < 0.001);
+    assert!((projected.local_pos.1 - (content_y - projected.item_bounds.y)).abs() < 0.001);
+}
+
+#[test]
+fn projected_hit_preserves_explicit_offset() {
+    use crate::core::{
+        app::RetainedSceneTestHarness,
+        icon::IconRegistry,
+        input_projection::{InputProjection, InputProjectionEntry, LogicalItemId},
+        rect_authority::UpdateAuthorityGuard,
+    };
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_height(20.0);
+    list.set_item_count(10);
+    let (mut tree, scroll_id, content_id) = mount_scroll_content(Box::new(list));
+    scroll_mut(&mut tree, scroll_id).set_anchor_at_viewport_y(4, 10.0);
+    let mut harness = RetainedSceneTestHarness::new();
+    assert!(
+        harness
+            .frame(
+                &mut tree,
+                scroll_id,
+                Constraints::tight(Size::new(240.0, 80.0)),
+                &Theme::default(),
+                &mut FontManagerTextEngine::new(),
+                &IconRegistry::new(&[]),
+            )
+            .scene_built
+    );
+
+    let widget_id = tree.node(content_id).unwrap().id();
+    let rect = tree.get_absolute_paint_rect(content_id).unwrap();
+    let (x, y) = (rect.x + 12.0, rect.y + 32.0);
+    let mut projection = InputProjection::new();
+    // Give the snapshot metadata a different origin from the tree's stored rect.
+    projection.set_container(widget_id, RectF::new(rect.x + 5.0, rect.y + 9.0, rect.width, rect.height));
+    projection.set_scroll_offset(5.0, 8.0);
+    let later_bounds = RectF::new(10.0, 40.0, 30.0, 20.0);
+    for (index, id, bounds) in [(1, 41, RectF::new(10.0, 20.0, 30.0, 20.0)), (2, 42, later_bounds)] {
+        projection.add_entry(InputProjectionEntry {
+            logical_id:      LogicalItemId::new(id),
+            content_bounds:  bounds,
+            realized_widget: None,
+            logical_index:   index,
+        });
+    }
+    tree.set_input_projection(content_id, projection);
+
+    let check_hit = |tree: &WidgetTree| {
+        let hit = tree.hit_test_projected(x, y).expect("hit on both entries' shared edge");
+        assert_eq!(hit.logical_item_id, Some(LogicalItemId::new(42)));
+        assert_eq!(hit.logical_index, Some(2));
+        assert_eq!(hit.container_id, widget_id);
+        assert_eq!(hit.item_bounds, later_bounds);
+        assert_eq!(hit.local_pos, (7.0, 0.0));
+    };
+    check_hit(&tree);
+    {
+        let _authority = UpdateAuthorityGuard::enter();
+        tree.update_scroll_animations(1.0 / 60.0);
+    }
+    let visual_y = scroll(&tree, scroll_id).visual_scroll_y();
+    assert!(visual_y > 0.0 && (visual_y - 8.0).abs() > 0.001);
+    let ordinary = tree.hit_test(x, y).expect("ordinary hit on the moving List");
+    assert_eq!(ordinary.widget_id, widget_id);
+    assert!((ordinary.local_pos.1 - (32.0 + visual_y)).abs() < 0.001);
+    check_hit(&tree);
+    let installed = tree.get_input_projection(content_id).unwrap();
+    assert_eq!(installed.scroll_offset, (5.0, 8.0));
+    assert_eq!(installed.hit_test(12.0, 32.0).unwrap().logical_id, LogicalItemId::new(42));
+}
+
+#[test]
 #[should_panic(expected = "post-layout anchors: invalid ScrollArea content pair")]
 fn post_layout_realize_guard_rejects_missing_wired_content() {
     let (mut tree, scroll_id, content_id) = mount_scroll_content(Box::new(AnchorTestWidget::new()));
