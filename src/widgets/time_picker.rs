@@ -32,8 +32,10 @@ pub enum TimeEditPolicy {
     /// Accept text entry as well as arrow keys and wheel adjustments.
     #[default]
     Full,
+
     /// Allow arrow keys and the scroll wheel. Ignore text input, including letter shortcuts.
     AdjustOnly,
+
     /// Allow focus but decline editing, keyboard capture and wheel adjustments.
     ReadOnly,
 }
@@ -47,15 +49,19 @@ pub enum TimeEditPolicy {
 #[derive(Debug, Clone, Copy)]
 pub struct TimeDomain {
     /// Lower hour limit when stepping the hour down with wrapping disabled.
-    pub min:          TimeValue,
+    pub min: TimeValue,
+
     /// Upper hour limit when stepping the hour up with wrapping disabled.
-    pub max:          TimeValue,
+    pub max: TimeValue,
+
     /// Size of a minute adjustment. Use `1..=59`. The picker treats zero as one.
     pub step_minutes: u8,
+
     /// Size of a second adjustment. Use `1..=59`. The picker treats zero as one.
     pub step_seconds: u8,
+
     /// Wrap each column independently at its boundary. Minutes do not carry into hours.
-    pub wrap:         bool,
+    pub wrap: bool,
 }
 
 impl TimeDomain {
@@ -127,33 +133,47 @@ impl Default for TimeDomain {
 /// With the minute column selected, one Up press previews 09:45. Escape
 /// restores 09:30. Press Enter instead to commit 09:45.
 pub struct TimePicker {
-    id:                     WidgetInternalId,
+    id: WidgetInternalId,
+
     /// Committed value.
-    value:                  TimeValue,
+    value: TimeValue,
+
     /// Working value (uncommitted, modified by user interaction).
-    working:                TimeValue,
+    working: TimeValue,
+
     /// Display mode.
-    display_mode:           TimeDisplayMode,
+    display_mode: TimeDisplayMode,
+
     /// Whether to show the seconds column.
-    show_seconds:           bool,
+    show_seconds: bool,
+
     /// Which column has focus.
-    focused_column:         TimeColumn,
+    focused_column: TimeColumn,
+
     /// Whether the widget has keyboard focus.
-    focused:                bool,
+    focused: bool,
+
     /// Whether in capture (editing) mode.
-    in_capture:             bool,
+    in_capture: bool,
+
     /// Whether in embedded mode (inside a popup).
-    embedded:               bool,
+    embedded: bool,
+
     /// Domain: bounds and step configuration.
-    domain:                 TimeDomain,
+    domain: TimeDomain,
+
     /// Editing policy.
-    edit_policy:            TimeEditPolicy,
+    edit_policy: TimeEditPolicy,
+
     /// Callback fired on commit.
-    on_commit:              Option<Box<dyn FnMut(TimeValue)>>,
+    on_commit: Option<Box<dyn FnMut(TimeValue)>>,
+
     /// Digit entry buffer for direct typing.
-    digit_buffer:           Option<u8>,
+    digit_buffer: Option<u8>,
+
     /// Cached layout width for event handling.
-    cached_width:           Cell<f32>,
+    cached_width: Cell<f32>,
+
     /// Cached column geometry for column_at_x (EventContext has no theme).
     cached_column_width:    Cell<f32>,
     cached_separator_width: Cell<f32>,
