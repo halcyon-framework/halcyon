@@ -225,14 +225,9 @@ pub struct EventRouter {
     cursor_hidden_owner:             Option<TreeWidgetId>,
     /// SPEC-HAL-356: Visibility restoration that must survive a frame-boundary reset.
     cursor_restore_pending:          bool,
-    /// SPEC-HAL-079: Current input pipeline phase.
-    ///
-    /// Tracks which phase the router is currently in for phase guards.
-    /// None when not processing an event.
-    ///
-    /// INV-079-PHASE-ORDER: Phases MUST execute in order.
-    /// INV-079-NO-DISPATCH-PREHITTEST: Widget dispatch forbidden during PreHitTest/HitTest.
-    /// INV-079-NO-HITTEST-ROUTING: Hit-test forbidden during Routing/PostProcess.
+    // Current pipeline phase, including temporary Routing for a resolved
+    // component action. None also occurs between phases. Relative pointer
+    // admission reads this slot in all builds.
     current_phase:                   Cell<Option<InputPipelinePhase>>,
     /// SPEC-HAL-268: Double-tap Ctrl state machine for proximity scroll
     ctrl_double_tap:                 CtrlDoubleTapState,
@@ -504,14 +499,11 @@ impl EventRouter {
         cancelled
     }
 
-    // =========================================================================
-    // SPEC-HAL-079 Phase-2: Pipeline Enforcement & Observable Routing
-    // =========================================================================
+    // Callers sequence PreHitTest, HitTest, Routing and PostProcess.
+    // Capture, Target and Bubble are propagation phases inside Routing.
 
-    /// Enter a pipeline phase with observability.
-    ///
-    /// INV-079-PHASE-ORDER: Phases MUST execute in order: PreHitTest → HitTest → Routing → PostProcess.
-    /// INV-079-SINGLE-OWNER: Only EventRouter may change phases.
+    // Debug builds check for nested entry and a matching exit and trace
+    // both boundaries. Entry and exit write the phase slot in every build.
     #[inline]
     fn enter_phase(&self, phase: InputPipelinePhase, _pointer_id: PointerId, _event_kind: &str) {
         #[cfg(debug_assertions)]
@@ -526,12 +518,10 @@ impl EventRouter {
                 phase
             );
         }
+
         self.current_phase.set(Some(phase));
     }
 
-    /// Exit the current pipeline phase with observability.
-    ///
-    /// INV-079-PHASE-ORDER: Must exit the expected phase.
     #[inline]
     fn exit_phase(&self, _expected: InputPipelinePhase, _pointer_id: PointerId, _event_kind: &str) {
         #[cfg(debug_assertions)]
@@ -546,12 +536,12 @@ impl EventRouter {
                 _expected
             );
         }
+
         self.current_phase.set(None);
     }
 
-    /// Assert we're in the expected phase (debug-only).
-    ///
-    /// INV-079-PHASE-GUARD: Operations must occur in correct phase.
+    // These are debug checks at their call sites. Widget input uses
+    // assert_routing_phase.
     #[inline]
     #[allow(dead_code, reason = "Retained input phase assertion at the router authority boundary")]
     fn assert_phase(&self, _expected: InputPipelinePhase) {
@@ -562,10 +552,6 @@ impl EventRouter {
         }
     }
 
-    /// Assert we're in Routing phase (for widget dispatch and capture mutations).
-    ///
-    /// INV-079-NO-DISPATCH-OUTSIDE-ROUTING: Widget dispatch forbidden outside Routing.
-    /// INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture mutations forbidden outside Routing.
     #[inline]
     fn assert_routing_phase(&self) {
         #[cfg(debug_assertions)]
@@ -575,9 +561,6 @@ impl EventRouter {
         }
     }
 
-    /// Assert we're in HitTest phase (for hit-test operations).
-    ///
-    /// INV-079-NO-HITTEST-OUTSIDE-HITTEST: Hit-test forbidden outside HitTest phase.
     #[inline]
     #[allow(dead_code, reason = "Retained input phase assertion at the router authority boundary")]
     fn assert_hittest_phase(&self) {
@@ -588,16 +571,13 @@ impl EventRouter {
         }
     }
 
-    /// Complete remaining phases on early return.
-    ///
-    /// INV-079-NO-SKIP-PHASES: No early returns that skip exit_phase.
-    /// When returning early, we must still complete all 4 phases.
+    // Close the supplied phase and visit later entry/exit pairs in order so an
+    // early return leaves the slot empty. Event work such as hit testing,
+    // widget callbacks and capture teardown stays with the caller.
     #[inline]
     fn complete_remaining_phases(&self, current: InputPipelinePhase, pointer_id: PointerId, event_kind: &str) {
-        // Exit current phase
         self.exit_phase(current, pointer_id, event_kind);
 
-        // Complete any remaining phases
         match current {
             InputPipelinePhase::PreHitTest => {
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
@@ -618,7 +598,7 @@ impl EventRouter {
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
             InputPipelinePhase::PostProcess => {
-                // Already at last phase, nothing more to complete
+                // The exit above closed the final phase.
             }
         }
     }
