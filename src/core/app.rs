@@ -1621,14 +1621,20 @@ fn next_qualified_widget_input_in_root(
     }
 }
 
-/// SPEC-HAL-131C: Populates input projection snapshots for virtualizing containers.
+/// Rebuilds the tree's input projection snapshots after layout.
 ///
-/// INV-PROJECTION-SNAPSHOT-1: Called after layout_tree(), projections are read-only after.
-/// INV-INPUT-PROJECTION-1: Input queries projection snapshot, never realized tree.
-/// INV-INPUT-PROJECTION-2: Projection population does not trigger realization.
+/// Clears all installed snapshots, then visits eligible nodes. Nodes without
+/// an [`InputProjectionProvider`](crate::core::input_projection::InputProjectionProvider)
+/// and providers with zero logical items are skipped. Each logical index with
+/// both bounds and an ID contributes an entry. The provider's authoritative
+/// realized range limits which indices are queried for a realized widget ID.
 ///
-/// This iterates through the widget tree looking for widgets that implement
-/// InputProjectionProvider and builds their projections for hit-testing.
+/// The installed snapshots supply read-only input lookups.
+///
+/// # Panics
+///
+/// With debug assertions enabled, panics if a nonempty provider supplies a
+/// realized range whose start exceeds its end or whose end exceeds the item count.
 pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
     post_layout_populate_input_projections_in_roots(tree, None);
 }
@@ -1636,24 +1642,24 @@ pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
 fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) {
     use crate::core::input_projection::{InputProjection, InputProjectionEntry};
 
-    // Clear existing projections
+    // A rebuild for selected roots keeps snapshots outside those subtrees.
     if let Some(roots) = roots {
         tree.clear_input_projections_in_roots(roots);
     } else {
         tree.clear_input_projections();
     }
 
-    // Collect all nodes first (avoid borrow conflicts)
+    // Save node keys before publishing snapshots back into the tree.
     let mut all_nodes = Vec::new();
     tree.for_each_node_in_stable_order(|node_id| {
         all_nodes.push(node_id);
     });
 
-    // Find widgets that provide input projections
     for node_id in all_nodes {
         if !frame_node_admitted(tree, node_id, roots) {
             continue;
         }
+
         let Some(node) = tree.node(node_id) else {
             continue;
         };
@@ -1662,18 +1668,16 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
             continue;
         };
 
-        // Build the projection from the provider
         let item_count = provider.logical_item_count();
         if item_count == 0 {
             continue;
         }
 
         let mut projection = InputProjection::new();
-        // SPEC-HAL-141: Access geometry through WidgetTree getter (private field).
         let abs_rect = tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());
         projection.set_container(node.id, abs_rect);
         projection.set_content_extent(provider.content_width(), {
-            // Get total content height from last item bounds
+            // Use the last index's bottom for height, or zero if it has no bounds.
             if let Some(last_bounds) = provider.logical_item_bounds(item_count - 1) {
                 last_bounds.y + last_bounds.height
             } else {
@@ -1681,7 +1685,7 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
             }
         });
 
-        // Get scroll offset from parent ScrollArea if applicable
+        // Only a direct parent ScrollArea supplies the logical scroll offset.
         if let Some(parent_id) = node.parent {
             if let Some(parent_node) = tree.node(parent_id) {
                 if let Some(scroll) = parent_node.widget.as_any().downcast_ref::<ScrollArea>() {
@@ -1691,7 +1695,7 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
             }
         }
 
-        // Add entries for all logical items
+        // Read bounds and IDs for all logical indices. The range limits widget lookup.
         let realized_range = provider.realized_range();
 
         // SPEC-HAL-134 Phase 3: Downstream consumers MUST treat realized_range as authoritative.
@@ -1712,7 +1716,6 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
 
         for i in 0..item_count {
             if let (Some(bounds), Some(id)) = (provider.logical_item_bounds(i), provider.logical_item_id(i)) {
-                // Check if this item is realized
                 let realized_widget = if realized_range.contains(&i) { provider.realized_widget_for_item(i) } else { None };
 
                 projection.add_entry(InputProjectionEntry {
@@ -1724,6 +1727,7 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
             }
         }
 
+        // Publish the completed snapshot under the provider node's key.
         tree.set_input_projection(node_id, projection);
     }
 }

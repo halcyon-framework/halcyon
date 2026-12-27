@@ -197,27 +197,33 @@ pub struct ProjectedHitResult {
     pub item_bounds: RectF,
 }
 
-/// SPEC-HAL-131C: Trait for widgets that provide input projection data.
+/// Supplies logical item geometry and identity for input projection snapshots.
 ///
-/// Widgets that virtualize content (like List) should implement this trait
-/// to allow the engine to build the input projection during layout.
+/// A widget exposes its provider through
+/// [`Widget::as_input_projection_provider`](crate::core::widget::Widget::as_input_projection_provider).
+/// The post-layout population step reads it to prepare snapshots. The router
+/// can also read the count during projected page or endpoint navigation.
 ///
-/// INV-PROJECTION-SNAPSHOT-1: This is called during layout_tree() only.
+/// Input uses read-only lookups. Snapshot updates and realization stay with
+/// the layout path.
 pub trait InputProjectionProvider {
-    /// Get the total number of logical items.
+    /// Returns the total number of logical items, including unrealized items.
     fn logical_item_count(&self) -> usize;
 
-    /// Get the bounds of a logical item in content space.
+    /// Returns the content-space bounds at a zero-based logical index.
     ///
-    /// Returns None if the index is out of bounds.
+    /// Returns `None` if bounds are unavailable or the index is out of range.
     fn logical_item_bounds(&self, index: usize) -> Option<RectF>;
 
-    /// Get the logical ID for an item at the given index.
+    /// Returns the logical ID at a zero-based index, if available.
     ///
-    /// INV-INPUT-IDENTITY-1: This ID must be stable across realization cycles.
+    /// Keep the ID stable across realization changes.
     fn logical_item_id(&self, index: usize) -> Option<LogicalItemId>;
 
-    /// Get the realized widget ID for an item, if it's currently realized.
+    /// Returns the realized widget ID at a zero-based index, if exposed.
+    ///
+    /// Snapshot population queries only inside [`Self::realized_range`].
+    /// Even an index in that range can return `None`.
     fn realized_widget_for_item(&self, index: usize) -> Option<TreeWidgetId>;
 
     /// Get the range of currently realized items.
@@ -249,7 +255,7 @@ pub trait InputProjectionProvider {
     /// Any new hit requires consumer review, assertion, and SPEC update.
     fn realized_range(&self) -> std::ops::Range<usize>;
 
-    /// Get the content width for items.
+    /// Returns the content width in logical pixels for the snapshot extent.
     fn content_width(&self) -> f32;
 }
 
@@ -261,31 +267,37 @@ impl ProjectedHitResult {
     }
 }
 
-// ============================================================================
-// SPEC-HAL-131E: Projected Action Routing
-// ============================================================================
-
-/// Action types for projected input dispatch.
+/// Intent for a logical item identified by a separate [`ProjectedHitResult`].
 ///
-/// These actions operate on logical identity (LogicalItemId), not widget identity.
-/// They can be dispatched to either realized widgets or containers for unrealized items.
+/// [`EventRouter::dispatch_projected_input`](crate::core::event_router::EventRouter::dispatch_projected_input)
+/// applies its dispatch checks to the supplied hit and routes the action.
+/// Keyboard focus and capture remain routing decisions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectedAction {
-    /// Selection action (click with optional modifiers)
+    /// Requests logical-item selection through the container, including for
+    /// an item with a realized widget.
     Select {
-        /// Whether Shift modifier was held
-        shift:       bool,
-        /// Whether Ctrl/Cmd modifier was held
+        /// Whether the Shift selection modifier is set.
+        shift: bool,
+
+        /// Whether the Control or Meta selection modifier is set.
         ctrl_or_cmd: bool,
     },
-    /// Focus action (set keyboard focus to this item)
+
+    /// Requests logical-item focus through the container, including for an
+    /// item with a realized widget.
     Focus,
-    /// Activation action (double-click, Enter, or primary action)
+
+    /// Requests activation of the logical item. The router can call a
+    /// participating realized widget that accepts keyboard activation.
+    /// The container fallback covers unrealized items when the dispatch
+    /// checks permit that path.
     Activate,
 }
 
 impl ProjectedAction {
-    /// Create a Select action from modifiers.
+    /// Creates a [`Self::Select`] action by copying `shift` and setting
+    /// `ctrl_or_cmd` when `ctrl` or `meta` is set. Ignores `alt`.
     pub fn select_with_modifiers(modifiers: crate::core::event::Modifiers) -> Self {
         Self::Select {
             shift:       modifiers.shift,
@@ -294,25 +306,21 @@ impl ProjectedAction {
     }
 }
 
-// ============================================================================
-// SPEC-HAL-131E: Focus Anchor Hint
-// ============================================================================
-
-/// Anchor hint emitted on projected focus changes.
+/// Records a logical item for possible later scroll or layout work.
 ///
-/// INV-FOCUS-ANCHOR-1: Anchor hint is logical identity, not realized widget.
-/// INV-FOCUS-ANCHOR-2: Anchor hint does NOT trigger realization during input.
-/// INV-FOCUS-ANCHOR-3: Anchor hint is consumed on next scroll/layout pass only.
-/// INV-FOCUS-ANCHOR-4: Setting anchor does NOT mutate scroll position during input.
+/// Creating the hint only stores data. Any resulting scroll adjustment or
+/// realization belongs to a later scroll or layout pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FocusAnchorHint {
-    /// Logical identity of the focused item (stable across realization).
-    pub logical_id:    LogicalItemId,
-    /// Logical index in the container.
+    /// The item's stable logical ID.
+    pub logical_id: LogicalItemId,
+
+    /// The item's logical index in the container.
     pub logical_index: usize,
 }
 
 impl FocusAnchorHint {
+    /// Stores the supplied logical ID and index in a hint.
     pub const fn new(logical_id: LogicalItemId, logical_index: usize) -> Self {
         Self { logical_id, logical_index }
     }
