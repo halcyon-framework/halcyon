@@ -206,7 +206,7 @@ pub struct EventRouter {
     host_choice:                     host_choice::HostChoice,
     /// SPEC-HAL-128 Stage 3: Gesture arbiter for commit decisions (stateless)
     gesture_arbiter:                 GestureArbiter,
-    /// SPEC-HAL-101 Stage-4: Current frame time in ms for caret blinking
+    // Sampled frame timestamp in milliseconds for dispatch contexts.
     frame_time_ms:                   u64,
     /// SPEC-HAL-056: Platform clipboard for copy/paste
     clipboard:                       Option<crate::platform::clipboard::Clipboard>,
@@ -214,22 +214,12 @@ pub struct EventRouter {
     last_projected_hit:              Option<crate::core::input_projection::ProjectedHitResult>,
     /// Current modifier state (updated from KeyDown/KeyUp events)
     current_modifiers:               Modifiers,
-    /// Focus reveal: Widget that gained focus this frame, needs scroll reveal post-layout.
-    /// Set by request_focus_for_widget(), consumed by post_layout_reveal_focused_widget().
+    // Owner queued for the frame loop's focus or caret reveal pass.
     pending_focus_reveal:            Option<TreeWidgetId>,
     pending_tab_strip_reveal:        Option<TabStripReveal>,
-    /// Stage 42G: Continuous frame pump requested by a widget.
-    ///
-    /// INV-42G-3 (Active Resize Frame Pump): While true, the app MUST schedule
-    /// continuous frames independent of further input.
-    ///
-    /// Set by dispatch_to_widget when EventContext::continuous_frames_requested() is true.
-    /// Checked by app after event dispatch to schedule continuous redraws.
+    // Frame demand from widget effects and router transitions.
     continuous_frames_requested:     bool,
-    /// Cursor icon requested by a widget during this frame.
-    ///
-    /// INV-CURSOR-EPHEMERAL: Reset at start of each frame, last request wins.
-    /// Checked by app after event dispatch to update window cursor.
+    // Per-frame cursor request. Hidden ownership and restoration have separate slots.
     requested_cursor:                Option<CursorIcon>,
     /// SPEC-HAL-356: Widget whose active pointer capture owns sticky hidden cursor state.
     cursor_hidden_owner:             Option<TreeWidgetId>,
@@ -637,7 +627,10 @@ impl EventRouter {
         }
     }
 
-    /// SPEC-HAL-101 Stage-4: Set the current frame time before routing events.
+    /// Stores an already sampled frame timestamp in milliseconds for subsequent
+    /// dispatch contexts.
+    ///
+    /// The standard frame loop supplies elapsed time since `EngineTicker` started.
     pub fn set_frame_time_ms(&mut self, frame_time_ms: u64) {
         self.frame_time_ms = frame_time_ms;
     }
@@ -646,11 +639,14 @@ impl EventRouter {
         self.frame_time_ms
     }
 
-    /// Take the pending focus reveal widget ID (if any).
+    /// Takes and clears the pending focus reveal owner ID, if present.
     ///
-    /// Returns the widget that gained focus this frame and needs scroll reveal.
-    /// The value is consumed (set to None) after taking.
-    /// Called by post_layout_reveal_focused_widget() in the frame pipeline.
+    /// Focus transfers and browser caret handling can queue a reveal. Initial
+    /// focus alone stays scroll neutral.
+    ///
+    /// The frame loop passes the ID to later work, which checks applicability
+    /// and decides whether to scroll after layout. Tab-strip reveal has its own
+    /// pending request.
     pub fn take_pending_focus_reveal(&mut self) -> Option<TreeWidgetId> {
         self.pending_focus_reveal.take()
     }
@@ -664,38 +660,40 @@ impl EventRouter {
         self.pending_tab_strip_reveal.clone()
     }
 
-    /// Stage 42G: Check if any widget requested continuous frames.
+    /// Reads the continuous-frame demand flag without clearing it.
     ///
-    /// INV-42G-3 (Active Resize Frame Pump): When true, the app MUST schedule
-    /// continuous frames independent of further input.
-    ///
-    /// Called by app after event dispatch to determine frame scheduling.
+    /// Widget effects and router transitions can set it. The frame loop uses
+    /// the flag to schedule work even without further input.
     pub fn continuous_frames_requested(&self) -> bool {
         self.continuous_frames_requested
     }
 
-    /// Stage 42G: Reset the continuous frames flag.
+    /// Clears the continuous-frame demand flag.
     ///
-    /// INV-42G-3: Called at start of each frame to reset the flag.
-    /// Widgets must re-request continuous frames each frame if needed.
+    /// The frame loop calls this before collecting renewed demand.
     pub fn reset_continuous_frames_request(&mut self) {
         self.continuous_frames_requested = false;
     }
 
-    /// SPEC-HAL-328 §15: framework guarantee — after a mode transition
-    /// (Capture↔Navigation), focus change, or scope push/pop, request
-    /// a continuous frame so the visual update lands immediately even
-    /// if the widget's lifecycle callbacks forgot to request one.
+    /// Sets frame demand so a mode transition reaches the next admitted paint.
+    ///
+    /// The frame loop schedules that work even when lifecycle callbacks leave
+    /// no frame request. The caller owns the mode change.
     pub fn request_continuous_frames_after_mode_transition(&mut self) {
         self.continuous_frames_requested = true;
     }
 
-    /// Take the requested cursor icon, if any.
+    /// Takes the pending cursor request for the frame loop.
     ///
-    /// INV-CURSOR-EPHEMERAL: Cursor requests are per-frame. The value is
-    /// consumed (set to None) after taking.
+    /// Pending restoration returns `Some(CursorIcon::Default)` and clears
+    /// both restoration and the ordinary request. Otherwise this drains the
+    /// ordinary slot, which may be empty. A later admitted request can supersede
+    /// pending restoration.
     ///
-    /// Called by app after event dispatch to update window cursor.
+    /// The router admits `CursorIcon::Hidden` only from the mouse capture
+    /// owner. A hidden owner can suppress visible requests from other widgets.
+    /// The frame loop handles platform application under the cursor and relative
+    /// pointer rules.
     pub fn take_requested_cursor(&mut self) -> Option<CursorIcon> {
         if self.cursor_restore_pending {
             self.cursor_restore_pending = false;
@@ -706,10 +704,9 @@ impl EventRouter {
         }
     }
 
-    /// Reset cursor request at start of frame.
+    /// Clears the per-frame cursor request slot.
     ///
-    /// INV-CURSOR-EPHEMERAL: Cursor must be re-requested each frame.
-    /// Called at start of each frame alongside reset_continuous_frames_request.
+    /// Hidden ownership and pending restoration survive this reset.
     pub fn reset_cursor_request(&mut self) {
         self.requested_cursor = None;
     }
