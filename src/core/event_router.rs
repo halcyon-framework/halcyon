@@ -1893,6 +1893,9 @@ impl EventRouter {
         let mut reply = crate::core::composite_text_edit::CompositeEditReply::failure(outcome);
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard = self.clipboard_ptr();
+
+        // A surviving host can settle handling from the failure reply alone.
+        // Its terminal step supplies the handled flag on this path.
         if let Some(node) = tree.find_node_by_widget_id(owner).and_then(|node| tree.node_mut(node)) {
             let mut cx = crate::core::widget::EventContext::new(
                 owner,
@@ -1905,13 +1908,16 @@ impl EventRouter {
                 false,
                 state.keyboard_mode,
             );
+
             if let crate::widgets::composite_edit_host::CompositeHostStep::Done { handled } =
                 crate::widgets::composite_edit_host::resume(node.widget.as_mut(), &mut cx, request.continuation, reply.clone())
             {
                 reply.handled = handled;
             }
+
             effects.merge(cx.take_dispatch_effects());
         }
+
         reply
     }
 
@@ -1930,16 +1936,24 @@ impl EventRouter {
         effects: &mut crate::core::widget::EventContextEffects,
     ) -> crate::core::composite_text_edit::CompositeEditReply {
         use crate::core::composite_text_edit::{CompositeEditOrigin, CompositeEditOutcome, CompositeEditReply};
+
+        // Qualify the concrete host and child before using the relation.
         if let Err(error) = tree.validate_composite_editor(id) {
             return CompositeEditReply::failure_for(id, error);
         }
+
+        // Current input depends on the real host's keyboard Capture. An
+        // explicit release or focus redirect takes precedence.
         let host_capture = state.focus_manager.focused() == Some(id.host()) && state.keyboard_mode == KeyboardAuthorityMode::Capture;
         if origin == CompositeEditOrigin::CurrentInput && (!host_capture || effects.keyboard_capture_release_requested || effects.focus_redirect.is_some()) {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::DeniedBubble);
         }
+
         let Some(child) = tree.composite_child(id) else {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::Retired);
         };
+
+        // Localize the original pointer using the child's paint rect and scroll.
         let position = match event {
             Some(Event::Pointer(pointer)) => tree.get_absolute_paint_rect(child).map(|rect| {
                 let scroll = tree.cumulative_scroll_offset(child);
@@ -1947,6 +1961,8 @@ impl EventRouter {
             }),
             _ => None,
         };
+
+        // Give the child its own context and carry the real host's capture facts.
         let tree_ptr = tree as *mut WidgetTree;
         let pointer = event.and_then(|event| if let Event::Pointer(p) = event { Some(p.id) } else { None });
         let has_pointer_capture = pointer.is_some_and(|p| state.pointer_capture_manager.current_capture(p) == Some(id.host()));
@@ -1964,9 +1980,14 @@ impl EventRouter {
         cx.set_pointer_route_origin(route_origin);
         cx.set_composite_edit_authority(id, origin, host_capture);
         cx.set_composite_local_position(position);
+
         let reply = tree.run_composite_child(id, operation, &mut cx, event);
+
+        // The tree applies child invalidation. Merge the child's context
+        // directives for settlement with the host's effects.
         effects.merge(cx.take_dispatch_effects());
         debug_assert!(cx.take_composite_edit().is_none(), "a subordinate TextField cannot stage another composite");
+
         reply
     }
 
@@ -1988,16 +2009,23 @@ impl EventRouter {
             core::composite_text_edit::{CompositeEditOutcome, CompositeEditReply, CompositeEditRequest},
             widgets::composite_edit_host::{self, CompositeHostStep},
         };
+
+        // The guard covers the whole bounded transaction for this relation.
         if self.composite_transaction_active {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::Reentrant);
         }
+
         self.composite_transaction_active = true;
         let result = (|| {
             let mut action_emitted = false;
             let mut last_session = None;
+
             for crossing in 1..=2 {
                 let mut reply =
                     self.run_composite_child_scope(tree, id, request.operation, origin, event, route_origin, state, text_engine, animation, effects);
+
+                // A later failure still carries the known session and any host
+                // action already emitted in this transaction.
                 reply.id = Some(id.clone());
                 if reply.session.is_some() {
                     last_session = reply.session;
@@ -2006,15 +2034,19 @@ impl EventRouter {
                 }
                 reply.stage = crossing;
                 reply.host_action_already_emitted = action_emitted;
+
+                // The continuation needs the same live relation after child work.
                 if let Err(error) = tree.validate_composite_editor(id) {
                     reply.outcome = error;
                     reply.snapshot = None;
                     return reply;
                 }
+
                 let Some(host) = tree.find_node_by_widget_id(id.host()) else {
                     reply.outcome = CompositeEditOutcome::Retired;
                     return reply;
                 };
+
                 let tree_ptr = tree as *mut WidgetTree;
                 let clipboard = self.clipboard_ptr();
                 // No child borrow or child context survives this boundary.
@@ -2026,6 +2058,7 @@ impl EventRouter {
                         failure.host_action_already_emitted = action_emitted;
                         return failure;
                     };
+
                     let mut cx = crate::core::widget::EventContext::new(
                         id.host(),
                         tree_ptr,
@@ -2041,11 +2074,17 @@ impl EventRouter {
                     let step = composite_edit_host::resume(node.widget.as_mut(), &mut cx, request.continuation, reply.clone());
                     (step, cx.take_dispatch_effects(), cx.take_composite_edit())
                 };
+
                 effects.merge(host_effects);
+
+                // Only the returned continuation can select a follow-up.
                 if extra_request.is_some() {
                     reply.outcome = CompositeEditOutcome::Reentrant;
                     return reply;
                 }
+
+                // Done combines child and host handling. The first host step may
+                // name a final child operation, whose continuation must terminate.
                 match step {
                     CompositeHostStep::Done { handled } => {
                         reply.handled |= handled;
@@ -2061,8 +2100,11 @@ impl EventRouter {
                     }
                 }
             }
+
             unreachable!("the final composite continuation terminates")
         })();
+
+        // The closure's early replies reach this same guard reset.
         self.composite_transaction_active = false;
         result
     }
@@ -2077,9 +2119,12 @@ impl EventRouter {
         frame_time_ms: u64,
     ) -> crate::core::composite_text_edit::CompositeEditReply {
         use crate::core::composite_text_edit::{CompositeEditOrigin, CompositeEditOutcome, CompositeEditReply};
+
         if self.composite_transaction_active {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::Reentrant);
         }
+
+        // A direct property operation uses a single child scope with its own origin.
         self.frame_time_ms = frame_time_ms;
         self.composite_transaction_active = true;
         let mut effects = crate::core::widget::EventContextEffects::empty();
@@ -2095,13 +2140,18 @@ impl EventRouter {
             &mut None,
             &mut effects,
         );
+
+        // Refresh the host's observation only while the relation still qualifies.
         if tree.validate_composite_editor(id).is_ok() {
             if let Some(node) = tree.find_node_by_widget_id(id.host()).and_then(|host| tree.node_mut(host)) {
                 crate::widgets::composite_edit_host::observe(node.widget.as_mut(), &reply);
             }
         }
+
+        // Finish the transaction before settling effects that can invoke lifecycle callbacks.
         self.composite_transaction_active = false;
         self.settle_composite_lifecycle_effects(tree, id.host(), effects, state, Some(text_engine as *mut _));
+
         reply
     }
 
@@ -2114,6 +2164,7 @@ impl EventRouter {
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
         frame_time_ms: u64,
     ) -> crate::core::composite_text_edit::CompositeEditReply {
+        // A property request resumes the host through the bounded continuation.
         self.frame_time_ms = frame_time_ms;
         let mut effects = crate::core::widget::EventContextEffects::empty();
         let reply = self.run_composite_request(
@@ -2128,6 +2179,7 @@ impl EventRouter {
             &mut None,
             &mut effects,
         );
+
         self.settle_composite_lifecycle_effects(tree, id.host(), effects, state, Some(text_engine as *mut _));
         reply
     }
@@ -2140,6 +2192,7 @@ impl EventRouter {
         state: &mut InteractionDomainState,
         text_engine: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
     ) {
+        // Cancel only a live descendant that still owns capture for this pointer.
         if let Some((pointer, capture_owner)) = effects.retire_descendant_pointer_capture {
             let authenticated = owner != capture_owner
                 && tree
@@ -2147,10 +2200,13 @@ impl EventRouter {
                     .zip(tree.find_node_by_widget_id(capture_owner))
                     .is_some_and(|(parent, child)| tree.is_ancestor_of(parent, child))
                 && state.pointer_capture_manager.current_capture(pointer) == Some(capture_owner);
+
             if authenticated {
                 self.cancel_pointer_session_with_tree(tree, pointer, CancellationReason::SystemCancel, state);
             }
         }
+
+        // An ordinary mouse release belongs to the requesting owner.
         if effects.release_capture {
             state.pointer_capture_manager.release_capture(PointerId::MOUSE, owner);
             if state.pointer_capture.captured_widget == Some(owner) {
@@ -2158,12 +2214,17 @@ impl EventRouter {
             }
             self.restore_hidden_cursor_for_widget(owner);
         }
+
+        // Carry frame and cursor directives into the normal router flow.
         if effects.continuous_frames {
             self.continuous_frames_requested = true;
         }
+
         if let Some(cursor) = effects.cursor {
             self.record_cursor_request(owner, cursor, state);
         }
+
+        // Notify the still-focused keyboard Capture owner in Navigation.
         if effects.keyboard_capture_release_requested && state.focus_manager.focused() == Some(owner) && state.keyboard_mode == KeyboardAuthorityMode::Capture {
             state.keyboard_mode = KeyboardAuthorityMode::Navigation;
             self.invoke_composite_lifecycle(tree, owner, CompositeLifecycle::CaptureLeave, state, text_engine, false, false);
@@ -2185,6 +2246,9 @@ impl EventRouter {
         let node_id = tree.find_node_by_widget_id(owner)?;
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard = self.clipboard_ptr();
+
+        // Finish the host callback before opening any child scope. Carry only
+        // its owned request and effects forward.
         let (request, mut effects) = {
             let node = tree.node_mut(node_id)?;
             let mut cx = crate::core::widget::EventContext::new(
@@ -2198,9 +2262,11 @@ impl EventRouter {
                 false,
                 state.keyboard_mode,
             );
+
             if availability {
                 cx.set_availability_transition();
             }
+
             match kind {
                 CompositeLifecycle::Focus => {
                     cx.set_focus_entry_direction(self.pending_focus_entry_direction.take());
@@ -2210,13 +2276,20 @@ impl EventRouter {
                 CompositeLifecycle::CaptureEnter => node.widget.on_capture_enter(&mut cx),
                 CompositeLifecycle::CaptureLeave => node.widget.on_capture_leave(&mut cx),
             }
+
             (cx.take_composite_edit(), cx.take_dispatch_effects())
         };
+
         tree.mark_paint_dirty(node_id);
+
+        // Deferred Capture entry settles its effects here. The caller can
+        // combine the returned request with the current input.
         if defer_entry {
             self.settle_composite_lifecycle_effects(tree, owner, effects, state, text_engine);
             return request;
         }
+
+        // An eligible request can use its lifecycle origin before effects settle.
         if let Some(request) = request {
             if let Ok(id) = tree.composite_editor_id(owner) {
                 self.run_composite_request(
@@ -2233,6 +2306,7 @@ impl EventRouter {
                 );
             }
         }
+
         self.settle_composite_lifecycle_effects(tree, owner, effects, state, text_engine);
         None
     }
