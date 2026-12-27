@@ -879,42 +879,38 @@ impl ContinuousFramePacer {
     }
 }
 
-/// Per-frame time snapshot used by all engine subsystems.
-/// SPEC-HAL-042: Single source of truth for frame timing.
-/// SPEC-HAL-043: Extended with frame reason.
+/// The shared timing sample and scheduling reason for a begun frame.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameTime {
-    /// Current frame timestamp
+    /// Timestamp sampled or supplied at frame entry.
     pub now:         Instant,
-    /// Time since previous frame (clamped to 0 if negative)
+    /// Elapsed time since the previous sample, or since ticker start for the
+    /// first frame. An earlier sample yields zero.
     pub dt:          Duration,
-    /// Monotonic frame counter
+    /// Zero-based index assigned to this frame.
     pub frame_index: u64,
-    /// SPEC-HAL-043: Why this frame was triggered
+    /// The reason pending when this frame began.
     pub reason:      FrameReason,
 }
 
-/// SPEC-HAL-042: Centralized frame timing for the engine.
-/// SPEC-HAL-043: Extended with frame reason, activity, and throttling.
-/// Ensures all subsystems use the same `now` and `dt`.
+/// Tracks the frame clock, activity and render reference for idle throttling.
 pub struct EngineTicker {
-    /// SPEC-HAL-101 Stage-4: Engine start time for frame_time_ms computation
     start_time:        Instant,
     last_frame_time:   Instant,
     frame_index:       u64,
-    /// SPEC-HAL-043: Pending reason for the next frame
     pending_reason:    FrameReason,
-    /// SPEC-HAL-043 Phase 2: Previous frame's reason (for Forced→Forced detection)
     last_frame_reason: FrameReason,
-    /// SPEC-HAL-043 Phase 2: Current engine activity state
     activity:          EngineActivity,
-    /// SPEC-HAL-043 Phase 3: Last time we actually rendered (for throttling)
+    // Throttling uses a caller-supplied reference separate from the frame sample.
     last_render_time:  Instant,
 }
 
 impl EngineTicker {
-    /// Create a new ticker with the given start time.
-    /// Note: last_render_time is initialized in the past so the first frame always renders.
+    /// Creates an active ticker with `start` as its first delta baseline and
+    /// [`FrameReason::Forced`] as both the pending and previous reason.
+    ///
+    /// The render reference starts one idle interval before `start`, so the
+    /// initial interval has already elapsed.
     pub fn new(start: Instant) -> Self {
         Self {
             start_time:        start,
@@ -922,80 +918,88 @@ impl EngineTicker {
             frame_index:       0,
             pending_reason:    FrameReason::Forced,
             last_frame_reason: FrameReason::Forced,
-            activity:          EngineActivity::Active,      // Start active, settle to idle if no work
-            last_render_time:  start - IDLE_FRAME_INTERVAL, // Ensure first frame renders
+            activity:          EngineActivity::Active,
+            last_render_time:  start - IDLE_FRAME_INTERVAL,
         }
     }
 
-    /// SPEC-HAL-101 Stage-4: Get frame time in milliseconds since engine start.
-    /// Used for caret blinking and other time-based widget state.
+    /// Returns elapsed whole milliseconds from ticker start to `now`.
+    /// A sample before the start yields zero.
+    ///
+    /// Pass `now` from the shared [`FrameTime`] for widget timing.
     pub fn frame_time_ms(&self, now: Instant) -> u64 {
+        // SPEC-HAL-101 Stage-4 caret blinking uses these elapsed milliseconds.
         now.duration_since(self.start_time).as_millis() as u64
     }
 
-    /// Full-precision monotonic time for Timeline evaluation.
+    // Timeline evaluation uses the captured time in fractional seconds.
     pub(crate) fn timeline_time_secs(&self, now: Instant) -> f64 {
         now.duration_since(self.start_time).as_secs_f64()
     }
 
-    /// SPEC-HAL-043: Notify the ticker of why the next frame should run.
-    /// Sets the reason that will be attached to the next FrameTime.
-    /// Multiple calls before begin_frame() will overwrite; last reason wins.
-    /// SPEC-HAL-043 Phase 2: Non-Tick reasons immediately mark engine as Active.
+    /// Replaces the reason pending for the next frame.
+    ///
+    /// A [`FrameReason::Tick`] leaves activity as it is. Any other reason
+    /// immediately sets activity to [`EngineActivity::Active`].
     pub fn notify_reason(&mut self, reason: FrameReason) {
         self.pending_reason = reason;
-        // Any explicit reason (Input/Animation/Timer/Forced) marks us active
-        // Only Tick (default platform tick) can lead to idle
         if reason != FrameReason::Tick {
             self.activity = EngineActivity::Active;
         }
     }
 
-    /// SPEC-HAL-043 Phase 2: Returns true if the engine is currently idle.
-    /// Idle means consecutive Tick frames with no input/animation/timer/forced activity.
+    /// Reports whether the stored activity is [`EngineActivity::Idle`].
     pub fn is_idle(&self) -> bool {
         self.activity == EngineActivity::Idle
     }
 
-    /// SPEC-HAL-043 Phase 2: Returns the current engine activity state.
+    /// Returns the activity recorded by reason notifications and frame entry.
     pub fn activity(&self) -> EngineActivity {
         self.activity
     }
 
-    /// SPEC-HAL-043 Phase 3: Check if rendering should be throttled this frame.
-    /// Returns true if we should skip rendering (idle + interval not met).
-    /// Returns false if we should render (active, or enough time passed).
+    /// Returns `true` when the ticker is idle and the elapsed time from the
+    /// render reference to `now` is strictly below 33 ms.
+    /// [`Self::mark_rendered`] updates that reference.
     pub fn should_throttle(&self, now: Instant) -> bool {
-        // Always render when active
+        // SPEC-HAL-043 §8 is draft background for this idle-only interval check.
         if self.activity != EngineActivity::Idle {
             return false;
         }
-        // When idle, render only if enough time has passed since last render
         now.duration_since(self.last_render_time) < IDLE_FRAME_INTERVAL
     }
 
-    /// Begin a new frame. Returns timing info for all subsystems.
-    /// Call this once at the start of each genuinely separate frame, before any
-    /// executing frame phase. This also initializes the frame's layout accounting.
-    /// Pass the returned timing to scene consumers; they do not begin a frame.
+    /// Begins a frame with one clock sample. Call once per distinct frame
+    /// before executing its phases, and pass the returned timing to frame consumers.
     ///
-    /// SPEC-HAL-041: This is the ONLY place that calls Instant::now() for frame timing.
-    /// All subsystems must use the returned FrameTime, never call Instant::now() directly.
+    /// See [`Self::begin_frame_at`] for the shared layout reset and reason transition.
     ///
-    /// SPEC-HAL-043: Includes the pending reason and resets it to Tick.
-    /// SPEC-HAL-043 Phase 2: Updates activity state based on Tick→Tick detection.
-    /// NOTE: Does NOT update last_render_time; caller must call mark_rendered().
+    /// # Panics
+    ///
+    /// In debug builds, panics under the same phase guard as [`Self::begin_frame_at`].
     pub fn begin_frame(&mut self) -> FrameTime {
+        // SPEC-HAL-041 §12 is draft timing context for taking one sample for the frame.
         let now = Instant::now();
         self.begin_frame_at(now)
     }
 
-    /// Begin a new frame with a specific timestamp (for testing).
+    /// Begins a frame with the caller's `now` and resets layout-call accounting.
     ///
-    /// Production code should use `begin_frame()` which calls `Instant::now()` internally.
-    /// This method is provided for deterministic testing only.
-    /// It has the same once-per-frame accounting and phase contract as `begin_frame()`.
+    /// Call once per distinct frame before executing its phases. The first delta
+    /// uses the ticker start. Later deltas use the previous frame sample. An
+    /// earlier `now` yields zero delta and becomes the next baseline.
+    ///
+    /// Records the pending reason and resets it to [`FrameReason::Tick`].
+    /// Activity becomes idle when the previous and current reasons are both
+    /// `Tick`, and active otherwise.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds, panics if a frame critical section or update, layout,
+    /// transition, or paint authority is active. This guard runs before the
+    /// accounting reset or any ticker state changes.
     pub fn begin_frame_at(&mut self, now: Instant) -> FrameTime {
+        // SPEC-HAL-042 §6.2 HAL-FRAME-BEGIN-ACCOUNTING-2026-10-08-A1 checks phase before the layout-accounting reset.
         #[cfg(debug_assertions)]
         debug_assert!(
             !in_frame_critical_section()
@@ -1006,24 +1010,21 @@ impl EngineTicker {
             "INV-FRAME-BEGIN-PHASE: cannot restart a frame from an executing phase"
         );
         frame_begin_layout_tracking();
+
         let dt = now.saturating_duration_since(self.last_frame_time);
         self.last_frame_time = now;
         let prev_index = self.frame_index;
         self.frame_index = prev_index + 1;
         let reason = self.pending_reason;
 
-        // SPEC-HAL-043 Phase 2: Update activity state
-        // Idle ONLY after two consecutive Tick frames (no input/animation/timer/forced)
-        // Forced (resize/startup) ALWAYS keeps engine Active
+        // SPEC-HAL-043 §§6, 9–10 are draft timing context. Idle here requires two successive Tick reasons.
         if reason == FrameReason::Tick && self.last_frame_reason == FrameReason::Tick {
             self.activity = EngineActivity::Idle;
         } else {
             self.activity = EngineActivity::Active;
         }
 
-        // Store this frame's reason for next frame's comparison
         self.last_frame_reason = reason;
-        // Reset to Tick (default) - only explicit notify_reason() calls change this
         self.pending_reason = FrameReason::Tick;
 
         FrameTime {
@@ -1034,8 +1035,8 @@ impl EngineTicker {
         }
     }
 
-    /// SPEC-HAL-043 Phase 3: Must be called after a successful render.
-    /// Updates last_render_time for throttling decisions.
+    /// Stores the caller's `now` as the render reference for
+    /// [`Self::should_throttle`].
     pub fn mark_rendered(&mut self, now: Instant) {
         self.last_render_time = now;
     }

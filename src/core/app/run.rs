@@ -2049,6 +2049,7 @@ impl App {
                             &mut interaction_domains,
                             &mut renderer,
                         );
+                        // SPEC-HAL-162 INV-LIFE-007 runs retained window teardown before signal delivery.
                         super::window_views::retire_native_windows(
                             &mut app_root,
                             &mut widget_tree,
