@@ -133,6 +133,23 @@ view's `ViewNotifier` to request a refresh. The refreshed view reads the
 same value for two labels and a determinate progress bar. **Toggle details**
 changes only that view's own presentation.
 
+Follow the [source-call table and exact readout excerpts](data-and-update-patterns.md#when-does-the-source-run)
+to see when each source runs and why an equal value can still cost a
+computation. `on_mount` publishes the notifier at the UI owner. Refresh
+queues work for its original mount and runs no click handler when delivered.
+Both `Queued` and `QueuedNotificationUnavailable` mean admitted intake.
+In the latter case the notification failed after enqueueing. Keep that
+failure in the receipt while treating the refresh as already queued.
+A newly failing receipt can still invoke configured model feedback once.
+The ordinary diagnostic reports infrastructure failures without requiring
+tracing configuration. `on_error` replaces it with the configured observer.
+
+For a worker's result, [application ticket admission comes before View
+refresh](background-jobs.md#update-a-declarative-readout). The notifier
+stays on the UI thread, and its mount retirement ends that capability.
+Editable input follows the [FormBinder boundary](data-and-update-patterns.md#what-about-a-field-the-user-edits)
+before Save. These are separate application responsibilities.
+
 The two Counter instances in [local_commands](../../examples/local_commands.rs)
 each own their count, receiver and retained output. Each binds with
 `bind_local_commands_to` to its own checked container and forwards settlement
@@ -368,6 +385,13 @@ keeps its current content. The same-batch Clear test verifies that the next
 keystroke uses the cleared field.
 
 ## Source and qualification boundary
+
+The source-call, notifier and worker-handoff links above were reviewed on
+2026-12-28 at `f8d64fbfb774ea5434137f65146556d3c946545f` (`0.298.0-beta`).
+The HAL-427 qualification at `4d81d69586ac587a6b1146673e68d9837a30dc71`
+supplies the existing View routing, recovery and notifier-lifetime results.
+This explanatory update verifies source excerpts and links. The earlier
+explicit-command results below keep their own revisions.
 
 The examples use the **binding**
 [HAL-425F checked projection contract](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md#912-dec-425f-checked---report-checked-widget-projection).

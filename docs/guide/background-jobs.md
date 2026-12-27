@@ -9,6 +9,7 @@ governing-specs:
   - SPEC-HAL-409
   - SPEC-HAL-410
   - SPEC-HAL-411
+  - SPEC-HAL-427
 ---
 
 # Handle a result that arrives after the user moves on
@@ -200,6 +201,59 @@ Trace one request through these five places in the example.
    `set_label_text`. A retired label can refuse the write. A subsequent
    view can read the accepted result without sending the job twice.
 
+### Update a declarative readout
+
+The worker and request policy in [Async Analysis](../../examples/async_analysis.rs)
+also supply the application side of a View handoff. Its existing screens
+keep their explicit label writes. The complete [Independent Views example](../../examples/independent_views.rs)
+shows the UI-local publication and refresh portion, including
+`Publisher::advance` and `Readout::detail`.
+
+To show an admitted result through a View, keep this order.
+
+1. The worker publishes an owned completion and requests a normal native
+   wake through `UiWakeHandle`. It has no model or widget mutation authority.
+2. The UI application checks the exact request ticket, document, revision,
+   owner, cancellation and retirement. `Model::admit` decides which result
+   may enter application state. Publishing to a queue or waking the loop
+   cannot make an old result current.
+3. Publish the accepted state for the readout and end the application borrow.
+   At the UI owner, call the live target's `ViewNotifier::refresh()`.
+4. On eligible delivery, that View reads its latest state through the same
+   sources and applies checked property writes. It runs no click handler.
+   A refused display write can recover without repeating the worker request.
+
+| Operation | What its result establishes |
+| --- | --- |
+| [`UiWakeHandle::wake`](../../src/core/app.rs#L8428-L8442) returns `Ok(())` | A native loop notification was queued. |
+| [`Model::admit`](../../examples/async_analysis/model.rs#L356-L407) accepts a completion | The application accepted that ticket's result under its own relevance rules. |
+| [`ViewNotifier::refresh`](../../src/core/composition/view.rs#L359-L371) returns `Ok(Queued)` or `Ok(QueuedNotificationUnavailable)` | The original View's bounded intake accepted a refresh. |
+| A checked source write completes | The mounted widget accepted that property value, including equality. |
+
+`QueuedNotificationUnavailable` means notification failed after the refresh
+was queued. That failure does not withdraw it. The receipt exposes the
+failure, so treat it as admitted work when deciding whether to resend.
+Layout, painting and presentation still have their ordinary owners.
+A rendered or presented result needs separate evidence from those owners.
+
+The notifier stays at the UI owner. Workers carry owned results and the
+native wake capability. The `Rc<Cell<u32>>` in Independent Views is that
+sample's UI-local data choice. Actual worker transport keeps its existing
+thread-safety requirements. [The source walkthrough](data-and-update-patterns.md#refresh-a-reading-shared-by-two-views)
+explains the notifier slot and its fresh publication through `on_mount`.
+
+Keep request lifetime separate from a notifier's mount lifetime. In Async
+Analysis, closing a view retires its preview request under that application's
+policy. The application owner retains the lifetime decision.
+View retires only its mounted UI capability, including its notifier.
+A document-owned job can finish after the view closes, be admitted by the
+application, and later be read by a new View with a fresh notifier. The old
+notifier remains retired.
+
+Preserve that application's existing
+[bounded drain and recheck](#bound-work-without-losing-a-wake) protocol
+while presenting accepted results.
+
 ### Distinguish refusal from failure
 
 If capacity is exhausted **before** registration, the action is refused.
@@ -252,6 +306,15 @@ the queue stays nonempty and nothing reaches admission, inspect the wake
 and drain path. If an old ticket was rejected, inspect the newer one.
 
 ## Scope and further reading
+
+The View handoff explanation was source-reviewed on 2026-12-28 against
+`0.298.0-beta` at `f8d64fbfb774ea5434137f65146556d3c946545f`. Its UI-local
+portion uses the unchanged Independent Views workflow qualified at
+`4d81d69586ac587a6b1146673e68d9837a30dc71`, including
+`view_example_routes_local_clicks_and_peer_refresh` in the
+[View owner tests](../../src/tests/app/local_commands_tests/view_tests.rs).
+This update verifies source and links. The following worker and lifecycle
+results retain their earlier source scope.
 
 The native `0.292.0-beta` example at
 `29388647dd6dc9e5bbea177c94b09425194b16c4` compiled and its model, worker,

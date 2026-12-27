@@ -54,9 +54,183 @@ cargo run --locked --example signals
 ~~~
 
 In [Hello World](../../examples/hello_world.rs), a View declares a button
-handler and a label source. Each activation retains its identity in the
+handler and a label source. Each delivered activation retains its identity in the
 receiving scope. Try [Add1 followed by Double](local-commands.md#2-try-add1-double-and-reset-in-different-orders)
 to see why the order of distinct operations matters.
+
+### Where does a label source get its value?
+
+The state passed to `View::new` or `View::required` is the input to each
+source. In Hello World that input is an ordinary `Counter`. The View gives
+`Counter::increment` a mutable reference when it delivers a click. It gives
+`Counter::text` a shared reference when it needs the caption.
+
+Choose `View::new` for independent readouts. Use `View::required` when
+later input depends on the displayed output, as in the
+[three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps).
+
+A source is an ordinary `Fn(&M) -> T`. It can read a field, call a method
+or compute a result from several values. It can also read explicitly
+captured application data. The source is stored during construction and
+reads current state when called. Its initial result supplies the widget's
+first property. Later calls use the same source and mounted control.
+
+For Label text, the result has one fixed `T: Display + 'static` type.
+A number, an owned `String` or a static string works. For text borrowed
+from the particular model call, return an owned result through cloning or
+formatting. The adapter retains no result borrowed from that model call.
+See the actual [source signatures](../../src/core/composition/view.rs).
+
+### When does the source run?
+
+These are eligible opportunities for the receiving View and its live mount.
+Queued work can be retired before delivery.
+
+| Opportunity | Handler | Dynamic sources |
+| --- | --- | --- |
+| First mount | No click to handle | Once each, for initial properties |
+| Delivered button activation | Once for that activation | After that handler |
+| Accepted explicit refresh, when delivered | No click handler | Read the latest state |
+| Offered recovery after a refused output | No replay of the earlier handler | Read current state again |
+| New command failure with configured model feedback | The command failure callback can update state | May show that feedback through the same sources |
+| An idle frame, an unrelated view's command, layout or paint alone | No handler for this View | No source calls |
+
+One pass can read every dynamic source in the receiving View. A handler
+can leave a value unchanged and still cause its source to run. The checked
+setter compares the result afterward. Equal text avoids replacement and
+new layout work. Any formatting in the source has already happened, and
+an equal write leaves previously requested work intact.
+
+Keep display sources repeatable. Application operations, requests and state
+changes belong to handlers or the application owner. If a computation is
+expensive, keep an application-owned cached result beside all of its actual
+inputs. View supplies neither field dependency discovery nor implicit
+memoization. [The cost of an equal write](#is-an-equal-write-free) includes
+the computations that precede the setter.
+
+### Refresh a reading shared by two views
+
+Run the complete [Independent Views example](../../examples/independent_views.rs)
+from the checkout root.
+
+~~~sh
+cargo run --locked --example independent_views
+~~~
+
+The host `IndependentViews` keeps `View<Publisher>` and `View<Readout>`.
+`Publisher` advances application data. `Readout` keeps a shared reading
+and its own `show_remaining` choice. `TOTAL` is four. Its declaration
+uses the same reading in a detail caption, a second label and a fraction.
+This excerpt is inside the Readout construction's `|view|` closure.
+
+~~~rust
+view.label(Readout::detail);
+view.label(|model| format!("Steps: {} / {TOTAL}", model.reading.get()));
+view.progress(|model| model.reading.get() as f32 / TOTAL as f32);
+~~~
+
+`Readout::detail` chooses Completed or Remaining. The local **Toggle details**
+handler changes only `show_remaining`. The progress source returns `f32`
+through `Fn(&M) -> f32`, using the ordinary determinate ProgressBar clamp.
+On **Toggle details**, the Steps string and fraction can remain equal.
+Those sources still run in that View's pass. A peer refresh requested by
+another view's handler is its own delivery to the receiving View.
+
+The example's application shares its reading through `Rc<Cell<u32>>`.
+Its `receiver` is an `Rc<RefCell<Option<ViewNotifier>>>` slot where the
+UI owner keeps the Readout's current notifier. These wrappers are choices
+for this sample's shared data. A simple model such as Counter needs none
+of them. `View` is in the prelude. The notifier's public path is
+`halcyon::core::composition::ViewNotifier`.
+
+Following the Readout's `View::new` call, `on_mount` publishes a fresh
+notifier after successful construction.
+
+~~~rust
+.on_mount({
+    let receiver = receiver.clone();
+
+    move |notifier| *receiver.borrow_mut() = Some(notifier)
+});
+~~~
+
+`Publisher::advance` publishes the reading before asking that view to read
+it. The cloned notifier leaves the slot's borrow before `refresh` runs.
+Here is the complete method in `impl Publisher`.
+
+~~~rust
+fn advance(&mut self) {
+    self.reading.set((self.reading.get() + 1).min(TOTAL));
+
+    // Publish the current reading to the application's UI-local owner
+    // before explicitly requesting work from the other view.
+    let receiver = self.receiver.borrow().clone();
+    self.failure = match receiver {
+        Some(receiver) if receiver.refresh().is_ok() => None,
+        _ => Some("Readout refresh unavailable"),
+    };
+}
+~~~
+
+`refresh()` is UI-thread local and queues bounded work for that original
+mount. It returns `Result<LocalCommandAdmission, LocalCommandRefusal>`.
+Both `Queued` and `QueuedNotificationUnavailable` mean the intake accepted
+the refresh. In the latter case the owner notification failed, the work
+is still queued and the receipt exposes the failure. Resending it would
+add another refresh. Neither success value certifies completed output.
+
+A notifier retires with its mount and never follows a replacement.
+Successful reconstruction publishes a fresh notifier through `on_mount`.
+A delivered refresh and display recovery run no click handler. A newly
+failing receipt can still call configured `on_command_failure` once at
+lawful live settlement. That callback can update model feedback. A refused
+output alone does not call it or permit an immediate repeat of the failed
+write. [Local commands](local-commands.md#failure-retry-and-bounded-work)
+explains the existing eligibility and recovery rules.
+
+The containing Screen forwards the ordinary flush once to each mounted
+View. This method is in `impl Screen for IndependentViews` in the same
+example.
+
+~~~rust
+fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+    self.publisher.flush_pending_actions(cx);
+    self.readout.flush_pending_actions(cx);
+}
+~~~
+
+For worker results, [validate the application result before requesting a
+readout refresh](background-jobs.md#update-a-declarative-readout).
+
+### What about a field the user edits?
+
+The current ViewBuilder declares a Flex layout, literal text, local buttons,
+dynamic labels and determinate progress. For editable input, follow the
+complete [Form Field example](../../examples/form_field.rs) and its
+[validation walkthrough](#current-source-show-validation-beside-a-retained-field).
+Its Screen owns a `FormBinder`, an owned text slot and field feedback.
+It takes preceding field values, ends that borrow, then handles Save.
+The check therefore sees the title that preceded that action.
+
+`View::required` selects input dependence for the supported outputs.
+Editable-value transport and feedback stay with the form's Screen and
+FormBinder. Display sources read application state after that owner has
+accepted it.
+
+This View walkthrough was source-reviewed on 2026-12-28 at
+`f8d64fbfb774ea5434137f65146556d3c946545f` (`0.298.0-beta`). The HAL-427
+qualification at `4d81d69586ac587a6b1146673e68d9837a30dc71` includes
+`view_effects_follow_checked_setters_with_no_idle_or_peer_work`,
+`view_recovers_checked_lease_refusal_before_the_next_routed_click` and
+`view_notifiers_retire_with_their_own_roots_and_remount_fresh` in the
+[owner tests](../../src/tests/app/local_commands_tests/view_tests.rs).
+The [Inspector tests](../../src/core/app/inspector_tests.rs) and
+[offscreen GPU test](../../src/core/app/inspector_tests/gpu.rs) retain that
+same qualification scope. This prose update checks source, excerpts and
+links. The earlier signal, form and numbered-reference evidence keeps
+its original dates and revisions.
+
+### What does the signal example add?
 
 In [Signals](../../examples/signals.rs), press Up, Up, Down. Expect the
 count to end at 1, the parity at Odd and the bar at 1/20. Find the
@@ -131,6 +305,8 @@ Up branch in a separate consumer. The keyboard walkthrough is manual.
 
 | What crosses the boundary | Use | Watch for |
 | --- | --- | --- |
+| A View's state and repeatable display output | [`View::new` or `View::required` with sources](#where-does-a-label-source-get-its-value) | Sources can compute again even when the checked result is equal. |
+| Application data published at the UI owner | [A mounted View's explicit notifier](#refresh-a-reading-shared-by-two-views) | Publish first, then request bounded refresh. Keep admission distinct from completion. |
 | A known label or fill fraction | [A typed handle and a checked setter](#follow-one-write) | Capture a new handle when its mount changes. |
 | Ordered user operations | [Local commands](local-commands.md) | Check delivery separately from the business outcome. |
 | Editable values and a button | [Form values](#current-source-receive-owned-form-values) | Consume the field values before the dependent action. |
