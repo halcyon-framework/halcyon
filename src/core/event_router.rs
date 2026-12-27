@@ -239,11 +239,7 @@ pub struct EventRouter {
     /// SPEC-HAL-268: Sticky cursor-hidden state for proximity scroll.
     /// When true, cursor stays hidden across events that don't explicitly request a cursor.
     pub(crate) cursor_hidden_sticky: bool,
-    /// SPEC-HAL-326 §12.x INV-F9: One-shot side channel for directional
-    /// focus entry. Set by `request_focus_for_widget_directional` before
-    /// the focus mutation; consumed (taken) by `request_focus_for_widget`
-    /// when constructing the `on_focus` EventContext. Cleared after every
-    /// focus dispatch so non-directional callers always see None.
+    // Set by `request_focus_for_widget_directional` and taken for the `on_focus` context.
     pending_focus_entry_direction:   Option<Direction>,
     relative_window_facts:           Cell<Option<RelativePointerWindowFacts>>,
     geometry_capture_changes:        Vec<(crate::core::widget_tree::GeometryCausalCutoff, TreeWidgetId)>,
@@ -3806,14 +3802,19 @@ impl Default for EventRouter {
 // ============================================================================
 
 impl EventRouter {
-    /// SPEC-HAL-038: Request focus for a widget, handling lifecycle (on_blur/on_focus).
+    /// Requests focus for a widget in the supplied interaction domain.
     ///
-    /// This is the proper way to change focus - it:
-    /// 1. Calls on_blur on the previously focused widget (if any)
-    /// 2. Updates the focus manager
-    /// 3. Calls on_focus on the newly focused widget
+    /// The caller supplies a live, focusable target in the intended domain.
+    /// Participation, popover and availability checks can refuse the request.
+    /// Requesting the current focus skips the lifecycle callbacks.
     ///
-    /// Note: Does NOT check if widget is focusable - caller should check first.
+    /// A change can release the old keyboard Capture before `on_blur` and
+    /// deliver `on_focus` to a live new target. Initial focus alone stays scroll neutral.
+    ///
+    /// # Panics
+    ///
+    /// The wrapper supplies no text engine. A lifecycle callback that calls
+    /// `EventContext::text_engine()` panics on this path.
     pub fn request_focus_for_widget(&mut self, tree: &mut WidgetTree, widget_id: TreeWidgetId, domain_state: &mut InteractionDomainState) {
         self.request_focus_with_text_engine(tree, widget_id, domain_state, None);
     }
@@ -3949,16 +3950,15 @@ impl EventRouter {
         }
     }
 
-    /// SPEC-HAL-326 §12.x INV-F9: Directional variant of
-    /// `request_focus_for_widget`. Tags the upcoming `on_focus`
-    /// dispatch with the direction the user is navigating from, so
-    /// composite widgets with internal focus targets (RadioGroup,
-    /// TabBar, etc.) can choose the spatially-correct internal entry
-    /// point.
+    /// Requests focus for the caller's target with the direction of focus travel.
     ///
-    /// Identical to `request_focus_for_widget` in every other respect:
-    /// fires `on_blur` on the old focus, fires `on_focus` on the new
-    /// focus and manages scroll reveal.
+    /// Uses the admission rules of `request_focus_for_widget`. A composite
+    /// can use the hint in `on_focus` to choose an internal entry point.
+    ///
+    /// # Panics
+    ///
+    /// The wrapper supplies no text engine. A lifecycle callback that calls
+    /// `EventContext::text_engine()` panics on this path.
     pub fn request_focus_for_widget_directional(
         &mut self,
         tree: &mut WidgetTree,
@@ -3970,11 +3970,18 @@ impl EventRouter {
         self.request_focus_for_widget(tree, widget_id, domain_state);
     }
 
-    /// SPEC-HAL-260: Enter keyboard Capture mode for a widget.
+    /// Requests keyboard Capture for an already focused widget.
     ///
-    /// Sets domain keyboard_mode to Capture AND calls on_capture_enter()
-    /// on the widget. Used by deferred focus after layout mounts a
-    /// widget that needs immediate editing.
+    /// The caller supplies the focused widget and its matching node. Focus is
+    /// a caller precondition. The node must participate in the frame and match
+    /// the widget identity. Capture eligibility and resident readiness must
+    /// also pass before the router sets Capture, calls `on_capture_enter` and
+    /// requests a frame.
+    ///
+    /// # Panics
+    ///
+    /// The wrapper supplies no text engine. An `on_capture_enter` callback that
+    /// calls `EventContext::text_engine()` panics on this path.
     pub fn enter_capture_for_widget(
         &mut self,
         tree: &mut WidgetTree,
@@ -4016,9 +4023,16 @@ impl EventRouter {
         self.continuous_frames_requested = true;
     }
 
-    /// SPEC-HAL-038: Clear focus from the currently focused widget.
+    /// Clears the current focus in the supplied domain.
     ///
-    /// Calls on_blur on the currently focused widget (if any) and clears focus.
+    /// When there was a focused widget, the router clears its pending reveal
+    /// and releases active keyboard Capture. The old widget, if still live,
+    /// receives `on_capture_leave` for that release before `on_blur`.
+    ///
+    /// # Panics
+    ///
+    /// The wrapper supplies no text engine. A lifecycle callback that calls
+    /// `EventContext::text_engine()` panics on this path.
     pub fn clear_focus(&mut self, tree: &mut WidgetTree, domain_state: &mut InteractionDomainState) {
         self.clear_focus_with_text_engine(tree, domain_state, None);
     }
@@ -4063,9 +4077,15 @@ impl EventRouter {
         }
     }
 
-    /// SPEC-HAL-137 INV-OVL-INPUT-1 / SPEC-HAL-137B
-    /// INV-OVL-FOCUS-TRAP-PARITY-1: modal keyboard routing must not target
-    /// a foreign widget from the base tree.
+    /// Clears focus outside the supplied `modal_root`.
+    ///
+    /// The modal root itself counts as inside. The caller chooses any
+    /// replacement focus after this check.
+    ///
+    /// # Panics
+    ///
+    /// Clearing foreign focus supplies no text engine to its lifecycle
+    /// callbacks. Calling `EventContext::text_engine()` there panics.
     pub fn enforce_modal_input_boundary(
         &mut self,
         tree: &mut WidgetTree,
@@ -4089,8 +4109,19 @@ impl EventRouter {
         }
     }
 
-    /// SPEC-HAL-137B INV-OVL-FOCUS-TRAP-PARITY-1: when a modal focus scope is
-    /// active, keyboard focus must enter and remain inside that scope.
+    /// Checks focus against the active focus scope and requests a target when needed.
+    ///
+    /// This honors focus left deliberately empty by availability. It also
+    /// leaves focus alone when there is no active scope or focus is already
+    /// inside it.
+    ///
+    /// Otherwise the router clears any foreign focus, rebuilds the scope's
+    /// focus chain and requests its first candidate, if any.
+    ///
+    /// # Panics
+    ///
+    /// The focus wrappers used here supply no text engine. A lifecycle callback
+    /// that calls `EventContext::text_engine()` panics on this path.
     pub fn ensure_focus_within_active_scope(&mut self, tree: &mut WidgetTree, domain_state: &mut InteractionDomainState) {
         if domain_state.focus_manager.availability_keeps_focus_empty() {
             return;
@@ -4112,8 +4143,10 @@ impl EventRouter {
         }
     }
 
-    /// Notify the focused widget that it has lost Capture mode.
-    /// Called when Escape releases Capture in app.rs.
+    /// Delivers the Capture-leave notification to the live focused widget.
+    ///
+    /// The caller changes keyboard mode before notifying. The supplied text
+    /// engine is forwarded to the lifecycle callback.
     pub fn notify_capture_leave(
         &mut self,
         tree: &mut WidgetTree,
