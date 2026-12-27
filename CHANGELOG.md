@@ -11,6 +11,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.296.5-beta] - 2026-12-27
+
+- Keep keyboard focus and activation on the intended virtual item across navigation, reordering and widget reuse.
+
 ## [0.296.4-beta] - 2026-12-27
 
 - Keep removed or replaced widgets from passing virtual item targets to their successors.

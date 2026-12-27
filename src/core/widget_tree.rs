@@ -3,7 +3,7 @@ use crate::{
         authority::{Authority, AuthorityRegistry, IntentBuffers, Projection},
         event::{HitTestResult, PointerId, PointerRouteOrigin},
         hit_test::{HIT_TEST_ACCEL_THRESHOLD, HIT_TEST_CELL_HEIGHT, HIT_TEST_CELL_WIDTH, HitTestGrid},
-        input_projection::{InputProjection, ProjectedHitResult},
+        input_projection::{InputProjection, InputProjectionEntry, ProjectedHitResult},
         layout::{Constraints, FlexParams, LayoutResult},
         layout_transition::{ConflictFlags, LayoutTransitionCandidate, LayoutTransitionStore},
         math::{Point, RectF, Size},
@@ -5275,6 +5275,26 @@ impl WidgetTree {
         (node.id == owner && mount.tree_lifetime.as_ref() == Some(&self.tree_lifetime) && present_at_publication).then_some(owner)
     }
 
+    fn projected_hit_from_entry(
+        &self,
+        installed: &InstalledInputProjection,
+        entry: &InputProjectionEntry,
+        container_id: TreeWidgetId,
+        local_pos: (f32, f32),
+    ) -> ProjectedHitResult {
+        // SPEC-HAL-131B INV-INPUT-PROJ-1 takes the logical target from the matched entry.
+        // SPEC-HAL-131B INV-INPUT-PROJ-2 takes identity from the matched entry across slot reuse.
+        let realized_widget_id = entry.realized_widget.and_then(|owner| self.qualify_projection_realization(installed, owner));
+        ProjectedHitResult {
+            logical_item_id: Some(entry.logical_id),
+            logical_index: Some(entry.logical_index),
+            realized_widget_id,
+            container_id,
+            local_pos,
+            item_bounds: entry.content_bounds,
+        }
+    }
+
     fn direct_projection_scroll(&self, node_id: NodeId) -> Option<(NodeId, (f32, f32))> {
         let parent_id = self.node(node_id)?.parent?;
         let scroll = self.node(parent_id)?.widget.as_any().downcast_ref::<ScrollArea>()?;
@@ -5312,10 +5332,10 @@ impl WidgetTree {
     /// Panics in all builds if a published control-subtree order or main-affordance
     /// declaration fails the current membership checks.
     pub fn hit_test_projected(&self, x: f32, y: f32) -> Option<ProjectedHitResult> {
-        self.hit_test_projected_in_root(x, y, None)
+        self.hit_test_projected_in_root(x, y, None).map(|(_, hit)| hit)
     }
 
-    pub(crate) fn hit_test_projected_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<ProjectedHitResult> {
+    pub(crate) fn hit_test_projected_in_root(&self, x: f32, y: f32, root: Option<NodeId>) -> Option<(NodeId, ProjectedHitResult)> {
         // Anchor the projection lookup at the ordinary routing winner.
         let hit = self.hit_test_for_routing_in_root(x, y, root)?.0;
         let node_id = self.find_node_by_widget_id(hit.widget_id)?;
@@ -5343,17 +5363,9 @@ impl WidgetTree {
                 let content_y = y - viewport_bounds.y + scroll_y;
 
                 if let Some(entry) = projection.hit_test_content(content_x, content_y) {
-                    // SPEC-HAL-131B INV-INPUT-PROJ-1 takes the logical target from the matched entry.
-                    // SPEC-HAL-131B INV-INPUT-PROJ-2 takes identity from the matched entry across slot reuse.
-                    let realized_widget_id = entry.realized_widget.and_then(|owner| self.qualify_projection_realization(installed, owner));
-                    return Some(ProjectedHitResult {
-                        logical_item_id:    Some(entry.logical_id),
-                        logical_index:      Some(entry.logical_index),
-                        realized_widget_id,
-                        container_id:       projection.container_id.unwrap_or(hit.widget_id),
-                        local_pos:          (content_x - entry.content_bounds.x, content_y - entry.content_bounds.y),
-                        item_bounds:        entry.content_bounds,
-                    });
+                    let container_id = projection.container_id.unwrap_or(hit.widget_id);
+                    let local_pos = (content_x - entry.content_bounds.x, content_y - entry.content_bounds.y);
+                    return Some((check_id, self.projected_hit_from_entry(installed, entry, container_id, local_pos)));
                 }
             }
 
@@ -5362,6 +5374,21 @@ impl WidgetTree {
         }
 
         None
+    }
+
+    pub(crate) fn projected_keyboard_hit(
+        &self,
+        owner: NodeId,
+        recipient: TreeWidgetId,
+        find_entry: impl FnOnce(&InputProjection) -> Option<&InputProjectionEntry>,
+    ) -> Option<ProjectedHitResult> {
+        let installed = self.input_projections.get(&owner)?;
+        // A new installation cannot hand continuation to a different recipient (SPEC-HAL-131C INV-PROJECTION-KEY-1).
+        if installed.snapshot.container_id.is_some_and(|id| id != recipient) {
+            return None;
+        }
+        let entry = find_entry(&installed.snapshot)?;
+        Some(self.projected_hit_from_entry(installed, entry, recipient, (0.0, 0.0)))
     }
 
     /// Return the routed widget hit at absolute logical coordinates in the host's basis.

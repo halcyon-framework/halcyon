@@ -179,6 +179,28 @@ and geometry. Layout-transition conflict checks use the same membership
 rule (SPEC-HAL-078B). A later installation can name the new mount.
 Reading the original snapshot still returns its recorded entries.
 
+### G.4 Projected keyboard fallback
+
+**INV-PROJECTION-KEY-1.** Only a handled projected pointer action can
+establish or retarget keyboard continuation. It belongs to the concrete
+projection owner, the concrete recipient and the logical item ID. Declining
+a pointer action does not give that item keyboard authority. Losing the
+recipient's focus or retiring either mount invalidates continuation.
+
+**INV-PROJECTION-KEY-2.** When the existing keyboard fallback is reached,
+resolve the logical ID in the current installed snapshot. Navigation
+starts at that entry's current index and uses the entry at the requested
+logical index. Activation uses the current entry and its qualified
+realization hint (G.3). Neither operation may derive an ID from an index,
+reuse a previous row's widget or require realization. If the owner, item
+or target is missing, clear continuation and leave the key to ordinary
+routing. A refused keyboard dispatch also clears continuation. Only
+accepted focus moves retarget continuation.
+
+These rules preserve engine bindings, focused-widget priority, capture,
+repeat handling and the existing page step. They do not assign focus
+policy or selection state to the projection.
+
 ---
 
 ## SECTION H — Implementation
@@ -203,8 +225,8 @@ impl InputProjectionProvider for List {
     }
 
     fn logical_item_id(&self, index: usize) -> Option<LogicalItemId> {
-        // Use index as stable identity
-        Some(LogicalItemId::new(index as u64))
+        // List uses one-based IDs. Other providers choose their own IDs.
+        if index < self.item_count { Some(LogicalItemId::new(index as u64 + 1)) } else { None }
     }
 }
 ```

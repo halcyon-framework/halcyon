@@ -193,6 +193,51 @@ enum WidgetInput {
     HostChoice(crate::model::selection_resolver::OptionId),
 }
 
+struct ProjectedKeyboardTarget {
+    projection_owner: WidgetMountToken,
+    // Absent when the installation owner also receives projected actions.
+    recipient:        Option<WidgetMountToken>,
+    logical_item_id:  crate::core::input_projection::LogicalItemId,
+}
+
+impl ProjectedKeyboardTarget {
+    fn from_hit(tree: &WidgetTree, owner: NodeId, hit: &crate::core::input_projection::ProjectedHitResult) -> Option<Self> {
+        let logical_item_id = hit.logical_item_id?;
+        let owner_id = tree.widget_id_for_node(owner)?;
+        let projection_owner = tree.concrete_mount(owner_id)?;
+        let recipient = if hit.container_id == owner_id { None } else { Some(tree.concrete_mount(hit.container_id)?) };
+        Some(Self {
+            projection_owner,
+            recipient,
+            logical_item_id,
+        })
+    }
+
+    fn recipient(&self) -> &WidgetMountToken {
+        self.recipient.as_ref().unwrap_or(&self.projection_owner)
+    }
+
+    fn focused_owner_in_scope(&self, tree: &WidgetTree, root: Option<NodeId>, focused: Option<TreeWidgetId>) -> Option<NodeId> {
+        if focused != Some(self.recipient().owner()) {
+            return None;
+        }
+
+        // Retiring either concrete mount invalidates continuation (SPEC-HAL-131C INV-PROJECTION-KEY-1).
+        let participating_node = |mount: &WidgetMountToken| {
+            if !mount.is_live() || !tree.owns_mount_tree(mount) {
+                return None;
+            }
+            tree.find_node_by_widget_id(mount.owner())
+                .filter(|&node| root.is_none_or(|root| tree.is_descendant_or_same(node, root)) && tree.participates_in_frame(node))
+        };
+        let owner = participating_node(&self.projection_owner)?;
+        if let Some(recipient) = &self.recipient {
+            participating_node(recipient)?;
+        }
+        Some(owner)
+    }
+}
+
 /// Routes input through a widget tree using the supplied window's interaction domain.
 ///
 /// The window's `InteractionDomainState` holds focus, capture, gesture sessions,
@@ -210,8 +255,8 @@ pub struct EventRouter {
     frame_time_ms:                   u64,
     /// SPEC-HAL-056: Platform clipboard for copy/paste
     clipboard:                       Option<crate::platform::clipboard::Clipboard>,
-    /// SPEC-HAL-131E: Last projected hit for keyboard routing continuity
-    last_projected_hit:              Option<crate::core::input_projection::ProjectedHitResult>,
+    // Logical keyboard continuation through the participating mounts (SPEC-HAL-131C G.4).
+    projected_keyboard_target:       Option<ProjectedKeyboardTarget>,
     /// Current modifier state (updated from KeyDown/KeyUp events)
     current_modifiers:               Modifiers,
     // Owner queued for the frame loop's focus or caret reveal pass.
@@ -255,7 +300,7 @@ impl EventRouter {
             gesture_arbiter:                                                          GestureArbiter::new(),
             frame_time_ms:                                                            0,
             clipboard:                                                                crate::platform::clipboard::Clipboard::new(),
-            last_projected_hit:                                                       None,
+            projected_keyboard_target:                                               None,
             current_modifiers:                                                        Modifiers::default(),
             pending_focus_reveal:                                                     None,
             pending_tab_strip_reveal:                                                 None,
@@ -3190,8 +3235,10 @@ impl EventRouter {
         if state.kinetic_scroll_mount().is_some_and(|mount| inside(tree, mount.owner())) {
             state.interrupt_kinetic_scroll();
         }
-        if self.last_projected_hit.as_ref().is_some_and(|hit| inside(tree, hit.container_id)) {
-            self.last_projected_hit = None;
+        if self.projected_keyboard_target.as_ref().is_some_and(|target| {
+            inside(tree, target.projection_owner.owner()) || target.recipient.as_ref().is_some_and(|recipient| inside(tree, recipient.owner()))
+        }) {
+            self.projected_keyboard_target = None;
         }
 
         let mut branch = vec![auxiliary];
@@ -3548,33 +3595,55 @@ impl EventRouter {
         }
     }
 
-    // ========================================================================
-    // SPEC-HAL-131E: Projected Input Dispatch
-    // ========================================================================
+    fn dispatch_projected_keyboard(&mut self, tree: &mut WidgetTree, root: Option<NodeId>, domain_state: &mut InteractionDomainState, key: &KeyEvent) -> bool {
+        use crate::core::input_projection::ProjectedAction;
 
-    /// SPEC-HAL-131E: Helper for projected focus navigation.
-    ///
-    /// Creates a new hit with updated logical_index/logical_item_id and dispatches
-    /// ProjectedAction::Focus. Returns the updated hit on success.
-    ///
-    /// Used by Up/Down and PageUp/PageDown/Home/End navigation paths.
-    fn dispatch_projected_focus_to_index(
-        &mut self,
-        tree: &mut WidgetTree,
-        base_hit: &crate::core::input_projection::ProjectedHitResult,
-        next_index: usize,
-        domain_state: &mut InteractionDomainState,
-    ) -> Option<crate::core::input_projection::ProjectedHitResult> {
-        let mut new_hit = base_hit.clone();
-        new_hit.logical_index = Some(next_index);
-        new_hit.logical_item_id = Some(crate::core::input_projection::LogicalItemId::new(next_index as u64));
+        let Some(target) = self.projected_keyboard_target.as_ref() else {
+            return false;
+        };
+        let activation = matches!(key.key_code, KeyCode::Enter | KeyCode::Space);
+        let focused = domain_state.focus_manager.focused();
+        let hit = target.focused_owner_in_scope(tree, root, focused).and_then(|owner| {
+            tree.projected_keyboard_hit(owner, target.recipient().owner(), |projection| {
+                // SPEC-HAL-131C INV-PROJECTION-KEY-2 starts from the item's current entry, which can move or lose its widget.
+                let current = projection.find_by_id(target.logical_item_id)?;
+                if activation {
+                    return Some(current);
+                }
 
-        let action = crate::core::input_projection::ProjectedAction::Focus;
-        if self.dispatch_projected_input(tree, &new_hit, action, domain_state) {
-            Some(new_hit)
-        } else {
-            None
+                const PAGE_STEP: usize = 10;
+                let index = current.logical_index;
+                let last_index = || projection.entries().iter().map(|entry| entry.logical_index).max();
+                let next_index = match key.key_code {
+                    KeyCode::Up => index.saturating_sub(1),
+                    KeyCode::Down => index.checked_add(1)?,
+                    KeyCode::Home => 0,
+                    KeyCode::End => last_index()?,
+                    KeyCode::PageUp => index.saturating_sub(PAGE_STEP),
+                    KeyCode::PageDown => index.saturating_add(PAGE_STEP).min(last_index()?),
+                    _ => return None,
+                };
+                projection.find_by_index(next_index)
+            })
+        });
+        let Some(hit) = hit else {
+            self.projected_keyboard_target = None;
+            return false;
+        };
+
+        let action = if activation { ProjectedAction::Activate } else { ProjectedAction::Focus };
+        if !self.dispatch_projected_input_with_key(tree, &hit, action, domain_state, activation.then_some(key)) {
+            // SPEC-HAL-131C INV-PROJECTION-KEY-2 clears continuation when dispatch refuses the key.
+            self.projected_keyboard_target = None;
+            return false;
         }
+        if !activation
+            && let Some(target) = &mut self.projected_keyboard_target
+            && let Some(id) = hit.logical_item_id
+        {
+            target.logical_item_id = id;
+        }
+        true
     }
 
     /// Dispatches an action from a current projected hit.
@@ -3627,7 +3696,7 @@ impl EventRouter {
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
 
-        // SPEC-HAL-131E: Route based on realization status
+        // A realized hint can serve activation. Selection stays with the container (SPEC-HAL-134 INV-INPUT-PROJ-6).
         if let Some(realized_id) = hit.realized_widget_id {
             // Realized path: dispatch to the realized widget directly
             // Convert projected action to appropriate event/call
@@ -3671,7 +3740,7 @@ impl EventRouter {
         let logical_id = match hit.logical_item_id {
             Some(id) => id,
             None => {
-                tracing::warn!("SPEC-HAL-131E: Cannot dispatch to container without logical_item_id");
+                tracing::warn!("SPEC-HAL-131C §G: Cannot dispatch to container without logical_item_id");
                 return false;
             }
         };
@@ -3692,11 +3761,11 @@ impl EventRouter {
                     domain_state.keyboard_mode,
                 );
 
-                // INV-NO-IMPLICIT-REALIZE-1: handle_projected_action must not trigger realization
+                // SPEC-HAL-131D INV-NO-IMPLICIT-REALIZE-1 keeps realization outside action dispatch.
                 let handled = node.widget.handle_projected_action(&mut cx, logical_id, logical_index, action);
 
                 if handled {
-                    tracing::debug!("SPEC-HAL-131E: Projected action {:?} handled by container {:?} for logical_id {:?}", action, container_id.0, logical_id.0);
+                    tracing::debug!("SPEC-HAL-131C §G: Projected action {:?} handled by container {:?} for logical_id {:?}", action, container_id.0, logical_id.0);
 
                     // INV-DRAG-CAPTURE-1: Set up pointer capture ONLY when starting drag (Shift+Click).
                     // Without capture, PointerUp/Move won't be delivered during drag.
@@ -3711,7 +3780,7 @@ impl EventRouter {
                                 "INV-079-NO-CAPTURE-OUTSIDE-ROUTING: projected capture outside Routing"
                             );
                             if let Err(e) = domain_state.pointer_capture_manager.request_capture(PointerId::MOUSE, container_id) {
-                                tracing::warn!("SPEC-HAL-131E: Capture request denied for {:?}: {:?}", container_id.0, e);
+                                tracing::warn!("Projected input: Capture request denied for {:?}: {:?}", container_id.0, e);
                             } else {
                                 // Keep legacy pointer_capture in sync
                                 domain_state.pointer_capture.capture(container_id, PointerButton::Primary);
@@ -3724,7 +3793,7 @@ impl EventRouter {
             }
         }
 
-        tracing::warn!("SPEC-HAL-131E: Container {:?} not found for projected action", container_id.0);
+        tracing::warn!("SPEC-HAL-131C §G: Container {:?} not found for projected action", container_id.0);
         false
     }
 }
@@ -3879,13 +3948,8 @@ impl EventRouter {
             );
         }
 
-        // SPEC-HAL-131E: Invalidate projected hit when focus leaves the container
-        // Prevents "ghost navigation" on a stale projected context
-        if let Some(ref hit) = self.last_projected_hit {
-            if new_focus != Some(hit.container_id) {
-                self.last_projected_hit = None;
-            }
-        }
+        // Focus changes end the previous continuation, even on return to its recipient (SPEC-HAL-131C INV-PROJECTION-KEY-1).
+        self.projected_keyboard_target = None;
     }
 
     /// Requests focus for the caller's target with the direction of focus travel.
@@ -6017,9 +6081,12 @@ impl EventRouter {
 
                 let overlay_hit = hit_result.as_ref().is_some_and(|(_, origin)| *origin == PointerRouteOrigin::Overlay);
 
-                // Hit-test for projected routing (virtualized items)
+                // Qualify the hit's mounts before focus and Capture callbacks can retire them (SPEC-HAL-131C G.4).
                 let projected_hit = if input_pointer_type != PointerType::Touch && button == PointerButton::Primary && !overlay_hit {
-                    tree.hit_test_projected_in_root(pos.x, pos.y, root)
+                    tree.hit_test_projected_in_root(pos.x, pos.y, root).map(|(owner, hit)| {
+                        let target = ProjectedKeyboardTarget::from_hit(tree, owner, &hit);
+                        (hit, target)
+                    })
                 } else {
                     None
                 };
@@ -6098,16 +6165,17 @@ impl EventRouter {
                 }
 
                 // SPEC-HAL-157 INV-PDOWN-AUTH-1 allows projected dispatch only if ancestor Capture left Down unhandled.
-                // SPEC-HAL-131E: Try projected routing (skip if capture handled Down)
                 if !capture_consumed {
-                    if let Some(hit) = projected_hit {
+                    if let Some((hit, target)) = projected_hit {
                         let action = if click_count >= 2 {
                             crate::core::input_projection::ProjectedAction::Activate
                         } else {
                             crate::core::input_projection::ProjectedAction::select_with_modifiers(self.current_modifiers)
                         };
-                        self.last_projected_hit = Some(hit.clone());
                         if self.dispatch_projected_input(tree, &hit, action, domain_state) {
+                            // Keep the logical target only after a handled Down (SPEC-HAL-131C INV-PROJECTION-KEY-1).
+                            let focused = domain_state.focus_manager.focused();
+                            self.projected_keyboard_target = target.filter(|target| target.focused_owner_in_scope(tree, root, focused).is_some());
                             // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                             self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
                             return;
@@ -7011,24 +7079,10 @@ impl EventRouter {
                 // SPEC-HAL-038 Stage 6: Intercept Enter/Space for keyboard activation
                 // Only on initial press (not repeat) to prevent spam activations
                 if matches!(key_code, KeyCode::Enter | KeyCode::Space) && !repeat {
-                    // SPEC-HAL-131E: Try projected routing for keyboard activation
-                    // If we have an active projected hit context, use it for Enter/Space
-                    if let Some(hit) = self.last_projected_hit.clone() {
-                        // Verify container still has focus
-                        if domain_state.focus_manager.focused() == Some(hit.container_id) {
-                            let action = crate::core::input_projection::ProjectedAction::Activate;
-                            if self.dispatch_projected_input_with_key(tree, &hit, action, domain_state, Some(&key_event)) {
-                                // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
-                                self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
-                                return; // Projected routing handled the activation
-                            } else {
-                                // Dispatch failed (container rejected or item invalid) - clear stale context
-                                self.last_projected_hit = None;
-                            }
-                        } else {
-                            // Focus left container - clear stale context
-                            self.last_projected_hit = None;
-                        }
+                    if self.dispatch_projected_keyboard(tree, root, domain_state, &key_event) {
+                        // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                        self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
+                        return;
                     }
 
                     let mount = domain_state.focus_manager.focused_mount(tree);
@@ -7099,92 +7153,13 @@ impl EventRouter {
                     }
                 }
 
-                // SPEC-HAL-131E: Intercept Up/Down for projected focus navigation
-                if matches!(key_code, KeyCode::Up | KeyCode::Down) {
-                    if let Some(hit) = self.last_projected_hit.clone() {
-                        // Verify container still has focus
-                        if domain_state.focus_manager.focused() == Some(hit.container_id) {
-                            if let Some(current_index) = hit.logical_index {
-                                // Compute next logical index
-                                // INV-NO-IMPLICIT-REALIZE-1: No realization, just index math
-                                let next_index = match key_code {
-                                    KeyCode::Up => current_index.saturating_sub(1),
-                                    KeyCode::Down => current_index + 1, // Container validates bounds
-                                    _ => unreachable!(),
-                                };
-
-                                // Dispatch via helper; update/clear last_projected_hit
-                                if let Some(new_hit) = self.dispatch_projected_focus_to_index(tree, &hit, next_index, domain_state) {
-                                    self.last_projected_hit = Some(new_hit);
-                                    // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
-                                    self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
-                                    return; // Projected routing handled navigation
-                                } else {
-                                    self.last_projected_hit = None;
-                                }
-                            }
-                        } else {
-                            // Focus left container - clear stale context
-                            self.last_projected_hit = None;
-                        }
-                    }
-                }
-
-                // SPEC-HAL-131E: Intercept PageUp/PageDown/Home/End for projected focus navigation
-                if matches!(key_code, KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End) {
-                    if let Some(hit) = self.last_projected_hit.clone() {
-                        // Verify container still has focus
-                        if domain_state.focus_manager.focused() == Some(hit.container_id) {
-                            if let Some(current_index) = hit.logical_index {
-                                // Query container for item_count and page_size
-                                // INV-NO-IMPLICIT-REALIZE-1: No realization, just queries
-                                let mut item_count: Option<usize> = None;
-                                let page_size: usize = 10; // Default page size
-
-                                if let Some(node_id) = tree.find_node_by_widget_id(hit.container_id) {
-                                    if let Some(node) = tree.node(node_id) {
-                                        // Get item_count via InputProjectionProvider
-                                        if let Some(provider) = node.widget.as_input_projection_provider() {
-                                            item_count = Some(provider.logical_item_count());
-                                        }
-                                    }
-                                }
-
-                                // Compute target index based on key
-                                let next_index = match (key_code, item_count) {
-                                    (KeyCode::Home, _) => Some(0),
-                                    (KeyCode::End, Some(count)) if count > 0 => Some(count - 1),
-                                    (KeyCode::End, _) => None, // No items or unknown count
-                                    (KeyCode::PageUp, _) => Some(current_index.saturating_sub(page_size)),
-                                    (KeyCode::PageDown, Some(count)) => {
-                                        // Clamp to last valid index
-                                        let target = current_index + page_size;
-                                        if count > 0 { Some(target.min(count - 1)) } else { None }
-                                    }
-                                    (KeyCode::PageDown, None) => {
-                                        // Container will validate bounds
-                                        Some(current_index + page_size)
-                                    }
-                                    _ => None,
-                                };
-
-                                // Dispatch via helper; update/clear last_projected_hit
-                                if let Some(next_index) = next_index {
-                                    if let Some(new_hit) = self.dispatch_projected_focus_to_index(tree, &hit, next_index, domain_state) {
-                                        self.last_projected_hit = Some(new_hit);
-                                        // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
-                                        self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
-                                        return; // Projected routing handled navigation
-                                    } else {
-                                        self.last_projected_hit = None;
-                                    }
-                                }
-                            }
-                        } else {
-                            // Focus left container - clear stale context
-                            self.last_projected_hit = None;
-                        }
-                    }
+                // SPEC-HAL-131C G.4 resolves logical navigation before ordinary spatial fallback.
+                if matches!(key_code, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End)
+                    && self.dispatch_projected_keyboard(tree, root, domain_state, &key_event)
+                {
+                    // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                    self.complete_remaining_phases(InputPipelinePhase::Routing, pointer_id, event_kind);
+                    return;
                 }
 
                 match translated_key {
@@ -7437,6 +7412,435 @@ mod tests {
         utils::id::{TreeWidgetId, WidgetInternalId},
     };
     use std::{cell::RefCell, rc::Rc};
+
+    use crate::{
+        core::{
+            event::{PhysicalKeyCode, PointerDevice},
+            input_projection::{InputProjection, InputProjectionEntry, LogicalItemId, ProjectedAction},
+            widget::EventContext,
+        },
+        platform::font_manager_text_engine::FontManagerTextEngine,
+        runtime::binding_registry::BindingRegistry,
+        widgets::flex::Flex,
+    };
+    use ProjectedKeyboardObservation::{Activated, HandledKey, Projected};
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum ProjectedKeyboardObservation {
+        Projected(ProjectedAction, u64, usize, bool),
+        Activated(usize, KeyCode, PhysicalKeyCode),
+        HandledKey(KeyCode),
+    }
+
+    struct ProjectedKeyboardObservations {
+        events:           RefCell<Vec<ProjectedKeyboardObservation>>,
+        accept_selection: Cell<bool>,
+        consume_key:      Cell<Option<KeyCode>>,
+        reject_action:    Cell<Option<ProjectedAction>>,
+    }
+
+    struct ProjectedKeyboardProbe {
+        id:                 WidgetInternalId,
+        realized_recipient: Option<usize>,
+        observations:       Rc<ProjectedKeyboardObservations>,
+    }
+
+    impl WidgetDowncast for ProjectedKeyboardProbe {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for ProjectedKeyboardProbe {
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+
+        fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+            LayoutResult::fit(constraints.constrain(Size::new(160.0, 240.0)))
+        }
+
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+        fn focusable(&self) -> bool {
+            self.realized_recipient.is_none()
+        }
+
+        fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+            if let Event::Key(key) = event
+                && phase == EventPhase::Target
+                && key.is_down
+                && self.observations.consume_key.get() == Some(key.key_code)
+            {
+                self.observations.events.borrow_mut().push(HandledKey(key.key_code));
+                return true;
+            }
+
+            false
+        }
+
+        fn handle_projected_action(&mut self, _cx: &mut EventContext, id: LogicalItemId, index: usize, action: ProjectedAction) -> bool {
+            assert!(self.realized_recipient.is_none());
+            let handled = self.observations.reject_action.get() != Some(action)
+                && (!matches!(action, ProjectedAction::Select { .. }) || self.observations.accept_selection.get());
+            self.observations.events.borrow_mut().push(Projected(action, id.0, index, handled));
+            handled
+        }
+
+        fn accepts_keyboard_activation(&self) -> bool {
+            self.realized_recipient.is_some()
+        }
+
+        fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
+            let key = cx.keyboard_activation_key().unwrap();
+            assert!(key.is_down && !key.is_repeat);
+            self.observations
+                .events
+                .borrow_mut()
+                .push(Activated(self.realized_recipient.unwrap(), key.key_code, key.physical_key));
+        }
+    }
+
+    struct ProjectedKeyboardFixture {
+        tree:         WidgetTree,
+        root:         NodeId,
+        container:    NodeId,
+        realized:     [NodeId; 2],
+        router:       EventRouter,
+        domain:       InteractionDomainState,
+        text:         FontManagerTextEngine,
+        bindings:     BindingRegistry,
+        observations: Rc<ProjectedKeyboardObservations>,
+    }
+
+    impl ProjectedKeyboardFixture {
+        const ITEMS: [(usize, u64, Option<usize>); 3] = [(0, 41, Some(0)), (1, 17, Some(1)), (2, 93, None)];
+        const SELECT: ProjectedAction = ProjectedAction::Select {
+            shift:       false,
+            ctrl_or_cmd: false,
+        };
+
+        fn new() -> Self {
+            let observations = Rc::new(ProjectedKeyboardObservations {
+                events:           RefCell::default(),
+                accept_selection: Cell::new(true),
+                consume_key:      Cell::new(None),
+                reject_action:    Cell::new(None),
+            });
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let container = tree.add_child(root, Self::probe(&observations, None), None, 0);
+            let realized = [0, 1].map(|index| tree.add_child(container, Self::probe(&observations, Some(index)), None, 0));
+            {
+                let _guard = LayoutAuthorityGuard::enter();
+                tree.set_rect(root, RectF::new(0.0, 0.0, 160.0, 240.0));
+                tree.set_rect(container, RectF::new(0.0, 0.0, 160.0, 240.0));
+                for (index, node) in realized.into_iter().enumerate() {
+                    tree.set_rect(node, RectF::new(120.0, index as f32 * 20.0, 20.0, 20.0));
+                }
+                crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+                crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+                tree.compute_viewports(root);
+            }
+
+            Self {
+                tree,
+                root,
+                container,
+                realized,
+                router: EventRouter::new(),
+                domain: InteractionDomainState::new(),
+                text: FontManagerTextEngine::new(),
+                bindings: BindingRegistry::new(),
+                observations,
+            }
+        }
+
+        fn probe(observations: &Rc<ProjectedKeyboardObservations>, realized_recipient: Option<usize>) -> Box<dyn Widget> {
+            Box::new(ProjectedKeyboardProbe {
+                id: WidgetInternalId::new(),
+                realized_recipient,
+                observations: Rc::clone(observations),
+            })
+        }
+
+        fn replace(&mut self, node: NodeId, realized_recipient: Option<usize>) {
+            let id = self.tree.widget_id_for_node(node).unwrap();
+            self.tree.replace_widget_only(node, Self::probe(&self.observations, realized_recipient));
+            assert_eq!(self.tree.widget_id_for_node(node), Some(id));
+        }
+
+        fn publish(&mut self, owner: NodeId, items: &[(usize, u64, Option<usize>)]) {
+            let mut projection = InputProjection::new();
+            if owner == self.container {
+                let id = self.tree.widget_id_for_node(owner).unwrap();
+                projection.set_container(id, RectF::new(0.0, 0.0, 160.0, 240.0));
+            }
+            for &(index, id, realization) in items {
+                projection.add_entry(InputProjectionEntry {
+                    logical_id:      LogicalItemId::new(id),
+                    logical_index:   index,
+                    content_bounds:  RectF::new(0.0, index as f32 * 10.0, 100.0, 10.0),
+                    realized_widget: realization.map(|child| self.tree.widget_id_for_node(self.realized[child]).unwrap()),
+                });
+            }
+            self.tree.set_input_projection(owner, projection);
+        }
+
+        fn route(&mut self, event: FusedInputEvent) {
+            self.router
+                .route_input_event(&mut self.tree, event, Some(self.root), &mut self.text, None, &mut self.domain, &mut self.bindings);
+        }
+
+        fn click(&mut self, index: usize) {
+            let pos = Point::new(5.0, index as f32 * 10.0 + 5.0);
+            let container_id = self.tree.widget_id_for_node(self.container).unwrap();
+            assert_eq!(self.tree.hit_test(pos.x, pos.y).unwrap().widget_id, container_id);
+            self.route(FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            });
+            self.route(FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            });
+            assert_eq!(self.domain.focus_manager.focused(), Some(container_id));
+        }
+
+        fn physical_key(key: KeyCode) -> PhysicalKeyCode {
+            match key {
+                KeyCode::Enter => PhysicalKeyCode::Enter,
+                KeyCode::Space => PhysicalKeyCode::Space,
+                KeyCode::Up => PhysicalKeyCode::ArrowUp,
+                KeyCode::Down => PhysicalKeyCode::ArrowDown,
+                KeyCode::Home => PhysicalKeyCode::Home,
+                KeyCode::End => PhysicalKeyCode::End,
+                KeyCode::PageUp => PhysicalKeyCode::PageUp,
+                KeyCode::PageDown => PhysicalKeyCode::PageDown,
+                _ => unreachable!(),
+            }
+        }
+
+        fn key_down(&mut self, key_code: KeyCode, repeat: bool) {
+            self.route(FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                key_code,
+                physical_key: Self::physical_key(key_code),
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat,
+            });
+        }
+
+        fn key_up(&mut self, key_code: KeyCode) {
+            self.route(FusedInputEvent::KeyUp {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                key_code,
+                physical_key: Self::physical_key(key_code),
+                reservation: None,
+                modifiers: Modifiers::default(),
+            });
+        }
+
+        fn press(&mut self, key: KeyCode) {
+            self.key_down(key, false);
+            self.key_up(key);
+        }
+    }
+
+    #[test]
+    fn projected_keyboard_uses_destination_identity_and_activation() {
+        let mut fixture = ProjectedKeyboardFixture::new();
+        fixture.publish(fixture.container, &ProjectedKeyboardFixture::ITEMS);
+        fixture.click(0);
+        for key in [KeyCode::Down, KeyCode::Enter, KeyCode::Up, KeyCode::Space] {
+            fixture.press(key);
+        }
+
+        assert_eq!(
+            fixture.observations.events.take(),
+            [
+                Projected(ProjectedKeyboardFixture::SELECT, 41, 0, true),
+                Projected(ProjectedAction::Focus, 17, 1, true),
+                Activated(1, KeyCode::Enter, PhysicalKeyCode::Enter),
+                Projected(ProjectedAction::Focus, 41, 0, true),
+                Activated(0, KeyCode::Space, PhysicalKeyCode::Space),
+            ],
+        );
+    }
+
+    #[test]
+    fn projected_keyboard_resolves_moved_and_unrealized_items() {
+        let mut fixture = ProjectedKeyboardFixture::new();
+        fixture.publish(fixture.container, &ProjectedKeyboardFixture::ITEMS);
+        fixture.click(0);
+        fixture.publish(fixture.container, &[(12, 93, Some(1)), (21, 61, None), (11, 41, None), (2, 52, None), (0, 73, Some(0))]);
+        let node_count = fixture.tree.node_count();
+        for key in [
+            KeyCode::Enter,
+            KeyCode::Space,
+            KeyCode::Down,
+            KeyCode::PageUp,
+            KeyCode::PageDown,
+            KeyCode::End,
+            KeyCode::PageDown,
+            KeyCode::PageUp,
+            KeyCode::Home,
+            KeyCode::Enter,
+            KeyCode::Down,
+            KeyCode::Space,
+        ] {
+            fixture.press(key);
+        }
+
+        assert_eq!(
+            fixture.observations.events.take(),
+            [
+                Projected(ProjectedKeyboardFixture::SELECT, 41, 0, true),
+                Projected(ProjectedAction::Activate, 41, 11, true),
+                Projected(ProjectedAction::Activate, 41, 11, true),
+                Projected(ProjectedAction::Focus, 93, 12, true),
+                Projected(ProjectedAction::Focus, 52, 2, true),
+                Projected(ProjectedAction::Focus, 93, 12, true),
+                Projected(ProjectedAction::Focus, 61, 21, true),
+                Projected(ProjectedAction::Focus, 61, 21, true),
+                Projected(ProjectedAction::Focus, 41, 11, true),
+                Projected(ProjectedAction::Focus, 73, 0, true),
+                Activated(0, KeyCode::Enter, PhysicalKeyCode::Enter),
+            ],
+        );
+        assert_eq!(fixture.tree.node_count(), node_count);
+        assert_eq!(fixture.tree.children(fixture.container), fixture.realized);
+    }
+
+    #[test]
+    fn projected_keyboard_rejects_missing_items_and_replaced_owners() {
+        let mut fixture = ProjectedKeyboardFixture::new();
+        fixture.publish(fixture.container, &ProjectedKeyboardFixture::ITEMS);
+        fixture.click(0);
+        fixture.publish(fixture.container, &[(0, 17, Some(0))]);
+        fixture.press(KeyCode::Enter);
+        fixture.publish(fixture.container, &ProjectedKeyboardFixture::ITEMS);
+        fixture.press(KeyCode::Space);
+
+        fixture.click(0);
+        fixture.replace(fixture.realized[0], Some(2));
+        fixture.press(KeyCode::Enter);
+        fixture.replace(fixture.container, None);
+        fixture.publish(fixture.container, &ProjectedKeyboardFixture::ITEMS);
+        fixture.press(KeyCode::Space);
+        fixture.click(0);
+        fixture.press(KeyCode::Enter);
+
+        assert_eq!(
+            fixture.observations.events.take(),
+            [
+                Projected(ProjectedKeyboardFixture::SELECT, 41, 0, true),
+                Projected(ProjectedKeyboardFixture::SELECT, 41, 0, true),
+                Projected(ProjectedAction::Activate, 41, 0, true),
+                Projected(ProjectedKeyboardFixture::SELECT, 41, 0, true),
+                Activated(2, KeyCode::Enter, PhysicalKeyCode::Enter),
+            ],
+        );
+    }
+
+    #[test]
+    fn projected_keyboard_ignores_declined_pointer_actions() {
+        let mut fixture = ProjectedKeyboardFixture::new();
+        fixture.publish(fixture.container, &ProjectedKeyboardFixture::ITEMS);
+        fixture.observations.accept_selection.set(false);
+        fixture.click(0);
+        fixture.press(KeyCode::Enter);
+        fixture.observations.accept_selection.set(true);
+        fixture.click(1);
+        fixture.press(KeyCode::Enter);
+
+        assert_eq!(
+            fixture.observations.events.take(),
+            [
+                Projected(ProjectedKeyboardFixture::SELECT, 41, 0, false),
+                Projected(ProjectedKeyboardFixture::SELECT, 17, 1, true),
+                Activated(1, KeyCode::Enter, PhysicalKeyCode::Enter),
+            ],
+        );
+    }
+
+    #[test]
+    fn projected_keyboard_respects_focused_widget_and_repeat() {
+        let mut fixture = ProjectedKeyboardFixture::new();
+        fixture.publish(fixture.root, &ProjectedKeyboardFixture::ITEMS);
+        fixture.click(0);
+        fixture.press(KeyCode::Enter);
+        fixture.observations.consume_key.set(Some(KeyCode::Enter));
+        fixture.press(KeyCode::Enter);
+        fixture.observations.consume_key.set(None);
+        fixture.key_down(KeyCode::Space, false);
+        fixture.key_down(KeyCode::Space, true);
+        fixture.key_up(KeyCode::Space);
+
+        assert_eq!(
+            fixture.observations.events.take(),
+            [
+                Projected(ProjectedKeyboardFixture::SELECT, 41, 0, true),
+                Activated(0, KeyCode::Enter, PhysicalKeyCode::Enter),
+                HandledKey(KeyCode::Enter),
+                Activated(0, KeyCode::Space, PhysicalKeyCode::Space),
+            ],
+        );
+    }
+
+    #[test]
+    fn projected_keyboard_clears_declined_dispatch() {
+        let mut fixture = ProjectedKeyboardFixture::new();
+        fixture.publish(fixture.container, &ProjectedKeyboardFixture::ITEMS);
+        let recipient = fixture.tree.widget_id_for_node(fixture.container);
+
+        fixture.click(2);
+        fixture.observations.reject_action.set(Some(ProjectedAction::Activate));
+        fixture.press(KeyCode::Enter);
+        fixture.observations.reject_action.set(None);
+        fixture.press(KeyCode::Enter);
+        assert_eq!(fixture.domain.focus_manager.focused(), recipient);
+
+        fixture.click(2);
+        fixture.press(KeyCode::Enter);
+        fixture.observations.reject_action.set(Some(ProjectedAction::Focus));
+        fixture.press(KeyCode::Up);
+        fixture.observations.reject_action.set(None);
+        fixture.press(KeyCode::Enter);
+        assert_eq!(fixture.domain.focus_manager.focused(), recipient);
+
+        fixture.click(2);
+        fixture.press(KeyCode::Up);
+        fixture.press(KeyCode::Enter);
+
+        assert_eq!(
+            fixture.observations.events.take(),
+            [
+                Projected(ProjectedKeyboardFixture::SELECT, 93, 2, true),
+                Projected(ProjectedAction::Activate, 93, 2, false),
+                Projected(ProjectedKeyboardFixture::SELECT, 93, 2, true),
+                Projected(ProjectedAction::Activate, 93, 2, true),
+                Projected(ProjectedAction::Focus, 17, 1, false),
+                Projected(ProjectedKeyboardFixture::SELECT, 93, 2, true),
+                Projected(ProjectedAction::Focus, 17, 1, true),
+                Activated(1, KeyCode::Enter, PhysicalKeyCode::Enter),
+            ],
+        );
+    }
 
     #[test]
     fn routed_click_count_matches_delivered_pointer_kind() {
