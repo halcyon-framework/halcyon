@@ -1284,35 +1284,26 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(false));
 }
 
-/// SPEC-HAL-134: Synchronize ScrollArea scroll offsets to descendant List widgets.
+/// Synchronizes scroll-dependent content before layout. Using the current
+/// position helps virtualized content prepare its visible window without lag
+/// or gaps from a stale range.
 ///
-/// This is the engine-owned pass that propagates resolved scroll offsets from
-/// ScrollArea widgets to any List widgets in their subtrees. Lists use this
-/// to update their visible_range for virtualization.
+/// Samples eligible indexed [`ScrollArea`]s through
+/// [`ScrollArea::visual_scroll_y`]. This uses pending retained Y when present
+/// and otherwise the effective visual Y including active slack. The walk
+/// calls [`Widget::sync_scroll`](crate::core::widget::Widget::sync_scroll)
+/// in the content subtree, skipping collapsed split branches and stopping
+/// at nested scroll areas.
 ///
-/// Frame ordering: layout_tree() → post_layout_resolve_scroll_anchors() →
-///                 post_layout_sync_scroll_to_lists() → paint_tree()
-///
-/// INV-SCROLL-SYNC-1: Engine owns all ScrollArea ↔ List coordination.
-/// INV-SCROLL-SYNC-2: Lists see scroll updates every frame where offset changes.
-/// INV-SCROLL-SYNC-3: Called after anchor resolution (scroll offset is final).
-/// INV-SCROLL-SYNC-4: Lists must be in ScrollCompute phase (guaranteed by layout completion).
-
-/// PRE-LAYOUT scroll→virtualizing widget sync.
-///
-/// Called BEFORE layout_tree() to ensure List.visible_range and TabularSubstrate visible range
-/// match current scroll_y. This prevents the "1-frame lag" where children are positioned
-/// at old visible_range, then scroll transform (-scroll_y) moves them off-screen, causing black gaps.
-///
-/// INV-PRE-SYNC-1: Uses current scroll_y from ScrollArea state (from input events).
-/// INV-PRE-SYNC-2: Lists must be in ScrollCompute phase (default state between frames).
-/// INV-PRE-SYNC-3: TabularSubstrate follows same sync pattern as List.
+/// When the hook returns `true`, the pass marks the widget dirty for Layout
+/// or Paint according to
+/// [`Widget::scroll_sync_invalidation`](crate::core::widget::Widget::scroll_sync_invalidation).
 pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     pre_layout_sync_scroll_to_lists_in_roots(tree, None);
 }
 
 fn pre_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) {
-    // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
+    // SPEC-HAL-131A INV-PRE-SYNC-1 observes current scroll before the upcoming layout.
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
 
     for &node_id in tree.scroll_anchor_nodes() {
@@ -1321,20 +1312,13 @@ fn pre_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option
         }
         if let Some(node) = tree.node(node_id) {
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                // INV-LIST-VISUAL-SYNC-1: Use visual_scroll_y (NOT target_scroll_y).
-                // The scroll transform uses visual_offset, so visible_range must match.
-                // Using target would cause mismatch during smooth scrolling.
+                // SPEC-HAL-352 INV-352-VIRT-1 uses visual Y to align realization with paint (local INV-LIST-VISUAL-SYNC-1).
                 let scroll_y = scroll.visual_scroll_y();
                 work.push((node_id, scroll_y, scroll.content()));
             }
         }
     }
 
-    // Phase 2: For each ScrollArea, sync scroll to all descendant widgets via
-    // Widget::sync_scroll trait method. This is the SINGLE scroll-sync dispatch point.
-    // List uses update_visible_range_from_scroll; ListViewBody uses
-    // set_scroll_y_from_scroll_area (non-token setter — layout resolves geometry).
-    // CRITICAL: Must happen BEFORE layout so realization uses correct scroll_y.
     for (_scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];
         while let Some(current_id) = to_visit.pop() {
@@ -1342,10 +1326,11 @@ fn pre_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option
                 continue;
             }
             let invalidation = if let Some(node) = tree.node_mut(current_id) {
-                // Skip ScrollAreas (they own their own sync)
+                // SPEC-HAL-131A L.5 INV-SCROLL-SYNC-SCOPE-1 keeps the parent sample out of nested scroll areas.
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
                     continue;
                 }
+                // SPEC-HAL-131A INV-PRE-SYNC-2 makes ScrollCompute a List precondition for this call.
                 if node.widget.sync_scroll(scroll_y) { Some(node.widget.scroll_sync_invalidation()) } else { None }
             } else {
                 None
@@ -1353,12 +1338,12 @@ fn pre_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option
 
             if let Some(invalidation) = invalidation {
                 match invalidation {
+                    // SPEC-HAL-131A INV-PRE-SYNC-3 propagates the Layout response to the upcoming layout.
                     ScrollSyncInvalidation::Layout => tree.mark_layout_dirty(current_id),
                     ScrollSyncInvalidation::Paint => tree.mark_paint_dirty(current_id),
                 }
             }
 
-            // Add children to visit queue
             for child_id in tree.children(current_id) {
                 to_visit.push(child_id);
             }
@@ -1366,20 +1351,35 @@ fn pre_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option
     }
 }
 
+/// Reports the layout invalidation requested during
+/// [`post_layout_sync_scroll_to_lists`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PostLayoutScrollSyncResult {
+    /// `true` when this pass marks a widget layout-dirty after a Layout response.
+    ///
+    /// Only Layout responses from this pass count toward the flag. It records
+    /// a request for a later layout cycle.
     pub layout_deferred: bool,
 }
 
+/// Reconciles scroll-dependent content after layout and the current anchor
+/// and reveal work.
+///
+/// Resamples the vertical positions and visits content using the same rules
+/// as [`pre_layout_sync_scroll_to_lists`]. Layout responses mark layout
+/// dirty for a later cycle and set the result's `layout_deferred` flag.
+/// Paint responses mark paint dirty.
+///
+/// Updates the scroll area's compatibility cache only when its content
+/// widget supplies separator bands.
 pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) -> PostLayoutScrollSyncResult {
     post_layout_sync_scroll_to_lists_in_roots(tree, None)
 }
 
 fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) -> PostLayoutScrollSyncResult {
+    // SPEC-HAL-131A INV-PIPELINE-POST-SYNC and SPEC-HAL-134 §21.4 place this pass after anchors (local INV-SCROLL-SYNC-3).
     let mut result = PostLayoutScrollSyncResult::default();
 
-    // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
-    // Read-only pass to gather scroll offsets and content roots
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
 
     for &node_id in tree.scroll_anchor_nodes() {
@@ -1388,18 +1388,14 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
         }
         if let Some(node) = tree.node(node_id) {
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                // INV-LIST-VISUAL-SYNC-1: Use visual_scroll_y (NOT target_scroll_y).
-                // The scroll transform uses visual_offset, so visible_range must match.
-                // Using target would cause mismatch during smooth scrolling.
+                // SPEC-HAL-352 INV-352-VIRT-1 uses visual Y to align realization with paint (local INV-LIST-VISUAL-SYNC-1).
                 let scroll_y = scroll.visual_scroll_y();
                 work.push((node_id, scroll_y, scroll.content()));
             }
         }
     }
 
-    // Phase 2: For each ScrollArea, sync scroll to all descendant widgets via
-    // Widget::sync_scroll trait method. Single dispatch point — same as pre-layout.
-    // INV-SCROLL-SYNC-5: Do NOT descend into nested ScrollAreas (they own their own sync).
+    // The engine delivers samples to content in the SPEC-HAL-134 §21.4 pipeline (local INV-SCROLL-SYNC-1).
     for (scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];
         while let Some(current_id) = to_visit.pop() {
@@ -1407,10 +1403,12 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
                 continue;
             }
             let invalidation = if let Some(node) = tree.node_mut(current_id) {
-                // Skip ScrollAreas (they own their own sync)
+                // SPEC-HAL-131A L.5 INV-SCROLL-SYNC-SCOPE-1 prunes nested scroll areas (local INV-SCROLL-SYNC-5).
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
                     continue;
                 }
+                // Forward the owner sample to this widget under SPEC-HAL-134 §21.4 (local INV-SCROLL-SYNC-2).
+                // The caller supplies the phase order in SPEC-HAL-131A L.4 (local INV-SCROLL-SYNC-4).
                 if node.widget.sync_scroll(scroll_y) { Some(node.widget.scroll_sync_invalidation()) } else { None }
             } else {
                 None
@@ -1419,6 +1417,7 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
             if let Some(invalidation) = invalidation {
                 match invalidation {
                     ScrollSyncInvalidation::Layout => {
+                        // SPEC-HAL-352 INV-352-VIRT-3 records layout demand for a later realization cycle.
                         tree.mark_layout_dirty(current_id);
                         result.layout_deferred = true;
                     }
@@ -1426,15 +1425,13 @@ fn post_layout_sync_scroll_to_lists_in_roots(tree: &mut WidgetTree, roots: Optio
                 }
             }
 
-            // Add children to visit queue
             for child_id in tree.children(current_id) {
                 to_visit.push(child_id);
             }
         }
 
-        // Phase 5: Copy the content widget's separator centerlines into ScrollArea's
-        // compatibility cache in content coordinates. Ancestors own resize admission
-        // using their current geometry.
+        // Keep the compatibility bands in content coordinates.
+        // Ancestors decide resize admission using their current geometry.
         let separator_bands: Option<Vec<f32>> = tree.node(content_id).and_then(|node| node.widget.separator_hit_bands());
 
         if let Some(bands) = separator_bands {
