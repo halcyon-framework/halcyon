@@ -3023,29 +3023,25 @@ impl EventRouter {
         }
     }
 
-    /// SPEC-HAL-128 Stage 4: Cancel all pointer session state for a pointer.
-    /// SPEC-HAL-128 Stage 8: Calls on_gesture_cancel for all candidates.
+    /// Cancels a pointer at its owning cancellation boundary using the
+    /// matching tree and interaction domain.
     ///
-    /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
-    /// Allowed in ANY phase (PreHitTest, HitTest, Routing, PostProcess, or None).
-    /// Force teardown is used for: ESC cancel, overlay takeover, widget destruction,
-    /// window focus loss, or any situation requiring immediate session termination.
+    /// The ordinary path drains pending commits before calling
+    /// `on_gesture_cancel` for eligible live candidates. It clears the session
+    /// and revokes capture before calling `on_pointer_capture_cancel` for the
+    /// eligible former owner. A widget can receive both notifications.
+    /// Press ownership and touch-scroll lifetime checks can suppress callbacks.
+    /// Cancellation sends no synthetic `Up`.
     ///
-    /// This is the single centralized cancellation path. All cancellation flows
-    /// (Escape, overlay takeover, widget destruction, system cancel) MUST use this.
+    /// A matching active relative lease uses the typed
+    /// `on_relative_pointer_terminal` path for its live owner. Mouse cancellation
+    /// also reaches the native geometry owner when present.
     ///
-    /// Invariants enforced:
-    /// - INV-PC4: Escape cancels everything
-    /// - INV-PC5: Lossless cancellation (no partial state)
-    /// - INV-PC7: Overlay supremacy
-    /// - INV-GA-CANCEL: Cancellation beats priority (no commit after cancel)
-    /// - INV-GS9: All candidates receive on_gesture_cancel
+    /// The cancellation callbacks receive neither a text engine nor animation.
     ///
-    /// After this call:
-    /// - `is_committed(pointer)` == false
-    /// - `is_captured(pointer)` == false
-    /// - `has_session(pointer)` == false
-    /// - No pending commits remain
+    /// # Panics
+    ///
+    /// A callback that calls `EventContext::text_engine()` panics on this path.
     pub fn cancel_pointer_session_with_tree(
         &mut self,
         tree: &mut WidgetTree,
@@ -3142,7 +3138,7 @@ impl EventRouter {
             .map(|c| (c.widget_id, c.kind))
             .collect();
 
-        // SPEC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for all candidates
+        // Use the original live candidates and skip a stale touch-scroll owner.
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
         for (widget_id, kind) in &candidates_to_cancel {
@@ -3361,13 +3357,14 @@ impl EventRouter {
         }
     }
 
-    /// SPEC-HAL-128 Stage 4: Cancel session without tree access (no callbacks).
+    /// Cancels a pointer's state without tree access or widget notifications.
     ///
-    /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
-    /// Allowed in ANY phase. Used when tree is unavailable.
+    /// The ordinary path clears the session, capture, and matching touch scroll.
+    /// A matching active relative lease uses its own cleanup. Mouse cancellation
+    /// also reaches the native geometry owner when present.
     ///
-    /// Use this only when tree is not available (e.g., widget destruction cleanup).
-    /// For normal cancellation, prefer `cancel_pointer_session_with_tree`.
+    /// Prefer [`Self::cancel_pointer_session_with_tree`] when the matching tree
+    /// is available. It can notify eligible live widgets.
     pub fn cancel_pointer_session(&mut self, pointer_id: PointerId, reason: CancellationReason, domain_state: &mut InteractionDomainState) {
         if pointer_id == PointerId::MOUSE && let Some(owner) = domain_state.native_geometry.as_mut() {
             owner.cancel(domain_state.gesture_registry.session_id(pointer_id));
@@ -3398,22 +3395,26 @@ impl EventRouter {
         domain_state.end_touch_scroll(pointer_id);
     }
 
-    /// SPEC-HAL-128 Stage 4 INV-PC7: Cancel all pointer sessions (overlay supremacy).
-    /// SPEC-HAL-128 Stage 6: Now iterates ALL active pointers, not just MOUSE.
-    /// SPEC-HAL-128 Stage 8: Calls on_gesture_cancel callbacks for all candidates.
+    /// Cancels tracked pointers using the matching tree and interaction domain.
     ///
-    /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
-    /// Allowed in ANY phase. Used for overlay takeover or ESC.
+    /// Cancels native geometry intent and interrupts kinetic scrolling even
+    /// when there are no tracked pointers. Snapshots distinct IDs from gesture
+    /// sessions, captures, and any active relative lease, then calls
+    /// [`Self::cancel_pointer_session_with_tree`] for each.
     ///
-    /// Called when an overlay takes over input or Escape is pressed.
-    /// Cancels ALL active pointer sessions and calls on_gesture_cancel for each candidate.
-    /// After this call, no gesture or capture state exists for any pointer.
+    /// [`Self::handle_escape`] owns Escape policy, including the exception
+    /// for a committed direct native window move or resize.
+    ///
+    /// # Panics
+    ///
+    /// See [`Self::cancel_pointer_session_with_tree`] for the cancellation
+    /// callbacks' text-engine limitation.
     pub fn cancel_all_pointer_sessions_with_tree(&mut self, tree: &mut WidgetTree, reason: CancellationReason, domain_state: &mut InteractionDomainState) {
         if let Some(owner) = domain_state.native_geometry.as_mut() {
             owner.cancel(None);
         }
         domain_state.interrupt_kinetic_scroll();
-        // SPEC-HAL-128 Stage 6: Collect all active pointers from both subsystems
+        // Collect each pointer once from sessions, captures, and the active relative lease.
         let mut all_pointers = std::collections::HashSet::new();
         all_pointers.extend(domain_state.gesture_registry.active_pointers());
         all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
@@ -3432,13 +3433,15 @@ impl EventRouter {
         }
     }
 
-    /// SPEC-HAL-128 Stage 4 INV-PC7: Cancel all sessions without tree (no callbacks).
+    /// Cancels tracked pointers without tree access or widget notifications.
     ///
-    /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
-    /// Allowed in ANY phase. Used when tree is unavailable.
+    /// Cancels native geometry intent and snapshots distinct IDs from gesture
+    /// sessions, captures, and any active relative lease. Each uses
+    /// [`Self::cancel_pointer_session`].
     ///
-    /// Use this only when tree is not available. For normal cancellation with
-    /// callbacks, prefer `cancel_all_pointer_sessions_with_tree`.
+    /// The tree-aware [`Self::cancel_all_pointer_sessions_with_tree`] also
+    /// interrupts kinetic scrolling before taking its snapshot and can notify
+    /// live owners. [`Self::handle_escape`] applies the Escape policy.
     pub fn cancel_all_pointer_sessions(&mut self, reason: CancellationReason, domain_state: &mut InteractionDomainState) {
         if let Some(owner) = domain_state.native_geometry.as_mut() {
             owner.cancel(None);
@@ -3464,22 +3467,19 @@ impl EventRouter {
     // SPEC-HAL-128 Stage 5: Widget Lifecycle Safety
     // ========================================================================
 
-    /// SPEC-HAL-128 Stage 5 INV-WL1/INV-WL2: Handle widget destruction.
-    /// SPEC-HAL-128 Stage 6: Now handles ALL pointers, not just MOUSE.
+    /// Cleans up pointer state for widget IDs already removed from the tree.
     ///
-    /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
-    /// Allowed in ANY phase. Called during tree mutation when widgets are removed.
+    /// Supply the removed IDs with their owning interaction domain. The router
+    /// releases their pointer captures, removes their gesture candidates and
+    /// clears the corresponding pending and committed records. It also cleans
+    /// up matching scroll capture, native geometry, and relative lease state.
+    /// Removing the last ordinary candidate can leave an empty session entry.
+    /// Focus and hover cleanup use their own paths.
     ///
-    /// Called when widgets are removed from the tree. For each destroyed widget:
-    /// - Releases any pointer capture held by the widget (for ALL pointers)
-    /// - Removes gesture candidates for the widget (for ALL pointers)
-    /// - Cancels any sessions where the widget was the only candidate
+    /// # Panics
     ///
-    /// INV-WL1: Widget destruction cancels gesture.
-    /// INV-WL2: No dangling widget IDs remain after this call.
-    ///
-    /// This must be called AFTER the widgets are removed from the tree but
-    /// while the EventRouter still has their state.
+    /// In debug builds, panics if a gesture candidate or pointer capture
+    /// manager entry still names a removed ID.
     pub fn on_widgets_destroyed(&mut self, widget_ids: &[TreeWidgetId], domain_state: &mut InteractionDomainState) {
         if let Some(owner) = domain_state.native_geometry.as_mut() {
             owner.retire_mounts(widget_ids, &mut domain_state.gesture_registry);
@@ -3518,7 +3518,7 @@ impl EventRouter {
             }
         }
 
-        // INV-WL2 verification (debug only): ensure no dangling references for ANY pointer
+        // Check for remaining gesture candidates and manager capture owners for removed IDs.
         #[cfg(debug_assertions)]
         for &widget_id in widget_ids {
             debug_assert!(
@@ -3586,12 +3586,12 @@ impl EventRouter {
         handled
     }
 
-    /// SPEC-HAL-128 Stage 5 INV-PC6: Validate capture target before dispatch.
+    /// Returns the capture manager's owner if its widget ID resolves in `tree`.
     ///
-    /// If the captured widget no longer exists in the tree, cancels the capture.
-    /// Returns the valid capture target, or None if capture was released.
-    ///
-    /// This is a guard called before dispatching captured events.
+    /// Returns `None` if there is no capture. If the stored ID cannot be
+    /// resolved, cancels the pointer through [`Self::cancel_pointer_session`]
+    /// with `WidgetDestroyed` and returns `None`. This check covers ID
+    /// resolution for the stored capture.
     pub fn validate_capture_target(&mut self, tree: &WidgetTree, pointer_id: PointerId, domain_state: &mut InteractionDomainState) -> Option<TreeWidgetId> {
         let captured_id = domain_state.pointer_capture_manager.current_capture(pointer_id)?;
 
