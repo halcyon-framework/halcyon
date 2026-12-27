@@ -2001,20 +2001,23 @@ impl ScrollArea {
         self.resolve_and_jump_anchor(resolver, true)
     }
 
-    /// Attempts one ordinary-anchor jump only when an anchor exists and is dirty.
+    /// Resolves an ordinary anchor only when it exists and is dirty.
     ///
-    /// Success retains the anchor and explicitly clears its dirty flag. Failed resolution
-    /// leaves dirty demand intact; later calls can try again. A clean or absent anchor
-    /// makes no resolver call. This is invoked by the engine's post-layout/pre-paint
-    /// hook; the method itself neither schedules that phase nor jumps visual projection.
+    /// Success retains the anchor, updates the scroll target and clears the dirty
+    /// flag. Failure keeps the previous target and leaves the anchor dirty for
+    /// another attempt. The visual offset advances separately during Update.
     pub fn resolve_anchor_if_needed(&mut self, resolver: &dyn AnchorResolver) {
-        // INV-ANCHOR-RESOLVE-SCHED-2: Clean or absent anchors make no resolver call.
+        // Skip clean or absent anchors (SPEC-HAL-131A Stage 14, local INV-ANCHOR-RESOLVE-SCHED-2).
         if !self.state.is_anchor_dirty() {
             return;
         }
 
-        // INV-ANCHOR-RESOLVE-SCHED-2: Only success retires this dirty cycle; failure retains demand.
+        // Only success retires this dirty cycle (SPEC-HAL-131A Stage 14, local INV-ANCHOR-RESOLVE-SCHED-2).
         if self.jump_to_anchor_and_keep(resolver) {
+            // Layout already published the old target. Update needs the resolved one even if layout stays clean.
+            // SPEC-HAL-131A INV-ANCHOR-RESOLVE-2 leaves the visual offset to the normal scroll update.
+            let offset = self.state.logical_offset;
+            self.smooth.set_target_offset((offset.x, offset.y));
             self.state.clear_anchor_dirty();
         }
     }
@@ -2052,12 +2055,11 @@ impl ScrollArea {
         self.state.mark_anchor_dirty();
     }
 
-    /// Engine hook for ordinary-anchor settlement after layout and before paint.
+    /// Runs the engine's ordinary anchor hook after layout and before paint.
     ///
-    /// HAL131A's locked placement keeps resolution outside input, layout and paint.
-    /// This delegates to [`resolve_anchor_if_needed`](Self::resolve_anchor_if_needed):
-    /// clean/absent anchors do nothing, success clears dirty demand and failure retains it.
-    /// No automatic invocation, layout pass or visual synchronization is introduced here.
+    /// Delegates to [`resolve_anchor_if_needed`](Self::resolve_anchor_if_needed).
+    /// The hook updates the target on success without advancing the visual
+    /// offset, scheduling itself or running another layout pass.
     pub fn post_layout_resolve_anchors(&mut self, resolver: &dyn AnchorResolver) {
         // The frame hands off after realization and before paint (SPEC-HAL-131A Stage 14, local INV-ANCHOR-PIPELINE-1).
         // Keep the dirty check in resolve_anchor_if_needed so a clean anchor never queries the resolver.

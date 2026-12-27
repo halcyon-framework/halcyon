@@ -379,6 +379,56 @@ fn retained_frame_resolves_anchor_after_projection_before_paint() {
 }
 
 #[test]
+fn resolved_list_anchor_drives_scroll_without_external_invalidation() {
+    use crate::core::{app::RetainedSceneTestHarness, icon::IconRegistry, rect_authority::UpdateAuthorityGuard};
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_height(20.0);
+    list.set_item_count(10);
+    let (mut tree, scroll_id, content_id) = mount_scroll_content(Box::new(list));
+    scroll_mut(&mut tree, scroll_id).set_anchor_at_viewport_y(4, 10.0);
+
+    let mut harness = RetainedSceneTestHarness::new();
+    let constraints = Constraints::tight(Size::new(240.0, 80.0));
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    let frame = harness.frame(&mut tree, scroll_id, constraints, &theme, &mut text_engine, &icons);
+    assert!(frame.scene_built);
+    let owner = scroll(&tree, scroll_id);
+    assert!(owner.has_anchor());
+    assert!(!owner.is_anchor_dirty());
+    assert_eq!(owner.logical_offset().y, 70.0);
+    assert_eq!(
+        (owner.scroll_container().unwrap().target_offset().1, owner.visual_scroll_y(), tree.any_scroll_needs_animation()),
+        (70.0, 0.0, true),
+        "resolved anchor at logical Y {}",
+        owner.logical_offset().y
+    );
+
+    let mut saw_intermediate = false;
+    for _ in 0..64 {
+        if !tree.any_scroll_needs_animation() {
+            break;
+        }
+        {
+            let _authority = UpdateAuthorityGuard::enter();
+            tree.update_scroll_animations(1.0 / 60.0);
+        }
+        harness.frame(&mut tree, scroll_id, constraints, &theme, &mut text_engine, &icons);
+
+        let visual_y = scroll(&tree, scroll_id).visual_scroll_y();
+        let list = tree.node(content_id).unwrap().widget.as_any().downcast_ref::<List>().unwrap();
+        assert_eq!(list.scroll_y(), visual_y);
+        saw_intermediate |= visual_y > 0.0 && visual_y < 70.0;
+    }
+
+    assert!(saw_intermediate);
+    assert_eq!(scroll(&tree, scroll_id).visual_scroll_y(), 70.0);
+    assert!(!tree.any_scroll_needs_animation());
+}
+
+#[test]
 #[should_panic(expected = "post-layout anchors: invalid ScrollArea content pair")]
 fn post_layout_realize_guard_rejects_missing_wired_content() {
     let (mut tree, scroll_id, content_id) = mount_scroll_content(Box::new(AnchorTestWidget::new()));
