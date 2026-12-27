@@ -4291,21 +4291,20 @@ impl EventRouter {
         self.request_focus_for_widget(tree, last_focus, domain_state);
     }
 
-    /// SPEC-HAL-038 Stage 2: Handle Tab key navigation.
+    /// Requests a Tab target in the active focus scope or the supplied `root`.
     ///
-    /// Rebuilds focus chain, computes next/prev target, and changes focus.
-    /// Returns true if Tab was handled (focus chain not empty).
+    /// Without focus, it looks for focusable targets whose screen-space
+    /// bounds intersect `root`'s viewport. It requests the first in screen
+    /// order (`y`, then `x`), or the last when `reverse` is `true`.
     ///
-    /// SPEC-HAL-038 Stage 3: If a focus scope is active, Tab navigation is
-    /// constrained to that scope's subtree (handled inside rebuild_focus_chain).
+    /// With existing focus or no visible entry target, it uses the rebuilt
+    /// focus chain. This helper's next and previous steps wrap at either end.
+    /// Returns `true` when it requests a target, even for an unchanged or
+    /// refused focus request.
     ///
-    /// INV-FOCUS-VIEWPORT-ENTRY: When no widget is focused (focus entry via TAB),
-    /// the target is the first *visible* focusable widget in the viewport, not tree order.
+    /// # Panics
     ///
-    /// # Arguments
-    /// * `tree` - The widget tree
-    /// * `root` - The root node for focus chain enumeration
-    /// * `reverse` - If true, navigate backwards (Shift+Tab)
+    /// Focus requests have the text-engine limitation of [`Self::request_focus_for_widget`].
     pub fn handle_tab_navigation(
         &mut self,
         tree: &mut WidgetTree,
@@ -4367,20 +4366,24 @@ impl EventRouter {
     // SPEC-HAL-038 Stage 3: Focus Scope Management
     // ========================================================================
 
-    /// SPEC-HAL-038 Stage 3: Push a focus scope onto the stack.
+    /// Pushes `scope_root` onto this domain's focus-scope stack.
     ///
-    /// Call this when opening a modal or overlay that should trap Tab focus.
-    /// The scope root should be the NodeId of the modal's root widget.
+    /// The root becomes active for subsequent navigation. The caller handles
+    /// any initial focus placement.
     pub fn push_focus_scope(&mut self, scope_root: crate::core::widget_tree::NodeId, domain_state: &mut InteractionDomainState) {
         domain_state.focus_manager.push_scope(scope_root);
         tracing::debug!("SPEC-HAL-038 Stage 4: Pushed focus scope, stack depth={}", domain_state.focus_manager.scope_depth());
     }
 
-    /// SPEC-HAL-038 Stage 3: Pop the active focus scope.
+    /// Pops the active focus scope, if present.
     ///
-    /// Call this when closing a modal or overlay. If the currently focused
-    /// widget was inside the popped scope, focus is cleared.
-    /// SPEC-HAL-038 Stage 7: Also clears hover if it was inside the popped scope.
+    /// Clears focus for a strict descendant of the removed root. It clears
+    /// hover independently when the hovered widget is the root or a descendant.
+    /// The caller handles any focus restoration.
+    ///
+    /// # Panics
+    ///
+    /// Clearing focus has the text-engine limitation of [`Self::clear_focus`].
     pub fn pop_focus_scope(&mut self, tree: &mut WidgetTree, domain_state: &mut InteractionDomainState) {
         // Check if focus/hover was inside the scope before popping
         let (should_clear_focus, should_clear_hover) = if let Some(scope_root) = domain_state.focus_manager.active_scope() {
@@ -4407,16 +4410,19 @@ impl EventRouter {
         }
     }
 
-    /// SPEC-HAL-038 Stage 3/4: Synchronize focus scopes with modal state.
+    /// Rebuilds the scope stack from mounted modal nodes supplied bottom to top.
     ///
-    /// Clears the scope stack and rebuilds it from the given modal mounted nodes.
-    /// SPEC-HAL-038 Stage 4: Only nodes whose widgets return `is_focus_scope() == true`
-    /// become actual scope roots. Non-scope modals are ignored.
+    /// Keeps existing nodes whose widgets return `true` from
+    /// `is_focus_scope()`, in the supplied order. Clears focus only if the
+    /// focused widget was a strict descendant of the previous active root
+    /// and the filtered stack is empty.
     ///
-    /// If the currently focused widget is no longer in any scope, focus is preserved
-    /// (it will be in the global scope).
+    /// Hover cleanup on a pop belongs to [`Self::pop_focus_scope`].
+    /// [`Self::ensure_focus_within_active_scope`] checks focus placement separately.
     ///
-    /// Call this after rebuild_active_view to sync scopes with current modals.
+    /// # Panics
+    ///
+    /// Clearing focus has the text-engine limitation of [`Self::clear_focus`].
     pub fn sync_focus_scopes(&mut self, tree: &mut WidgetTree, modal_nodes: &[crate::core::widget_tree::NodeId], domain_state: &mut InteractionDomainState) {
         // Early exit: no modals and no existing scopes means nothing to sync
         if modal_nodes.is_empty() && domain_state.focus_manager.scope_depth() == 0 {
@@ -4457,15 +4463,20 @@ impl EventRouter {
     // SPEC-HAL-128 Stage 4: ESC Cancellation (INV-PC4)
     // ========================================================================
 
-    /// SPEC-HAL-038 Stage 5 / SPEC-HAL-128 Stage 4: Handle ESC key press.
-    /// SPEC-HAL-128 Stage 6: ESC cancels ALL pointers (intentional global override).
+    /// Handles Escape for pointer cancellation and focus-scope exit.
     ///
-    /// Behavior (in priority order):
-    /// 1. SPEC-HAL-128 INV-PC4: If ANY gesture session active OR ANY pointer captured → cancel all
-    /// 2. If a focus scope is active (modal/dialog): pop the scope
-    /// 3. Else: return false (ESC unhandled; root-scope no-op)
+    /// Cancels active gesture sessions and pointer captures in this domain.
+    /// A committed direct native window move or resize exempts the mouse.
+    /// Other pointers remain cancellable.
     ///
-    /// Returns true if ESC was handled.
+    /// With nothing to cancel, pops the active focus scope if present. It
+    /// returns `true` for cancellation or a pop. Otherwise it returns `false`
+    /// and retains focus. Key routing handles keyboard Capture release and
+    /// any residual Escape behavior separately.
+    ///
+    /// # Panics
+    ///
+    /// Popping a scope has the focus-callback limitation of [`Self::pop_focus_scope`].
     pub fn handle_escape(&mut self, tree: &mut WidgetTree, domain_state: &mut InteractionDomainState) -> bool {
         // INV-PC-NATIVE-DIRECT: a committed direct operation is not an
         // Escape-cancellable widget transaction. Other pointers and ordinary
@@ -4588,17 +4599,24 @@ impl EventRouter {
     // SPEC-HAL-038 Stage 5: Directional Navigation
     // ========================================================================
 
-    /// SPEC-HAL-038 Stage 5: Navigate focus directionally using arrow keys.
+    /// Requests focus by spatial direction within the active scope or `root`.
     ///
-    /// Algorithm:
-    /// 1. Get effective scope root (active scope or global root)
-    /// 2. Rebuild focus chain within scope
-    /// 3. Get current focused widget's geometry
-    /// 4. Filter candidates in the specified direction
-    /// 5. Rank by: perpendicular offset (primary), travel distance (secondary), DFS order (tiebreaker)
-    /// 6. Focus the closest candidate
+    /// If focus is empty after rebuilding the chain, requests its first
+    /// candidate, if any. From a focused widget, the search accepts candidates
+    /// whose paint bounds lie beyond its edge in the travel direction. Edges
+    /// may touch.
     ///
-    /// Returns true if navigation occurred.
+    /// Candidates rank by center distance along the travel axis, then by
+    /// perpendicular center distance. A difference of `1.0` or less ties on
+    /// either axis. Remaining ties follow focus-chain order.
+    ///
+    /// Returns `true` when it requests a target. With no candidate in the
+    /// travel direction, it returns `false`. Key routing resolves
+    /// tree-structured navigation separately.
+    ///
+    /// # Panics
+    ///
+    /// Focus requests have the text-engine limitation of [`Self::request_focus_for_widget`].
     pub fn navigate_directional(
         &mut self,
         tree: &mut WidgetTree,
