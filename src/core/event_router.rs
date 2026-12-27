@@ -4141,7 +4141,7 @@ impl EventRouter {
         true
     }
 
-    /// SPEC-HAL-038: Check if a widget is focusable.
+    // Require a participating target before checking its widget's focusability.
     fn is_widget_focusable(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> bool {
         if let Some(node_id) = tree.find_node_by_widget_id(widget_id).filter(|node| tree.participates_in_frame(*node)) {
             if let Some(node) = tree.node(node_id) {
@@ -4151,70 +4151,48 @@ impl EventRouter {
         false
     }
 
-    /// INV-FOCUS-ON-CLICK-ANCESTOR-1: Find nearest focusable ancestor.
-    ///
-    /// On primary pointer down, if the hit target is not focusable, walk ancestors
-    /// to find a focusable one. Returns None if no focusable ancestor exists.
+    // Check the hit widget itself before walking its parents.
     fn find_focusable_ancestor(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> Option<TreeWidgetId> {
         let mut node_id = tree.find_node_by_widget_id(widget_id)?;
 
         loop {
             let node = tree.node(node_id)?;
 
-            // Check if this node is focusable
             if node.widget.focusable() {
                 return Some(node.id);
             }
 
-            // Move to parent
             node_id = node.parent?;
         }
     }
 
-    /// SPEC-HAL-038: Check if a widget exists in the tree.
     fn widget_exists(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> bool {
         tree.find_node_by_widget_id(widget_id).is_some()
     }
 
-    /// SPEC-HAL-038 Stage 10: Try to restore focus after window activation.
-    ///
-    /// Conditions for restoration:
-    /// - Widget must exist in the tree
-    /// - Widget must return focusable() == true
-    /// - No focus scope is active (modal would block restoration)
-    /// - No widget is currently focused (avoid overwriting user-triggered focus)
-    ///
-    /// If restoration succeeds, the memory is consumed. If it fails, memory is preserved
-    /// for a potential later attempt.
+    // Activation takes the remembered ID once, even if an existing focus,
+    // an active scope or a missing or ineligible target prevents a request.
     fn try_restore_focus(&mut self, tree: &mut WidgetTree, domain_state: &mut InteractionDomainState) {
-        // Check preconditions before consuming the memory
         let Some(last_focus) = domain_state.focus_manager.take_last_focus() else {
             return;
         };
 
-        // Condition 1: No widget currently focused (don't overwrite user-triggered focus)
         if domain_state.focus_manager.focused().is_some() {
-            // DO NOT re-store memory — user intent overrides memory
             return;
         }
 
-        // Condition 2: No focus scope is active
         if domain_state.focus_manager.active_scope().is_some() {
-            // memory already consumed by take_last_focus(); do NOT restore it
             return;
         }
 
-        // Condition 3: Widget must exist
         if !self.widget_exists(tree, last_focus) {
             return;
         }
 
-        // Condition 4: Widget must be focusable
         if !self.is_widget_focusable(tree, last_focus) {
             return;
         }
 
-        // All conditions passed - restore focus
         self.request_focus_for_widget(tree, last_focus, domain_state);
     }
 

@@ -1187,22 +1187,34 @@ struct MatchedRestorationFrames<'a> {
 }
 
 impl FocusManager {
+    /// Returns the interaction domain that owns this manager.
     pub fn interaction_domain_id(&self) -> InteractionDomainId {
         self.interaction_domain_id
     }
 
+    /// Returns the active focus domain within the owning interaction domain,
+    /// if one is active. [`Self::active_scope`] reads the tree scope stack.
     pub fn active_focus_domain(&self) -> Option<FocusDomainId> {
         self.active_focus_domain
     }
 
+    /// Looks up a registered focus domain's parent.
+    ///
+    /// `None` means the domain is unknown. A registered root yields
+    /// `Some(None)`, and `Some(Some(id))` gives the parent ID.
     pub fn focus_domain_parent(&self, focus_domain_id: FocusDomainId) -> Option<Option<FocusDomainId>> {
         self.focus_domains.get(&focus_domain_id).map(|record| record.parent)
     }
 
+    /// Returns the number of registered focus domains in this manager.
     pub fn focus_domain_count(&self) -> usize {
         self.focus_domains.len()
     }
 
+    /// Returns the number of saved focus-domain restoration frames.
+    ///
+    /// [`Self::scope_depth`] counts tree scopes, and
+    /// [`Self::has_remembered_focus`] checks the deactivation memory slot.
     pub fn restoration_depth(&self) -> usize {
         self.restoration_stack.len()
     }

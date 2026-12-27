@@ -1604,15 +1604,14 @@ pub(crate) enum PointerRouteOrigin {
     Overlay,
 }
 
-// ============================================================================
-// SPEC-HAL-009: Focus Manager
-// ============================================================================
-
-/// Focus manager - tracks which widget has keyboard focus
-/// SPEC-HAL-038: Extended with request_focus/clear_focus for lifecycle management
-/// SPEC-HAL-038 Stage 2: Extended with focus_chain for Tab navigation
-/// SPEC-HAL-038 Stage 3: Extended with focus_scope_stack for hybrid scopes
-/// SPEC-HAL-038 Stage 10: Extended with last_focused_before_deactivate for auto-restore
+/// Stores widget focus, navigation state and restoration memory for one
+/// interaction domain.
+///
+/// Widget callbacks can request focus with
+/// [`EventContext::request_focus`](crate::core::widget::EventContext::request_focus).
+/// The [`EventRouter`](crate::core::event_router::EventRouter) checks requests
+/// during normal routing and delivers the associated lifecycle callbacks.
+/// The manager's focus mutations are local to its stored state.
 #[derive(Debug)]
 pub struct FocusManager {
     pub(crate) focused:                     Option<TreeWidgetId>,
@@ -1625,20 +1624,20 @@ pub struct FocusManager {
     pub(crate) active_focus_domain:         Option<FocusDomainId>,
     pub(crate) restoration_stack:           Vec<FocusRestorationFrame>,
     pub(crate) next_restoration_generation: u64,
-    /// SPEC-HAL-038 Stage 2: Ordered list of focusable widgets (DFS order)
+    // Cached in tree traversal order for the root used at rebuild.
     focus_chain:                            Vec<TreeWidgetId>,
-    /// SPEC-HAL-038 Stage 3: Stack of active focus scope roots (innermost on top)
+    // The top scope supplies the root for a scoped chain rebuild.
     focus_scope_stack:                      Vec<NodeId>,
-    /// SPEC-HAL-038 Stage 10: Remember focus before window deactivation for auto-restore
+    // Deactivation memory is consumed by a restoration attempt.
     last_focused_before_deactivate:         Option<TreeWidgetId>,
-    /// Last widget explicitly focused by user action or programmatic focus request.
-    /// Survives clear_focus (ESC, window deactivation clear, etc.).
-    /// Used to restore focus position on TAB entry when no widget is currently focused.
+    // Changed requests are recorded separately from deactivation memory.
     last_user_focused:                      Option<TreeWidgetId>,
+    // Records the scope where an availability change deliberately left focus empty.
     availability_cleared_focus:             Option<Option<NodeId>>,
 }
 
 impl FocusManager {
+    /// Creates an empty manager for [`InteractionDomainId::PRIMARY`].
     pub fn new() -> Self {
         Self::new_for_domain(InteractionDomainId::PRIMARY)
     }
@@ -1663,6 +1662,8 @@ impl FocusManager {
         }
     }
 
+    /// Returns the stored focus ID, if any. Mount and eligibility checks
+    /// are separate routing operations.
     pub fn focused(&self) -> Option<TreeWidgetId> {
         self.focused
     }
@@ -1702,7 +1703,7 @@ impl FocusManager {
         true
     }
 
-    /// Input routing can change the cue without transferring semantic focus.
+    // Input routing can change the cue independently of focus.
     pub(crate) fn note_keyboard_focus_cue(&mut self, mount: Option<WidgetMountToken>) -> bool {
         let Some(mount) = mount.filter(|mount| self.is_focused(mount.owner()) && mount.is_live()) else {
             return false;
@@ -1730,6 +1731,16 @@ impl FocusManager {
         self.focused = owner;
     }
 
+    /// Stores `new_focus` and clears the keyboard focus cue and navigation
+    /// cue dismissal, even when storing the same ID.
+    ///
+    /// Storing `Some` clears the marker that kept focus empty after an
+    /// availability change. Request history is preserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics on `wasm32`, iOS and test builds if a focus change exhausts
+    /// the focus generation counter.
     pub fn set_focus(&mut self, new_focus: Option<TreeWidgetId>) {
         #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if self.focused != new_focus {
@@ -1743,19 +1754,23 @@ impl FocusManager {
         self.dismissed_navigation_cue = None;
     }
 
-    /// SPEC-HAL-038: Check if a specific widget is currently focused.
+    /// Compares `id` with the stored focus ID.
     pub fn is_focused(&self, id: TreeWidgetId) -> bool {
         self.focused == Some(id)
     }
 
-    /// SPEC-HAL-038: Request focus for a widget.
+    /// Records a focus request and returns the old and new IDs on a change.
     ///
-    /// Returns (old_focus, new_focus) tuple for the caller to handle lifecycle.
-    /// - If already focused on this widget, returns (None, None) (no change)
-    /// - If changing focus, returns (old_id, new_id) so caller can call on_blur/on_focus
+    /// Every request clears the marker for focus left empty by an availability
+    /// change. A request for the stored ID returns `(None, None)` with cues
+    /// and request history intact. A changed request returns `(old, Some(id))`,
+    /// clears the keyboard focus cue and navigation cue dismissal, and
+    /// saves the new target in [`Self::last_user_focused`].
     ///
-    /// Note: Caller (EventRouter) is responsible for calling on_blur on old widget
-    /// and on_focus on new widget, as well as emitting FocusEvent variants.
+    /// # Panics
+    ///
+    /// Panics on `wasm32`, iOS and test builds if a focus change exhausts
+    /// the focus generation counter.
     pub fn request_focus(&mut self, id: TreeWidgetId) -> (Option<TreeWidgetId>, Option<TreeWidgetId>) {
         self.availability_cleared_focus = None;
         if self.focused == Some(id) {
@@ -1772,10 +1787,14 @@ impl FocusManager {
         }
     }
 
-    /// SPEC-HAL-038: Clear focus from the currently focused widget.
+    /// Clears stored focus and its cue state, returning the previous ID, if any.
     ///
-    /// Returns the previously focused widget ID (if any) so caller can handle lifecycle.
-    /// Caller (EventRouter) is responsible for calling on_blur on the old widget.
+    /// Request history and remembered deactivation focus are preserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics on `wasm32`, iOS and test builds if clearing focus exhausts
+    /// the focus generation counter.
     pub fn clear_focus(&mut self) -> Option<TreeWidgetId> {
         #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if self.focused.is_some() {
@@ -1804,44 +1823,37 @@ impl FocusManager {
         self.availability_cleared_focus == Some(self.active_scope()) && self.focused.is_none()
     }
 
-    // ========================================================================
-    // SPEC-HAL-038 Stage 10: Focus Memory for Auto-Restore
-    // ========================================================================
-
-    /// SPEC-HAL-038 Stage 10: Remember the focused widget before window deactivation.
-    ///
-    /// Called when window loses focus to store the currently focused widget
-    /// for potential restoration when window regains focus.
+    /// Stores `id` for a later window activation, replacing the previous
+    /// value in the single deactivation memory slot.
     pub fn remember_focus(&mut self, id: TreeWidgetId) {
         self.last_focused_before_deactivate = Some(id);
     }
 
-    /// SPEC-HAL-038 Stage 10: Take the last focused widget for restoration.
-    ///
-    /// Returns and clears the stored focus memory. Called during window activation
-    /// to attempt focus restoration. Returns None if no focus was remembered.
+    /// Takes and clears the remembered deactivation ID.
+    /// Returns `None` if the slot is empty.
     pub fn take_last_focus(&mut self) -> Option<TreeWidgetId> {
         self.last_focused_before_deactivate.take()
     }
 
-    /// SPEC-HAL-038 Stage 10: Check if there's a remembered focus to restore.
+    /// Checks for a remembered deactivation ID. [`Self::take_last_focus`]
+    /// consumes the slot.
     pub fn has_remembered_focus(&self) -> bool {
         self.last_focused_before_deactivate.is_some()
     }
 
-    // ========================================================================
-    // Last User Focus Memory
-    // ========================================================================
-
+    /// Returns the most recent changed [`Self::request_focus`] target still
+    /// recorded. The history includes programmatic requests and can be
+    /// cleared when a split pane excludes the stored target.
     pub fn last_user_focused(&self) -> Option<TreeWidgetId> {
         self.last_user_focused
     }
 
-    /// Check whether a specific widget is currently visible within the viewport.
+    /// Checks whether `widget_id` is among the focusable widgets intersecting
+    /// `viewport` in the subtree rooted at `search_root`.
     ///
-    /// Uses the same screen-space rect computation as `first_visible_focusable`.
-    /// Returns false if the widget is not in the tree, not focusable, or not
-    /// intersecting the viewport.
+    /// Uses the rectangle test from [`Self::first_visible_focusable`].
+    /// The search uses the supplied root and viewport independently of the
+    /// cached chain and active scope.
     pub fn is_widget_visible_in_viewport(
         &self,
         tree: &crate::core::widget_tree::WidgetTree,
@@ -1854,37 +1866,19 @@ impl FocusManager {
         visible.iter().any(|(id, _, _)| *id == widget_id)
     }
 
-    // ========================================================================
-    // SPEC-HAL-038 Stage 3: Focus Scopes
-    // ========================================================================
-
-    /// SPEC-HAL-038 Stage 3: Push a new active focus scope.
-    ///
-    /// When a scope is active, Tab navigation is constrained to focusable
-    /// widgets within that scope's subtree. Scopes can be nested; the
-    /// innermost (most recently pushed) scope wins.
-    ///
-    /// Call this when opening a modal, dropdown, or other overlay that
-    /// should trap focus.
+    /// Pushes `root` onto the scope stack as the active scope.
+    /// Rebuilding the chain and moving focus are separate operations.
     pub fn push_scope(&mut self, root: NodeId) {
         self.focus_scope_stack.push(root);
     }
 
-    /// SPEC-HAL-038 Stage 3: Pop the active focus scope.
-    ///
-    /// Returns the popped scope root (if any). When a scope is popped,
-    /// Tab navigation returns to the parent scope (or global if no
-    /// scopes remain).
-    ///
-    /// Call this when closing a modal or overlay.
+    /// Removes and returns the newest scope root, if any. The preceding
+    /// entry becomes the active scope. Focus restoration is separate.
     pub fn pop_scope(&mut self) -> Option<NodeId> {
         self.focus_scope_stack.pop()
     }
 
-    /// SPEC-HAL-038 Stage 3: Get the currently active focus scope root.
-    ///
-    /// Returns None if no scope is active (global Tab navigation).
-    /// Returns Some(NodeId) for the innermost active scope root.
+    /// Returns the newest scope root still on the stack, if any.
     pub fn active_scope(&self) -> Option<NodeId> {
         self.focus_scope_stack.last().copied()
     }
@@ -1904,44 +1898,35 @@ impl FocusManager {
         }
     }
 
-    /// SPEC-HAL-038 Stage 4: Get the number of active focus scopes.
-    ///
-    /// Returns 0 when no scopes are active (global Tab navigation).
+    /// Returns the number of scope roots on the stack.
     pub fn scope_depth(&self) -> usize {
         self.focus_scope_stack.len()
     }
 
-    /// SPEC-HAL-038 Stage 3: Check if the currently focused widget is inside a scope.
-    ///
-    /// Used to determine if focus should be cleared when a scope is popped.
+    /// Checks whether the stored focus resolves to a strict descendant of
+    /// `scope_root` in `tree`. The scope root itself is excluded.
     pub fn is_focused_in_scope(&self, tree: &crate::core::widget_tree::WidgetTree, scope_root: NodeId) -> bool {
         if let Some(focused_id) = self.focused {
-            // Find the NodeId for the focused widget
             if let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) {
-                // Check if focused_node_id is a descendant of scope_root
                 return tree.is_descendant(focused_node_id, scope_root);
             }
         }
         false
     }
 
-    // ========================================================================
-    // SPEC-HAL-038 Stage 2: Tab Navigation
-    // ========================================================================
-
-    /// SPEC-HAL-038 Stage 2: Rebuild the focus chain from the widget tree.
+    /// Rebuilds the cached focus chain in preorder using the active scope
+    /// root or the supplied `root` when no scope is active.
     ///
-    /// Performs a DFS traversal of the tree, collecting all focusable widgets
-    /// in traversal order. If the currently focused widget is no longer in
-    /// the tree, focus is cleared.
+    /// Traversal starts if that root participates in the frame and includes
+    /// the root itself if focusable. Collapsed split branches are skipped.
+    /// If the stored focus is absent from the rebuilt chain, it is cleared
+    /// even if the widget still exists elsewhere in the tree.
     ///
-    /// SPEC-HAL-038 Stage 3: If an active focus scope exists, uses that as
-    /// the root instead of the provided root. This constrains Tab navigation
-    /// to the scope's subtree.
+    /// # Panics
     ///
-    /// Call this before Tab navigation or after tree structure changes.
+    /// Panics on `wasm32`, iOS and test builds if clearing focus exhausts
+    /// the focus generation counter.
     pub fn rebuild_focus_chain(&mut self, tree: &crate::core::widget_tree::WidgetTree, root: NodeId) {
-        // SPEC-HAL-038 Stage 3: Use active scope as root if present
         let effective_root = self.active_scope().unwrap_or(root);
 
         self.focus_chain.clear();
@@ -1949,7 +1934,6 @@ impl FocusManager {
             Self::collect_focusables_dfs(tree, effective_root, None, &mut self.focus_chain);
         }
 
-        // If current focused widget is no longer in chain, clear focus
         if let Some(focused_id) = self.focused {
             if !self.focus_chain.contains(&focused_id) {
                 self.clear_focus();
@@ -1969,18 +1953,17 @@ impl FocusManager {
         chain.get(index + 1).copied()
     }
 
-    /// DFS helper to collect focusable widgets
     fn collect_focusables_dfs(tree: &crate::core::widget_tree::WidgetTree, node_id: NodeId, previous: Option<TreeWidgetId>, chain: &mut Vec<TreeWidgetId>) {
         if tree.is_collapsed_split_child(node_id) {
             return;
         }
+
         if let Some(node) = tree.node(node_id) {
-            // Check if this widget is focusable
+            // Availability recovery can include the previous owner to find its successor.
             if node.widget.focusable() || previous == Some(node.id) {
                 chain.push(node.id);
             }
 
-            // Recurse into children
             let children = tree.children(node_id);
             for child_id in children {
                 Self::collect_focusables_dfs(tree, child_id, previous, chain);
@@ -1988,15 +1971,11 @@ impl FocusManager {
         }
     }
 
-    /// SPEC-HAL-038 Stage 2: Get the next focusable widget for Tab navigation.
+    /// Returns the next ID in the cached chain, wrapping to the first.
     ///
-    /// Returns the next widget ID in the focus chain, or None if:
-    /// - The focus chain is empty
-    ///
-    /// Behavior:
-    /// - If no widget is focused: returns the first focusable widget
-    /// - If focused widget is in chain: returns the next widget (with wrap-around)
-    /// - If only one focusable widget: returns that widget (no-op but valid)
+    /// With no current ID in the chain, returns the first entry. An empty
+    /// chain returns `None`. A one-entry chain returns that entry.
+    /// The router decides whether to transfer focus.
     pub fn tab_next(&self) -> Option<TreeWidgetId> {
         if self.focus_chain.is_empty() {
             return None;
@@ -2004,31 +1983,24 @@ impl FocusManager {
 
         match self.focused {
             None => {
-                // No focus: return first focusable
                 self.focus_chain.first().copied()
             }
             Some(current_id) => {
-                // Find current index and compute next with wrap
                 if let Some(idx) = self.focus_chain.iter().position(|&id| id == current_id) {
                     let next_idx = (idx + 1) % self.focus_chain.len();
                     Some(self.focus_chain[next_idx])
                 } else {
-                    // Current not in chain (shouldn't happen after rebuild), return first
                     self.focus_chain.first().copied()
                 }
             }
         }
     }
 
-    /// SPEC-HAL-038 Stage 2: Get the previous focusable widget for Shift+Tab navigation.
+    /// Returns the previous ID in the cached chain, wrapping to the last.
     ///
-    /// Returns the previous widget ID in the focus chain, or None if:
-    /// - The focus chain is empty
-    ///
-    /// Behavior:
-    /// - If no widget is focused: returns the last focusable widget
-    /// - If focused widget is in chain: returns the previous widget (with wrap-around)
-    /// - If only one focusable widget: returns that widget (no-op but valid)
+    /// With no current ID in the chain, returns the last entry. An empty
+    /// chain returns `None`. A one-entry chain returns that entry.
+    /// The router decides whether to transfer focus.
     pub fn tab_prev(&self) -> Option<TreeWidgetId> {
         if self.focus_chain.is_empty() {
             return None;
@@ -2036,60 +2008,44 @@ impl FocusManager {
 
         match self.focused {
             None => {
-                // No focus: return last focusable
                 self.focus_chain.last().copied()
             }
             Some(current_id) => {
-                // Find current index and compute prev with wrap
                 if let Some(idx) = self.focus_chain.iter().position(|&id| id == current_id) {
                     let prev_idx = if idx == 0 { self.focus_chain.len() - 1 } else { idx - 1 };
                     Some(self.focus_chain[prev_idx])
                 } else {
-                    // Current not in chain, return last
                     self.focus_chain.last().copied()
                 }
             }
         }
     }
 
-    /// Get the index of a widget in the current focus chain.
+    /// Returns the first matching zero-based index in the cached chain, if any.
     pub fn focus_chain_index(&self, widget_id: TreeWidgetId) -> Option<usize> {
         self.focus_chain.iter().position(|&id| id == widget_id)
     }
 
-    /// Get the widget at a given focus chain index (after rebuild).
+    /// Returns the cached ID at the zero-based `index`, or `None` out of bounds.
     pub fn focus_chain_at(&self, index: usize) -> Option<TreeWidgetId> {
         self.focus_chain.get(index).copied()
     }
 
-    /// SPEC-HAL-038 Stage 2: Get the current focus chain (for testing/debugging).
+    /// Borrows the cached chain in traversal order.
     pub fn focus_chain(&self) -> &[TreeWidgetId] {
         &self.focus_chain
     }
 
-    // ========================================================================
-    // INV-FOCUS-VIEWPORT-ENTRY: Viewport-Aware TAB Focus Entry
-    // ========================================================================
-    //
-    // When focus is entered via TAB (no widget currently focused), the target
-    // MUST be the first *visible* focusable widget in the active viewport.
-    // Tree order MUST NOT be used for initial TAB focus.
-    //
-    // INV-FOCUS-COORDSPACE: Visibility checks MUST use screen-space rectangles.
-    // - Viewport = window bounds (root's absolute_paint_rect)
-    // - Candidate screen_rect = absolute_paint_rect - cumulative_scroll_offset
-    //
-    // Visual order = sort by y (top-to-bottom), then x (left-to-right).
-    // ========================================================================
-
-    /// INV-FOCUS-VIEWPORT-ENTRY: Get the first visible focusable widget for TAB entry.
+    /// Finds the first visible focusable widget under `search_root`, or the
+    /// last one when `reverse` is `true`.
     ///
-    /// Collects focusable widgets whose **screen-space rect** intersects the viewport.
-    /// Screen-space rect = absolute_paint_rect translated by cumulative scroll offset.
+    /// Uses the supplied subtree and viewport independently of the scope
+    /// stack and cached chain. Collapsed split branches are skipped.
+    /// Visibility uses strict rectangle intersection after subtracting
+    /// cumulative scroll from each absolute paint rectangle.
     ///
-    /// Sorts them by visual order (y then x), and returns the first (or last for reverse).
-    ///
-    /// Returns None if no visible focusable widgets exist.
+    /// Orders candidates by screen y then x, preserving traversal order at
+    /// equal positions. Returns `None` if there is no candidate.
     pub fn first_visible_focusable(
         &self,
         tree: &crate::core::widget_tree::WidgetTree,
@@ -2099,15 +2055,13 @@ impl FocusManager {
     ) -> Option<TreeWidgetId> {
         let mut visible_focusables: Vec<(TreeWidgetId, RectF, NodeId)> = Vec::new();
 
-        // Collect focusable widgets that intersect the viewport (in screen space)
         Self::collect_visible_focusables_screen_space(tree, search_root, viewport, &mut visible_focusables);
 
         if visible_focusables.is_empty() {
             return None;
         }
 
-        // Sort by visual order: primary y (top-to-bottom), secondary x (left-to-right)
-        // Use screen_rect for sorting (already in screen space)
+        // The stable sort keeps traversal order at equal screen positions.
         visible_focusables.sort_by(|a, b| {
             let y_cmp = a.1.y.partial_cmp(&b.1.y).unwrap_or(std::cmp::Ordering::Equal);
             if y_cmp == std::cmp::Ordering::Equal {
@@ -2124,10 +2078,6 @@ impl FocusManager {
         }
     }
 
-    /// DFS helper to collect focusable widgets that intersect the viewport in SCREEN SPACE.
-    ///
-    /// INV-FOCUS-COORDSPACE: Computes screen_rect = absolute_paint_rect - scroll_offset
-    /// so that visibility check compares rects in the same coordinate space.
     pub(crate) fn collect_visible_focusables_screen_space(
         tree: &crate::core::widget_tree::WidgetTree,
         node_id: NodeId,
@@ -2137,21 +2087,17 @@ impl FocusManager {
         if tree.is_collapsed_split_child(node_id) {
             return;
         }
-        if let Some(node) = tree.node(node_id) {
-            // Get content-space rect (SPEC-HAL-141: use getter for private geometry field)
-            let content_rect = tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());
 
-            // Compute screen-space rect by subtracting cumulative scroll offset
-            // Screen position = content position - scroll offset
+        if let Some(node) = tree.node(node_id) {
+            // Subtract cumulative scroll to compare paint geometry with the screen-space viewport.
+            let content_rect = tree.get_absolute_paint_rect(node_id).unwrap_or(RectF::zero());
             let (scroll_x, scroll_y) = tree.cumulative_scroll_offset(node_id);
             let screen_rect = RectF::new(content_rect.x - scroll_x, content_rect.y - scroll_y, content_rect.width, content_rect.height);
 
-            // Check if this widget is focusable AND visible in viewport (screen space)
             if node.widget.focusable() && rects_intersect(screen_rect, viewport) {
                 result.push((node.id, screen_rect, node_id));
             }
 
-            // Recurse into children
             let children = tree.children(node_id);
             for child_id in children {
                 Self::collect_visible_focusables_screen_space(tree, child_id, viewport, result);
@@ -2160,12 +2106,13 @@ impl FocusManager {
     }
 }
 
-/// Check if two rectangles intersect.
+// The strict comparisons exclude rectangles that only touch at an edge.
 fn rects_intersect(a: RectF, b: RectF) -> bool {
     a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
 }
 
 impl Default for FocusManager {
+    /// Returns an empty manager for [`InteractionDomainId::PRIMARY`].
     fn default() -> Self {
         Self::new()
     }
