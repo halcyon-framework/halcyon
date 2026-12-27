@@ -572,10 +572,7 @@ pub use resize_profiler::{
     inc_text_measure_call as profiler_inc_text_measure_call,
 };
 
-// ============================================================================
-// HAL_DUMP_LAYOUT / HAL_ASSERT_CONTAINMENT: Layout analysis tools
-// ============================================================================
-
+// Each diagnostic caches its own environment check on first use.
 fn is_dump_layout_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("HAL_DUMP_LAYOUT").is_some())
@@ -586,7 +583,23 @@ fn is_assert_containment_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var_os("HAL_ASSERT_CONTAINMENT").is_some())
 }
 
-/// Dump layout snapshot for tracked nodes (throttled to once per second)
+/// Writes an indented layout dump of the supplied subtree to stderr.
+///
+/// The main frame calls this after layout. The presence of `HAL_DUMP_LAYOUT`
+/// enables the dump at first use, regardless of its value, including `0`.
+/// That result is cached. When disabled, the function returns immediately.
+///
+/// Starting at `root`, it follows child links and prints each node's widget
+/// debug type, `NodeId`, parent-relative logical rectangle and stored
+/// absolute paint rectangle. Unavailable absolute geometry is shown as a
+/// zero rectangle.
+///
+/// One shared timestamp throttles dump starts across all roots to about
+/// one per second. The timestamp lock is released before writing.
+///
+/// # Panics
+///
+/// Panics if the timestamp mutex is poisoned or writing to stderr fails.
 pub fn dump_layout_snapshot(tree: &WidgetTree, root: NodeId) {
     if !is_dump_layout_enabled() {
         return;
@@ -627,7 +640,27 @@ fn dump_node_recursive(tree: &WidgetTree, node_id: NodeId, depth: usize) {
     }
 }
 
-/// Assert containment: every child must be fully contained by its parent rect
+/// Reports child rectangles that extend beyond their parent to stderr.
+///
+/// The main frame calls this after layout. The presence of
+/// `HAL_ASSERT_CONTAINMENT` enables the check at first use, regardless of its
+/// value, including `0`. That result is cached. When disabled, the function
+/// returns immediately.
+///
+/// For each direct child, the check compares its parent-relative rectangle
+/// with the parent's width and height from local origin `(0, 0)`. It checks
+/// left, top, right and bottom in that order. An edge must extend more than
+/// 0.5 logical units to be reported.
+///
+/// The first offending edge for a parent is printed with both widgets'
+/// debug types, node IDs and rectangles. The report ends that recursive
+/// call. Its caller can continue other branches. Missing parent geometry
+/// ends that branch. Intentional overflow can appear in the report, and
+/// clipping is handled separately.
+///
+/// # Panics
+///
+/// Panics if writing the diagnostic to stderr fails.
 pub fn assert_containment(tree: &WidgetTree, root: NodeId) {
     if !is_assert_containment_enabled() {
         return;
@@ -641,6 +674,7 @@ fn check_containment_recursive(tree: &WidgetTree, node_id: NodeId) {
         Some(r) => r,
         None => return,
     };
+
     let parent_type = tree.node(node_id).map(|n| n.widget.debug_type_name()).unwrap_or("Unknown");
 
     const EPSILON: f32 = 0.5;
@@ -649,7 +683,7 @@ fn check_containment_recursive(tree: &WidgetTree, node_id: NodeId) {
         if let Some(child_rect) = tree.get_rect(child_id) {
             let child_type = tree.node(child_id).map(|n| n.widget.debug_type_name()).unwrap_or("Unknown");
 
-            // Check each edge
+            // Child coordinates start at the parent's local origin.
             let violations = [
                 (child_rect.x < -EPSILON, "left"),
                 (child_rect.y < -EPSILON, "top"),
@@ -677,13 +711,12 @@ fn check_containment_recursive(tree: &WidgetTree, node_id: NodeId) {
                         child_rect.width,
                         child_rect.height
                     );
-                    // Only report first violation
+                    // This return ends the current parent check. Ancestors can continue.
                     return;
                 }
             }
         }
 
-        // Recurse into children
         check_containment_recursive(tree, child_id);
     }
 }
