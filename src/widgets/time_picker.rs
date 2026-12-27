@@ -26,26 +26,40 @@ enum TimeColumn {
     AmPm,
 }
 
-/// Editing policy for TimePicker.
+/// Which edits a [`TimePicker`] accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TimeEditPolicy {
+    /// Accept text entry as well as arrow keys and wheel adjustments.
     #[default]
     Full,
+    /// Allow arrow keys and the scroll wheel. Ignore text input, including letter shortcuts.
     AdjustOnly,
+    /// Allow focus but decline editing, keyboard capture and wheel adjustments.
     ReadOnly,
 }
 
-/// Time domain: bounds and step configuration.
+/// Column adjustment settings for a [`TimePicker`].
+///
+/// Use these settings to choose how the arrows and wheel behave. If a form
+/// requires a specific time range or a fixed set of slots, validate the
+/// committed time in the application. For example, one 15-minute step
+/// changes 09:07 to 09:22. It does not snap the starting value to a quarter hour.
 #[derive(Debug, Clone, Copy)]
 pub struct TimeDomain {
+    /// Lower hour limit when stepping the hour down with wrapping disabled.
     pub min:          TimeValue,
+    /// Upper hour limit when stepping the hour up with wrapping disabled.
     pub max:          TimeValue,
+    /// Size of a minute adjustment. Use `1..=59`. The picker treats zero as one.
     pub step_minutes: u8,
+    /// Size of a second adjustment. Use `1..=59`. The picker treats zero as one.
     pub step_seconds: u8,
+    /// Wrap each column independently at its boundary. Minutes do not carry into hours.
     pub wrap:         bool,
 }
 
 impl TimeDomain {
+    /// Returns the default full day with wrapping and single-unit steps.
     pub fn full() -> Self {
         Self {
             min:          TimeValue::new(0, 0, None),
@@ -56,6 +70,9 @@ impl TimeDomain {
         }
     }
 
+    /// Sets the hour bounds to 09 and 17, the minute step to 15 and the second
+    /// step to one. Wrapping is disabled. The minute column can still advance
+    /// past 17:00, so check the complete time before accepting a booking.
     pub fn working_hours() -> Self {
         Self {
             min:          TimeValue::new(9, 0, None),
@@ -66,6 +83,8 @@ impl TimeDomain {
         }
     }
 
+    /// Stores both bounds and starts with wrapping enabled and single-unit steps.
+    /// Set `wrap` to `false` to use the hour limits for arrow and wheel adjustments.
     pub fn custom(min: TimeValue, max: TimeValue) -> Self {
         Self {
             min,
@@ -83,6 +102,30 @@ impl Default for TimeDomain {
     }
 }
 
+/// Edits a time of day one column at a time.
+///
+/// Click a column or press Enter on the focused picker to start editing.
+/// Use Left and Right to move between columns and Up and Down to adjust the
+/// current one. The scroll wheel adjusts the column under the pointer.
+///
+/// Read [`Self::working`] for a preview. While editing, Enter or Space copies
+/// the preview to [`Self::value`] and calls the handler set by [`Self::on_commit`].
+/// Escape or loss of focus discards uncommitted changes.
+///
+/// ```rust
+/// use halcyon::widgets::time_picker::{TimePicker, TimeValue};
+///
+/// let start = TimeValue::new(9, 30, None);
+/// let picker = TimePicker::new(start)
+///     .with_step_minutes(15)
+///     .on_commit(|time| println!("Departure at {}", time.format_24h()));
+///
+/// assert_eq!(picker.value(), start);
+/// assert_eq!(picker.working(), start);
+/// ```
+///
+/// With the minute column selected, one Up press previews 09:45. Escape
+/// restores 09:30. Press Enter instead to commit 09:45.
 pub struct TimePicker {
     id:                     WidgetInternalId,
     /// Committed value.
@@ -118,6 +161,8 @@ pub struct TimePicker {
 }
 
 impl TimePicker {
+    /// Starts both the committed and working time at `value`.
+    /// The default picker uses 24-hour time, hides seconds and accepts text entry.
     pub fn new(value: TimeValue) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -140,54 +185,69 @@ impl TimePicker {
         }
     }
 
+    /// Chooses 24-hour or 12-hour display. In 12-hour mode an AM/PM column follows the time.
     pub fn with_display_mode(mut self, mode: TimeDisplayMode) -> Self {
         self.display_mode = mode;
         self
     }
 
+    /// Shows or hides the seconds column without changing the stored seconds.
     pub fn with_seconds(mut self, show: bool) -> Self {
         self.show_seconds = show;
         self
     }
 
+    /// Uses popup overlay painting when enabled. The caller supplies the surrounding popup.
     pub fn with_embedded(mut self, embedded: bool) -> Self {
         self.embedded = embedded;
         self
     }
 
+    /// Replaces all adjustment settings, including any earlier step overrides.
+    /// This leaves the current time unchanged. See [`TimeDomain`].
     pub fn with_domain(mut self, domain: TimeDomain) -> Self {
         self.domain = domain;
         self
     }
 
+    /// Sets the minute increment for arrows and the wheel. Use `1..=59`. Zero becomes one.
     pub fn with_step_minutes(mut self, step: u8) -> Self {
         self.domain.step_minutes = step.max(1);
         self
     }
 
+    /// Sets the second increment for arrows and the wheel. Use `1..=59`. Zero becomes one.
     pub fn with_step_seconds(mut self, step: u8) -> Self {
         self.domain.step_seconds = step.max(1);
         self
     }
 
+    /// Chooses which edits to accept. Defaults to [`TimeEditPolicy::Full`].
     pub fn with_edit_policy(mut self, policy: TimeEditPolicy) -> Self {
         self.edit_policy = policy;
         self
     }
 
+    /// Replaces the handler called on each explicit commit, even if the time is unchanged.
+    /// The handler receives the new committed time. [`Self::set_value`] skips it.
     pub fn on_commit(mut self, f: impl FnMut(TimeValue) + 'static) -> Self {
         self.on_commit = Some(Box::new(f));
         self
     }
 
+    /// Returns the committed time. Moving a column alone leaves this value unchanged.
     pub fn value(&self) -> TimeValue {
         self.value
     }
 
+    /// Returns the time being edited. A digit waiting for a second digit has
+    /// not yet changed the working time.
     pub fn working(&self) -> TimeValue {
         self.working
     }
 
+    /// Replaces the committed and working times without calling the commit handler.
+    /// This leaves the active column and any pending first digit in place.
     pub fn set_value(&mut self, v: TimeValue) {
         self.value = v;
         self.working = v;
@@ -515,7 +575,7 @@ impl TimePicker {
                     TimeColumn::AmPm => {}
                 }
                 self.digit_buffer = None;
-                // Auto-advance to next column (INV-273-D3)
+                // A valid pair completes this column (SPEC-HAL-273 INV-273-KEY3).
                 self.advance_column();
             } else {
                 // Second digit invalid for this column.
@@ -617,7 +677,7 @@ impl TimePicker {
                 }
                 TimeColumn::AmPm => {}
             }
-            // NO auto-advance on single digit (INV-273-D5)
+            // Flushing one pending digit leaves navigation to the caller, so a move advances only once.
         }
     }
 
@@ -939,7 +999,7 @@ impl Widget for TimePicker {
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
         self.digit_buffer = None;
-        // Revert working to committed on capture leave (INV-273-CAP3)
+        // Discard the preview when capture ends (SPEC-HAL-273 INV-273-CAP3).
         self.working = self.value;
     }
 
