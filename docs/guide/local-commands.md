@@ -229,6 +229,8 @@ Three outcomes matter here. The application refused the reservation.
 The view accepted the new status. The receiver finished its work. All
 three statements can be true at the same time.
 
+Try this decision with an editable quantity in [Shipment review](application-structure.md#review-and-reserve-a-shipment).
+
 Read [the call in Hello World](../../examples/hello_world.rs#L61) aloud
 as “for each delivered click, change the counter, then make the label agree
 with the counter”. A recovery attempt can start at the second step.

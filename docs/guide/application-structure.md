@@ -302,6 +302,64 @@ contracts are **binding** and **implemented** in the cited scope.
 | Bind and process commands | [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`bind_local_commands`](../../src/core/app/local_commands.rs#L707), [`settle_with`](../../src/model/local_commands.rs#L924) |
 | Update an installed label | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Checked label write](data-and-update-patterns.md#follow-one-write) |
 
+## Review and reserve a shipment
+
+Run [`shipment_review`](../../examples/shipment_review.rs) from the current native
+`0.293.0-beta` checkout with default features. The three-step lesson above
+keeps its dated `0.292.0-beta` source pin.
+
+~~~sh
+cargo run --locked --example shipment_review
+~~~
+
+The **Available** readout starts at **8**. Type **12**, choose **Review**,
+then **Reserve**. The status says **Only 8 available. Edit the quantity and
+review again.** The field still contains **12**, and availability is **8**.
+
+Change the field to **3**, then choose **Review** and **Reserve**. The readout
+shows **5**, and the status says **Reserved 3. 5 left. Back starts a new
+request.** A second **Reserve** keeps that receipt and **5**. **Back** returns
+to quantity entry with **3** in the field and **5** available.
+
+Start again with **8**. Enter **2**, choose **Review**, then change it to
+**3** and choose **Reserve**. The status asks you to review the current
+quantity and availability stays **8**. Review the new amount and reserve
+it to get **5**.
+
+`Inventory::reserve` owns the stock rule. It takes a `NonZeroU32` and uses
+checked subtraction to return a `Receipt` or `Shortage`. `Review` owns
+the draft, the confirmed quantity and the status caption. An edit changes
+the step back to quantity entry. `Form` owns the value slot and the handles
+for the stock readout and status. `ShipmentScreen` stores these values so
+it can mount the form, take an edit before a command and settle the receiver.
+It delegates the stock decision to the plain Rust application code.
+
+~~~rust
+let result = self.commands.settle(cx, |work, cx| {
+    if let LocalCommandWork::Command(command) = work {
+        self.review.apply(command, &mut self.stock);
+    }
+
+    // Recovery starts here. Neither write can reserve stock.
+    show_edit = false;
+    form.project(&self.review, &self.stock, cx)
+});
+~~~
+
+A shortage is a business refusal. The view can complete its projection by
+showing the shortage. The two checked writes run in order, and a refusal of
+the second leaves any completed first write in place. A later `ProjectOnly`
+opportunity writes the current step and stock. An equal readout counts as
+complete, and `Inventory::reserve` runs only on a delivered, confirmed
+command. [Local commands](local-commands.md#what-if-the-reducer-cannot-finish)
+explains the difference between the decision, projection and settlement.
+
+Run the business and step tests without opening a window.
+
+~~~sh
+cargo test --locked --example shipment_review
+~~~
+
 ## Where does the application live?
 
 Imagine running two copies of the shipping review against the same

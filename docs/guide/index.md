@@ -25,7 +25,7 @@ Halcyon checkout. You can go straight to the task you need.
 | First window | [Change the counter](getting-started.md#make-one-change-then-continue) | Can you make three clicks produce six and check overflow without opening a window? |
 | Interaction | [Follow a click into a label](data-and-update-patterns.md#follow-one-write) and [reverse two commands](local-commands.md#2-try-add1-double-and-reset-in-different-orders) | Why can the same label write happen twice while a click counts once? |
 | Forms | [Validate a title](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) | Which string gets checked when Save follows the last keystroke? |
-| Application structure | [Build a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps) | Can you change the shipping decision and test it without creating a window? |
+| Application structure | [Build a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps) or [review and reserve a shipment](application-structure.md#review-and-reserve-a-shipment) | Can you change the shipping decision and test it without creating a window? |
 | Reusable components | [Extract a two-label readout](data-and-update-patterns.md#extract-a-reusable-readout) | When is it safe to record a revision as displayed? |
 | Layout | [Resize a workspace](layout-scrolling-and-geometry.md#keep-an-inspector-usable-in-a-small-window) | Which divider position should survive a canceled drag? |
 | Data views | [Sort tasks and extend a tree](tabular-and-hierarchical-views.md#find-the-same-record-after-a-sort) | Can you find the original record when its row number changes? |
@@ -34,7 +34,7 @@ Halcyon checkout. You can go straight to the task you need.
 | GPU integration | [Compose two objects with shared depth](shared-depth-viewport.md) | What work changes when only the camera moves? |
 | Rendering and input | [Test a hit without a window](shared-depth-viewport.md#prove-the-timing-without-a-window) | Is a hit still valid between requesting and preparing a new frame? |
 
-The counter and local-command paths and the
+The counter and local-command paths, the editable shipment review, and the
 [background-jobs input-repair exercise](background-jobs.md#repair-an-edit-without-reviving-an-old-preview)
 use the current `0.293.0-beta` checkout with default features.
 The other dated exercises in this table keep the

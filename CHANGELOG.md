@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- Add a Shipment Review example that validates an editable quantity and reserves stock once through ordinary local commands.
 - Keep canceled Async Analysis previews from reappearing when a rejected edit is repaired to the same source bytes.
 - Reflow Button Appearance at narrow window sizes so both comparisons, instructions, and live Toolbar controls remain visible and usable.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.

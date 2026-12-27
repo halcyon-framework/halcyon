@@ -2340,3 +2340,125 @@ fn checked_command_projection_keeps_noop_paint_and_layout_effects_distinct_witho
     assert_eq!(f.domains.primary_state().keyboard_mode, keyboard);
     assert!(!f.app.has_pending_local_commands());
 }
+
+#[path = "../../../examples/shipment_review.rs"]
+mod shipment;
+
+struct ShipmentWidgets {
+    quantity:  WidgetHandle<TextField>,
+    available: WidgetHandle<crate::widgets::readout::LabelValueReadout>,
+    status:    WidgetHandle<Label>,
+    back:      WidgetHandle<Button>,
+    review:    WidgetHandle<Button>,
+    reserve:   WidgetHandle<Button>,
+}
+
+fn mounted_shipment() -> (Fixture, ShipmentWidgets) {
+    let f = Fixture::with_screen(Box::new(shipment::ShipmentScreen::new(8)), Rc::default());
+    let children = f.tree.children(f.app.base_screen_node.unwrap());
+    assert_eq!(children.len(), 6);
+    let buttons = f.tree.children(children[4]);
+    assert_eq!(buttons.len(), 3);
+    let widgets = ShipmentWidgets {
+        quantity:  f.tree.widget_handle(children[3]).unwrap(),
+        available: f.tree.widget_handle(children[1]).unwrap(),
+        status:    f.tree.widget_handle(children[5]).unwrap(),
+        back:      f.tree.widget_handle(buttons[0]).unwrap(),
+        review:    f.tree.widget_handle(buttons[1]).unwrap(),
+        reserve:   f.tree.widget_handle(buttons[2]).unwrap(),
+    };
+
+    (f, widgets)
+}
+
+fn assert_shipment_view(f: &Fixture, form: &ShipmentWidgets, quantity: &str, available: &str, status: &str) {
+    assert_eq!(f.tree.read_widget(&form.quantity, |field| field.text().to_owned()).unwrap(), quantity);
+    assert_eq!(f.tree.read_widget(&form.available, |readout| readout.value().to_owned()).unwrap(), available);
+    assert_eq!(f.tree.read_widget(&form.status, |label| label.text.clone()).unwrap(), status);
+}
+
+#[test]
+fn shipment_review_reserves_once_and_back_keeps_field_and_stock() {
+    let (mut f, form) = mounted_shipment();
+    let mounts = [
+        f.tree.resolve_widget(&form.quantity).unwrap(),
+        f.tree.resolve_widget(&form.available).unwrap(),
+        f.tree.resolve_widget(&form.status).unwrap(),
+    ];
+    f.click_point(f.center(&form.quantity));
+    f.frame();
+
+    // The edit and both commands enter the same routed input batch.
+    f.text("3");
+    f.click(&form.review);
+    f.click(&form.reserve);
+    f.frame();
+    let receipt = "Reserved 3. 5 left. Back starts a new request.";
+    assert_shipment_view(&f, &form, "3", "5", receipt);
+
+    f.click(&form.reserve);
+    f.frame();
+    assert_shipment_view(&f, &form, "3", "5", receipt);
+
+    f.click(&form.back);
+    f.frame();
+    assert_shipment_view(&f, &form, "3", "5", "Enter a quantity and choose Review.");
+
+    f.frame();
+    assert_shipment_view(&f, &form, "3", "5", "Enter a quantity and choose Review.");
+    assert_eq!(f.tree.resolve_widget(&form.quantity), Ok(mounts[0]));
+    assert_eq!(f.tree.resolve_widget(&form.available), Ok(mounts[1]));
+    assert_eq!(f.tree.resolve_widget(&form.status), Ok(mounts[2]));
+    assert!(!f.app.has_pending_local_commands());
+}
+
+#[test]
+fn shipment_review_refuses_a_shortage_without_losing_the_draft() {
+    let (mut f, form) = mounted_shipment();
+    f.click_point(f.center(&form.quantity));
+    f.frame();
+
+    f.text("12");
+    f.click(&form.review);
+    f.click(&form.reserve);
+    f.frame();
+
+    assert_shipment_view(&f, &form, "12", "8", "Only 8 available. Edit the quantity and review again.");
+    assert!(!f.app.has_pending_local_commands());
+}
+
+#[test]
+fn shipment_review_edited_confirmation_requires_another_review() {
+    let (mut f, form) = mounted_shipment();
+    f.click_point(f.center(&form.quantity));
+    f.frame();
+    f.text("2");
+    f.click(&form.review);
+    f.frame();
+    assert_shipment_view(&f, &form, "2", "8", "Quantity 2. Choose Reserve or go Back.");
+
+    // Route the changed quantity and Reserve before another ordinary update.
+    f.click_point(f.center(&form.quantity));
+    for state in [KeyState::Down, KeyState::Up] {
+        f.raw(RawInputEvent::Key {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code: KeyCode::Backspace,
+            physical_key: PhysicalKeyCode::Backspace,
+            reservation: None,
+            state,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        });
+    }
+    f.text("3");
+    f.click(&form.reserve);
+    f.frame();
+    assert_shipment_view(&f, &form, "3", "8", "Review the current quantity before reserving.");
+
+    f.click(&form.review);
+    f.click(&form.reserve);
+    f.frame();
+    assert_shipment_view(&f, &form, "3", "5", "Reserved 3. 5 left. Back starts a new request.");
+    assert!(!f.app.has_pending_local_commands());
+}

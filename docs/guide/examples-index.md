@@ -23,11 +23,13 @@ The commands below run from the repository root.
 | [hello_world](../../examples/hello_world.rs) | Pure counter rules, a weak emitter and a checked Label write |
 | [command_order](../../examples/command_order.rs) | Add1, Double and Reset preserve observable per-scope order |
 | [local_commands](../../examples/local_commands.rs) | Independent counters, values-before-command and recovery after an editor readout fails |
+| [shipment_review](../../examples/shipment_review.rs) | [Review and reserve an editable quantity](application-structure.md#review-and-reserve-a-shipment) |
 
 ~~~sh
 cargo run --locked --example hello_world
 cargo run --locked --example command_order
 cargo run --locked --example local_commands
+cargo run --locked --example shipment_review
 ~~~
 
 Start with [the first application](getting-started.md#current-source-your-first-native-application)
