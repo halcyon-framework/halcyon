@@ -786,6 +786,10 @@ impl EventRouter {
     /// This entry dispatches in the current phase. In debug builds, reaching
     /// widget dispatch outside `Routing` panics. The wrapper supplies no text
     /// engine, so a callback calling `EventContext::text_engine()` panics.
+    ///
+    /// A `Down` that reaches geometry-dependent absolute drag registration
+    /// panics if the session lacks the original physical press. See
+    /// [`Self::route_input_event`] for the shared registration checks.
     #[deprecated(since = "0.1.3", note = "Use route_input_event with FusedInputEvent instead")]
     pub fn route_pointer_event(&mut self, tree: &mut WidgetTree, event: PointerEvent, domain_state: &mut InteractionDomainState) {
         self.validate_capture_target(tree, PointerId::MOUSE, domain_state);
@@ -2644,21 +2648,7 @@ impl EventRouter {
         }
     }
 
-    /// SPEC-HAL-128 Stage 3 Fix: Resolve all pending gesture commit requests for a pointer.
-    /// SPEC-HAL-128 Stage 7: Now uses PointerType for deterministic arbitration.
-    /// SPEC-HAL-128 Stage 8: Calls on_gesture_commit/on_gesture_cancel callbacks.
-    ///
-    /// Called once per pointer after event dispatch to enforce priority-based arbitration.
-    /// INV-S7-P4: Primary gesture for pointer type wins, then secondary by stable order.
-    ///
-    /// INV-GA3: At most one gesture may commit per PointerId.
-    /// INV-GA4: Priority-based resolution independent of dispatch order.
-    /// INV-GA5: Commit only happens when explicitly requested.
-    /// INV-GA6: On commit, pointer is captured for the winning widget.
-    /// INV-GA7: Losers are structurally removed from the registry.
-    /// INV-GS8: Winner receives on_gesture_commit callback.
-    /// INV-GS9: Losers receive on_gesture_cancel callback.
-    /// INV-S7-P7: No semantic fallbacks - if no legal commit, session resolves to none.
+    // Resolve the pointer's queued commit requests as one batch.
     fn resolve_gesture_commits_for_pointer(&mut self, tree: &mut WidgetTree, pointer_id: PointerId, domain_state: &mut InteractionDomainState) {
         self.resolve_gesture_requests(tree, pointer_id, domain_state, None);
     }
@@ -2671,25 +2661,25 @@ impl EventRouter {
         touch_scroll: Option<TouchScrollRequest>,
     ) {
         self.retire_invalid_absolute_geometry(tree, domain_state);
-        // If no active session, nothing to resolve
+
         if domain_state.gesture_registry.session_id(pointer_id).is_none() {
             return;
         }
 
-        // SPEC-HAL-128 Stage 7: Get pointer type for priority resolution
         let pointer_type = match domain_state.gesture_registry.session_pointer_type(pointer_id) {
             Some(pt) => pt,
             None => return, // No session, nothing to resolve
         };
 
-        // If already committed, drain pending requests and return
+        // Discard later requests once the session has a winner.
         if domain_state.gesture_registry.is_committed(pointer_id) {
             let _ = domain_state.gesture_registry.take_commit_requests(pointer_id);
             return;
         }
 
-        // Take all pending commit requests
         let mut pending = domain_state.gesture_registry.take_commit_requests(pointer_id);
+
+        // Retire an unready native contender before it enters priority selection.
         if pointer_id == PointerId::MOUSE && let Some(owner) = domain_state.native_geometry.as_mut() {
             if let Some(id) = owner.tentative_id()
                 && pending.contains(&id) && !owner.ready_for_commit()
@@ -2701,13 +2691,13 @@ impl EventRouter {
                 }
             }
         }
+
         if pending.is_empty() {
             return;
         }
 
-        // INV-GA4 / INV-S7-P4: Use GestureArbiter::resolve_priority with pointer_type
-        // for single-authority priority resolution.
-        // Scope the borrow of gesture_registry to extract winner + loser info before mutation.
+        // Rank pending candidates by pointer type and snapshot notification
+        // data before commitment can prune the registry.
         let (winner_info, losers_info): (
             Option<(crate::core::event::GestureCandidateId, crate::utils::id::TreeWidgetId, crate::core::event::GestureKind, PointerMotionPolicy)>,
             Vec<(crate::utils::id::TreeWidgetId, crate::core::event::GestureKind)>,
@@ -2717,7 +2707,6 @@ impl EventRouter {
                 .filter_map(|id| domain_state.gesture_registry.get_candidate(pointer_id, *id))
                 .collect();
 
-            // SPEC-HAL-128 Stage 7: Pass pointer_type for deterministic arbitration
             let winner = if let Some(scroll) = &touch_scroll {
                 // HAL-396 §3: content scroll is a fallback for this Touch
                 // profile. The arbiter retains the order among other kinds.
@@ -2739,7 +2728,7 @@ impl EventRouter {
 
             let winner_info = winner.map(|c| (c.candidate_id, c.widget_id, c.kind, c.motion_policy));
 
-            // SPEC-HAL-128 Stage 8: Collect losers for on_gesture_cancel callbacks
+            // Eligible losers can include registrations that never requested a commit.
             let losers: Vec<_> = domain_state
                 .gesture_registry
                 .candidates(pointer_id)
@@ -2764,18 +2753,22 @@ impl EventRouter {
             .physical_press(pointer_id)
             .filter(|press| press.pointer_type == PointerType::Touch)
             .map(|press| press.touch_identity());
+
+        // Qualify the absolute owner and any touch-scroll transfer before publishing a winner.
         let mut transfer = None;
         let mut scroll_mount = None;
         if motion_policy == PointerMotionPolicy::Absolute {
             if !Self::gesture_owner_available(tree, winner_widget) {
                 return;
             }
+
             if let Some(scroll) = &touch_scroll {
                 scroll_mount = tree.concrete_mount(winner_widget);
                 if scroll_mount.is_none() || touch_press != Some(scroll.source.press) || !Self::domain_accepts_touch_scroll(tree, domain_state) {
                     return;
                 }
             }
+
             if let Some(owner) = domain_state.pointer_capture_manager.current_capture(pointer_id)
                 && owner != winner_widget
             {
@@ -2785,6 +2778,7 @@ impl EventRouter {
                 let Some(mount) = tree.concrete_mount(owner) else {
                     return;
                 };
+
                 if !domain_state.pointer_capture_manager.owns_touch_press(scroll.source.press, &mount)
                     || !Self::available_gesture_owner(tree, owner).is_some_and(|node| {
                         node.widget.accepts_touch_pointer_input()
@@ -2793,18 +2787,16 @@ impl EventRouter {
                 {
                     return;
                 }
+
                 transfer = Some(mount);
             }
         }
 
-        // Absolute admission and capture refusal are settled before this
-        // publication. No widget callback can interleave with the capture write.
+        // Record the registry winner before attempting capture or relative lease admission.
         match self.gesture_arbiter.try_commit(&mut domain_state.gesture_registry, pointer_id, winner_id) {
             Ok(_result) => {
-                // INV-GA7: Structurally remove losers from registry
                 domain_state.gesture_registry.retain_only_winner(pointer_id, winner_id);
 
-                // INV-GA6: Capture pointer for the winning widget
                 let capture_result = if let (Some(scroll), Some(mount)) = (&touch_scroll, scroll_mount) {
                     domain_state
                         .pointer_capture_manager
@@ -2816,10 +2808,11 @@ impl EventRouter {
                 } else {
                     domain_state.pointer_capture_manager.request_capture(pointer_id, winner_widget)
                 };
+
                 if let Err(ref e) = capture_result {
                     tracing::error!("SPEC-HAL-128 Stage 3: Failed to capture pointer after commit: {:?}", e);
                 } else {
-                    // Keep legacy pointer_capture in sync for compatibility
+                    // Mirror successful mouse capture for the legacy slot.
                     let captured_button = if matches!(motion_policy, PointerMotionPolicy::RelativeLocked { .. }) {
                         domain_state
                             .gesture_registry
@@ -2843,15 +2836,18 @@ impl EventRouter {
                     return;
                 }
 
+                // Relative admission uses the committed winner and its actual hard capture.
                 if let PointerMotionPolicy::RelativeLocked { restore } = motion_policy {
                     let admission = (|| {
                         if capture_result.is_err() {
                             return Err(RelativePointerAdmissionError::HardCaptureNotOwned);
                         }
+
                         let facts = self.relative_window_facts.get().ok_or(RelativePointerAdmissionError::CapabilityUnsupported)?;
                         if self.current_phase.get() != Some(InputPipelinePhase::Routing) {
                             return Err(RelativePointerAdmissionError::CapabilityUnsupported);
                         }
+
                         let (button, anchor) = domain_state
                             .gesture_registry
                             .session_down_facts(pointer_id)
@@ -2860,6 +2856,7 @@ impl EventRouter {
                             .gesture_registry
                             .get_candidate(pointer_id, winner_id)
                             .ok_or(RelativePointerAdmissionError::StaleBinding)?;
+
                         let hard_capture = domain_state
                             .pointer_capture_manager
                             .current_capture_with_mode(pointer_id)
@@ -2875,6 +2872,7 @@ impl EventRouter {
                             .relative_pointer_authority
                             .as_mut()
                             .ok_or(RelativePointerAdmissionError::CapabilityUnsupported)?;
+
                         authority.admit(RelativePointerAdmissionFacts {
                             window_id: facts.window_id,
                             interaction_domain_id: facts.interaction_domain_id,
@@ -2892,21 +2890,24 @@ impl EventRouter {
                             hard_capture,
                         })
                     })();
+
                     if let Err(error) = admission {
+                        // Notify live losers before denial tears down the attempt.
+                        // The return skips the attempted winner's commit callback.
                         self.notify_gesture_losers(tree, &losers_info, domain_state, touch_press);
                         self.deny_relative_candidate(tree, pointer_id, winner_widget, winner_kind, error, domain_state);
                         return;
                     }
                 }
 
+                // The former touch owner observes cancellation after capture transfer.
                 if let Some(former) = transfer {
                     self.notify_pointer_capture_cancel(tree, former.owner(), pointer_id, CancellationReason::SystemCancel, domain_state, touch_press);
                 }
 
-                // SPEC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for losers
                 self.notify_gesture_losers(tree, &losers_info, domain_state, touch_press);
 
-                // SPEC-HAL-128 Stage 8 INV-GS8: Call on_gesture_commit for winner
+                // Resolve the winner afresh after the cancellation callbacks.
                 let tree_ptr = tree as *mut WidgetTree;
                 let clipboard_ptr = self.clipboard_ptr();
                 let combo_popup_hit = tree.combo_popup_input_geometry(winner_widget);
@@ -2952,16 +2953,8 @@ impl EventRouter {
         }
     }
 
-    /// SPEC-HAL-128 Stage 8: Register gesture candidates based on widget declarations.
-    ///
-    /// Called on PointerDown after session is created. For each widget in the event path:
-    /// 1. Query widget's gesture_surface() (INV-GS1: static declaration)
-    /// 2. Filter by PointerType legality (Stage 7 INV-PT2)
-    /// 3. Register legal candidates in the registry
-    ///
-    /// INV-GS2: Widgets declare, system decides
-    /// INV-GS3: Registration is the only widget action (via declaration)
-    /// INV-GS4: No PointerType branching in widgets
+    // Enroll declarations from the original press path. Geometry-only
+    // enrollment restricts admission to geometry-dependent declarations.
     fn register_candidates_from_declarations(
         &mut self,
         tree: &mut WidgetTree,
@@ -2975,6 +2968,8 @@ impl EventRouter {
             let Some(node) = Self::available_gesture_owner(tree, widget_id) else {
                 continue;
             };
+
+            // Native enrollment is reserved for the hit WindowRegion on the ordinary path.
             if let Some(region) = node.widget.as_any().downcast_ref::<crate::core::composition::WindowRegion>() {
                 if !geometry_only
                     && event_path.last() == Some(&widget_id)
@@ -2985,13 +2980,17 @@ impl EventRouter {
                 }
                 continue;
             }
+
             if domain_state.gesture_registry.session_pointer_type(pointer_id) == Some(PointerType::Touch) && !node.widget.accepts_touch_pointer_input() {
                 continue;
             }
+
             let dependency = node.widget.absolute_drag_geometry_dependency();
             if geometry_only && dependency.is_none() {
                 continue;
             }
+
+            // The touch-scroll profile enrolls its own Scroll candidate.
             let declarations: Vec<_> = node
                 .widget
                 .gesture_surface()
@@ -2999,6 +2998,7 @@ impl EventRouter {
                 .filter(|&&kind| kind != GestureKind::Scroll || !node.widget.accepts_touch_scroll_gesture())
                 .map(|kind| (*kind, node.widget.pointer_motion_policy(*kind)))
                 .collect();
+
             if let Some(dependency) = dependency {
                 assert!(
                     declarations == [(crate::core::event::GestureKind::Drag, PointerMotionPolicy::Absolute)],
@@ -3011,10 +3011,13 @@ impl EventRouter {
                 if press.button != PointerButton::Primary {
                     continue;
                 }
+
+                // Freeze the ancestor basis against the original press cutoff.
                 let watch = tree.freeze_absolute_drag_geometry(widget_id, dependency, &press.cutoff);
                 domain_state.gesture_registry.watch_absolute_geometry(pointer_id, watch);
                 tree.geometry_protected_owners.insert(widget_id);
             }
+
             for (kind, motion_policy) in declarations {
                 domain_state
                     .gesture_registry
@@ -5456,6 +5459,13 @@ impl EventRouter {
     /// watch and the payload is a pointer down, move or up, a touch down,
     /// move, up or cancel, or a drag start, update or end. In that case the
     /// guard requires the press provenance missing from a bare payload.
+    ///
+    /// Initial `Down` registration can also panic without an active watch.
+    /// A widget reached for geometry-dependent drag registration must declare
+    /// exactly one absolute `Drag` after filtering, and the session must retain
+    /// the original physical press. The press lookup precedes the button check.
+    /// For a primary press, the viewport and reflow root must resolve on the
+    /// widget's ancestor path, with the reflow root at or above the viewport.
     pub fn route_input_event(
         &mut self,
         tree: &mut WidgetTree,
@@ -5484,6 +5494,11 @@ impl EventRouter {
     /// domain and the envelope lacks press provenance for a pointer down,
     /// move or up, a touch down, move, up or cancel, or a drag start,
     /// update or end.
+    ///
+    /// A `Down` that reaches geometry-dependent absolute drag registration
+    /// can panic without an active watch if the session lacks the original
+    /// physical press. See [`Self::route_input_event`] for the shared
+    /// declaration, press, and geometry checks during registration.
     pub fn route_session_input_event(
         &mut self,
         tree: &mut WidgetTree,
