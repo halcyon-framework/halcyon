@@ -1035,15 +1035,13 @@ impl EventRouter {
         }
     }
 
-    /// Build path from root to target widget
+    // Follow parents and reverse into root-to-target order. A missing target
+    // leaves the path empty.
     fn build_event_path(&self, tree: &WidgetTree, target_id: TreeWidgetId) -> Vec<TreeWidgetId> {
         let mut path = Vec::new();
 
-        // Find the NodeId for this TreeWidgetId
         if let Some(target_node_id) = tree.find_node_by_widget_id(target_id) {
             let mut current = Some(target_node_id);
-
-            // Walk up to root, collecting widget IDs
             while let Some(node_id) = current {
                 if let Some(node) = tree.node(node_id) {
                     path.push(node.id);
@@ -1054,17 +1052,12 @@ impl EventRouter {
             }
         }
 
-        // Reverse to get root-to-target order
         path.reverse();
         path
     }
 
-    /// Dispatch pointer event through capture/target/bubble phases
-    /// SPEC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos computation
-    ///
-    /// INV-INPUT-PROJ-1: Input projection uses the same scroll offset as paint.
-    /// INV-INPUT-PROJ-2: Widgets inside scroll containers receive correct local coords.
-    /// INV-INPUT-PROJ-3: No double-application - scroll offset applied exactly once per widget.
+    // Recompute local_pos from global_pos for each receiver with a paint rect.
+    // Keep the supplied local position when the receiving geometry is missing.
     fn dispatch_pointer_event<'te>(
         &mut self,
         tree: &mut WidgetTree,
@@ -1079,23 +1072,21 @@ impl EventRouter {
             return;
         }
 
-        // Special handling for scroll events: bubble to first widget that wants_scroll()
+        // Select the first willing widget from target to root. Its one Target
+        // attempt ends the search even if the scroll is unhandled.
         if matches!(event.kind, PointerEventKind::Scroll { .. }) {
-            // Search from target (end) to root (start) for a widget that wants scroll
             for i in (0..event_path.len()).rev() {
                 let widget_id = event_path[i];
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                     let wants_scroll = if let Some(node) = tree.node(node_id) { node.widget.wants_scroll() } else { false };
 
                     if wants_scroll {
-                        // SPEC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
-                        // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
-                        // SPEC-HAL-141: Use getter for private geometry field
                         let mut local_event = event.clone();
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             let scroll_offset = tree.cumulative_scroll_offset(node_id);
                             local_event.local_pos = (event.global_pos.0 + scroll_offset.0 - abs_rect.x, event.global_pos.1 + scroll_offset.1 - abs_rect.y);
                         }
+
                         self.dispatch_to_widget_with_pointer_origin(
                             tree,
                             widget_id,
@@ -1110,35 +1101,23 @@ impl EventRouter {
                     }
                 }
             }
-            // No widget wants scroll, drop event
             return;
         }
 
         let target_idx = event_path.len() - 1;
 
-        // ===== CAPTURE PHASE =====
-        // Root → parent of target
-        //
-        // INV-42G-1 (Capture Path Correctness): For any pointer event dispatched
-        // to a descendant widget, EventPhase::Capture MUST invoke handle_event()
-        // on every ancestor from root → target.
-        //
-        // INV-42I-CAPTURE-COORDS-1 (Capture Phase Visual-Local): In capture phase,
-        // local_pos MUST be computed as visual-local (global - abs_rect.origin).
-        // Scroll offset is NOT applied because capture-phase widgets receive events
-        // in their own coordinate space, not scrolled content space.
+        // The Capture phase visits root through the target's parent. It is
+        // separate from persistent pointer capture. Subtract the receiver's
+        // paint origin from global_pos without applying ancestor scroll.
         for i in 0..target_idx {
             let widget_id = event_path[i];
-            // Stage 42I: Capture phase uses visual-local coords (NO scroll offset).
-            // Scroll offset is only for target/bubble into scrolled content.
-            // SPEC-HAL-141: Use getter for private geometry field
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                 if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
-                    // INV-42I-CAPTURE-COORDS-1: NO scroll offset for capture phase
                     local_event.local_pos = (event.global_pos.0 - abs_rect.x, event.global_pos.1 - abs_rect.y);
                 }
             }
+
             if self.dispatch_to_widget_with_pointer_origin(
                 tree,
                 widget_id,
@@ -1153,11 +1132,9 @@ impl EventRouter {
             }
         }
 
-        // ===== TARGET PHASE =====
+        // Target and Bubble add the receiver's cumulative ancestor scroll
+        // before subtracting its paint origin.
         let target_id = event_path[target_idx];
-        // SPEC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
-        // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
-        // SPEC-HAL-141: Use getter for private geometry field
         let mut local_event = event.clone();
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
             if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
@@ -1165,6 +1142,7 @@ impl EventRouter {
                 local_event.local_pos = (event.global_pos.0 + scroll_offset.0 - abs_rect.x, event.global_pos.1 + scroll_offset.1 - abs_rect.y);
             }
         }
+
         if self.dispatch_to_widget_with_pointer_origin(
             tree,
             target_id,
@@ -1178,14 +1156,11 @@ impl EventRouter {
             return; // Event consumed
         }
 
-        // ===== BUBBLE PHASE =====
-        // Parent of target → root
+        // After an unhandled target, Bubble walks back through ancestors
+        // until one handles the event.
         if target_idx > 0 {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
-                // SPEC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
-                // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
-                // SPEC-HAL-141: Use getter for private geometry field
                 let mut local_event = event.clone();
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                     if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
@@ -1193,6 +1168,7 @@ impl EventRouter {
                         local_event.local_pos = (event.global_pos.0 + scroll_offset.0 - abs_rect.x, event.global_pos.1 + scroll_offset.1 - abs_rect.y);
                     }
                 }
+
                 if self.dispatch_to_widget_with_pointer_origin(
                     tree,
                     widget_id,
@@ -1209,24 +1185,8 @@ impl EventRouter {
         }
     }
 
-    // =========================================================================
-    // SPEC-HAL-157: Capture-First Routing Authority
-    //
-    // INV-157-1: Capture phase executes before projected routing on PointerDown.
-    // INV-157-2: If capture consumes, projected routing MUST NOT run.
-    // INV-157-3: Capture is not re-run later in the same event.
-    // INV-157-4: Behavior is generic and widget-agnostic.
-    // INV-157-5: No silent fallbacks or partial routing.
-    //
-    // These helper functions split capture from target/bubble so that capture
-    // phase can run BEFORE projected routing on PointerDown.
-    // =========================================================================
-
-    /// Run capture phase only (root → parent of target).
-    /// Returns true if any widget consumed the event.
-    ///
-    /// SPEC-HAL-157: Called BEFORE projected routing so that ancestors can
-    /// claim interaction authority before virtualized item routing occurs.
+    // Let ancestor Capture consume Down before the caller considers projected
+    // dispatch.
     fn dispatch_capture_phase_only<'te>(
         &mut self,
         tree: &mut WidgetTree,
@@ -1242,18 +1202,15 @@ impl EventRouter {
 
         let target_idx = event_path.len() - 1;
 
-        // Capture phase: root → parent of target
-        // INV-42I-CAPTURE-COORDS-1: NO scroll offset for capture phase
-        // SPEC-HAL-141: Use getter for private geometry field
         for i in 0..target_idx {
             let widget_id = event_path[i];
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                 if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
-                    // Visual-local coords (no scroll offset) for capture phase
                     local_event.local_pos = (event.global_pos.0 - abs_rect.x, event.global_pos.1 - abs_rect.y);
                 }
             }
+
             if self.dispatch_to_widget_with_pointer_origin(
                 tree,
                 widget_id,
@@ -1271,11 +1228,8 @@ impl EventRouter {
         false
     }
 
-    /// Run target and bubble phases only (skipping capture).
-    /// Used after capture phase has already run separately.
-    ///
-    /// SPEC-HAL-157 (INV-157-3): Called AFTER projected routing when capture
-    /// did not consume. Capture phase already ran before projected routing.
+    // Resume the split path at Target and Bubble. Ancestor Capture belongs
+    // to the first pass.
     fn dispatch_target_and_bubble<'te>(
         &mut self,
         tree: &mut WidgetTree,
@@ -1290,7 +1244,7 @@ impl EventRouter {
             return;
         }
 
-        // Special handling for scroll events (unchanged from dispatch_pointer_event)
+        // Use the full path's one-attempt scroll rule here too.
         if matches!(event.kind, PointerEventKind::Scroll { .. }) {
             for i in (0..event_path.len()).rev() {
                 let widget_id = event_path[i];
@@ -1298,12 +1252,12 @@ impl EventRouter {
                     let wants_scroll = if let Some(node) = tree.node(node_id) { node.widget.wants_scroll() } else { false };
 
                     if wants_scroll {
-                        // SPEC-HAL-141: Use getter for private geometry field
                         let mut local_event = event.clone();
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             let scroll_offset = tree.cumulative_scroll_offset(node_id);
                             local_event.local_pos = (event.global_pos.0 + scroll_offset.0 - abs_rect.x, event.global_pos.1 + scroll_offset.1 - abs_rect.y);
                         }
+
                         self.dispatch_to_widget_with_pointer_origin(
                             tree,
                             widget_id,
@@ -1323,8 +1277,6 @@ impl EventRouter {
 
         let target_idx = event_path.len() - 1;
 
-        // ===== TARGET PHASE =====
-        // SPEC-HAL-141: Use getter for private geometry field
         let target_id = event_path[target_idx];
         let mut local_event = event.clone();
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
@@ -1333,6 +1285,7 @@ impl EventRouter {
                 local_event.local_pos = (event.global_pos.0 + scroll_offset.0 - abs_rect.x, event.global_pos.1 + scroll_offset.1 - abs_rect.y);
             }
         }
+
         if self.dispatch_to_widget_with_pointer_origin(
             tree,
             target_id,
@@ -1346,8 +1299,6 @@ impl EventRouter {
             return;
         }
 
-        // ===== BUBBLE PHASE =====
-        // SPEC-HAL-141: Use getter for private geometry field
         if target_idx > 0 {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
@@ -1358,6 +1309,7 @@ impl EventRouter {
                         local_event.local_pos = (event.global_pos.0 + scroll_offset.0 - abs_rect.x, event.global_pos.1 + scroll_offset.1 - abs_rect.y);
                     }
                 }
+
                 if self.dispatch_to_widget_with_pointer_origin(
                     tree,
                     widget_id,
@@ -1374,10 +1326,7 @@ impl EventRouter {
         }
     }
 
-    /// Dispatch event to a single widget
-    /// Returns true if event was handled (stops propagation)
-    ///
-    /// INV-079-NO-DISPATCH-OUTSIDE-ROUTING: Widget dispatch forbidden outside Routing phase.
+    // Default the origin to Regular. The origin-aware helper forwards an explicit origin.
     fn dispatch_to_widget<'te>(
         &mut self,
         tree: &mut WidgetTree,
@@ -2370,7 +2319,7 @@ impl EventRouter {
         None
     }
 
-    /// Route event directly to a specific widget (for captured pointer or focused keys)
+    // Offer the supplied event directly at Target with its existing coordinates.
     fn route_to_widget<'te>(
         &mut self,
         tree: &mut WidgetTree,
