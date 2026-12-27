@@ -68,9 +68,16 @@ enum CtrlDoubleTapState {
 /// correct internal entry point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
+    /// Upward focus movement.
     Up,
+
+    /// Downward focus movement.
     Down,
+
+    /// Leftward focus movement.
     Left,
+
+    /// Rightward focus movement.
     Right,
 }
 
@@ -168,16 +175,6 @@ enum RelativePointerExit {
     Cancelled(RelativePointerCancellationReason),
 }
 
-/// Event router - coordinates event dispatch through the widget tree
-/// SPEC-HAL-033 Phase 2: Click tracking removed - handled by InputFusion
-/// SPEC-HAL-128 Stage 3: Added GestureArbiter for commit arbitration
-///
-/// SPEC-HAL-151: EventRouter is now STATELESS with respect to interaction state.
-/// All interaction state (focus, capture, gestures, hover, scroll-capture) is
-/// owned by InteractionDomainState and passed explicitly to routing methods.
-///
-/// INV-151-DOMAIN-ISOLATION: Interaction state MUST NOT leak between domains.
-/// INV-151-SINGLE-DOMAIN-PER-EVENT: Each event routes to exactly one domain.
 #[derive(Clone, Copy)]
 enum CompositeLifecycle {
     Focus,
@@ -196,6 +193,11 @@ enum WidgetInput {
     HostChoice(crate::model::selection_resolver::OptionId),
 }
 
+/// Routes input through a widget tree using the supplied window's interaction domain.
+///
+/// The window's `InteractionDomainState` holds focus, capture, gesture sessions,
+/// and hover. The router coordinates delivery and uses gesture arbitration to
+/// resolve competing gesture candidates. `InputFusion` supplies click counts.
 pub struct EventRouter {
     composite_transaction_active:    bool,
     #[cfg(any(target_arch = "wasm32", test))]
@@ -258,6 +260,10 @@ pub struct EventRouter {
 }
 
 impl EventRouter {
+    /// Creates a router with no active routing phase.
+    ///
+    /// Frame time starts at zero, with default modifiers and no saved projected
+    /// hit or pending reveal. Initialization attempts to open a platform clipboard.
     pub fn new() -> Self {
         Self {
             composite_transaction_active:                                             false,
@@ -3475,28 +3481,6 @@ impl EventRouter {
     // SPEC-HAL-131E: Projected Input Dispatch
     // ========================================================================
 
-    /// SPEC-HAL-131E: Dispatch a projected action based on a hit result.
-    ///
-    /// This is the single entry point for routing actions that target logical
-    /// items in virtualizing containers. It handles both realized and unrealized
-    /// items correctly.
-    ///
-    /// Routing rules:
-    /// - If `realized_widget_id` exists → route to that widget directly
-    /// - If unrealized → route to container via `handle_projected_action`
-    ///
-    /// Invariants:
-    /// - INV-NO-IMPLICIT-REALIZE-1: No realization during dispatch
-    /// - INV-STATE-IDENTITY-1: Identity-based routing only
-    ///
-    /// # Arguments
-    /// * `tree` - The widget tree
-    /// * `hit` - The projected hit result from input projection
-    /// * `action` - The action to perform
-    ///
-    /// # Returns
-    /// `true` if the action was handled, `false` otherwise.
-
     /// SPEC-HAL-131E: Helper for projected focus navigation.
     ///
     /// Creates a new hit with updated logical_index/logical_item_id and dispatches
@@ -3522,6 +3506,23 @@ impl EventRouter {
         }
     }
 
+    /// Dispatches an action from a current projected hit.
+    ///
+    /// Supply a current hit for the tree and interaction domain. Selection and
+    /// focus go to the container by logical item identity, including for realized
+    /// items. Only activation can go directly to a participating realized widget
+    /// that accepts keyboard activation. The container path requires
+    /// `logical_item_id` and works without realizing the item.
+    ///
+    /// Returns `true` when a realized widget's activation callback runs or the
+    /// container handles the action, and `false` when routing refuses the action
+    /// or it goes unhandled. A mouse capture request can still be denied.
+    ///
+    /// # Panics
+    ///
+    /// A handled Shift selection with neither Ctrl nor Cmd requests mouse
+    /// capture and requires the `Routing` phase. In debug builds, reaching
+    /// that capture request outside `Routing` panics.
     pub fn dispatch_projected_input(
         &mut self,
         tree: &mut WidgetTree,
@@ -5267,6 +5268,14 @@ impl EventRouter {
         self.route_input_event_impl(tree, event, root, text_engine, animation, domain_state, _binding_registry, None, None, None);
     }
 
+    /// Prepares and routes a `SessionQualifiedInput`.
+    ///
+    /// Pass the whole envelope with the appropriate tree, input root, and window
+    /// domain to preserve the original press provenance and touch facts when
+    /// present. Cloning the fused payload alone omits those facts.
+    ///
+    /// Preparation can discard a replayed delivery or a press from another tree,
+    /// window, or domain before dispatch.
     pub fn route_session_input_event(
         &mut self,
         tree: &mut WidgetTree,
