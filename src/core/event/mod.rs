@@ -2615,9 +2615,7 @@ impl GestureCandidate {
     }
 }
 
-/// SPEC-HAL-128 Stage 2.1: Internal session state for gesture tracking.
-/// SPEC-HAL-128 Stage 3: Extended with committed field for arbitration.
-/// SPEC-HAL-128 Stage 7: Extended with pointer_type for semantic binding.
+// Keeps the candidates and their arbitration state together for one pointer session.
 struct GestureSession {
     press:               Option<Rc<PhysicalGesturePress>>,
     geometry_watches:    HashMap<TreeWidgetId, crate::core::widget_tree::AbsoluteDragGeometryWatch>,
@@ -2626,24 +2624,27 @@ struct GestureSession {
     touch_drag:          Option<(GestureCandidateId, WidgetMountToken, GestureAxis)>,
     id:                  GestureSessionId,
     down_facts:          Option<(PointerButton, Point)>,
-    /// SPEC-HAL-128 Stage 7: The pointer type for this session (INV-S7-P6 isolation).
+    // Candidate legality uses the pointer type recorded at session start.
     pointer_type:        PointerType,
     next_local:          u32,
     candidates:          Vec<GestureCandidate>,
-    /// SPEC-HAL-128 Stage 3: The committed gesture (if any).
-    /// INV-GA3: At most one gesture may commit per session.
+    // Records the winner before the router settles capture and notifications.
     committed:           Option<GestureCandidateId>,
-    /// SPEC-HAL-128 Stage 3 Fix: Frame-scoped commit queue.
-    /// Commit requests are collected during dispatch and resolved once per pointer.
+    // Dispatch collects requests here for the router to resolve together.
     pending_commits:     Vec<GestureCandidateId>,
 }
 
-/// SPEC-HAL-128 Stage 2.1: Registry for gesture candidates with session-scoped IDs.
+/// Stores gesture sessions, candidates and commit requests for an interaction domain.
 ///
-/// Provides per-pointer storage of registered candidates with session management.
-/// A session begins on pointer-down and ends on pointer-up or cancel.
+/// Each pointer can have a session with no candidates. Candidate IDs belong
+/// to the session that issued them.
 ///
-/// INV-GA1: Registration on pointer-down, no capture occurs.
+/// Widget authors declare supported gestures with
+/// [`Widget::gesture_surface`](crate::core::widget::Widget::gesture_surface)
+/// and signal readiness to commit with
+/// [`EventContext::request_gesture_commit`](crate::core::widget::EventContext::request_gesture_commit).
+/// The router coordinates registration and arbitration and owns capture and
+/// widget notifications.
 pub struct GestureRegistry {
     lifetime:         Rc<()>,
     latest_installed: u64,
@@ -2671,6 +2672,7 @@ impl GestureRegistry {
         self.reserve_physical_press_with_native(domain, window, pointer, pointer_type, button, position, cutoff, None)
     }
 
+    // Input normalization can reserve the session ID before routing installs it.
     pub(crate) fn reserve_physical_press_with_native(
         &mut self,
         domain: InteractionDomainId,
@@ -2715,7 +2717,9 @@ impl GestureRegistry {
         if !self.can_install_press(&press) {
             return false;
         }
+
         assert!(!self.sessions.contains_key(&press.pointer), "INV-ABSOLUTE-PRESS-INSTALL: cancel current session before install");
+
         self.latest_installed = press.session.0;
         press.state.set(PhysicalPressState::Routed);
         self.sessions.insert(
@@ -2796,6 +2800,7 @@ impl GestureRegistry {
             .collect()
     }
 
+    /// Creates an empty registry with its own session ID allocator.
     pub fn new() -> Self {
         Self {
             lifetime:         Rc::new(()),
@@ -2805,22 +2810,34 @@ impl GestureRegistry {
         }
     }
 
-    /// SPEC-HAL-128 Stage 2.1: Create/replace the active session for this pointer.
-    /// SPEC-HAL-128 Stage 7: Now requires pointer_type for semantic binding (INV-S7-P1).
+    /// Replaces the pointer's session with a fresh, empty one and returns its ID.
     ///
-    /// Must be called on PointerDown before any registrations.
+    /// Starts without down facts. A qualified physical press comes from the
+    /// input path. The router owns capture cleanup and widget notifications.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the registry's session ID counter is exhausted.
     pub fn begin_session(&mut self, pointer_id: PointerId, pointer_type: PointerType) -> GestureSessionId {
         self.begin_session_with_down_facts(pointer_id, pointer_type, None)
     }
 
+    /// Replaces the pointer's session with a fresh, empty one and returns its ID.
+    ///
+    /// The optional button and position are stored as facts. A qualified
+    /// physical press is established separately by the input path. The router
+    /// owns capture cleanup and widget notifications.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the registry's session ID counter is exhausted.
     pub fn begin_session_with_down_facts(
         &mut self,
         pointer_id: PointerId,
         pointer_type: PointerType,
         down_facts: Option<(PointerButton, Point)>,
     ) -> GestureSessionId {
-        // If a session already exists (e.g., lost PointerUp or rapid clicks), clear it first.
-        // This is more robust than asserting - real-world scenarios can have orphaned sessions.
+        // Complete any attached press before replacing its session.
         if self.sessions.contains_key(&pointer_id) {
             self.clear_candidates(pointer_id);
         }
@@ -2838,11 +2855,11 @@ impl GestureRegistry {
                 touch_drag: None,
                 id: sid,
                 down_facts,
-                pointer_type, // SPEC-HAL-128 Stage 7: Store pointer type for legality checks
+                pointer_type,
                 next_local: 0,
                 candidates: Vec::new(),
-                committed: None,             // SPEC-HAL-128 Stage 3: No committed gesture initially
-                pending_commits: Vec::new(), // SPEC-HAL-128 Stage 3 Fix: Empty commit queue
+                committed: None,
+                pending_commits: Vec::new(),
             },
         );
 
@@ -2851,17 +2868,20 @@ impl GestureRegistry {
         sid
     }
 
+    /// Returns the session's stored starting button and position, if available.
     pub fn session_down_facts(&self, pointer_id: PointerId) -> Option<(PointerButton, Point)> {
         self.sessions.get(&pointer_id)?.down_facts
     }
 
-    /// Clear all candidates for a pointer (ends the session).
+    /// Completes any attached physical press, then removes the pointer's session.
     ///
-    /// Called on pointer-up or cancel.
+    /// This drops its candidates, commit marker and pending requests. The router
+    /// owns widget notifications and capture cleanup.
     pub fn clear_candidates(&mut self, pointer_id: PointerId) {
         if let Some(press) = self.sessions.get(&pointer_id).and_then(|session| session.press.as_ref()) {
             press.state.set(PhysicalPressState::Completed);
         }
+
         if let Some(session) = self.sessions.remove(&pointer_id) {
             tracing::debug!(
                 "SPEC-HAL-128 Stage 2.1: Cleared session {:?} with {} candidates for pointer {:?}",
@@ -2872,37 +2892,50 @@ impl GestureRegistry {
         }
     }
 
-    /// Check if any candidates are registered for a pointer.
+    /// Returns whether the pointer's session contains any registered candidates.
     pub fn has_candidates(&self, pointer_id: PointerId) -> bool {
         self.sessions.get(&pointer_id).map(|s| !s.candidates.is_empty()).unwrap_or(false)
     }
 
-    /// Get all candidates for a pointer.
+    /// Borrows the pointer's current candidates in registration order.
+    /// An absent or empty session gives an empty slice.
     pub fn candidates(&self, pointer_id: PointerId) -> &[GestureCandidate] {
         self.sessions.get(&pointer_id).map(|s| s.candidates.as_slice()).unwrap_or(&[])
     }
 
-    /// SPEC-HAL-128 Stage 2.1: Get the session ID for a pointer.
+    /// Returns the pointer's installed session ID, if present.
     pub fn session_id(&self, pointer_id: PointerId) -> Option<GestureSessionId> {
         self.sessions.get(&pointer_id).map(|s| s.id)
     }
 
-    /// SPEC-HAL-128 Stage 2.1: Register a candidate request, generating the ID.
-    /// SPEC-HAL-128 Stage 7 INV-PT3: Reject on Registration.
+    /// Registers a candidate with [`PointerMotionPolicy::Absolute`].
     ///
-    /// INV-GA1: Registration is non-exclusive; multiple widgets may register.
-    /// INV-GA2: No capture or side-effects occur from registration.
-    /// INV-PT2: Legality is static (PointerType, GestureKind).
-    /// INV-PT3: Illegal gestures rejected at registration. No panics. No side effects.
-    /// INV-PT4: Arbiter sees only legal candidates.
+    /// Returns `true` after appending a candidate with a session-local ID.
+    /// An illegal kind for this pointer type logs a warning and returns
+    /// `false`. Uses the same checks as
+    /// [`Self::register_candidate_request_with_motion_policy`].
     ///
-    /// Panics if called without an active session (enforces INV-GA1 structurally).
-    /// Returns false and does NOT register if gesture is illegal for the pointer type.
+    /// # Panics
+    ///
+    /// Panics if the pointer has no active session. With overflow checks enabled,
+    /// this also panics when the session's `u32` candidate counter overflows.
     pub fn register_candidate_request(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId, kind: GestureKind, axis: Option<GestureAxis>) -> bool {
         self.register_candidate_request_with_motion_policy(pointer_id, widget_id, kind, axis, PointerMotionPolicy::Absolute)
     }
 
-    /// Register a candidate with its static motion policy.
+    /// Registers a candidate with the supplied axis and motion policy.
+    ///
+    /// A kind that is illegal for the session's pointer type logs a warning
+    /// and returns `false` before allocating an ID. Success appends a
+    /// candidate with a session-local ID and returns `true`.
+    ///
+    /// The axis and motion policy are stored as declared. Motion admission,
+    /// commit and capture are separate routing steps.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pointer has no active session. With overflow checks enabled,
+    /// this also panics when the session's `u32` candidate counter overflows.
     pub fn register_candidate_request_with_motion_policy(
         &mut self,
         pointer_id: PointerId,
@@ -2916,8 +2949,7 @@ impl GestureRegistry {
             .get_mut(&pointer_id)
             .expect("GestureRegistry: register_candidate_request without active session");
 
-        // SPEC-HAL-128 Stage 7 INV-PT3: Reject on Registration
-        // Illegal gestures rejected silently. No panics. Session remains valid.
+        // Check the kind before using a session-local candidate ID.
         if !session.pointer_type.is_gesture_legal(kind) {
             tracing::warn!(
                 "SPEC-HAL-128 Stage 7 INV-PT3: REJECTED illegal gesture {:?} for pointer type {:?} (widget {:?})",
@@ -2973,7 +3005,7 @@ impl GestureRegistry {
             .is_none_or(|(_, mount)| mount.is_live())
     }
 
-    /// Retire only the invalidated tentative native-region contender.
+    // A native-region contender that already committed keeps its registration.
     pub(crate) fn retire_native_candidate(&mut self, pointer: PointerId, candidate: GestureCandidateId) {
         if let Some(session) = self.sessions.get_mut(&pointer) {
             if session.committed == Some(candidate) {
@@ -2984,21 +3016,20 @@ impl GestureRegistry {
         }
     }
 
-    /// SPEC-HAL-128 Stage 7: Get the pointer type for an active session.
-    ///
-    /// Returns None if no session exists for this pointer.
+    /// Returns the pointer type of the installed session, if present.
     pub fn session_pointer_type(&self, pointer_id: PointerId) -> Option<PointerType> {
         self.sessions.get(&pointer_id).map(|s| s.pointer_type)
     }
 
-    // ========================================================================
-    // SPEC-HAL-128 Stage 3 Fix: Frame-scoped commit queue methods
-    // ========================================================================
-
-    /// SPEC-HAL-128 Stage 3 Fix: Queue a commit request for later resolution.
+    /// Appends a candidate ID to the pointer's pending commit requests.
     ///
-    /// Commit requests are collected during event dispatch and resolved once
-    /// per pointer after all widgets have processed the event.
+    /// Accepts any ID, including repeats. The router qualifies and ranks
+    /// requests when it processes the queue.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pointer has no active session and debug assertions
+    /// are enabled. Otherwise a request for a missing session is ignored.
     pub fn push_commit_request(&mut self, pointer_id: PointerId, candidate_id: GestureCandidateId) {
         let session = self.sessions.get_mut(&pointer_id);
         debug_assert!(session.is_some(), "push_commit_request: no active session for pointer");
@@ -3007,9 +3038,8 @@ impl GestureRegistry {
         }
     }
 
-    /// SPEC-HAL-128 Stage 3 Fix: Take and clear all pending commit requests.
-    ///
-    /// Called once per pointer after event dispatch to resolve commits.
+    /// Drains the pointer's pending commit requests in the order they were
+    /// queued. Returns an empty vector for an absent session.
     pub fn take_commit_requests(&mut self, pointer_id: PointerId) -> Vec<GestureCandidateId> {
         self.sessions
             .get_mut(&pointer_id)
@@ -3017,10 +3047,15 @@ impl GestureRegistry {
             .unwrap_or_default()
     }
 
-    /// SPEC-HAL-128 Stage 3 Fix: Retain only the winning candidate.
+    /// Prunes the pointer's candidates and associated state to the supplied winner.
     ///
-    /// INV-GA7: Losers are structurally removed from the registry.
-    /// After this call, candidates(pointer_id) returns exactly one candidate.
+    /// The router uses this after a commit. The commit marker and pending
+    /// requests stay intact. An absent session is ignored.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a session exists and the supplied winner is missing from
+    /// its candidates. Pruning can precede this panic.
     pub fn retain_only_winner(&mut self, pointer_id: PointerId, winner: GestureCandidateId) {
         if let Some(session) = self.sessions.get_mut(&pointer_id) {
             debug_assert!(session.candidates.iter().any(|c| c.candidate_id == winner), "retain_only_winner: winner not found in candidates");
@@ -3037,107 +3072,74 @@ impl GestureRegistry {
 }
 
 impl Default for GestureRegistry {
+    /// Returns an empty registry.
     fn default() -> Self {
         Self::new()
     }
 }
 
-// ============================================================================
-// SPEC-HAL-128 Stage 4: Cancellation Reasons
-// ============================================================================
-
-/// SPEC-HAL-128 Stage 4: Reason for gesture/capture cancellation.
+/// Describes why the input owner is cancelling a pointer session or capture.
 ///
-/// Used by `cancel_pointer_session` to track why a session was cancelled.
-/// INV-PC4, INV-PC5, INV-PC7, INV-GA-CANCEL apply.
+/// The router decides when to cancel and which live widgets to notify.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancellationReason {
-    /// User pressed Escape key (INV-PC4)
+    /// Escape handling requested cancellation.
     Escape,
-    /// Overlay took over input (INV-PC7 - SPEC-HAL-127)
+    /// An overlay took over the affected input.
     OverlayTakeover,
-    /// Widget was destroyed while holding capture/gesture
+    /// The affected widget was removed or can no longer be resolved.
     WidgetDestroyed,
-    /// System-initiated cancel (e.g., window lost focus)
+    /// The input system ended the interaction, for example on window focus loss.
     SystemCancel,
 }
 
-// ============================================================================
-// SPEC-HAL-128 Stage 3: Gesture Arbitration & Commit
-// ============================================================================
-
-/// SPEC-HAL-128 Stage 3: Error returned when gesture commit fails.
+/// Why [`GestureArbiter::try_commit`] refused to record a winner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GestureCommitError {
-    /// INV-GA3: Another gesture already committed for this pointer.
-    AlreadyCommitted { winner: GestureCandidateId },
-    /// Candidate not found in registry (stale or invalid ID).
+    /// The session already has a winner, including a request for that same ID.
+    AlreadyCommitted {
+        /// The candidate ID recorded as the session's winner.
+        winner: GestureCandidateId,
+    },
+    /// The supplied candidate ID is absent from the pointer's session.
     CandidateNotFound,
-    /// No active session for this pointer.
+    /// The pointer has no active session.
     NoActiveSession,
 }
 
-/// SPEC-HAL-128 Stage 3: Result of a successful gesture commit.
+/// Registry outcome of a successful [`GestureArbiter::try_commit`].
+///
+/// The router handles capture, widget notifications and pruning separately.
 #[derive(Debug, Clone)]
 pub struct GestureCommitResult {
-    /// The winning candidate that committed.
+    /// The candidate ID recorded as the winner.
     pub winner:        GestureCandidateId,
-    /// Widget that owns the winning gesture.
+    /// The widget ID stored on that candidate.
     pub winner_widget: TreeWidgetId,
-    /// Candidates that were cancelled as a result of this commit.
+    /// Other registered candidate IDs in registration order, including
+    /// candidates that did not request a commit.
     pub cancelled:     Vec<GestureCandidateId>,
 }
 
-/// SPEC-HAL-128 Stage 3: Gesture Arbiter
-/// SPEC-HAL-128 Stage 7: Updated with pointer-type-aware arbitration.
+/// Stateless helper for ranking candidates and recording a registry winner.
 ///
-/// Provides deterministic gesture arbitration with the following invariants:
-///
-/// INV-GA3 — Single Winner Rule
-///   For a given PointerId, at most one gesture may commit.
-///
-/// INV-GA4 — Deterministic Priority Resolution (Stage 7 update)
-///   SPEC-HAL-128 Stage 7 INV-S7-P4: If multiple candidates request commit, order is:
-///   1. PointerType (implicit - all candidates in session share same type)
-///   2. Primary Gesture (the primary gesture for this PointerType wins)
-///   3. Axis Compatibility (not yet implemented)
-///   4. Movement Distance / Threshold (not yet implemented)
-///   5. Time (only if strictly needed) (not yet implemented)
-///
-/// INV-GA5 — Explicit Commit Only
-///   A gesture commits only if candidate explicitly requests commit.
-///   Implicit commit is FORBIDDEN.
-///
-/// INV-GA6 — Commit Causes Capture
-///   On commit, pointer is captured exactly once by the committing widget.
-///
-/// INV-GA7 — Losers Are Cancelled
-///   On commit, all non-winning candidates are cancelled and can never revive.
-///
-/// INV-S7-P7 — No Semantic Fallbacks
-///   If a gesture cannot be legally committed, the session resolves to no commit.
-///   Auto-downgrade, guessing intent, and "best effort" commits are FORBIDDEN.
+/// [`Self::resolve_priority`] chooses from a supplied slice.
+/// [`Self::try_commit`] records a supplied candidate ID. The router collects and
+/// qualifies requests for the domain and applies the resulting input effects.
 pub struct GestureArbiter;
 
 impl GestureArbiter {
-    /// SPEC-HAL-128 Stage 3: Create a new arbiter (stateless).
+    /// Creates a stateless arbiter.
     pub fn new() -> Self {
         Self
     }
 
-    /// SPEC-HAL-128 Stage 7 INV-S7-P4: Get priority for a gesture kind relative to pointer type.
-    ///
-    /// Lower number = higher priority.
-    /// Primary gesture for the pointer type gets priority 0.
-    /// Secondary gestures get priority 1+.
-    ///
-    /// INV-S7-P3: Only one primary gesture may commit per session.
+    // The pointer type's primary kind outranks the stable order below.
     fn kind_priority_for_pointer(pointer_type: PointerType, kind: GestureKind) -> u8 {
-        // Primary gesture always wins (priority 0)
         if pointer_type.is_primary_gesture(kind) {
             return 0;
         }
-        // Secondary gestures: assign stable priority based on kind
+
         match kind {
             GestureKind::Resize => 1,
             GestureKind::Drag => 2,
@@ -3150,32 +3152,30 @@ impl GestureArbiter {
         }
     }
 
-    /// SPEC-HAL-128 Stage 3: Attempt to commit a gesture.
+    /// Records `candidate_id` as the winner for the pointer's session.
     ///
-    /// INV-GA5: Commit only happens when explicitly requested.
-    /// INV-GA3: If another gesture already committed, returns error.
-    /// INV-GA4: If multiple requests in same frame, highest priority wins.
-    /// INV-GA7: Losing candidates are cancelled.
+    /// Checks the supplied ID against the registry. Ranking and queue
+    /// processing are separate steps. The result lists other registered
+    /// candidates, including those with no pending request. The router owns
+    /// any subsequent capture, notifications and pruning.
     ///
-    /// On success, returns GestureCommitResult with winner and cancelled candidates.
-    /// Caller (EventRouter) is responsible for:
-    /// - INV-GA6: Capturing pointer for the winning widget
-    /// - Removing cancelled candidates from registry
+    /// # Errors
+    ///
+    /// A recorded winner yields [`GestureCommitError::AlreadyCommitted`]
+    /// first, even for the same candidate ID. Otherwise the session and
+    /// candidate must exist, with [`GestureCommitError::NoActiveSession`]
+    /// and [`GestureCommitError::CandidateNotFound`] for the respective refusals.
     pub fn try_commit(
         &self,
         registry: &mut GestureRegistry,
         pointer_id: PointerId,
         candidate_id: GestureCandidateId,
     ) -> Result<GestureCommitResult, GestureCommitError> {
-        // INV-GA3: Check if already committed
         if let Some(winner) = registry.committed_gesture(pointer_id) {
             return Err(GestureCommitError::AlreadyCommitted { winner });
         }
 
-        // Check session exists
         let session = registry.sessions.get(&pointer_id).ok_or(GestureCommitError::NoActiveSession)?;
-
-        // Find the requesting candidate
         let requesting_candidate = session
             .candidates
             .iter()
@@ -3185,7 +3185,6 @@ impl GestureArbiter {
         let winner_widget = requesting_candidate.widget_id;
         let winner_kind = requesting_candidate.kind;
 
-        // Collect all other candidates to cancel (INV-GA7)
         let cancelled: Vec<GestureCandidateId> = session
             .candidates
             .iter()
@@ -3201,7 +3200,6 @@ impl GestureArbiter {
             cancelled.len()
         );
 
-        // Mark as committed in registry
         registry.mark_committed(pointer_id, candidate_id);
 
         Ok(GestureCommitResult {
@@ -3211,48 +3209,48 @@ impl GestureArbiter {
         })
     }
 
-    /// SPEC-HAL-128 Stage 7 INV-S7-P4: Resolve multiple simultaneous commit requests.
+    /// Returns the first highest-priority candidate in the supplied slice.
     ///
-    /// Given a list of candidates requesting commit and the pointer type, returns
-    /// the highest priority one using deterministic arbitration order:
-    /// 1. Primary gesture for pointer type wins
-    /// 2. Then secondary gestures by stable kind order
+    /// The pointer type's primary kind ranks first. The remaining order skips
+    /// that kind and follows `Resize`, `Drag`, `Scroll`, `Select`, `Pinch`,
+    /// `Swipe`, `Draw`, then `Custom`. Equal ranks use slice order.
     ///
-    /// INV-S7-P4: Same input → same committed gesture, ALWAYS.
+    /// The comparison uses only pointer type and gesture kind. Legality,
+    /// movement thresholds, axis compatibility and `priority_hint` are outside
+    /// the ranking. The router handles fallback to touch content scrolling.
     ///
-    /// Returns None if the list is empty.
+    /// Returns `None` for an empty slice.
     pub fn resolve_priority<'a>(&self, candidates: &'a [&GestureCandidate], pointer_type: PointerType) -> Option<&'a GestureCandidate> {
         candidates.iter().copied().min_by_key(|c| Self::kind_priority_for_pointer(pointer_type, c.kind))
     }
 }
 
 impl Default for GestureArbiter {
+    /// Returns a stateless arbiter.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl GestureRegistry {
-    /// SPEC-HAL-128 Stage 3: Check if a gesture has committed for this pointer.
+    /// Returns the session's recorded winner ID, if set.
     pub fn committed_gesture(&self, pointer_id: PointerId) -> Option<GestureCandidateId> {
         self.sessions.get(&pointer_id).and_then(|s| s.committed)
     }
 
-    /// Return the committed winner with its immutable declaration metadata.
+    /// Finds the recorded winner among the pointer's current candidates.
+    /// Returns `None` if either the marker or its candidate is absent.
     pub fn committed_candidate(&self, pointer_id: PointerId) -> Option<&GestureCandidate> {
         let candidate_id = self.committed_gesture(pointer_id)?;
         self.get_candidate(pointer_id, candidate_id)
     }
 
-    /// SPEC-HAL-128 Stage 3: Check if pointer has an active committed gesture.
+    /// Returns whether the pointer's session has a recorded winner.
     pub fn is_committed(&self, pointer_id: PointerId) -> bool {
         self.sessions.get(&pointer_id).map(|s| s.committed.is_some()).unwrap_or(false)
     }
 
-    /// SPEC-HAL-128 Stage 3: Mark a candidate as committed.
-    ///
-    /// Called by GestureArbiter after successful commit.
-    /// INV-GA3: Only one gesture may commit per session.
+    // The arbiter checks the session and candidate before setting the winner.
     fn mark_committed(&mut self, pointer_id: PointerId, candidate_id: GestureCandidateId) {
         if let Some(session) = self.sessions.get_mut(&pointer_id) {
             debug_assert!(session.committed.is_none(), "GestureRegistry: mark_committed called but session already has committed gesture");
@@ -3260,31 +3258,26 @@ impl GestureRegistry {
         }
     }
 
-    /// SPEC-HAL-128 Stage 3: Get a candidate by ID.
+    /// Looks up a registered candidate by ID within this pointer's session.
     pub fn get_candidate(&self, pointer_id: PointerId, candidate_id: GestureCandidateId) -> Option<&GestureCandidate> {
         self.sessions
             .get(&pointer_id)
             .and_then(|s| s.candidates.iter().find(|c| c.candidate_id == candidate_id))
     }
 
-    /// SPEC-HAL-128 Stage 3: Get candidate by widget ID (for commit request lookup).
+    /// Returns the first registered candidate for the widget in this pointer's session.
     pub fn get_candidate_for_widget(&self, pointer_id: PointerId, widget_id: TreeWidgetId) -> Option<&GestureCandidate> {
         self.sessions
             .get(&pointer_id)
             .and_then(|s| s.candidates.iter().find(|c| c.widget_id == widget_id))
     }
 
-    /// SPEC-HAL-128 Stage 4: Check if a session exists for this pointer.
-    ///
-    /// Used to verify INV-PC4 (Escape cancels everything) post-conditions.
+    /// Returns whether the pointer has a session, including one with no candidates.
     pub fn has_session(&self, pointer_id: PointerId) -> bool {
         self.sessions.contains_key(&pointer_id)
     }
 
-    // ========================================================================
-    // SPEC-HAL-128 Stage 5: Widget Lifecycle Safety
-    // ========================================================================
-
+    // End sessions watched for this widget once no other widget has a candidate.
     pub(crate) fn retire_dead_geometry_owner(&mut self, widget_id: TreeWidgetId) {
         let retired: Vec<_> = self
             .sessions
@@ -3299,13 +3292,12 @@ impl GestureRegistry {
         }
     }
 
-    /// SPEC-HAL-128 Stage 5 INV-WL1: Remove all candidates for a specific widget.
+    /// Removes the widget's candidates across the registry and clears their
+    /// matching commit marker and queued IDs. Sessions may remain even when
+    /// their last candidate is removed.
     ///
-    /// Called when a widget is destroyed while holding gesture candidates.
-    /// Returns true if any candidates were removed.
-    ///
-    /// ORDERING: We must clear committed and pending_commits BEFORE removing
-    /// candidates, because those lookups need the candidate list intact.
+    /// Also drops a pending touch tap or drag for the widget. Returns `true`
+    /// if at least one candidate or pending touch tap was removed.
     pub fn remove_candidates_for_widget(&mut self, widget_id: TreeWidgetId) -> bool {
         let mut any_removed = false;
         for session in self.sessions.values_mut() {
@@ -3316,7 +3308,8 @@ impl GestureRegistry {
             if session.touch_drag.as_ref().is_some_and(|(_, mount, _)| mount.owner() == widget_id) {
                 session.touch_drag = None;
             }
-            // Step 1: Collect candidate IDs for this widget BEFORE removal
+
+            // Use the candidate IDs to clear the winner and queue before pruning.
             let widget_candidate_ids: Vec<GestureCandidateId> =
                 session.candidates.iter().filter(|c| c.widget_id == widget_id).map(|c| c.candidate_id).collect();
 
@@ -3326,7 +3319,6 @@ impl GestureRegistry {
 
             any_removed = true;
 
-            // Step 2: Clear committed if it belonged to this widget
             if let Some(committed_id) = session.committed {
                 if widget_candidate_ids.contains(&committed_id) {
                     session.committed = None;
@@ -3334,7 +3326,6 @@ impl GestureRegistry {
                 }
             }
 
-            // Step 3: Clear pending commits for this widget
             let pending_before = session.pending_commits.len();
             session.pending_commits.retain(|id| !widget_candidate_ids.contains(id));
             if session.pending_commits.len() < pending_before {
@@ -3345,7 +3336,6 @@ impl GestureRegistry {
                 );
             }
 
-            // Step 4: NOW remove the candidates
             let before = session.candidates.len();
             session.candidates.retain(|c| c.widget_id != widget_id);
             session.touch_scroll_mounts.retain(|(_, mount)| mount.owner() != widget_id);
@@ -3354,16 +3344,13 @@ impl GestureRegistry {
         any_removed
     }
 
-    /// SPEC-HAL-128 Stage 5 INV-WL2: Check if any session has candidates for a widget.
-    ///
-    /// Used to verify no dangling widget IDs after destruction.
+    /// Returns whether any registered candidate in this registry belongs to the widget.
     pub fn has_candidate_for_widget(&self, widget_id: TreeWidgetId) -> bool {
         self.sessions.values().any(|s| s.candidates.iter().any(|c| c.widget_id == widget_id))
     }
 
-    /// SPEC-HAL-128 Stage 5: Get all pointers with sessions for a specific widget.
-    ///
-    /// Returns PointerIds that have gesture candidates or committed gestures for the widget.
+    /// Returns the pointers whose sessions contain a candidate for the widget.
+    /// The order is unspecified.
     pub fn pointers_for_widget(&self, widget_id: TreeWidgetId) -> Vec<PointerId> {
         self.sessions
             .iter()
@@ -3371,18 +3358,16 @@ impl GestureRegistry {
             .collect()
     }
 
-    /// SPEC-HAL-128 Stage 6: Get all currently active pointer IDs with sessions.
-    ///
-    /// Used by `cancel_all_pointer_sessions` and other multi-pointer operations
-    /// to iterate over all active pointers without hardcoding PointerId::MOUSE.
+    /// Returns the pointers with sessions, including sessions with no candidates.
+    /// The order is unspecified.
     pub fn active_pointers(&self) -> Vec<PointerId> {
         self.sessions.keys().copied().collect()
     }
 
-    /// SPEC-HAL-151: Clear all gesture sessions unconditionally.
+    /// Drops all sessions in this registry and keeps its session ID allocator.
     ///
-    /// Used for domain teardown on focus loss.
-    /// INV-151-FOCUS-TEARDOWN: All gesture sessions must be cleared when window loses focus.
+    /// This bulk operation skips the per-press completion step of
+    /// [`Self::clear_candidates`]. The router owns input teardown.
     pub fn clear_all(&mut self) {
         let count = self.sessions.len();
         self.sessions.clear();
