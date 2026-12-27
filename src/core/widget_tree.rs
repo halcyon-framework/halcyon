@@ -3417,9 +3417,12 @@ impl WidgetTree {
         None
     }
 
-    /// SPEC-HAL-190: Get mutable access to intent buffers.
+    // SPEC-HAL-190 (draft) §14.1 describes the storage used by routed emission.
+    /// Mutably borrows the tree's per-owner intent buffers.
     ///
-    /// Used during event handling to push intents.
+    /// Use [`EventContext::emit_intent`](crate::core::widget::EventContext::emit_intent)
+    /// for routed emission. It searches for a registered authority from the
+    /// current node through its parents. A `true` return confirms buffering only.
     pub fn intent_buffers_mut(&mut self) -> &mut IntentBuffers {
         &mut self.intent_buffers
     }
@@ -3561,9 +3564,12 @@ impl WidgetTree {
         !self.action_activations.is_empty() || !self.component_action_requests.is_empty()
     }
 
-    /// SPEC-HAL-190: Drain all intent buffers for deferred mutation phase.
+    // SPEC-HAL-190 (draft) §15.1 takes queued intents for deferred dispatch.
+    /// Takes the nonempty intent batches as `(owner_id, intents)` pairs.
     ///
-    /// Returns vec of (owner_id, intents) pairs. Clears all buffers.
+    /// Each batch keeps FIFO order. The owner entries remain in the map
+    /// with empty buffers, and order among owners is unspecified.
+    /// The caller handles root admission and owner invocation after draining.
     pub fn drain_intent_buffers(&mut self) -> Vec<(TreeWidgetId, Vec<Box<dyn crate::core::authority::Intent>>)> {
         self.intent_buffers.drain_all()
     }

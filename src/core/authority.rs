@@ -243,13 +243,12 @@ pub trait Intent: Any + Send {
 // Step 7: Intent Buffer (SPEC-HAL-190 Section 14.1)
 // ============================================================================
 
-/// Stores pending intents for one authority owner in insertion order.
+// SPEC-HAL-190 INV-INTENT-BUFFER-1 (draft) describes engine ownership of routed buffers.
+// SPEC-HAL-190 (draft) INV-INTENT-PROCESS-2 and INV-INTENT-PROCESS-1 concern the drain and call for an admitted batch.
+/// Stores pending intents for one authority owner in FIFO order.
 ///
-/// SPEC-HAL-190 Section 14.1 places ownership with the engine
-/// (INV-INTENT-BUFFER-1). The engine is responsible for draining the buffer
-/// before passing the owned intents to `process_intents` (INV-INTENT-PROCESS-2)
-/// and calling it exactly once per frame for a nonempty buffer
-/// (INV-INTENT-PROCESS-1).
+/// Routed emission appends to this buffer. An eligible owner may later receive
+/// its nonempty drained batch through [`AuthorityOwner::process_intents`].
 #[derive(Default)]
 pub struct IntentBuffer {
     intents: Vec<Box<dyn Intent>>,
@@ -333,17 +332,17 @@ impl IntentBuffers {
 // Step 9: AuthorityOwner Trait (SPEC-HAL-190 Section 14.4)
 // ============================================================================
 
-/// Trait for widgets that own and mutate authority state.
+// SPEC-HAL-190 (draft) INV-INTENT-PROCESS-2 and INV-INTENT-PROCESS-1 concern the drain and single call for an admitted batch.
+// SPEC-HAL-190 INV-INTENT-INDEPENDENCE (draft) calls for independent results because owner order is unspecified.
+/// Receives deferred intents for a widget that exposes its authority owner via
+/// [`as_authority_owner`](crate::core::widget::Widget::as_authority_owner).
 ///
-/// SPEC-HAL-190 Section 14.4: Authority owners process pending intents
-/// during the deferred mutation phase. The engine calls `process_intents`
-/// after event routing completes.
+/// After event routing and before layout, the engine calls [`Self::process_intents`]
+/// for an admitted owner's nonempty drained batch. Owner order is unspecified,
+/// so each batch's result must be independent of other owners' same-pass changes.
 ///
-/// # Invariants
-///
-/// - INV-INTENT-PROCESS-1: `process_intents` is called exactly once per frame if buffer is non-empty.
-/// - INV-INTENT-PROCESS-2: Buffer is cleared before the call; owner receives owned data.
-/// - INV-INTENT-INDEPENDENCE: Authorities processed in same phase must be semantically independent.
+/// The example uses an application-local `ListView` and assumes selection and
+/// resize operations supplied by that application.
 ///
 /// # Example
 ///
@@ -361,16 +360,12 @@ impl IntentBuffers {
 /// }
 /// ```
 pub trait AuthorityOwner {
-    /// Process pending intents.
+    /// Handles the owned `intents` batch for this authority owner.
     ///
-    /// Called by the engine during the deferred mutation phase.
-    /// The buffer is drained before this call; the owner receives owned intents.
-    ///
-    /// The owner should:
-    /// - Validate intents
-    /// - Order/merge/clamp/reject as needed
-    /// - Mutate authority state
-    /// - Call invalidation helpers if needed
+    /// The engine empties the owner's buffer before passing the intents in
+    /// insertion order. Validate requests against owner state and merge,
+    /// reorder, clamp or reject as appropriate. Apply accepted changes
+    /// through the owner's existing state and invalidation mechanisms.
     fn process_intents(&mut self, intents: Vec<Box<dyn Intent>>);
 }
 

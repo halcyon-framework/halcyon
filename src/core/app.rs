@@ -1580,54 +1580,29 @@ fn update_widget_recursive(
 // SPEC-HAL-190: Deferred Mutation Phase
 // ============================================================================
 
-/// SPEC-HAL-190 Section 15.1: Deferred Mutation Phase.
-///
-/// This phase runs after event routing and before layout. It processes
-/// all pending intents that were emitted during event handling.
-///
-/// # Invariants
-///
-/// - INV-INTENT-PROCESS-1: `process_intents` is called exactly once per frame if non-empty.
-/// - INV-INTENT-PROCESS-2: Buffer is cleared before the call; owner receives owned data.
-/// - INV-INTENT-BEST-EFFORT: If owner widget is removed before phase runs, intents are silently dropped.
-///
-/// # Phase Sequence
-///
-/// 1. EVENT ROUTING (input events delivered to widgets)
-/// 2. DEFERRED MUTATION ← this phase (intents processed by authority owners)
-/// 3. LAYOUT (geometry computed)
-/// 4. POST-LAYOUT SYNC (scroll anchors resolved)
-/// 5. PAINT (scene rendered)
+// SPEC-HAL-190 (draft) §15.1 describes this dispatch after event routing and before Layout.
 fn run_deferred_mutation_phase_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) {
-    // Drain all intent buffers. Each (owner_id, intents) pair represents
-    // a set of intents targeting a specific authority owner.
+    // SPEC-HAL-190 INV-INTENT-PROCESS-2 (draft) drains every nonempty batch before any owner call.
     let pending_intents = tree.drain_intent_buffers();
 
-    // Process each owner's intents
     for (owner_id, intents) in pending_intents {
-        // Look up the node by TreeWidgetId
+        // SPEC-HAL-190 INV-INTENT-BEST-EFFORT (draft) drops a batch when its owner cannot be resolved.
         if let Some(node_id) = tree.find_by_id(owner_id) {
-            // Closing retains widgets for ordered cleanup, not execution of
-            // queued ordinary mutations. Drain and discard ineligible work.
+            // SPEC-HAL-162 §17.1 retains Closing widgets for orderly cleanup.
+            // Drained batches outside the admitted roots are discarded without retry.
             if !tree.node_is_in_frame_roots(node_id, roots) {
                 continue;
             }
-            // Get mutable access to the widget
+
             if let Some(node) = tree.node_mut(node_id) {
-                // INV-AUTH-OWNER-MECHANICAL: Only call process_intents on AuthorityOwner.
-                // Widgets that don't implement AuthorityOwner return None from as_authority_owner().
-                // This mechanically enforces that only authority owners receive intents.
+                // SPEC-HAL-190 (draft) owner retrieval uses direct widget exposure here (local INV-AUTH-OWNER-MECHANICAL).
+                // Missing exposure for a buffered owner is a wiring mismatch. Its batch is discarded.
                 if let Some(owner) = node.widget.as_authority_owner() {
+                    // SPEC-HAL-190 INV-INTENT-PROCESS-1 (draft) calls the admitted owner once for its nonempty batch.
                     owner.process_intents(intents);
                 }
-                // If not an AuthorityOwner, intents are silently dropped.
-                // This is a programming error - emit_intent should only target authority owners.
             }
-            // If node_mut returns None, widget was removed between find_by_id and here.
-            // INV-INTENT-BEST-EFFORT: silently drop intents.
         }
-        // If find_by_id returns None, owner widget was removed.
-        // INV-INTENT-BEST-EFFORT: silently drop intents.
     }
 }
 
