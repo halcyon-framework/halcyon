@@ -984,19 +984,23 @@ impl WidgetTree {
         Ok(())
     }
 
-    /// Only registered cell Choice mounts have an ordinary dispatch readiness gate.
+    /// Checks ordinary input readiness for resident Choice and DateTime editors, including a Choice editor's text child.
     pub(crate) fn composite_choice_input_ready(&self, node: &WidgetNode) -> bool {
+        // A registered text child uses its parent's resident role for this gate.
         let host = if node.composite_editor_child {
             node.parent.and_then(|parent| self.node(parent))
         } else {
             Some(node)
         };
+
         let Some(host) = host.filter(|host| host.resident_cell_host != crate::core::widget_tree::ResidentCellHost::None) else {
             return true;
         };
+
         if let crate::core::widget_tree::ResidentCellHost::DateTime { ready } = host.resident_cell_host {
             return ready;
         }
+
         crate::widgets::composite_edit_host::bound_id(host.widget.as_ref()).is_some_and(|id| id.host == host.id && self.composite_editor_ready(id))
     }
 
@@ -1004,11 +1008,13 @@ impl WidgetTree {
         let Some(node) = self.node(node_id) else {
             return false;
         };
+
         if node.resident_cell_host != crate::core::widget_tree::ResidentCellHost::None {
             // A retained offscreen editor has no current cell placement. Its
             // interaction pin by itself confers no inline or overlay output.
             return self.composite_choice_input_ready(node) && self.get_rect(node_id).is_some_and(|rect| rect.width > 0.0 && rect.height > 0.0);
         }
+
         !node.composite_editor_child || self.composite_child_presentation_visible(node.id)
     }
 
@@ -1016,9 +1022,12 @@ impl WidgetTree {
         let Some(node) = self.find_by_id(child).and_then(|node| self.node(node)) else {
             return false;
         };
+
         if !node.composite_editor_child {
             return true;
         }
+
+        // The registered relation supplies readiness. The host supplies text visibility.
         let Some(relation) = self
             .composite_editors
             .as_ref()
@@ -1026,6 +1035,7 @@ impl WidgetTree {
         else {
             return false;
         };
+
         self.composite_editor_ready(&relation.id)
             && self
                 .find_by_id(relation.id.host)
@@ -1038,15 +1048,19 @@ impl WidgetTree {
         owner_node: crate::core::widget_tree::NodeId,
         manifest: crate::engines::cell_mechanics::CompositeChoiceManifest,
     ) {
+        // Attach the requested roles to the registered concrete owner mount.
         let Some(owner) = self.node(owner_node).map(|node| node.id) else {
             return;
         };
+
         let Some(mount) = self.concrete_mount(owner) else {
             return;
         };
+
         let Some(registry) = self.composite_editors.as_mut() else {
             return;
         };
+
         if registry.choice_owners.iter().any(|(id, token)| *id == owner && *token == mount) {
             registry.manifests.insert(owner, (mount, manifest));
         }
@@ -1065,6 +1079,8 @@ impl WidgetTree {
     pub(crate) fn clear_pending_composite_choice_manifest(&mut self, node: NodeId) {
         let Some(owner) = self.widget_id_for_node(node) else { return };
         let Some(mount) = self.concrete_mount(owner) else { return };
+
+        // A replacement mount cannot clear its predecessor's request.
         if let Some(registry) = self.composite_editors.as_mut() {
             if registry.manifests.get(&owner).is_some_and(|(queued, _)| *queued == mount) {
                 registry.manifests.remove(&owner);
@@ -1103,13 +1119,18 @@ impl WidgetTree {
                 ResidentCellTarget,
             },
         };
+
+        // Collect interaction facts only when the registry has owners to use them.
         let Some(registry) = self.composite_editors.as_ref() else {
             return;
         };
+
         if registry.choice_owners.is_empty() {
             return;
         }
+
         let owners = registry.choice_owners.clone();
+
         // Keyboard Capture belongs to the focused owner. Both it and plain
         // Focus protect the exact subtree, together with current pointer Capture.
         let interaction_owners: Vec<_> = domain
@@ -1119,26 +1140,36 @@ impl WidgetTree {
             .filter_map(|pointer| domain.pointer_capture_manager.current_capture(pointer))
             .chain(domain.focus_manager.focused())
             .collect();
+
         for (owner, mount) in owners {
+            // Qualify the saved mount and its membership in this traversal's root.
             if self.concrete_mount(owner).as_ref() != Some(&mount) {
                 continue;
             }
+
             let Some(owner_node) = self.find_by_id(owner) else {
                 continue;
             };
+
             if root.is_some_and(|root| !self.is_descendant_or_same(owner_node, root)) {
                 continue;
             }
+
+            // A qualified current scroll window can guide resident preparation
+            // using the existing Layout basis. Layout still assigns placement.
             let basis = self
                 .node_mut(owner_node)
                 .and_then(|node| node.widget.composite_choice_owner_mut())
                 .and_then(|mut source| source.owner_mut().composite_choice_window_basis());
             let window = basis.as_ref().and_then(|basis| self.current_composite_choice_window(owner_node, basis));
+
             if window.zip(basis.as_ref()).is_some_and(|(window, basis)| window.visual_y != basis.visual_y)
                 && self.node(owner_node).is_some_and(|node| !node.dirty_layout)
             {
                 self.mark_layout_dirty(owner_node);
             }
+
+            // Consume the recorded request once, accepting only this mount's manifest.
             let manifest = self
                 .composite_editors
                 .as_mut()
@@ -1146,6 +1177,9 @@ impl WidgetTree {
                 .manifests
                 .remove(&owner)
                 .and_then(|(token, manifest)| (token == mount).then_some(manifest));
+
+            // Take membership and interaction pin facts from the same live resident
+            // targets. The pins preserve residency independently of placement.
             let targets = self
                 .node_mut(owner_node)
                 .and_then(|node| node.widget.composite_choice_owner_mut())
@@ -1156,9 +1190,11 @@ impl WidgetTree {
                 .filter_map(|(role, target)| {
                     let host = self.find_by_id(target.owner())?;
                     let node = self.node(host)?;
+
                     if node.parent != Some(owner_node) || node.resident_cell_host == ResidentCellHost::None || !target.valid(self) {
                         return None;
                     }
+
                     let pinned = interaction_owners.iter().any(|owner| self.is_descendant_of_node(*owner, host))
                         || match &target {
                             ResidentCellTarget::Choice(id) => self.composite_choice_has_active_editor(id, node),
@@ -1168,9 +1204,11 @@ impl WidgetTree {
                                 .downcast_ref::<crate::widgets::DateTimePicker>()
                                 .is_some_and(|picker| picker.window_popup_open()),
                         };
+
                     Some((role, CompositeChoiceMountFacts { target, pinned }))
                 })
                 .collect();
+
             let work = self
                 .node_mut(owner_node)
                 .unwrap()
@@ -1178,20 +1216,26 @@ impl WidgetTree {
                 .composite_choice_owner_mut()
                 .map(|mut source| source.owner_mut().collect_current_window_composite_choices(window, manifest, &mounts))
                 .unwrap_or_default();
+
             // The source Widget/provider borrow has ended. Each work item is an
             // owned value and each structural/data operation requalifies owner.
             for work in work {
                 if self.concrete_mount(owner).as_ref() != Some(&mount) {
                     break;
                 }
+
                 let settlement = match work {
                     Work::Mount { role, key, widget, family } => {
                         let node = self.add_child(owner_node, widget, Some(key), 0);
                         let host = self.node(node).unwrap().id;
+
+                        // Choice may retain a valid relation after cell qualification
+                        // fails. DateTime requires a qualified picker mount.
                         let qualification = self.qualify_cell_editor(owner_node, node, role.row_id, role.column_id);
                         if let Err(refusal) = qualification {
                             tracing::warn!(?refusal, ?role, "HAL391 cell choice remains standalone");
                         }
+
                         let target = match family {
                             ResidentCellFamily::Choice => self.composite_editor_id(host).map(ResidentCellTarget::Choice),
                             ResidentCellFamily::DateTime
@@ -1201,12 +1245,14 @@ impl WidgetTree {
                             }
                             ResidentCellFamily::DateTime => Err(CompositeEditOutcome::Unavailable),
                         };
+
                         match target {
                             Ok(target) => {
                                 self.node_mut(node).unwrap().resident_cell_host = match family {
                                     ResidentCellFamily::Choice => ResidentCellHost::Choice,
                                     ResidentCellFamily::DateTime => ResidentCellHost::DateTime { ready: true },
                                 };
+
                                 Settlement::Mounted {
                                     role,
                                     node,
@@ -1221,11 +1267,14 @@ impl WidgetTree {
                         }
                     }
                     Work::Sync { role, target, spec, factory } => {
+                        // Collection established a candidate. The factory needs
+                        // the same live target and parent at the point of mutation.
                         let valid = target.valid(self)
                             && self
                                 .find_by_id(target.owner())
                                 .and_then(|node| self.node(node))
                                 .is_some_and(|node| node.parent == Some(owner_node));
+
                         if !valid {
                             Settlement::Rejected {
                                 role,
@@ -1242,12 +1291,17 @@ impl WidgetTree {
                                         frame_time_ms,
                                     };
                                     let reply = factory.sync_combo_box_editor(&mut cx, id, spec);
+
+                                    // Choice readiness follows the factory reply even
+                                    // when presentation qualification leaves it standalone.
                                     if let Some(node) = cx.tree.find_by_id(id.host) {
                                         if let Err(refusal) = cx.tree.qualify_cell_editor(owner_node, node, role.row_id, role.column_id) {
                                             tracing::warn!(?refusal, ?role, "HAL391 cell choice remains standalone");
                                         }
                                     }
+
                                     let _ = cx.tree.set_composite_editor_ready(id, reply.applied());
+
                                     Settlement::Synced { role, outcome: reply.outcome }
                                 }
                                 (ResidentCellTarget::DateTime(_), ResidentCellSpec::DateTime(spec)) => {
@@ -1256,12 +1310,16 @@ impl WidgetTree {
                                     let reply = qualified
                                         .then(|| factory.sync_date_time_editor(self.node_mut(node).unwrap().widget.as_mut(), &spec))
                                         .flatten();
+
+                                    // A declined qualification or unsupported factory
+                                    // leaves the mount unavailable. Keep factory errors distinct.
                                     match reply {
                                         Some(Ok(changed)) => {
                                             self.set_resident_date_ready(&target, true, router, domain, text_engine);
                                             if changed {
                                                 self.mark_paint_dirty(node);
                                             }
+
                                             Settlement::Synced {
                                                 role,
                                                 outcome: if changed { CompositeEditOutcome::Applied } else { CompositeEditOutcome::Unchanged },
@@ -1269,6 +1327,7 @@ impl WidgetTree {
                                         }
                                         other => {
                                             self.set_resident_date_ready(&target, false, router, domain, text_engine);
+
                                             Settlement::NonReady {
                                                 role,
                                                 reason: if other.is_some() {
@@ -1293,6 +1352,7 @@ impl WidgetTree {
                         owner: target_owner,
                         target,
                     } => {
+                        // The saved node slot needs the same live target and parent before removal.
                         if target.valid(self) && self.node(node).is_some_and(|node| node.id == target_owner && node.parent == Some(owner_node)) {
                             self.remove_node(node);
                             Settlement::Removed { role }
@@ -1312,12 +1372,17 @@ impl WidgetTree {
                                 ResidentCellTarget::DateTime(_) => self.set_resident_date_ready(&target, false, router, domain, text_engine),
                             }
                         }
+
                         Settlement::NonReady { role, reason }
                     }
                 };
+
+                // Effects may retire the source owner. Deliver the settlement
+                // only to the same concrete mount under a fresh borrow.
                 if self.concrete_mount(owner).as_ref() != Some(&mount) {
                     break;
                 }
+
                 if let Some(mut source) = self.node_mut(owner_node).and_then(|node| node.widget.composite_choice_owner_mut()) {
                     source.owner_mut().settle_composite_choice_work(settlement);
                 }
@@ -1334,16 +1399,23 @@ impl WidgetTree {
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) {
         use crate::core::widget_tree::ResidentCellHost;
+
+        // Only a current DateTime mount with changed readiness can proceed.
         if !target.valid(self) {
             return;
         }
+
         let Some(node) = self.find_by_id(target.owner()) else {
             return;
         };
+
         let current = self.node(node).unwrap().resident_cell_host;
         if !matches!(current, ResidentCellHost::DateTime { .. }) || current == (ResidentCellHost::DateTime { ready }) {
             return;
         }
+
+        // Release this owner's Capture before publishing non-readiness. Snapshot
+        // its pointer sessions before requesting keyboard release.
         if !ready {
             let pointers: Vec<_> = domain
                 .pointer_capture_manager
@@ -1351,29 +1423,38 @@ impl WidgetTree {
                 .into_iter()
                 .filter(|pointer| domain.pointer_capture_manager.current_capture(*pointer) == Some(target.owner()))
                 .collect();
+
             if domain.focus_manager.focused() == Some(target.owner()) && domain.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
                 router.handle_engine_action(self, crate::runtime::actions::ActionId::RELEASE_CAPTURE, None, domain, text_engine, None);
             }
+
+            // Keyboard release and earlier cancellations can change pointer ownership.
             for pointer in pointers {
                 if domain.pointer_capture_manager.current_capture(pointer) == Some(target.owner()) {
                     router.cancel_pointer_session(pointer, crate::core::event::CancellationReason::SystemCancel, domain);
                 }
             }
+
+            // Capture callbacks can retire the mount before readiness is published.
             if !target.valid(self) {
                 return;
             }
         }
+
         let widget = self.node_mut(node).unwrap();
         widget.resident_cell_host = ResidentCellHost::DateTime { ready };
+
         if !ready && let Some(picker) = widget.widget.as_any_mut().downcast_mut::<crate::widgets::DateTimePicker>() {
             picker.retire_cell_popup_input();
         }
+
         self.mark_layout_dirty(node);
         self.mark_paint_dirty(node);
     }
 
     fn composite_choice_has_active_editor(&self, target: &CompositeEditorId, node: &WidgetNode) -> bool {
         use crate::widgets::{combo_box::ComboBox, composite_edit_host};
+
         self.composite_editors.as_ref().is_some_and(|registry| {
             registry.relations.iter().any(|relation| {
                 relation.id == *target
