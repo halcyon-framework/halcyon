@@ -184,12 +184,13 @@ the two original numbers in your copy if you want to follow the rest of
 the guide one click at a time.
 
 Keep `src/main.rs` in your project.
-For the repository examples, return to the checkout root with `cd ..`. Continue with
-[ordered commands and editor input](local-commands.md), then
-[validate a title](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field).
-When you reach the [three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps),
-add `src/bin/review.rs` in `halcyon-counter`. Both binaries use the same
-manifest. Run `cargo test --locked --bin review` from that project.
+Next, add the [three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps)
+as `src/bin/review.rs` in `halcyon-counter`. It uses the same View API
+for a caption and two buttons. Both binaries use the same manifest.
+Run `cargo test --locked --bin review` from that project.
+For the repository examples, return to the checkout root with `cd ..`.
+Follow [ordered commands and editor input](local-commands.md) when you need
+the explicit workflow, then [validate a title](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field).
 For a window with several panels, try
 [a resizable workspace](application-structure.md#build-a-resizable-workspace).
 The [examples index](examples-index.md#current-source-views-and-checked-commands)
@@ -205,6 +206,23 @@ defines the retained Screen default. The [routed owner tests](../../src/tests/ap
 exercise the example's actual click and overflow paths. The
 [local-command guide](local-commands.md#trace-a-failed-projection) follows
 a refused write through recovery.
+
+On 2026-12-28, the `0.298.0-beta` source at
+`4d81d69586ac587a6b1146673e68d9837a30dc71` passed the following separate
+public Cargo consumer checks with default features on macOS arm64
+(`aarch64-apple-darwin`). Each project used its own workspace and lockfile.
+
+| Consumer | Compile check | State tests |
+| --- | --- | --- |
+| Unmodified counter copied from `examples/hello_world.rs` | Passed | 2 passed |
+| [Three-block review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps), with the optional fourth test block | Passed | 2 passed |
+| Counter with increment 2 and expected two-increment caption `Clicks: 4` | Passed | 2 passed |
+
+The counter test builds emitted unused-function warnings for the copied
+`screen` and `screen_with_refresh` helpers. These checks cover public API
+compilation and the state assertions. The native window exercise remains
+manual. The routed and Inspector evidence for this revision retains its
+separate scope.
 
 The independent readout and required editor were qualified at
 `0.295.0-beta` at `b89282527d6e1fb2b08db102faef20e94c794725`.

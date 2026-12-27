@@ -68,10 +68,7 @@ user want to see right now? A command-line client can use the first
 answer without knowing a review window exists.
 
 ~~~rust
-use halcyon::{
-    core::composition::{build, flex, widget},
-    prelude::*,
-};
+use halcyon::prelude::*;
 
 struct Stock {
     requested: u32,
@@ -131,85 +128,44 @@ Neither type uses a widget or an event context.
 
 ### Connect the buttons and the page
 
-Append the second block. `ReviewScreen` owns the snapshot, the current step and
-the receiver for this instance. The widget tree owns all four controls.
-`page` holds the identity of the installed label. The title and buttons
-never need to be looked up again, so their handles are unnecessary.
+Append the second block. `Review` groups one stock snapshot and the current
+page. `View<Review>` connects the caption source and two handlers to that
+state. The WidgetTree owns the installed controls. Flex arranges them in
+a column.
 
 ~~~rust
-struct ReviewScreen {
-    stock:    Stock,
-    step:     Step,
-    commands: LocalCommands<Move>,
-    page:     Option<WidgetHandle<Label>>,
+struct Review {
+    stock: Stock,
+    step:  Step,
 }
 
-impl Screen for ReviewScreen {
-    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
-        let moves = cx.bind_local_commands(&mut self.commands).expect("review owner");
-        let page = Label::new(self.step.caption(&self.stock));
-
-        self.page = Some(
-            cx.mount(flex(
-                Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0),
-                build(|scope| {
-                    scope.mount(widget(Label::new("Shipment review")))?;
-                    let handle = scope.mount(widget(page).capture())?;
-                    scope.mount(widget(Button::with_text("Back").on_click(moves.callback(Move::Back))))?;
-                    scope.mount(widget(Button::with_text("Next").on_click(moves.callback(Move::Next))))?;
-
-                    Ok(handle)
-                }),
-            ))
-            .expect("review controls"),
-        );
-    }
-
-    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-        let Some(page) = &self.page else { return };
-        let stock = &self.stock;
-
-        let result = self.commands.settle_with(cx, &mut self.step, Step::navigate, |step, cx| {
-            LocalCommandProjection::checked(
-                cx,
-                |tree| tree.set_label_text(page, step.caption(stock)),
-                |error| eprintln!("Cannot update the review: {error}"),
-            )
-        });
-
-        match result {
-            Ok(done) => {
-                if done.report.has_failures() {
-                    eprintln!("Review input failed: {:?}", done.report);
-                }
-                if done.state == LocalCommandSettlementState::Retired {
-                    self.page = None;
-                }
-            }
-            Err(LocalCommandSettleError::Suspended) => {}
-            Err(error) => eprintln!("Cannot process review input: {error}"),
-        }
-    }
+fn review_view(stock: Stock) -> View<Review> {
+    View::required(
+        Review { stock, step: Step::default() },
+        |view| {
+            view.layout(Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0));
+            view.text("Shipment review");
+            view.label(|review| review.step.caption(&review.stock));
+            view.button("Back").on_click(|review| review.step.navigate(Move::Back));
+            view.button("Next").on_click(|review| review.step.navigate(Move::Next));
+        },
+    )
 }
 ~~~
 
-Read the two callbacks in the order you encounter them at runtime.
+`View::required` implements the ordinary `Screen` contract here. It reads
+the label source for the initial caption, **1 of 3 - Requested: 12**.
+Next changes `review.step`, then the source reads the new step and stock.
+Back follows the same path. The title, label and buttons stay mounted.
 
-- **`mount`** installs one column. The inner builder returns the captured
-  handle after adding the buttons. Each button's weak emitter submits
-  a different `Move` to the same receiver. If fixed construction fails,
-  this small program stops at the corresponding `expect`.
-- **`flush_pending_actions`** runs after input routing. `Step::navigate`
-  changes only the step. The checked write uses the current step and stock
-  to update the same label. If the write is refused, the new step is already
-  chosen. A later projection retry can show that page without another Next.
-
-This fixed, read-only review logs integration errors to the terminal.
-A suspended receiver waits. A retired receiver drops its page identity.
-Pending work and a refused projection stay with the receiver for the
-next eligible opportunity. See [what each outcome means](local-commands.md#read-the-result-at-three-levels).
-The first traversal mounts the review. The default retains those controls
-on later traversals, so changing a step updates the same page Label.
+The source runs initially and when the view needs to show current state.
+The caller declares it once. Required policy is selected because the next
+navigation action needs a page that matches the displayed step. If a display
+update fails, recovery reads the chosen step again without navigating again.
+The normal View diagnostic reports the failure. Use `on_error` for a custom
+observer and [local commands](local-commands.md#failure-retry-and-bounded-work)
+for the explicit workflows and recovery details. The shortage calculation
+and the meaning of Back and Next remain application rules.
 
 ### Run the review
 
@@ -217,12 +173,8 @@ Append the third block to `src/bin/review.rs`.
 
 ~~~rust
 fn main() {
-    let review = ReviewScreen {
-        stock:    Stock { requested: 12, available: 9 },
-        step:     Step::default(),
-        commands: LocalCommands::default(),
-        page:     None,
-    };
+    let review = review_view(Stock { requested: 12, available: 9 });
+
     App::new(AppConfig::new("Shipping").with_size(440.0, 320.0)).run(review);
 }
 
@@ -261,22 +213,33 @@ need its own path for receiving data and updating the current page.
 
 | What the user does | What needs to change | Example to follow |
 | --- | --- | --- |
-| Moves to the next fact | A property on the same label | `ReviewScreen` above |
+| Moves to the next fact | `Review.step` and the derived caption on the same label | `View<Review>` above |
 | Resizes the list beside an inspector | Layout of the two installed panes | [Split panes](#build-a-resizable-workspace) |
 | Changes from a text editor to a different form | One child of a stable container, after draining the old form | [Document workspace](document-workspace.md#process-the-old-editor-before-switching) |
 | Leaves the whole task and can navigate back | The active screen entry with its enter and leave callbacks | [`AppRoot::push_screen` and `pop_screen`](../../src/core/app/app_root.rs#L110-L196) |
 | Keeps a second view open beside the first | A separate native window with its own screen and lifetime | [Analysis views](background-jobs.md#observe-two-kinds-of-result) |
 
-A view can be as small as the composition and label write in this example.
-Extract a function when a group of controls has a useful name. Give it a
-struct when you need to keep its handles together. Give it a separate
-screen entry when it needs that lifecycle. None of these decisions
-requires a particular directory structure.
+A view can be as small as the declaration in this example. Extract a
+function when a group of controls has a useful name. Group related state
+in a struct such as `Review`. For several parts within a custom Screen,
+see [two mounted Views](../../examples/independent_views.rs). Give a part
+a separate screen entry when it needs that lifecycle. These choices do
+not require a particular directory structure.
 
 ### Scope of the review example
 
-The three blocks above built and the state test passed in a separate native
-project using the `0.296.0-beta` source checkout with default features.
+On 2026-12-28, the three blocks above formed a complete review program
+against `0.298.0-beta` source revision
+`4d81d69586ac587a6b1146673e68d9837a30dc71`. A separate public Cargo project
+checked both the copied counter and review with default features on
+macOS arm64 (`aarch64-apple-darwin`). With the optional fourth block
+appended, both review tests passed. The counter's two tests and the
+increment-by-two exercise also passed. See the [counter qualification](getting-started.md#source-contract-and-qualification-scope)
+for the results and copied test-helper warnings. These checks cover
+compilation and application state. The desktop walkthrough remains manual.
+
+The earlier explicit review built and its state test passed in a separate
+native project using the `0.296.0-beta` source checkout with default features.
 The earlier `0.294.0-beta` consumer passed the state test and the optional
 two-page test on macOS arm64.
 
@@ -294,8 +257,8 @@ contracts are **binding** and **implemented** in the cited scope.
 
 | Operation | Contract | Source |
 | --- | --- | --- |
-| Mount, settle and retain controls | [HAL-410 sections 2–4](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md), [HAL-408](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md) | [`Screen`](../../src/core/app/screen.rs#L26) |
-| Bind and process commands | [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`bind_local_commands`](../../src/core/app/local_commands.rs#L758), [`settle_with`](../../src/model/local_commands.rs#L922) |
+| Mount and retain controls | [HAL-410 sections 2–4](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md), [HAL-408](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md) | [`Screen`](../../src/core/app/screen.rs#L26) |
+| Declare required output and local handlers | [HAL-427](../specs/SPEC-HAL-427-Declarative-View-Composition-and-State-Projection.md), [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`View::required`](../../src/core/composition/view.rs) |
 | Update an installed label | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Checked label write](data-and-update-patterns.md#follow-one-write) |
 
 ## Review and reserve a shipment
@@ -377,9 +340,9 @@ itself has no transport or reservation command.
 | Role | In the review | With a long-running warehouse process |
 | --- | --- | --- |
 | Application and model | `Stock` and the shortage calculation | A client session can expose the latest accepted snapshot, validate a request, submit it and track its outcome. The warehouse owns the authoritative reservation. |
-| ViewModel or presentation model | `Step`, `navigate` and `caption` | Each review chooses a page and derives the text, pending indicator and available actions for that page. |
-| View | The title, controls, label handle and label write | One part could show a stock list and another a summary. Each knows its own widgets. |
-| Screen | `ReviewScreen` connects commands and mounting | It coordinates those parts with the current screen entry and hands accepted data to the right review. |
+| ViewModel or presentation model | `Review` groups a stock snapshot and `Step`. `Step::navigate` and `Step::caption` choose and describe the page | Each review chooses a page and derives the text, pending indicator and available actions for that page. |
+| View | `View<Review>` connects the title, caption source and two handlers. WidgetTree owns the controls | One part could show a stock list and another a summary. Each declaration connects its own state and controls. |
+| Screen | `View<Review>` supplies the ordinary Screen lifecycle here | A custom Screen can coordinate several mounted parts with the current entry and hand accepted data to the right review. |
 
 The word *model* in MVVM can cover a whole application API. A row is
 just one thing that API can return. The client application can continue
@@ -466,12 +429,13 @@ see [what the reducer can report](local-commands.md#what-if-the-reducer-cannot-f
 
 In [Hello World](../../examples/hello_world.rs), `Counter::increment` and
 `Counter::text` need only application state. Its View keeps the mounted
-label's identity and uses independent readout settlement. The earlier
+label's identity and reads the count after a click. The earlier
 explicit counter was checked with `0.295.0-beta` at
 `b89282527d6e1fb2b08db102faef20e94c794725`. In the review above,
 `Step::caption` likewise derives text from application values. The review
-uses `settle_with` because its page must be current before later navigation
-input proceeds. Recovery projects the chosen page without another Next.
+uses `View::required` because its displayed page must be current before
+later navigation input proceeds. Recovery shows the chosen page without
+another Next. The same View API serves both examples.
 
 Extract a view when the same controls appear twice or a group of
 handles must be replaced together. Separate an application operation
