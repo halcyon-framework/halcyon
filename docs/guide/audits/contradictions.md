@@ -221,6 +221,27 @@ unchanged. Focused tests verify pure FIFO drain, admission notification,
 cancel-before-sort, and absence of replay. The selected library and
 edit integration tests passed (12 and 29, respectively).
 
+## C18 TimePicker
+
+**Open, contradictory / partial.** Source review on 2026-12-27 at
+`ff0f676c441f75ed4fdc7b9b9df423118f069a75`
+applies to this entry only. The existing entries retain their original
+evidence and dates.
+
+[SPEC-HAL-273](../../specs/SPEC-HAL-273-TimePicker-Structural-Contract-and-Invariants.md)
+declares **Implemented (Revision 4 — Final)** at line 6. Compare the
+following rules with [time_picker.rs](../../../src/widgets/time_picker.rs)
+at the revision above.
+
+| Rule | Current implementation | Consequence |
+| --- | --- | --- |
+| INV-273-BOUND3, lines 270–272, clamps the whole working time when wrapping is off. | `TimeDomain::working_hours` at lines 82–90 disables wrapping. `TimePicker::increment_column` at lines 494–520 uses the maximum hour only in the hour branch. | Advancing the minute column by 15 at 17:00 produces 17:15. |
+| INV-273-BOUND5, lines 276–277, rejects typed values outside the domain. | `TimePicker::apply_digit` at lines 560–599 checks the 24-hour pair against 24 and assigns the hour directly. | The working-hours preset accepts the pair 18 in the hour column with full editing enabled. |
+| INV-273-EDIT2, lines 233–235, permits letter shortcuts in `AdjustOnly`. | `TimePicker::handle_event` at lines 928–968 rejects text in this mode before dispatching `h`, `j`, `k` or `l`. | Arrow and wheel adjustments are available. The letter shortcuts are unreachable through this branch. |
+
+These observations come from the input handlers. The construction example
+in Rustdoc checks the initial values only.
+
 ## Audit-time re-verification
 
 Five highest-risk claims were re-read from disk at audit time and
