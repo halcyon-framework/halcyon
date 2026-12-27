@@ -9,19 +9,21 @@ governing-specs:
   - SPEC-HAL-309
   - SPEC-HAL-414
   - SPEC-HAL-425F
+  - SPEC-HAL-427
 ---
 
 # Examples Index
 
-## Current source: checked command projection (2026-12-27)
+## Current source: Views and checked commands
 
 Use the [native checkout for Learn by building](index.md#learn-by-building).
 Run these examples from the checkout root.
 
 | Example | Next step |
 | --- | --- |
-| [hello_world](../../examples/hello_world.rs) | Pure counter rules, a weak emitter and a checked Label write |
+| [hello_world](../../examples/hello_world.rs) | A View with a checked click handler and a repeated Label source |
 | [command_order](../../examples/command_order.rs) | Add1, Double and Reset preserve observable per-scope order |
+| [independent_views](../../examples/independent_views.rs) | Two mounted views, explicit refresh, two readouts and determinate progress |
 | [local_commands](../../examples/local_commands.rs) | Independent counters, values-before-command and recovery after an editor readout fails |
 | [form_field](../../examples/form_field.rs) | [Validate the title at Save and keep the result while typing](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) |
 | [shipment_review](../../examples/shipment_review.rs) | [Review and reserve an editable quantity](application-structure.md#review-and-reserve-a-shipment) |
@@ -30,6 +32,7 @@ Run these examples from the checkout root.
 ~~~sh
 cargo run --locked --example hello_world
 cargo run --locked --example command_order
+cargo run --locked --example independent_views
 cargo run --locked --example local_commands
 cargo run --locked --example form_field
 cargo run --locked --example shipment_review
@@ -113,7 +116,7 @@ cargo run --locked -p halcyon-rs --example listview_basic
 cargo run --locked -p halcyon-rs --example treeview_basic
 ```
 
-For the counter in Learn by building, use the [command-settlement progression](#current-source-checked-command-projection-2026-12-27)
+For the counter in Learn by building, use the [command-settlement progression](#current-source-views-and-checked-commands)
 above. The [typed update guide](data-and-update-patterns.md#current-source-update-a-mounted-widget)
 retains its own dated source scope. This does not repin the historical inventories
 below or claim that the API exists in the published `0.274.0-beta` crate.

@@ -71,6 +71,17 @@ struct OwnerCall {
     tree:         Option<WidgetMountToken>,
 }
 
+fn in_new_construction_branch(tree: &WidgetTree, mut node: NodeId, parent: NodeId, previous: &[NodeId]) -> bool {
+    while let Some(owner) = tree.parent(node) {
+        if owner == parent {
+            return !previous.contains(&node);
+        }
+        node = owner;
+    }
+
+    false
+}
+
 struct ScopeBinding {
     app:              Weak<CommandRegistry>,
     entry:            Weak<EntryIdentity>,
@@ -510,15 +521,10 @@ impl CommandRegistry {
             }
         }
 
-        if let (Some(anchor), Some((parent, previous))) = (anchor, call.construction.as_ref()) {
-            let mut child = anchor;
-            while tree.parent(child).is_some_and(|owner| owner != *parent) {
-                child = tree.parent(child).expect("parent checked");
-            }
-
-            if tree.parent(child) != Some(*parent) || previous.contains(&child) {
-                return Err(LocalCommandBindError::WrongOwner);
-            }
+        if let (Some(anchor), Some((parent, previous))) = (anchor, call.construction.as_ref())
+            && !in_new_construction_branch(tree, anchor, *parent, previous)
+        {
+            return Err(LocalCommandBindError::WrongOwner);
         }
 
         if !receiver.scope().is_retired() {
@@ -709,6 +715,28 @@ pub(super) enum InputFence {
 
 #[deny(missing_docs, rustdoc::broken_intra_doc_links)]
 impl ScreenFrameContext<'_> {
+    pub(crate) fn validate_view_parent(&self, parent: NodeId) -> Result<(), LocalCommandBindError> {
+        if wrong_phase() {
+            return Err(LocalCommandBindError::WrongPhase);
+        }
+
+        let call = self.app.local_commands.call.borrow();
+        let call = call.as_ref().ok_or(LocalCommandBindError::NoOwner)?;
+        let Some((construction_parent, previous)) = &call.construction else {
+            return Err(LocalCommandBindError::WrongPhase);
+        };
+
+        // SPEC-HAL-427 INV-427-MOUNT requires actual owner evidence even
+        // when a caller can assemble a ScreenFrameContext and live handle.
+        if !call.tree.as_ref().is_some_and(|mount| self.tree.owns_mount_tree(mount))
+            || (parent != *construction_parent && !in_new_construction_branch(self.tree, parent, *construction_parent, previous))
+        {
+            return Err(LocalCommandBindError::WrongOwner);
+        }
+
+        Ok(())
+    }
+
     /// Bind an intake to the actual containing Screen mount and return its weak emitter.
     ///
     /// The framework must be invoking construction or settlement for this entry

@@ -11,6 +11,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.298.0-beta] - 2026-12-28
+
+- Add declarative Views for ordinary Screens and mounted components. Declare button handlers, label sources and progress values once and use the existing bounded command and projection owners.
+
 ## [0.297.0-beta] - 2026-12-27
 
 - Add an optional retained UI Inspector with keyboard selection and bounded typed streams for widget operations and their layout and paint effects.

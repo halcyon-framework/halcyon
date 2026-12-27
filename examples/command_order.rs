@@ -1,13 +1,10 @@
-//! Add1 then Double gives a different result from Double then Add1.
+//! A View whose Add1 and Double operations make delivery order visible.
 //! Run with `cargo run --locked --example command_order`.
 
-use halcyon::{
-    core::composition::{build, flex, widget},
-    prelude::*,
-};
+use halcyon::prelude::*;
 
 fn main() {
-    App::new(AppConfig::new("Halcyon - Command Order").with_size(440.0, 300.0)).run(CommandOrder::default());
+    App::new(AppConfig::new("Halcyon - Command Order").with_size(440.0, 300.0)).run(command_view(Count::default()));
 }
 
 #[derive(Clone, Copy)]
@@ -49,77 +46,27 @@ impl Count {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct CommandOrder {
-    count:    Count,
-    commands: LocalCommands<Command>,
-    output:   Option<WidgetHandle<Label>>,
-}
-
-impl Screen for CommandOrder {
-    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
-        let emitter = cx.bind_local_commands(&mut self.commands).expect("command-order construction owner");
-
-        self.output = Some(
-            cx.mount(flex(
-                Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0),
-                build(|scope| {
-                    scope.mount(widget(Button::with_text("Add1").on_click(emitter.callback(Command::Add1))))?;
-                    scope.mount(widget(Button::with_text("Double").on_click(emitter.callback(Command::Double))))?;
-                    scope.mount(widget(Button::with_text("Reset").on_click(emitter.callback(Command::Reset))))?;
-                    scope.mount(widget(Label::new(self.count.text())).capture())
-                }),
-            ))
-            .expect("command-order composition"),
-        );
-    }
-
-    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-        let Some(output) = self.output.as_ref() else {
-            return;
-        };
-
-        let project = |count: &mut Count, cx: &mut ScreenContext<'_>| {
-            LocalCommandProjection::checked(
-                cx,
-                |tree| tree.set_label_text(output, count.text()),
-                |error| eprintln!("Command Order projection refused: {error}"),
-            )
-        };
-
-        let result = self.commands.settle_readout_with(cx, &mut self.count, Count::apply, project);
-
-        match result {
-            Ok(settlement) if !settlement.report.has_failures() => return,
-            Ok(settlement) => {
-                self.count.failure = Some("Commands reported an error");
-
-                if matches!(settlement.state, LocalCommandSettlementState::ProjectionRefused | LocalCommandSettlementState::Retired) {
-                    return;
-                }
-            }
-            Err(LocalCommandSettleError::Suspended) => return,
-            Err(error) => {
-                self.count.failure = Some("Commands unavailable");
-                eprintln!("Command Order settlement refused: {error}");
-            }
-        }
-
-        if project(&mut self.count, cx) == LocalCommandProjection::Refused {
-            eprintln!("Command Order failure presentation unavailable");
-        }
-    }
+fn command_view(count: Count) -> View<Count> {
+    View::new(count, |view| {
+        view.layout(Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0));
+        view.button("Add1").on_click(|count| count.apply(Command::Add1));
+        view.button("Double").on_click(|count| count.apply(Command::Double));
+        view.button("Reset").on_click(|count| count.apply(Command::Reset));
+        view.label(Count::text);
+    })
+    .on_command_failure(|count, _report| count.failure = Some("Commands reported an error"))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) fn screen(value: u64) -> CommandOrder {
-        CommandOrder {
-            count: Count { value, ..Default::default() },
-            ..Default::default()
-        }
+    pub(crate) fn screen(value: u64) -> impl Screen {
+        command_view(Count { value, ..Default::default() })
+    }
+
+    pub(crate) fn screen_with_refresh(publish: impl Fn(halcyon::core::composition::ViewNotifier) + 'static) -> impl Screen {
+        command_view(Count::default()).on_mount(publish)
     }
 
     #[test]
@@ -141,7 +88,10 @@ pub(crate) mod tests {
 
     #[test]
     fn checked_arithmetic_and_reset_have_visible_outcomes() {
-        let mut count = screen(u64::MAX).count;
+        let mut count = Count {
+            value: u64::MAX,
+            ..Default::default()
+        };
         count.apply(Command::Add1);
         assert_eq!(count.value, u64::MAX);
         assert_eq!(count.failure, Some("Count limit reached"));

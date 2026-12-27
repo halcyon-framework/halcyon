@@ -411,6 +411,16 @@ impl LocalCommandReport {
         self.notification_failures.nonzero() || self.settlement_not_forwarded.nonzero() || self.refused.iter().any(|count| count.nonzero())
     }
 
+    pub(crate) fn has_failures_other_than_ineligibility(&self) -> bool {
+        self.notification_failures.nonzero()
+            || self.settlement_not_forwarded.nonzero()
+            || self
+                .refused
+                .iter()
+                .enumerate()
+                .any(|(index, count)| index != LocalCommandRefusal::Retired.index() && index != LocalCommandRefusal::Suspended.index() && count.nonzero())
+    }
+
     pub(crate) fn accepted_one(&mut self) {
         self.accepted.add(1);
     }

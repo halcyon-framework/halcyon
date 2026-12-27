@@ -7,6 +7,7 @@ verified-at: 2026-12-10
 governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-309
+  - SPEC-HAL-427
 ---
 
 # Halcyon Documentation Index
@@ -20,9 +21,11 @@ or [follow a value from editing to commit](widget-catalog.md#which-value-should-
 
 ## Learn by building
 
-Use the native `0.296.0-beta` source checkout with default features. Run the
-repository examples from the checkout root. Build the copied counter and the
-review in the separate `halcyon-counter` project inside the checkout.
+Use the native `0.298.0-beta` source checkout with default features. Start
+with a declarative View, try [two mounted views](../../examples/independent_views.rs),
+and follow the explicit local-command editor when you need checked input
+dependencies. Build the copied counter and review in the separate
+`halcyon-counter` project inside the checkout.
 
 The retained Screen default was checked with the app lifecycle tests, the
 three local-command examples and the standalone review on 2026-12-27.
@@ -46,7 +49,7 @@ The earlier **First window** through **Concurrent work** qualification used `0.2
 | GPU integration | [Compose two objects with shared depth](shared-depth-viewport.md) | What work changes when only the camera moves? |
 | Rendering and input | [Test a hit without a window](shared-depth-viewport.md#prove-the-timing-without-a-window) | Is a hit still valid between requesting and preparing a new frame? |
 
-[Examples by source file](examples-index.md#current-source-checked-command-projection-2026-12-27)
+[Examples by source file](examples-index.md#current-source-views-and-checked-commands)
 lists the commands for the native path. The other dated exercises keep
 their `0.292.0-beta` source revision `29388647dd6dc9e5bbea177c94b09425194b16c4`.
 Earlier walkthroughs such as Experiment Editors retain their own
@@ -79,7 +82,7 @@ a specific automated check.
 
 | Symptom | First check |
 | --- | --- |
-| A label shows the wrong count | [Follow one widget update](inspector.md) with the optional `inspector` feature on the `0.297.0-beta` checkout. |
+| A label shows the wrong count | [Follow one widget update](inspector.md) with the optional `inspector` feature on the current checkout. |
 | A command appears to run twice | Compare [delivery and projection retry](local-commands.md#trace-a-failed-projection). |
 | The last edit lands in the next document | Inspect [the order of form and tab processing](document-workspace.md#process-the-old-editor-before-switching). |
 | A filter discards a draft | Distinguish [hidden and deleted rows](tabular-and-hierarchical-views.md#follow-a-sort-and-an-edit). |

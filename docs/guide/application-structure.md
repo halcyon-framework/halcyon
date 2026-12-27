@@ -20,6 +20,7 @@ governing-specs:
   - SPEC-HAL-410
   - SPEC-HAL-414
   - SPEC-HAL-425F
+  - SPEC-HAL-427
 ---
 
 # Application structure
@@ -281,10 +282,11 @@ two-page test on macOS arm64.
 
 On 2026-12-26 the earlier `0.292.0-beta` program at
 `29388647dd6dc9e5bbea177c94b09425194b16c4` built as a separate native
-binary and its state test passed. A temporary copy used the
-[application input fixture](../../src/tests/app/local_commands_tests.rs#L89)
+binary and its state test passed. At that revision a temporary copy used
+the [application input fixture](../../src/tests/app/local_commands_tests.rs)
 to route Back and Next for both quantities. It checked the captions and
-label identity at both ends of the sequence. The desktop walkthrough is manual.
+label identity at both ends of the sequence. See `Fixture::drain_input` for
+the maintained input route. The desktop walkthrough is manual.
 
 The shipment rule and presentation model are example policy
 (authority **none**, implementation **implemented**). These framework
@@ -293,7 +295,7 @@ contracts are **binding** and **implemented** in the cited scope.
 | Operation | Contract | Source |
 | --- | --- | --- |
 | Mount, settle and retain controls | [HAL-410 sections 2–4](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md), [HAL-408](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md) | [`Screen`](../../src/core/app/screen.rs#L26) |
-| Bind and process commands | [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`bind_local_commands`](../../src/core/app/local_commands.rs#L730), [`settle_with`](../../src/model/local_commands.rs#L892) |
+| Bind and process commands | [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`bind_local_commands`](../../src/core/app/local_commands.rs#L758), [`settle_with`](../../src/model/local_commands.rs#L922) |
 | Update an installed label | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Checked label write](data-and-update-patterns.md#follow-one-write) |
 
 ## Review and reserve a shipment
@@ -462,13 +464,11 @@ see [what the reducer can report](local-commands.md#what-if-the-reducer-cannot-f
 
 ### How much separation earns its keep?
 
-In the counter qualified with `0.295.0-beta` at
-`b89282527d6e1fb2b08db102faef20e94c794725`,
-[`Counter::increment` and `Counter::text`](../../examples/hello_world.rs#L20-L34)
-need only counter state. [The Screen's `project` closure](../../examples/hello_world.rs#L66)
-borrows the Screen's handle and uses `LocalCommandProjection::checked` to write the caption
-and report failure. It uses [`settle_readout_with`](../../examples/hello_world.rs#L75)
-because the count is independent output. In the review above,
+In [Hello World](../../examples/hello_world.rs), `Counter::increment` and
+`Counter::text` need only application state. Its View keeps the mounted
+label's identity and uses independent readout settlement. The earlier
+explicit counter was checked with `0.295.0-beta` at
+`b89282527d6e1fb2b08db102faef20e94c794725`. In the review above,
 `Step::caption` likewise derives text from application values. The review
 uses `settle_with` because its page must be current before later navigation
 input proceeds. Recovery projects the chosen page without another Next.
@@ -931,9 +931,9 @@ native source API; WASM and the dedicated headless UI worker refuse it explicitl
 ## Current-source Screen construction and update
 
 **Availability: unreleased source API, absent from published `0.274.0-beta`.**
-The complete [Hello World counter](../../examples/hello_world.rs) implements
-unit-returning `Screen::mount`; [TODO's NewTask modal](../../examples/todo/screens/overlays.rs)
-uses the same hook. Install exactly one root under `cx.parent_node`, using
+The [Hello World counter](../../examples/hello_world.rs) uses a View as its
+Screen. [TODO's NewTask modal](../../examples/todo/screens/overlays.rs)
+implements the same `Screen::mount` hook explicitly. Install exactly one root under `cx.parent_node`, using
 ordinary construction or `cx.mount(recipe)`. The real widgets belong to the
 existing tree, so the Screen needs no placeholder Widget or returned borrow.
 
@@ -973,9 +973,12 @@ restoration of an old root after failed construction.
 **Availability:** The Widget/Flex, GroupBox and ScrollArea recipes used here
 are available in published `0.280.0-beta`. These APIs were absent from the
 historical `0.274.0-beta` archive.
-The historical metadata and published-package starter above retain their
-original scope. The complete [Hello World](../../examples/hello_world.rs)
-and [TODO footer](../../examples/todo/views/footer.rs) use this API now.
+The [TODO footer](../../examples/todo/views/footer.rs) uses explicit
+composition recipes. In the `0.298.0-beta` source checkout, [Independent Views](../../examples/independent_views.rs)
+mounts an ordinary Flex, installs two views with `View::mount_under`,
+and forwards the same action checkpoint once to each. One view's handler
+publishes a value to the application owner and requests refresh through
+the other view's notifier. That notifier identifies one mount.
 
 At `Screen::mount` or the legacy `Screen::build` boundary, `cx.mount(recipe)` transfers the
 supplied widgets into the same ordinary tree. `flex(Flex::row(), children)`

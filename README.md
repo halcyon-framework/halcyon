@@ -56,14 +56,14 @@ Halcyon is in beta and is now undergoing stabilization, API refinement, and broa
 
 ## Getting started
 
-Run the small counter from the Halcyon source root:
+Run the View-based counter from the `0.298.0-beta` Halcyon source checkout:
 
 ~~~sh
 cargo run --locked -p halcyon-rs --example hello_world
 ~~~
 
 [Getting started](docs/guide/getting-started.md#current-source-your-first-native-application)
-shows the complete program, explains its mount/update flow and turns it into
+shows the complete program, explains its declared handler and label source, and turns it into
 a separate Cargo application using the current source API. The
 [published-package recipe](docs/guide/getting-started.md#published-package-native-and-web)
 keeps its own exact version and native/Web commands.

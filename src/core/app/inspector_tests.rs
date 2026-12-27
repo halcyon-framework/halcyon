@@ -254,8 +254,8 @@ fn records(watch: &Watch) -> Vec<InspectorEvent> {
 
 #[test]
 fn inspector_routes_untouched_counter_and_reuses_clean_scene() {
-    let mut f = AppFixture::new(hello_world::HelloWorld::default(), SIZE);
-    let mut other = AppFixture::new(hello_world::HelloWorld::default(), SIZE);
+    let mut f = AppFixture::new(hello_world::tests::screen(0), SIZE);
+    let mut other = AppFixture::new(hello_world::tests::screen(0), SIZE);
     let button = f.find::<Button>(|_| true);
     let count = f.find::<Label>(|label| label.text == "Clicks: 0");
     let watch = f.tree.inspector().watch(&count).unwrap();

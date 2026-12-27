@@ -9,6 +9,7 @@ governing-specs:
   - SPEC-HAL-409
   - SPEC-HAL-410
   - SPEC-HAL-425F
+  - SPEC-HAL-427
 ---
 
 # Local commands in an ordinary application
@@ -17,21 +18,21 @@ A click changes the count from 7 to 8. The label still says 7 because
 the view could not accept an update. What should the next attempt do?
 It should write **8**. Adding one again would invent a click.
 
-This guide shows where to put those two operations. Use the
-[`0.295.0-beta` native source checkout](index.md#learn-by-building).
-All three examples include their complete imports and application entry point.
-
-Run these three programs from the checkout root in order.
+This guide shows where to put those operations. Use the
+[native 0.298.0-beta source checkout](index.md#learn-by-building).
+Run the examples from the checkout root.
 
 | Step | Example | What it adds |
 | --- | --- | --- |
-| 1 | [Hello World](../../examples/hello_world.rs) | One weak callback, explicit counter state and checked retained output |
-| 2 | [Command order](../../examples/command_order.rs) | Distinct commands whose accepted order changes the result |
-| 3 | [Local commands](../../examples/local_commands.rs) | Two independent component scopes and an editor's values-before-command protocol |
+| 1 | [Hello World](../../examples/hello_world.rs) | A View with a click handler and a label source |
+| 2 | [Command order](../../examples/command_order.rs) | Distinct activations whose order changes the result |
+| 3 | [Independent views](../../examples/independent_views.rs) | Two mounted views, explicit refresh and determinate progress |
+| 4 | [Local commands](../../examples/local_commands.rs) | Explicit scopes and an editor's values-before-command protocol |
 
 ~~~sh
 cargo run --locked --example hello_world
 cargo run --locked --example command_order
+cargo run --locked --example independent_views
 cargo run --locked --example local_commands
 ~~~
 
@@ -41,57 +42,32 @@ has a separate API and qualification scope.
 
 ## 1. Connect a click to a counter
 
-Each click means “add one”, so the command can be the unit value `()`.
-Hello World stores its application `Counter`, its `LocalCommands<()>` receiver
-and the handle of its count Label. In `mount`, bind the receiver to the screen
-and pass a weak emitter to the Button.
+[Hello World](../../examples/hello_world.rs) uses a View over ordinary
+counter state. Its description connects the button and label to that state.
 
 ~~~rust
-let increment = cx.bind_local_commands(&mut self.commands).expect("Hello World construction owner");
-let button = Button::with_text("Click me").on_click(increment.callback(()));
+view.button("Click me").on_click(Counter::increment);
+view.label(Counter::text);
 ~~~
 
-The callback asks to enqueue a command. It needs no access to the counter,
-the widget tree or a live screen context. Admission leaves the actual increment
-to the screen.
+The button's callback holds the weak capability for this view's bounded
+intake. Each delivered activation runs `increment` once. Retirement can
+cancel work that remains queued. Checked addition keeps the count at its
+limit on overflow and records
+**Count limit reached**. `text` reads that same state for the first
+caption and every later eligible projection.
 
-In `flush_pending_actions`, Hello World first checks that the status Label has
-mounted. Then it passes explicit state and two operations to `settle_readout_with`.
+`View::new` chooses independent readout. A refused write leaves the
+view's output outstanding while later input can continue. A genuine
+recovery reads the latest state before delivering further commands.
+Use `View::required` when a later interaction depends on that output.
 
-~~~rust
-let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
-    LocalCommandProjection::checked(
-        cx,
-        |tree| tree.set_label_text(status, counter.text()),
-        |error| eprintln!("Hello World projection refused: {error}"),
-    )
-};
-
-// Recovery projects the current counter without incrementing it again.
-let result = self.commands.settle_readout_with(cx, &mut self.counter, Counter::increment, project);
-~~~
-
-For each delivered command, `Counter::increment` uses checked addition.
-An overflow keeps the last count and records **Count limit reached**.
-`Counter::text` derives the caption from that state. The screen's `project`
-closure writes the caption through `WidgetTree::set_label_text` and reports
-any typed error.
-
-`LocalCommandProjection::checked` calls the write once when the context has a
-tree. Both a changed write and an equal write return `Complete`. A failed
-write delivers the original error to the callback and returns `Refused`.
-With no tree it returns `Refused` and skips both callbacks.
-
-The count Label only reports state. If its write fails, the receiver still
-accepts new commands. The next successful projection writes the latest count.
-On an eligible recovery the receiver calls only `project` before delivering
-further commands. Without queued work or a recovery opportunity, neither
-callback runs.
-
-The screen checks `result` for new receipt failures and access errors. It uses
-the same checked projection for a new failure message when the view is
-available. An old message alone triggers no work. Equal captions add no
-retained work and the original Label stays mounted.
+`on_command_failure` receives a new failing command receipt at live
+settlement. It can record a message in the model and the same label source
+presents it. A projection refusal has its own typed error through
+`on_error`. Existing low-level consumers can use
+`LocalCommandProjection::checked` for one checked write. A changed or
+equal write returns `Complete`, and an access refusal returns `Refused`.
 
 ### Read the result at three levels
 
@@ -100,11 +76,15 @@ from that state into the current widgets. **Settlement**
 is the receiver's work for this opportunity to process commands. Halcyon
 can offer another opportunity before a later input in the same frame.
 
+A View exposes typed failures through `on_error`. Use the [Inspector](inspector.md)
+to observe the existing checked write and command work. The raw projection
+and settlement results in the table belong to the explicit local-command API.
+
 | Question | Where to look | Example answer |
 | --- | --- | --- |
 | Did the application accept the operation? | Your state after `Counter::increment` | The count was already at `u64::MAX`. The counter recorded an error. |
-| Is the view state current? | `LocalCommandProjection` from the screen's `project` | The label has the limit message, so projection is `Complete`. |
-| What work remains for this receiver? | `LocalCommandSettlement.state` on `Ok` | With an empty queue and that message in place, settlement is also `Complete`. |
+| Is the view state current? | Explicit API: `LocalCommandProjection` from the projection callback | The label has the limit message, so projection is `Complete`. |
+| What work remains for this receiver? | Explicit API: `LocalCommandSettlement.state` on `Ok` | With an empty queue and that message in place, settlement is also `Complete`. |
 
 A delivery count of one means one transfer to application code. It says
 nothing about arithmetic success, a remote acknowledgement or pixels on a
@@ -128,8 +108,8 @@ the projector because recovery can invoke it again. See
 
 ## 2. Try Add1, Double and Reset in different orders
 
-The [command_order source](../../examples/command_order.rs) uses an explicit
-`Copy` enum and the same `settle_readout_with` pattern. Start each sequence with Reset.
+[Command Order](../../examples/command_order.rs) uses a View with three button
+handlers and one count source. Start each sequence with Reset.
 
 | Sequence | Current count |
 | --- | --- |
@@ -145,6 +125,13 @@ A single “changed” flag could not represent those two sequences. The example
 uses the same receipt, suspension, retirement and retry policy as Hello World.
 
 ## 3. Two independent scopes
+
+In [Independent Views](../../examples/independent_views.rs), a custom Screen
+mounts both views under its Flex and forwards the ordinary action flush once
+to each. **Advance reading** publishes app-owned state and uses the other
+view's `ViewNotifier` to request a refresh. The refreshed view reads the
+same value for two labels and a determinate progress bar. **Toggle details**
+changes only that view's own presentation.
 
 The two Counter instances in [local_commands](../../examples/local_commands.rs)
 each own their count, receiver and retained output. Each binds with
@@ -233,12 +220,11 @@ three statements can be true at the same time.
 
 Try this decision with an editable quantity in [Shipment review](application-structure.md#review-and-reserve-a-shipment).
 
-Read [the call in Hello World](../../examples/hello_world.rs#L61) aloud
-as “for each delivered click, change the counter, then make the label agree
-with the counter”. A recovery attempt can start at the second step.
-The word *reducer* here just names the function that applies one command
-to the state so far. `Counter::increment` takes `&mut Counter` and `()`.
-It returns `()`. It has no separate success channel.
+[Hello World](../../examples/hello_world.rs) connects `Counter::increment` to
+each delivered click and reads `Counter::text` for the label. An eligible
+recovery starts with the read. The word *reducer* names the function that
+applies one command to the state so far. The counter handler takes `&mut Counter`
+and returns unit. Its domain message lives in the model.
 
 | Question | Where to look |
 | --- | --- |
@@ -276,7 +262,7 @@ flowchart TD
     F -.->|"ProjectOnly"| C
 ~~~
 
-The [delivery loop](../../src/model/local_commands.rs#L822-L875)
+The [delivery loop](../../src/model/local_commands.rs#L832-L885)
 removes the command and charges delivery **before** calling your code.
 There is no transaction around it. Returning a domain error from a helper
 is useful only if the reducer handles it. An unwind supplies no rollback
@@ -385,11 +371,11 @@ keystroke uses the cleared field.
 
 The examples use the **binding**
 [HAL-425F checked projection contract](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md#912-dec-425f-checked---report-checked-widget-projection).
-See [`LocalCommandProjection::checked`](../../src/model/local_commands.rs#L484)
-for the adapter and [`settle_readout_with`](../../src/model/local_commands.rs#L928)
+See [`LocalCommandProjection::checked`](../../src/model/local_commands.rs#L494)
+for the adapter and [`settle_readout_with`](../../src/model/local_commands.rs#L958)
 for independent readouts under [HAL-425F §9.1.3](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md#913-dec-425f-readout---independent-output-2026-12-27).
 The counter's arithmetic policy belongs to the
-[example](../../examples/hello_world.rs#L20-L34).
+[example](../../examples/hello_world.rs).
 
 The `0.295.0-beta` source checkout was checked with default features on
 2026-12-27. The three example targets and the routed independent-readout

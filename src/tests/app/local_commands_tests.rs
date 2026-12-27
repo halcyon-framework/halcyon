@@ -2947,3 +2947,6 @@ fn stale_readout_does_not_excuse_missing_forwarding_or_outlive_its_anchor() {
         assert!(!f.app.has_pending_local_commands());
     }
 }
+
+#[path = "local_commands_tests/view_tests.rs"]
+mod view_tests;

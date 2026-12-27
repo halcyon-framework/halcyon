@@ -114,7 +114,7 @@ fn pixel_hash(bytes: &[u8]) -> u64 {
 
 #[test]
 fn inspector_offscreen_renders_retained_counter_panel() {
-    let mut f = AppFixture::mount(hello_world::HelloWorld::default(), SIZE);
+    let mut f = AppFixture::mount(hello_world::tests::screen(0), SIZE);
     let button = f.find::<Button>(|_| true);
     let count = f.find::<Label>(|label| label.text == "Clicks: 0");
     let node = f.tree.resolve_widget(&button).unwrap();

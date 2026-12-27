@@ -21,6 +21,7 @@ governing-specs:
   - SPEC-HAL-414
   - SPEC-HAL-416
   - SPEC-HAL-425F
+  - SPEC-HAL-427
 ---
 
 # Data and Update Patterns
@@ -40,8 +41,9 @@ previous one. Two increments need two deliveries. Two temperatures
 sampled before the next layout may need only the latest reading. A Save
 command needs the latest editor contents **and** the fact that Save ran.
 
-Use the native `0.292.0-beta` checkout at
-`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
+Use the native `0.298.0-beta` checkout with default features for the commands
+below. The earlier comparison at `b6945ecbf40837cd08723d8a7588f087657851c2`
+was checked with `0.292.0-beta`.
 
 Run each program from the checkout root and close its window before
 starting the next one.
@@ -51,12 +53,10 @@ cargo run --locked --example hello_world
 cargo run --locked --example signals
 ~~~
 
-In [Hello World](../../examples/hello_world.rs#L58-L110), the button knows
-how to enqueue `()`. Its receiver already identifies the operation.
-Only the screen needs to know which label to update. An enum becomes
-useful when **several** operations must retain their relative order.
-Try [Add1 followed by Double](local-commands.md#2-try-add1-double-and-reset-in-different-orders).
-That enum can be local to one component.
+In [Hello World](../../examples/hello_world.rs), a View declares a button
+handler and a label source. Each activation retains its identity in the
+receiving scope. Try [Add1 followed by Double](local-commands.md#2-try-add1-double-and-reset-in-different-orders)
+to see why the order of distinct operations matters.
 
 In [Signals](../../examples/signals.rs), press Up, Up, Down. Expect the
 count to end at 1, the parity at Odd and the bar at 1/20. Find the
@@ -185,7 +185,7 @@ job keeps its own outcome.
 ## Current source: update a mounted widget
 
 Start with the complete [Hello World counter](../../examples/hello_world.rs)
-in the [`0.295.0-beta` checkout for Learn by building](index.md#learn-by-building).
+in the [`0.298.0-beta` checkout for Learn by building](index.md#learn-by-building).
 Run the example from the checkout root. The [form exercise](#current-source-show-validation-beside-a-retained-field)
 uses the same checkout.
 Earlier TextField and editor material retains its own
@@ -197,65 +197,37 @@ dependency, follow the [separate registry recipe](getting-started.md#published-p
 cargo run --locked --example hello_world
 ~~~
 
-Click **Click me**. Find the line in `HelloWorld::mount` that gives the
-screen a way to reach the last label again. The example imports `build`,
-`flex` and `widget` from `halcyon::core::composition`. Here is the full
-assignment after the screen has prepared the button.
+Click **Click me** in the [counter source](../../examples/hello_world.rs).
+Its View declares the Button's handler and the Label's source.
 
 ~~~rust
-self.status = Some(
-    cx.mount(flex(
-        Flex::column().with_padding(EdgeInsets::all(20.0)).with_spacing(12.0),
-        build(|scope| {
-            scope.mount(widget(Label::new("Hello, world!")))?;
-            scope.mount(widget(button))?;
-            scope.mount(widget(Label::new(self.counter.text())).capture())
-        }),
-    ))
-    .expect("Hello World composition"),
-);
+view.button("Click me").on_click(Counter::increment);
+view.label(Counter::text);
 ~~~
 
-The tree owns the controls. `self.status` holds a typed identity for the
-count label installed by this call. The greeting needs no later updates.
-The button already has a callback that queues a command for this screen.
+The tree owns the controls. View keeps the checked identity of each dynamic
+output from construction and uses that identity at the ordinary checkpoint.
 
 ### Follow one write
 
-During [`HelloWorld::flush_pending_actions`](../../examples/hello_world.rs#L61-L75),
-the screen passes its counter, `Counter::increment` and this closure to
-`settle_readout_with`.
+A delivered click runs `Counter::increment` once. The View reads
+`Counter::text` and calls `WidgetTree::set_label_text` for the mounted
+Label. The same checked owner handles a manually captured Label in a custom
+Screen. Inspect the write in the [Inspector walkthrough](inspector.md).
 
-~~~rust
-let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
-    LocalCommandProjection::checked(
-        cx,
-        |tree| tree.set_label_text(status, counter.text()),
-        |error| eprintln!("Hello World projection refused: {error}"),
-    )
-};
-~~~
-
-`counter.text()` formats the count and any arithmetic error. The
-[`checked` adapter](../../src/model/local_commands.rs#L468-L505)
-borrows the tree for the call. If the context has no tree, it returns
-`Refused` and skips both callbacks. With a tree, it calls the setter once.
-The setter checks that the handle still refers to this mount before
-comparing the text.
-
-| Result of `set_label_text` | Effect | Outcome from `checked` |
+| Result of `set_label_text` | Effect | Projection outcome |
 | --- | --- | --- |
 | `Ok(true)` | Text changed. Local layout and paint become dirty. | `Complete` |
-| `Ok(false)` | The label already has the text. This write adds no dirty work. | `Complete` |
-| `Err(error)` | The setter refused the write. | Report the original error and return `Refused`. |
+| `Ok(false)` | The label already has the text. | `Complete` |
+| `Err(error)` | The checked write was refused. | Preserve the original access error and return `Refused`. |
 
-For a delivered click, `settle_readout_with` runs the increment operation
-before the write. A refusal leaves the result in place and the Button can
-still accept input. Recovery calls the closure alone with the latest count.
-Keep required settlement for writes that affect input, such as clearing an
-editor before the next character or validating a submitted value.
-[Local commands](local-commands.md#trace-a-failed-projection)
-traces that second call.
+For a custom Screen that chooses explicit callbacks, use the
+[checked projection adapter](../../src/model/local_commands.rs). It borrows
+the tree for one write and reports the original error to the caller.
+An independent refusal preserves the latest state for a later recovery.
+Use required settlement for a write that affects later input, such as
+clearing an editor before the next character. [Local commands](local-commands.md#trace-a-failed-projection)
+traces that recovery.
 
 The setter accepts a borrowed `&str` or an owned `String`. It copies
 borrowed text only on change. An owned string can move into the label.
@@ -272,11 +244,11 @@ fraction needs paint only. The footer keeps its eight handles between updates.
 The following operations are **implemented**. Their contracts are **binding**.
 
 - [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) covers the
-  [checked label write](../../src/core/widget_tree/typed_access.rs#L527-L555) and the
-  [readout and progress writes](../../src/core/widget_tree/typed_access.rs#L649-L697).
+  [checked setters](../../src/core/widget_tree/typed_access.rs) named
+  `set_label_text`, `set_readout_label`, `set_readout_value` and `set_progress_value`.
 - [HAL-425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) covers
-  [independent readout settlement](../../src/model/local_commands.rs#L928) and
-  [required settlement](../../src/model/local_commands.rs#L814).
+  [independent readout settlement](../../src/model/local_commands.rs#L958) and
+  [required settlement](../../src/model/local_commands.rs#L824).
 
 ### Choose the right update for an editor
 

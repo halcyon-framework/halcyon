@@ -10,6 +10,7 @@ governing-specs:
   - SPEC-HAL-407
   - SPEC-HAL-425F
   - SPEC-HAL-426
+  - SPEC-HAL-427
 ---
 
 # Follow one widget update
@@ -25,8 +26,9 @@ without editing it.
 
 ## Watch a click
 
-This walkthrough uses the native `0.297.0-beta` source checkout at the
-revision above. The Inspector is optional. Run from the repository root.
+Use the native `0.298.0-beta` source checkout for the View-based counter.
+The Inspector is optional. The earlier `0.297.0-beta` proof remains
+bound to the revision above. Run from the repository root.
 
 ~~~sh
 cargo run --locked --example hello_world --features inspector
@@ -63,8 +65,8 @@ Read the rows independently. Use a receiver for the order of events.
 
 | Question | What the counter demonstrates |
 | --- | --- |
-| Did the application deliver work? | The button enqueues a command. The screen increments the counter on delivery. The panel shows whether the write came from command delivery or a retry. |
-| Did the output change? | The screen calls `set_label_text`. A changed caption replaces the stored text. An equal caption keeps the existing value. |
+| Did the application deliver work? | The button enqueues a command. The View runs the counter's handler on delivery. The panel shows whether the write came from command delivery or a retry. |
+| Did the output change? | The View reads its source and calls the existing checked `set_label_text`. A changed caption replaces the stored text. An equal caption keeps the existing value. |
 | What did the change request? | Changing label text requests layout, which also requires paint. A changed progress value only requests paint. |
 | Did the projection finish? | Both an equal write and a changed write can yield `Complete`. That result describes the callback's view update. |
 | What actually ran? | Layout reports and fresh local paint have separate observations. Several writes can share a single layout or paint. A retained fragment can be reused. |

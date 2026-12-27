@@ -17,6 +17,7 @@ governing-specs:
   - SPEC-HAL-409
   - SPEC-HAL-410
   - SPEC-HAL-425F
+  - SPEC-HAL-427
 ---
 
 # Getting started
@@ -31,8 +32,8 @@ is a separate native and Web application pinned to published `0.280.0-beta`.
 You will build a small window, make one button change a number and check
 what happens when the number cannot grow any further. Use the
 [native checkout for Learn by building](index.md#learn-by-building) with
-Rust and Cargo. The counter uses `settle_readout_with` and
-`LocalCommandProjection::checked`.
+Rust and Cargo. This `0.298.0-beta` source example declares its counter
+with `View`.
 
 Run [Hello World](../../examples/hello_world.rs) from the checkout root.
 
@@ -103,102 +104,56 @@ while following the exercises.
 
 ### The complete program
 
-The [Hello World source](../../examples/hello_world.rs) is the complete program
-you just copied. Follow its `mount` and `flush_pending_actions` methods as you
-read the next two sections. The command at the top of the file runs the
-checkout example. In the new application, use `cargo run --locked --bin halcyon-counter`.
+The [Hello World source](../../examples/hello_world.rs) is the program you
+just copied. Its main function runs a View with the ordinary App entry point.
+In your new application, use `cargo run --locked --bin halcyon-counter`.
 
 ### Read the window from the outside in
 
-Start at `main`. `App::run` receives one `HelloWorld` value implementing
-`Screen`. Halcyon calls its `mount` method to create the window contents.
-A **mount** is one installation in the widget tree. A new installation
-of the same kind of control has a new identity. **Retained** means
-the tree keeps the installed controls between updates. A click can
-change a label without constructing a new window, button or label.
+Start at `counter_view`. Flex arranges the greeting, button and count
+label. The WidgetTree owns the installed controls and keeps them mounted
+between clicks.
 
-Here is the body of the column builder in [`HelloWorld::mount`](../../examples/hello_world.rs#L44-L59).
+<a id="mount-and-settle"></a>
 
-~~~rust
-scope.mount(widget(Label::new("Hello, world!")))?;
-scope.mount(widget(button))?;
-scope.mount(widget(Label::new(self.counter.text())).capture())
-~~~
+### Connect the button to the caption
 
-Read those three calls in the order you see the controls. The greeting
-never changes. The button already knows where to send a click. Only the
-last label needs a name that this code can use again, so only that recipe
-calls `capture()`. The builder returns the resulting handle to the screen.
-The tree owns all three widgets.
-
-### What the Screen owns
-
-`HelloWorld` keeps three values between clicks.
-
-| Field | Purpose |
-| --- | --- |
-| `counter: Counter` | Application-owned click count and visible failure text |
-| `commands: LocalCommands<()>` | The bounded instance-local receiving scope |
-| `status: Option<WidgetHandle<Label>>` | A handle to the installed count Label, absent before mounting |
-
-The Button callback holds a weak emitter for this receiver. It can submit a
-click without borrowing the counter or the tree. `WidgetTree` owns the Label.
-The handle identifies one installed Label and cannot keep it alive after removal.
-
-### Mount and settle
-
-1. `main` starts the App with a `HelloWorld` screen and the default Theme.
-2. `mount` binds the receiver to the screen, creates the greeting and Button,
-   and captures the count Label's handle.
-3. Activating **Click me** asks the emitter to enqueue one `()` command.
-   Each accepted command asks for one increment.
-4. After the screen has mounted, `flush_pending_actions` passes the counter and
-   two operations to the receiver.
+These two lines tell the view what a click does and what to show.
 
 ~~~rust
-let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
-    LocalCommandProjection::checked(
-        cx,
-        |tree| tree.set_label_text(status, counter.text()),
-        |error| eprintln!("Hello World projection refused: {error}"),
-    )
-};
-
-// Recovery projects the current counter without incrementing it again.
-let result = self.commands.settle_readout_with(cx, &mut self.counter, Counter::increment, project);
+view.button("Click me").on_click(Counter::increment);
+view.label(Counter::text);
 ~~~
 
-`Counter::increment` adds one using checked arithmetic. It uses only
-application state. The screen's `project` closure owns the Label write and the
-typed-error diagnostic. The label only reports the count. If the write is
-refused, further clicks still count. On a later eligible recovery, settlement
-runs only `project` to write the latest count without adding another click.
-Use [required settlement](local-commands.md#failure-retry-and-bounded-work)
-when the write determines how later input is interpreted.
+Start with **Clicks: 0**. Click once. `Counter::increment` adds one, and
+`Counter::text` reads the new count to display **Clicks: 1**. The same
+label source supplies the first caption.
 
-`checked` returns `Complete` both when the label already has the text and
-when the setter installs new text. The setter leaves equal text alone and
-marks changed text for ordinary layout and paint. The first traversal
-installs the Button and Label. The default keeps them mounted on later
-traversals, so this constant structure needs only the checked label write.
+Keep the button line and try replacing just the label line.
 
-### Why the example uses expect
+- `view.label(|vm| vm.clicks);` shows `1`. The bare number omits the
+  prefix and any failure message.
+- `view.label(Counter::text);` shows `Clicks: 1`. The method also supplies
+  the example's failure messages.
+- `view.label(|vm| format!("Clicks: {}", vm.clicks));` computes a caption
+  from the count. It shows `Clicks: 1` after the first click.
 
-Only the fixed construction owner and composition use `expect`. At the numeric
-limit the count stays unchanged and the Label shows **Count limit reached**.
-The screen inspects the settlement result, records receipt or access failures
-and presents them through the same checked setter when the output is available.
-A suspended screen waits. A blocked projection waits for an eligible checkpoint.
-A retired receiver cannot submit work to a replacement screen.
+If a click raises the count to eight and the display update fails, the
+model keeps eight. When the label can be updated again, the view reads
+the current count and writes the caption without another increment.
 
-For dynamic target retirement and the existing access-error distinctions, see
-[typed access](data-and-update-patterns.md#current-source-update-a-mounted-widget).
-A retained handle does not authorize access to a removed or replacement view.
+### Show failures
+
+At the numeric limit the count stays unchanged. With `Counter::text`,
+the caption shows **Count limit reached**. The example also shows
+**Counter reported an error** when its receiving scope reports a command
+failure. See [local commands](local-commands.md#failure-retry-and-bounded-work)
+for the policies behind recovery and error reporting.
 
 ### Make one change, then continue
 
 First try changing the greeting in your copy of `src/main.rs` to
-`Label::new("Hello from my app!")` and restarting the program. The
+`view.text("Hello from my app!")` and restarting the program. The
 counter still works because the greeting has no role in the click.
 
 Now find `Counter::increment` in your copy. Change
@@ -237,23 +192,19 @@ add `src/bin/review.rs` in `halcyon-counter`. Both binaries use the same
 manifest. Run `cargo test --locked --bin review` from that project.
 For a window with several panels, try
 [a resizable workspace](application-structure.md#build-a-resizable-workspace).
-The [examples index](examples-index.md#current-source-checked-command-projection-2026-12-27)
+The [examples index](examples-index.md#current-source-views-and-checked-commands)
 lists the commands. [Hosted TODO](../../examples/hosted_todo/README.md)
 covers the separate case of embedding a child screen.
 
 ### Source contract and qualification scope
 
-[HAL-425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
-defines command settlement and the checked projection adapter.
-[HAL-410 §3.1](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md#31-rebuild-policy-binding-amendment-2026-12-27)
-defines the retained default in the [`0.296.0-beta` source checkout](index.md#learn-by-building).
-The example and its routed tests were checked with default features.
-The [Hello World test](../../src/tests/app/local_commands_tests.rs#L376)
-exercises three routed clicks on the retained Label and checks overflow. The
-[independent readout test](../../src/tests/app/local_commands_tests.rs#L849)
-checks that a refused count write leaves peer input and Escape working.
-The [local-command guide](local-commands.md#trace-a-failed-projection) follows
-a failed write through recovery.
+[HAL-427](../specs/SPEC-HAL-427-Declarative-View-Composition-and-State-Projection.md)
+covers the current View API. [HAL-425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
+defines its existing command and projection owner. [HAL-410 §3.1](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md#31-rebuild-policy-binding-amendment-2026-12-27)
+defines the retained Screen default. The [routed owner tests](../../src/tests/app/local_commands_tests.rs)
+exercise the example's actual click and overflow paths. The
+[local-command guide](local-commands.md#trace-a-failed-projection) follows
+a refused write through recovery.
 
 The independent readout and required editor were qualified at
 `0.295.0-beta` at `b89282527d6e1fb2b08db102faef20e94c794725`.
@@ -267,12 +218,12 @@ On 2026-12-26 the earlier `0.292.0-beta` example at
 two counter tests and the routed click test. At that revision the separate
 copy with the two-step increment passed an offline check and both
 modified-program tests on macOS arm64. Those results belong to the earlier
-programs. The source recipe above uses the checked projection adapter.
+programs. The current source recipe uses View over the ordinary checked owner.
 
 #### Historical source qualification (2026-12-09 and 2026-12-04)
 
 The following evidence applies to the named earlier programs and revisions.
-The current counter uses `settle_readout_with` with the retained Screen default.
+The earlier typed counter used explicit settlement with the retained Screen default.
 The contracts below were binding/implemented at
 `f575c417d5898663a3dee9a4c16c23c5ba872501`.
 

@@ -11,14 +11,15 @@ governing-specs:
   - SPEC-HAL-309
   - SPEC-HAL-354
   - SPEC-HAL-405
+  - SPEC-HAL-427
 ---
 
 # Widget catalog
 
-**Building your first screen?** Follow the button in [hello_world.rs](../../examples/hello_world.rs).
-At line 46 the button queues a click. At line 54 the screen keeps a handle
-to the label. At line 69 it writes the counter's current text through that
-handle. To see the same path while the application runs, follow the
+**Building your first screen?** Follow `counter_view` in [hello_world.rs](../../examples/hello_world.rs)
+on the `0.298.0-beta` source checkout. Its button declares `Counter::increment`
+and its label declares `Counter::text`. The View owns the checked connection
+to the mounted label. To see that path while the application runs, follow the
 [Inspector walkthrough](inspector.md).
 
 **Looking for a type?** Search this page for its Rust name. The module
@@ -92,8 +93,8 @@ in [filter_popover.rs](../../examples/filter_popover.rs) at lines 230 and 234.
 
 | Type or entry point | Module | Source to read · line |
 | --- | --- | --- |
-| `Button` | [`button`](../../src/widgets/button.rs) | [hello_world.rs](../../examples/hello_world.rs) · 46 |
-| `Label` | [`label`](../../src/widgets/label.rs) | [hello_world.rs](../../examples/hello_world.rs) · 52 |
+| `Button` | [`button`](../../src/widgets/button.rs) | [hello_world.rs](../../examples/hello_world.rs) · 37 |
+| `Label` | [`label`](../../src/widgets/label.rs) | [hello_world.rs](../../examples/hello_world.rs) · 38 |
 | `TextField` | [`text_field`](../../src/widgets/text_field.rs) | [form_field.rs](../../examples/form_field.rs) · 71 |
 | `Checkbox` | [`checkbox`](../../src/widgets/checkbox.rs) | [checkbox.rs](../../examples/checkbox.rs) · 65 |
 | `Switch` | [`switch`](../../src/widgets/switch.rs) | [switch.rs](../../examples/switch.rs) · 72 |
@@ -250,7 +251,8 @@ The three crate-private modules `cell_editor_factory`, `composite_edit_host` and
 `modal_frame` are excluded. `Plot` lives [outside
 this module tree](../../src/plot/mod.rs).
 
-All source locations refer to the revision in the header. The inventory
+The two Hello World lines point to the current View-based example. The
+other source locations refer to the revision in the header. The inventory
 and walkthroughs report implementation evidence (`none` / `implemented`)
 unless the linked audit records a disagreement. The links identify source
 locations for reading. They make no claim that every example was built or

@@ -18,28 +18,27 @@ governing-specs:
   - SPEC-HAL-408
   - SPEC-HAL-410
   - SPEC-HAL-425F
+  - SPEC-HAL-427
 ---
 
 # Runtime and Frame Lifecycle
 
 ## What survives a click?
 
-Use the native `0.292.0-beta` checkout at
-`b6945ecbf40837cd08723d8a7588f087657851c2` with default features.
-
-Open [Hello World](../../examples/hello_world.rs#L58-L110). Run
-`cargo run --locked --example hello_world` and click three times. If
-using a debugger, break on the assignment to `self.status`, the call
-to `increment` and the label write. During this ordinary sequence expect
-one mount, three increments and three writes. Now imagine constructing
-a fresh label at each write. Which identity would the screen hold?
+Open [Hello World](../../examples/hello_world.rs) in the native `0.298.0-beta`
+source checkout. Run `cargo run --locked --example hello_world` and
+click three times. Follow `counter_view`, `Counter::increment` and the
+[View's checked output write](../../src/core/composition/view.rs).
+Expect one mount, three increments and three projections. The earlier
+explicit Screen walkthrough used `0.292.0-beta` at
+`b6945ecbf40837cd08723d8a7588f087657851c2`.
 
 | What you encounter | Lifetime and purpose |
 | --- | --- |
-| `widget(Label::new(...)).capture()` | A construction recipe. Executing it installs the label and returns a typed handle. You do not retain the recipe for each click. |
+| `view.label(Counter::text)` | A declaration whose source supplies both the first caption and later projections. |
 | The mounted `Label` | A concrete widget owned by the tree. It can keep text and interaction state across frames. |
-| `self.status` | An optional handle held by this screen. It identifies that installation, including its type. It keeps no widget borrowed or alive. |
-| `self.counter` | The state this example chooses to keep with the screen. The text can be derived again from it. |
+| The View's checked handle | The identity of that installed Label. The View reuses it on eligible command or recovery work. |
+| `Counter` | The ordinary state owned by the View. The text is derived from it. |
 | The label's drawn text | Output produced for the scene. The renderer can replace it while the same widget stays mounted. |
 
 If you are looking for an *Element* type, first ask which of those
