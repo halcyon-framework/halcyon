@@ -1053,11 +1053,14 @@ fn should_throttle_native_frame(ticker: &EngineTicker, now: Instant, tree: &Widg
 // SPEC-HAL-042 Phase-2: Engine Frame Context
 // ============================================================================
 
-/// SPEC-HAL-042 Phase-2: Per-frame context for timing coordination.
-/// Kept minimal to avoid borrow conflicts with renderer-owned text_engine.
-/// Future SPECs (043-046) will extend with timers, throttling, etc.
+// SPEC-HAL-042 §5.4 provides the shared frame sample carried here.
+/// Carries the shared [`FrameTime`] for a frame.
+///
+/// Keeping timing in this value lets callers pass the sample without borrowing
+/// the renderer-owned text engine.
 #[derive(Debug, Clone, Copy)]
 pub struct EngineFrameContext {
+    /// Timing and scheduling metadata captured at frame entry.
     pub time: FrameTime,
 }
 
@@ -1069,55 +1072,37 @@ pub struct EngineFrameContext {
 // SPEC-HAL-133: Pre-Layout Linked Scroll Processing
 // ============================================================================
 
-/// SPEC-HAL-133: Process linked scroll intents before layout.
-///
-/// Called between input handling and layout_tree().
-/// Drains pending intents from the coordinator and propagates anchors
-/// to ScrollArea widgets in the same group.
-///
-/// INV-LINK-ORDER-1: Occurs before layout_tree()
-/// INV-LINK-ORDER-2: Pure scroll-state mutation only
-/// INV-LINK-ORDER-3: No anchor resolution (that happens after layout)
-/// INV-LINK-ANCHOR-2: Missing anchor target = no-op for that target
-///
-/// Note: `pub(crate)` for internal engine-path tests only (src/tests/).
-/// NOT exposed to external crates (not in prelude, not re-exported).
 pub(crate) fn process_linked_scroll_intents(coordinator: &mut ScrollLinkCoordinator, tree: &mut WidgetTree) {
-    // Drain all pending intents
+    // SPEC-HAL-133 INV-LINK-ORDER-1 and INV-LINK-ORDER-3 stage linked anchors before layout for post-layout resolution.
     let intents = coordinator.drain_intents();
 
     if intents.is_empty() {
         return;
     }
 
-    // Phase 1: Collect all ScrollArea nodes with their group info
+    // Snapshot stable node order before borrowing any targets mutably.
     let mut all_nodes = Vec::new();
     tree.for_each_node_in_stable_order(|node_id| {
         all_nodes.push(node_id);
     });
 
-    // Phase 2: For each intent, propagate anchor to matching group members
     for (group_id, intent) in intents {
-        // INV-LINK-ANCHOR-2: If no anchor, skip (no-op for all targets)
+        // A missing payload skips all targets in this SPEC-HAL-133 handoff (local INV-LINK-ANCHOR-2).
         // SPEC-HAL-133 INV-LINK-MODE-ANCHOR-1 forwards anchor identity and leaves offset resolution to each surface.
         let Some(anchor) = intent.anchor else {
             continue;
         };
-
-        // SPEC-HAL-133 Phase 2: Capture axis for filtering
         let intent_axis = intent.axis;
 
-        // Find all ScrollAreas in this group and set their anchor
         for &node_id in &all_nodes {
             if let Some(scroll_area) = tree
                 .node_mut(node_id)
                 .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>())
             {
-                // INV-LINK-ORDER-2: mutate the same mounted widget's scroll
-                // state; a temporary take/true replacement would retire its
-                // concrete mount and every qualified G1 link.
                 if scroll_area.scroll_group() == Some(group_id) {
-                    // Missing content anchors remain resolver-owned no-ops.
+                    // SPEC-HAL-133 INV-LINK-ORDER-2 mutates the mounted widget in place.
+                    // Temporarily taking or replacing it would retire the concrete mount and every qualified G1 link.
+                    // The target handles admission and axis checks. Missing content targets stay with the later resolver.
                     scroll_area.set_linked_anchor(anchor, intent_axis);
                 }
             }
@@ -1129,19 +1114,26 @@ pub(crate) fn process_linked_scroll_intents(coordinator: &mut ScrollLinkCoordina
 // SPEC-HAL-131A Stage 14: Post-Layout Anchor Resolution
 // ============================================================================
 
-/// SPEC-HAL-131A Stage 14: Resolve scroll anchors after layout, before paint.
+/// Runs the engine's anchor pass for participating entries in the tree's
+/// scroll-area index. Call after layout and realization, before reveal,
+/// scroll synchronization and paint.
 ///
-/// This is the post-layout phase that resolves scroll anchors for all
-/// ScrollArea widgets in the tree. Called between layout_tree and paint_tree.
+/// Takes direct List Y requests first and then generic content widget Y
+/// requests. It applies the requests to their scroll owners before invoking
+/// available ordinary anchor resolvers. Failed ordinary resolution retains
+/// its dirty demand.
 ///
-/// SPEC-HAL-131A Stage 14: Engine-owned post-layout anchor resolution.
+/// Each explicit layout-change transaction gets one attempt against the
+/// completed geometry. A missing or invalid target cancels that transaction.
 ///
-/// Frame ordering: layout_tree() → post_layout_resolve_scroll_anchors() → paint_tree()
+/// # Panics
 ///
-/// This is engine-owned, NOT a Widget trait hook:
-/// - Iterates typed index of ScrollArea nodes
-/// - Matches concrete ScrollArea type via downcast
-/// - Calls ScrollArea::post_layout_resolve_anchors directly
+/// Panics if a participating indexed scroll area is missing or stale, or if
+/// its content is unwired, missing, or no longer its child. It also panics
+/// if the tree cannot borrow the content and its owner as distinct nodes.
+///
+/// In debug builds, panics if a content rectangle is absent, or if content
+/// with an anchor resolver has neither a positive width nor a positive height.
 pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     post_layout_resolve_scroll_anchors_in_roots(tree, None);
 }
@@ -1153,12 +1145,10 @@ fn frame_node_admitted(tree: &WidgetTree, node: NodeId, roots: Option<&[NodeId]>
 fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Option<&[NodeId]>) {
     use crate::widgets::{list::List, scroll_area::LayoutScrollAnchorResolution};
 
-    // SPEC-HAL-131A Stage 16: Set anchor resolution phase flag
-    // INV-SCROLL-DIRTY-3: Realization code checks this flag and panics if true
+    // Mark the anchor-resolution interval through the normal exit below.
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(true));
 
-    // Phase 1: Collect work items (read-only)
-    // Build vector of (scroll_node_id, content_node_id)
+    // Qualify the indexed owner and wired child pairs before taking requests.
     let mut work = Vec::new();
 
     for &scroll_id in tree.scroll_anchor_nodes() {
@@ -1175,8 +1165,7 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
         work.push((scroll_id, content_id));
     }
 
-    // List scroll-follow-active: Collect requested scroll positions from List nodes.
-    // List uses direct scroll_y values instead of anchor-based resolution.
+    // Take List's direct Y requests for focus reveal before asking the generic hook.
     let mut direct_scroll_requests: Vec<(NodeId, f32)> = Vec::new();
     for &(scroll_id, content_id) in &work {
         if let Some(content_node) = tree.node_mut(content_id) {
@@ -1188,8 +1177,7 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
         }
     }
 
-    // Generic scroll-follow-active: Use Widget::take_requested_scroll_y() for any widget.
-    // This handles ListViewBody and any future widgets with scroll requests.
+    // The widget hook also supplies direct Y requests, including for ListViewBody.
     for &(scroll_id, content_id) in &work {
         if let Some(content_node) = tree.node_mut(content_id) {
             if let Some(scroll_y) = content_node.widget.take_requested_scroll_y() {
@@ -1198,7 +1186,7 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
         }
     }
 
-    // Apply direct scroll requests to ScrollArea.
+    // The scroll owner applies the collected requests before ordinary anchors are resolved.
     for (scroll_id, scroll_y) in direct_scroll_requests {
         if let Some(scroll_node) = tree.node_mut(scroll_id) {
             if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
@@ -1207,10 +1195,9 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
         }
     }
 
-    // Phase 2: Execute resolutions using split-borrow helper
-    // node_and_node_mut guarantees disjoint borrows via split_at_mut
+    // Split the borrows so content can provide the resolver while its ScrollArea updates in place.
     for (scroll_id, content_id) in work {
-        // Read final layout geometry before taking the disjoint tree borrows.
+        // Read the rectangle for the debug check before taking the split borrow.
         #[cfg(debug_assertions)]
         let content_rect = tree.get_rect(content_id).expect("post-layout anchors: invalid ScrollArea content pair");
         let (content_node, scroll_node) = tree
@@ -1225,7 +1212,7 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
             continue;
         };
 
-        // SPEC-HAL-131A Stage 15: INV-REALIZE-ORDER-1 applies to the resolver handoff.
+        // SPEC-HAL-131A INV-REALIZE-ORDER-1 requires completed realization. The debug check only tests for a positive dimension.
         #[cfg(debug_assertions)]
         debug_assert!(
             content_rect.width > 0.0 || content_rect.height > 0.0,
@@ -1233,12 +1220,12 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
             content_id
         );
 
+        // SPEC-HAL-131A INV-REALIZE-ORDER-2 resolves against existing geometry and leaves realization to layout.
+        // SPEC-HAL-131A INV-SCROLL-DIRTY-3 allows scroll-state changes here and forbids marking virtualization dirty.
         scroll.post_layout_resolve_anchors(resolver);
     }
 
-    // SPEC-HAL-352: Resolve explicit layout-change transactions from the
-    // completed layout. Geometry collection is read-only; ScrollArea remains
-    // the sole mutation owner.
+    // SPEC-HAL-352 INV-352-PIPELINE-3 reads completed geometry for explicit transactions. Only the owning ScrollArea mutates scroll state.
     let mut layout_anchor_work: Vec<(NodeId, Option<LayoutScrollAnchorResolution>)> = Vec::new();
     for &scroll_id in tree.scroll_anchor_nodes() {
         if !frame_node_admitted(tree, scroll_id, roots) || !tree.participates_in_frame(scroll_id) {
@@ -1273,6 +1260,7 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
         let Some(scroll) = tree.node_mut(scroll_id).and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>()) else {
             continue;
         };
+        // SPEC-HAL-352 INV-352-PIPELINE-5 gives explicit requests one attempt, including cancellation for a missing or invalid target.
         if let Some(resolution) = resolution {
             scroll.resolve_layout_anchor_transaction(resolution);
         } else {
@@ -1280,7 +1268,6 @@ fn post_layout_resolve_scroll_anchors_in_roots(tree: &mut WidgetTree, roots: Opt
         }
     }
 
-    // SPEC-HAL-131A Stage 16: Clear anchor resolution phase flag
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(false));
 }
 
