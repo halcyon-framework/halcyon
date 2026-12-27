@@ -2119,6 +2119,30 @@ impl ComboBox {
     /// Defaults to editable. This stores the host policy; it does not grant focus or
     /// capture and does not replace the real editor child.
     ///
+    /// # Examples
+    ///
+    /// Open a form with an existing choice. Install the options and turn off
+    /// free text before calling [`Self::set_display_selection`]. The form can
+    /// show its saved value without reporting a new user action.
+    ///
+    /// ```rust
+    /// use halcyon::model::selection_resolver::OptionId;
+    /// use halcyon::widgets::ComboBox;
+    ///
+    /// let standard = OptionId::from_raw(10);
+    /// let express = OptionId::from_raw(20);
+    /// let mut shipping = ComboBox::simple(Vec::new());
+    /// shipping.set_options(&[(standard, "Standard"), (express, "Express")]);
+    /// shipping.set_text_input_enabled(false);
+    /// shipping.set_display_selection(Some(express), "Express".into()).unwrap();
+    ///
+    /// assert_eq!(shipping.input_text(), "Express");
+    /// assert!(shipping.take_committed().is_none());
+    /// ```
+    ///
+    /// After mounting, use [`Self::selected_option`] for the current selection
+    /// and [`Self::take_committed`] to consume a pending commit once.
+    ///
     /// # Panics
     ///
     /// Panics when enabling text input after frosted glass has been attached.
