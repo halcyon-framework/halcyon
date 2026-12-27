@@ -54,12 +54,11 @@ caption. A single `Screen` can host the whole review. Later you can
 replace one part with a form or open a second window without changing
 the rule that calculates the shortage.
 
-Use the [separate Cargo application](getting-started.md#create-a-separate-cargo-application)
-from Getting started, with the native `0.292.0-beta` source dependency
-at `29388647dd6dc9e5bbea177c94b09425194b16c4` and default features.
-The following three blocks together are a complete second binary.
-In `halcyon-counter`, create the `src/bin` directory and save the blocks
-in order as `src/bin/review.rs`. Leave the counter in `src/main.rs`.
+Use the [separate Cargo project](getting-started.md#create-a-separate-cargo-application)
+from Getting started with the same [native checkout](index.md#learn-by-building).
+In `halcyon-counter`, create `src/bin` if needed and save the next three
+Rust blocks in order as `src/bin/review.rs`, with one blank line between
+blocks. Keep the counter in `src/main.rs`.
 
 ### Decide what the page should say
 
@@ -131,20 +130,20 @@ Neither type uses a widget or an event context.
 
 ### Connect the buttons and the page
 
-Append the second block. `Review` owns the snapshot, the current step and
+Append the second block. `ReviewScreen` owns the snapshot, the current step and
 the receiver for this instance. The widget tree owns all four controls.
 `page` holds the identity of the installed label. The title and buttons
 never need to be looked up again, so their handles are unnecessary.
 
 ~~~rust
-struct Review {
+struct ReviewScreen {
     stock:    Stock,
     step:     Step,
     commands: LocalCommands<Move>,
     page:     Option<WidgetHandle<Label>>,
 }
 
-impl Screen for Review {
+impl Screen for ReviewScreen {
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         let moves = cx.bind_local_commands(&mut self.commands).expect("review owner");
         let page = Label::new(self.step.caption(&self.stock));
@@ -170,17 +169,11 @@ impl Screen for Review {
         let stock = &self.stock;
 
         let result = self.commands.settle_with(cx, &mut self.step, Step::navigate, |step, cx| {
-            let Some(tree) = cx.tree.as_deref_mut() else {
-                return LocalCommandProjection::Refused;
-            };
-
-            match tree.set_label_text(page, step.caption(stock)) {
-                Ok(_) => LocalCommandProjection::Complete,
-                Err(error) => {
-                    eprintln!("Cannot update the review: {error}");
-                    LocalCommandProjection::Refused
-                }
-            }
+            LocalCommandProjection::checked(
+                cx,
+                |tree| tree.set_label_text(page, step.caption(stock)),
+                |error| eprintln!("Cannot update the review: {error}"),
+            )
         });
 
         match result {
@@ -210,9 +203,9 @@ Read the two callbacks in the order you encounter them at runtime.
   a different `Move` to the same receiver. If fixed construction fails,
   this small program stops at the corresponding `expect`.
 - **`flush_pending_actions`** runs after input routing. `Step::navigate`
-  changes only the step. The closure uses the current step and stock to
-  write the label. If that fails, a later projection can show the same
-  page without advancing a second time.
+  changes only the step. The checked write uses the current step and stock
+  to update the same label. If the write is refused, the new step is already
+  chosen. A later projection retry can show that page without another Next.
 
 This fixed, read-only review logs integration errors to the terminal.
 A suspended receiver waits. A retired receiver drops its page identity.
@@ -223,11 +216,11 @@ on the existing controls.
 
 ### Run the review
 
-Append the final block.
+Append the third block to `src/bin/review.rs`.
 
 ~~~rust
 fn main() {
-    let review = Review {
+    let review = ReviewScreen {
         stock:    Stock { requested: 12, available: 9 },
         step:     Step::default(),
         commands: LocalCommands::default(),
@@ -271,7 +264,7 @@ need its own path for receiving data and updating the current page.
 
 | What the user does | What needs to change | Example to follow |
 | --- | --- | --- |
-| Moves to the next fact | A property on the same label | `Review` above |
+| Moves to the next fact | A property on the same label | `ReviewScreen` above |
 | Resizes the list beside an inspector | Layout of the two installed panes | [Split panes](#build-a-resizable-workspace) |
 | Changes from a text editor to a different form | One child of a stable container, after draining the old form | [Document workspace](document-workspace.md#process-the-old-editor-before-switching) |
 | Leaves the whole task and can navigate back | The active screen entry with its enter and leave callbacks | [`AppRoot::push_screen` and `pop_screen`](../../src/core/app/app_root.rs#L110-L196) |
@@ -285,12 +278,16 @@ requires a particular directory structure.
 
 ### Scope of the review example
 
-The complete program built as a separate native binary and its state
-test passed on macOS arm64 on 2026-12-26. An additional check in a
-temporary copy used the [application input fixture](../../src/tests/app/local_commands_tests.rs#L89)
-to route Back and Next for both quantities. It verified the captions
-and the identity of the installed label at both ends of the sequence.
-The desktop walkthrough is manual.
+The checked-write program built in a separate native project with the
+shared checkout as a default-feature dependency. The state test and
+the optional two-page test passed on macOS arm64.
+
+On 2026-12-26 the earlier `0.292.0-beta` program at
+`29388647dd6dc9e5bbea177c94b09425194b16c4` built as a separate native
+binary and its state test passed. A temporary copy used the
+[application input fixture](../../src/tests/app/local_commands_tests.rs#L89)
+to route Back and Next for both quantities. It checked the captions and
+label identity at both ends of the sequence. The desktop walkthrough is manual.
 
 The shipment rule and presentation model are example policy
 (authority **none**, implementation **implemented**). These framework
@@ -304,10 +301,8 @@ contracts are **binding** and **implemented** in the cited scope.
 
 ## Review and reserve a shipment
 
-Run [`shipment_review`](../../examples/shipment_review.rs) from the native
-`0.293.0-beta` source at `e8628c41e27af72b94fb3bf746615ff47d9b3994`
-with default features. The three-step lesson above keeps its dated
-`0.292.0-beta` source pin.
+Run [`shipment_review`](../../examples/shipment_review.rs) from the
+[shared checkout](index.md#learn-by-building) root.
 
 ~~~sh
 cargo run --locked --example shipment_review
@@ -355,11 +350,18 @@ complete, and `Inventory::reserve` runs only on a delivered, confirmed
 command. [Local commands](local-commands.md#what-if-the-reducer-cannot-finish)
 explains the difference between the decision, projection and settlement.
 
+To reserve a different quantity, edit it and choose **Review** before
+choosing **Reserve**. That is a new application operation. A retry of
+the status write only shows the receipt for the earlier operation.
+
 Run the business and step tests without opening a window.
 
 ~~~sh
 cargo test --locked --example shipment_review
 ~~~
+
+The earlier editable example was qualified at the `0.293.0-beta` source
+`e8628c41e27af72b94fb3bf746615ff47d9b3994`.
 
 ## Where does the application live?
 
@@ -378,7 +380,7 @@ itself has no transport or reservation command.
 | Application and model | `Stock` and the shortage calculation | A client session can expose the latest accepted snapshot, validate a request, submit it and track its outcome. The warehouse owns the authoritative reservation. |
 | ViewModel or presentation model | `Step`, `navigate` and `caption` | Each review chooses a page and derives the text, pending indicator and available actions for that page. |
 | View | The title, controls, label handle and label write | One part could show a stock list and another a summary. Each knows its own widgets. |
-| Screen | `Review` connects commands and mounting | It coordinates those parts with the current screen entry and hands accepted data to the right review. |
+| Screen | `ReviewScreen` connects commands and mounting | It coordinates those parts with the current screen entry and hands accepted data to the right review. |
 
 The word *model* in MVVM can cover a whole application API. A row is
 just one thing that API can return. The client application can continue
@@ -429,8 +431,8 @@ request in a caption builder or a projection that can run again.
 
 ### Test two page choices against one snapshot
 
-Append this test to `src/bin/review.rs` from the review exercise and
-run `cargo test --locked --bin review` in `halcyon-counter`.
+Append this optional fourth block to `src/bin/review.rs` after one blank
+line. Run `cargo test --locked --bin review` in `halcyon-counter`.
 
 ~~~rust
 #[test]
@@ -463,13 +465,12 @@ see [what the reducer can report](local-commands.md#what-if-the-reducer-cannot-f
 
 ### How much separation earns its keep?
 
-Start with the call site. In the `0.293.0-beta` counter source at
-`ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721`,
+In the counter,
 [`Counter::increment` and `Counter::text`](../../examples/hello_world.rs#L20-L34)
 need only counter state. [The Screen's `project` closure](../../examples/hello_world.rs#L66)
 borrows the Screen's handle and uses `LocalCommandProjection::checked` to write the caption
 and report failure. The [local-command recipe](local-commands.md#1-connect-a-click-to-a-counter)
-shows both operations in the same `settle_with` call. In the pinned review
+shows both operations in the same `settle_with` call. In the review
 program above, `Step::caption` likewise derives text from application values
 and the screen performs the checked write.
 
@@ -480,9 +481,9 @@ when it actually needs independent navigation and lifetime. These
 are decisions you can make independently, without a new trait or a
 directory for each role.
 
-Both state tests passed together in a separate native consumer with
+The earlier versions of both state tests passed in a separate native consumer with
 `0.292.0-beta` at `b6945ecbf40837cd08723d8a7588f087657851c2`
-and default features. The original review keeps its earlier test record.
+and default features.
 The connected client is an example of application policy.
 
 ## Build a resizable workspace

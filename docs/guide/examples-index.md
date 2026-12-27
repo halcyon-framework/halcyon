@@ -15,27 +15,36 @@ governing-specs:
 
 ## Current source: checked command projection (2026-12-27)
 
-Use the native `0.293.0-beta` source at
-`e8628c41e27af72b94fb3bf746615ff47d9b3994` with default features.
-Use this checkout for all four examples below and [Async Analysis](background-jobs.md).
-The commands below run from the repository root.
+Use the [native checkout for Learn by building](index.md#learn-by-building).
+Run these examples from the checkout root.
 
 | Example | Next step |
 | --- | --- |
 | [hello_world](../../examples/hello_world.rs) | Pure counter rules, a weak emitter and a checked Label write |
 | [command_order](../../examples/command_order.rs) | Add1, Double and Reset preserve observable per-scope order |
 | [local_commands](../../examples/local_commands.rs) | Independent counters, values-before-command and recovery after an editor readout fails |
+| [form_field](../../examples/form_field.rs) | [Validate the title at Save and keep the result while typing](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) |
 | [shipment_review](../../examples/shipment_review.rs) | [Review and reserve an editable quantity](application-structure.md#review-and-reserve-a-shipment) |
+| [async_analysis](../../examples/async_analysis.rs) | [Admit a later result for the right request](background-jobs.md) |
 
 ~~~sh
 cargo run --locked --example hello_world
 cargo run --locked --example command_order
 cargo run --locked --example local_commands
+cargo run --locked --example form_field
 cargo run --locked --example shipment_review
+cargo run --locked --example async_analysis
 ~~~
 
 Start with [the first application](getting-started.md#current-source-your-first-native-application)
 and continue through [the progressive local-command recipe](local-commands.md).
+The [three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps)
+goes in `src/bin/review.rs` in the separate `halcyon-counter` project.
+Run `cargo test --locked --bin review` from that project.
+
+The earlier `0.293.0-beta` route used
+`e8628c41e27af72b94fb3bf746615ff47d9b3994` for the four local-command
+examples and Async Analysis.
 The earlier `0.292.0-beta` examples at `29388647dd6dc9e5bbea177c94b09425194b16c4`
 passed a locked compile check on 2026-12-26. Their application tests checked
 the retained counts and the editor's Clear and Submit behavior. Earlier
@@ -45,7 +54,7 @@ examples below retain their own source and build dates.
 
 These native example targets also passed `cargo check --locked` at that
 0.292 source revision. Run each target with the command in its walkthrough.
-The Form Field walkthrough uses the Save-checkpoint `0.294.0-beta` checkout.
+Use the native path above for the Form Field and Async Analysis walkthroughs.
 
 | Source | Exercise |
 | --- | --- |
@@ -104,7 +113,7 @@ cargo run --locked -p halcyon-rs --example listview_basic
 cargo run --locked -p halcyon-rs --example treeview_basic
 ```
 
-For the `0.293.0-beta` checkout counter, use the [command-settlement progression](#current-source-checked-command-projection-2026-12-27)
+For the counter in Learn by building, use the [command-settlement progression](#current-source-checked-command-projection-2026-12-27)
 above. The [typed update guide](data-and-update-patterns.md#current-source-update-a-mounted-widget)
 retains its own dated source scope. This does not repin the historical inventories
 below or claim that the API exists in the published `0.274.0-beta` crate.
@@ -115,9 +124,8 @@ For same-surface Z order, run `cargo run --locked -p halcyon-rs --example compos
 
 ## Current source: Form Field (2026-12-09)
 
-Run `cargo run --locked --example form_field` with default features from
-the native `0.294.0-beta` checkout containing the
-[Save checkpoint](../../examples/form_field.rs#L90-L116). The complete
+Run `cargo run --locked --example form_field` from the
+[shared native checkout](index.md#learn-by-building) root. The complete
 [Form Field example](../../examples/form_field.rs) puts application-owned
 validation beside a retained TextField. See
 [the field composition and feedback flow](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field)

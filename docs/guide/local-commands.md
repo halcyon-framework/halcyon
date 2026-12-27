@@ -17,10 +17,9 @@ A click changes the count from 7 to 8. The label still says 7 because
 the view could not accept an update. What should the next attempt do?
 It should write **8**. Adding one again would invent a click.
 
-This guide shows where to put those two operations. Use the native
-`0.293.0-beta` source at `ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721`
-with default features. All three examples
-include their complete imports and application entry point.
+This guide shows where to put those two operations. Use the
+[native checkout for Learn by building](index.md#learn-by-building).
+All three examples include their complete imports and application entry point.
 
 Run these three programs from the checkout root in order.
 
@@ -367,12 +366,15 @@ keystroke uses the cleared field.
 
 ## Source and qualification boundary
 
-The pinned `0.293.0-beta` checkout implements the **binding**
+The examples use the **binding**
 [HAL-425F checked projection contract](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md#912-dec-425f-checked---report-checked-widget-projection).
 See [`LocalCommandProjection::checked`](../../src/model/local_commands.rs#L478)
 for the adapter and [`LocalCommands::settle`](../../src/model/local_commands.rs#L805)
 for the retry branch. The counter's arithmetic policy belongs to the
 [example](../../examples/hello_world.rs#L20-L34).
+
+The checked projection examples were qualified at `0.293.0-beta` in
+`ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721`.
 
 On 2026-12-26, the three earlier `0.292.0-beta` examples at the revision
 in the header passed `cargo check --locked` and all 25 selected application

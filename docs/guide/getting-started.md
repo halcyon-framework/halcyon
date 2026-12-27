@@ -29,11 +29,10 @@ is a separate native and Web application pinned to published `0.280.0-beta`.
 ## Current source: your first native application
 
 You will build a small window, make one button change a number and check
-what happens when the number cannot grow any further. You need ordinary Rust
-and Cargo. The native counter example was checked at **0.293.0-beta**
-(`ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721`) with default features.
-It uses `settle_with` and `LocalCommandProjection::checked`.
-The dated package instructions below have their own dependency and examples.
+what happens when the number cannot grow any further. Use the
+[native checkout for Learn by building](index.md#learn-by-building) with
+Rust and Cargo. The counter uses `settle_with` and
+`LocalCommandProjection::checked`.
 
 Run [Hello World](../../examples/hello_world.rs) from the checkout root.
 
@@ -226,11 +225,13 @@ and produces an error message. Neither test needs a widget tree. Restore
 the two original numbers in your copy if you want to follow the rest of
 the guide one click at a time.
 
-For a second program in the same project, build
-[a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps).
+Keep `src/main.rs` in your project.
 For the repository examples, return to the checkout root with `cd ..`. Continue with
-[ordered commands and editor input](local-commands.md) or
-[validate a form](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field).
+[ordered commands and editor input](local-commands.md), then
+[validate a title](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field).
+When you reach the [three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps),
+add `src/bin/review.rs` in `halcyon-counter`. Both binaries use the same
+manifest. Run `cargo test --locked --bin review` from that project.
 For a window with several panels, try
 [a resizable workspace](application-structure.md#build-a-resizable-workspace).
 The [examples index](examples-index.md#current-source-checked-command-projection-2026-12-27)
@@ -245,6 +246,11 @@ defines command settlement and the checked projection adapter. The
 exercise three routed clicks on the retained Label and check overflow.
 The [local-command guide](local-commands.md#trace-a-failed-projection) follows
 a failed write through recovery.
+
+The native checkout counter and its routed tests were checked at
+`0.293.0-beta` at `ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721`.
+The separate counter copy built with the path dependency at `0.294.0-beta`.
+Its two tests passed after changing the increment to two.
 
 On 2026-12-26 the earlier `0.292.0-beta` example at
 `29388647dd6dc9e5bbea177c94b09425194b16c4` passed a locked compile check,

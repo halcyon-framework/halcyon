@@ -185,9 +185,9 @@ job keeps its own outcome.
 ## Current source: update a mounted widget
 
 Start with the complete [Hello World counter](../../examples/hello_world.rs)
-in the `0.292.0-beta` checkout at `29388647dd6dc9e5bbea177c94b09425194b16c4`.
-The counter and handle tests use that revision. The [form exercise](#current-source-show-validation-beside-a-retained-field)
-uses the Save-checkpoint `0.294.0-beta` checkout described below.
+in the [native checkout for Learn by building](index.md#learn-by-building).
+Run the example from the checkout root. The [form exercise](#current-source-show-validation-beside-a-retained-field)
+uses the same checkout.
 Earlier TextField and editor material retains its own
 `3b3af11f4ccee84d1b92a55609d9801162b5c64d` scope. The historical
 `0.274.0-beta` package predates these checked updates. For a published
@@ -222,40 +222,37 @@ The button already has a callback that queues a command for this screen.
 
 ### Follow one write
 
-During `flush_pending_actions` the screen hands the receiver its counter,
-an increment operation and a projection. Here is the complete projection
-method from [`impl Counter`](../../examples/hello_world.rs#L20-L49).
+During [`HelloWorld::flush_pending_actions`](../../examples/hello_world.rs#L61-L75),
+the screen passes its counter, `Counter::increment` and this closure to
+`settle_with`.
 
 ~~~rust
-fn project(&self, cx: &mut ScreenContext<'_>, status: &WidgetHandle<Label>) -> LocalCommandProjection {
-    let Some(tree) = cx.tree.as_deref_mut() else {
-        return LocalCommandProjection::Refused;
-    };
-
-    match tree.set_label_text(status, self.text()) {
-        Ok(_) => LocalCommandProjection::Complete,
-        Err(error) => {
-            eprintln!("Hello World projection refused: {error}");
-
-            LocalCommandProjection::Refused
-        }
-    }
-}
+let project = |counter: &mut Counter, cx: &mut ScreenContext<'_>| {
+    LocalCommandProjection::checked(
+        cx,
+        |tree| tree.set_label_text(status, counter.text()),
+        |error| eprintln!("Hello World projection refused: {error}"),
+    )
+};
 ~~~
 
-The method borrows the tree only for this update. `self.text()` formats
-the count and any arithmetic error. The setter checks the handle before
-comparing text. Even a matching caption cannot validate an old mount.
+`counter.text()` formats the count and any arithmetic error. The
+[`checked` adapter](../../src/model/local_commands.rs#L462-L499)
+borrows the tree for the call. If the context has no tree, it returns
+`Refused` and skips both callbacks. With a tree, it calls the setter once.
+The setter checks that the handle still refers to this mount before
+comparing the text.
 
-| Result of `set_label_text` | Effect | Why it matters here |
+| Result of `set_label_text` | Effect | Outcome from `checked` |
 | --- | --- | --- |
-| `Ok(true)` | Text changed. Local layout and paint become dirty. | The label has the requested value. |
-| `Ok(false)` | Text was equal. This write adds no dirty work. | The label already has the requested value. |
-| `Err(error)` | The checked write failed. | Report the cause and refuse this required projection. |
+| `Ok(true)` | Text changed. Local layout and paint become dirty. | `Complete` |
+| `Ok(false)` | The label already has the text. This write adds no dirty work. | `Complete` |
+| `Err(error)` | The setter refused the write. | Report the original error and return `Refused`. |
 
-Both successful cases therefore match `Ok(_)`. A missing tree takes the
-early return. Recovery can write the same count without repeating the
-increment. [Local commands](local-commands.md#trace-a-failed-projection)
+For a delivered click, `settle_with` runs the increment operation before
+the write. A refusal leaves the counter's result in place. A later
+projection-only retry calls the closure alone with the current counter.
+[Local commands](local-commands.md#trace-a-failed-projection)
 traces that second call.
 
 The setter accepts a borrowed `&str` or an owned `String`. It copies
@@ -273,10 +270,10 @@ fraction needs paint only. The footer keeps its eight handles between updates.
 The following operations are **implemented**. Their contracts are **binding**.
 
 - [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) covers the
-  [checked label write](../../src/core/widget_tree/typed_access.rs#L523-L540) and the
+  [checked label write](../../src/core/widget_tree/typed_access.rs#L527-L555) and the
   [readout and progress writes](../../src/core/widget_tree/typed_access.rs#L649-L697).
 - [HAL-425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) covers
-  [command settlement](../../src/model/local_commands.rs#L880-L896).
+  [command settlement with `settle_with`](../../src/model/local_commands.rs#L906-L938).
 
 ### Choose the right update for an editor
 
@@ -385,8 +382,9 @@ effective value to `1.0`. Writing `2.0` again returns `Ok(false)`. An
 unchanged value is a successful projection. A retired mount is a failed
 target check, even for equal text.
 
-These eight public consumer tests passed on macOS arm64 at the counter
-revision above. For delayed results, use the [ticket checks](background-jobs.md#decide-which-result-still-counts)
+These eight public consumer tests passed on macOS arm64 at the earlier
+`0.292.0-beta` revision `29388647dd6dc9e5bbea177c94b09425194b16c4`.
+For delayed results, use the [ticket checks](background-jobs.md#decide-which-result-still-counts)
 before choosing a view to update.
 
 Typed access grants state/property access only. It cannot replace a widget Box,
@@ -397,16 +395,7 @@ editor operations. Internal editor snapshots and changes continue through
 ## Current source: show validation beside a retained field
 
 Start with the complete [Form Field example](../../examples/form_field.rs).
-Use a native `0.294.0-beta` source checkout with the
-[Save checkpoint](../../examples/form_field.rs#L90-L116) below and default
-features. Run it from the checkout root.
-
-The earlier `0.292.0-beta` source at `29388647dd6dc9e5bbea177c94b09425194b16c4`
-used a submit flag. The form recipe and feedback were qualified at
-`7792d8cb619a8dc32694c872299d05838dd8052e`
-under [HAL-414 section 7](../specs/SPEC-HAL-414-Form-Field-Composition.md#7-adopted-first-profile---todo-field-composition-2026-12-09).
-The earlier check included an independent Rust application using the
-public library dependency. That evidence applies to its source revision.
+Run it from the [shared native checkout](index.md#learn-by-building) root.
 
 ```sh
 cargo run --locked --example form_field
@@ -417,30 +406,49 @@ cargo run --locked --example form_field
 1. Type `ab` and choose **Save**. Click the title field again and add
    `c` at the end. The title is now `abc`. **Enter at least 3 characters.** still shows
    the decision for `ab`. Choose **Save** again to clear it.
-2. Put two spaces on each side of `ab` so the title is `  ab  ` and
+2. Put two spaces on each side of `ab` so the title is `"  ab  "` and
    choose **Save**. The field keeps the spaces and shows the same diagnostic. Choose
    **Save** again without editing to keep the same message.
-3. Insert `c` before the trailing spaces so the title is `  abc  `.
+3. Insert `c` before the trailing spaces so the title is `"  abc  "`.
    The message stays visible while you edit. Choose **Save** to accept
    the padded title and clear the message in the same mounted field.
 
-Typing supplies the latest title through the value slot. Save requests
-a check of that title. The screen takes the pending text before settling
-the request. [The validation rule](../../examples/form_field.rs#L32-L39)
+Type the text inside the quotes, including its spaces. Typing supplies the latest title
+through the value slot. Save requests a check of that title. The screen
+[takes the pending text before processing Save](../../examples/form_field.rs#L90-L116).
+[The validation rule](../../examples/form_field.rs#L32-L39)
 uses `trim().chars().count()` to count Unicode scalar values after trimming
 the ends. The stored title keeps its original bytes. Save only validates
 in memory.
 
-Change only [`MIN_TITLE_CHARS`](../../examples/form_field.rs#L17) to `5` and
-run the example again. The help reads **Use at least 5 characters.**
-Save `  abcd  ` to see **Enter at least 5 characters.** Insert a fifth
-letter before the trailing spaces and Save again to clear it.
+Try a five-character minimum in the [separate project](getting-started.md#create-a-separate-cargo-application).
+From `halcyon-counter`, copy the example only if the destination is missing.
+
+```sh
+mkdir -p src/bin
+if [ ! -e src/bin/form_field.rs ] && [ ! -L src/bin/form_field.rs ]; then
+    cp ../examples/form_field.rs src/bin/form_field.rs
+fi
+```
+
+In the copy, change only [`MIN_TITLE_CHARS`](../../examples/form_field.rs#L17)
+to `5`. Run these commands in `halcyon-counter`.
+
+```sh
+cargo test --locked --bin form_field
+cargo run --locked --bin form_field
+```
+
+The help reads **Use at least 5 characters.** Save `"  abcd  "` to see
+**Enter at least 5 characters.** Insert a fifth letter before the trailing
+spaces and Save again to clear it. Both example tests passed with the
+changed minimum in a separate native project.
 
 The [one-batch test](../../src/tests/app/local_commands_tests.rs#L2494)
 routes `ab`, Save and the later `c` before one frame. The
 [padded-title test](../../src/tests/app/local_commands_tests.rs#L2525)
-checks both strings, equal feedback and retained identities. Restore
-the default of `3` before running both.
+checks both strings, equal feedback and retained identities. Run those
+tests from the checkout root on the original example with its default of `3`.
 
 ```sh
 cargo test --locked -p halcyon-rs --lib core::app::local_commands_tests::form_field_save
@@ -449,6 +457,13 @@ cargo test --locked -p halcyon-rs --lib core::app::local_commands_tests::form_fi
 To check the field's lifetime and layout, run the four [composition tests](../../tests/composition_tests.rs#L594-L802)
 with `cargo test --locked --test composition_tests form_field`. They cover
 preserving control state, refused feedback, failed construction and wrapping.
+
+The earlier `0.292.0-beta` example at `29388647dd6dc9e5bbea177c94b09425194b16c4`
+used a submit flag. The form recipe and feedback were qualified at
+`7792d8cb619a8dc32694c872299d05838dd8052e`
+under [HAL-414 section 7](../specs/SPEC-HAL-414-Form-Field-Composition.md#7-adopted-first-profile---todo-field-composition-2026-12-09).
+That earlier check included an independent Rust application using the
+public library dependency.
 
 For a form inside a larger editor, follow [the last edit before switching
 documents](document-workspace.md#process-the-old-editor-before-switching).

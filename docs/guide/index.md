@@ -17,35 +17,32 @@ Already have a question? [Look it up in the FAQ](faq.md#questions-that-come-up-w
 
 ## Learn by building
 
-Each exercise has an observable result. Use a Rust toolchain and a
-Halcyon checkout. You can go straight to the task you need.
+Use the native `0.294.0-beta` source checkout at
+`4955837d47253a2ebac715e2bb4bb9e92e5e5546` with default features for the
+path from **First window** through **Concurrent work**. Run the repository
+examples from the checkout root. Build the copied counter and the review in
+the separate `halcyon-counter` project inside the checkout.
 
 | Level | Try this | Check your understanding |
 | --- | --- | --- |
-| First window | [Change the counter](getting-started.md#make-one-change-then-continue) | Can you make three clicks produce six and check overflow without opening a window? |
-| Interaction | [Follow a click into a label](data-and-update-patterns.md#follow-one-write) and [reverse two commands](local-commands.md#2-try-add1-double-and-reset-in-different-orders) | Why can the same label write happen twice while a click counts once? |
-| Forms | [Validate a title](data-and-update-patterns.md#try-two-inputs-that-look-almost-identical) | Which title does Save check if another letter follows in the same batch? |
-| Application structure | [Build a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps) or [review and reserve a shipment](application-structure.md#review-and-reserve-a-shipment) | Can you change the shipping decision and test it without creating a window? |
+| First window | [Build the counter](getting-started.md#current-source-your-first-native-application) and [change its increment](getting-started.md#make-one-change-then-continue) | How can you check the new increment and overflow without opening a window? |
+| Interaction | [Follow a click into a label](data-and-update-patterns.md#follow-one-write) and [order commands and settle an edit](local-commands.md) | Why can the same label write happen twice while a click counts once? |
+| Forms | [Validate a title](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field) | Which title does Save check if another letter follows in the same batch? |
+| Application structure | [Add a three-step review](application-structure.md#keep-one-screen-while-the-user-moves-through-steps) | Which controls stay mounted when you change pages? |
+| Editable review | [Review and reserve a shipment](application-structure.md#review-and-reserve-a-shipment) | Which action asks for a new reservation? |
+| Concurrent work | [Process late results](background-jobs.md) | Which jobs survive closing a view? Can an older reply clear a newer request? |
 | Reusable components | [Extract a two-label readout](data-and-update-patterns.md#extract-a-reusable-readout) | When is it safe to record a revision as displayed? |
 | Layout | [Resize a workspace](layout-scrolling-and-geometry.md#keep-an-inspector-usable-in-a-small-window) | Which divider position should survive a canceled drag? |
 | Data views | [Sort tasks and extend a tree](tabular-and-hierarchical-views.md#find-the-same-record-after-a-sort) | Can you find the original record when its row number changes? |
 | Advanced editing | [Switch documents](document-workspace.md) and [edit data in two windows](multi-window-editors.md) | Where does the last edit go when two views change at once? |
-| Concurrent work | [Process late results](background-jobs.md) | Which jobs survive closing a view? Can an older reply clear a newer request? |
 | GPU integration | [Compose two objects with shared depth](shared-depth-viewport.md) | What work changes when only the camera moves? |
 | Rendering and input | [Test a hit without a window](shared-depth-viewport.md#prove-the-timing-without-a-window) | Is a hit still valid between requesting and preparing a new frame? |
 
-The counter and local-command paths, the editable shipment review, and the
-[background-jobs input-repair exercise](background-jobs.md#repair-an-edit-without-reviving-an-old-preview)
-use the `0.293.0-beta` source checkout at
-`e8628c41e27af72b94fb3bf746615ff47d9b3994` with default features.
-The title exercise uses the [Save-checkpoint `0.294.0-beta` source](data-and-update-patterns.md#current-source-show-validation-beside-a-retained-field).
-The other dated exercises in this table keep the
-`0.292.0-beta` source revision `29388647dd6dc9e5bbea177c94b09425194b16c4`.
-Run Cargo commands
-from the repository root unless an exercise puts you in its own project.
-[Examples by source file](examples-index.md#practice-on-a-complete-application)
-lists the programs. Earlier walkthroughs, including Experiment Editors,
-retain their own verification dates. For the separately verified
+[Examples by source file](examples-index.md#current-source-checked-command-projection-2026-12-27)
+lists the commands for the native path. The other dated exercises keep
+their `0.292.0-beta` source revision `29388647dd6dc9e5bbea177c94b09425194b16c4`.
+Earlier walkthroughs such as Experiment Editors retain their own
+verification dates. For the separately verified
 `0.280.0-beta` package, start with the
 [registry instructions](getting-started.md#published-package-native-and-web).
 
@@ -132,7 +129,7 @@ or settle contradictions.
   development history, architecture, participation, licensing, security
   reporting, and project status.
 - **Build a first application:** [Getting started](getting-started.md#current-source-your-first-native-application)
-  begins with the pinned `0.293.0-beta` checkout counter, a separate Cargo
+  begins with the native checkout counter, a separate Cargo
   application, weak command emission and checked retained output. Continue with
   [ordered commands, independent counters and editor settlement](local-commands.md). The [published-package recipe](getting-started.md#published-package-native-and-web)
   uses exactly published 0.280.0-beta with the same typed construction and

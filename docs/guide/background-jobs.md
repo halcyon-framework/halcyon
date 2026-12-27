@@ -18,8 +18,7 @@ second window and opens it again. A result arrives. Should the application
 keep it? Try two operations on the same text that need different answers.
 
 Run [Async Analysis](../../examples/async_analysis.rs) from the
-`0.293.0-beta` source at `4ce67389b61b3cf04b0a1d1ab8ee04b458117c5f`
-with default features on a native desktop.
+[shared native checkout](index.md#learn-by-building) root.
 This exercise runs entirely on your machine.
 
 ~~~sh
@@ -149,8 +148,8 @@ already finished.
 
 ### Repair an edit without reviving an old preview
 
-Use the pinned `0.293.0-beta` checkout above. Run these tests from its root
-to control when the reply is delivered.
+Run these tests from the checkout root to control when the reply is
+delivered.
 
 ~~~sh
 cargo test --locked --example async_analysis rejected_edit_keeps_pending_previews_canceled_after_identical_repair
@@ -257,7 +256,8 @@ and drain path. If an old ticket was rejected, inspect the newer one.
 The native `0.292.0-beta` example at
 `29388647dd6dc9e5bbea177c94b09425194b16c4` compiled and its model, worker,
 lifecycle and projection tests passed on macOS arm64. The input-repair
-exercise uses the `0.293.0-beta` pin above. The desktop walkthrough
+tests passed at `0.293.0-beta` in
+`4ce67389b61b3cf04b0a1d1ab8ee04b458117c5f`. The desktop walkthrough
 is a manual exercise. The worker pool, limits, ticket types and choice of
 which results to retain are application code (authority **none**,
 implementation **implemented**). These narrower framework contracts are
