@@ -726,31 +726,45 @@ fn check_containment_recursive(tree: &WidgetTree, node_id: NodeId) {
 // SPEC-HAL-043: Frame Timers, Throttling, Idle Frames (Phase 1: API surface)
 // ============================================================================
 
-/// SPEC-HAL-043: Reason why the current frame was triggered.
-/// Used for throttling decisions and debugging.
+/// The reason recorded in [`FrameTime::reason`] when the ticker starts a frame.
+///
+/// The ticker starts with `Forced` pending. Each call to
+/// [`EngineTicker::notify_reason`] replaces the pending reason. At frame start,
+/// the ticker records that reason and resets the pending value to `Tick`,
+/// the default. Rendering and presentation have separate frame decisions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FrameReason {
-    /// Frame triggered by user input (mouse, keyboard, etc.)
+    /// Input was reported to the ticker.
     Input,
-    /// Frame triggered by an active animation
+
+    /// Animation or ongoing update work was reported to the ticker.
     Animation,
-    /// Frame triggered by a timer expiration
+
+    /// A timer notification was reported to the ticker.
     Timer,
-    /// Frame explicitly forced (startup, resize, window redraw) - MUST render
+
+    /// An explicit frame request that keeps the ticker active.
     Forced,
-    /// Default platform tick with no specific event - can lead to idle after 2 frames
+
+    /// The default reason restored after a frame begins.
     #[default]
     Tick,
 }
 
-/// SPEC-HAL-043 Phase 2: Engine activity state for idle detection.
-/// Tracks whether the engine has meaningful work or is idle.
+// SPEC-HAL-043 section 10 is draft timing context. This ticker enters Idle
+// at frame start when the current and previous reasons are both Tick.
+/// The ticker's activity state for [`EngineTicker::should_throttle`].
+///
+/// The ticker starts active. A non-`Tick` notification immediately sets
+/// the state to [`Self::Active`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EngineActivity {
-    /// Engine has active input, animations, or timers
+    /// The ticker's idle throttle is off.
     #[default]
     Active,
-    /// Engine is idle (consecutive Forced frames, no activity)
+
+    /// Set at frame start when the current and previous reasons are both
+    /// `Tick`. The idle throttle uses time since the last recorded render.
     Idle,
 }
 
