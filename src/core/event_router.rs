@@ -1429,24 +1429,31 @@ impl EventRouter {
             composite_text_edit::{CompositeEditOrigin, CompositeEditOutcome},
             widget::EventContext,
         };
+
         let row_escape = matches!(&input, WidgetInput::ClearRowSelectionOnEscape);
         let origin = match &input {
             #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
             WidgetInput::HostChoice(_) => CompositeEditOrigin::HostChoice,
             _ => CompositeEditOrigin::CurrentInput,
         };
+
         self.assert_routing_phase();
         let Some(node_id) = tree.find_node_by_widget_id(widget_id) else {
             return false;
         };
+
         if !tree.participates_in_frame(node_id) {
             return false;
         }
+
+        // Focus, Window and IME Cancel bypass the resident editor's readiness gate.
         if !matches!(event, Some(Event::Focus(_) | Event::Window(_) | Event::Ime(crate::core::event::ImeEvent::Cancel)))
             && tree.node(node_id).is_some_and(|node| !tree.composite_choice_input_ready(node))
         {
             return false;
         }
+
+        // Scroll delivery can use its own authority independently of pointer capture.
         let pointer_id = match event {
             Some(Event::Pointer(p)) => p.id,
             _ => PointerId::MOUSE,
@@ -1454,11 +1461,14 @@ impl EventRouter {
         let is_scroll = matches!(event, Some(Event::Pointer(p)) if matches!(p.kind, PointerEventKind::Scroll { .. }));
         let has_capture = domain_state.pointer_capture_manager.current_capture(pointer_id) == Some(widget_id)
             || (is_scroll && domain_state.scroll_capture_owner == Some(widget_id));
+
+        // Gather popup and rail hit facts before borrowing the host mutably.
         let combo_popup_hit = if phase == EventPhase::Target && matches!(event, Some(Event::Pointer(_) | Event::Key(_))) {
             tree.combo_popup_input_geometry(widget_id)
         } else {
             None
         };
+
         let scrollbar_rail_point = if let Some(Event::Pointer(pointer)) = event
             && matches!(pointer.kind, PointerEventKind::Move | PointerEventKind::Up)
             && pointer.pointer_type != PointerType::Touch
@@ -1473,6 +1483,7 @@ impl EventRouter {
         } else {
             None
         };
+
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard = self.clipboard_ptr();
         // End the complete host context and Widget borrow before child lookup.
@@ -1480,12 +1491,15 @@ impl EventRouter {
             let Some(node) = tree.node_mut(node_id) else {
                 return false;
             };
+
+            // TouchTap has its own callback. This gate applies to ordinary touch pointer input.
             if matches!(&input, WidgetInput::Ordinary)
                 && matches!(event, Some(Event::Pointer(p)) if p.pointer_type == PointerType::Touch)
                 && !node.widget.accepts_touch_pointer_input()
             {
                 return false;
             }
+
             crate::core::deferred_wiring::assert_sealed_for_phase(node.widget.as_ref(), "event");
             let mut cx = EventContext::new(
                 widget_id,
@@ -1498,12 +1512,14 @@ impl EventRouter {
                 self.is_ctrl_double_tap_active(),
                 domain_state.keyboard_mode,
             );
+
             if let (WidgetInput::Ordinary, Some(Event::Pointer(pointer))) = (&input, event) {
                 cx.set_routed_click_count(pointer.kind);
             }
             cx.set_pointer_route_origin(route_origin);
             cx.set_combo_popup_hit(combo_popup_hit);
             cx.set_scrollbar_rail_point(scrollbar_rail_point);
+
             let handled = match input {
                 WidgetInput::Ordinary => node
                     .widget
@@ -1519,8 +1535,10 @@ impl EventRouter {
                     .downcast_mut::<crate::widgets::combo_box::ComboBox>()
                     .is_some_and(|combo| combo.select_host_option(&mut cx, option)),
             };
+
             (handled, cx.take_composite_edit(), cx.take_dispatch_effects())
         };
+
         if request.is_some() {
             // Only ordinary prerequisite host activation precedes child work.
             // Explicit exit and redirect retain precedence.
@@ -1529,10 +1547,12 @@ impl EventRouter {
                     self.request_focus_with_text_engine(tree, widget_id, domain_state, text_engine_ptr.map(|p| unsafe { &mut *p }));
                     effects.focus_requested = false;
                 }
+
                 let pointer_entry = phase == EventPhase::Target
                     && route_origin != PointerRouteOrigin::Overlay
                     && !has_capture
                     && matches!(event, Some(Event::Pointer(p)) if p.kind == PointerEventKind::Down && p.button == Some(PointerButton::Primary));
+
                 if domain_state.focus_manager.focused() == Some(widget_id)
                     && domain_state.keyboard_mode != KeyboardAuthorityMode::Capture
                     && (effects.keyboard_capture_requested || pointer_entry)
@@ -1543,11 +1563,15 @@ impl EventRouter {
                     let entry = self.invoke_composite_lifecycle(tree, widget_id, CompositeLifecycle::CaptureEnter, domain_state, text_engine_ptr, false, true);
                     effects.keyboard_capture_requested = false;
                     self.continuous_frames_requested = true;
+
+                    // Combine the Capture-entry request with the input before child work.
                     if let Some(entry) = entry {
                         request = match crate::widgets::composite_edit_host::combine_entry_request(entry, request.take().expect("current composite request")) {
                             Ok(combined) => Some(combined),
                             Err((outcome, current)) => {
                                 tracing::error!(?outcome, "invalid composite entry combination");
+
+                                // The host can settle handling for the refused combination.
                                 let reply = self.resume_composite_failure(
                                     tree,
                                     widget_id,
@@ -1565,6 +1589,7 @@ impl EventRouter {
                     }
                 }
             }
+
             if let Some(request) = request {
                 match tree.composite_editor_id(widget_id) {
                     Ok(id) => {
@@ -1580,12 +1605,15 @@ impl EventRouter {
                             &mut animation,
                             &mut effects,
                         );
+
                         // Request admission was only provisional. The completed
                         // transaction decides consumption, including whether a
                         // paired native TextInput must be suppressed.
                         handled = reply.handled;
                     }
                     Err(outcome) => {
+                        // A refused relation can still resume the host. DeniedConsume
+                        // retains its explicit consumption disposition.
                         let reply =
                             self.resume_composite_failure(tree, widget_id, request, outcome, domain_state, text_engine_ptr, &mut animation, &mut effects);
                         handled = reply.handled || outcome == CompositeEditOutcome::DeniedConsume;
@@ -1593,6 +1621,7 @@ impl EventRouter {
                 }
             }
         }
+
         let settled = self.finish_widget_dispatch(
             tree,
             node_id,
@@ -1606,6 +1635,7 @@ impl EventRouter {
             handled && !row_escape,
             effects,
         );
+
         // The semantic owner invalidates exactly its changed row presentation.
         // Do not add the ordinary handled-event paint invalidation on the host.
         if row_escape { handled } else { settled }
@@ -1621,18 +1651,25 @@ impl EventRouter {
         subject: &crate::runtime::actions::ActionSubject,
     ) -> crate::runtime::actions::ActionOutcome {
         use crate::runtime::actions::{ActionOutcome, ActionRefusal};
+
+        // Resolve the exact mount before checking whether its context participates.
         let owner = mount.owner();
         let Some(node) = tree.find_node_by_widget_id(owner) else {
             return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
         };
+
         if tree.concrete_mount(owner).as_ref() != Some(mount) {
             return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
         }
+
         if !tree.participates_in_frame(node) {
             return ActionOutcome::Rejected(ActionRefusal::BlockedContext);
         }
+
         let tree_ptr = tree as *mut WidgetTree;
         let text_ptr = text_engine as *mut dyn crate::core::text_engine::TextEngine;
+
+        // Execute the resolved action in a temporary Routing context.
         let previous = self.current_phase.replace(Some(InputPipelinePhase::Routing));
         let (outcome, effects) = {
             let mut cx = crate::core::widget::EventContext::new(
@@ -1649,6 +1686,8 @@ impl EventRouter {
             let outcome = tree.node_mut(node).unwrap().widget.execute_action(&mut cx, request, subject);
             (outcome, cx.take_dispatch_effects())
         };
+
+        // The context has ended. Its effects settle in Routing without an input event.
         self.finish_widget_dispatch(
             tree,
             node,
@@ -1662,6 +1701,7 @@ impl EventRouter {
             matches!(outcome, ActionOutcome::Handled),
             effects,
         );
+
         self.current_phase.set(previous);
         outcome
     }
@@ -1686,6 +1726,7 @@ impl EventRouter {
             _ => PointerId::MOUSE,
         };
         let mut relative_release = None;
+
         // Process capture/focus requests from widget
         // SPEC-HAL-128: Use new PointerCaptureManager alongside legacy PointerCapture
         // SPEC-HAL-079: Support CaptureMode (Soft vs Hard)
@@ -1698,6 +1739,9 @@ impl EventRouter {
             );
             // INV-PC1: Explicit capture request from widget
             let mode = effects.capture_mode;
+
+            // Mirror successful mouse capture. Touch Down qualification uses
+            // the stored press and the current concrete mount.
             if let Err(e) = domain_state.pointer_capture_manager.request_capture_with_mode(pointer_id, widget_id, mode) {
                 tracing::warn!("SPEC-HAL-128: Capture request denied for {:?}: {:?}", widget_id.0, e);
             } else if pointer_id == PointerId::MOUSE {
@@ -1710,6 +1754,7 @@ impl EventRouter {
                 domain_state.pointer_capture_manager.qualify_touch_capture(press.touch_identity(), mount);
             }
         }
+
         if effects.release_capture {
             // INV-079-WIDGET-RELEASE-IN-ROUTING: Widget-explicit release in Routing phase
             #[cfg(debug_assertions)]
@@ -1717,12 +1762,16 @@ impl EventRouter {
                 self.current_phase.get() == Some(InputPipelinePhase::Routing),
                 "INV-079-WIDGET-RELEASE-IN-ROUTING: widget release outside Routing phase"
             );
+
+            // Select the exit for a matching relative binding here. Cleanup
+            // follows the remaining dispatch effects.
             let active_relative_binding = domain_state
                 .relative_pointer_authority
                 .as_ref()
                 .and_then(|authority| authority.active())
                 .map(|activation| activation.binding())
                 .filter(|binding| binding.pointer_id() == pointer_id && binding.capture_owner() == widget_id);
+
             if let Some(binding) = active_relative_binding {
                 relative_release = Some(
                     if matches!(
@@ -1747,32 +1796,34 @@ impl EventRouter {
                 self.restore_hidden_cursor_for_widget(widget_id);
             }
         }
+
         if let Some(redirect_id) = effects.focus_redirect {
             // Cross-widget focus transfer with proper lifecycle.
+            // When focus leaves a live Capture owner, the transfer switches to
+            // Navigation and sends CaptureLeave. A separate Blur follows if
+            // the old owner is still present.
             self.request_focus_with_text_engine(tree, redirect_id, domain_state, text_engine_ptr.map(|p| unsafe { &mut *p }));
 
             // Adjust keyboard mode for the target widget.
+            // Capture entry needs both eligibility and resident readiness.
             if let Some(target_node) = tree.find_node_by_widget_id(redirect_id) {
                 let eligible = tree
                     .node(target_node)
                     .is_some_and(|node| node.widget.capture_eligible() && tree.composite_choice_input_ready(node));
+
                 if eligible {
-                    // Target supports Capture — enter it.
                     domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Capture;
                     self.invoke_composite_lifecycle(tree, redirect_id, CompositeLifecycle::CaptureEnter, domain_state, text_engine_ptr, false, false);
                 } else {
-                    // Target doesn't support Capture — release to Navigation.
                     if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
                         domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
-                        // on_capture_leave for the OLD widget is handled by
-                        // request_focus_for_widget's on_blur callback — the
-                        // old widget clears its internal capture state there.
                     }
                 }
             }
         } else if effects.focus_requested {
             self.request_focus_with_text_engine(tree, widget_id, domain_state, text_engine_ptr.map(|p| unsafe { &mut *p }));
         }
+
         if effects.keyboard_capture_requested {
             // SPEC-HAL-176 INV-176-MODE-2: A request_keyboard_capture
             // when the domain is ALREADY in Capture is not a
@@ -1835,7 +1886,10 @@ impl EventRouter {
                 let candidate_id = candidate.candidate_id;
                 domain_state.gesture_registry.push_commit_request(pointer_id, candidate_id);
             } else {
-                if tree.node(node_id).is_some_and(|node| node.widget.as_any().is::<crate::core::composition::WindowRegion>()) {
+                if tree
+                    .node(node_id)
+                    .is_some_and(|node| node.widget.as_any().is::<crate::core::composition::WindowRegion>())
+                {
                     tracing::debug!(target: "halcyon::native_geometry", owner = ?widget_id, "retained native region admission unavailable");
                 } else {
                     tracing::warn!("SPEC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found", widget_id.0);
@@ -1848,6 +1902,8 @@ impl EventRouter {
         if effects.continuous_frames {
             self.continuous_frames_requested = true;
         }
+
+        // Bind the reveal to the current concrete mount for later qualification.
         if let Some(tab) = effects.tab_strip_reveal {
             if let Some(mount) = tree.concrete_mount(widget_id) {
                 self.pending_tab_strip_reveal = Some(TabStripReveal { mount, tab });
@@ -1855,16 +1911,26 @@ impl EventRouter {
         }
 
         // INV-CURSOR-EPHEMERAL: Propagate cursor request to event router.
-        // Last widget to request wins.
+        // Check native-region cursor eligibility before recording the request.
+        // Hidden requires mouse capture. Its owner can suppress another
+        // widget's visible request.
         if let Some(cursor) = effects.cursor {
-            let region = tree.node(node_id).and_then(|node| node.widget.as_any().downcast_ref::<crate::core::composition::WindowRegion>());
+            let region = tree
+                .node(node_id)
+                .and_then(|node| node.widget.as_any().downcast_ref::<crate::core::composition::WindowRegion>());
             let cursor = if let Some(region) = region {
-                if domain_state.native_geometry.as_ref().is_some_and(|owner| owner.cursor_allowed(tree, widget_id, region.operation())) {
+                if domain_state
+                    .native_geometry
+                    .as_ref()
+                    .is_some_and(|owner| owner.cursor_allowed(tree, widget_id, region.operation()))
+                {
                     cursor
                 } else {
                     CursorIcon::NotAllowed
                 }
-            } else { cursor };
+            } else {
+                cursor
+            };
             self.record_cursor_request(widget_id, cursor, domain_state);
         }
 
@@ -1875,6 +1941,7 @@ impl EventRouter {
         if let Some(exit) = relative_release {
             self.terminate_relative_pointer(Some(tree), domain_state, exit, self.relative_window_facts.get());
         }
+
         handled
     }
 
