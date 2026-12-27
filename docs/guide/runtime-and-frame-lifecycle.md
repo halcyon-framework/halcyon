@@ -50,15 +50,15 @@ on every click.
 
 ### Which hook should run now?
 
-The [current Screen trait](../../src/core/app/screen.rs#L132-L275)
+The [`0.296.0-beta` Screen trait](../../src/core/app/screen.rs#L26)
 separates three decisions. The following trace covers the active base
 screen. It omits navigation and modal processing.
 
-1. **Do I need structure?** `Screen::mount` installs one root. The
-   default hook supports older `build` implementations. The default
-   `take_rebuild_flag` returns `true`. Hello World overrides it to
-   return `false` because its own structure is constant. The runtime
-   still performs initial construction and can require a fresh mount.
+1. **Do I need structure?** The first traversal calls `Screen::mount` to
+   install one root. The default construction hook bridges older `build`
+   implementations. Later traversals retain the root unless there is a
+   structural request. Hello World uses that default for its constant
+   controls and writes only the count.
 2. **Does later input need the result now?** Use `flush_pending_actions`
    to consume editor values and settle pending actions. A second input
    in the same frame can require another such checkpoint. If Clear is
@@ -149,31 +149,32 @@ Constructed in `App::run` before the loop [implementation: implemented —
 
 ## 2. The Screen Contract
 
-Live trait: `src/core/app.rs:4785-4909` [implementation: implemented]. Hooks
-and when they run:
+The [live `Screen` trait](../../src/core/app/screen.rs#L26) provides these
+hooks.
 
-- `build(&mut ScreenFrameContext)` — mounts the screen's root widget.
-  Navigation is forbidden inside `build()` (doc comment at the trait).
-  Called only when a rebuild is needed (§4).
-- `update(&mut WidgetTree)` — every frame, "regardless of rebuild flag",
-  for data-driven value updates on retained widgets; tree structure must not
-  be modified here (trait doc). Called from `rebuild_active_view`
-  [implementation: implemented — `src/core/app.rs:5680-5681`].
+- `mount(&mut ScreenFrameContext)` installs one root at first construction
+  and on rebuild. Its default calls legacy `build` once per construction.
+  Navigation belongs outside those hooks.
+- `update(&mut WidgetTree)` projects nonstructural values after each
+  construction decision, including retained traversals. App updates the
+  active base first, then each mounted modal bottom to top.
 - `handle_input(FusedInputEvent, cx)` — modals top-first, then base screen,
   before widget-tree routing and global shortcuts; navigation allowed here
   (SPEC-HAL-018 Stage 7 doc on the trait).
-- `flush_pending_actions(cx)` — once per frame after widget-tree routing,
-  before scene build; poll widget sinks here for same-frame application
-  (trait doc; see also `data-and-update-patterns.md`).
+- `flush_pending_actions(cx)` runs at the action checkpoint after input
+  routing. Later dependent input can require another checkpoint in the
+  same frame.
 - `handle_app_event`, `handle_signal` — app-level events; signals arrive in
   the Signal Delivery Phase after input routing and before layout/scene/paint
   (trait doc; SPEC-HAL-161/162 machinery).
 - Modal-only: `covers_point` (hit-test shielding, Stage 8),
   `dismiss_policy` (SPEC-HAL-127 Stage 4: OverlayRoot decides dismissal, the
   modal must not).
-- `mark_rebuild` / `take_rebuild_flag` — Stage 12 incremental rebuild.
-  **Default `take_rebuild_flag` returns `true` — a screen rebuilds every
-  frame unless it overrides this pair** (trait doc). Consumer-relevant.
+- `mark_rebuild` defaults to an empty hook. AppRoot keeps a separate entry
+  flag and calls `take_rebuild_flag` once per considered entry before the
+  mount decision, including when that entry flag is set. The default
+  returns `false` under [HAL-410 §3.1](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md#31-rebuild-policy-binding-amendment-2026-12-27).
+  An override can consume a screen-owned flag or return `true` every time.
 - `paint_child_window_scene` — bounded surface-scoped render path for
   runtime child OS windows (SPEC-HAL-151 keeps the retained tree
   primary-window-only; trait doc).
@@ -240,13 +241,12 @@ Inside the primary window's `RedrawRequested` arm, after input routing
 3. SPEC-HAL-248 navigation frame projection pulled into `ScreenHost` —
    `:10601-10623`.
 4. **Rebuild phase** — `app_root.rebuild_active_view(&mut widget_tree)`,
-   `:10626`. Per base screen entry: teardown pending widgets, decide
-   `needs_rebuild || screen.take_rebuild_flag()`; on rebuild, remove the old
-   mounted node, call `Screen::build`, assert exactly one mounted root
-   (`INV-REBUILD-ROOT`), and `mark_layout_dirty(root)`; otherwise skip.
-   In both cases `screen.update(tree)` runs — the retained per-frame data
-   path — then modals build conditionally bottom-to-top
-   [`src/core/app.rs:5611-5690`].
+   [construction owner](../../src/core/app/app_root.rs#L442). It drains
+   pending teardowns, reads the screen flag once, then checks the entry and
+   screen requests. On construction it retires the previous root, calls
+   `Screen::mount`, checks for one installed root and marks layout dirty.
+   Otherwise it keeps the root and handles. The base updates after its own
+   decision, followed by each modal's construction decision and update.
 5. Lifecycle cleanup — destroyed widgets drain to `EventRouter`
    (`on_widgets_destroyed`) with focus-chain recovery if the focused widget
    died; removed nodes drop signal subscriptions (SPEC-HAL-031); primary-
@@ -336,8 +336,10 @@ per data event [authority: binding — SPEC-HAL-354:283-296].
 
 Three distinct reuse levels, each with its own gate:
 
-1. **Screen rebuild** is skipped per-screen unless flagged (§4 step 4).
-   Skipping rebuild does not skip `screen.update`.
+1. **Screen construction** runs on the first traversal or an explicit
+   request (§4 step 4). Both `mount` and legacy `build` retain the installed
+   widgets by default thereafter. Property writes use checked setters
+   and their narrow invalidation. An explicit rebuild gets fresh handles.
 2. **Layout** is a no-op reusing the last completed geometry generation when
    the root is layout-clean and root constraints are unchanged
    [authority: binding — SPEC-HAL-354:202-206]. The retained paint path

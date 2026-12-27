@@ -189,10 +189,6 @@ impl Screen for ReviewScreen {
             Err(error) => eprintln!("Cannot process review input: {error}"),
         }
     }
-
-    fn take_rebuild_flag(&mut self) -> bool {
-        false
-    }
 }
 ~~~
 
@@ -211,8 +207,8 @@ This fixed, read-only review logs integration errors to the terminal.
 A suspended receiver waits. A retired receiver drops its page identity.
 Pending work and a refused projection stay with the receiver for the
 next eligible opportunity. See [what each outcome means](local-commands.md#read-the-result-at-three-levels).
-Returning `false` from `take_rebuild_flag` keeps ordinary step changes
-on the existing controls.
+The first traversal mounts the review. The default retains those controls
+on later traversals, so changing a step updates the same page Label.
 
 ### Run the review
 
@@ -278,9 +274,10 @@ requires a particular directory structure.
 
 ### Scope of the review example
 
-The checked-write program built in a separate native project with the
-shared checkout as a default-feature dependency. The state test and
-the optional two-page test passed on macOS arm64.
+The three blocks above built and the state test passed in a separate native
+project using the `0.296.0-beta` source checkout with default features.
+The earlier `0.294.0-beta` consumer passed the state test and the optional
+two-page test on macOS arm64.
 
 On 2026-12-26 the earlier `0.292.0-beta` program at
 `29388647dd6dc9e5bbea177c94b09425194b16c4` built as a separate native
@@ -295,8 +292,8 @@ contracts are **binding** and **implemented** in the cited scope.
 
 | Operation | Contract | Source |
 | --- | --- | --- |
-| Mount, settle and retain controls | [HAL-410 sections 2–4](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md), [HAL-408](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md) | [`Screen` callbacks](../../src/core/app/screen.rs#L145-L275) |
-| Bind and process commands | [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`bind_local_commands`](../../src/core/app/local_commands.rs#L707), [`settle_with`](../../src/model/local_commands.rs#L924) |
+| Mount, settle and retain controls | [HAL-410 sections 2–4](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md), [HAL-408](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md) | [`Screen`](../../src/core/app/screen.rs#L26) |
+| Bind and process commands | [HAL-425F section 9](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md) | [`bind_local_commands`](../../src/core/app/local_commands.rs#L730), [`settle_with`](../../src/model/local_commands.rs#L892) |
 | Update an installed label | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Checked label write](data-and-update-patterns.md#follow-one-write) |
 
 ## Review and reserve a shipment
@@ -465,14 +462,16 @@ see [what the reducer can report](local-commands.md#what-if-the-reducer-cannot-f
 
 ### How much separation earns its keep?
 
-In the counter,
+In the counter qualified with `0.295.0-beta` at
+`b89282527d6e1fb2b08db102faef20e94c794725`,
 [`Counter::increment` and `Counter::text`](../../examples/hello_world.rs#L20-L34)
 need only counter state. [The Screen's `project` closure](../../examples/hello_world.rs#L66)
 borrows the Screen's handle and uses `LocalCommandProjection::checked` to write the caption
-and report failure. The [local-command recipe](local-commands.md#1-connect-a-click-to-a-counter)
-shows both operations in the same `settle_with` call. In the review
-program above, `Step::caption` likewise derives text from application values
-and the screen performs the checked write.
+and report failure. It uses [`settle_readout_with`](../../examples/hello_world.rs#L75)
+because the count is independent output. In the review above,
+`Step::caption` likewise derives text from application values. The review
+uses `settle_with` because its page must be current before later navigation
+input proceeds. Recovery projects the chosen page without another Next.
 
 Extract a view when the same controls appear twice or a group of
 handles must be replaced together. Separate an application operation
@@ -938,18 +937,28 @@ uses the same hook. Install exactly one root under `cx.parent_node`, using
 ordinary construction or `cx.mount(recipe)`. The real widgets belong to the
 existing tree, so the Screen needs no placeholder Widget or returned borrow.
 
-Legacy build-only Screens remain supported: the default `mount` reborrows the
-context and calls `build` once. When both are implemented, App calls only
-`mount`. Implementing neither fails at construction. Direct legacy `build`
-calls remain available; the borrowed return does not select App's actual root.
+Legacy build-only Screens use the default `mount`, which reborrows the
+context and calls `build` once for each construction. When both hooks are
+implemented, App calls `mount`. A Screen must implement at least one.
+Direct legacy `build` calls still return the implementation's borrowed widget.
+App uses the root installed in the tree.
 
 Each retained traversal calls `update` once for the active mounted base, then
 each mounted modal bottom to top, after that entry's own construction decision.
 A covered modal may project data, but gains no input or action eligibility.
-The default rebuild policy still requests rebuilding every traversal. Retained
-Screens keep the existing flag pattern and use checked handles and narrow
-effects for changed values. Insert/remove/replace at the existing lawful
-construction or deferred boundary, never inside `update`, Layout or Paint.
+The first traversal constructs the entry's root. The default
+`take_rebuild_flag` returns `false`, so later traversals retain that root
+until an entry flag or a screen-owned request calls for construction.
+App queries the screen hook once even when the entry flag is set.
+For a structural change to the base screen, call
+[`request_screen_rebuild`](../../src/core/app.rs#L9142). To rebuild the
+top modal, call [`request_modal_rebuild`](../../src/core/app.rs#L9171).
+Use checked handles and narrow invalidation for property changes.
+Perform structural changes at the construction or deferred boundary.
+
+A screen that needs its own request flag can set it in `mark_rebuild` and
+consume it in `take_rebuild_flag`. Code using either `mount` or `build`
+can explicitly return `true` to rebuild every traversal.
 
 A manually nested child is not another App-managed stack entry: its parent
 explicitly forwards the supported lifecycle, input, pending actions, update

@@ -11,6 +11,10 @@ All notable changes to the Halcyon UI framework.
 - Remove stale internal choice-collection wrappers that caused compiler warnings; exercise the live identity collector in the existing owner tests.
 - Add a runnable style gallery with 27 numbered, independently interactive control recipes, retained values and editable notes in one scrollable window.
 
+## [0.296.0-beta] - 2026-12-27
+
+- Screens using `mount` or legacy `build` retain their widgets by default after first construction. Request a rebuild for structural changes. To keep rebuilding on every traversal, override `take_rebuild_flag` to return `true`.
+
 ## [0.295.0-beta] - 2026-12-27
 
 - Add `LocalCommands::settle_readout_with` so independent counters accept input and recover the latest count after a refused write. Required editor projection keeps its input fence.

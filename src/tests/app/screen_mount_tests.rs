@@ -125,6 +125,14 @@ impl Screen for MountOnly {
     }
 }
 
+struct DefaultMount(Probe);
+
+impl Screen for DefaultMount {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        self.0.install(cx);
+    }
+}
+
 struct LegacyOnly {
     probe:       Probe,
     placeholder: Label,
@@ -137,6 +145,22 @@ impl Screen for LegacyOnly {
     }
     fn update(&mut self, tree: &mut WidgetTree) {
         self.probe.update(tree);
+    }
+}
+
+struct RebuildingLegacy(LegacyOnly);
+
+impl Screen for RebuildingLegacy {
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        self.0.build(cx)
+    }
+
+    fn update(&mut self, tree: &mut WidgetTree) {
+        self.0.update(tree);
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        true
     }
 }
 
@@ -233,7 +257,47 @@ fn mount_only_and_both_overrides_use_one_actual_root_beside_existing_overlay() {
 }
 
 #[test]
-fn legacy_build_bridge_preserves_direct_calls_and_always_rebuild_default() {
+fn mount_only_keeps_the_base_and_modal_until_an_explicit_rebuild() {
+    let (mut app, mut tree, _) = app();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let base = Probe::new("base", &log);
+    let modal = Probe::new("modal", &log);
+    app.push_screen(Box::new(DefaultMount(base.clone())));
+    app.open_modal(Box::new(DefaultMount(modal.clone())));
+    app.rebuild_active_view(&mut tree);
+    let first_base = base.label();
+    let first_modal = modal.label();
+    let modal_root = modal.root(&tree);
+    assert_eq!(&*log.borrow(), &["base:mount", "modal:mount"]);
+    assert_eq!(tree.set_label_text(&first_base, "base retained"), Ok(true));
+    assert_eq!(tree.set_label_text(&first_modal, "modal retained"), Ok(true));
+
+    for _ in 0..2 {
+        app.rebuild_active_view(&mut tree);
+        assert_eq!(&*log.borrow(), &["base:mount", "modal:mount"]);
+        assert_eq!(tree.read_widget(&first_base, |label| label.text.clone()), Ok("base retained".to_owned()));
+        assert_eq!(tree.read_widget(&first_modal, |label| label.text.clone()), Ok("modal retained".to_owned()));
+        assert_eq!(app.active_input_root_node(), modal_root);
+    }
+    assert_eq!(tree.set_label_text(&first_base, "still writable"), Ok(true));
+    assert_eq!(tree.read_widget(&first_base, |label| label.text.clone()), Ok("still writable".to_owned()));
+
+    app.screens.mark_top_rebuild();
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["base:mount", "modal:mount", "base:mount"]);
+    assert_retired_label(&mut tree, &first_base);
+    let replacement = base.label();
+    assert_eq!(tree.set_label_text(&replacement, "replacement"), Ok(true));
+
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["base:mount", "modal:mount", "base:mount"]);
+    assert_eq!(tree.read_widget(&replacement, |label| label.text.clone()), Ok("replacement".to_owned()));
+    assert_eq!(tree.read_widget(&first_modal, |label| label.text.clone()), Ok("modal retained".to_owned()));
+    assert_eq!(app.active_input_root_node(), modal_root);
+}
+
+#[test]
+fn legacy_build_bridge_preserves_direct_calls_and_retains_the_root() {
     let (mut app, mut tree, root) = app();
     let log = Rc::new(RefCell::new(Vec::new()));
     let probe = Probe::new("legacy", &log);
@@ -254,10 +318,41 @@ fn legacy_build_bridge_preserves_direct_calls_and_always_rebuild_default() {
     tree.remove_node(child);
     log.borrow_mut().clear();
     app.push_screen(Box::new(direct));
+    let modal = Probe::new("modal", &log);
+    app.open_modal(Box::new(LegacyOnly {
+        probe:       modal.clone(),
+        placeholder: Label::new(""),
+    }));
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["legacy:build", "legacy:mount", "legacy:update", "modal:build", "modal:mount", "modal:update"]);
+    log.borrow_mut().clear();
+    let first = probe.label();
+    let first_modal = modal.label();
+    probe.value.set(3);
+    modal.value.set(5);
+
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["legacy:update", "modal:update"]);
+    assert_eq!(tree.read_widget(&first, |label| label.text.clone()), Ok("legacy:3".to_owned()));
+    assert_eq!(tree.read_widget(&first_modal, |label| label.text.clone()), Ok("modal:5".to_owned()));
+    assert_eq!(tree.set_label_text(&first, "still writable"), Ok(true));
+}
+
+#[test]
+fn legacy_build_bridge_honors_an_explicit_always_rebuild_policy() {
+    let (mut app, mut tree, _) = app();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let probe = Probe::new("legacy", &log);
+    app.push_screen(Box::new(RebuildingLegacy(LegacyOnly {
+        probe:       probe.clone(),
+        placeholder: Label::new(""),
+    })));
     app.rebuild_active_view(&mut tree);
     let first = probe.label();
+
     app.rebuild_active_view(&mut tree);
-    assert!(tree.resolve_widget(&first).is_err());
+    assert_retired_label(&mut tree, &first);
+    assert_eq!(tree.read_widget(&probe.label(), |label| label.text.clone()), Ok("legacy:0".to_owned()));
     assert_eq!(&*log.borrow(), &["legacy:build", "legacy:mount", "legacy:update", "legacy:build", "legacy:mount", "legacy:update",]);
 }
 

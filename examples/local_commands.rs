@@ -353,8 +353,4 @@ impl Screen for LocalCommandsScreen {
         self.counters[1].flush(cx, "Second counter");
         self.editor.flush(cx);
     }
-
-    fn take_rebuild_flag(&mut self) -> bool {
-        false
-    }
 }

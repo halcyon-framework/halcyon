@@ -819,7 +819,7 @@ settled, suspended, blocked or retired under the selected policy.
 ## 10. Compatibility and exclusions
 
 Preserve current callbacks, FormBinder value/bool bindings, managed actions,
-Screen hooks and the legacy rebuild default. This contract authorizes no blanket
+Screen hooks and the rebuild policy defined by HAL-410 §3.1. This contract authorizes no blanket
 migration, panic purge, dependency-policy change, feature gating or new
 platform/window capability. Existing APIs are not deprecated by observation
 of their ergonomic cost.

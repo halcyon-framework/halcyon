@@ -903,9 +903,9 @@ remain separate. In particular:
 - Full retained child-view attachment requires the owner reconciliation
   identified in HAL-410 section 5.2. Existing MWA foundations remain intact;
   the higher-level capability cannot be counted as delivered.
-- The legacy always-rebuild default remains unchanged. Its remaining consumer
-  ceremony is identified in HAL-410; no speculative automatic scheduler is
-  approved to remove it.
+- HAL-410 §3.1 (2026-12-27) supersedes the legacy always-rebuild default.
+  Structural requests stay explicit. Always-rebuild remains an explicit
+  Screen override. No automatic scheduler is introduced.
 - Transactional preservation of an old Screen on failed replacement is not
   supplied by the existing remove-before-build path. If required for a real
   workflow, it needs its own candidate/publication contract.

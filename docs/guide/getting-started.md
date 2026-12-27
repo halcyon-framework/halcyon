@@ -178,9 +178,9 @@ when the write determines how later input is interpreted.
 
 `checked` returns `Complete` both when the label already has the text and
 when the setter installs new text. The setter leaves equal text alone and
-marks changed text for ordinary layout and paint. The Button and Label stay
-mounted. `take_rebuild_flag` returns `false`; settlement writes the count
-without a separate `update` call.
+marks changed text for ordinary layout and paint. The first traversal
+installs the Button and Label. The default keeps them mounted on later
+traversals, so this constant structure needs only the checked label write.
 
 ### Why the example uses expect
 
@@ -244,16 +244,20 @@ covers the separate case of embedding a child screen.
 ### Source contract and qualification scope
 
 [HAL-425F](../specs/SPEC-HAL-425F-Ordinary-Application-Local-Command-Intake.md)
-defines command settlement and the checked projection adapter. The
-[`0.295.0-beta` source checkout](index.md#learn-by-building) was checked
-with default features. The [Hello World test](../../src/tests/app/local_commands_tests.rs#L376)
+defines command settlement and the checked projection adapter.
+[HAL-410 §3.1](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md#31-rebuild-policy-binding-amendment-2026-12-27)
+defines the retained default in the [`0.296.0-beta` source checkout](index.md#learn-by-building).
+The example and its routed tests were checked with default features.
+The [Hello World test](../../src/tests/app/local_commands_tests.rs#L376)
 exercises three routed clicks on the retained Label and checks overflow. The
 [independent readout test](../../src/tests/app/local_commands_tests.rs#L849)
 checks that a refused count write leaves peer input and Escape working.
 The [local-command guide](local-commands.md#trace-a-failed-projection) follows
 a failed write through recovery.
 
-The native checkout counter and its routed tests were checked at
+The independent readout and required editor were qualified at
+`0.295.0-beta` at `b89282527d6e1fb2b08db102faef20e94c794725`.
+The native checkout counter and its routed tests were also checked at
 `0.293.0-beta` at `ca6fa32e51f9cd53891c41c1d9ccb6d1631d3721`.
 The separate counter copy built with the path dependency at `0.294.0-beta`.
 Its two tests passed after changing the increment to two.
@@ -267,8 +271,8 @@ programs. The source recipe above uses the checked projection adapter.
 
 #### Historical source qualification (2026-12-09 and 2026-12-04)
 
-The following evidence belongs to its named earlier programs and revisions.
-It is retained as history and does not qualify the new `settle_with` program.
+The following evidence applies to the named earlier programs and revisions.
+The current counter uses `settle_readout_with` with the retained Screen default.
 The contracts below were binding/implemented at
 `f575c417d5898663a3dee9a4c16c23c5ba872501`.
 

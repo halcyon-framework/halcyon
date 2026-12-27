@@ -13,12 +13,12 @@ use crate::core::{math::Point, overlay_root::DismissPolicy, widget_tree::NodeId}
 /// screen retains application state and checked widget identities. Construction
 /// uses [`ScreenFrameContext`]; lifecycle and input callbacks use [`ScreenContext`].
 ///
-/// An entry rebuilds when its stack flag is set or [`take_rebuild_flag`](Self::take_rebuild_flag)
-/// returns `true`. That method defaults to always rebuilding. For incremental
-/// construction, keep a Boolean flag, set it in [`mark_rebuild`](Self::mark_rebuild)
-/// and consume it in `take_rebuild_flag`. Use [`update`](Self::update) for
-/// nonstructural projection into retained widgets; structural changes use the
-/// existing construction/deferred boundary.
+/// A new entry constructs its root on the first traversal. Later traversals
+/// retain it until the entry flag is set or [`take_rebuild_flag`](Self::take_rebuild_flag)
+/// returns `true`. That hook defaults to `false` for base screens, modals and
+/// legacy [`build`](Self::build) implementations. Use [`update`](Self::update) for
+/// nonstructural projection into retained widgets. Structural requests use the
+/// existing construction boundary (HAL-410 §3.1).
 ///
 /// Action callbacks supply screen-owned claims and work to the ordinary action
 /// resolver. They do not replace contextual qualification, input authority or
@@ -124,8 +124,8 @@ pub trait Screen {
     /// Install exactly one root under the supplied parent (HAL-410).
     ///
     /// WidgetTree owns the installed widgets. This unit-returning construction
-    /// hook needs no Screen-owned placeholder. The default bridges to legacy
-    /// [`Screen::build`] once; an override takes precedence over that bridge.
+    /// hook needs no Screen-owned placeholder. For each construction the default
+    /// calls legacy [`Screen::build`] once. A `mount` override takes precedence.
     /// Navigation must not happen during construction.
     ///
     /// ```
@@ -153,8 +153,8 @@ pub trait Screen {
 
     /// Legacy construction hook whose returned widget reference is ignored by AppRoot.
     ///
-    /// Build-only implementations and direct calls remain supported. New screens can
-    /// override [`mount`](Self::mount) instead; the default `mount` calls this bridge.
+    /// Build-only implementations and direct calls remain supported. The default
+    /// [`mount`](Self::mount) calls this hook when AppRoot needs construction.
     ///
     /// # Panics
     ///
@@ -249,18 +249,20 @@ pub trait Screen {
 
     /// Marks an implementation-owned structural rebuild flag.
     ///
-    /// The default does nothing. Incremental screens override this alongside
-    /// [`take_rebuild_flag`](Self::take_rebuild_flag); AppRoot also keeps the
-    /// entry's rebuild flag.
+    /// The default does nothing. A screen with its own structural flag can override
+    /// this alongside [`take_rebuild_flag`](Self::take_rebuild_flag). AppRoot keeps
+    /// the entry's rebuild flag independently.
     fn mark_rebuild(&mut self) {}
 
-    /// Returns and, for an incremental implementation, consumes its rebuild request.
+    /// Returns the screen's structural rebuild request.
     ///
     /// AppRoot calls this once per considered entry in a rebuild traversal, even
-    /// when the entry flag already requires rebuilding. The default returns `true`
-    /// on every call. Override it to consume the screen's own Boolean flag.
+    /// when the entry flag already requires construction. The default returns
+    /// `false`, so the installed root remains until a rebuild is requested. An
+    /// override can consume a screen-owned flag or return `true` every time to
+    /// rebuild on each traversal.
     fn take_rebuild_flag(&mut self) -> bool {
-        true
+        false
     }
 
     /// Projects nonstructural values into the retained widget tree.

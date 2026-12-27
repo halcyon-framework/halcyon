@@ -91,6 +91,11 @@ impl Screen for ParityScreen {
         &mut self.placeholder
     }
 
+    // Keep the continuous comparison repainting as its mode and blink state change.
+    fn take_rebuild_flag(&mut self) -> bool {
+        true
+    }
+
     fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         if let FusedInputEvent::KeyDown { key_code, .. } = event {
             if *key_code == KeyCode::Space {

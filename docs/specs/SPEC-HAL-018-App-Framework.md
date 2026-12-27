@@ -921,8 +921,10 @@ are preserved.
 The ordinary retained traversal updates the active mounted base Screen and
 each mounted modal once, base first then modals bottom to top, after each
 entry's construction decision. This adds the missing modal update obligation
-without extending covered-modal input or action eligibility. The legacy
-rebuild-flag default and existing action settlement remain unchanged.
+without extending covered-modal input or action eligibility.
+Under the 2026-12-27 amendment to HAL-410 §3.1, the default retains
+mounted roots until a rebuild is requested. Existing explicit policies
+and action settlement remain unchanged.
 
 This addition supersedes the older borrowed-root description only for these
 construction semantics. It does not adopt unrelated Draft provisions, replace

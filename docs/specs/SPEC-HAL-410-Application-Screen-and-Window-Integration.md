@@ -157,27 +157,32 @@ actual tree. Structural insert/remove/reparent/replacement is requested and
 settled through the existing lawful construction/deferred owner. Do not
 perform it inside update, Layout or Paint.
 
-### 3.1 Rebuild policy
+### 3.1 Rebuild policy (binding amendment, 2026-12-27)
 
-Preserve the existing mark_rebuild/take_rebuild_flag contracts, including the
-legacy default of always requesting rebuild. Changing that default would
-silently change existing Screens and is not authorized here.
+**INV-410-RETAIN.** A new entry needs construction. Thereafter the
+default Screen::take_rebuild_flag returns false. Ordinary traversal
+retains the installed root, widget handles and local state. The same
+default applies to the active base, each modal and the legacy build
+bridge. Screen::update continues under §3.
 
-Each `AppRoot::rebuild_active_view` traversal calls
-`Screen::take_rebuild_flag` once for each active base or modal entry it
-considers, before the mount decision. It does so even when the entry
-already requests a rebuild. Either request is sufficient. A returned
-request is not consumed by a second call.
+AppRoot::rebuild_active_view calls take_rebuild_flag once per considered
+entry before deciding, including when its entry flag is already set.
+Either request suffices. Consume the request once. Keep independent entry
+flags, explicit requests, return from history and nested forwarding.
+Rebuilding retires the old root and installs fresh handles. The default
+mark_rebuild remains empty. A Screen may own a flag and override both
+hooks when it needs to request structural changes itself.
 
-A retained consumer implements the existing flag pattern and requests a
-rebuild only when its chosen construction actually needs one. Ordinary text,
-selection projection or progress updates use retained mutation and narrow
-invalidation. The framework must not disguise the legacy default as an
-automatic fine-grained component scheduler.
+This supersedes the earlier always-rebuild default for both construction
+methods. Existing explicit policies retain their behavior. Applications
+depending on reconstruction at every traversal must explicitly return
+true from take_rebuild_flag. Ordinary property changes use retained
+mutation and narrow invalidation. Do not infer policy from widget
+types, method addresses or construction paths. No scheduler is added.
 
-The remaining rebuild-flag ceremony is a separate ergonomic cost. Removing
-it must preserve legacy behavior through a source-grounded contract; the
-unit-returning mount change does not claim to solve it.
+Verify an implementation supplying only mount, the legacy build bridge,
+retained base and modal handles, repeated updates, a single explicit
+rebuild, explicit always-rebuild behavior and fresh navigation mounts.
 
 ### 3.2 Local command settlement - binding scoped amendment (2026-12-21)
 

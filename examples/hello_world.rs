@@ -94,10 +94,6 @@ impl Screen for HelloWorld {
             eprintln!("Hello World failure presentation unavailable");
         }
     }
-
-    fn take_rebuild_flag(&mut self) -> bool {
-        false
-    }
 }
 
 #[cfg(test)]

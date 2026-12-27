@@ -109,10 +109,6 @@ impl Screen for CommandOrder {
             eprintln!("Command Order failure presentation unavailable");
         }
     }
-
-    fn take_rebuild_flag(&mut self) -> bool {
-        false
-    }
 }
 
 #[cfg(test)]
