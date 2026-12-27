@@ -588,6 +588,7 @@ impl<S: NavigatorDataSource> Navigator<S> {
         state.config = NavigatorConfig::for_mode(mode);
 
         // Reset observed scroll/request; the committed reveal target is retained.
+        // SPEC-HAL-310 INV-310-9 (draft) resets scroll on a mode change without replacing selection.
         state.scroll_y = 0.0;
         state.pending_scroll_to = Some(0.0);
 
@@ -710,8 +711,10 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
             state.available_width = w;
             state.viewport_height = h;
 
+            // SPEC-HAL-310 INV-310-6 (draft) keeps grid geometry with Navigator.
             // Columns use raw configured width/stride and never fall below one.
             let cfg = &state.config;
+            // SPEC-HAL-310 INV-310-3 (draft) derives the grid column count from available width.
             let cols = if cfg.item_width > 0.0 {
                 ((w + cfg.gap_x) / (cfg.item_width + cfg.gap_x)).floor().max(1.0) as usize
             } else {

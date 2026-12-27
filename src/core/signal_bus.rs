@@ -204,6 +204,7 @@ impl SignalBus {
     /// `false`. Below capacity, appends the envelope and returns `true`.
     pub fn enqueue(&mut self, envelope: SignalEnvelope) -> bool {
         if self.queue.len() >= self.capacity {
+            // SPEC-HAL-161 INV-XWIN-008 evicts the oldest queued envelope if one is present.
             self.queue.pop_front();
             self.dropped_count += 1;
             self.queue.push_back(envelope);

@@ -599,6 +599,7 @@ fn disclosure_control_slot_rect(rect: RectF) -> RectF {
 
 /// Centers the compact control, capping its nominal edge by the slot extents.
 fn disclosure_control_button_rect(slot_rect: RectF) -> RectF {
+    // SPEC-HAL-351 INV-351-DISCLOSURE-3 sizes the inset control within its slot.
     let size = DISCLOSURE_BUTTON_SIZE.min(slot_rect.width.min(slot_rect.height));
     RectF::new(slot_rect.x + (slot_rect.width - size) * 0.5, slot_rect.y + (slot_rect.height - size) * 0.5, size, size)
 }

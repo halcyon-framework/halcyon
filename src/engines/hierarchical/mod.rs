@@ -96,6 +96,7 @@ pub struct HierarchicalTabularSubstrate {
     row_heights: RowHeights,
 
     // Raw scroll remains f64; the caller supplies the f32 viewport height.
+    // SPEC-PM-017 INV-PM-017-1 keeps the authoritative content offset in f64.
     scroll_y:        f64,
     viewport_height: f32,
 
@@ -304,6 +305,7 @@ impl HierarchicalTabularSubstrate {
     pub fn add_column(&mut self, column: Column) -> ColumnId {
         let id = column.id;
 
+        // SPEC-HAL-165 INVARIANT-3 adds the column through the substrate's model.
         self.column_model.push(column);
         self.geometry.invalidate();
         self.revision_counter += 1;
@@ -432,6 +434,7 @@ impl HierarchicalTabularSubstrate {
     ///
     /// A found ID increments the broad revision even for a leaf; a missing ID is a no-op.
     pub fn toggle_by_id(&mut self, node_id: u64) {
+        // SPEC-HAL-259 INV-HTS-004 (draft) updates topology and revision without a column pass.
         if let Some(index) = self.topology.index_for_id(node_id) {
             self.topology.toggle(index);
             self.revision_counter += 1;
@@ -489,6 +492,7 @@ impl HierarchicalTabularSubstrate {
     /// Stores the raw `f64` scroll offset and increments the broad revision, even if equal.
     ///
     /// No finite-value validation, clamping, topology rebuild or geometry resolution runs here.
+    // SPEC-HAL-259 INV-HTS-005 (draft) leaves topology and column geometry alone when scroll changes.
     pub fn scroll_to(&mut self, offset: f64) {
         self.scroll_y = offset;
         self.revision_counter += 1;
@@ -631,8 +635,10 @@ impl HierarchicalTabularSubstrate {
 
         // Read total BEFORE windowing.
         let sorted = self.topology.sorted_indices();
+        // SPEC-HAL-259 INV-HTS-002 (draft) derives the window from current projected order, row metrics and scroll.
         let total_sorted_count = sorted.len();
 
+        // SPEC-HAL-259 INV-HTS-001 (draft) passes topology and row metrics to the window engine through the substrate.
         // Phase 2: Compute visible range via virtualization.
         let stamp = self.topology.topology_version();
         let viewport_bottom = self.scroll_y + self.viewport_height as f64;
@@ -687,6 +693,7 @@ impl HierarchicalTabularSubstrate {
     /// Panics before resolution or after invalidation. The shared geometry guard
     /// also checks epoch equality with debug assertions enabled.
     pub fn column_layout(&self) -> GeometryView<'_> {
+        // SPEC-HAL-165 INVARIANT-5 uses a resolved geometry view for readers.
         GeometryView::new(&self.geometry, self.evaluation_epoch)
     }
 

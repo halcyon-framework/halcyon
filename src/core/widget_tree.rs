@@ -5263,7 +5263,9 @@ impl WidgetTree {
 
         let mut current_id = Some(node_id);
 
+        // SPEC-HAL-131C INV-INPUT-PROJECTION-2 leaves snapshots and realization untouched during lookup.
         while let Some(check_id) = current_id {
+            // SPEC-HAL-131C INV-INPUT-PROJECTION-1 resolves an item using the installed entries.
             if let Some(projection) = self.input_projections.get(&check_id) {
                 let node = self.node(check_id)?;
                 let viewport_bounds = node.absolute_paint_rect;
@@ -5280,6 +5282,8 @@ impl WidgetTree {
                         let item_local_x = content_x - entry.content_bounds.x;
                         let item_local_y = content_y - entry.content_bounds.y;
 
+                        // SPEC-HAL-131B INV-INPUT-PROJ-1 takes the logical target from the matched entry.
+                        // SPEC-HAL-131B INV-INPUT-PROJ-2 takes identity from the matched entry across slot reuse.
                         return Some(ProjectedHitResult {
                             logical_item_id:    Some(entry.logical_id),
                             logical_index:      Some(entry.logical_index),
@@ -5583,6 +5587,7 @@ impl WidgetTree {
         let abs_rect = node.absolute_paint_rect;
 
         // Undo inherited scroll to get the pointer in the stored rectangle's content space.
+        // SPEC-HAL-141 INV-RECT-SCROLL-PROJECTION-ONLY translates the hit query while preserving the stored paint rectangle.
         let content_x = pointer_x + scroll_offset.0;
         let content_y = pointer_y + scroll_offset.1;
 

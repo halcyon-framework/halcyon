@@ -177,6 +177,7 @@ impl MenuModel {
     /// hint and gates execution on a registered app handler. Changed qualification or
     /// presentation is queued for host synchronization; this does not execute an action.
     pub fn bind(&mut self, id: MenuItemId, action: ActionId, registry: &ActionRegistry) {
+        // SPEC-HAL-333 INV-A4 admits legacy application bindings only for menu leaves.
         if !self.is_leaf(id) || action.is_engine_action() {
             return;
         }

@@ -209,6 +209,7 @@ impl TextBlock {
         self.replace_text(text.into());
 
         // The caller supplies the target node; this method does not validate its ownership.
+        // SPEC-HAL-158 INV-DIRTY-1 (draft) marks tree layout dirty at the mounted setter.
         cx.tree.mark_layout_dirty(node_id);
     }
 

@@ -126,6 +126,7 @@ impl SpinBoxDomain {
 /// work. The widget handles changed-value callbacks and binding emission separately.
 pub fn reduce_spin_box(state: &mut SpinBoxState, event: SpinBoxEvent, domain: &SpinBoxDomain) -> Option<i64> {
     // INV-F1: Disabled is absolute — no emission, no value change.
+    // SPEC-HAL-212 INV-F1 rejects disabled events before state updates or value emission.
     if state.disabled {
         return None;
     }

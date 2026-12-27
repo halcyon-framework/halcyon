@@ -108,6 +108,7 @@ impl CellPainter for EventLogCellPainter {
         font_size: f32,
         text_padding: f32,
     ) {
+        // SPEC-HAL-312A FORBID-312A-PAINT-TIME-STATE (draft) leaves expansion state with the owner during cell paint.
         let source = self.source.borrow();
         let level = source.level_for_row(row_id);
 

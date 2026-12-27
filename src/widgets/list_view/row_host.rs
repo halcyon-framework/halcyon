@@ -227,6 +227,7 @@ impl RowHost {
     /// Construction uses [`RowWidgetState::new`] with the supplied identity.
     /// No widget is mounted and no provider value is read.
     pub fn get_or_create(&mut self, row_id: RowId) -> &mut RowWidgetState {
+        // SPEC-HAL-189 INV-189-ROWHOST and INV-189-ROW-REUSE return the resident row-state record for this RowId.
         self.widgets.entry(row_id).or_insert_with(|| RowWidgetState::new(row_id))
     }
 

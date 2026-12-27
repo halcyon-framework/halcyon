@@ -162,6 +162,7 @@ const MAX_VISIBLE: usize = 5;
 /// handles share ownership through [`Rc`]. Lifecycle time is supplied explicitly
 /// by the caller, while structural removal is handled by [`Self::flush_dismissed`].
 pub struct ToastManager {
+    // SPEC-HAL-269 INV-TM-OWNER (proposed) leaves queue membership with the manager.
     queue:              Vec<Rc<ToastEntry>>,
     next_id:            u64,
     total_pushed:       u64,
@@ -198,6 +199,7 @@ impl ToastManager {
             .filter(|e| matches!(e.dismiss_state.get(), DismissState::Pending | DismissState::Visible))
             .count();
 
+        // SPEC-HAL-269 INV-TM-MAX (proposed) makes room before appending the new entry.
         while visible_count >= MAX_VISIBLE {
             // Transition the oldest admitted member without removing its shared entry.
             if let Some(oldest) = self

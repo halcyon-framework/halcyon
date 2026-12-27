@@ -476,7 +476,9 @@ impl PointerType {
     /// Pinch and Swipe; Pen admits Draw, Drag and Select. This query does not inspect
     /// widget state, focus, capture or axis arbitration, and does not commit a gesture.
     pub fn is_gesture_legal(self, gesture: GestureKind) -> bool {
+        // SPEC-HAL-128 INV-PT2 checks kind legality from the pointer type and declaration.
         match self {
+            // SPEC-HAL-128 INV-PT5 preserves Custom among the legal mouse kinds.
             PointerType::Mouse => matches!(gesture, GestureKind::Drag | GestureKind::Scroll | GestureKind::Resize | GestureKind::Select | GestureKind::Custom),
             PointerType::Touch => matches!(gesture, GestureKind::Scroll | GestureKind::Drag | GestureKind::Pinch | GestureKind::Swipe),
             PointerType::Pen => {
@@ -2260,6 +2262,7 @@ impl PointerCaptureManager {
     /// another widget owns the pointer, regardless of either capture mode.
     pub fn request_capture_with_mode(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId, mode: CaptureMode) -> Result<(), CaptureError> {
         if let Some(existing) = self.captures.get(&pointer_id) {
+            // SPEC-HAL-128 INV-PC2 preserves one capture owner per pointer across modes.
             if existing.widget_id != widget_id {
                 return Err(CaptureError::AlreadyCaptured { by: existing.widget_id });
             }
@@ -2909,6 +2912,7 @@ impl GestureRegistry {
             .expect("GestureRegistry: register_candidate_request without active session");
 
         // Check the kind before using a session-local candidate ID.
+        // SPEC-HAL-128 INV-GS4 and INV-PT4 keep pointer-kind filtering at enrollment.
         if !session.pointer_type.is_gesture_legal(kind) {
             tracing::warn!(
                 "SPEC-HAL-128 Stage 7 INV-PT3: REJECTED illegal gesture {:?} for pointer type {:?} (widget {:?})",
@@ -3130,6 +3134,7 @@ impl GestureArbiter {
         pointer_id: PointerId,
         candidate_id: GestureCandidateId,
     ) -> Result<GestureCommitResult, GestureCommitError> {
+        // SPEC-HAL-128 INV-GA3 refuses another commit once this pointer has a winner.
         if let Some(winner) = registry.committed_gesture(pointer_id) {
             return Err(GestureCommitError::AlreadyCommitted { winner });
         }
@@ -3180,6 +3185,7 @@ impl GestureArbiter {
     ///
     /// Returns `None` for an empty slice.
     pub fn resolve_priority<'a>(&self, candidates: &'a [&GestureCandidate], pointer_type: PointerType) -> Option<&'a GestureCandidate> {
+        // SPEC-HAL-128 INV-GA4 ranks pending candidates by fixed pointer-type and kind priorities.
         candidates.iter().copied().min_by_key(|c| Self::kind_priority_for_pointer(pointer_type, c.kind))
     }
 }
@@ -4399,6 +4405,7 @@ impl InteractionDomainState {
 
     pub(crate) fn begin_touch_scroll(&mut self, owner: TreeWidgetId, source: TouchScrollSource) {
         debug_assert!(self.scroll_touch_source.borrow().is_none());
+        // SPEC-HAL-131A INV-SCROLL-INTENT-1 records a single target for the committed Touch pan.
         self.scroll_capture_owner = Some(owner);
         self.scroll_touch_source.replace(Some(TouchScrollAuthority::Direct(source)));
     }
@@ -4543,6 +4550,7 @@ impl InteractionDomains {
     /// Resolves a window mapping and borrows its domain state.
     /// Returns `None` when either entry is absent, without registration, activation or PRIMARY fallback.
     pub fn resolve_window_mut(&mut self, window_id: WindowId) -> Option<&mut InteractionDomainState> {
+        // SPEC-HAL-151 INV-151-DOMAIN-ISOLATION resolves the existing window mapping without fallback.
         let domain_id = self.primary_by_window.get(&window_id).copied()?;
         self.state_by_domain.get_mut(&domain_id)
     }
@@ -4672,6 +4680,7 @@ impl InteractionDomains {
                 tracing::debug!("SPEC-HAL-151: Window {:?} lost focus, clearing active", window_id.0);
 
                 // Perform teardown on the domain state
+                // SPEC-HAL-151 INV-151-FOCUS-TEARDOWN clears this domain's stored captures, gestures and focus.
                 if let Some(domain_state) = self.resolve_window_mut(window_id) {
                     // Release this helper's stored capture, gesture, hover, scroll and focus state.
                     domain_state.pointer_capture_manager.cancel_all_captures();

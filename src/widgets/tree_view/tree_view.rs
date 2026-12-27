@@ -248,6 +248,7 @@ impl TreeView {
     fn with_handle(hts: SharedHts, ownership: HtsOwnership) -> Self {
         let link = HorizontalScrollLink::new();
         let freeze = Rc::new(Cell::new(false));
+        // SPEC-HAL-337 INV-337-O1 (draft) clones the handle to the same substrate.
         let mut cms = CellMechanicsSubstrate::new(Rc::clone(&hts));
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
 
@@ -505,6 +506,7 @@ impl TreeView {
 
     // Existing deferred topology funnel: event routing queues stable-ID intents;
     // Update applies the batch before ordinary layout (INV-337-M1).
+    // SPEC-HAL-131B FORBID-VIRT-3 defers this topology intent to the existing pre-layout update.
     #[allow(dead_code, reason = "Retained typed entry to the existing deferred topology queue")]
     pub(crate) fn enqueue_topology_intent(&self, intent: TreeTopologyIntent) {
         self.core.borrow_mut().topology_intents.push(intent);

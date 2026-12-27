@@ -169,6 +169,7 @@ impl Widget for ScreenHost {
         }
 
         // Preserve the supplied full extent; native geometry and insets have other owners.
+        // SPEC-HAL-090 INV-ROOT-INSET-CONTENT (proposed) keeps the host allocation at its full extent.
         let size = Size::new(constraints.max_width, constraints.max_height);
 
         // INV-424-CHROME-LAYOUT: one ordinary allocation traversal. Horizontal

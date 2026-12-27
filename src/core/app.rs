@@ -1098,6 +1098,7 @@ pub(crate) fn process_linked_scroll_intents(coordinator: &mut ScrollLinkCoordina
     // Phase 2: For each intent, propagate anchor to matching group members
     for (group_id, intent) in intents {
         // INV-LINK-ANCHOR-2: If no anchor, skip (no-op for all targets)
+        // SPEC-HAL-133 INV-LINK-MODE-ANCHOR-1 forwards anchor identity and leaves offset resolution to each surface.
         let Some(anchor) = intent.anchor else {
             continue;
         };
@@ -1763,6 +1764,7 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
 
         for i in 0..item_count {
             if let (Some(bounds), Some(id)) = (provider.logical_item_bounds(i), provider.logical_item_id(i)) {
+                // SPEC-HAL-131C INV-PROJECTION-CONSUMER-1 bounds widget lookup by the provider's unchanged range.
                 let realized_widget = if realized_range.contains(&i) { provider.realized_widget_for_item(i) } else { None };
 
                 projection.add_entry(InputProjectionEntry {
@@ -1775,6 +1777,7 @@ fn post_layout_populate_input_projections_in_roots(tree: &mut WidgetTree, roots:
         }
 
         // Publish the completed snapshot under the provider node's key.
+        // SPEC-HAL-131C INV-PROJECTION-SNAPSHOT-1 publishes the finished snapshot at the post-layout step.
         tree.set_input_projection(node_id, projection);
     }
 }
@@ -5220,6 +5223,7 @@ where
             // INV-LIFE-004: Silent drop in release, log in debug.
             #[cfg(debug_assertions)]
             tracing::debug!("SPEC-HAL-162: Signal dropped — target {:?} not alive (source: {:?})", envelope.target, envelope.source);
+            // SPEC-HAL-162 INV-LIFE-006 drops the dead target's envelope without rerouting it.
             continue;
         }
         handler(envelope);
@@ -8285,6 +8289,7 @@ fn cancel_relative_overlay_takeover(
     let owner_in_modal = app_root
         .active_modal_input_root_node()
         .is_some_and(|modal_root| tree.is_descendant_of_node(binding.capture_owner(), modal_root));
+    // SPEC-HAL-128 INV-PC7 retires relative capture outside the overlay input scope.
     if !owner_in_modal {
         event_router.cancel_active_relative_with_tree(tree, domain_state, RelativePointerCancellationReason::CaptureLost, None);
     }
@@ -8790,6 +8795,7 @@ impl AppContext {
     // Settle the final requested value at the existing pre-layout cutoff.
     // INV-425E-EQUIVALENCE: policy changes and request churn are not visual changes.
     fn publish_pending_theme(&mut self, published: &mut Theme, tree: &mut WidgetTree, root: NodeId) -> bool {
+        // SPEC-HAL-425E INV-425E-EQUIVALENCE compares the complete Theme before publishing visual work.
         if !self.take_theme_changed() || *published == self.theme {
             return false;
         }
@@ -8925,6 +8931,7 @@ impl AppContext {
         action: Option<NotificationAction>,
         timestamp_ms: u64,
     ) -> NotificationHandle {
+        // SPEC-HAL-270 INV-NL-OWNER keeps notification insertion with the application manager.
         self.notification_manager.borrow_mut().push(level, message, title, action, timestamp_ms)
     }
 

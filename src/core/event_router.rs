@@ -1086,6 +1086,7 @@ impl EventRouter {
 
         let target_idx = event_path.len() - 1;
 
+        // SPEC-HAL-157 INV-PDOWN-COORD-1 keeps Capture coordinates visual-local.
         // The Capture phase visits root through the target's parent. It is
         // separate from persistent pointer capture. Subtract the receiver's
         // paint origin from global_pos without applying ancestor scroll.
@@ -1112,6 +1113,7 @@ impl EventRouter {
             }
         }
 
+        // SPEC-HAL-157 INV-PDOWN-COORD-2 keeps Target and Bubble coordinates content-local.
         // Target and Bubble add the receiver's cumulative ancestor scroll
         // before subtracting its paint origin.
         let target_id = event_path[target_idx];
@@ -1651,6 +1653,7 @@ impl EventRouter {
         // Process capture/focus requests from widget
         // SPEC-HAL-128: Use new PointerCaptureManager alongside legacy PointerCapture
         // SPEC-HAL-079: Support CaptureMode (Soft vs Hard)
+        // SPEC-HAL-128 INV-PC1 enters this capture path only on a widget's explicit request.
         if let Some(button) = effects.capture_requested {
             // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture request MUST be in Routing phase
             #[cfg(debug_assertions)]
@@ -2412,6 +2415,7 @@ impl EventRouter {
         state: &mut InteractionDomainState,
     ) -> Option<TouchScrollRequest> {
         let pointer = motion.press.pointer;
+        // SPEC-HAL-131A INV-SCROLL-INTENT-2 ties a Touch capture request to first-contact motion reaching the drag threshold.
         if !motion.first_contact
             || !(motion.position.distance(motion.origin) >= crate::core::input_fusion::DRAG_DISTANCE_THRESHOLD)
             || state.gesture_registry.is_committed(pointer)
@@ -2511,6 +2515,7 @@ impl EventRouter {
             return false;
         };
         let pointer = source.press.pointer;
+        // SPEC-HAL-131A INV-SCROLL-INTENT-3 routes this captured touch motion only to its current owner.
         let capture = Self::current_touch_scroll_owner(tree, state, source).filter(|&owner| root.is_none_or(|root| tree.is_descendant_of_node(owner, root)));
         let Some(owner) = capture else {
             self.cancel_pointer_session_with_tree(tree, pointer, CancellationReason::SystemCancel, state);
@@ -2864,6 +2869,7 @@ impl EventRouter {
                                 sample:     scroll.sample,
                             });
                         }
+                        // SPEC-HAL-128 INV-GS8 delivers the qualified winner's commit without a veto result.
                         node.widget.on_gesture_commit(&mut cx, winner_kind);
                         tracing::debug!("SPEC-HAL-128 Stage 8: on_gesture_commit called for winner {:?} (kind {:?})", winner_widget.0, winner_kind);
                     }
@@ -2920,6 +2926,7 @@ impl EventRouter {
             }
 
             // The touch-scroll profile enrolls its own Scroll candidate.
+            // SPEC-HAL-128 INV-GS1 reads static widget declarations at enrollment.
             let declarations: Vec<_> = node
                 .widget
                 .gesture_surface()
@@ -3091,6 +3098,7 @@ impl EventRouter {
                         domain_state.keyboard_mode,
                     );
                     cx.set_touch_gesture_press(touch_press);
+                    // SPEC-HAL-128 INV-GS9 delivers cancellation to the eligible candidate without a veto result.
                     node.widget.on_gesture_cancel(&mut cx, *kind);
                     tracing::debug!("SPEC-HAL-128 Stage 8: on_gesture_cancel called for {:?} (kind {:?}, reason {:?})", widget_id.0, kind, reason);
                 }
@@ -3110,6 +3118,7 @@ impl EventRouter {
 
         // INV-PC5: Capture-only owners also need terminal rollback, without a
         // fabricated gesture candidate or a keyboard-focus lifecycle change.
+        // SPEC-HAL-128 INV-PC5 notifies the eligible former owner after revocation.
         if let Some(owner) = capture_owner.filter(|_| callbacks_live && !stale_touch_scroll) {
             self.notify_pointer_capture_cancel(tree, owner, pointer_id, reason, domain_state, touch_press);
         }
@@ -3438,6 +3447,7 @@ impl EventRouter {
 
             domain_state.gesture_registry.retire_dead_geometry_owner(widget_id);
 
+            // SPEC-HAL-128 INV-PC3 ends capture when its owner is destroyed.
             // INV-WL1: Release any pointer captures held by this widget (iterates ALL pointers internally)
             domain_state.pointer_capture_manager.release_all_for_widget(widget_id);
 
@@ -3636,6 +3646,7 @@ impl EventRouter {
                     );
 
                     match action {
+                        // SPEC-HAL-131D INV-STATE-IDENTITY-1 keeps logical selection and focus with the container.
                         ProjectedAction::Select { .. } | ProjectedAction::Focus => {
                             // For realized widgets, we still route to container
                             // because selection/focus state is owned by the container
@@ -4030,6 +4041,7 @@ impl EventRouter {
         text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
         if let Some(focused_id) = domain_state.focus_manager.focused() {
+            // SPEC-HAL-137B INV-OVL-FOCUS-TRAP-PARITY-1 clears keyboard focus outside the modal input root.
             if !tree.is_descendant_of_node(focused_id, modal_root) {
                 self.clear_focus_with_text_engine(tree, domain_state, text_engine);
             }
@@ -6070,11 +6082,13 @@ impl EventRouter {
                     };
 
                     // SPEC-HAL-157 (INV-157-1): Run capture phase first
+                    // SPEC-HAL-157 INV-PDOWN-ORDER-1 offers Down to ancestor Capture before projected dispatch.
                     self.dispatch_capture_phase_only(tree, &event_path, capture_event, *route_origin, text_engine_ptr, domain_state)
                 } else {
                     false
                 };
 
+                // SPEC-HAL-157 INV-PDOWN-ORDER-2 stops pointer propagation after Capture handles this single Down.
                 if capture_consumed && click_count < 2 {
                     // SPEC-HAL-157 (INV-157-2): Single click fully handled by capture phase
                     self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
@@ -6083,6 +6097,7 @@ impl EventRouter {
                     return;
                 }
 
+                // SPEC-HAL-157 INV-PDOWN-AUTH-1 allows projected dispatch only if ancestor Capture left Down unhandled.
                 // SPEC-HAL-131E: Try projected routing (skip if capture handled Down)
                 if !capture_consumed {
                     if let Some(hit) = projected_hit {
@@ -6213,6 +6228,7 @@ impl EventRouter {
                         return;
                     }
 
+                    // SPEC-HAL-157 INV-PDOWN-ORDER-3 resumes at Target and Bubble without another Capture pass.
                     // SPEC-HAL-157 (INV-157-3): Run target+bubble only
                     if !dismissal {
                         self.dispatch_target_and_bubble(tree, &event_path, pointer_event.clone(), *route_origin, text_engine_ptr, domain_state, animation);

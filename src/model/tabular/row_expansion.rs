@@ -58,6 +58,7 @@ impl Default for ExpandedHeightPolicy {
 /// here do not mount children, emit callbacks or schedule a frame.
 #[derive(Debug)]
 pub struct RowExpansion {
+    // SPEC-HAL-313 FORBID-313-WIDGET-FACTORY-IN-MODEL-1 keeps mounted children and their factory outside the membership model.
     // Membership persists across policy changes; only membership operations bump version.
     expanded:      HashSet<RowId>,
     policy:        ExpansionPolicy,

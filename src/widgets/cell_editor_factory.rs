@@ -233,6 +233,7 @@ fn make_combo_box(selected: usize, options: Vec<String>, _cell_key: (u64, Column
     let options_for_commit = options;
     let on_exit_commit = on_exit.clone();
     cb.set_on_committed(move |committed: &CommittedValue| {
+        // SPEC-HAL-260A FORBID-PE-AUTO-MATCH-AT-COMMIT commits the chosen option ID without matching input text.
         if let CommittedValue::ExistingOption(opt_id) = committed {
             let new_selected = opt_id.raw() as usize;
             let new_value = PropertyValue::Choice {

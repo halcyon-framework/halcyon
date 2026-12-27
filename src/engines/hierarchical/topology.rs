@@ -435,6 +435,7 @@ impl HierarchicalRowTopology {
                 break; // Stop at an invalid or nonpreceding parent.
             }
 
+            // SPEC-HAL-259 INV-HTS-003 (draft) excludes descendants of a collapsed row before windowing.
             if !self.expanded[parent_idx] {
                 return false;
             }

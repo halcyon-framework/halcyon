@@ -722,6 +722,7 @@ impl TextArea {
         // K3.INV1: Reset auto-height origin when text is replaced wholesale
         self.visual_content_origin_y.set(0.0);
 
+        // SPEC-HAL-158B INV-DIRTY-TEXT-1 propagates document replacement to the supplied tree.
         // SPEC-HAL-158B: Propagate dirty to tree
         tree.mark_layout_dirty(node_id);
     }
@@ -751,6 +752,7 @@ impl TextArea {
         self.state.layout_cache.invalidate();
         self.layout_dirty.set(true);
         self.visual_content_origin_y.set(0.0);
+        // SPEC-HAL-158B INV-DIRTY-TEXT-1 marks Layout through the typed document-replacement path.
         self.needs_focus_visibility_update.set(true);
         invalidation.invalidate_layout();
 

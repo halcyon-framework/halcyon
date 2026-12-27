@@ -20,6 +20,7 @@ impl<T> Deferred<T> {
 
     // Panics on a write after sealing or after a value was assigned.
     pub fn set(&mut self, v: T) {
+        // SPEC-HAL-154 INV-SEAL-2 refuses a structural write after sealing.
         assert!(!self.is_sealed(), "Deferred::set called after seal (SPEC-HAL-154: wiring phase violation)");
         assert!(self.value.is_none(), "Deferred::set called twice (SPEC-HAL-154: single-assignment violation)");
         self.value = Some(v);
@@ -93,8 +94,10 @@ pub trait DeferredWiring {
 // widget reports unsealed wiring.
 #[inline]
 pub(crate) fn enforce_deferred_wiring(dw: &mut dyn DeferredWiring) {
+    // SPEC-HAL-154 FORBID-SEAL-1 requires this completeness check in every build.
     assert!(dw.is_fully_wired(), "Layout called before deferred wiring complete (SPEC-HAL-154: INV-SEAL-ENG-1)");
 
+    // SPEC-HAL-154 INV-SEAL-1 seals completed wiring at the live layout boundary.
     if !dw.is_sealed() {
         dw.seal();
     }

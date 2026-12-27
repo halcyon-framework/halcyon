@@ -435,6 +435,7 @@ impl Widget for PropertyEditorBody {
 
         // Only Data rows enter this per-cell loop; bands were fully painted above.
         // Registered column kind chooses content without changing slot traversal.
+        // SPEC-HAL-260A INV-CELL-PAINT-UNIFORM keeps one Data-row loop with content dispatch by column kind.
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let (kind, is_selected, _is_focused) = row_meta[i];
             // Skip the band rows whose content was already emitted.
@@ -497,6 +498,7 @@ impl Widget for PropertyEditorBody {
 
                 // Integrated child edges are collected for the final joint edge pass.
                 // Otherwise, the focused cell gets its existing border only when no editor owns it.
+                // SPEC-HAL-260A INV-PE-CELL-FOCUS-ONLY keeps the cursor border at the focused cell, subject to editor edge ownership.
                 let integrated = cx.has_cell_editor_edge(row_id, slot.column_id);
                 if integrated {
                     let right = snap_to_physical(base_x + slot.x + slot.width, sf);
@@ -652,6 +654,7 @@ impl Widget for PropertyEditorBody {
                     let edit_session_snapshot = self.core.borrow().cms.edit_session().map(|s| (s.row_id, s.column_id));
                     if let Some((sess_row, sess_col)) = edit_session_snapshot {
                         let same_cell = cell_hit.map(|(r, c)| r == sess_row && c == sess_col).unwrap_or(false);
+                        // SPEC-HAL-331 INV-331-7 (draft) describes yielding a press on the active editor's cell.
                         if same_cell {
                             // Leave the active editor's own-cell input unconsumed by Body.
                             return false;

@@ -2391,6 +2391,7 @@ impl Batcher {
         FillContours::validate_scale(scale_factor)?;
         let mut contours = node.path.flatten_fill()?;
         let snap_mode = if node.is_stroke { PixelSnapMode::Edge } else { PixelSnapMode::Center };
+        // SPEC-HAL-264 INV-VMP-002 (proposed) keys generated meshes by path content and projection inputs.
         let key = MeshCacheKey {
             path_hash: node.path.content_hash(),
             render_width_q: MeshCacheKey::quantize_size(contours.bounds.width),
@@ -2411,6 +2412,7 @@ impl Batcher {
             contours.project(snap_mode, scale_factor)?;
         }
 
+        // SPEC-HAL-264 INV-VMP-003 (proposed) uses the cached mesh before considering tessellation.
         let mesh = if let Some(mesh) = cached {
             mesh.clone()
         } else {
@@ -2537,6 +2539,7 @@ impl Batcher {
                     text_node.binding.clone(),
                 );
             }
+            // SPEC-HAL-263 INV-IMG-002 takes CPU image identities from the scene at this boundary.
             SceneNode::Image(image_node) => match image_node.texture_source {
                 ImageTextureSource::Registered(texture_id) => {
                     self.add_image(image_node.rect, texture_id, image_node.uv_rect, image_node.tint, image_node.z_index)

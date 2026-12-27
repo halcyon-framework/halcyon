@@ -1059,6 +1059,7 @@ impl ScrollArea {
         // Opposing overlays extend genuine overflow, not a fitting axis.
         // Fit profiles instead use their admitted trailing interaction clearances.
         let bar_thickness = self.scrollbar_v.config.thickness;
+        // SPEC-HAL-110 INV-SCROLLBAR-GUTTER ties ordinary overlay allowance to actual overflow, per §18.2.
         let vbar_occludes = self.enable_scrollbar_v && content_size.height > container_size.height + 0.5;
         let hbar_occludes = self.enable_scrollbar_h && content_size.width > container_size.width + 0.5;
         *domain_viewport = if self.toolbar_axis.is_some() || self.document_strip_axis.is_some() {
@@ -2201,6 +2202,7 @@ impl Widget for ScrollArea {
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
         self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
+        // SPEC-HAL-096D INV-SCROLLBAR-HIT-1 (draft) describes the theme value copied into both hit configurations.
         self.scrollbar_v.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
         self.scrollbar_h.config.thickness = cx.theme.scrollbar_geom.thickness;
         self.scrollbar_h.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
@@ -2292,6 +2294,7 @@ impl Widget for ScrollArea {
 
         // Keep width finite and use the content owner's declared viewport-height requirement.
         // Nonvirtualizing vertical content may measure unbounded height; constrained content may not.
+        // SPEC-HAL-131B INV-LAYOUT-AUTHORITY-1 passes the assigned viewport constraint to virtualizing content.
         let needs_bounded = cx.tree.needs_viewport_constraint(content);
         let max_h = if self.enable_scrollbar_v && !needs_bounded {
             f32::INFINITY
@@ -2952,6 +2955,7 @@ impl Widget for ScrollArea {
         };
 
         // HAL396: A delivered sample must match the stored press and locked axis.
+        // SPEC-HAL-128 INV-GA6 keeps delivered Touch pan motion on its committed axis under SPEC-HAL-396.
         let Some(pan) = self.touch_scroll.as_mut().filter(|pan| pan.press == motion.press && pan.axis == motion.axis) else {
             return;
         };
@@ -2989,6 +2993,7 @@ impl Widget for ScrollArea {
     /// or cancel another contact.
     fn on_gesture_cancel(&mut self, cx: &mut EventContext, kind: GestureKind) {
         if kind == GestureKind::Scroll && self.touch_scroll.as_ref().is_some_and(|pan| Some(pan.press) == cx.touch_gesture_press()) {
+            // SPEC-HAL-128 INV-GS7 restores the cancelled pan's saved scroll intent.
             let pan = self.touch_scroll.take().expect("same qualified pan");
             self.jump_touch_scroll(cx, pan.axis, pan.original_offset, self.touch_scroll_visual_offset());
 
@@ -3168,6 +3173,7 @@ impl ScrollArea {
         // INV-SCROLLBAR-CONTAINER-SPACE: Paint allocation must cover the domain width.
         debug_assert!(rect.width >= viewport.width - 0.1, "ScrollArea paint: rect.width ({}) must be >= viewport.width ({})", rect.width, viewport.width);
 
+        // SPEC-HAL-110 INV-VIEWPORT-CONTENT-ONLY keeps container bounds as the source for scrollbar placement.
         let (vertical, horizontal) = self.scrollbar_layouts(Size::new(rect.width, rect.height));
         let interactive = self.auto_hides_scrollbars() || self.scrollbar_fade_alpha > 0.01;
 

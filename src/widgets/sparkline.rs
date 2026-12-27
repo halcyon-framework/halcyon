@@ -162,6 +162,7 @@ impl Widget for Sparkline {
         // INV-308-5: color from config or theme accent
         let color = self.config.color.unwrap_or(cx.theme.colors.accents.primary);
 
+        // SPEC-HAL-308 INV-308-3 (draft) emits a path into the parent's scene.
         cx.scene.push_path(path, color, 2, None);
     }
 

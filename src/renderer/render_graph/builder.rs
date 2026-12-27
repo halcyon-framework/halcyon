@@ -223,8 +223,11 @@ impl RenderGraphBuilder {
         }
 
         // Order passes using resource edges and explicit dependencies.
+        // SPEC-HAL-084 INV-RG-005 orders the passes from declared resource edges and dependencies.
         let sorted_order = self.topological_sort()?;
 
+        // SPEC-HAL-084 INV-RG-007 stores resource descriptors in the built topology.
+        // SPEC-HAL-084 INV-RG-002 keeps SceneCache out of this topology consumed by Compile and Execute.
         Ok(RenderGraphTopology {
             passes: self.passes,
             sorted_order,

@@ -15,6 +15,7 @@ use crate::{
 };
 use std::sync::Arc;
 
+// SPEC-HAL-311 INV-311-3 (draft) uses the radial gauge's shared configuration types.
 /// Shared gauge value/configuration types, with painter-specific interpretation.
 pub use crate::widgets::gauge::{GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone};
 

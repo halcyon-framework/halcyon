@@ -806,6 +806,7 @@ impl TabBar {
         }
 
         if let Some(entry) = self.tabs.get(index) {
+            // SPEC-HAL-219 INV-E1 and INV-C3 suppress selection for disabled or already active tabs.
             if !entry.enabled {
                 return false; // INV-E1: disabled tab is inert
             }

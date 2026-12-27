@@ -591,6 +591,7 @@ impl<'a> LayoutContext<'a> {
         })
     }
 
+    // SPEC-HAL-158 INV-TREE-1 (draft) requires a registered tree child for this layout call.
     fn layout_child_full_with(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
@@ -1782,6 +1783,7 @@ impl<'a> PaintContext<'a> {
             return;
         }
 
+        // SPEC-HAL-328 INV-FC-NO-PARALLEL-STATE reads published cue facts for this owner.
         if self.appearance.is_some_and(|snapshot| !snapshot.for_owner(widget_id).focus_cue_visible()) {
             return;
         }
@@ -1798,6 +1800,7 @@ impl<'a> PaintContext<'a> {
             return;
         }
 
+        // SPEC-HAL-328 INV-FC-SINGLETON skips the legacy cue for widgets that paint their own.
         if node.widget.paints_own_focus_indicator() {
             return;
         }

@@ -463,6 +463,7 @@ impl ScrollState {
     /// Adds a delta in absolute mode, then clamps both offset axes.
     ///
     /// Clears the anchor without clearing its dirty flag or changing extents.
+    // SPEC-HAL-131A INV-SCROLL-CORE-6 leaves content geometry with layout.
     pub fn scroll_by(&mut self, delta: Point) {
         self.anchor = None;
         self.logical_offset.x += delta.x;
@@ -499,6 +500,7 @@ impl ScrollState {
     /// and the method does not publish an intent or coordinate other surfaces.
     #[inline]
     pub fn receive_linked_offset(&mut self, offset: Point) -> bool {
+        // SPEC-HAL-133 INV-LINK-MODE-OFFSET-2 clamps linked offsets to the receiver's own scroll range.
         let max = self.max_scroll();
         let new_x = offset.x.clamp(0.0, max.x);
         let new_y = offset.y.clamp(0.0, max.y);
@@ -618,6 +620,7 @@ impl ScrollState {
 
         let Some(anchor) = self.anchor else { return };
 
+        // SPEC-HAL-131A INV-ANCHOR-1 keeps the existing anchor when its target still resolves.
         if let Some(target_pos) = resolver.resolve_anchor(&anchor) {
             self.logical_offset.x = target_pos.x - anchor.viewport_offset.x;
             self.logical_offset.y = target_pos.y - anchor.viewport_offset.y;
@@ -844,6 +847,7 @@ impl GestureState {
         let mut accepted_h = false;
         let mut accepted_v = false;
 
+        // SPEC-HAL-131A INV-GESTURE-1 keeps one gesture in each axis slot.
         // INV-GESTURE-2: Apply strict priority only to the requested horizontal axis.
         if horizontal {
             if let Some(active) = &self.horizontal {

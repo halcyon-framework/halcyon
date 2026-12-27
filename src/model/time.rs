@@ -17,6 +17,7 @@ pub const MICROS_PER_HOUR: i64 = 60 * MICROS_PER_MINUTE;
 /// Number of microseconds in one fixed 24-hour duration, independent of civil-day transitions.
 pub const MICROS_PER_DAY: i64 = 24 * MICROS_PER_HOUR;
 
+// SPEC-HAL-334 INV-334-1 (draft) represents absolute time in signed epoch microseconds.
 /// A raw signed count of microseconds since the UNIX epoch in UTC.
 ///
 /// Negative values precede the epoch; derived Default is zero, the epoch itself.
@@ -198,6 +199,7 @@ pub fn day_of_week(date: DateValue) -> u8 {
 /// # Panics
 /// May panic on integer overflow when overflow checks are enabled.
 pub fn to_civil(ts: Timestamp, frame: TimeFrame) -> (DateValue, TimeValue) {
+    // SPEC-HAL-334 INV-334-5 (draft) takes the civil offset from the caller.
     let shifted = ts.0 + frame.utc_offset_minutes as i64 * MICROS_PER_MINUTE;
     let days = shifted.div_euclid(MICROS_PER_DAY);
     let us_of_day = shifted.rem_euclid(MICROS_PER_DAY);

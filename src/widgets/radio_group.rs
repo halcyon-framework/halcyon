@@ -100,6 +100,7 @@ pub fn reduce_radio_group(state: &mut RadioGroupState, event: RadioGroupEvent) -
         return None;
     }
 
+    // SPEC-HAL-130 INV-T4 (design) settles group state in the reducer call.
     match event {
         RadioGroupEvent::Select(member) => {
             // Stage 3: Select sets selected = Some(member)

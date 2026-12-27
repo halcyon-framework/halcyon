@@ -322,6 +322,7 @@ impl KeybindEditor {
 
         // FORBID-KBE-ESCAPE-OVERRIDE / FORBID-KBE-TAB-OVERRIDE:
         // neither reserved key becomes a recorded value.
+        // SPEC-HAL-329 INV-KBE-NO-OVERRIDE-ESCAPE and INV-KBE-NO-OVERRIDE-TAB leave these keys to the framework.
         if matches!(key.key_code, KeyCode::Escape | KeyCode::Tab) {
             return KeyOutcome::NotConsumed;
         }
@@ -406,6 +407,7 @@ impl KeybindEditor {
 
         // FORBID-KBE-REGISTRY-ACCESS: only the supplied check may inspect a
         // caller's registry; its result cannot veto the recorded value.
+        // SPEC-HAL-329 INV-KBE-NO-REGISTRY leaves registry access with the caller-supplied conflict check.
         self.last_conflict = self.conflict_check.as_ref().and_then(|f| f(shortcut));
 
         // INV-KBE-ONE-SHOT: mark completion before the change callback, so
@@ -438,6 +440,7 @@ impl KeybindEditor {
         if self.in_capture {
             self.capture_prompt.clone()
         } else if let Some(shortcut) = self.value {
+            // SPEC-HAL-329 INV-KBE-DISPLAY-CANONICAL uses the shared shortcut formatter verbatim.
             shortcut.to_display_string()
         } else {
             self.placeholder.clone()
@@ -696,6 +699,7 @@ impl Widget for KeybindEditor {
     /// Starts local recording after framework Capture entry, preserving the value.
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         // Reset the one-shot guard and select the prompt without tracking held keys.
+        // SPEC-HAL-329 INV-KBE-SOVEREIGNTY begins key recording on the framework's Capture notification.
         self.enter_capture_core();
     }
 

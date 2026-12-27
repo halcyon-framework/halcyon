@@ -45,6 +45,9 @@ impl HierarchicalBlockVirtualization {
 
         // SPEC-PM-017 INV-PM-017-2: content-space products in f64.
         let h = h as f64;
+        // SPEC-HAL-131B INV-VIRT-SCROLL-1 varies this range only with scroll at fixed viewport size, row height and count.
+        // SPEC-HAL-131B INV-VIRT-SCROLL-2 and INV-VIRT-SCROLL-4 keep the range repeatable without reading realized rows or slots.
+        // SPEC-HAL-131B INV-VIRT-SCROLL-3 keeps the first row monotone with scroll at fixed positive height and row count.
         let first = (viewport_top / h).floor().max(0.0) as usize;
         let first = first.min(row_count);
         let last = ((viewport_bottom / h).floor().max(0.0) as usize).saturating_add(1).min(row_count);
@@ -106,6 +109,7 @@ impl VirtualizationStrategy for HierarchicalBlockVirtualization {
             return (0, 0, 0.0);
         }
 
+        // SPEC-HAL-131B FORBID-VIRT-4 uses row metrics for the window without consulting realized widgets.
         if let Some(h) = row_heights.fixed_height() {
             let viewport = (viewport_top, viewport_bottom);
             // Scroll sync and a subsequent layout can ask about the same

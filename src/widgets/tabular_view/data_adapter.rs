@@ -861,6 +861,7 @@ impl<S: DataSource> DataAdapter<S> {
         }
 
         // A missing/unresolved proposal supplies no neighbor and triggers no local scan.
+        // SPEC-HAL-178A §4 uses provider testimony for a removal neighbor.
         let ValueState::Ready(Some(candidate)) = self.source.removal_neighbor(revision, removed) else {
             return None;
         };

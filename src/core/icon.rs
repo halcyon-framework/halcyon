@@ -377,6 +377,7 @@ pub enum IconViolation {
 pub fn validate_icon(def: &IconDefinition) -> Result<(), Vec<IconViolation>> {
     let mut violations = Vec::new();
 
+    // SPEC-HAL-265A §10.1 (proposed) supplies the icon validation criteria.
     // Collect definition-wide findings before checking individual paths.
     if def.layers.is_empty() {
         violations.push(IconViolation::NoLayers);

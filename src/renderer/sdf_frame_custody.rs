@@ -234,6 +234,7 @@ impl SdfCompiledFrame {
 // unsubmitted output cancels only those queued uses.
 pub(crate) struct SdfRenderOutput {
     // Loading presence and HUD companions carry their own submission custody.
+    // SPEC-HAL-381 §7 retains loading-presence uses separately for submission.
     pub(super) presence:  Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>,
     pub(super) companion: Option<crate::renderer::wgpu_renderer::spatial_hud::PresentationCompanionUse>,
 

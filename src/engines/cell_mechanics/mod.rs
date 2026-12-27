@@ -1015,6 +1015,7 @@ impl CellMechanicsSubstrate {
 
         for (vi, node_id, col_id, slot_idx, current_bool, enabled) in mounted {
             let key_pair = (node_id, col_id);
+            // SPEC-HAL-189 INV-189-RECREATION and INV-189-FORBIDDEN preserve the mounted editor for the same cell.
             let child_node = if let Some(&existing) = self.always_mounted_editors.get(&key_pair) {
                 // The default factory mirrors checked/disabled state without firing the toggle callback.
                 if let Some(n) = cx.tree.node_mut(existing) {
@@ -1438,6 +1439,7 @@ impl CellMechanicsSubstrate {
             return false;
         }
 
+        // SPEC-HAL-260A INV-PE-SINGLE-EDIT refuses a new session while one is active.
         if self.edit_session.is_some() {
             return false;
         }
@@ -1520,6 +1522,7 @@ impl CellMechanicsSubstrate {
         let body_slot_ids: Vec<ColumnId> = self.hts.borrow().column_layout().body_slots().map(|s| s.column_id).collect();
 
         // Reconcile the requested session against the currently tracked editor mount.
+        // SPEC-HAL-260A INV-PE-TREE-DEFERRED defers editor removal from the exit callback to layout.
         if session_snapshot.is_none() {
             if let Some(node) = self.current_edit_node.take() {
                 cx.tree.remove_node(node);

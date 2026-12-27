@@ -1456,6 +1456,7 @@ pub struct WgpuRenderer {
     path_clips_slot_stride:   u64,
 
     // Mesh-cache age advances during current-plan rendering and in advance_frame.
+    // SPEC-HAL-264 INV-VMP-001 (proposed) stores the cache with the renderer.
     mesh_cache:    MeshCache,
     frame_counter: u64,
 
@@ -3366,6 +3367,7 @@ impl WgpuRenderer {
             }
         }
 
+        // SPEC-HAL-039 §7.3 (draft) reuses the compatible buffer layout for a full-range overwrite.
         GpuUpdate::OverwriteRange {
             vertex_offset: 0,
             vertices,
@@ -6718,6 +6720,7 @@ impl WgpuRenderer {
             load_op:     wgpu::LoadOp::Clear(wgpu::Color::BLACK),
             store_op:    wgpu::StoreOp::Store,
         });
+        // SPEC-HAL-084 INV-RG-011 as amended by SPEC-HAL-295A registers these renderer-owned passes.
         let main_pass = render_graph_builder.add_pass(
             RenderPassNode::new("main_pass", Box::new(MainPassExecutor::new(render_graph_output))).write(ResourceRef::Attachment(render_graph_output)),
         );

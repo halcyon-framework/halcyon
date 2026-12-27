@@ -689,6 +689,7 @@ pub struct Console {
     // Same-tree ScrollArea wiring and local follow/manual-scroll state.
     scroll_area_id:           Option<NodeId>,
     pending_scroll_to_bottom: bool,
+    // SPEC-HAL-305 INV-305-7 (draft) keeps manual-scroll policy with the container.
     manual_scroll:            bool,
 
     // Unbounded channel receiver and push/activity observation.
@@ -804,6 +805,7 @@ impl Console {
     /// Panics when pushing into the existing zero-capacity storage.
     pub fn push_line(&self, line: ConsoleLine) {
         let mut state = self.state.borrow_mut();
+        // SPEC-HAL-305 INV-305-0 and FORBID-305-5 (draft) bound live entries with the evicting ring.
         state.lines.push(line);
         state.push_count += 1;
     }
@@ -1376,6 +1378,7 @@ impl Widget for Console {
             let view_mode = self.state.borrow().view_mode;
             if view_mode == ConsoleViewMode::Live {
                 let mut state = self.state.borrow_mut();
+                // SPEC-HAL-305 INV-305-11 (draft) separates the snapshot's entries from the live ring.
                 let entries: Vec<ConsoleLine> = state.lines.iter().cloned().collect();
                 let count = entries.len();
                 state.snapshot_push_count = state.push_count;
@@ -1400,6 +1403,7 @@ impl Widget for Console {
             let push_count = state.push_count;
             drop(state);
 
+            // SPEC-HAL-305 INV-305-12 (draft) arms automatic tail-follow on a new push count.
             if push_count != self.last_push_count {
                 self.last_push_count = push_count;
                 if !self.manual_scroll {
@@ -2026,6 +2030,7 @@ impl Widget for Console {
         }
 
         let alpha = self.indicator_alpha;
+        // SPEC-HAL-305 INV-305-14 (draft) displays pushes since the review snapshot.
         let new_count = state.push_count.saturating_sub(state.snapshot_push_count);
 
         let count_label = if new_count == 1 {
@@ -2279,6 +2284,7 @@ impl Widget for ConsoleBody {
                 let exact_height = wrapped.len().max(1) as f32 * row_h;
                 measured_heights.push((vis.index, exact_height));
 
+                // SPEC-HAL-305 INV-305-4 (draft) resolves span color during body paint.
                 let level_color = match vis.line.level {
                     Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
                     Some(ConsoleLevel::Debug) => cx.theme.colors.typography.secondary,
@@ -2398,6 +2404,7 @@ impl Widget for ConsoleBody {
 
             if let Some(line) = line {
                 let y = rect.y + i as f32 * row_h;
+                // SPEC-HAL-305 FORBID-305-4 (draft) keeps level palette choice in the painter.
                 let level_color = match line.level {
                     Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
                     Some(ConsoleLevel::Debug) => cx.theme.colors.typography.secondary,

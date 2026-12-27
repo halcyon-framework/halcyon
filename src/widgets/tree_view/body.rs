@@ -588,6 +588,7 @@ impl Widget for TreeViewBody {
         self.first_sorted = engine_first;
         self.viewport_height = available_height;
         // Compute the extent in f64, then narrow at the existing f32 scroll-domain boundary.
+        // SPEC-HAL-131B FORBID-VIRT-1 derives this extent from the full projected row count and height.
         let content_height = (total_count as f64 * row_height as f64) as f32;
         self.content_height = content_height;
 
@@ -672,6 +673,7 @@ impl Widget for TreeViewBody {
                     continue;
                 }
 
+                // SPEC-HAL-131B FORBID-VIRT-5 keys disclosure residency by node identity in the projected order.
                 let node_id = vr.node_id;
 
                 let child_node = if let Some(&existing) = self.disclosure_nodes.get(&node_id) {
@@ -692,11 +694,13 @@ impl Widget for TreeViewBody {
                     // Existing even-tagged disclosure keys (node_id << 1) stay
                     // disjoint from the CMS editor pool's odd-tagged keys.
                     let key = Some(WidgetKey::U64(node_id << 1));
+                    // SPEC-HAL-158 INV-TREE-2 (draft) registers a new disclosure before child layout.
                     let child = cx.tree.add_child(self_node_id, Box::new(dt), key, 0);
                     self.disclosure_nodes.insert(node_id, child);
                     child
                 };
 
+                // SPEC-HAL-158 INV-TREE-4 (draft) assigns this disclosure's layout to its parent once in this pass.
                 cx.layout_child(child_node, disclosure_constraints);
 
                 // PM017: one f64 product/subtraction produces viewport-relative Y
@@ -1310,6 +1314,7 @@ impl Widget for TreeViewBody {
             return false;
         }
 
+        // SPEC-HAL-337 INV-337-S1 (draft) brings the pane's vertical offset in through ScrollArea sync.
         let reused = scroll_y.is_finite()
             && core.cell_source.is_none()
             && core.cms.edit_session().is_none()

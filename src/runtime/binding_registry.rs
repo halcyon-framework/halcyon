@@ -378,12 +378,14 @@ impl ResolvedBindings {
         for layer in layers {
             for (ordinal, entry) in layer.iter().enumerate() {
                 let assignment = entry.assignment;
+                // SPEC-HAL-020C INV-ACT-BIND-PRI-1 and INV-ACT-BIND-PRI-2 compare priority before layer.
                 if assignment.pattern.is_supported()
                     && table
                         .inputs
                         .get(&assignment.pattern)
                         .is_none_or(|current| assignment.priority >= current.assignment.priority)
                 {
+                    // SPEC-HAL-020C INV-ACT-BIND-TBL-1 lets the later table replace an earlier assignment at equal priority.
                     table.inputs.insert(assignment.pattern, ResolvedBinding { assignment, ordinal });
                 }
             }

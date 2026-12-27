@@ -8,6 +8,7 @@ use crate::{
     widgets::tabular_view::{data_adapter::DataSource, row::RowId},
 };
 
+// SPEC-HAL-310 INV-310-0 (draft) extends the tabular source at the Navigator adapter boundary.
 /// Optional hierarchy extension of the existing [`DataSource`] row interface.
 ///
 /// An empty implementation supplies flat defaults. The source remains authoritative

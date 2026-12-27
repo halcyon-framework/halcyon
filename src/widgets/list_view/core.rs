@@ -498,6 +498,7 @@ impl<S: DataSource> ListViewCore<S> {
 
         self.set_selection_mode(policy.selection_mode);
         self.selection.set_interaction_model(policy.interaction_model);
+        // SPEC-HAL-200 INV-INTENT-SINGLE-1 (draft) updates the consumer's single retained policy.
         self.intent_policy = policy;
         true
     }
@@ -1896,6 +1897,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    // SPEC-HAL-313 INV-313-PHASE-SEP-1 puts the expansion membership change on the intent path.
     fn dispatch_expansion_intent(&mut self, intent: &ExpansionIntent) {
         let mut hts = self.cms.hts_mut();
         let expansion = hts.expansion_mut();

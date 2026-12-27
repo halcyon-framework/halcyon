@@ -338,6 +338,7 @@ impl Widget for ToastWidget {
         }
 
         // Empty and single-entry stacks have no expanded presentation.
+        // SPEC-HAL-269A INV-SS-SINGLE-ENTRY (proposed) keeps a single entry collapsed.
         if entries.len() <= 1 {
             self.stack_state.set(StackState::Collapsed);
         }
@@ -394,6 +395,7 @@ impl Widget for ToastWidget {
         let rects = self.rects.borrow();
         let is_paused = matches!(self.stack_state.get(), StackState::Expanded | StackState::Expanding);
 
+        // SPEC-HAL-269 INV-ANIM-TIMER (proposed) advances lifecycle from the sampled engine time.
         mgr.advance_lifecycle(now_ms, is_paused, 16, ANIM_EXIT_MS as u64);
 
         // Step 3 — Compute gap-close animated y overrides.
@@ -598,6 +600,7 @@ impl Widget for ToastWidget {
 
             // Register the background through the text-native span.
             let bg_color = if is_dark { colors.surfaces.level3 } else { colors.surfaces.card }.with_alpha(bg_opacity);
+            // SPEC-HAL-269 INV-BG-FILL (proposed) puts the base toast fill in a text background span.
             let bg_run = cx.text_engine.shape(" ", font_size);
 
             cx.scene.push_text_with_backgrounds(
@@ -779,6 +782,7 @@ impl Widget for ToastWidget {
                     let entry = mgr.entry_by_id(*id);
                     if let Some(e) = entry {
                         // Only a Visible primary entry receives an overlay hit region.
+                        // SPEC-HAL-269 INV-ANIM-EXIT-HIT (proposed) leaves exiting toasts out of collapsed hit regions.
                         if e.dismiss_state.get() == DismissState::Visible {
                             cx.register_overlay_hit_region(OverlayHitRegion {
                                 abs_rect:       *toast_rect,
@@ -799,6 +803,7 @@ impl Widget for ToastWidget {
                     };
 
                     // Expanded hit regions likewise require Visible entries.
+                    // SPEC-HAL-269 INV-ANIM-EXIT-HIT (proposed) leaves exiting toasts out of expanded hit regions.
                     if entry.dismiss_state.get() != DismissState::Visible {
                         continue;
                     }

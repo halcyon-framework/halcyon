@@ -127,6 +127,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
     pub fn reconcile_adapter_revision(&mut self) {
         let current_rev = self.adapter.revision();
 
+        // SPEC-HAL-252 INV-ADP-005 (draft) makes revision changes the adapter's signal for topology refresh.
         if current_rev == self.adapter_revision {
             return;
         }
@@ -219,6 +220,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
 
     // Expand along current child hints; valid acyclic adapter topology is required.
     fn expand_all(&mut self, root: TreeNodeId) {
+        // SPEC-HAL-253 INV-EXP-003 (draft) visits descendants for bulk expansion.
         let mut stack = vec![root];
 
         while let Some(node) = stack.pop() {
@@ -233,6 +235,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
 
     // Remove descendant memberships using topology, independently of child hints.
     fn collapse_all(&mut self, root: TreeNodeId) {
+        // SPEC-HAL-253 INV-EXP-003 (draft) visits descendants for bulk collapse.
         let mut stack = vec![root];
 
         while let Some(node) = stack.pop() {

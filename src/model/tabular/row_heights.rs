@@ -111,6 +111,7 @@ impl RowHeights {
     /// Already-variable mode is unchanged. The full vector allocation follows the
     /// current row count; heights are copied without normalization.
     pub fn promote_to_variable(&mut self) {
+        // SPEC-HAL-312A INV-312A-VARIABLE-SWITCH (draft) describes the fixed-height copy before a per-row update.
         if let Some(h) = self.fixed_height.take() {
             self.variable_heights = vec![h; self.row_count];
             self.height_version += 1;

@@ -124,6 +124,7 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
         }
 
         // Filled geometry supersedes fixed-width alignment.
+        // SPEC-HAL-310 INV-310-13 (draft) shares one stretched width across the row and drops alignment.
         if cfg.fill_width {
             let gaps = (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
             (((avail - gaps) / cols as f32).max(cfg.item_width), 0.0)
@@ -266,6 +267,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         let is_dragging = !snap.drag_source_indices.is_empty();
         let scroll_top = snap.scroll_y.max(0.0);
         let scroll_bottom = scroll_top + snap.viewport_height;
+        // SPEC-HAL-310 INV-310-1 (draft) windows ordinary paint to visible rows and overscan.
         let first_row = if is_dragging { 0 } else { (scroll_top / snap.row_stride).floor() as usize };
         let last_row = if is_dragging {
             (snap.item_count + snap.cols - 1) / snap.cols.max(1)

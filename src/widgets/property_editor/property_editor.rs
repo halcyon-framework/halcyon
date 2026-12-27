@@ -163,6 +163,7 @@ impl PropertyEditor {
     /// PropertyEditor-local registered-column metadata starts empty. Ownership records
     /// the construction origin and does not make the handle read-only.
     pub fn with_hts(hts: SharedHts) -> Self {
+        // SPEC-HAL-337 INV-337-O1 (draft) reuses the supplied substrate.
         Self::with_handle(hts, HtsOwnership::External)
     }
 
@@ -953,6 +954,7 @@ impl Widget for PropertyEditor {
         }
 
         // Enter/i requests current-row activation; Space toggles focused selection.
+        // SPEC-HAL-328 FORBID-KBD-ESCAPE-SEMANTICS leaves Escape transitions with framework keyboard authority.
         // Escape is deliberately not interpreted here.
         let is_activate = matches!(key.key_code, KeyCode::Enter) || matches!(key.key_code, KeyCode::Character('i'));
         if is_activate {
@@ -985,6 +987,7 @@ impl Widget for PropertyEditor {
                 return false;
             }
 
+            // SPEC-HAL-260A INV-PE-TAB-PE-DRIVEN keeps unmodified Tab and Shift+Tab on the editor's cell traversal path.
             let direction: i32 = if key.modifiers.shift { -1 } else { 1 };
 
             // Snapshot navigation context under a single borrow.
@@ -1001,6 +1004,7 @@ impl Widget for PropertyEditor {
             };
 
             // No current row or no cell columns: consume without movement.
+            // SPEC-HAL-126 INV-F8 keeps this Tab in the editor even when there is no cell target.
             let Some(_focus_key) = focus_key else {
                 return true;
             };
@@ -1206,6 +1210,7 @@ impl Widget for PropertyEditor {
     ///
     /// It does not end an edit session, finalize resize or clear resize state.
     fn on_blur(&mut self, cx: &mut EventContext) {
+        // SPEC-HAL-260A INV-PE-SOVEREIGNTY observes framework focus here and leaves the edit session alone.
         self.core.borrow_mut().focused = false;
         cx.invalidate_layout();
     }

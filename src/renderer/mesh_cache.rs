@@ -27,6 +27,7 @@ pub enum PixelSnapMode {
     Edge,
 }
 
+// SPEC-HAL-264 INV-VMP-004 (proposed) leaves color and theme out of the geometry key.
 /// Caller-supplied key for resolved path geometry.
 ///
 /// Equality across all fields selects the stored entry. The caller supplies

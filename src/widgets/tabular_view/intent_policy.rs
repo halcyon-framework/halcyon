@@ -57,6 +57,7 @@ pub enum SubcontrolBehavior {
     ClickDoesNotSelectRow,
 }
 
+// SPEC-HAL-200 INV-INTENT-IDENTITY-1 (draft) makes hit rows identities resolved by the caller.
 // Widgets supply semantic inputs and a read-only context.
 
 /// Semantic input supplied by the widget after routing and hit classification.
@@ -102,6 +103,7 @@ pub enum IntentInput {
     },
 }
 
+// SPEC-HAL-200 INV-INTENT-SEMANTIC-1 (draft) accepts interpreted input and context without geometry.
 /// A read-only interpretation snapshot supplied by the consumer.
 ///
 /// It does not grant framework focus or capture. Navigation expects `focused_row`
@@ -135,6 +137,7 @@ impl IntentContext {
     }
 }
 
+// SPEC-HAL-200 INV-INTENT-STATELESS-1 and FORBID-INTENT-3 (draft) keep only configuration here.
 // Presets and pure interpretation; consumers own state and admission.
 
 /// Raw configuration for stateless semantic input interpretation.
@@ -219,6 +222,7 @@ impl TabularIntentPolicy {
     ///
     /// The `focused` and `has_anchor` context flags are not consulted. This method neither
     /// admits framework input nor executes requests; callers own routing and application.
+    // SPEC-HAL-200 INV-INTENT-PURE-1 (draft) produces intent values without applying them.
     pub fn interpret(&self, event: &IntentInput, context: &IntentContext) -> Vec<TabularIntent> {
         match event {
             IntentInput::Click {
@@ -228,6 +232,7 @@ impl TabularIntentPolicy {
             } => self.interpret_click(*target, *modifiers, *is_subcontrol),
             IntentInput::DoubleClick { target } => self.interpret_double_click(*target),
             IntentInput::DragStart { .. } => {
+                // SPEC-HAL-200 INV-INTENT-OWNERSHIP-1 (draft) leaves active drag state with the widget.
                 // SPEC-HAL-200 §8.5: Drag state (active, anchor) is owned by the widget.
                 // DragStart does not produce selection intents from the policy.
                 Vec::new()

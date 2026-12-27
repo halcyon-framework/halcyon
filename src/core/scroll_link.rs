@@ -222,6 +222,7 @@ impl ScrollLinkCoordinator {
     /// returns no admission receipt.
     pub fn emit_intent(&mut self, group_id: ScrollGroupId, intent: ScrollIntent) {
         // INV-LINK-LOOP-1: Suppress this cycle's accepted token across every group.
+        // SPEC-HAL-133 INV-LINK-LOOP-2 uses the shared token to stop repeat group intents.
         if self.seen_tokens.contains(&intent.token) {
             return;
         }

@@ -28,6 +28,7 @@ impl RenderGraph {
         constants: FrameConstants,
         attachments: HashMap<AttachmentHandle, wgpu::TextureView>,
     ) -> CompiledGraph<'a> {
+        // SPEC-HAL-084 INV-RG-003 binds the supplied attachments to built topology before Execute.
         let bound_resources = BoundResources {
             frosted: None,
             attachments,
@@ -113,6 +114,8 @@ impl RenderGraph {
                 buffers,
             };
 
+            // SPEC-HAL-084 INV-COMPILE-003 gives pass execution prepared resources and an encoder, leaving uploads to Compile.
+            // SPEC-HAL-084 INV-RG-013 leaves submission and presentation to the caller.
             pass.executor.execute(&mut ctx)?;
         }
 

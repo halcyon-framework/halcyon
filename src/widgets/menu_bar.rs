@@ -535,6 +535,7 @@ impl Widget for MenuBar {
         let font_size = cx.theme.typography.font_size;
 
         // Bar background across the full strip (INV-D5: theme-resolved).
+        // SPEC-HAL-333 INV-D4 paints the bar and title fills with square corners.
         cx.scene.push_rect(rect, controls.background, LAYER_CONTENT, None);
         // Bottom hairline separating bar from content (SPEC-HAL-332).
         let hairline = RectF::new(rect.x, rect.y + rect.height - HAIRLINE, rect.width, HAIRLINE);

@@ -464,6 +464,7 @@ pub fn reconcile_bar_items_with<T, O>(
 
     // An unchanged group set still participates in the synchronous companion preparation.
     if groups.iter().all(|(group, desired)| group.ids().eq(desired.iter().copied())) {
+        // SPEC-HAL-422 INV-HAL422-PREPARED-PARTICIPANT also prepares the companion when bar orders are unchanged.
         return after_bar_prepared(tree).map(|output| (false, output));
     }
 
@@ -508,6 +509,7 @@ pub fn reconcile_bar_items_with<T, O>(
             orders.push(order);
         }
 
+        // SPEC-HAL-422 INV-HAL422-PREPARED-PARTICIPANT runs the disjoint preparation after orders qualify, before publishing bars.
         Ok((orders, after_bar_prepared(tree)?))
     })();
 

@@ -246,10 +246,12 @@ impl Breadcrumbs {
         }
 
         if let Some((id, _, enabled)) = self.crumbs.get(index) {
+            // SPEC-HAL-220 INV-F2 makes disabled crumbs ineligible for navigation or dropdown activation.
             if !enabled {
                 return false; // INV-F2: disabled crumb is inert
             }
 
+            // SPEC-HAL-220 INV-C2 and INV-C3 limit current-crumb activation to an explicitly configured dropdown.
             if self.is_current(*id) {
                 // INV-C2: current crumb is non-navigational by default
                 // INV-C3: unless dropdown is configured

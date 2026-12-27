@@ -358,6 +358,7 @@ impl PropertyEditorCore {
                 };
 
                 // Recheck the target against this row's current navigable set.
+                // SPEC-HAL-260A INV-CELL-FOCUS-WELLFORMED checks column changes against the focused row's navigable set.
                 if !self.navigable_columns_for_row(row_id).contains(&column_id) {
                     return;
                 }
@@ -386,8 +387,10 @@ impl PropertyEditorCore {
                             self.cms.set_last_data_column(Some(col_id));
                         }
                     }
+                    // SPEC-HAL-260A INV-BAND-FOCUS-WELLFORMED constructs Band focus from the Section or SubSection branch.
                     PeFocus::Band { row_id }
                 }
+                // SPEC-HAL-260A INV-CELL-FOCUS-WELLFORMED limits cell-column resolution to Data rows.
                 Some(PropertyNodeKind::Data) => match self.resolve_cell_focus_column(row_id, prior) {
                     Some(col_id) => PeFocus::Cell { row_id, col_id },
                     None => PeFocus::None,
@@ -558,6 +561,7 @@ impl PropertyEditorCore {
             return;
         };
 
+        // SPEC-HAL-260A INV-DLS-1 reads topology and revision from the data source.
         let (nodes, revision) = {
             let ds = source.borrow();
             (ds.nodes(), ds.revision())

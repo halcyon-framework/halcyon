@@ -310,6 +310,7 @@ impl ScrollbarV {
 
         // Expand left orthogonally; retain track_limit along the scroll axis.
         let expansion = self.config.hit_expansion;
+        // SPEC-HAL-096D INV-SCROLLBAR-HIT-2 (draft) describes expansion of the hit rect alone.
         let hit_rect = RectF::new(widget_rect.x + widget_rect.width - thickness - expansion, widget_rect.y, thickness + expansion, track_limit);
 
         ScrollbarLayout { track, thumb, hit_rect }
@@ -486,6 +487,7 @@ impl ScrollbarH {
 
         // Expand upward orthogonally; retain track_limit along the scroll axis.
         let expansion = self.config.hit_expansion;
+        // SPEC-HAL-096D INV-SCROLLBAR-HIT-2 (draft) describes expansion of the hit rect alone.
         let hit_rect = RectF::new(widget_rect.x, widget_rect.y + widget_rect.height - thickness - expansion, track_limit, thickness + expansion);
 
         ScrollbarLayout { track, thumb, hit_rect }

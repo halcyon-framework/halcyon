@@ -298,6 +298,7 @@ impl TreeIntent {
 
 // Selection requests carry row identities, independently of focus.
 
+// SPEC-HAL-178 INV-178-1 names selection targets by RowId.
 /// Row-identity selection requests, separate from focus and activation.
 ///
 /// The receiving selection owner resolves current order, policy and revision effects;

@@ -468,6 +468,7 @@ impl ColumnModel {
     }
 
     // A complete reorder preserves each locked column's full source index.
+    // SPEC-HAL-182 INV-COL-REORDER-LOCK-1 checks locked positions in the complete order, including hidden columns.
     pub(crate) fn preserves_reorder_locks(&self, new_order: &[ColumnId]) -> bool {
         self.columns
             .iter()

@@ -24,6 +24,7 @@ impl LogicalItemId {
 /// An entry can describe an item without a realized widget.
 #[derive(Debug, Clone)]
 pub struct InputProjectionEntry {
+    // SPEC-HAL-131C INV-INPUT-IDENTITY-1 stores logical identity independently of realization.
     /// Stable identity supplied for this item.
     pub logical_id: LogicalItemId,
 
@@ -122,6 +123,8 @@ impl InputProjection {
         let content_y = local_y + self.scroll_offset.1;
 
         // Later additions take precedence when bounds overlap.
+        // SPEC-HAL-131B INV-INPUT-PROJ-3 derives each hit from this snapshot and point.
+        // SPEC-HAL-131C INV-INPUT-PROJECTION-2 reads entries without mutation or realization.
         for entry in self.entries.iter().rev() {
             if entry.content_bounds.contains_point(content_x, content_y) {
                 return Some(entry);

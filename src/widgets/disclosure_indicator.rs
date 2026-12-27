@@ -63,6 +63,7 @@ pub fn paint_disclosure_indicator(cx: &mut PaintContext, rect: RectF, expanded: 
         cx.scene.push_rounded_rect(bar_rect, color, radius, layer, None);
     };
 
+    // SPEC-HAL-224 INV-C1 uses the supplied expansion state only to select the bar arrangement.
     if expanded {
         paint_bar(cx, cx0 - bar_width * 0.5, cy0 - bar_height * 0.5);
     } else {

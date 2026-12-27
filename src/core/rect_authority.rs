@@ -68,6 +68,7 @@ thread_local! {
 pub fn enter_layout_authority() {
     CURRENT_AUTHORITY.with(|a| {
         let current = a.get();
+        // SPEC-HAL-141 INV-RECT-LAYOUT-EXCLUSIVE refuses entry while another authority holds the slot.
         assert!(current == RectAuthority::None, "SPEC-HAL-141 VIOLATION: Cannot enter layout authority while another authority is active: {:?}", current);
         a.set(RectAuthority::Layout);
     });
